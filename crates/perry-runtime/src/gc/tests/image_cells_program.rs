@@ -80,6 +80,39 @@ static mut PROGRAM_OBJECT: ProgramObjectFixture = program_object();
 )]
 static mut PROGRAM_ARRAY: ProgramArrayFixture = program_array();
 
+/// A program function cell like the realm's: CTEVAL images closures too.
+#[repr(C, align(8))]
+struct ProgramClosureFixture {
+    gc: GcHeader,
+    closure: ClosureHeader,
+}
+
+const fn program_closure() -> ProgramClosureFixture {
+    ProgramClosureFixture {
+        gc: GcHeader {
+            obj_type: PARKED,
+            gc_flags: IMAGE_FLAGS,
+            _reserved: GC_LAYOUT_POINTER_FREE,
+            size: CLOSURE_CELL,
+        },
+        closure: ClosureHeader {
+            capture_count: 0,
+            shape_id: LayoutWord(crate::codegen_abi::FUNCTION_LAYOUT_WORD),
+            info: &crate::value::addr_class::realm::perry_realm_fixture_info,
+            props: std::ptr::null_mut(),
+        },
+    }
+}
+
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows")),
+    unsafe(link_section = "perry_program")
+)]
+static mut PROGRAM_CLOSURE: ProgramClosureFixture = program_closure();
+
 fn prog() -> *mut ProgramObjectFixture {
     std::ptr::addr_of_mut!(PROGRAM_OBJECT)
 }
@@ -103,6 +136,15 @@ fn arr_header() -> *mut GcHeader {
 }
 fn arr_slot(i: usize) -> u64 {
     unsafe { (*arr()).slots[i] }
+}
+fn fn_cell() -> *mut ProgramClosureFixture {
+    std::ptr::addr_of_mut!(PROGRAM_CLOSURE)
+}
+fn fn_user() -> usize {
+    unsafe { std::ptr::addr_of_mut!((*fn_cell()).closure) as usize }
+}
+fn fn_header() -> *mut GcHeader {
+    unsafe { std::ptr::addr_of_mut!((*fn_cell()).gc) }
 }
 
 fn prog_get(name: &str) -> u64 {
@@ -157,6 +199,8 @@ impl ProgramCells {
             *arr() = program_array();
             (*arr()).gc.obj_type = GC_TYPE_ARRAY;
             (*arr()).slots[0] = 1.0f64.to_bits();
+            *fn_cell() = program_closure();
+            (*fn_cell()).gc.obj_type = GC_TYPE_CLOSURE;
         }
         Self { _image: image }
     }
@@ -167,6 +211,7 @@ impl Drop for ProgramCells {
         unsafe {
             *prog() = program_object();
             *arr() = program_array();
+            *fn_cell() = program_closure();
         }
     }
 }
@@ -510,4 +555,247 @@ fn an_image_to_image_store_makes_no_malloc_probe_and_remembers_nothing() {
     assert_eq!(crate::gc::image_cells::take_malloc_probes_for_tests(), 1);
     assert!(!remembered(arr_header()));
     unsafe { (*arr()).slots[0] = 1.0f64.to_bits() };
+}
+
+// ---------------------------------------------------------------------------
+// Closures: a full trace never reaches a closure's shape keys through it
+// ---------------------------------------------------------------------------
+
+/// A program closure gains own properties after the image: a young object
+/// under a new key, then a number under another. The predicate admits only
+/// objects (`program_cell_shape_needs_visit`): the closure needs no shape
+/// visit, because its keyed Function shape is an external carrier the shape
+/// table roots and its values and keys live in its bag, whose barriered
+/// install remembers the cell.
+#[test]
+fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
+    let _cells = ProgramCells::take();
+    let _quiet = quiet();
+    let _verify = VerifyEvacuationTestGuard::on();
+    let f = fn_user();
+    assert!(crate::closure::is_closure_ptr(f), "premise: the program cell is a function");
+    let extra = crate::object::js_object_alloc(0, 1);
+    assert!(crate::arena::pointer_in_nursery(extra as usize), "premise: the value is young");
+    crate::object::js_object_set_field_by_name(
+        extra,
+        key("tag"),
+        f64::from_bits(young_payload("fn-extra")),
+    );
+    crate::closure::closure_set_dynamic_prop(f, "extra", f64::from_bits(POINTER_TAG | extra as u64));
+    crate::closure::closure_set_dynamic_prop(f, "n", 7.0);
+    assert!(remembered(fn_header()), "the bag install remembers the closure");
+    let check = |when: &str| unsafe {
+        assert_eq!(
+            crate::closure::props::bag_own_key_names(f),
+            ["length", "name", "extra", "n"],
+            "own keys {when}"
+        );
+        let id = (*(f as *const ClosureHeader)).shape_id;
+        let record = crate::object::shapes::shape_record_of_receiver(id.0)
+            .expect("a keyed Function shape");
+        assert!(
+            record.is_static_record(),
+            "the keyed Function shape is an external carrier {when}"
+        );
+        let bag = crate::closure::props::shape_record(f).expect("the bag has a record");
+        assert_eq!(record.keys(), bag.keys(), "the closure's keys are its bag's {when}");
+        let keys = record.keys() as usize;
+        assert!(
+            heap_objects().contains(&keys)
+                || crate::value::addr_class::realm::is_image_object(keys),
+            "the key list is live {when}"
+        );
+        assert_eq!(
+            crate::closure::closure_get_dynamic_prop(f, "n").to_bits(),
+            7.0f64.to_bits(),
+            "{when}"
+        );
+        let value = crate::closure::closure_get_dynamic_prop(f, "extra").to_bits();
+        assert_eq!(value & TAG_MASK, POINTER_TAG, "fn.extra {when}");
+        let tag = crate::object::js_object_get_field_by_name(
+            (value & POINTER_MASK) as *const ObjectHeader,
+            key("tag"),
+        );
+        assert_string_slot(tag.bits(), "fn-extra");
+    };
+    check("before any collection");
+    for collector in [
+        Collector::EvacuatingMinor,
+        Collector::FullMarkSweep,
+        Collector::EvacuatingMinor,
+        Collector::BudgetedFull,
+        Collector::CopyingMinor,
+        Collector::FullMarkSweep,
+    ] {
+        collect(collector);
+        check(&format!("after {collector:?}"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A restamp inside an open sliced full, after the root cells were taken
+// ---------------------------------------------------------------------------
+
+/// What the twins drop around the stamp.
+#[derive(Clone, Copy, Default)]
+struct RestampKnock {
+    /// `note_shape_carrier_candidate` (the young-keys carrier log).
+    carrier_candidate: bool,
+    /// The stamp funnel's SATB pre-store of the record's keys word.
+    satb: bool,
+    /// The restamp remember (`note_program_cell_restamped`), knocked through
+    /// the shape selection it asks (`sabotage::DYNAMIC`).
+    remember: bool,
+}
+
+struct Restamp {
+    remembered: bool,
+    marked_at_sweep_entry: bool,
+    keys_live_after: bool,
+}
+
+fn is_marked(user: usize) -> bool {
+    unsafe { crate::gc::mark_state::is_marked(header_from_user_ptr(user as *const u8)) }
+}
+
+fn budgeted_phase() -> u32 {
+    let mut out = JsGcStepResult::default();
+    js_gc_step_status(&mut out);
+    out.phase
+}
+
+fn budgeted_step() {
+    let mut out = JsGcStepResult::default();
+    js_gc_step_work_units(1, &mut out);
+}
+
+/// An old two-key keys array nothing but the caller names.
+unsafe fn old_unreferenced_keys_array() -> *mut crate::array::ArrayHeader {
+    let arr = crate::array::js_array_alloc(2);
+    let elements =
+        crate::array::array_elements_ptr(arr as *const crate::array::ArrayHeader) as *mut u64;
+    for (i, name) in ["imm_restamp_a", "imm_restamp_b"].into_iter().enumerate() {
+        elements.add(i).write(young_payload(name));
+    }
+    (*arr).length = 2;
+    let root = Box::into_raw(Box::new(ptr_bits(arr as usize)));
+    js_gc_register_global_root(root as i64);
+    promote_young_space_for_tests();
+    let arr = (*root & POINTER_MASK) as *mut crate::array::ArrayHeader;
+    *root = 1.0f64.to_bits();
+    assert!(!crate::arena::pointer_in_nursery(arr as usize), "premise: the keys array is old");
+    arr
+}
+
+/// An open budgeted full takes its root cells (the program Array, remembered
+/// for an old sentinel; the program object is not remembered). While the
+/// full still marks, the program object moves onto a record whose keys are
+/// an old heap array nothing else names. The verdict is the keys array's
+/// mark at sweep entry, then its liveness after the cycle.
+fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
+    let _cells = ProgramCells::take();
+    let _quiet = quiet();
+    let _roots = ShadowAndGlobalRootResetGuard;
+    reset_global_roots();
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    unsafe {
+        let keys = old_unreferenced_keys_array();
+        let (sentinel, _) = alloc_old_test_object(0);
+        crate::array::js_array_set_jsvalue(arr_user(), 0, ptr_bits(sentinel as usize));
+        assert!(remembered(arr_header()), "premise: the program Array is a root cell");
+        assert!(!remembered(prog_header()), "premise: the program object is not");
+        // A long old chain keeps the cycle marking while the stamp lands.
+        let mut next = 1.0f64.to_bits();
+        let mut tail = 0usize;
+        for i in 0..256 {
+            let (c, c_fields) = alloc_old_test_object(1);
+            c_fields.write(next);
+            next = ptr_bits(c as usize);
+            if i == 0 {
+                tail = c as usize;
+            }
+        }
+        let chain_root = Box::into_raw(Box::new(next));
+        js_gc_register_global_root(chain_root as i64);
+
+        let old_in_use = crate::arena::old_gen_in_use_bytes();
+        GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
+        GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+        let mut out = JsGcStepResult::default();
+        assert_eq!(js_gc_step_work_units(1, &mut out), JS_GC_STEP_STATUS_ACTIVE);
+        assert_eq!(out.collection_kind, GcCollectionKind::Full.ffi_code());
+        for _ in 0..100_000 {
+            if satb_marking() && is_marked(sentinel as usize) {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(
+            satb_marking() && is_marked(sentinel as usize) && !is_marked(tail),
+            "premise: the root cells were taken and the full still marks"
+        );
+        assert!(!is_marked(keys as usize), "premise: nothing marked names the keys array");
+
+        {
+            let _candidate = knock
+                .carrier_candidate
+                .then(crate::object::shapes::TestShapeYoungLogSuppression::new);
+            let _remember = knock.remember.then(|| sabotage::Guard::arm(sabotage::DYNAMIC));
+            crate::gc::barrier::satb::SATB_LOG_SABOTAGED.with(|s| s.set(knock.satb));
+            crate::object::shapes::stamp_object_shape(prog_user() as *mut ObjectHeader, keys, 2, 2);
+            crate::gc::barrier::satb::SATB_LOG_SABOTAGED.with(|s| s.set(false));
+        }
+        let stamped =
+            crate::object::shapes::object_shape_descriptor(prog_user() as *mut ObjectHeader)
+                .expect("the stamp published a descriptor");
+        assert_eq!(stamped.keys, keys as u64, "premise: the program object carries the keys");
+        let is_remembered = remembered(prog_header());
+
+        let sweep = GcCyclePhase::Sweep.ffi_code();
+        for _ in 0..1_000_000 {
+            if budgeted_phase() == sweep || !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert_eq!(budgeted_phase(), sweep, "premise: the full reached its sweep");
+        let marked_at_sweep_entry = is_marked(keys as usize);
+        complete_budgeted_gc_cycle();
+        let keys_live_after = heap_objects().contains(&(keys as usize));
+        drop(Box::from_raw(chain_root));
+        Restamp { remembered: is_remembered, marked_at_sweep_entry, keys_live_after }
+    }
+}
+
+#[test]
+fn a_restamp_in_an_open_full_keeps_the_new_keys_through_the_sweep() {
+    let r = restamp_in_open_full(RestampKnock::default());
+    assert!(r.remembered, "the stamp remembers the program object");
+    assert!(r.marked_at_sweep_entry, "the new keys are marked at sweep entry");
+    assert!(r.keys_live_after);
+}
+
+/// The twins. Two clauses each keep the new keys through this full: the
+/// stamp's SATB pre-store, and its remember (the remark's root cells include
+/// the cell, whose visit emits the keys edge). The young-keys carrier log is
+/// a minor's clause, and the old-carrier note the stamp still makes does not
+/// cover this cycle: with both clauses dropped the sweep frees the keys, so
+/// the fixture bites.
+/// The SATB pre-store and the remember each keep the keys alone (deliberate
+/// redundancy); only dropping both loses them.
+#[test]
+fn restamp_twins() {
+    let kept = |r: &Restamp| r.marked_at_sweep_entry && r.keys_live_after;
+    let r = restamp_in_open_full(RestampKnock { carrier_candidate: true, ..Default::default() });
+    assert!(r.remembered && kept(&r), "the carrier candidate log dropped");
+    let r = restamp_in_open_full(RestampKnock { satb: true, ..Default::default() });
+    assert!(r.remembered && kept(&r), "the remember alone keeps the keys");
+    let r = restamp_in_open_full(RestampKnock { remember: true, ..Default::default() });
+    assert!(!r.remembered && kept(&r), "the SATB pre-store alone keeps the keys");
+    let r = restamp_in_open_full(RestampKnock { satb: true, remember: true, ..Default::default() });
+    assert!(!r.remembered, "premise: the remember is knocked out");
+    assert!(
+        !r.marked_at_sweep_entry && !r.keys_live_after,
+        "with the SATB pre-store and the remember dropped the sweep should free the keys"
+    );
 }
