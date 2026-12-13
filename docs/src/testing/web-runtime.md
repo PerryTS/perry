@@ -46,3 +46,34 @@ before the parity job. Start with the two cases above; use `--shard N/M` and
 distinct report paths when expanding coverage. Preserve each runner's exit
 status and archive its report even on failure. Only the separate browser job
 needs Playwright and Chromium.
+
+## Performance harness
+
+`scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web`
+and `--target web-runtime`, serves them from `127.0.0.1` and measures both in
+Chromium and WebKit. It needs the environment above, `python3` and
+`playwright-core` with both browsers. It reports numbers and has no thresholds;
+it is not part of CI.
+
+```sh
+node scripts/web_runtime_perf.cjs > "$reports/perf.json"            # 3 runs
+node scripts/web_runtime_perf.cjs --runs 10 > "$reports/perf.json"  # less noise
+```
+
+The programs are `docs/examples/ui/counter.ts`, generated lists of 10, 100 and
+1000 buttons with one State-bound label, and a Slider whose callback writes
+State. Each sample uses a fresh browser context. Every value is the median and
+p95 across runs; times are milliseconds.
+
+| Key | Meaning |
+| --- | --- |
+| `firstPaintMs` | navigation to the second frame after the widgets mount |
+| `createWidgetsMs` | first button or input created to the tree mounted |
+| `clickP50Ms`, `clickP95Ms` | 200 clicks, each from a fresh frame, to the label's DOM write |
+| `sliderBacklogMs`, `sliderCallbacks` | 200 `input` events in one task: time to the final value, and State writes seen |
+| `wasmMemoryBytes` | linear memory after the interactions |
+| `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `web-runtime` only |
+
+`bytes` sums raw, gzip and br over every emitted file, as
+`scripts/web_runtime_size.py` defines them. A browser without JSPI fails the run.
+
