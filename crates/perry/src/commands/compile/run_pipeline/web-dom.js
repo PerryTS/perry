@@ -60,6 +60,22 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     perry_ui_widget_set_shadow(widget, r, g, b, a, blur, offsetX, offsetY) {
       perry_ui_widget_set_shadow(Number(widget), r, g, b, a, blur, offsetX, offsetY);
     },
+    perry_ui_widget_set_border_color(widget, r, g, b, a) {
+      perry_ui_widget_set_border_color(Number(widget), r, g, b, a);
+    },
+    perry_ui_widget_set_border_width(widget, width) {
+      perry_ui_widget_set_border_width(Number(widget), width);
+    },
+    perry_ui_widget_set_opacity(widget, opacity) {
+      perry_ui_set_opacity(Number(widget), opacity);
+    },
+    perry_ui_widget_set_enabled(widget, enabled) {
+      // Inline boolean styles carry the unboxed TAG_FALSE payload (3), not integer zero.
+      perry_ui_set_enabled(Number(widget), enabled !== 0n && enabled !== 3n);
+    },
+    perry_ui_widget_set_tooltip(widget, text) {
+      perry_ui_set_tooltip(Number(widget), readString(text));
+    },
     perry_ui_set_widget_hidden(widget, hidden) {
       const element = uiGet(Number(widget));
       if (!element) return;

@@ -202,6 +202,35 @@ function perry_ui_set_padding(h, top, left, bottom, right) {
 }
 // @dom corner-radius
 function perry_ui_set_corner_radius(h, radius) { const el = uiGet(h); if (el) el.style.borderRadius = radius + "px"; }
+// @dom border
+// Joint border state for the Apple-style split setters
+// (`widgetSetBorderColor` / `widgetSetBorderWidth`). CSS won't render a
+// border unless style + color + width are all set in the same rule, so
+// we cache (color, width) per handle and re-apply `el.style.border` on
+// every change. Defaults match CALayer-ish behavior: missing color =
+// black, missing width = 1px. Issue #185 Phase B closure.
+const __perryBorderState = new Map();
+function __perry_apply_border(h) {
+  const el = uiGet(h);
+  if (!el) return;
+  const s = __perryBorderState.get(h) || {};
+  const color = s.color || [0, 0, 0, 1];
+  const width = s.width != null ? s.width : 1;
+  const [r, g, b, a] = color;
+  el.style.border = `${width}px solid rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
+}
+function perry_ui_widget_set_border_color(h, r, g, b, a) {
+  const s = __perryBorderState.get(h) || {};
+  s.color = [r, g, b, a];
+  __perryBorderState.set(h, s);
+  __perry_apply_border(h);
+}
+function perry_ui_widget_set_border_width(h, width) {
+  const s = __perryBorderState.get(h) || {};
+  s.width = width;
+  __perryBorderState.set(h, s);
+  __perry_apply_border(h);
+}
 // @dom shadow
 // Drop shadow (issue #185 Phase B closure 2). Same arg shape as the
 // Apple CALayer twin — `(r,g,b,a)` is shadow color, `blur` is shadow
@@ -212,6 +241,13 @@ function perry_ui_widget_set_shadow(h, r, g, b, a, blur, offsetX, offsetY) {
   if (!el) return;
   el.style.boxShadow = `${offsetX}px ${offsetY}px ${blur}px rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
 }
+// @dom widget-state
+function perry_ui_set_opacity(h, opacity) { const el = uiGet(h); if (el) el.style.opacity = opacity; }
+function perry_ui_set_enabled(h, enabled) {
+  // On a Toggle the checkbox is the control: disabling its wrapper leaves the keyboard working.
+  const el = uiGet(h); if (el) { (el._inp || el).disabled = !enabled; el.style.pointerEvents = enabled ? "" : "none"; el.style.opacity = enabled ? "" : "0.5"; }
+}
+function perry_ui_set_tooltip(h, text) { const el = uiGet(h); if (el) el.title = text || ""; }
 // @dom max-width
 function perry_ui_widget_set_max_width(h, maxWidth) {
     if (!Number.isFinite(maxWidth) || maxWidth < 0) return;

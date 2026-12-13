@@ -1,7 +1,7 @@
 // Compile the documentation examples unchanged and exercise the real guest imports.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { chromium, webkit } = require("playwright-core");
@@ -72,6 +72,29 @@ const examples = {
       padding: "16px 24px", borderRadius: "12px", boxShadow: "rgba(0, 0, 0, 0.25) 0px 4px 12px 0px",
     });
   },
+  async "styling/style_props"(page) {
+    await styles(page.getByRole("button", { name: "Save" }), {
+      borderTopWidth: "1px", borderTopStyle: "solid", borderTopColor: "rgba(0, 0, 0, 0.1)", opacity: "0.95",
+    });
+  },
+  async "styling/button_inline_style"(page) {
+    const save = page.getByRole("button", { name: "Save" });
+    await styles(save, { borderTopWidth: "1px", borderTopColor: "rgba(0, 0, 0, 0.1)", pointerEvents: "auto" });
+    assert.equal(await save.getAttribute("title"), "Save the current document");
+    assert.equal(await save.isEnabled(), true);
+    await save.click();
+    await page.locator("#output", { hasText: "saved" }).waitFor({ state: "attached" });
+  },
+  async disabled(page) {
+    const button = page.getByRole("button", { name: "Disabled" });
+    await button.waitFor();
+    assert.equal(await button.isDisabled(), true);
+    await styles(button, { opacity: "0.5", pointerEvents: "none" });
+    await button.evaluate(element => element.click());
+    await page.getByRole("button", { name: "Report" }).click();
+    await page.locator("#output", { hasText: "reported" }).waitFor({ state: "attached" });
+    assert.equal((await page.locator("#output").textContent()).trim(), "reported");
+  },
   async "styling/stack_inline_style"(page) {
     const stacks = page.locator("#perry-root > div > div");
     await styles(stacks.first(), {
@@ -119,8 +142,16 @@ async function main() {
   const compiler = resolve(process.env.PERRY_BIN || join(__dirname, "../target/release/perry"));
   const root = mkdtempSync(join(tmpdir(), "perry-styles-"));
   try {
+    const disabled = join(root, "disabled.ts");
+    writeFileSync(disabled, `
+import { App, Button, VStack } from "perry/ui";
+App({ title: "Disabled", width: 320, height: 240, body: VStack(8, [
+  Button("Disabled", () => { console.log("unexpected"); }, { enabled: false }),
+  Button("Report", () => { console.log("reported"); }, { enabled: true }),
+]) });
+`);
     for (const name of Object.keys(examples)) {
-      const source = join(__dirname, "../docs/examples/ui", name + ".ts");
+      const source = name === "disabled" ? disabled : join(__dirname, "../docs/examples/ui", name + ".ts");
       execFileSync(compiler, ["compile", "--no-cache", source, "--target", "web-runtime",
         "-o", join(root, name)], { cwd: root, timeout: 120000, stdio: "inherit" });
     }

@@ -37,6 +37,9 @@ with the same command and a fresh output directory. The adapter supports:
 - `setPadding` (one value or top, left, bottom, right), `setCornerRadius`,
   `widgetSetBackgroundColor` and `widgetSetShadow`. The same setters handle
   these styles in stack literals.
+- `widgetSetBorderColor`, `widgetSetBorderWidth`, `widgetSetOpacity`,
+  `widgetSetEnabled` and `widgetSetTooltip`. Enabling a widget clears an opacity
+  set before it, as in the legacy web backend.
 - `widgetSetMaxWidth`, which centers the widget and includes padding in its
   width limit. See `docs/examples/ui/layout/max-width.ts`.
 
@@ -76,6 +79,6 @@ This tests the import seam, not guest State, GC or the compiler.
 `PERRY_BIN` (default: `target/release/perry`) and exercises guest callbacks in both browsers.
 `node scripts/web_runtime_layout.cjs` compiles nested stacks and checks
 child order, zero and nonzero gaps, equal spacer growth and the guest callback.
-`node scripts/web_runtime_styles.cjs` compiles seven unmodified examples and checks
+`node scripts/web_runtime_styles.cjs` compiles nine unmodified examples and checks
 divider placement, responsive width, dynamic colors before and after clicks,
 computed styles and counter interactions.

@@ -4368,34 +4368,7 @@ function perry_ui_set_frame(h, width, height) {
 function perry_ui_set_border(h, width, r, g, b, a) {
   const el = uiGet(h); if (el) el.style.border = `${width}px solid rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
 }
-// Joint border state for the Apple-style split setters
-// (`widgetSetBorderColor` / `widgetSetBorderWidth`). CSS won't render a
-// border unless style + color + width are all set in the same rule, so
-// we cache (color, width) per handle and re-apply `el.style.border` on
-// every change. Defaults match CALayer-ish behavior: missing color =
-// black, missing width = 1px. Issue #185 Phase B closure.
-const __perryBorderState = new Map();
-function __perry_apply_border(h) {
-  const el = uiGet(h);
-  if (!el) return;
-  const s = __perryBorderState.get(h) || {};
-  const color = s.color || [0, 0, 0, 1];
-  const width = s.width != null ? s.width : 1;
-  const [r, g, b, a] = color;
-  el.style.border = `${width}px solid rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
-}
-function perry_ui_widget_set_border_color(h, r, g, b, a) {
-  const s = __perryBorderState.get(h) || {};
-  s.color = [r, g, b, a];
-  __perryBorderState.set(h, s);
-  __perry_apply_border(h);
-}
-function perry_ui_widget_set_border_width(h, width) {
-  const s = __perryBorderState.get(h) || {};
-  s.width = width;
-  __perryBorderState.set(h, s);
-  __perry_apply_border(h);
-}
+// @dom border
 // Text decoration (issue #185 Phase B closure). 0=none, 1=underline,
 // 2=strikethrough. CSS `text-decoration` values map cleanly.
 function perry_ui_text_set_decoration(h, decoration) {
@@ -4463,12 +4436,7 @@ function perry_ui_stack_set_alignment(h, alignment) {
   if (value) el.style.alignItems = value;
 }
 // @dom shadow
-function perry_ui_set_opacity(h, opacity) { const el = uiGet(h); if (el) el.style.opacity = opacity; }
-function perry_ui_set_enabled(h, enabled) {
-  // On a Toggle the checkbox is the control: disabling its wrapper leaves the keyboard working.
-  const el = uiGet(h); if (el) { (el._inp || el).disabled = !enabled; el.style.pointerEvents = enabled ? "" : "none"; el.style.opacity = enabled ? "" : "0.5"; }
-}
-function perry_ui_set_tooltip(h, text) { const el = uiGet(h); if (el) el.title = text || ""; }
+// @dom widget-state
 // On a Toggle the name goes on the checkbox: a screen reader ignores one on its wrapper.
 function perry_ui_widget_set_accessibility_label(h, text) {
   const el = uiGet(h); if (el) (el._inp || el).setAttribute("aria-label", String(text));
