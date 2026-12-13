@@ -48,6 +48,13 @@ async function check(engine, horizontal) {
         return BigInt(address);
       }
 
+      // Rust passes UTF-8 slices and allocates its node IDs from 2^30.
+      function slice(address, text) {
+        const bytes = new TextEncoder().encode(text);
+        new Uint8Array(memory.buffer, address, bytes.length).set(bytes);
+        return [address, bytes.length];
+      }
+
       const ui = createWebDomImports({
         getMemory: () => memory,
         resolveCallback(handle) {
@@ -64,7 +71,11 @@ async function check(engine, horizontal) {
       ui.perry_ui_text_set_font_family(label, put(256, "Ménlo"));
       ui.perry_ui_text_set_color(label, 1, 0.5, 0, 0.5);
       ui.perry_ui_widget_set_edge_insets(label, 1, 2, 3, 4);
-      const button = ui.perry_web_button_create(put(128, "Increment"), 17);
+      const node = 2 ** 30;
+      ui.perry_dom_create(node, ...slice(128, "button"));
+      ui.perry_dom_set_text(node, ...slice(136, "Increment"));
+      ui.perry_dom_listen(node, 0, 17);
+      const button = BigInt(node);
       const stack = horizontal ? ui.perry_ui_hstack_create(12) : ui.perry_ui_vstack_create(16);
       const handles = [stack, label, button];
       ui.perry_ui_widget_add_child(stack, label);
@@ -101,7 +112,7 @@ async function check(engine, horizontal) {
       const { env } = new Function("getGuest", session)(() => null);
       const before = uiHandles.size;
       const messages = [
-        () => env.perry_web_button_create(0n, 0),
+        () => env.perry_dom_listen(2 ** 30, 0, 0),
         () => env.perry_web_toggle_create(0n, 0),
         () => env.perry_web_slider_create(0, 1, 0),
       ].map(create => { try { create(); } catch (error) { return error.message; } });

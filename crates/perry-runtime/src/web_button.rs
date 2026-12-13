@@ -3,20 +3,9 @@ use crate::{gc, web_state, StringHeader};
 
 #[link(wasm_import_module = "env")]
 unsafe extern "C" {
-    fn perry_web_button_create(label: i64, callback: i32) -> i64;
     fn perry_web_toggle_create(label: i64, callback: i32) -> i64;
     fn perry_web_slider_create(min: f64, max: f64, callback: i32) -> i64;
     fn perry_web_textfield_create(placeholder: i64, callback: i32) -> i64;
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_create(label: i64, callback: f64) -> i64 {
-    labeled(
-        label,
-        callback,
-        web_state::Control::Button,
-        perry_web_button_create,
-    )
 }
 
 #[unsafe(no_mangle)]

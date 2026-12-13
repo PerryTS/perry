@@ -16,7 +16,8 @@ The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
 The legacy HTML backend and web-runtime use the same DOM functions for
-App, VStack, HStack, Spacer, Divider, Text and Button. For a horizontal counter,
+App, VStack, HStack, Spacer, Divider and Text. web-runtime builds Button in
+Rust from [DOM primitives](#dom-primitives). For a horizontal counter,
 import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
 
 ```typescript,no-test
@@ -57,11 +58,11 @@ functions for the Wasm `env` namespace, not a complete import object.
   titles and font families are copied from guest strings during each call.
   No view is cached across memory growth.
 - `resolveCallback(id)` returns a zero-argument host function for an opaque
-  i32 ID. The guest retains the closure before importing
-  `perry_web_button_create(label, id)`. The host owns invocation and release;
-  the button stores only the function, never a boxed guest value. A removed
-  subtree releases its buttons unless they are reattached before the observer
-  runs. Unrelated removals do not affect buttons waiting to be mounted.
+  i32 ID. The guest retains the closure before listening on a node with that ID.
+  The host owns invocation and release; the element stores only the function,
+  never a boxed guest value. A removed subtree releases its buttons unless they
+  are reattached before the observer runs. Unrelated removals do not affect
+  buttons waiting to be mounted.
 - `onRun(app)` receives the i64 app handle when the guest runs the app.
   The loader owns event-loop handoff.
 
@@ -70,6 +71,26 @@ follows `perry-dispatch` for `Text`, `textSetString` and `widgetAddChild`.
 Native lowering sends the stack spacing, individual children and app body
 separately. Rust owns State and sends updated text through
 `perry_ui_text_set_string`; the DOM does not evaluate bindings.
+
+## DOM primitives
+
+web-runtime writes its Rust widgets to the DOM through imports that return
+nothing:
+
+| Import | Effect |
+|---|---|
+| `perry_dom_create(node, tag)` | Creates a detached element. |
+| `perry_dom_set_text(node, text)` | Replaces the element's text content. |
+| `perry_dom_listen(node, kind, listener)` | Calls callback ID `listener` on an event. Kind 0 is a click; ID 0 fails. |
+
+`node`, `kind` and `listener` are i32. `tag` and `text` are each a `(ptr, len)`
+pair naming UTF-8 bytes in guest memory, copied during the call. Rust allocates
+node IDs from 2^30 and the host stores the element in the `ui_dom.js` handle
+table, so the shared style and child functions accept these widgets too.
+
+Widget behavior is in `crates/perry-runtime/src/web_ui/mod.rs`, written against
+the small `Host` interface. Tag names, node IDs and the imports are in
+`web_ui/dom.rs`, the web implementation of that interface.
 
 With `playwright-core` on Node's module path and Chromium and WebKit
 installed, run `node scripts/web_dom_smoke.cjs`. It clicks Increment in

@@ -25,10 +25,13 @@ async function check(engine, output) {
             const instantiate = WebAssembly.instantiate;
             WebAssembly.instantiate = (module, imports) => {
                 const env = imports.env;
-                const create = env.perry_web_button_create;
+                const create = env.perry_dom_create;
                 const add = env.perry_ui_widget_add_child;
                 let pending;
-                env.perry_web_button_create = (...args) => (pending = create(...args));
+                env.perry_dom_create = (node, ...args) => {
+                    pending = BigInt(node);
+                    create(node, ...args);
+                };
                 env.perry_ui_widget_add_child = (parent, child) => {
                     if (child !== pending) return add(parent, child);
                     window.mountButton = () => add(parent, child);
