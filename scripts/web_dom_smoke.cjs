@@ -96,6 +96,21 @@ async function check(engine, horizontal) {
       const css = getComputedStyle(el);
       return [css.fontSize, css.fontWeight, css.fontFamily, css.color, css.padding];
     }), ["22px", "700", "Ménlo", "rgba(255, 127, 0, 0.5)", "1px 4px 3px 2px"]);
+    // A null callback ID fails in the real session resolver, before any element exists.
+    const failures = await page.evaluate(session => {
+      const { env } = new Function("getGuest", session)(() => null);
+      const before = uiHandles.size;
+      const messages = [
+        () => env.perry_web_button_create(0n, 0),
+        () => env.perry_web_toggle_create(0n, 0),
+        () => env.perry_web_slider_create(0, 1, 0),
+      ].map(create => { try { create(); } catch (error) { return error.message; } });
+      return { messages, created: uiHandles.size - before };
+    }, source("perry/src/commands/compile/run_pipeline/dom-session.js"));
+    assert.deepEqual(failures, {
+      messages: ["Button", "Toggle", "Slider"].map(kind => `Cannot retain ${kind} callback`),
+      created: 0,
+    });
     console.log(engine.name() + (horizontal ? " HStack" : "") + ": Count: 0 → Count: 1");
   } finally {
     await browser.close();

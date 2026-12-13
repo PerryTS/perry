@@ -213,3 +213,55 @@ fn button_dispatch_updates_bound_text_and_revokes_listener_handles() {
     perry_ui_state_set(state, 17.0);
     assert!(EVENTS.take().is_empty());
 }
+
+extern "C" fn write_control(_: *const ClosureHeader, _: JsThis, arg: f64) -> f64 {
+    perry_ui_state_set(STATE.get(), arg);
+    0.0
+}
+
+#[test]
+fn typed_events_survive_collection_and_reentrant_release() {
+    static WRITE: JsFunctionInfo =
+        JsFunctionInfo::of(write_control as JsBody1<ClosureHeader>).with_declared(1);
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let state = perry_ui_state_create(42.0);
+    STATE.set(state);
+    let handler = callback(&WRITE);
+    let toggle = retain(handler, Control::Toggle);
+    let slider = retain(
+        handler,
+        Control::Slider {
+            min: -2.0,
+            max: 1.0,
+        },
+    );
+    assert_eq!(roots(handler), 1);
+    gc::gc_collect_minor();
+    assert_eq!(roots(handler), 0);
+    assert_eq!(perry_web_callback_invoke(toggle), 0);
+    assert_eq!(perry_web_control_invoke(toggle, 0.5), 0);
+    assert_eq!(
+        perry_web_control_invoke(slider, f64::from_bits(value::TAG_TRUE)),
+        0
+    );
+    assert_eq!(perry_web_control_invoke(slider, 2.0), 0);
+    assert_eq!(perry_ui_state_get(state), 42.0);
+    for (input, expected) in [(1.0, value::TAG_TRUE), (0.0, value::TAG_FALSE)] {
+        assert_eq!(perry_web_control_invoke(toggle, input), 1);
+        assert_eq!(perry_ui_state_get(state).to_bits(), expected);
+    }
+    assert_eq!(perry_web_callback_release(toggle), 1);
+    assert_eq!(perry_web_control_invoke(toggle, 1.0), 0);
+    assert_eq!(perry_web_control_invoke(slider, -1.25), 1);
+    assert_eq!(perry_ui_state_get(state), -1.25);
+    perry_ui_state_on_change(state, callback(&OBSERVE));
+    assert_eq!(perry_web_control_invoke(slider, 1.0), 1);
+    assert_eq!(EVENTS.take(), ["1"]);
+    assert_eq!(perry_web_state_release(state), 0);
+    perry_web_dispose();
+    assert_eq!(perry_web_control_invoke(slider, 0.0), 0);
+}

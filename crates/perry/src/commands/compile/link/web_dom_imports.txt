@@ -19,3 +19,5 @@ perry_ui_widget_set_edge_insets
 perry_ui_widget_set_max_width
 perry_ui_widget_set_shadow
 perry_web_button_create
+perry_web_slider_create
+perry_web_toggle_create

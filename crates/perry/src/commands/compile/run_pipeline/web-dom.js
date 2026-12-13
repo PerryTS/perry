@@ -1,7 +1,7 @@
 // Inline after ui_dom.js in the loader's scope. Unlike the legacy bridge, the
 // host only receives callable functions from the guest callback resolver.
-function callWasmClosure(callback) {
-  return callback();
+function callWasmClosure(callback, ...args) {
+  return callback(...args);
 }
 
 // The shared font-weight conversion uses the legacy runtime's Math alias.
@@ -97,6 +97,13 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       const invoke = resolveCallback(callbackId);
       if (typeof invoke !== "function") throw new TypeError("Expected a callable Button handler");
       return BigInt(perry_ui_button_create(text, invoke));
+    },
+    perry_web_toggle_create(label, callbackId) {
+      return BigInt(perry_ui_toggle_create(readString(label), resolveCallback(callbackId, "Toggle")));
+    },
+    perry_web_slider_create(min, max, callbackId) {
+      // The shared helper defaults a falsy maximum to 100. Preserve an explicit zero.
+      return BigInt(perry_ui_slider_create(min, String(max), resolveCallback(callbackId, "Slider")));
     },
     perry_ui_app_create(title, width, height) {
       return BigInt(perry_ui_app_create(readString(title), width, height));

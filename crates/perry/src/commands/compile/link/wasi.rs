@@ -393,6 +393,7 @@ pub(crate) fn link_wasi(
         args.push(format!("--allow-undefined-file={}", file.path().display()));
         for symbol in [
             "perry_web_callback_invoke",
+            "perry_web_control_invoke",
             "perry_web_callback_release",
             "perry_web_dispose",
         ] {

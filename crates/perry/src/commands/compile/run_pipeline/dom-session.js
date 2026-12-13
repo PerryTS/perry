@@ -1,17 +1,17 @@
 // Imported callbacks carry registry IDs. Queue them until the guest has
 // unwound, including when a timer or another callback suspends in JSPI.
-const clicks = [];
+const events = [];
 const detached = [];
 let timer, busy = false, disposed = false, ready = false;
 let finish, fail;
-let invoke, turn;
+let invoke, invokeControl, turn;
 const env = createWebDomImports({
     getMemory: () => getGuest().memory,
-    resolveCallback(id) {
-        if (!id) throw new Error("Cannot retain Button callback");
-        const callback = () => {
+    resolveCallback(id, kind = "Button") {
+        if (!id) throw new Error(`Cannot retain ${kind} callback`);
+        const callback = value => {
             if (disposed) return;
-            clicks.push(id);
+            events.push({ id, value });
             schedule(0);
         };
         callback.id = id;
@@ -49,7 +49,7 @@ function stop(event) {
     ready = false;
     for (const element of uiHandles.values()) element._perryCallback = undefined;
     uiHandles.clear();
-    clicks.length = detached.length = 0;
+    events.length = detached.length = 0;
     try {
         getGuest().perry_web_dispose();
         finish();
@@ -64,7 +64,11 @@ async function pump() {
     let delay = -1;
     try {
         while (detached.length) guest.perry_web_callback_release(detached.pop());
-        if (clicks.length) await invoke(clicks.shift());
+        if (events.length) {
+            const { id, value } = events.shift();
+            if (value === undefined) await invoke(id);
+            else await invokeControl(id, value);
+        }
         if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
     } catch (error) {
         disposed = true;
@@ -72,7 +76,7 @@ async function pump() {
     } finally {
         busy = false;
         if (disposed || !guest.js_event_loop_host_driven()) stop();
-        else if (clicks.length || detached.length) schedule(0);
+        else if (events.length || detached.length) schedule(0);
         else if (delay >= 0) schedule(delay);
     }
 }
@@ -81,6 +85,7 @@ function start() {
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return;
     invoke = WebAssembly.promising(guest.perry_web_callback_invoke);
+    invokeControl = WebAssembly.promising(guest.perry_web_control_invoke);
     turn = WebAssembly.promising(guest.perry_web_loop_turn);
     return new Promise((resolve, reject) => {
         finish = resolve;

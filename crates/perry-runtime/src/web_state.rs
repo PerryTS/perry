@@ -9,6 +9,13 @@ mod tests;
 
 type Callback = Rc<Cell<f64>>;
 
+#[derive(Clone, Copy)]
+pub(crate) enum Control {
+    Button,
+    Toggle,
+    Slider { min: f64, max: f64 },
+}
+
 #[derive(Default)]
 struct State {
     value: f64,
@@ -21,7 +28,7 @@ struct State {
 struct Registry {
     last_id: i32,
     states: BTreeMap<i64, State>,
-    buttons: BTreeMap<i32, Callback>,
+    controls: BTreeMap<i32, (Control, Callback)>,
     callbacks: Vec<Callback>,
 }
 
@@ -175,6 +182,10 @@ pub extern "C" fn perry_web_state_release(handle: i64) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_retain(callback: f64) -> i32 {
+    retain(callback, Control::Button)
+}
+
+pub(crate) fn retain(callback: f64, control: Control) -> i32 {
     if !is_callback(callback) {
         return 0;
     }
@@ -182,14 +193,18 @@ pub extern "C" fn perry_web_callback_retain(callback: f64) -> i32 {
     with_registry_mut(|ui| {
         let Some(id) = ui.issue() else { return 0 };
         let slot = ui.retain(callback);
-        ui.buttons.insert(id, slot);
+        ui.controls.insert(id, (control, slot));
         id
     })
 }
 
+fn lookup(id: i32) -> Option<(Control, f64)> {
+    with_registry(|ui| ui.controls.get(&id).map(|(kind, slot)| (*kind, slot.get())))
+}
+
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
-    let Some(callback) = with_registry(|ui| ui.buttons.get(&id).map(|c| c.get())) else {
+    let Some((Control::Button, callback)) = lookup(id) else {
         return 0;
     };
     invoke(callback, None);
@@ -197,9 +212,25 @@ pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_control_invoke(id: i32, input: f64) -> i32 {
+    let Some((control, callback)) = lookup(id) else {
+        return 0;
+    };
+    // Never let an untrusted NaN payload become a guest pointer.
+    let argument = match control {
+        Control::Toggle if input == 0.0 => f64::from_bits(value::TAG_FALSE),
+        Control::Toggle if input == 1.0 => f64::from_bits(value::TAG_TRUE),
+        Control::Slider { min, max } if input.is_finite() && (min..=max).contains(&input) => input,
+        _ => return 0,
+    };
+    invoke(callback, Some(argument));
+    1
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_release(id: i32) -> i32 {
     with_registry_mut(|ui| {
-        let removed = ui.buttons.remove(&id).is_some();
+        let removed = ui.controls.remove(&id).is_some();
         ui.prune();
         i32::from(removed)
     })
