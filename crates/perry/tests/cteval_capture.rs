@@ -246,6 +246,43 @@ fn an_imaged_function_object_names_its_info_in_the_program() {
     );
 }
 
+/// A width table (Freehand's `text/width.js`): integer element reads of a
+/// module-global `Uint8Array` under bitwise operators (`plane[p] | FLAG`)
+/// lower to the int lane (R-TA-I32-LEAF), whose guard exit is the complete
+/// keyed read `js_dyn_index_get`. That exit is declared pure, so the module
+/// is imaged. Before, the undeclared exit tripped it
+/// (`trip:js_dyn_index_get`) and the table was built at every start.
+#[test]
+fn an_integer_typed_array_read_under_a_bitwise_operator_is_imaged() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (tsv, _txt, stdout) = compile(
+        dir.path(),
+        &[
+            (
+                "widths.ts",
+                "const FLAG = 4;\nconst ranges = [0x20, 0x7e, 2, 0x2600, 0x26ff, FLAG];\nexport const plane = new Uint8Array(0x10000).fill(1);\nfunction mark(start: number, end: number, kind: number): void {\n  for (let p = start; p <= Math.min(end, 0xffff); p++) {\n    plane[p] = kind === FLAG ? plane[p] | FLAG : kind;\n  }\n}\nfor (let i = 0; i < ranges.length; i += 3) {\n  mark(ranges[i] | 0, ranges[i + 1] | 0, ranges[i + 2] | 0);\n}\nexport function kindOf(c: number): number {\n  return c < 0x10000 ? plane[c] | 0 : 1;\n}\n",
+            ),
+            (
+                "main.ts",
+                "import { kindOf } from \"./widths\";\nconsole.log(kindOf(0x41), kindOf(0x2601), kindOf(0x3000));\n",
+            ),
+        ],
+    );
+    assert_eq!(stdout, "2 5 1\n");
+    assert_eq!(verdict(&tsv, "widths_ts")[1], "yes", "{tsv}");
+    assert_eq!(image_status(dir.path(), "widths_ts"), "imaged");
+    let verify = Command::new(dir.path().join("main_bin"))
+        .current_dir(dir.path())
+        .env("PERRY_CTEVAL_VERIFY", "1")
+        .output()
+        .expect("run binary (verify)");
+    let err = String::from_utf8_lossy(&verify.stderr);
+    assert!(
+        verify.status.success() && err.contains("attached roots") && err.contains("diffs 0"),
+        "{err}"
+    );
+}
+
 /// A candidate init that throws marks only its own module: the capture goes
 /// on and images the others.
 #[test]
