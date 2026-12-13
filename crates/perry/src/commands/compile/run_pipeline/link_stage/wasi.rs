@@ -77,9 +77,11 @@ pub(super) fn link(
         } else {
             super::super::super::link::wasi::link_wasi(
                 flavour,
-                web_runtime,
-                web_loop,
-                web_loop && ctx.needs_ui,
+                super::super::super::link::wasi::WebRuntime {
+                    host: web_runtime,
+                    event_loop: web_loop,
+                    dom: web_loop && ctx.needs_ui,
+                },
                 &obj_paths,
                 &runtime_lib,
                 &exe_path,
