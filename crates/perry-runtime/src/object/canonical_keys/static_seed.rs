@@ -83,7 +83,7 @@ pub(crate) unsafe fn from_static_layout(
             }
             let node = &t.nodes[parent as usize];
             if node.published {
-                let existing = CanonicalKeys::new(node.addr as *mut ArrayHeader, count, parent);
+                let existing = weak_hit(node.addr, count, parent);
                 t.note_reached(parent);
                 return existing;
             }
@@ -191,7 +191,7 @@ pub(crate) unsafe fn link_image_list(
             }
             let node = &t.nodes[parent as usize];
             if node.published {
-                let existing = CanonicalKeys::new(node.addr as *mut ArrayHeader, count, parent);
+                let existing = weak_hit(node.addr, count, parent);
                 t.note_reached(parent);
                 return existing;
             }
@@ -343,7 +343,7 @@ pub(crate) unsafe fn seed_image_node_keys(
             broken_seed_image("a seed's node is not as long as its list");
         }
         if found.published {
-            let existing = CanonicalKeys::new(found.addr as *mut ArrayHeader, count, id);
+            let existing = weak_hit(found.addr, count, id);
             t.note_reached(id);
             return existing;
         }
