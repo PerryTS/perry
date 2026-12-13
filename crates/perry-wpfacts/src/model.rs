@@ -3380,12 +3380,13 @@ pub struct Model {
     /// runtime's; it reaches `esc_raise` only when the program may register
     /// a process listener, which is handed the value.
     pub host_report: NodeId,
-    /// W-HOST: what the realm's `process.emit` hands process listeners
-    /// beside reports (the `worker` event's Worker, worker_surface.rs
-    /// `emit_process_worker_event`). No reader of its own: it reaches
-    /// The `worker`, `warning` and `message` listeners of a registration
-    /// (R-PROCLISTEN, `builtins::process_listener_registered`) and, once
-    /// unknown code holds the realm, `esc_raise`.
+    /// W-HOST: the process object's `[[ProcessEvent]]`, what the realm emits
+    /// on it beside reports: the `worker` event's Worker (worker_surface.rs
+    /// `emit_process_worker_event`) and the object a program hands
+    /// `process.emitWarning` (declared at its body, env_misc.rs). No reader
+    /// of its own: it reaches the `worker` and `warning` listeners of a
+    /// registration (R-PROCLISTEN, `builtins::process_listener_registered`)
+    /// and, once unknown code holds the realm, `esc_raise`.
     pub process_event: NodeId,
     /// R-PROCLISTEN: the promises the runtime may name to a rejection
     /// listener (promise/rejection.rs `report_unhandled` and

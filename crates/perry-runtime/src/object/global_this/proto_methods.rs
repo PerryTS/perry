@@ -383,7 +383,7 @@ fn install_function_restricted_accessors(proto_obj: *mut ObjectHeader) {
     }
 }
 
-const RESTRICTED_ACCESS: &[u8] = b"'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+pub(crate) const RESTRICTED_ACCESS: &[u8] = b"'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
 extern "C" fn function_restricted_getter_thunk(
     _closure: *const crate::closure::ClosureHeader,

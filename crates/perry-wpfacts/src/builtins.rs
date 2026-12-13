@@ -128,6 +128,8 @@ pub(crate) use intrinsic::receivers::{
 pub(crate) use intrinsic::writes::intrinsic_miss_on;
 pub use intrinsic::writes::intrinsic_written;
 use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
+#[cfg(test)]
+pub(crate) use loads::declared_any;
 pub use loads::*;
 pub(crate) use members::realm_parent_constructor;
 pub use members::Family;
