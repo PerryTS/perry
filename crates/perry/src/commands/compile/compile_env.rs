@@ -209,6 +209,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_STRRX",
     "PERRY_FACTS_SUPPRESS_BIRTH",
     "PERRY_FACTS_SYMCHAIN",
+    "PERRY_FACTS_TA_ELEMENTS",
     "PERRY_FACTS_THROWEXT",
     "PERRY_FACTS_TOPCALLEE",
     "PERRY_FACTS_TYPED_ARRAY_SITES",
@@ -314,6 +315,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_LL_RS4GC_MAX_INSTRS",
     "PERRY_LL_SIZE_OPT",
     "PERRY_LOCKDOWN",
+    "PERRY_LOOP_NOPOLL",
     "PERRY_LOOP_POLL_DIAG",
     "PERRY_LOOP_PROPERTY_HOIST",
     "PERRY_MACOS_SYSROOT",
@@ -371,6 +373,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_REST_PUSH_FILL",
     "PERRY_REST_TIERS",
     "PERRY_RUNTIME_DIR",
+    "PERRY_SEED_IMAGE_VERIFY",
     "PERRY_SEGVIEW",
     "PERRY_SHIFT_COUNT_MASK",
     "PERRY_SIG_NUMBER_INDEX",
@@ -1053,6 +1056,18 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_VALUE_RECORDS_TRACE",
         "Prints the value-record ledger and layouts to stderr; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_CTEVAL_OUT",
+        "Read only by the running program's runtime; the compiler sets it on the capture run and never reads it.",
+    ),
+    (
+        "PERRY_LOOP_NOPOLL_DIAG",
+        "Prints lowering diagnostics; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_TA_INT_SABOTAGE",
+        "Test-only typed-element negative control under cfg(test).",
     ),
 ];
 
