@@ -1,0 +1,21 @@
+object delete: throw TypeError: Cannot delete built-in member Object.prototype.__proto__: built-in objects are read-only in a compiled program
+object define: throw TypeError: Cannot redefine built-in member Object.prototype.__proto__: built-in objects are read-only in a compiled program
+object reflect: ok false
+array define: throw TypeError: Cannot add member Array.prototype.__proto__: built-in objects are read-only in a compiled program
+array define computed: throw TypeError: Cannot add member Array.prototype.__proto__: built-in objects are read-only in a compiled program
+array defineProperties: throw TypeError: Cannot add member Array.prototype.__proto__: built-in objects are read-only in a compiled program
+array reflect: ok false
+array defineGetter: throw TypeError: Cannot add member Array.prototype.__proto__: built-in objects are read-only in a compiled program
+array defineSetter: throw TypeError: Cannot add member Array.prototype.__proto__: built-in objects are read-only in a compiled program
+map define: throw TypeError: Cannot add member Map.prototype.__proto__: built-in objects are read-only in a compiled program
+promise define: throw TypeError: Cannot add member Promise.prototype.__proto__: built-in objects are read-only in a compiled program
+string define: throw TypeError: Cannot add member String.prototype.__proto__: built-in objects are read-only in a compiled program
+function define: throw TypeError: Cannot add member Function.prototype.__proto__: built-in objects are read-only in a compiled program
+map reflect: ok false
+array assign primitive: ok true
+array own keys: ok false
+map own keys: ok false
+array setter: ok true
+map setter: ok true
+plain define: ok __proto__ 7
+map other member: ok 3
