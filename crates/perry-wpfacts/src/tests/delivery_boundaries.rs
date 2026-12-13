@@ -161,7 +161,7 @@ fn interleaved_pages_preserve_live_chains_and_release_empty_pages() {
         delta.clear();
     }
     assert_eq!(queue.retained_bytes(), 0);
-    assert_eq!(std::mem::size_of::<Pending>(), 16);
+    assert_eq!(std::mem::size_of::<Pending>(), 12);
 }
 #[test]
 fn duplicate_registration_preserves_pending_batch_work() {

@@ -44,7 +44,7 @@ pub(crate) fn member_op_facts(
                     let array_only = o.op.starts_with("Array")
                         && set.prims == 0
                         && !set.toks.is_empty()
-                        && !all.iter().any(|&n| m.nodes[n as usize].dropped)
+                        && !all.iter().any(|&n| m.nodes[n as usize].dropped())
                         && set.toks.iter().all(|&t| exact_array(m, t));
                     // Native pushes use the exact certificates consumed by
                     // folded_builtin_override::native_push_call / try_lower:

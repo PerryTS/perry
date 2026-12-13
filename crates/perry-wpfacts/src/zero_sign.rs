@@ -459,7 +459,7 @@ pub(crate) fn solve(m: &mut Model) -> u32 {
         known.push(f.ret);
     }
     for (i, nd) in m.nodes.iter().enumerate() {
-        if nd.param || nd.result {
+        if nd.param() || nd.result() {
             known.push(i as NodeId);
         }
         for c in nd.cons.iter() {

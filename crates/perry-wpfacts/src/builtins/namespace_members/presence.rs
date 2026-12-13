@@ -40,7 +40,7 @@ pub(crate) fn global_declared_unwritten(m: &Model, t: Tok, a: Atom) -> bool {
     let empty = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     let stored = [BuiltinNs::GlobalThis, BuiltinNs::Other]
@@ -110,7 +110,7 @@ pub(crate) fn global_declared_accessor_unreplaced(m: &Model, t: Tok, a: Atom) ->
     }
     let empty = |n: NodeId| {
         let nd = &m.nodes[n as usize];
-        nd.dropped || (nd.pts.is_empty() && nd.prim == 0)
+        nd.dropped() || (nd.pts.is_empty() && nd.prim == 0)
     };
     let any_stored = m
         .global_any_fields
@@ -368,7 +368,7 @@ fn builtin_value_untouched(m: &Model, t: Tok, a: Atom) -> bool {
     let holds_nothing = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     holds_nothing(m.fields.get(&(t, a)))

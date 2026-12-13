@@ -98,7 +98,7 @@ impl Model {
             return true;
         };
         let n = &self.nodes[k as usize];
-        n.dropped || !n.pts.is_empty() || n.prim & (prim::STR | prim::SYMBOL) != 0
+        n.dropped() || !n.pts.is_empty() || n.prim & (prim::STR | prim::SYMBOL) != 0
     }
 
     /// Record a write under `key` (`None`: a definition or prototype change

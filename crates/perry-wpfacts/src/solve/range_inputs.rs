@@ -11,7 +11,7 @@ impl Model {
         crate::model::Rg {
             num: nd.range,
             chr: nd.crange,
-            frac: nd.frac,
+            frac: nd.frac(),
         }
     }
 

@@ -382,6 +382,85 @@ impl Model {
         let node = &mut self.nodes[n as usize];
         node.strs = new;
         node.set_dstrs(true);
+        // Any string to a finite set (a reflective one): the node now holds
+        // only that set (`strs_join`). Successors may lack atoms it sent
+        // before: its next delivery is whole (`strs_delta`).
+        if strs_unrestricted(old) && !strs_unrestricted(new) {
+            node.strs_restart = self.strs_epoch;
+            node.strs_sent = STRS_NONE;
+        }
+        true
+    }
+
+    /// The atoms `cur` holds beyond `prev` (`Node::strs_sent`, the strings
+    /// last delivered along every edge), into `out`; true when a delivery
+    /// may send only them: both finite, and every atom of `prev` still in
+    /// `cur` (a node that went ⊤ and then reflective may have dropped one,
+    /// `strs_join`). Atoms gained only, no set interned.
+    pub(crate) fn strs_delta(&self, prev: StrSet, cur: StrSet, out: &mut Vec<Atom>) -> bool {
+        out.clear();
+        if prev == cur || prev & !STRS_RUN < STRS_SET0 || cur & !STRS_RUN < STRS_SET0 {
+            return false;
+        }
+        let (p, c) = (self.str_atoms(prev), self.str_atoms(cur));
+        let mut i = 0;
+        for &a in c {
+            match p.get(i) {
+                Some(&q) if q == a => i += 1,
+                Some(&q) if q < a => return false,
+                _ => out.push(a),
+            }
+        }
+        i == p.len() && !out.is_empty()
+    }
+
+    /// `join_strs(n, cur)` for a delivery from a node whose strings were
+    /// `prev` at its last delivery and are `cur` now, `delta` the atoms
+    /// `cur` gained (`strs_delta`). The receiver joined `prev` (or more) then.
+    /// A finite receiver holds the union of every set it joined since it
+    /// last went from any string to a finite set (`Node::strs_restart`):
+    /// from none or a finite set `strs_join` keeps every atom (a finite set
+    /// joined with any string is any string, or the set itself when it is
+    /// reflective; only any string joined with a reflective set drops what
+    /// the node held before). When that restart came before the source's
+    /// last delivery (an earlier `strs_epoch` than `strs_src_at`), the
+    /// receiver joined `prev` after it. So its atoms hold `prev`'s: its union with `cur`
+    /// is its union with `delta`, and each branch of `strs_join` gives the
+    /// same set (`delta` held iff `cur` held; a merge equal to `cur` is
+    /// `cur`'s id, one id per contents). Any other receiver joins `cur`.
+    pub(crate) fn join_strs_delta(&mut self, n: NodeId, cur: StrSet, delta: &[Atom]) -> bool {
+        let old = self.nodes[n as usize].strs;
+        if old & !STRS_RUN < STRS_SET0 || self.nodes[n as usize].strs_restart >= self.strs_src_at {
+            return self.join_strs(n, cur);
+        }
+        let run = (old | cur) & STRS_RUN;
+        let x = self.str_atoms(old);
+        let new = if old == cur || sorted_subset(delta, x) {
+            old | run
+        } else {
+            let mut v: Vec<Atom> = Vec::with_capacity(x.len() + delta.len());
+            let (mut i, mut j) = (0, 0);
+            while i < x.len() && j < delta.len() {
+                let (p, q) = (x[i], delta[j]);
+                if p <= q {
+                    i += 1;
+                    j += (p == q) as usize;
+                    v.push(p);
+                } else {
+                    j += 1;
+                    v.push(q);
+                }
+            }
+            v.extend_from_slice(&x[i..]);
+            v.extend_from_slice(&delta[j..]);
+            self.str_set(&v) | run
+        };
+        if new == old {
+            return false;
+        }
+        let node = &mut self.nodes[n as usize];
+        node.strs = new;
+        node.set_dstrs(true);
         true
     }
 
@@ -1207,7 +1286,7 @@ impl Model {
     pub(crate) fn no_frac_number(&mut self, x: NodeId, numeric: bool) -> bool {
         let (p, toks, rg, frac, cr) = {
             let nd = &self.nodes[x as usize];
-            (nd.prim, nd.pts.to_sorted(), nd.range, nd.frac, nd.crange)
+            (nd.prim, nd.pts.to_sorted(), nd.range, nd.frac(), nd.crange)
         };
         if p & prim::NUM != 0
             && frac
@@ -1357,7 +1436,7 @@ impl Model {
             let int = !rg.is_empty() && rg.lo >= -(1i64 << 53) && rg.hi <= 1i64 << 53;
             let chars = if int {
                 INT_TEXT_CHARS
-            } else if !self.nodes[n as usize].frac {
+            } else if !self.nodes[n as usize].frac() {
                 INT_NAN_TEXT_CHARS
             } else {
                 NUM_TEXT_CHARS
@@ -1674,7 +1753,7 @@ impl Model {
         let iv = x.range;
         (x.prim == prim::NUM
             && x.pts.is_empty()
-            && !x.frac
+            && !x.frac()
             && iv.lo == iv.hi
             && iv.lo >= -(1i64 << 53)
             && iv.lo <= 1i64 << 53)

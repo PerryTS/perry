@@ -750,7 +750,7 @@ impl Model {
     pub(crate) fn number_key_store(&self, site: SiteId) -> bool {
         self.stores[site as usize].key_value.is_some_and(|n| {
             let n = &self.nodes[n as usize];
-            !n.dropped && n.pts.is_empty() && n.prim != 0 && n.prim & !prim::NUM == 0
+            !n.dropped() && n.pts.is_empty() && n.prim != 0 && n.prim & !prim::NUM == 0
         })
     }
 

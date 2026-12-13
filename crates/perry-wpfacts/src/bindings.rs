@@ -1006,7 +1006,7 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     for (i, &n) in nodes.iter().enumerate() {
         let node = &m.nodes[n as usize];
         out.prims |= node.prim;
-        out.int_demand |= node.int_demand;
+        out.int_demand |= node.int_demand();
         out.zero_tol |= node.zs_tol();
         if i == 0 {
             range = node.range;
@@ -1255,11 +1255,11 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
 /// (`Model::num_fields`), which feed the element node, so its demand lands
 /// there; with I32 at rest on (PR B, `rest_elems`) that demand counts too.
 pub(crate) fn elem_demand(m: &Model, t: Tok, node: &crate::model::Node) -> bool {
-    node.int_demand
+    node.int_demand()
         || m.rest_elems
             && m.num_fields
                 .get(&t)
-                .is_some_and(|&n| m.nodes[n as usize].int_demand)
+                .is_some_and(|&n| m.nodes[n as usize].int_demand())
 }
 
 /// The Number representation of what `nodes` hold together (a field over
@@ -1279,7 +1279,7 @@ pub(crate) fn number_rep_of_nodes(m: &Model, nodes: &[NodeId]) -> Rep {
         }
         values |= node.prim != 0;
         range = range.join(node.range);
-        demand |= node.int_demand;
+        demand |= node.int_demand();
     }
     if !values {
         return Rep::Boxed;
@@ -1426,7 +1426,7 @@ fn rest_probe(m: &Model) -> Vec<String> {
                 prims |= node.prim;
                 other |= !node.pts.is_empty();
                 range = range.join(node.range);
-                demand |= node.int_demand;
+                demand |= node.int_demand();
                 zsign |= node.zsign();
             }
             if prims & crate::model::prim::NUM == 0 {
