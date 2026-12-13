@@ -402,3 +402,150 @@ fn with_the_birth_colour_and_log_sabotaged_a_post_remark_math_namespace_birth_is
         "with no black birth and no log nothing keeps the Function.prototype a post-remark Math read births"
     );
 }
+
+fn budgeted_step() {
+    let mut out = JsGcStepResult::default();
+    js_gc_step_work_units(1, &mut out);
+}
+
+fn minors_in_cycle() -> u64 {
+    super::super::minor_in_cycle::MINORS_IN_CYCLE.with(std::cell::Cell::get)
+}
+
+/// The Math namespace a compiled read births while the pacer's budgeted full
+/// marks, then promoted by minors that run inside that open full
+/// (R-MINOR-IN-CYCLE): the namespace and `Math.max` turn old untraced by the
+/// full, named only by the realm namespace cell (a root the full already
+/// scanned) and by the namespace. After the full they are intact and
+/// `Math.max(1, 2)` answers 2.
+#[test]
+fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| unsafe {
+            let _copying = CopyingNurseryTestGuard::new(1);
+            let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            let _scan = ConservativeScanDisabledGuard::new();
+            reset_global_roots();
+            let _roots = ShadowAndGlobalRootResetGuard;
+            crate::gc::ensure_gc_initialized();
+            crate::feature_hooks::js_runtime_install_global_math();
+            assert!(subject_unborn(Subject::MathNamespace), "premise: Math is not born yet");
+
+            // A rooted old marker, then a long old chain that keeps the full marking.
+            let (marker, _) = alloc_old_test_object(0);
+            let marker_root = Box::into_raw(Box::new(ptr_bits(marker as usize)));
+            js_gc_register_global_root(marker_root as i64);
+            let mut next = NUMBER;
+            let mut tail = 0usize;
+            for i in 0..2000 {
+                let (c, c_fields) = alloc_old_test_object(1);
+                c_fields.write(next);
+                next = ptr_bits(c as usize);
+                if i == 0 {
+                    tail = c as usize;
+                }
+            }
+            let chain_root = Box::into_raw(Box::new(next));
+            js_gc_register_global_root(chain_root as i64);
+
+            // Open the pacer's budgeted full as a park does, past the roots.
+            assert!(!gc_budgeted_cycle_active());
+            policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+            assert_eq!(policy::gc_park_try_start_old_reclaim(), Some("pending"));
+            for _ in 0..100_000 {
+                if satb_marking() && is_marked(marker as usize) {
+                    break;
+                }
+                budgeted_step();
+            }
+            assert!(
+                satb_marking() && is_marked(marker as usize) && !is_marked(tail),
+                "premise: the roots are traced while the full still marks"
+            );
+
+            assert!(subject_unborn(Subject::MathNamespace), "premise: nothing before the read births Math");
+            let pos = perry_abi::REALM_GLOBAL_KEYS
+                .iter()
+                .position(|k| *k == "Math")
+                .expect("Math is a declared core global");
+            let read = js_global_unbuilt_get(pos as u32);
+            assert!(crate::value::JSValue::from_bits(read.to_bits()).is_pointer(), "the read answers Math");
+            assert!(!crate::object::global_this_is_materialized(), "premise: no realm global");
+
+            let ns = || -> usize {
+                let v = crate::array::realm_namespace_value("Math").to_bits();
+                assert!(crate::value::JSValue::from_bits(v).is_pointer(), "the realm cell names Math");
+                (v & POINTER_MASK) as usize
+            };
+            let max = |ns: usize| -> usize {
+                let key = crate::string::js_string_from_bytes(b"max".as_ptr(), 3u32);
+                let v = crate::object::js_object_get_field_by_name(
+                    ns as *const crate::object::ObjectHeader,
+                    key,
+                );
+                assert!(crate::value::JSValue::from_bits(v.bits()).is_pointer(), "Math.max is a function");
+                (v.bits() & POINTER_MASK) as usize
+            };
+            let old = |addr: usize| {
+                crate::arena::classify_heap_generation(addr) == crate::arena::HeapGeneration::Old
+            };
+            assert!(crate::arena::pointer_in_nursery(ns()), "premise: Math is born young");
+            assert!(crate::arena::pointer_in_nursery(max(ns())), "premise: Math.max is born young");
+
+            // Minors inside the open full until both are promoted.
+            let before = minors_in_cycle();
+            {
+                let _age = crate::gc::tenuring::set_survivals_for_test(1);
+                for _ in 0..8 {
+                    if old(ns()) && old(max(ns())) {
+                        break;
+                    }
+                    let _ = gc_collect_minor();
+                }
+            }
+            let ns_old = ns();
+            let max_old = max(ns_old);
+            assert!(old(ns_old) && old(max_old), "premise: Math and Math.max are promoted");
+            assert!(minors_in_cycle() > before, "premise: the minors ran inside the full");
+            assert!(gc_budgeted_cycle_active(), "premise: the full is still open");
+            assert!(satb_marking(), "premise: the full still marks");
+
+            for _ in 0..1_000_000 {
+                if !gc_budgeted_cycle_active() {
+                    break;
+                }
+                budgeted_step();
+            }
+            assert!(!gc_budgeted_cycle_active(), "the full completes");
+
+            let live = heap_objects();
+            assert!(live.contains(&ns_old), "the promoted Math namespace is kept");
+            assert!(live.contains(&max_old), "the promoted Math.max is kept");
+            assert_eq!(ns(), ns_old, "the realm cell still names the promoted Math");
+            assert_eq!(max(ns_old), max_old, "Math still holds the promoted Math.max");
+            let fp = crate::closure::shape::FUNCTION_PROTOTYPE_PTR
+                .load(std::sync::atomic::Ordering::Acquire) as usize;
+            assert_eq!(
+                crate::object::js_object_get_prototype_of(crate::value::js_nanbox_pointer(
+                    max_old as i64
+                ))
+                .to_bits(),
+                crate::value::POINTER_TAG | fp as u64,
+                "Math.max's [[Prototype]] is Function.prototype"
+            );
+            let r = crate::object::builtin_proto::complete_call(
+                crate::value::js_nanbox_pointer(ns_old as i64),
+                b"max",
+                &[1.0, 2.0],
+            );
+            assert_eq!(r, 2.0, "Math.max(1, 2) === 2");
+            let stats = verify_old_to_young_edges_covered();
+            assert_eq!(stats.missing_edges, 0, "an old-to-young edge is unremembered");
+            drop(Box::from_raw(chain_root));
+            drop(Box::from_raw(marker_root));
+        })
+        .expect("spawn Math promotion fixture thread")
+        .join()
+        .expect("Math promotion fixture thread must not panic");
+}
