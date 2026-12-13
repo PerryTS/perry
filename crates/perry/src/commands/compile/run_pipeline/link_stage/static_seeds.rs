@@ -87,9 +87,11 @@ fn seed_image_verify() -> bool {
 /// R-SEED-IMAGE P2: the program's atom image object (`perry_codegen::stubs::
 /// atom_image_ll`), from the key records the program's objects define: every
 /// object here is in the link, so the image covers exactly those records. Only
-/// for an executable with a permanent image: a dylib's weak image symbol could
-/// resolve to another image's in its host. Any object the scan cannot read
-/// leaves the program without an image (the runtime then computes its table).
+/// for an executable or a staticlib with a permanent image (SEEDEXT1: the host
+/// links a staticlib's image as an object of its own): a dylib's weak
+/// image symbol could resolve to another image's in its host. Any object the
+/// scan cannot read leaves the program without an image (the runtime then
+/// computes its table).
 ///
 /// SEEDLINK S1: the image also carries the first agent's atom slot array,
 /// sized for every atom birth tables: the one-character strings, the entries,
@@ -109,7 +111,7 @@ pub(super) fn write_atom_image(
 ) -> Result<Option<PathBuf>> {
     use object::{Object, ObjectSymbol};
     if dynamic_layouts
-        || args.output_type != "executable"
+        || !matches!(args.output_type.as_str(), "executable" | "staticlib")
         || !perry_codegen::CompileOptions::image_is_permanent(
             &args.output_type,
             args.unloadable_image,

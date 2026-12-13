@@ -245,6 +245,12 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             .chain(stdlib_lib_resolved.clone().filter(|_| links_stdlib))
             .collect()
     };
+    // SEEDEXT1: a linked staticlib keeps the image out of its archive: the
+    // runtime's weak image symbol already resolves, so an archive member
+    // defining it is never pulled. `staticlib::link` writes it beside the
+    // archive for the host to link as an object (`--no-link` delivers it with
+    // the other objects).
+    let mut staticlib_atom_image = None;
     if let Some(atom_image) = static_seeds::write_atom_image(
         &args,
         &obj_paths,
@@ -254,8 +260,12 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &atom_archives,
     )? {
         obj_cleanup_paths.push(atom_image.clone());
-        obj_paths.push(atom_image);
-        obj_fingerprints.push(None);
+        if args.output_type == "staticlib" && !args.no_link {
+            staticlib_atom_image = Some(atom_image);
+        } else {
+            obj_paths.push(atom_image);
+            obj_fingerprints.push(None);
+        }
     }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
@@ -517,6 +527,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             format,
             obj_cleanup_paths,
             obj_paths,
+            staticlib_atom_image,
             &object_cache,
             &optimized_libs,
             &stdlib_lib_resolved,

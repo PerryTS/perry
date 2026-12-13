@@ -14,6 +14,10 @@
 #     `perry_has_work`, `perry_next_wake_ms`, and `perry_set_wake_callback`.
 #   * After registering a wake callback, `js_notify_main_thread()` from the
 #     same thread fires it.
+#   * SEEDEXT1: the atom image object is written beside the archive and
+#     listed under `link_objects`; linked as an object, the runtime takes its
+#     slot array in place (`PERRY_SEED_IMAGE_VERIFY=1` birth line says
+#     `image storage`).
 #
 set -euo pipefail
 
@@ -81,7 +85,7 @@ cleanup() { rm -rf "$WORK_DIR"; }
 trap cleanup EXIT
 
 echo "[1088] compiling staticlib..."
-PERRY_ALLOW_PERRY_FEATURES=1 "$PERRY_BIN" "$TS_SRC" -o "$STATIC_LIB" \
+PERRY_ALLOW_PERRY_FEATURES=1 PERRY_SEED_IMAGE_VERIFY=1 "$PERRY_BIN" "$TS_SRC" -o "$STATIC_LIB" \
     --output-type staticlib >/dev/null
 
 if [[ ! -f "$STATIC_LIB" ]]; then
@@ -119,6 +123,13 @@ if ! grep -q '"entry_symbol": "perry_module_init"' "$MANIFEST"; then
     exit 1
 fi
 
+ATOM_IMAGE="${STATIC_LIB%.a}.atom_image.o"
+if [[ ! -f "$ATOM_IMAGE" ]] || ! grep -q '"link_objects": \[' "$MANIFEST" || ! grep -q 'atom_image.o"' "$MANIFEST"; then
+    echo "[1088] FAIL — atom image object missing beside the archive or not in link_objects" >&2
+    cat "$MANIFEST" >&2
+    exit 1
+fi
+
 echo "[1088] linking host smoke..."
 LINK_INPUTS=()
 while IFS= read -r arg; do
@@ -126,7 +137,7 @@ while IFS= read -r arg; do
 done < <(python3 - "$MANIFEST" <<'PY'
 import json, sys
 manifest = json.load(open(sys.argv[1]))
-print(manifest["archive"], *(a["path"] for a in manifest["link_archives"]), *manifest["link_args"], sep="\n")
+print(manifest["archive"], *manifest["link_objects"], *(a["path"] for a in manifest["link_archives"]), *manifest["link_args"], sep="\n")
 PY
 )
 cc -o "$HOST_EXE" "$C_SRC" "${LINK_INPUTS[@]}"
@@ -142,6 +153,10 @@ if [[ "$OUTPUT" != *"[ts] module init: hello from staticlib"* ]]; then
 fi
 if [[ "$OUTPUT" != *"perry_poll=0 perry_has_work=0 perry_next_wake_ms=-1.0"* ]]; then
     echo "[1088] FAIL — idle facade defaults regressed"
+    fail=1
+fi
+if [[ "$OUTPUT" != *"perry-seed-image: atoms verified ("*", image storage)"* ]]; then
+    echo "[1088] FAIL — the atom image was not taken in place"
     fail=1
 fi
 if [[ "$OUTPUT" != *"wake_fired=1"* ]]; then
