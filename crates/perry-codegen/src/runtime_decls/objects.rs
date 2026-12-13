@@ -453,6 +453,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // site's (ShapeId, slot) word): its getter's value, or `TAG_HOLE` when
     // the slot is no longer that accessor.
     module.declare_function("js_global_accessor_get", DOUBLE, &[I32, I64, PTR]);
+    // R-PERF-NOW-UNBORN / R-STDOUT-WRITE-UNBORN (`lower_call/unborn_site.rs`).
+    module.declare_function("js_performance_now_site", DOUBLE, &[I32, I64, PTR]);
+    module.declare_function("js_process_stdout_write_callee", DOUBLE, &[]);
+    module.declare_function("js_process_stdout_write_call", DOUBLE, &[DOUBLE, PTR, I64, PTR]);
+    module.declare_function("js_process_stdout_on_discard", DOUBLE, &[I64, I64]);
     module.declare_function("js_global_unbuilt_get", DOUBLE, &[I32]);
     module.declare_function("perry_shape_dir_cell", PTR, &[]);
     // Object model step 5: the unknown-receiver probe (agent directory,

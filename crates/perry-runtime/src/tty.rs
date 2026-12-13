@@ -1402,8 +1402,15 @@ pub extern "C" fn js_process_stdout_rows() -> f64 {
 /// silently ignored (they're not currently supported on stdout).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout_on(event_ptr: *const StringHeader, callback: i64) -> f64 {
+    process_stdout_on_register(event_ptr, callback);
+    crate::os_hook_slots::js_process_stdout()
+}
+
+/// The registration half of [`js_process_stdout_on`]: a `resize` callback is
+/// stashed (SIGWINCH installed); any other event is ignored. Reads no stream.
+pub(crate) fn process_stdout_on_register(event_ptr: *const StringHeader, callback: i64) {
     if event_ptr.is_null() {
-        return crate::os_hook_slots::js_process_stdout();
+        return;
     }
     let event = unsafe {
         let len = (*event_ptr).byte_len as usize;
@@ -1414,7 +1421,6 @@ pub extern "C" fn js_process_stdout_on(event_ptr: *const StringHeader, callback:
     if event == "resize" {
         register_resize_callback(callback);
     }
-    crate::os_hook_slots::js_process_stdout()
 }
 
 /// Drain the resize-pending flag and fire the registered resize

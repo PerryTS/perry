@@ -48,6 +48,7 @@ mod closure_analysis;
 mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
+mod unborn_site;
 pub(crate) use console_promise::{
     call_naming_callee, emit_method_args_buffer, emit_native_method_str_dispatch,
     lower_split_method_call, try_lower_optional_method_call,
@@ -697,6 +698,17 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
             .block()
             .call(crate::types::DOUBLE, "js_performance_now", &[]));
     }
+    // R-PERF-NOW-UNBORN / R-STDOUT-WRITE-UNBORN: a builtin called on a lazily
+    // born receiver without its birth, when the runtime proves the read.
+    if let Some(value) = unborn_site::try_lower(ctx, callee, args)? {
+        return Ok(value);
+    }
+    lower_call_ordinary(ctx, callee, args)
+}
+
+/// [`lower_call`] past the sites that answer before the ordinary call (a
+/// declined `unborn_site` takes it).
+fn lower_call_ordinary(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Result<String> {
     if let Expr::PropertyGet {
         object,
         property,
