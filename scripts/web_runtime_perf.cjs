@@ -210,7 +210,9 @@ async function main() {
     assert.ok(Number.isInteger(runs) && runs > 0, "--runs must be a positive integer");
     assert.ok(process.env.PERRY_RUNTIME_DIR, "set PERRY_RUNTIME_DIR to the wasm32-wasip1 archive directory");
     const compiler = resolve(process.env.PERRY_BIN || join(__dirname, "../target/release/perry"));
-    const archive = resolve(process.env.PERRY_RUNTIME_DIR, "libperry_runtime.a");
+    // The compiler runs from a temp directory: a relative override would miss.
+    process.env.PERRY_RUNTIME_DIR = resolve(process.env.PERRY_RUNTIME_DIR);
+    const archive = join(process.env.PERRY_RUNTIME_DIR, "libperry_runtime.a");
     const toolDirs = [
         ...(process.env.WASI_SDK_PATH ? [join(process.env.WASI_SDK_PATH, "bin")] : []),
         ...process.env.PATH.split(delimiter),
