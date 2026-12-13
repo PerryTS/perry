@@ -1889,3 +1889,6 @@ fn a_worker_realm_copy_refuses_a_primary_written_program_edge() {
     unsafe { *done_slot() = POINTER_TAG | grow_user() as u64 };
     let _ = crate::gc::image_evacuate::evacuate_realm_image();
 }
+
+#[path = "image_cells_program.rs"]
+mod program_cells;

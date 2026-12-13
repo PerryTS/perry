@@ -135,6 +135,21 @@ pub(super) fn image_child_is_collectable(child_addr: usize) -> bool {
         ))
 }
 
+/// Does a bulk slot rewrite of `parent_addr` (fill, reverse, a layout
+/// rebuild after raw slot writes) owe the barrier a replay over its slots?
+/// An old parent does, and so does an image cell: no collector traces one,
+/// so its children are roots only once the replay remembers it. A young
+/// parent pays the range test only after the old-generation test misses.
+#[inline]
+pub(crate) fn bulk_store_parent_owes_barriers(parent_addr: usize) -> bool {
+    #[cfg(test)]
+    if sabotage::bulk_knocked() {
+        // The old gate: an old-generation parent only.
+        return crate::arena::pointer_in_old_gen(parent_addr);
+    }
+    crate::arena::pointer_in_old_gen(parent_addr) || is_image_cell(parent_addr)
+}
+
 /// The barrier's image arm: a store into the image cell `parent_addr` (a user
 /// address) published `child_addr`. Returns whether the cell is newly
 /// remembered.
@@ -479,6 +494,30 @@ pub(crate) mod sabotage {
 
     thread_local! {
         static KNOCKED: Cell<u8> = const { Cell::new(0) };
+    }
+
+    thread_local! {
+        static BULK_KNOCKED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The bulk-rewrite gate (`bulk_store_parent_owes_barriers`): back to the
+    /// old-generation-only test.
+    pub(crate) fn bulk_knocked() -> bool {
+        BULK_KNOCKED.with(Cell::get)
+    }
+
+    pub(crate) struct BulkGuard(bool);
+
+    impl BulkGuard {
+        pub(crate) fn arm() -> Self {
+            Self(BULK_KNOCKED.with(|k| k.replace(true)))
+        }
+    }
+
+    impl Drop for BulkGuard {
+        fn drop(&mut self) {
+            BULK_KNOCKED.with(|k| k.set(self.0));
+        }
     }
 
     pub(crate) fn knocked(clause: u8) -> bool {

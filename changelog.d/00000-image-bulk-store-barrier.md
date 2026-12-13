@@ -1,0 +1,1 @@
+Fixed: `fill`, `reverse` and the other bulk array and object slot rewrites now remember a program-image parent. The bulk layout rebuilds replayed the write barrier only for an old-generation parent, so `programImageArray.fill(youngObject)` left the image cell unremembered and the next copying minor collection lost the child (use after free).
