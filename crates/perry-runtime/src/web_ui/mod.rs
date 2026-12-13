@@ -35,6 +35,7 @@ fn button<H: Host>(label: i64, callback: f64) -> i64 {
     let text = scope.root_string_ptr(label as *const StringHeader);
     let listener = web_state::retain(callback, web_state::Control::Button);
     if listener == 0 {
+        // Not a stray call: the host throws on listener 0, before it looks up node 0.
         H::add_listener(0, Event::Click, 0);
         return 0;
     }

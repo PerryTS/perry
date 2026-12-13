@@ -14,8 +14,10 @@ unsafe extern "C" {
     fn perry_dom_listen(node: i32, kind: i32, listener: i32);
 }
 
-// The host keeps these nodes in the `ui_dom.js` handle table, which counts from 1.
-static NEXT_NODE: AtomicI32 = AtomicI32::new(1 << 30);
+// The host keeps these nodes in the `ui_dom.js` handle table, which counts from 1,
+// so IDs from here up stay disjoint while the page holds fewer widgets than this.
+pub(super) const FIRST_NODE: i32 = 1 << 30;
+static NEXT_NODE: AtomicI32 = AtomicI32::new(FIRST_NODE);
 
 pub(super) struct Dom;
 
