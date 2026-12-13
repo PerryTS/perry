@@ -92,7 +92,7 @@ const cases = [
 
 // Compiles without a cache, then cold and warm, recording what each link installed.
 function build(root, source) {
-    mkdirSync(root, { recursive: true });
+    mkdirSync(root);
     writeFileSync(join(root, "app.ts"), source);
     let dir;
     const links = ["uncached", "cold", "warm"].map(mode => {
@@ -119,8 +119,16 @@ describe("Unicode and JSON engine selection", () => {
     const root = workspace(), built = new Map();
     // Built in each case's own before(), once: a compile failure stays with its case.
     const bundle = (name, source) => {
-        if (!built.has(name)) built.set(name, build(join(root, name), source));
-        return built.get(name);
+        if (!built.has(name)) {
+            try {
+                built.set(name, build(join(root, name), source));
+            } catch (error) {
+                built.set(name, { error });
+            }
+        }
+        const result = built.get(name);
+        if (result.error) throw result.error;
+        return result;
     };
 
     for (const [name, source, { unicode, json }] of cases) {
