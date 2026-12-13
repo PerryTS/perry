@@ -105,3 +105,66 @@ fn define_is_no_set_both_ways() {
         assert!(!setter_ran(&dump, "defineProto"), "allow={allow}\n{dump}");
     }
 }
+
+/// `dump_of` after the driver's `module_const_fold`, as the compiler runs it
+/// before the facts.
+fn folded_dump_of(src: &str, allow: bool) -> String {
+    let path = "main.ts".to_string();
+    let module = perry_parser::parse_typescript(src, &path).expect("parses");
+    let mut hir = perry_hir::lower_module(&module, "main", &path).expect("lowers");
+    perry_transform::module_const_fold::run(&mut hir);
+    let list: Vec<(String, &perry_hir::Module)> = vec![(path, &hir)];
+    let mut cfg = FactsConfig {
+        computed_proto_writes: allow,
+        ..FactsConfig::default()
+    };
+    cfg.max_work.get_or_insert(50_000_000);
+    crate::compute(&list, &cfg).dump_text()
+}
+
+const SCOPED: &str = "class P { v = 1; }
+    const p: any = new P();
+    const flag = process.argv.length > 5;
+    {
+        const k = \"__proto__\";
+        const inBlock: any = {};
+        inBlock[k] = p;
+        Object.getPrototypeOf(inBlock).blockProto = 1;
+    }
+    class C {
+        static s(): any {
+            const k = \"__proto__\";
+            const inMethod: any = {};
+            inMethod[k] = p;
+            Object.getPrototypeOf(inMethod).methodProto = 1;
+            return inMethod;
+        }
+    }
+    {
+        let k = flag ? \"a\" : \"__proto__\";
+        const viaLet: any = {};
+        viaLet[k] = p;
+        Object.getPrototypeOf(viaLet).letProto = 1;
+        console.log(viaLet);
+    }
+    console.log(C.s());";
+
+/// A `const k = "__proto__"` in a module-level block or a class method is
+/// the literal once the driver's fold has run: the store runs the setter in
+/// both modes. A `let k` holding the same value is a run-time key: the setter
+/// runs with the flag only.
+#[test]
+fn scoped_const_key_is_the_literal_after_the_fold() {
+    for allow in [true, false] {
+        let dump = folded_dump_of(SCOPED, allow);
+        for key in ["blockProto", "methodProto"] {
+            assert!(setter_ran(&dump, key), "allow={allow}, {key}: {}\n{dump}", recv_line(&dump, key));
+        }
+        assert_eq!(
+            setter_ran(&dump, "letProto"),
+            allow,
+            "allow={allow}: {}\n{dump}",
+            recv_line(&dump, "letProto")
+        );
+    }
+}
