@@ -78,6 +78,17 @@ fn wasi_sdk(flavour: Flavour) -> Result<PathBuf> {
     )
 }
 
+/// What `--target web-runtime` asks of a Preview 1 link; all off otherwise.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct WebRuntime {
+    /// `perry-host.js` runs the module and sets its initial directory.
+    pub(crate) host: bool,
+    /// The host drives the event loop one turn at a time.
+    pub(crate) event_loop: bool,
+    /// The program draws through the DOM imports.
+    pub(crate) dom: bool,
+}
+
 /// Optional host imports and exports for Preview 1. P2 ignores them.
 #[derive(Clone, Copy, Default)]
 pub(super) struct HostBindings {
@@ -91,11 +102,11 @@ pub(super) struct HostBindings {
 }
 
 impl HostBindings {
-    fn for_link(web: bool, web_loop: bool) -> Self {
+    fn for_link(web: WebRuntime) -> Self {
         let on = |name: &str| std::env::var(name).as_deref() == Ok("1");
         Self {
-            web,
-            web_loop,
+            web: web.host,
+            web_loop: web.event_loop,
             net: on("PERRY_WASM_NET"),
             discard: on("PERRY_WASM_DISCARD"),
         }
@@ -329,9 +340,7 @@ pub(crate) fn archive_library(
 /// `output`.
 pub(crate) fn link_wasi(
     flavour: Flavour,
-    web_runtime: bool,
-    web_loop: bool,
-    web_ui: bool,
+    web: WebRuntime,
     objects: &[PathBuf],
     runtime: &Path,
     output: &Path,
@@ -390,11 +399,11 @@ pub(crate) fn link_wasi(
         runtime,
         core.as_deref().unwrap_or(output),
         keep_symbols,
-        HostBindings::for_link(web_runtime, web_loop),
+        HostBindings::for_link(web),
     );
     // Keep the import list alive until the linker has read it. Other unresolved
     // symbols, including unsupported UI calls, remain hard link errors.
-    let _dom_imports = if web_ui && flavour == Flavour::P1 {
+    let _dom_imports = if web.dom && flavour == Flavour::P1 {
         use std::io::Write;
         let mut file = tempfile::NamedTempFile::new()?;
         file.write_all(include_bytes!("web_dom_imports.txt"))?;

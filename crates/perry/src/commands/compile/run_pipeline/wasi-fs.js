@@ -2,6 +2,12 @@
 // Preview 1 filesystem over a synchronous subset of node:fs: node:fs itself for
 // granted host directories, memoryFs() otherwise. `preopens` are {name, root}:
 // the guest's path for a directory and the backend's path for it.
+
+// Preview 1 rights: the two the host tells apart, and every defined one.
+const READ = 2n, WRITE = 64n, ALL_RIGHTS = 0x3fffffffn;
+// A failure of the host's own setup, reported by its message alone.
+const setupError = message => Object.assign(new Error(message), { setup: true });
+
 function createWasiFs(fs, preopens, memory, bytes) {
     const codes = {
         EACCES: 2, EBADF: 8, EBUSY: 10, EEXIST: 20, EFBIG: 22, EINVAL: 28, EIO: 29, EISDIR: 31,
@@ -18,7 +24,6 @@ function createWasiFs(fs, preopens, memory, bytes) {
     const get = fd => fds.get(fd) || fail(fd < 3 ? "ENOSYS" : "EBADF");
     const file = fd => { const entry = get(fd); return entry.dir ? fail("EISDIR") : entry; };
     // memoryFs() does not know how a file was opened, so the mode is checked here.
-    const READ = 2n, WRITE = 64n;
     const opened = (fd, right) => { const entry = file(fd); return entry.rights & right ? entry : fail("EBADF"); };
     const split = path => path.split("/").filter(part => part && part !== ".");
     const join = (pre, parts) => parts.length ? pre.root.replace(/\/$/, "") + "/" + parts.join("/") : pre.root;
@@ -92,8 +97,11 @@ function createWasiFs(fs, preopens, memory, bytes) {
     }
 
     const at = (fd, p, n, follow) => resolve(get(fd), text(p, n), follow);
-    // A granted directory itself cannot be removed or renamed.
     const child = location => location.parts.length ? location.path : fail("EBUSY");
+    // A granted directory itself cannot be removed or renamed, under its own
+    // grant or under one around it.
+    const movable = location =>
+        preopens.some(pre => pre.root === location.path) ? fail("EBUSY") : child(location);
 
     // A new link names something under a grant without "..", so it stays inside
     // wherever it or its directory is renamed. What already exists of the target
@@ -200,8 +208,8 @@ function createWasiFs(fs, preopens, memory, bytes) {
             const view = memory();
             view.setUint8(p, kind);
             view.setUint16(p + 2, entry.append ? 1 : 0, true);
-            view.setBigUint64(p + 8, entry.dir ? 0x3fffffffn : entry.rights, true);
-            view.setBigUint64(p + 16, entry.dir ? 0x3fffffffn : 0n, true);
+            view.setBigUint64(p + 8, entry.dir ? ALL_RIGHTS : entry.rights, true);
+            view.setBigUint64(p + 16, entry.dir ? ALL_RIGHTS : 0n, true);
         },
         fd_fdstat_set_flags(fd, flags) { file(fd).append = (flags & 1) !== 0; },
         fd_filestat_get(fd, p) { filestat(p, entryStat(get(fd))); },
@@ -251,6 +259,9 @@ function createWasiFs(fs, preopens, memory, bytes) {
         fd_tell(fd, p) { memory().setBigUint64(p, BigInt(file(fd).position), true); },
         fd_readdir(fd, p, length, cookie, used) {
             const entry = get(fd);
+            // A cookie is a position in the listing taken at cookie 0, as
+            // readdir pages it: an entry present throughout is returned exactly
+            // once however the directory changes, and a rewind sees changes.
             if (!cookie || !entry.listing) {
                 entry.listing = fs.readdirSync(resolve(entry, ".", true).path, { withFileTypes: true });
             }
@@ -271,7 +282,7 @@ function createWasiFs(fs, preopens, memory, bytes) {
         },
         path_open(fd, lookup, p, n, oflags, rights, inheriting, fdflags, opened) {
             const create = oflags & 1, directory = oflags & 2, exclusive = create && oflags & 4, truncate = oflags & 8;
-            const reads = (rights & 2n) !== 0n, writes = (rights & 64n) !== 0n;
+            const reads = (rights & READ) !== 0n, writes = (rights & WRITE) !== 0n;
             const location = at(fd, p, n, lookup & 1 && !exclusive);
             let found;
             try {
@@ -301,13 +312,14 @@ function createWasiFs(fs, preopens, memory, bytes) {
         },
         path_create_directory(fd, p, n) { fs.mkdirSync(child(at(fd, p, n, false))); },
         path_remove_directory(fd, p, n) {
-            // A trailing slash would follow a final symlink and remove its target.
-            const path = text(p, n).replace(/(\/\.?)+$/, "");
-            fs.rmdirSync(child(resolve(get(fd), path, false)));
+            // A trailing slash would follow a final symlink and remove its
+            // target. A leading one stays, so "/" is refused as absolute.
+            const path = text(p, n).replace(/(?<=.)(\/\.?)+$/, "");
+            fs.rmdirSync(movable(resolve(get(fd), path, false)));
         },
         path_unlink_file(fd, p, n) { fs.unlinkSync(child(at(fd, p, n, false))); },
         path_rename(fd, p, n, newFd, q, m) {
-            fs.renameSync(child(at(fd, p, n, false)), child(at(newFd, q, m, false)));
+            fs.renameSync(movable(at(fd, p, n, false)), movable(at(newFd, q, m, false)));
         },
         path_link(fd, lookup, p, n, newFd, q, m) {
             const source = at(fd, p, n, lookup & 1).path;
@@ -529,6 +541,14 @@ async function hostFs(browser) {
     if (process.platform === "win32") throw new Error("PERRY_WEB_PREOPEN is not supported on Windows.");
     const fs = await import("node:fs");
     const { resolve } = await import("node:path");
-    const preopens = granted.map(dir => ({ name: resolve(dir), root: fs.realpathSync(dir) }));
+    const preopens = granted.map(dir => {
+        try {
+            const root = fs.realpathSync(dir);
+            if (!fs.statSync(root).isDirectory()) throw new Error("not a directory");
+            return { name: resolve(dir), root };
+        } catch (error) {
+            throw setupError(`PERRY_WEB_PREOPEN entry "${dir}" cannot be used: ${error.message}`);
+        }
+    });
     return { ...withAncestors(fs, preopens), host: true };
 }

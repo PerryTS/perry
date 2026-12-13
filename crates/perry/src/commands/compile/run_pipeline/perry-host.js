@@ -131,7 +131,7 @@ async function run() {
             if (fd < 0 || fd > 2) return BADF;
             bytes(p, 24).fill(0);
             memory().setUint8(p, 2);
-            memory().setBigUint64(p + 8, fd === 0 ? 2n : 64n, true);
+            memory().setBigUint64(p + 8, fd === 0 ? READ : WRITE, true);
             return 0;
         },
         fd_read(fd, iovs, count, written) {
@@ -162,12 +162,16 @@ async function run() {
     try {
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env });
         // Preview 1 has no working directory and libc starts at "/".
+        // crt1 calls the constructors itself, so wasm-ld wraps no export in
+        // them: chdir and malloc run bare, and libc finds preopens on demand.
         const cwd = host && instance.exports.chdir && files.guestPath(process.cwd());
         if (cwd) {
             const path = new TextEncoder().encode(cwd + "\0");
             const p = instance.exports.malloc(path.length);
             bytes(p, path.length).set(path);
-            instance.exports.chdir(p);
+            if (instance.exports.chdir(p) !== 0) {
+                throw setupError("web-runtime: cannot enter the working directory " + cwd);
+            }
         }
         await WebAssembly.promising(instance.exports._start)();
         if (dom) await dom.start();
@@ -192,5 +196,5 @@ run().then(code => {
     } else {
         process.exitCode = 1;
     }
-    console.error(error);
+    console.error(error.setup ? error.message : error);
 });

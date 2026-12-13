@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const source = fs.readFileSync(new URL("./wasi-fs.js", import.meta.url), "utf8");
-const { createWasiFs, memoryFs, withAncestors } =
-    new Function(source + "\nreturn { createWasiFs, memoryFs, withAncestors };")();
+const { createWasiFs, memoryFs, withAncestors, hostFs } =
+    new Function(source + "\nreturn { createWasiFs, memoryFs, withAncestors, hostFs };")();
 
 const OK = 0, EBADF = 8, EINVAL = 28, EEXIST = 20, ELOOP = 32, ENOENT = 44, ENOTDIR = 54, ENOTEMPTY = 55, EPERM = 63, EBUSY = 10;
 const FOLLOW = 1, CREAT = 1, EXCL = 4, TRUNC = 8, APPEND = 1, READ = 2n, WRITE = 64n;
@@ -53,16 +53,19 @@ function guest(backend, preopens) {
             assert.equal(imports.fd_read(fd, 600, 1, 608), OK);
             return new TextDecoder().decode(bytes(8192, view.getUint32(608, true)));
         },
-        list(fd) {
-            assert.equal(imports.fd_readdir(fd, 16384, 4096, 0n, 512), OK);
-            const names = [];
-            for (let p = 16384; p < 16384 + view.getUint32(512, true);) {
+        // The whole records of one fd_readdir call, and the cookie after them.
+        page(fd, cookie, length) {
+            assert.equal(imports.fd_readdir(fd, 16384, length, cookie, 512), OK);
+            const names = [], end = 16384 + view.getUint32(512, true);
+            for (let p = 16384; p + 24 <= end && p + 24 + view.getUint32(p + 16, true) <= end;) {
                 const n = view.getUint32(p + 16, true);
                 names.push(new TextDecoder().decode(bytes(p + 24, n)));
+                cookie = view.getBigUint64(p, true);
                 p += 24 + n;
             }
-            return names;
+            return { names, cookie };
         },
+        list: fd => api.page(fd, 0n, 4096).names,
     };
     return api;
 }
@@ -226,6 +229,33 @@ test("ancestors of a grant are visible as directories and nothing more", posix, 
     untouched();
 });
 
+// wasi-libc asks for an absolute path to a grant as ".", and "/" is never one.
+test("no spelling removes or renames a granted directory", posix, t => {
+    const { root, name } = sandbox(t);
+    const nested = join(root, "dir");
+    const wasi = guest(fs, [{ name, root }, { name: nested, root: nested }]);
+    fs.unlinkSync(join(nested, "file"));
+    for (const path of ["/", "//", "/."]) assert.equal(wasi.rmdir(path), EPERM, path);
+    for (const path of [".", "./", "./."]) assert.equal(wasi.rmdir(path), EBUSY, path);
+    // Nor through the grant around it.
+    assert.equal(wasi.rmdir("dir"), EBUSY);
+    assert.equal(wasi.rename("dir", "moved"), EBUSY);
+    assert.equal(wasi.mkdir("dir"), EEXIST);
+    assert.deepEqual(fs.readdirSync(root), ["dir"]);
+});
+
+test("a granted entry that is not a directory is named", posix, async t => {
+    const { base, root, outside } = sandbox(t);
+    const saved = process.env.PERRY_WEB_PREOPEN;
+    t.after(() => saved === undefined
+        ? delete process.env.PERRY_WEB_PREOPEN : process.env.PERRY_WEB_PREOPEN = saved);
+    for (const entry of [join(base, "missing"), join(outside, "secret")]) {
+        process.env.PERRY_WEB_PREOPEN = root + ":" + entry;
+        await assert.rejects(hostFs(false), error =>
+            error.setup && error.message.startsWith(`PERRY_WEB_PREOPEN entry "${entry}" cannot be used: `));
+    }
+});
+
 test("a failed later buffer reports what was already written", () => {
     const memory = memoryFs();
     const { writeSync } = memory;
@@ -266,6 +296,25 @@ for (const [label, make] of Object.entries(backends)) {
         assert.equal(wasi.symlink("real", "l"), OK);
         assert.equal(wasi.rmdir("l/"), ENOTDIR);
         assert.equal(wasi.rmdir("real/"), OK);
+    });
+
+    // Pages walk the listing taken at cookie 0: an entry that stays is listed
+    // once however the directory changes in between, and a rewind sees changes.
+    test(`paged directory reads on the ${label} backend`, options, t => {
+        const wasi = make(t);
+        assert.equal(wasi.mkdir("d"), OK);
+        for (const name of ["a", "b", "c"]) wasi.open("d/" + name, { oflags: CREAT, rights: WRITE });
+        const { fd } = wasi.open("d");
+        // One record and part of the next.
+        const first = wasi.page(fd, 0n, 40);
+        assert.equal(first.names.length, 1);
+        assert.equal(wasi.unlink("d/" + first.names[0]), OK);
+        wasi.open("d/0", { oflags: CREAT, rights: WRITE });
+        const rest = wasi.page(fd, first.cookie, 4096);
+        assert.deepEqual([...first.names, ...rest.names].sort(), ["a", "b", "c"]);
+        assert.deepEqual(wasi.page(fd, rest.cookie, 4096).names, []);
+        assert.equal(wasi.list(fd).length, 3);
+        assert.ok(wasi.list(fd).includes("0"));
     });
 
     test(`files round-trip on the ${label} backend`, options, t => {
