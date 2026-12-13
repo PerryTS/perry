@@ -1,5 +1,7 @@
 perry_dom_create
 perry_dom_listen
+perry_dom_set_attribute
+perry_dom_set_style
 perry_dom_set_text
 perry_ui_app_create
 perry_ui_app_run
