@@ -4,6 +4,9 @@ function callWasmClosure(callback) {
   return callback();
 }
 
+// The shared font-weight conversion uses the legacy runtime's Math alias.
+const __Math = Math;
+
 function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
@@ -29,6 +32,33 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     },
     perry_ui_text_set_string(widget, text) {
       perry_ui_text_set_string(Number(widget), readString(text));
+    },
+    perry_ui_text_set_color(widget, r, g, b, a) {
+      perry_ui_text_set_color(Number(widget), r, g, b, a);
+    },
+    perry_ui_text_set_font_family(widget, family) {
+      perry_ui_set_font_family(Number(widget), readString(family));
+    },
+    perry_ui_text_set_font_size(widget, size) {
+      perry_ui_set_font_size(Number(widget), size);
+    },
+    perry_ui_text_set_font_weight(widget, size, weight) {
+      perry_ui_text_set_font_weight(Number(widget), size, weight);
+    },
+    perry_ui_widget_set_background_color(widget, r, g, b, a) {
+      perry_ui_set_background(Number(widget), r, g, b, a);
+    },
+    perry_ui_widget_set_corner_radius(widget, radius) {
+      perry_ui_set_corner_radius(Number(widget), radius);
+    },
+    perry_ui_widget_set_edge_insets(widget, top, left, bottom, right) {
+      perry_ui_widget_set_edge_insets(Number(widget), top, left, bottom, right);
+    },
+    perry_ui_widget_set_max_width(widget, width) {
+      perry_ui_widget_set_max_width(Number(widget), width);
+    },
+    perry_ui_widget_set_shadow(widget, r, g, b, a, blur, offsetX, offsetY) {
+      perry_ui_widget_set_shadow(Number(widget), r, g, b, a, blur, offsetX, offsetY);
     },
     perry_ui_set_widget_hidden(widget, hidden) {
       const element = uiGet(Number(widget));
@@ -57,6 +87,9 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     },
     perry_ui_spacer_create() {
       return BigInt(perry_ui_spacer_create());
+    },
+    perry_ui_divider_create() {
+      return BigInt(perry_ui_divider_create());
     },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_web_button_create(label, callbackId) {
