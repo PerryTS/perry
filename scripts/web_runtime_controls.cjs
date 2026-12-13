@@ -88,6 +88,7 @@ async function checkBurst(page, detach) {
         assert.equal(await page.evaluate(() => window.released.size), 1);
     } else {
         await text("Clicks: 3").waitFor();
+        await page.waitForFunction(() => document.querySelector("#output").textContent.includes("typed t150"));
         assert.equal(await output.textContent(),
             [1, 51, 101].map(from => lines(from, from + 49) + click + `typed t${from + 49}\n`).join(""));
         assert.equal(await text("Value: 150").isVisible(), true);
