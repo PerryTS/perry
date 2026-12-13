@@ -380,7 +380,7 @@ pub(crate) unsafe fn rebuild_array_layout(arr: *mut ArrayHeader) {
         }
         return;
     }
-    if crate::arena::pointer_in_old_gen(arr as usize) {
+    if crate::gc::image_cells::bulk_store_parent_owes_barriers(arr as usize) {
         // The range barrier keeps incremental shading and records old→young
         // edges page by page, hoisting the invariant parent checks.
         crate::gc::replay_old_parent_slot_range_barriers(
@@ -490,7 +490,7 @@ pub(crate) unsafe fn rebuild_array_layout_exact(arr: *mut ArrayHeader) {
     }
     crate::gc::layout_rebuild_from_slots(arr as *mut u8, array_elements_ptr(arr), length);
     refresh_array_numeric_layout(arr);
-    if crate::arena::pointer_in_old_gen(arr as usize) {
+    if crate::gc::image_cells::bulk_store_parent_owes_barriers(arr as usize) {
         let slots = array_elements_ptr(arr);
         for i in 0..length {
             let slot = slots.add(i);
