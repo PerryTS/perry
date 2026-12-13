@@ -23,6 +23,7 @@ mod array_error;
 mod bigint_promise;
 pub(super) mod builtin_thunks;
 pub(super) mod ctor_thunks;
+pub(crate) use ctor_thunks::performance_getter_is_declared;
 pub(super) mod fetch_globals;
 
 /// `dyn-eval` install: every hub slot the script evaluator fills in this

@@ -216,3 +216,66 @@ fn a_constructor_minted_by_its_static_export_body_carries_its_prototype() {
         );
     }
 }
+
+/// R-PERF-NOW-UNBORN: `performance.now` reads the builtin from structure,
+/// and every written `now` (own, or on `Performance.prototype`) is the
+/// ordinary read's. Each case is a fresh thread: the object is per thread.
+fn fresh_thread<F: FnOnce() + Send + 'static>(case: F) {
+    std::thread::spawn(move || {
+        let _scope = TestScope::new();
+        crate::perf_hook_slots::install();
+        case();
+    })
+    .join()
+    .expect("case passes");
+}
+
+fn performance_born() -> bool {
+    crate::perf_hooks::PERFORMANCE_NS.with(|c| c.get()) != 0
+}
+
+#[test]
+fn unborn_performance_now_is_the_builtin_without_a_birth() {
+    fresh_thread(|| {
+        assert!(!performance_born());
+        assert!(crate::perf_hooks::performance_now_is_builtin());
+        assert!(!performance_born(), "the proof births nothing");
+    });
+}
+
+#[test]
+fn born_performance_now_is_read_from_its_chain() {
+    fresh_thread(|| {
+        let performance = crate::perf_hooks::performance_namespace();
+        assert!(crate::perf_hooks::performance_now_is_builtin());
+        // An own `now` on the object is its read.
+        let obj = crate::value::js_nanbox_get_pointer(performance) as *mut crate::object::ObjectHeader;
+        let key = crate::string::js_string_from_bytes(b"now".as_ptr(), 3);
+        crate::object::js_object_set_field_by_name(obj, key, 1.0);
+        assert!(!crate::perf_hooks::performance_now_is_builtin());
+    });
+}
+
+#[test]
+fn a_written_prototype_now_is_the_read() {
+    fresh_thread(|| {
+        let performance = crate::perf_hooks::performance_namespace();
+        let proto = crate::object::prototype_chain::object_static_prototype(
+            crate::value::js_nanbox_get_pointer(performance) as usize,
+        )
+        .expect("the object links Performance.prototype");
+        let proto = (proto & crate::value::POINTER_MASK) as *mut crate::object::ObjectHeader;
+        let key = crate::string::js_string_from_bytes(b"now".as_ptr(), 3);
+        crate::object::js_object_set_field_by_name(proto, key, 2.0);
+        assert!(!crate::perf_hooks::performance_now_is_builtin());
+    });
+}
+
+#[test]
+fn a_minted_constructor_declines_the_unborn_answer() {
+    fresh_thread(|| {
+        let _ = crate::object::bound_native_callable_export_value("perf_hooks", "Performance");
+        assert!(!performance_born());
+        assert!(!crate::perf_hooks::performance_now_is_builtin());
+    });
+}

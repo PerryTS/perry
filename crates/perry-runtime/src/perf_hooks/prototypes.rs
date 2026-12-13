@@ -255,6 +255,20 @@ fn link_perf_class_default_prototype(obj: usize, proto_bits: u64) {
     crate::object::prototype_chain::object_link_class_default_prototype(obj, proto_bits);
 }
 
+/// Is `value` the realm's `Performance.prototype.now` closure (its compiled
+/// entry is [`performance_methods::now`])?
+pub(super) fn is_builtin_performance_now(value: crate::value::JSValue) -> bool {
+    let bits = value.bits();
+    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+        return false;
+    }
+    let ptr = (bits & crate::value::POINTER_MASK) as usize;
+    let now: extern "C" fn(*const crate::closure::ClosureHeader, crate::closure::JsThis) -> f64 =
+        performance_methods::now;
+    crate::closure::is_closure_ptr(ptr)
+        && unsafe { (*(ptr as *const crate::closure::ClosureHeader)).code() } == now as *const u8
+}
+
 pub(super) fn link_perf_prototype(value: f64, class_name: &str) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let value = scope.root_nanbox_f64(value);

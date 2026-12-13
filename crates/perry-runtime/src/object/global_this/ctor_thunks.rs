@@ -408,6 +408,27 @@ pub(crate) extern "C" fn global_this_performance_getter_thunk(
     crate::perf_hook_slots::performance_namespace()
 }
 
+/// Is `pair` (an accessor slot's pair word) the realm's declared
+/// `performance` pair whose getter still answers the performance object:
+/// `get performance`'s closure, no `set performance` having stored a value
+/// in its shared state (capture 0)? Reads two words; runs no code.
+///
+/// # Safety
+/// `pair` is the slot value of an accessor key.
+pub(crate) unsafe fn performance_getter_is_declared(pair: u64) -> bool {
+    let Some(acc) = crate::object::accessor_pair::pair_of_value(pair) else {
+        return false;
+    };
+    if acc.raw_get != 0 || acc.static_get != 0 || !crate::closure::is_closure_bits(acc.get) {
+        return false;
+    }
+    let closure = (acc.get & crate::value::POINTER_MASK) as *const crate::closure::ClosureHeader;
+    let thunk: extern "C" fn(*const crate::closure::ClosureHeader, crate::closure::JsThis) -> f64 =
+        global_this_performance_getter_thunk;
+    (*closure).code() == thunk as *const u8
+        && crate::closure::js_closure_get_capture_bits(closure, 0) != crate::value::TAG_TRUE
+}
+
 /// `set performance`: node's setter stores the value in the pair's shared
 /// state (the getter's captures), whatever its receiver.
 pub(crate) extern "C" fn global_this_performance_setter_thunk(

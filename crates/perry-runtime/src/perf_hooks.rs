@@ -336,6 +336,33 @@ pub fn performance_namespace() -> f64 {
 
 pub(crate) use crate::perf_clock::{performance_now_ms, time_origin_ms};
 
+/// R-PERF-NOW-UNBORN: does `performance.now` (the `performance` object's
+/// `[[Get]](now)`) read the realm's builtin `Performance.prototype.now`?
+/// Read from structure, never from a flag; allocation-free, runs no code.
+///
+/// - The object is unborn (`PERFORMANCE_NS` 0): no program code has held it,
+///   so it has no own key, and its birth links `Performance.prototype`. That
+///   prototype is born with the `Performance` constructor; while the
+///   constructor is unminted nothing has written it, and its `now` is the
+///   builtin. A minted constructor answers `false` (the ordinary read births
+///   the object, and the next call reads it born).
+/// - The object is born: the shapes of its chain answer `now` as data
+///   (`native_get::try_data_get_bytes`), and that value is the builtin.
+pub(crate) fn performance_now_is_builtin() -> bool {
+    let ns = PERFORMANCE_NS.with(|c| c.get());
+    if ns == 0 {
+        return crate::object::native_module::callable_exports::minted_native_callable_export(
+            "perf_hooks\0Performance",
+        )
+        .is_none();
+    }
+    // SAFETY: the cell holds the live (GC-rooted) namespace object.
+    unsafe {
+        crate::object::native_get::try_data_get_bytes(crate::value::JSValue::from_bits(ns), b"now")
+    }
+    .is_some_and(prototypes::is_builtin_performance_now)
+}
+
 /// Read a `*StringHeader` into an owned `String`.
 unsafe fn header_to_string(p: *const StringHeader) -> String {
     if p.is_null() {

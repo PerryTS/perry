@@ -1990,3 +1990,6 @@ pub extern "C" fn js_process_stderr() -> f64 {
 #[path = "os_process_streams_build.rs"]
 mod build;
 use build::build_stream_object_with_write;
+
+#[path = "os_process_streams_unborn.rs"]
+mod unborn;
