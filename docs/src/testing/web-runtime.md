@@ -26,26 +26,40 @@ the selection matches its snapshots, 1 means divergence, and 2 means a harness
 error. Keep reports outside the snapshot tree. Do not use `--update` or
 `accept` to make an exploratory run green.
 
-## Browser smoke
+## Browser suite
 
-With an existing `playwright-core` installation visible to Node and its matching
-browser binaries available, run:
+`tests/web-runtime/*.test.mjs` compiles small programs and documentation examples
+with `--target web-runtime`, serves each bundle from `127.0.0.1` and drives it in
+Chromium and WebKit with `playwright-core`. It runs under `node --test`, with the
+environment above and `wasmtime` on `PATH` (or `WASMTIME`).
 
 ```sh
-node scripts/web_runtime_browser_smoke.cjs          # Chromium
-node scripts/web_runtime_browser_smoke.cjs webkit   # optional
+npm ci --ignore-scripts
+npx playwright-core install chromium webkit
+npm run test:web-runtime
+node --test --test-name-pattern=webkit tests/web-runtime/styles.test.mjs  # one slice
 ```
 
-The smoke compiles a timer program and opens the generated page in a fresh
-headless browser context. Requests for the HTML, JavaScript and Wasm are
-fulfilled from disk; other requests are blocked. The check requires visible
-`start` and `timer` lines and guest exit status 7. A successful smoke exits 0.
+`harness.mjs` holds the compile, serve and browser lifecycle; fixture programs
+are in `programs/`. A test fails on any uncaught page error, and the page may
+fetch nothing but its own bundle.
 
-For CI, provision the compiler, WASIP1 archive, linker and pinned Node environment
-before the parity job. Start with the two cases above; use `--shard N/M` and
-distinct report paths when expanding coverage. Preserve each runner's exit
-status and archive its report even on failure. Only the separate browser job
-needs Playwright and Chromium.
+| File | What it covers |
+| --- | --- |
+| `bundle.test.mjs` | emitted files, recompile, Node and Wasmtime hosts, event loop handoff, timers and exit status |
+| `dom-seam.test.mjs` | the DOM imports with a hand-written guest; needs no compiler |
+| `counter.test.mjs`, `layout.test.mjs`, `styles.test.mjs` | guest callbacks, stacks and spacers, computed styles of documented examples |
+| `controls.test.mjs`, `textfield.test.mjs`, `visibility.test.mjs` | event order, bursts, detach, bindings and disposal |
+| `unicode.test.mjs` | which engines the link installs, and that those programs behave |
+
+In CI the `web-runtime-browser` job runs the suite against the compiler and
+archive that `wasi-execution-p1` builds. It reports on pull requests but is not
+part of `pr-gate`.
+
+For program parity in CI, provision the compiler, WASIP1 archive, linker and
+pinned Node environment before the job. Start with the two cases above; use
+`--shard N/M` and distinct report paths when expanding coverage. Preserve each
+runner's exit status and archive its report even on failure.
 
 ## Closed DOM programs
 
@@ -67,7 +81,7 @@ them `console.log`, keep the program open. So does a `State` that no binding,
 string-keyed registry the proof does not cover.
 
 ```sh
-node scripts/web_runtime_unicode.cjs   # installers and behavior, both browsers
+node --test tests/web-runtime/unicode.test.mjs   # installers and behavior, both browsers
 ```
 
 ## Performance harness
