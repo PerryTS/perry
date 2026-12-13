@@ -2,7 +2,7 @@
 // Needs `wasmtime` on PATH, or WASMTIME.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, unlinkSync } from "node:fs";
+import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { compile, eachEngine, program, workspace } from "./harness.mjs";
@@ -25,6 +25,13 @@ describe("console bundle", () => {
         const wasmtime = process.env.WASMTIME || "wasmtime";
         assert.deepEqual(run(wasmtime, ["run", "-W", "exceptions=y", join(dir, "console.wasm")]), ok);
         assert.deepEqual(run(process.execPath, [join(dir, "perry-host.js")]), ok);
+    });
+
+    test("refuses to overwrite an unrelated index.html", () => {
+        const page = join(compile(root, program("console.ts"), { out: "unrelated" }), "index.html");
+        writeFileSync(page, "unrelated page");
+        assert.throws(() => compile(root, program("console.ts"), { out: "unrelated" }), /index\.html/);
+        assert.equal(readFileSync(page, "utf8"), "unrelated page");
     });
 
     test("a host-driven event loop takes over, and stops on release", () => {
