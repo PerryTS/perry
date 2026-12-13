@@ -5439,16 +5439,6 @@ jobs:
         # own members; a linked module has them only when built with
         # PERRY_WASM_NET=1 or PERRY_WASM_DISCARD=1.
         python scripts/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
-        # web-runtime-browser runs this compiler and archive; a later step rebuilds the path.
-        mkdir -p target/web-runtime-kit
-        cp target/perry-dev/perry "$archive" target/web-runtime-kit/
-    - name: Hand the compiler and wasip1 archive to web-runtime-browser
-      uses: ./.github/actions/perry/actions/upload-artifact
-      with:
-        name: web-runtime-kit-${{ github.sha }}
-        retention-days: '1'
-        path: target/web-runtime-kit/
-        if-no-files-found: error
     - name: Image classifier checks as a wasip1 program
       run: python tests/integration/harnesses/wasi_image_selftest.py target/perry-dev/perry --flavour p1
     - name: wasip1 smoke, acceptance and gap probes (core module, preview 1 imports only)
@@ -5484,6 +5474,18 @@ jobs:
         retention-days: '7'
         path: target/wasi-validation/
       if: always()
+    # Last on purpose: a failure here cannot skip any suite above.
+    - name: Stage the compiler and wasip1 archive for web-runtime-browser
+      run: |
+        mkdir -p target/web-runtime-kit
+        cp target/perry-dev/perry target/wasm32-wasip1/release/libperry_runtime.a target/web-runtime-kit/
+    - name: Hand the compiler and wasip1 archive to web-runtime-browser
+      uses: ./.github/actions/perry/actions/upload-artifact
+      with:
+        name: web-runtime-kit-${{ github.sha }}
+        retention-days: '1'
+        path: target/web-runtime-kit/
+        if-no-files-found: error
 
   # tests/web-runtime/ in Chromium and WebKit, against what wasi-execution-p1
   # built. Deliberately absent from the gate's needs: it reports without blocking.
