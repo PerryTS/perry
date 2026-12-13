@@ -114,3 +114,62 @@ fn proto_set_null_proto_store_makes_own_key() {
     let (line, dump) = section_recv(src);
     assert!(line.contains("main.ts:W"), "{line}\n{dump}");
 }
+
+/// Does `D` (the literal holding key `c`) get a written `__proto__` field?
+fn proto_field_written(src: &str) -> (bool, String) {
+    let pf = facts_of(src);
+    let dump = pf.dump_text();
+    let d = pf
+        .templates
+        .iter()
+        .find(|t| t.fields.iter().any(|f| f.key == "c"))
+        .unwrap_or_else(|| panic!("no D\n{dump}"));
+    (d.fields.iter().any(|f| f.key == "__proto__" && !f.readonly), dump)
+}
+
+/// A `defineProperty` through unknown code under an unknown key (it may
+/// name any key of any built-in prototype, `reshaped_any`) cannot make an
+/// own `"__proto__"` on a locked built-in prototype (DEC 250, G1) nor
+/// change `%Object.prototype%`'s accessor: a named `D.__proto__ = P` on a
+/// literal still runs the setter and writes no own field.
+#[test]
+fn proto_set_unknown_define_keeps_the_builtin_accessor() {
+    let src = "declare function external(): any;
+        const T: any = external();
+        Object.defineProperty(T, String(process.argv[2]), { value: 1, enumerable: true });
+        const P: any = { a: 1 };
+        const D: any = { c: 3 };
+        D.__proto__ = P;
+        for (const k in D) {
+            console.log(k);
+        }";
+    let (written, dump) = proto_field_written(src);
+    assert!(!written, "{dump}");
+}
+
+/// A runtime prototype (`EventEmitter.prototype`, a `NativeProto` link) is
+/// not locked: after the same unknown `defineProperty` it may hold an own
+/// `"__proto__"`, so a store into a literal whose prototype it is may make
+/// an own field. Without the unknown define the setter is sure there too.
+#[test]
+fn proto_set_unknown_define_reaches_a_runtime_prototype() {
+    let body = "const P: any = { a: 1 };
+        const D: any = { __proto__: EventEmitter.prototype, c: 3 };
+        D.__proto__ = P;
+        for (const k in D) {
+            console.log(k);
+        }";
+    let head = "import { EventEmitter } from \"events\";
+        declare function external(): any;";
+    let plain = format!("{head}\n{body}");
+    let (written, dump) = proto_field_written(&plain);
+    assert!(!written, "premise: the setter is sure without the define\n{dump}");
+    let reshaped = format!(
+        "{head}
+        const T: any = external();
+        Object.defineProperty(T, String(process.argv[2]), {{ value: 1, enumerable: true }});
+        {body}"
+    );
+    let (written, dump) = proto_field_written(&reshaped);
+    assert!(written, "{dump}");
+}
