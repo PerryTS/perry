@@ -3,6 +3,39 @@
 
 use crate::builtins::*;
 
+/// A value the host structured-clones into a listener it calls
+/// (StructuredDeserialize, HTML 2.7.6; perry-runtime thread/clone_read.rs):
+/// fresh ordinary objects and arrays, Map, Set, Date, RegExp, Error,
+/// ArrayBuffer and typed arrays, born at `call`, each holding the others
+/// and any primitive; never a program object, function or prototype. The
+/// solve-time twin of `Gen::message_clone_tree` (a Worker's message). The
+/// realm declares the birth as `%ProcessEventClone%` (perry-runtime
+/// process/ipc.rs: births `Date`).
+pub(crate) fn clone_tree(m: &mut Model, call: CallId) -> Vec<Tok> {
+    let mut tree = Vec::new();
+    for what in [
+        "json",
+        "Array",
+        "Map",
+        "Set",
+        "Date",
+        "RegExp",
+        "Error",
+        "ArrayBuffer",
+        "TypedArray",
+    ] {
+        tree.push(site_tmpl(m, call, what));
+    }
+    for &o in &tree {
+        let fa = m.field_any(o);
+        m.add_prim(fa, prim::ALL);
+        for &x in &tree {
+            m.add_tok(fa, x);
+        }
+    }
+    tree
+}
+
 /// A per-call-site template (solve-time births: promises, arrays …).
 pub(in crate::builtins) fn site_tmpl(m: &mut Model, call: CallId, what: &'static str) -> Tok {
     site_tmpl_in(m, call, what, None)

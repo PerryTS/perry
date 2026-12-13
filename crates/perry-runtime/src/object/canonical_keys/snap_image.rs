@@ -473,6 +473,7 @@ pub(super) fn reset_to(t: &mut CanonicalTable, b: &CanonBaseline) {
             all_ptr: x.all_ptr,
             backing_slots: x.backing_slots,
             run: x.run,
+            image_plain: false,
         });
         if id >= t.shapes.len {
             t.shapes.push(NodeShapes::default());

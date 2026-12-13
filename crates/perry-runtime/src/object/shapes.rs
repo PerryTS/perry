@@ -113,6 +113,13 @@ pub(crate) use shapes_evaluation_brand::{
 };
 #[path = "shapes_worker_seed.rs"]
 mod shapes_worker_seed;
+#[path = "shapes_seed_records.rs"]
+mod shapes_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
+pub(crate) use shapes_seed_records::birth_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::born_seed_record_differs;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
 #[cfg(any(test, debug_assertions))]
@@ -2853,12 +2860,14 @@ pub(crate) fn shape_record_of_function_receiver(shape_id: u32) -> Option<ShapeRe
 /// general lookup's band selection. No prototype word or pointer is memoized.
 #[inline(always)]
 pub(crate) fn plain_birth_rep_for_word(shape_id: LayoutWord, field_count: u32) -> Option<u64> {
-    // Unchecked on purpose (it runs on every object-literal birth): the callers'
-    // words come from the carried keyless-birth memo or from published literal
-    // layouts, both of which keep their records alive.
+    // The word is a held one: a memo that a collection may have pruned and
+    // whose row may have been reused for another shape. The row's occupant
+    // must be the one the word names, or the birth would stamp a stale word
+    // that receiver readers trust. The check is one compare of the generation
+    // bits on a record already loaded, and no code at all on 64-bit targets.
     // SAFETY: the directory is this agent's live published ordinary band.
     let record =
-        unsafe { ShapeSlab::ordinary_record_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
+        unsafe { ShapeSlab::ordinary_record_checked_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
     // A word that names no ordinary row is rejected above; one that names a
     // row must name a live record.
     debug_assert!(
@@ -3128,6 +3137,9 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
         if let Some(record) = record {
             note_shape_carrier_candidate(record.keys());
         }
+        // A program image cell is a root of a full trace only while
+        // remembered: one on a record that needs a carrier is remembered.
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     }
     // Charter step 3 (R6): every publication is checked in debug builds and
     // under `shape-fact-audit`; compiled out otherwise.
@@ -3706,6 +3718,7 @@ pub const REGION_LOOP_WORD_VALUE_TEST: u64 = 1 << 63;
 /// so F is entered only through the full guard.
 pub const REGION_LOOP_WORD_PRESENCE_TEST: u64 = 1 << 62;
 
+crate::cteval!(pure);
 /// Compute a loop region's word ([`js_region_loop_pack`]) and publish it; the
 /// loop-region publisher, with a single atomic word for the id and slots.
 /// `last` is non-zero on the site's final bounded attempt: a refusal then
@@ -3858,7 +3871,8 @@ thread_local! {
 /// The cache strongly roots `target_keys`, so copying GC rewrites both that
 /// edge and the descriptor named by `target_shape_id` while the stable IDs stay
 /// unchanged. Entries are learned only after the slow path has published the
-/// successor, and ShapeIds are never reused.
+/// successor, and a ShapeId is never reused (a dense row may be, at the next
+/// generation of its word, which a held word's checked read compares).
 #[inline]
 pub(crate) unsafe fn install_cached_object_shape_transition(
     obj: *mut crate::object::ObjectHeader,
@@ -4011,6 +4025,9 @@ unsafe fn install_cached_object_shape_version_impl(
         if marked {
             crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
         }
+        // The cache roots the record, but a program image cell still owes
+        // the full trace its visit (`gc::image_cells::root_cells`).
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     } else if let Some(key) = added_key {
         stamp_key_add_shape_id_with_carrier_note(obj, target_shape_id, key);
     } else {
@@ -5162,7 +5179,7 @@ pub(crate) unsafe fn restamp_object_proto_id(obj: *mut crate::object::ObjectHead
 // ---------------------------------------------------------------------------
 
 /// The default prototype identity: the realm's `Object.prototype`.
-pub(crate) const PROTO_ID_DEFAULT: u64 = 0;
+pub(crate) const PROTO_ID_DEFAULT: u64 = perry_abi::facts::PROTO_ID_DEFAULT;
 /// A null [[Prototype]].
 pub(crate) const PROTO_ID_NULL: u64 = u64::MAX;
 const PROTO_ID_TAG_SHIFT: u32 = 62;
@@ -5364,9 +5381,10 @@ pub(crate) fn shape_is_keyless_birth_of(
 /// identity `proto_id`, whose `count` keys are its `count` live inline
 /// slots, generation 0, no tombstones, default attributes and no special
 /// (ConstFn) lane? That is the construction's recorded FINAL shape (the one
-/// its full sequence of transitions reached). ShapeIds are never reused, so a
-/// present record still names the key list it was recorded with. One
-/// directory read; no descriptor copy.
+/// its full sequence of transitions reached). A ShapeId is never reused and
+/// the read is checked against the word's generation, so a present record
+/// still names the key list it was recorded with. One directory read; no
+/// descriptor copy.
 #[inline]
 pub(crate) fn shape_is_filled_birth(
     id: LayoutWord,
@@ -5805,6 +5823,8 @@ pub(crate) unsafe fn object_shape_descriptor(
 pub(crate) unsafe fn object_shape_record(
     obj: *const crate::object::ObjectHeader,
 ) -> Option<ShapeRecordRef> {
+    #[cfg(debug_assertions)]
+    super::static_shapes::debug_assert_static_row_born((object_shape_stamp(obj)).0);
     shape_record_of_receiver((object_shape_stamp(obj)).0)
 }
 

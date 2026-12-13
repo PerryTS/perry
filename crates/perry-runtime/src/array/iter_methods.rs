@@ -523,6 +523,7 @@ pub extern "C" fn js_array_map_discard(arr: *const ArrayHeader, callback: *const
     }
 }
 
+crate::cteval!(pure);
 /// filter - create new array with elements where callback(element) returns truthy
 /// Returns pointer to new array
 #[unsafe(no_mangle)]
@@ -1569,6 +1570,7 @@ fn throw_not_a_function(rendered: String) -> ! {
     crate::exception::throw_core(crate::error::CoreError::type_error(msg));
 }
 
+crate::cteval!(pure);
 /// Validate a higher-order array/TypedArray callback (#4091). Returns the
 /// resolved `ClosureHeader*` (as `i64`) for callable values, or throws a
 /// `TypeError` with V8's standard `<typeof> <value> is not a function`

@@ -7,6 +7,13 @@
 //! (`indexed_owners`) and that no declaration-selected tier takes. Then the
 //! owner tests below are not emitted; the bounds test always is.
 //!
+//! R-TA-SITE: the facts prove the kind per element site (`site_kind`, wpfacts
+//! `ta_elements`): every receiver value of the site, at every copy, is an
+//! owner birth `new K(n)` of one kind, never null or undefined. Any receiver
+//! expression (a field read, a reassigned or nullable binding) then takes
+//! the arm with no owner test; the bounds test always runs, and reads the
+//! cell's live length at each access (a detached owner has length 0).
+//!
 //! Otherwise a receiver whose declared type is a typed array (a class-field
 //! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
 //! it; the value's own header proves it, in O(1), at every access:
@@ -110,15 +117,33 @@ pub(crate) fn declared_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<u8> {
     type_kind(&ty)
 }
 
+/// R-TA-SITE: the owner kind the facts prove for every receiver value of
+/// element site `element_offset` (wpfacts `ta_elements`; never a BigInt
+/// kind). Offset 0 names no site.
+pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
+    if element_offset == 0
+        || ctx.disable_buffer_fast_path
+        || ctx.wpfacts_off
+        || super::typed_feedback_emission_enabled()
+    {
+        return None;
+    }
+    let kind = *ctx.wpfacts.ta_elements.get(&element_offset)?;
+    (!is_bigint(kind)).then_some(kind)
+}
+
 /// The kind selecting this lowering and whether the facts prove it (no owner
 /// tests). A fact selects first; a declaration keeps its owner tests unless
 /// the fact agrees.
-fn selected_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<(u8, bool)> {
+fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, bool)> {
     if ctx.disable_buffer_fast_path {
         return None;
     }
     match object {
         Expr::PropertyGet { .. } => {
+            if let Some(kind) = site_kind(ctx, element_offset) {
+                return Some((kind, true));
+            }
             if let Some(kind) = super::wpfacts_access::ta_field_kind(ctx, object) {
                 return Some((kind, true));
             }
@@ -126,10 +151,18 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<(u8, bool)> {
         }
         // A binding read: only where no declaration-selected tier owns the
         // receiver (`ta_element_read` with its loop proofs, tracked views).
+        // A binding the declaration names but that tier refuses (reassigned,
+        // nullable) takes the site's fact.
         Expr::LocalGet(id) => {
-            if ctx.wpfacts_off
-                || ctx.receiver_descriptors.contains_buffer_view(id)
-                || super::ta_element_read::receiver_kind(ctx, object).is_some()
+            if ctx.wpfacts_off || super::ta_element_read::receiver_kind(ctx, object).is_some() {
+                return None;
+            }
+            // A proven owner needs no view tracking: the arm reads the cell's
+            // live length and storage at each access.
+            if let Some(kind) = site_kind(ctx, element_offset) {
+                return Some((kind, true));
+            }
+            if ctx.receiver_descriptors.contains_buffer_view(id)
                 || ctx.local_type_hint(id).and_then(type_kind).is_some()
                 || ctx.module_global_proven_types.contains_key(id)
             {
@@ -139,7 +172,109 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr) -> Option<(u8, bool)> {
             // The BigInt kinds have only the runtime exit here: no gain.
             (!is_bigint(kind)).then_some((kind, true))
         }
+        _ => site_kind(ctx, element_offset).map(|kind| (kind, true)),
+    }
+}
+
+/// The kind a binding read `id[..]` at `element_offset` lowers with here
+/// (`selected_kind`), when its inline arm exists (no BigInt kind).
+pub(crate) fn binding_kind(ctx: &FnCtx<'_>, id: u32, element_offset: u32) -> Option<u8> {
+    let (kind, _) = selected_kind(ctx, &Expr::LocalGet(id), element_offset)?;
+    (!is_bigint(kind)).then_some(kind)
+}
+
+/// A typed receiver admitted once at the entry of a call-free loop copy
+/// (`stmt/loops/nopoll_clone.rs`): its live length and element base. Inside
+/// that copy nothing can detach, resize, move or rebind it (no call), so
+/// both hold for every element read the copy makes.
+#[derive(Clone, Debug)]
+pub(crate) struct HoistedOwner {
+    pub kind: u8,
+    pub len: String,
+    pub data: String,
+    /// R-NOPOLL-RANGE: the copy's counter whose every value, at every read
+    /// `owner[counter]` of the copy, the entry test proved an integer in
+    /// `[0, len)`. Such a read emits no bounds test.
+    pub ranged: Option<u32>,
+}
+
+/// Admit `boxed` as an owner of exactly `kind` (steps 1 and 2, emitted even
+/// for a proven kind: at entry the binding may not be read on this path) or
+/// branch to `miss`; then load its length and element base once.
+pub(crate) fn emit_hoisted_owner(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    kind: u8,
+    miss: &str,
+) -> HoistedOwner {
+    let biased = emit_owner_proof(ctx, boxed, kind, miss, false);
+    let blk = ctx.block();
+    let len_ptr =
+        super::receiver_range::emit_field_ptr(blk, &biased, crate::runtime_abi::BYTES_LEN as i64);
+    let len = blk.load(I32, &len_ptr);
+    // The store word lies inside the allocation only when length >= 1; an
+    // empty owner fails every bounds test and never uses the base.
+    let some = ctx.new_block("tael.hoist.data");
+    let join = ctx.new_block("tael.hoist.join");
+    let some_l = ctx.block_label(some);
+    let join_l = ctx.block_label(join);
+    let from = ctx.block().label.clone();
+    let nonempty = ctx.block().icmp_ne(I32, &len, "0");
+    ctx.block().cond_br(&nonempty, &some_l, &join_l);
+    ctx.current_block = some;
+    let base = emit_data_base(ctx.block(), &biased);
+    let some_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
+    ctx.current_block = join;
+    let data = ctx
+        .block()
+        .phi(I64, &[(&base, &some_end), ("0", &from)]);
+    HoistedOwner {
+        kind,
+        len,
+        data,
+        ranged: None,
+    }
+}
+
+/// The receiver the enclosing call-free loop copy admitted at its entry
+/// (`nopoll_typed`) for a read `id[index]` of `kind`, and whether that read
+/// is the counter read the copy's entry test proved in range
+/// (R-NOPOLL-RANGE).
+fn hoisted_for(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    kind: u8,
+) -> (Option<HoistedOwner>, bool) {
+    let hoisted = match object {
+        Expr::LocalGet(id) => ctx.nopoll_typed.get(id).filter(|h| h.kind == kind).cloned(),
         _ => None,
+    };
+    let in_range = match (&hoisted, index) {
+        (Some(h), Expr::LocalGet(key)) => h.ranged == Some(*key),
+        _ => false,
+    };
+    (hoisted, in_range)
+}
+
+/// The integer element kinds: every element is an exact int32 or uint32.
+fn is_int_kind(kind: u8) -> bool {
+    matches!(kind, 0..=5 | KIND_UINT8_CLAMPED)
+}
+
+/// Negative control for the codegen tests: `PERRY_TA_INT_SABOTAGE=<rule>`
+/// drops that rule's guard (`r1`, `r2`: the bounds test of the fused arm;
+/// `r4`: the copy's entry range test), so the IR tests must go red.
+pub(crate) fn sabotaged(rule: &str) -> bool {
+    #[cfg(test)]
+    {
+        std::env::var("PERRY_TA_INT_SABOTAGE").ok().as_deref() == Some(rule)
+    }
+    #[cfg(not(test))]
+    {
+        let _ = rule;
+        false
     }
 }
 
@@ -156,15 +291,17 @@ pub(crate) fn try_lower_read(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
     index: &Expr,
+    element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
-    let Some((kind, proven)) = selected_kind(ctx, object) else {
+    let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -174,6 +311,8 @@ pub(crate) fn try_lower_read(
             integer_index,
             number_context,
             proven,
+            hoisted.as_ref(),
+            in_range,
         );
         ctx.record_lowered_value(
             "TypedArrayGet",
@@ -185,10 +324,7 @@ pub(crate) fn try_lower_read(
             None,
             false,
             false,
-            vec![
-                format!("kind={kind}"),
-                "proof=owner_brand_header".to_string(),
-            ],
+            vec![format!("kind={kind}"), proof_note(proven).to_string()],
         );
         Ok(Some(value))
     })
@@ -200,9 +336,10 @@ pub(crate) fn try_lower_store(
     object: &Expr,
     index: &Expr,
     value: &Expr,
+    element_offset: u32,
     strict: bool,
 ) -> Result<Option<String>> {
-    let Some((kind, proven)) = selected_kind(ctx, object) else {
+    let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
@@ -238,14 +375,19 @@ pub(crate) fn try_lower_store(
                 None,
                 false,
                 false,
-                vec![
-                    format!("kind={kind}"),
-                    "proof=owner_brand_header".to_string(),
-                ],
+                vec![format!("kind={kind}"), proof_note(proven).to_string()],
             );
             Ok(Some(stored))
         },
     )
+}
+
+fn proof_note(proven: bool) -> &'static str {
+    if proven {
+        "proof=facts_owner_kind"
+    } else {
+        "proof=owner_brand_header"
+    }
 }
 
 /// Steps 1 and 2 of the module docs. Leaves the current block on the passing
@@ -342,6 +484,22 @@ fn emit_index(
     key: &str,
     integer_index: bool,
 ) -> (String, String) {
+    let len_ptr = super::receiver_range::emit_field_ptr(
+        ctx.block(),
+        biased,
+        crate::runtime_abi::BYTES_LEN as i64,
+    );
+    let len = ctx.block().load(I32, &len_ptr);
+    emit_index_below(ctx, &len, key, integer_index)
+}
+
+/// Step 3 against a length already loaded.
+fn emit_index_below(
+    ctx: &mut FnCtx<'_>,
+    len: &str,
+    key: &str,
+    integer_index: bool,
+) -> (String, String) {
     let blk = ctx.block();
     let converted = blk.fptosi(DOUBLE, key, I32);
     let (index, exact) = if integer_index {
@@ -354,10 +512,7 @@ fn emit_index(
         let exact = blk.fcmp("oeq", &back, key);
         (index, exact)
     };
-    let len_ptr =
-        super::receiver_range::emit_field_ptr(blk, biased, crate::runtime_abi::BYTES_LEN as i64);
-    let len = blk.load(I32, &len_ptr);
-    let in_bounds = blk.icmp_ult(I32, &index, &len);
+    let in_bounds = blk.icmp_ult(I32, &index, len);
     let ok = blk.and(I1, &exact, &in_bounds);
     let wide = blk.zext(I32, &index, I64);
     (wide, ok)
@@ -380,8 +535,14 @@ fn emit_contract_witness(ctx: &mut FnCtx<'_>, boxed: &str, kind: u8, index: &str
 /// The element address. Bounds already hold (length >= 1), so the store word
 /// at `BYTES_STORE` lies inside the allocation and is read unconditionally.
 fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8) -> String {
+    let data = emit_data_base(ctx.block(), biased);
+    emit_address_from(ctx.block(), &data, index, kind)
+}
+
+/// The element base: out-of-line storage or the inline words after the
+/// store word. Needs length >= 1 (see [`emit_element_address`]).
+fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
     let store = crate::runtime_abi::BYTES_STORE as i64;
-    let blk = ctx.block();
     let slot = super::receiver_range::emit_field_ptr(blk, biased, store);
     let external = blk.load(I64, &slot);
     let base = blk.add(
@@ -392,9 +553,12 @@ fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8
     let flags = emit_flags(blk, biased);
     let flag = blk.and(I8, &flags, &OUT_OF_LINE_FLAG.to_string());
     let out_of_line = blk.icmp_ne(I8, &flag, "0");
-    let data = blk.select(I1, &out_of_line, I64, &external, &base);
+    blk.select(I1, &out_of_line, I64, &external, &base)
+}
+
+fn emit_address_from(blk: &mut crate::block::LlBlock, data: &str, index: &str, kind: u8) -> String {
     let offset = blk.shl(I64, index, &width_shift(kind).to_string());
-    let addr = blk.add(I64, &data, &offset);
+    let addr = blk.add(I64, data, &offset);
     blk.inttoptr(I64, &addr)
 }
 
@@ -406,6 +570,8 @@ fn emit_read(
     integer_index: bool,
     number_context: bool,
     proven: bool,
+    hoisted: Option<&HoistedOwner>,
+    in_range: bool,
 ) -> String {
     let slow = ctx.new_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
@@ -413,14 +579,15 @@ fn emit_read(
     let done_l = ctx.block_label(done);
     let mut incoming = Vec::new();
     if !is_bigint(kind) {
-        let load = ctx.new_block("tael.get.load");
-        let load_l = ctx.block_label(load);
-        let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
-        let (index, ok) = emit_index(ctx, &biased, key, integer_index);
-        ctx.block().cond_br(&ok, &load_l, &slow_l);
-        ctx.current_block = load;
-        emit_contract_witness(ctx, boxed, kind, &index);
-        let ptr = emit_element_address(ctx, &biased, &index, kind);
+        let admit = Admit {
+            kind,
+            integer_index,
+            proven,
+            hoisted,
+            in_range,
+            drop_bounds: false,
+        };
+        let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let value = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
         incoming.push((value, ctx.block().label.clone()));
         ctx.block().br(&done_l);
@@ -451,6 +618,92 @@ fn emit_read(
         .map(|(v, l)| (v.as_str(), l.as_str()))
         .collect();
     ctx.block().phi(DOUBLE, &incoming)
+}
+
+/// How one element read is admitted inline.
+struct Admit<'h> {
+    kind: u8,
+    integer_index: bool,
+    proven: bool,
+    hoisted: Option<&'h HoistedOwner>,
+    /// The copy's entry test proved the key in range (R-NOPOLL-RANGE).
+    in_range: bool,
+    /// Negative control only (`sabotaged`): no bounds test.
+    drop_bounds: bool,
+}
+
+/// Steps 1 to 3 of the module docs, or what a receiver hoisted by the
+/// enclosing call-free copy still needs (the bounds test against its entry
+/// length; nothing when the entry test proved the key in range). Branches to
+/// `miss` unless the read is admitted, leaves the current block on the
+/// admitted edge (`tael.get.load`) and returns the element address.
+fn emit_admitted_address(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    key: &str,
+    admit: &Admit<'_>,
+    miss: &str,
+) -> String {
+    let load = ctx.new_block("tael.get.load");
+    let load_l = ctx.block_label(load);
+    let kind = admit.kind;
+    let (index, biased) = match admit.hoisted {
+        Some(_) if admit.in_range || admit.drop_bounds => {
+            // R-NOPOLL-RANGE: the key is the copy's counter, an exact integer
+            // in `[0, len)` at every read of the copy (entry test).
+            let blk = ctx.block();
+            let index = blk.fptosi(DOUBLE, key, I32);
+            let wide = blk.zext(I32, &index, I64);
+            blk.br(&load_l);
+            (wide, None)
+        }
+        Some(h) => {
+            let (index, ok) = emit_index_below(ctx, &h.len, key, admit.integer_index);
+            ctx.block().cond_br(&ok, &load_l, miss);
+            (index, None)
+        }
+        None => {
+            let biased = emit_owner_proof(ctx, boxed, kind, miss, admit.proven);
+            if admit.drop_bounds {
+                let blk = ctx.block();
+                let index = blk.fptosi(DOUBLE, key, I32);
+                let wide = blk.zext(I32, &index, I64);
+                blk.br(&load_l);
+                (wide, Some(biased))
+            } else {
+                let (index, ok) = emit_index(ctx, &biased, key, admit.integer_index);
+                ctx.block().cond_br(&ok, &load_l, miss);
+                (index, Some(biased))
+            }
+        }
+    };
+    ctx.current_block = load;
+    emit_contract_witness(ctx, boxed, kind, &index);
+    match (&biased, admit.hoisted) {
+        (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
+        (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
+        (None, None) => unreachable!(),
+    }
+}
+
+/// An integer-kind element at `ptr`, sign- or zero-extended to `wide`
+/// (`I32` or `I64`). A Uint32 element read as `I32` keeps its bits: ToInt32
+/// of it is exactly those bits, and `>>> 0` reads them back unsigned.
+fn emit_int_lane(blk: &mut crate::block::LlBlock, ptr: &str, kind: u8, wide: crate::types::LlvmType) -> String {
+    let ty = match width_shift(kind) {
+        0 => I8,
+        1 => I16,
+        _ => I32,
+    };
+    let lane = blk.load(ty, ptr);
+    if ty == wide {
+        return lane;
+    }
+    if matches!(kind, 0 | 2 | 4) {
+        blk.sext(ty, &lane, wide)
+    } else {
+        blk.zext(ty, &lane, wide)
+    }
 }
 
 fn emit_store(
@@ -487,19 +740,18 @@ fn emit_store(
         } else {
             crate::codegen::emit_plain_number_bits_test(blk, &bits)
         };
-        let mut ok = blk.and(I1, &ok, &number);
+        let ok = blk.and(I1, &ok, &number);
         let mut clamped = None;
         if kind == KIND_UINT8_CLAMPED {
-            // ToUint8Clamp is the identity on integers 0..=255; rounding and
-            // clamping stay on the runtime exit.
-            let converted = blk.fptosi(DOUBLE, value, I32);
-            let int = blk.freeze(I32, &converted);
-            let back = blk.sitofp(I32, &int, DOUBLE);
-            let exact = blk.fcmp("oeq", &back, value);
-            let byte = blk.icmp_ult(I32, &int, "256");
-            let fits = blk.and(I1, &exact, &byte);
-            ok = blk.and(I1, &ok, &fits);
-            clamped = Some(int);
+            // ToUint8Clamp (7.1.12) of a Number: NaN, -0 and anything not
+            // above +0 give 0, anything at or above 255 gives 255, the rest
+            // rounds half to even.
+            let above = blk.fcmp("ogt", value, "0.0");
+            let low = blk.select(I1, &above, DOUBLE, value, "0.0");
+            let below = blk.fcmp("olt", &low, "255.0");
+            let clamp = blk.select(I1, &below, DOUBLE, &low, "255.0");
+            let even = blk.call(DOUBLE, "llvm.roundeven.f64", &[(DOUBLE, &clamp)]);
+            clamped = Some(blk.fptosi(DOUBLE, &even, I32));
         }
         blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;
@@ -558,6 +810,277 @@ fn emit_store(
     );
     ctx.block().br(&done_l);
     ctx.current_block = done;
+}
+
+/// R-TA-I32-LEAF: an element read that is an operand of a bitwise operator
+/// (`| & ^ << >> >>>`, `~`), at a site whose receiver kind this lowering
+/// selects (`selected_kind`: a facts-proven or binding kind) and is an integer
+/// kind. The admitted read yields the element as int32 directly (Int8/Int16
+/// sign-extended, Uint8/Uint16 zero-extended, Int32 and Uint32 as their
+/// bits: ToInt32 of a Uint32 element is its bits). Every other case leaves
+/// through the shared `[[Get]]` exit and the operator's own ToInt32
+/// (`js_number_coerce`, then the wrap), exact for every value.
+/// R-TA-I32-LEAF: `try_lower_read_i32` lowers this read (its own gate), so
+/// the i32 chain may take the read as a 32-bit leaf. A non-index key (`1.5`,
+/// `-1`, `NaN`) is admitted too: the lane's address test checks that the key
+/// is an integer in range, and every other key takes the `[[Get]]` exit.
+pub(crate) fn read_i32_is_lowerable(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> bool {
+    selected_kind(ctx, object, element_offset)
+        .is_some_and(|(kind, _)| is_int_kind(kind) && key_is_element_candidate(ctx, index))
+}
+
+pub(crate) fn try_lower_read_i32(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> Result<Option<String>> {
+    let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
+        return Ok(None);
+    };
+    if !is_int_kind(kind) || !key_is_element_candidate(ctx, index) {
+        return Ok(None);
+    }
+    let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
+        let (boxed, key) = (&values[0], &values[1]);
+        let slow = ctx.new_block("tael.i32.slow");
+        let done = ctx.new_block("tael.i32.done");
+        let slow_l = ctx.block_label(slow);
+        let done_l = ctx.block_label(done);
+        let admit = Admit {
+            kind,
+            integer_index,
+            proven,
+            hoisted: hoisted.as_ref(),
+            in_range,
+            drop_bounds: sabotaged("r1"),
+        };
+        let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
+        let lane = emit_int_lane(ctx.block(), &ptr, kind, I32);
+        let fast_end = ctx.block().label.clone();
+        ctx.block().br(&done_l);
+        ctx.current_block = slow;
+        let _fallback_decision = crate::fallback_diag::decision(
+            "typed element guard declined; complete dynamic indexed semantics required",
+            "receiver brand/index/value admissibility",
+        );
+        let fallback = ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_get",
+            &[(DOUBLE, boxed), (DOUBLE, key)],
+        );
+        let number = ctx
+            .block()
+            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]);
+        let wrapped = ctx.block().toint32(&number);
+        let slow_end = ctx.block().label.clone();
+        ctx.block().br(&done_l);
+        ctx.current_block = done;
+        let value = ctx
+            .block()
+            .phi(I32, &[(&lane, &fast_end), (&wrapped, &slow_end)]);
+        ctx.record_lowered_value(
+            "TypedArrayGet",
+            None,
+            "TypedArrayGet.int_kind_i32",
+            &crate::native_value::LoweredValue::i32(value.clone()),
+            None,
+            None,
+            None,
+            false,
+            false,
+            vec![format!("kind={kind}"), proof_note(proven).to_string()],
+        );
+        Ok(Some(value))
+    })
+}
+
+/// One side of an R-TA-INT-CMP compare.
+enum IntOperand<'e> {
+    /// `object[index]` of an integer kind; `object` and `index` are each a
+    /// binding read or a numeric literal.
+    Element {
+        object: &'e Expr,
+        index: &'e Expr,
+        kind: u8,
+        proven: bool,
+    },
+    /// An integer Number: a literal, or a module `const` the facts prove one
+    /// integer (`facts_const_number`), whose read is still lowered in order
+    /// (its dead-zone check).
+    Constant(i64, Option<&'e Expr>),
+}
+
+/// Re-evaluating it is unobservable and yields the same value: a binding
+/// read (no user code, no write) or a literal.
+fn reevaluable(e: &Expr) -> bool {
+    matches!(e, Expr::LocalGet(_) | Expr::Integer(_) | Expr::Number(_))
+}
+
+const SAFE_INTEGER: f64 = 9_007_199_254_740_992.0;
+
+fn int_operand<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<IntOperand<'e>> {
+    match e {
+        Expr::IndexGet {
+            object,
+            index,
+            element_offset,
+            ..
+        } => {
+            if !reevaluable(object) || !reevaluable(index) {
+                return None;
+            }
+            let (kind, proven) = selected_kind(ctx, object, *element_offset)?;
+            if !is_int_kind(kind) || !key_is_element_candidate(ctx, index) {
+                return None;
+            }
+            Some(IntOperand::Element {
+                object,
+                index,
+                kind,
+                proven,
+            })
+        }
+        Expr::Integer(n) if (*n as f64).abs() <= SAFE_INTEGER => {
+            Some(IntOperand::Constant(*n, None))
+        }
+        Expr::Number(n) if n.is_finite() && n.fract() == 0.0 && n.abs() <= SAFE_INTEGER => {
+            Some(IntOperand::Constant(*n as i64, None))
+        }
+        Expr::LocalGet(id) => super::literals_vars::facts_const_number::value(ctx, *id)
+            .filter(|n| (*n as f64).abs() <= SAFE_INTEGER)
+            .map(|n| IntOperand::Constant(n, Some(e))),
+        _ => None,
+    }
+}
+
+/// R-TA-INT-CMP: a compare whose operands are integer-kind element reads, or
+/// one such read and an integer constant. Both operands are Numbers whenever
+/// every read is admitted inline, and integers, so every operator (`===`,
+/// `==`, `!==`, `!=`, `<`, `<=`, `>`, `>=`) is one signed `icmp` of the
+/// elements widened to i64 (no NaN, no -0 can occur). The operands' parts
+/// are evaluated in order, each read admitted (owner, integral key, bounds)
+/// and loaded before the next operand is evaluated. Any guard failing sends
+/// the whole compare to its existing lowering (`slow_boxed`, the boxed
+/// compare without this rule), which evaluates the
+/// operands again in order: every part is a binding read or a literal, and
+/// what ran before the failing guard (reads, pure tests, loads) has no
+/// effect, so the second evaluation is the only observable one. Returns the
+/// result as `i1`.
+pub(crate) fn try_lower_int_compare<'f>(
+    ctx: &mut FnCtx<'f>,
+    op: CompareOp,
+    left: &Expr,
+    right: &Expr,
+    slow_boxed: impl FnOnce(&mut FnCtx<'f>) -> Result<String>,
+) -> Result<Option<String>> {
+    if ctx.disable_buffer_fast_path || ctx.ta_int_cmp_off {
+        return Ok(None);
+    }
+    let Some(l) = int_operand(ctx, left) else {
+        return Ok(None);
+    };
+    let Some(r) = int_operand(ctx, right) else {
+        return Ok(None);
+    };
+    if matches!(
+        (&l, &r),
+        (IntOperand::Constant(..), IntOperand::Constant(..))
+    ) {
+        return Ok(None);
+    }
+    let pred = match op {
+        CompareOp::Eq | CompareOp::LooseEq => "eq",
+        CompareOp::Ne | CompareOp::LooseNe => "ne",
+        CompareOp::Lt => "slt",
+        CompareOp::Le => "sle",
+        CompareOp::Gt => "sgt",
+        CompareOp::Ge => "sge",
+    };
+    let slow = ctx.new_block("tael.icmp.slow");
+    let done = ctx.new_block("tael.icmp.done");
+    let slow_l = ctx.block_label(slow);
+    let done_l = ctx.block_label(done);
+    let mut lanes = Vec::with_capacity(2);
+    let mut notes = Vec::new();
+    for operand in [&l, &r] {
+        match operand {
+            IntOperand::Element {
+                object,
+                index,
+                kind,
+                proven,
+            } => {
+                let integer_index =
+                    super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+                let (hoisted, in_range) = hoisted_for(ctx, object, index, *kind);
+                let boxed = super::lower_expr(ctx, object)?;
+                let key = super::lower_expr(ctx, index)?;
+                let admit = Admit {
+                    kind: *kind,
+                    integer_index,
+                    proven: *proven,
+                    hoisted: hoisted.as_ref(),
+                    in_range,
+                    drop_bounds: sabotaged("r2"),
+                };
+                let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
+                lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));
+                notes.push(format!("kind={kind}"));
+                notes.push(proof_note(*proven).to_string());
+            }
+            IntOperand::Constant(value, read) => {
+                if let Some(read) = read {
+                    super::lower_expr(ctx, read)?;
+                }
+                lanes.push(value.to_string());
+            }
+        }
+    }
+    let blk = ctx.block();
+    let bit = blk.fresh_reg();
+    blk.emit_raw(format!(
+        "{bit} = icmp {pred} i64 {}, {}",
+        lanes[0], lanes[1]
+    ));
+    let fast_end = blk.label.clone();
+    blk.br(&done_l);
+    ctx.current_block = slow;
+    // The slow path is the generic compare: it must not take this rule
+    // again (it would re-enter here for the same compare and never end).
+    let was_off = std::mem::replace(&mut ctx.ta_int_cmp_off, true);
+    let boxed = slow_boxed(ctx);
+    ctx.ta_int_cmp_off = was_off;
+    let boxed = boxed?;
+    let bits = ctx.block().bitcast_double_to_i64(&boxed);
+    let slow_bit = ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&done_l);
+    ctx.current_block = done;
+    let result = ctx
+        .block()
+        .phi(I1, &[(&bit, &fast_end), (&slow_bit, &slow_end)]);
+    notes.push(format!("op={op:?}"));
+    ctx.record_lowered_value(
+        "Compare",
+        None,
+        "ordinary_expr_value.typed_element_int_compare_i1",
+        &crate::native_value::LoweredValue::i1(result.clone()),
+        None,
+        None,
+        None,
+        false,
+        false,
+        notes,
+    );
+    Ok(Some(result))
 }
 
 /// An element read of a declared typed array, or an immutable binding of one.

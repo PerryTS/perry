@@ -202,6 +202,15 @@ fn terminate_without_atexit(exit_code: i32) -> ! {
     std::process::exit(exit_code);
 }
 
+/// Terminate with `code` without running Node's `exit` listeners: Node's
+/// fatal path for an 'uncaughtException' listener that throws (exit code 7)
+/// skips them.
+pub(crate) fn exit_without_exit_listeners(code: i32) -> ! {
+    crate::fs::perform_parked_at_exit();
+    crate::gc::js_gc_release_current_thread_collection_side_allocations();
+    terminate_without_atexit(code)
+}
+
 /// Terminate after releasing current-thread collection storage.
 ///
 /// This is used by fatal paths that have already completed their reporting
@@ -603,12 +612,16 @@ fn object_from_value(value: f64) -> Option<*mut crate::object::ObjectHeader> {
     Some(ptr as *mut crate::object::ObjectHeader)
 }
 
-fn object_string_field(obj_handle: &crate::gc::RuntimeHandle<'_>, name: &str) -> Option<String> {
+fn object_field(obj_handle: &crate::gc::RuntimeHandle<'_>, name: &str) -> f64 {
     let key = js_string_from_bytes(name.as_ptr(), name.len() as u32);
-    let value = crate::object::js_object_get_field_by_name_f64(
+    crate::object::js_object_get_field_by_name_f64(
         obj_handle.get_raw_mut_ptr::<crate::object::ObjectHeader>(),
         key,
-    );
+    )
+}
+
+fn object_string_field(obj_handle: &crate::gc::RuntimeHandle<'_>, name: &str) -> Option<String> {
+    let value = object_field(obj_handle, name);
     if JSValue::from_bits(value.to_bits()).is_undefined() {
         None
     } else {
@@ -659,12 +672,13 @@ extern "C" fn process_warning_callback(
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-pub(crate) fn schedule_warning(warning: f64, label: &str, code: &str, msg: &str, detail: &str) {
+/// `text` is what node's reporter prints of the warning: `warning.toString()`.
+pub(crate) fn schedule_warning(warning: f64, label: &str, code: &str, text: &str, detail: &str) {
     let pid = crate::os::current_process_id();
     let line = if code.is_empty() {
-        format!("(node:{pid}) {label}: {msg}")
+        format!("(node:{pid}) {text}")
     } else {
-        format!("(node:{pid}) [{code}] {label}: {msg}")
+        format!("(node:{pid}) [{code}] {text}")
     };
     let hint_flag = if label == "DeprecationWarning" {
         "--trace-deprecation"
@@ -711,6 +725,20 @@ pub(crate) fn schedule_warning(warning: f64, label: &str, code: &str, msg: &str,
     crate::builtins::js_queue_next_tick(callback_handle.get_raw_const_ptr::<ClosureHeader>() as i64);
 }
 
+// The one declaration of what a call does, for the direct call
+// (`Expr::ProcessEmitWarning`) and for a call of the member's value alike:
+// - an Error's `name`, `code`, `detail` and `message` are read and
+//   converted to strings (the error itself when its message is empty), so
+//   are the options' `type`, `code` and `detail` and the positional `type`
+//   and `code`; a warning that is neither a string nor an Error is shown in
+//   the ERR_INVALID_ARG_TYPE message;
+// - the warning object joins what the host emits on the process object
+//   (`[[ProcessEvent]]`): each `warning` listener gets that very object and
+//   may read it, write it and keep it. The Error a string warning makes is
+//   the runtime's own; no one but the listeners holds it;
+// - `ctor` is not read; nothing is returned.
+crate::realm_decl! { "node:process.emitWarning", effects = { reads(field(arg(0), name), field(arg(0), code), field(arg(0), detail), field(arg(0), message)); coerce(field(arg(0), name), ToPrimitive); coerce(field(arg(0), code), ToPrimitive); coerce(field(arg(0), detail), ToPrimitive); coerce(field(arg(0), message), ToPrimitive); coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(field(arg(1), type), field(arg(1), code), field(arg(1), detail)); coerce(field(arg(1), type), ToPrimitive); coerce(field(arg(1), code), ToPrimitive); coerce(field(arg(1), detail), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); bind(namespace("node:process")); stores(arg(0) -> islot(local(0), ProcessEvent)); returns(prim(undefined)) } }
+
 /// process.emitWarning(warning[, type, code, ctor]) -> undefined.
 ///
 /// The direct-call lowering still passes the first three JS values here. The
@@ -731,10 +759,13 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
     // function (custom ctor) form — both are valid Node usages.
     validate_emit_warning_type(type_name);
     let warning_jv = JSValue::from_bits(warning.to_bits());
-    let warning_is_error =
-        crate::error::js_error_is_error(warning).to_bits() == crate::value::TAG_TRUE;
-    let warning_is_valid = warning_jv.is_any_string() || warning_is_error;
-    if !warning_is_valid {
+    let warning_is_string = warning_jv.is_any_string();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let warning_root = scope.root_nanbox_f64(warning);
+    // node: `typeof warning === 'string'`, else `warning instanceof Error`.
+    let warning_is_error = !warning_is_string && crate::error::is_error_instance(warning);
+    let warning = warning_root.get_nanbox_f64();
+    if !warning_is_string && !warning_is_error {
         let received = crate::fs::validate::describe_received(warning);
         let message = format!(
             "The \"warning\" argument must be of type string or an instance of Error. Received {received}"
@@ -743,9 +774,8 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
     }
 
     if warning_is_error {
-        let scope = crate::gc::RuntimeHandleScope::new();
         // SAFETY: the validity test above proved this is the pointer of a live
-        // error object; rooting it keeps it live across the reads below.
+        // object; rooting it keeps it live across the reads below.
         let warning_handle =
             scope
                 .root_raw_mut_ptr(crate::value::js_nanbox_get_pointer(warning)
@@ -753,12 +783,31 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
         let label = object_string_field(&warning_handle, "name")
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Warning".to_string());
-        let raw_code = object_string_field(&warning_handle, "code").unwrap_or_default();
-        let detail = object_string_field(&warning_handle, "detail").unwrap_or_default();
-        let msg = object_string_field(&warning_handle, "message")
-            .filter(|message| !message.is_empty())
-            .unwrap_or_else(|| warning_value_to_string(warning));
-        schedule_warning(warning, &label, &raw_code, &msg, &detail);
+        // node's reporter: `if (warning.code)` adds `[code]` (a DOMException's
+        // code 0 adds nothing), `typeof warning.detail === 'string'` the detail.
+        let code_value = object_field(&warning_handle, "code");
+        let raw_code = if crate::value::js_is_truthy(code_value) != 0 {
+            warning_value_to_string(code_value)
+        } else {
+            String::new()
+        };
+        let detail_value = object_field(&warning_handle, "detail");
+        let detail = if JSValue::from_bits(detail_value.to_bits()).is_string() {
+            warning_value_to_string(detail_value)
+        } else {
+            String::new()
+        };
+        // node prints `warning.toString()`: `Error.prototype.toString` gives
+        // the name alone for an empty message and the message alone for an
+        // empty name.
+        let text = warning_value_to_string(warning_root.get_nanbox_f64());
+        schedule_warning(
+            warning_root.get_nanbox_f64(),
+            &label,
+            &raw_code,
+            &text,
+            &detail,
+        );
         return;
     }
 
@@ -811,7 +860,13 @@ pub extern "C" fn js_process_emit_warning(warning: f64, type_name: f64, code: f6
     let warning_value = crate::value::js_nanbox_pointer(
         warning_handle.get_raw_const_ptr::<crate::error::ErrorHeader>() as i64,
     );
-    schedule_warning(warning_value, &label, &raw_code, &msg, &detail);
+    schedule_warning(
+        warning_value,
+        &label,
+        &raw_code,
+        &format!("{label}: {msg}"),
+        &detail,
+    );
 }
 
 // process.availableMemory() -> number. Free system memory available to

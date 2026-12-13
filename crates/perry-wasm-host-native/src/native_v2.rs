@@ -227,7 +227,6 @@ pub unsafe extern "C" fn perry_wasm_host_instance_new_v2(
         )
         .map_err(|error| WasmHostError::Link(error.to_string()))?;
         native_gc::account(generation, &runtime.store);
-        let memory = instance.get_memory(&runtime.store, "memory");
         Ok(WasmInstanceHandle {
             inner: Box::new(InstanceInner {
                 generation,
@@ -236,7 +235,6 @@ pub unsafe extern "C" fn perry_wasm_host_instance_new_v2(
                 _module: module.clone(),
                 exports: Vec::new(),
                 export_handles: HashMap::new(),
-                memory,
                 import_context: Arc::new(AtomicU64::new(context)),
                 exit_code: Arc::new(AtomicI32::new(i32::MIN)),
             }),

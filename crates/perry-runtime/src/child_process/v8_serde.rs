@@ -83,6 +83,14 @@ const HOST_VIEW_DISCRIMINATOR: u64 = 0;
 /// RAII guard mirroring `JSON.parse`'s GC-suppression window: raw heap pointers
 /// held across the codec must not be relocated by a moving collection.
 struct GcSuppressGuard;
+
+// A ChildProcess whose IPC channel uses `serialization: "advanced"` hands its
+// 'message' listeners the values `read_value` makes, Dates among them
+// (`js_date_new_from_timestamp` below). spawn / exec / execFile / fork birth
+// it; the whole-program facts drop it for a call whose options are proven
+// not to request advanced serialization (R-TOP-HOLDS, family_reach.rs).
+crate::realm_decl! { "%ChildProcessAdvancedIpc%", kind = birth_site, births = [Date]; }
+
 impl GcSuppressGuard {
     fn new() -> Self {
         crate::gc::gc_suppress();
@@ -330,7 +338,8 @@ impl Serializer {
             self.write_regexp(raw as *const crate::regex::RegExpHeader);
             return true;
         }
-        if crate::error::js_error_is_error(value).to_bits() == TAG_TRUE_F64.to_bits() {
+        // `write_error` reads `ErrorHeader` fields: an error cell only.
+        if unsafe { crate::error::ptr_is_native_error(raw) } {
             if self.depth >= MAX_DEPTH {
                 self.out.push(TAG_UNDEFINED);
                 return true;

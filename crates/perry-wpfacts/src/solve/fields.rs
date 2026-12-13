@@ -110,8 +110,8 @@ impl Model {
     /// ENUM3: `n`, field `a` of `t`, is an enumerable own property: the
     /// keyed stores `t`'s for-in keys decide store under it too.
     pub(crate) fn enum_key_mark(&mut self, n: NodeId, t: Tok, a: Atom) {
-        if !self.nodes[n as usize].enum_key {
-            self.nodes[n as usize].enum_key = true;
+        if !self.nodes[n as usize].enum_key() {
+            self.nodes[n as usize].set_enum_key(true);
             if super::own_read::enum_diag()
                 && matches!(
                     self.toks[t as usize],
@@ -151,7 +151,7 @@ impl Model {
     /// function's `prototype`, `name`, `length` (10.2.6, 10.2.9, 10.2.10),
     /// an array's `length` (10.4.2.2): definitions `field_r` makes.
     pub(crate) fn enum_own(&self, t: Tok, f: NodeId, a: Atom) -> bool {
-        self.nodes[f as usize].enum_key || self.is_num_atom(a) || self.is_escaped(t)
+        self.nodes[f as usize].enum_key() || self.is_num_atom(a) || self.is_escaped(t)
     }
 
     /// Key `a` of `t` (field `n`) passed `enum_own`: every spread of `t`
@@ -177,7 +177,7 @@ impl Model {
         self.enum_lost_widen(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
-            if self.nodes[f as usize].enum_key || self.is_num_atom(a) {
+            if self.nodes[f as usize].enum_key() || self.is_num_atom(a) {
                 continue;
             }
             if let Some(&e) = self.enum_key_fields.get(&t) {
@@ -225,7 +225,8 @@ impl Model {
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
-        self.nodes[n as usize].of_marker = self.is_marker(t);
+        let marker = self.is_marker(t);
+        self.nodes[n as usize].set_of_marker(marker);
         self.fields.insert((t, a), n);
         // A view's [[ViewedArrayBuffer]] is an internal slot, no property:
         // only its birth writes it and only `.buffer` reads it; no key
@@ -424,7 +425,7 @@ impl Model {
         if d == TOP {
             let r = self.reason("spread into a value from unmodeled code");
             let all = if s == TOP {
-                self.top_src("spread of ⊤ into ⊤")
+                self.top_src_bounded("spread of ⊤ into ⊤", Some(crate::family_reach::TopBound::Propagated))
             } else if builtins::builtin_function(self, s) {
                 let read = self.node_l("spread-native-fields");
                 self.builtin_field_use(s, Key::any(), ChainAct::Load(read, self.thrown));
@@ -496,7 +497,12 @@ impl Model {
                 Some(dg) if s == TOP && from != NO_NODE => Some(dg.cause_node.replace(from)),
                 _ => None,
             };
-            self.add_top(fa_d, |_| "spread of an unmodeled object".into());
+            let bound = if s == TOP {
+                Some(crate::family_reach::TopBound::Propagated)
+            } else {
+                crate::family_reach::tok_bound(self, s)
+            };
+            self.add_top_bounded(fa_d, bound, |_| "spread of an unmodeled object".into());
             if let (Some(dg), Some(saved)) = (self.diagnostic.as_mut(), saved) {
                 dg.cause_node = saved;
             }
@@ -645,7 +651,8 @@ impl Model {
                 }
                 self.nodes[n as usize].obs = self.obs_toks.contains(&t);
                 self.nodes[n as usize].frame = self.fam_home(t);
-                self.nodes[n as usize].of_marker = self.is_marker(t);
+                let marker = self.is_marker(t);
+                self.nodes[n as usize].set_of_marker(marker);
                 self.fields.insert((t, a), n);
                 self.rel(|| format!("fieldnode {n} {t} {a}"));
                 n
@@ -685,7 +692,8 @@ impl Model {
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
-        self.nodes[n as usize].of_marker = self.is_marker(t);
+        let marker = self.is_marker(t);
+        self.nodes[n as usize].set_of_marker(marker);
         self.field_any.insert(t, n);
         self.rel(|| format!("fieldany {n} {t}"));
         // A JSON object's properties under keys no read names, or an
@@ -924,7 +932,12 @@ impl Model {
             crate::builtins::declared_own_values(self, t, dst);
         }
         if opaque {
-            self.add_top(dst, |_| "own values of an unmodeled object".into());
+            let bound = if t == TOP {
+                Some(crate::family_reach::TopBound::Propagated)
+            } else {
+                crate::family_reach::tok_bound(self, t)
+            };
+            self.add_top_bounded(dst, bound, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);
         }
         if t == TOP {
@@ -1060,7 +1073,8 @@ impl Model {
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
-        self.nodes[n as usize].of_marker = self.is_marker(t);
+        let marker = self.is_marker(t);
+        self.nodes[n as usize].set_of_marker(marker);
         self.all_fields.insert(t, n);
         self.rel(|| format!("allfields {n} {t}"));
         // DECISIONS 241: every key the units stored, read under any key.
@@ -1514,10 +1528,10 @@ impl Model {
     /// `f`: only `f`'s own rest arrays are lost there (another function's
     /// parameter holding it is a callee beneath the activation).
     pub(crate) fn rest_front_watch(&mut self, n: NodeId, f: FnIdx) {
-        if n == NO_NODE || self.nodes[n as usize].front_watch {
+        if n == NO_NODE || self.nodes[n as usize].front_watch() {
             return;
         }
-        self.nodes[n as usize].front_watch = true;
+        self.nodes[n as usize].set_front_watch(true);
         if f != NO_FN {
             self.rest_front_watch_fn.insert(n, f);
         }
@@ -1578,7 +1592,7 @@ impl Model {
     pub(crate) fn index_literal(&mut self, i: u32) -> NodeId {
         let n = self.node_named("NUMLIT", || format!("NUMLIT{i}"));
         let nd = &mut self.nodes[n as usize];
-        nd.ruled = true;
+        nd.set_ruled(true);
         nd.range = crate::model::Iv::literal(i as f64);
         self.add_prim(n, prim::NUM);
         n

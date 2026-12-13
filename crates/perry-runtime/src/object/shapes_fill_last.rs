@@ -17,9 +17,12 @@
 //!
 //! The edge `S --(fill-last p)--> S'` lives on S (`ShapeSteps::fill_last`),
 //! is written by the first such fill (the mutation, never a read) and is
-//! weak: a use checks that S' is present and mints it again if not. ShapeIds
-//! are never reused, so a present id is the record the edge named. Only
-//! orders a program uses are minted: one per (S, p).
+//! weak: a use checks that S' is present and mints it again if not. The edge
+//! holds S''s layout word. A ShapeId is never reused, and a dense row freed
+//! by a retired shape is reused only at the next generation of its word (on
+//! 32-bit targets), which the checked read compares: a present word is the
+//! record the edge named. Only orders a program uses are minted: one per
+//! (S, p).
 //!
 //! A TRAILING list (`shapes_store::EF_TRAIL`, R-HOLES-TRAIL) keeps its
 //! present optional keys a prefix of its optional positions, so its fills are

@@ -578,6 +578,14 @@ pub(crate) fn process_ipc_note_listener_impl(event: &str) {
     }
 }
 
+// A value the host structured-clones into a process listener: a message of
+// an IPC channel opened with `serialization: "advanced"` (below:
+// `v8_deserialize`), a worker's direct message ('workerMessage',
+// worker_threads/direct_message.rs). Either may be a Date the clone reader
+// makes. The listener registrations (`process.on` and its siblings) birth it;
+// the channel's mode is set by the parent process, so no program fact bounds it.
+crate::realm_decl! { "%ProcessEventClone%", kind = birth_site, births = [Date]; }
+
 pub(crate) extern "C" fn js_process_ipc_drain_impl() -> i32 {
     process_ipc_ensure_initialized();
     let events = {

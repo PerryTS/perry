@@ -289,8 +289,10 @@ fn old_reclaim_priced_in_use_bytes() -> usize {
 }
 
 /// Price the full that just finished against the band that scheduled it.
-fn price_finished_old_reclaim_full() {
-    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes());
+/// The census holds the `born_old` bytes born while it ran; what it reclaimed
+/// is judged without them (R-BASELINE-MARKED).
+fn price_finished_old_reclaim_full(born_old: usize) {
+    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes().saturating_sub(born_old));
 }
 
 /// Cap on the old-reclaim backoff, deliberately tighter than
@@ -375,7 +377,7 @@ pub(in crate::gc) fn test_clear_old_reclaim_pre_in_use_bytes() {
 
 #[cfg(test)]
 pub(in crate::gc) fn test_price_finished_old_reclaim_full() {
-    price_finished_old_reclaim_full();
+    price_finished_old_reclaim_full(0);
 }
 
 #[cfg(test)]
@@ -434,12 +436,13 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     }
     // #10182: this full verified everything old; the promoted cohort starts over.
     super::promoted_cohort::note_full_finished(old_in_use);
-    // Price escalation against old objects on both sides of the full.
-    let post_old = pacing_old_in_use_bytes();
+    // Price escalation against old objects on both sides of the full:
+    // R-BASELINE-MARKED for the growth arm's baseline and yield too.
+    let post_old = pacing_old_in_use_bytes().saturating_sub(born_old);
     GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(post_old));
     update_major_pacing_backoff(post_old);
     // #10928: and price THIS full against the old-reclaim band that scheduled it.
-    price_finished_old_reclaim_full();
+    price_finished_old_reclaim_full(born_old);
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
     // #7742: the dead bytes that whole-block promotion parked in old-gen are

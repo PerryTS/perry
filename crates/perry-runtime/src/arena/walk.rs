@@ -1255,12 +1255,57 @@ pub fn longlived_end() -> usize {
     g + s0 + s1 + l
 }
 
+/// The global block index at which each arena after the general one starts.
+///
+/// FEVACMAC3, R-SNAPSHOT-INDEX: a sweep's `block_has_live` and block
+/// snapshots are indexed by these bases as they were when it took its
+/// snapshot (`arena_block_snapshots`), and every consumer of them names a
+/// block the same way. The arenas before the old one only grow, and a
+/// budgeted sweep spans mutator windows that grow them (an Eden block, a
+/// young-large extent, a survivor block), so bases read again after the walk
+/// name another block: old block `i` was judged by block `i + k`'s verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArenaIndexBases {
+    pub(crate) survivor0: usize,
+    pub(crate) survivor1: usize,
+    pub(crate) old: usize,
+}
+
+pub(crate) fn arena_index_bases() -> ArenaIndexBases {
+    let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let l = LONGLIVED_ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    ArenaIndexBases {
+        survivor0: g,
+        survivor1: g + s0,
+        old: g + s0 + s1 + l,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage: list the dead cell of a dedicated large extent as a hole
+    /// again (the FEVACMAC1 defect).
+    pub(crate) static LARGE_EXTENT_HOLES_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn large_extent_lists_holes() -> bool {
+    #[cfg(test)]
+    return LARGE_EXTENT_HOLES_SABOTAGED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
+}
+
 /// #7437: walk EVERY header in the selected old-gen blocks, including
 /// invalidated dead ones (`obj_type == 0`), which the walkable-gated
 /// walkers above deliberately skip. Stepping is by `GcHeader::size`, which
 /// `invalidate_dead_old_arena_header` preserves exactly so holes remain
-/// traversable. `block_filter` receives GLOBAL block indices (same base as
-/// `arena_walk_objects_filtered`'s old-gen region).
+/// traversable. `block_filter` receives GLOBAL block indices, old block `i`
+/// as `old_block_start + i`: the caller's base, which for a sweep is its
+/// snapshot's (R-SNAPSHOT-INDEX, [`ArenaIndexBases`]).
 ///
 /// #11505: this is the old-gen free-list rebuild's walk, and it keeps
 /// `ArenaBlock::old_free_holes` in step with the list it rebuilds. The
@@ -1271,18 +1316,30 @@ pub fn longlived_end() -> usize {
 /// A run of adjacent invalidated cells reaches the callback as ONE hole: the
 /// run's first header takes the run's size and the object starts recorded
 /// inside it are cleared. Only holes reach the callback.
+///
+/// FEVACMAC1: a dedicated large extent (`Kind::LargeObject`) lists no hole.
+/// Its one cell owns the whole extent, and the mark bitmap of an extent
+/// describes only its first `region::ALIGN` unit (`MarkBits`): a small object
+/// placed past that unit finds its "bitmap" in the first bytes of a later
+/// unit, which are object bytes. Its mark set/clear then flips bits in the
+/// objects there (macOS arm64: one bit per 64-byte promoted cell, a misaligned
+/// pointer read back). A dead cell's extent is released whole by the block
+/// cleanup instead of being handed out piecewise.
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
+    old_block_start: usize,
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
 ) {
     use crate::gc::GcHeader;
-    let old_block_start = longlived_end();
     OLD_ARENA.with(|arena| {
         let arena = unsafe { &mut *arena.get() };
         for (i, block) in arena.blocks.iter_mut().enumerate() {
             let block_idx = old_block_start + i;
             block.old_free_holes = false;
             if block.data.is_null() || !block_filter(block_idx) {
+                continue;
+            }
+            if block.extent_kind == super::region::Kind::LargeObject && !large_extent_lists_holes() {
                 continue;
             }
             let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);

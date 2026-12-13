@@ -36,6 +36,8 @@ pub(crate) unsafe fn js_fs_truncate_result(
     }
 }
 
+// node truncateSync: the path or fd, the length validated, the truncate; it calls no program function.
+crate::realm_decl! { "node:fs.truncateSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.truncateSync(path, len)` — truncate/extend a file by path.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_truncate_sync(path_value: f64, len_value: f64) -> i32 {
@@ -74,6 +76,8 @@ pub(crate) unsafe fn js_fs_ftruncate_result(
     })
 }
 
+// node ftruncateSync: the fd and length validated, the ftruncate; it calls no program function.
+crate::realm_decl! { "node:fs.ftruncateSync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.ftruncateSync(fd, len)` — truncate/extend an open registry fd.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_ftruncate_sync(fd_value: f64, len_value: f64) -> i32 {
@@ -140,6 +144,8 @@ pub(crate) fn fdatasync_sync_inner(fd: i32) -> i32 {
     })
 }
 
+// node fchmodSync: the fd and mode validated, the fchmod; it calls no program function.
+crate::realm_decl! { "node:fs.fchmodSync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.fchmodSync(fd, mode)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchmod_sync(fd_value: f64, mode: f64) -> i32 {
@@ -172,6 +178,8 @@ pub extern "C" fn js_fs_fchmod_sync(fd_value: f64, mode: f64) -> i32 {
     })
 }
 
+// node fchownSync: the fd, uid and gid validated, the fchown; it calls no program function.
+crate::realm_decl! { "node:fs.fchownSync", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.fchownSync(fd, uid, gid)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fchown_sync(fd_value: f64, uid_value: f64, gid_value: f64) -> i32 {
@@ -270,6 +278,8 @@ pub extern "C" fn js_fs_fstat_sync(fd_value: f64) -> f64 {
     js_fs_fstat_sync_options(fd_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
+// node fstatSync: the fd validated, options.bigint, the Stats of the fd (statSync's shape).
+crate::realm_decl! { "node:fs.fstatSync", effects = { coerce(arg(0), ShallowInspect); reads(field(arg(1), bigint)); stores(fresh); returns(fresh(Object.prototype, fields = {isFile: native("%FsStatsPredicate%"), isDirectory: native("%FsStatsPredicate%"), isSymbolicLink: native("%FsStatsPredicate%"), isBlockDevice: native("%FsStatsPredicate%"), isCharacterDevice: native("%FsStatsPredicate%"), isFIFO: native("%FsStatsPredicate%"), isSocket: native("%FsStatsPredicate%"), size: prim(num | bigint), atimeMs: prim(num | bigint), mtimeMs: prim(num | bigint), ctimeMs: prim(num | bigint), birthtimeMs: prim(num | bigint), mode: prim(num | bigint), uid: prim(num | bigint), gid: prim(num | bigint), nlink: prim(num | bigint), dev: prim(num | bigint), rdev: prim(num | bigint), blksize: prim(num | bigint), ino: prim(num | bigint), blocks: prim(num | bigint), atimeNs: prim(bigint | undefined), mtimeNs: prim(bigint | undefined), ctimeNs: prim(bigint | undefined), birthtimeNs: prim(bigint | undefined), atime: fresh(Date.prototype), mtime: fresh(Date.prototype), ctime: fresh(Date.prototype), birthtime: fresh(Date.prototype)})) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_fstat_sync_options(fd_value: f64, options_value: f64) -> f64 {
     crate::fs::validate::validate_fd(fd_value);

@@ -140,7 +140,7 @@ pub(crate) unsafe fn bag_ensure(addr: usize) -> *mut ObjectHeader {
 
 unsafe fn attach_bag(cell: *mut BufferHeader, obj: *mut ObjectHeader) -> *mut ObjectHeader {
     let addr = cell as usize;
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*cell).link) as *const u64);
+    crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*cell).link));
     // GC_STORE_AUDIT(BARRIERED): the sole raw-pointer child edge of a byte cell.
     (*cell).link = obj as usize;
     crate::gc::runtime_write_barrier_slot(
@@ -270,6 +270,22 @@ pub(crate) unsafe fn out_of_bounds(addr: usize) -> bool {
     offset > available
         || ((*header(addr))._reserved & crate::codegen_abi::BYTES_LENGTH_TRACKING == 0
             && cell.length as usize * element_size(addr) > available - offset)
+}
+
+/// An owner byte cell's extent and bytes, wherever they live (inline after
+/// the store, or out of line): `(length, capacity, the capacity bytes)`.
+/// `None` for a view. CTEVAL images an out-of-line owner in its inline form
+/// and verify compares owners by these.
+///
+/// # Safety
+/// `addr` is a live byte cell.
+pub(crate) unsafe fn owner_extent(addr: usize) -> Option<(u32, u32, &'static [u8])> {
+    if is_view(addr) {
+        return None;
+    }
+    let cell = &*(addr as *const BufferHeader);
+    let bytes = std::slice::from_raw_parts(owner_data(addr), cell.capacity as usize);
+    Some((cell.length, cell.capacity, bytes))
 }
 
 pub(crate) unsafe fn data(addr: usize) -> *mut u8 {

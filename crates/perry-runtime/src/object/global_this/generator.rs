@@ -5,11 +5,11 @@ pub(crate) fn append_async_function_root_snapshot(roots: &mut Vec<(&'static str,
     for (name, slot) in [
         (
             "ASYNC_FUNCTION_INTRINSIC_PTR",
-            &crate::object::ASYNC_FUNCTION_INTRINSIC_PTR,
+            crate::object::ASYNC_FUNCTION_INTRINSIC_PTR.erase(),
         ),
         (
             "ASYNC_FUNCTION_INTRINSIC_PROTO_PTR",
-            &crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR,
+            crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR.erase(),
         ),
     ] {
         roots.push((
@@ -219,18 +219,18 @@ fn wire_function_kind_parents(kind: crate::closure::shape::FunctionProtoKind) {
     let (ctor_slot, proto_slot, serial) = match kind {
         FunctionProtoKind::Function => return,
         FunctionProtoKind::AsyncFunction => (
-            &crate::object::ASYNC_FUNCTION_INTRINSIC_PTR,
-            &crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR,
+            crate::object::ASYNC_FUNCTION_INTRINSIC_PTR.erase(),
+            crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR.erase(),
             crate::closure::shape::INTRINSIC_SERIAL_ASYNC_FUNCTION,
         ),
         FunctionProtoKind::Generator => (
-            &crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR,
-            &crate::object::GENERATOR_INTRINSIC_PROTO_PTR,
+            crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+            crate::object::GENERATOR_INTRINSIC_PROTO_PTR.erase(),
             crate::closure::shape::INTRINSIC_SERIAL_GENERATOR_FUNCTION,
         ),
         FunctionProtoKind::AsyncGenerator => (
-            &crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR,
-            &crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR,
+            crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+            crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR.erase(),
             crate::closure::shape::INTRINSIC_SERIAL_ASYNC_GENERATOR_FUNCTION,
         ),
     };
@@ -283,9 +283,13 @@ pub(crate) fn function_kind_prototype_unwritten(
     use crate::closure::shape::FunctionProtoKind;
     let slot = match kind {
         FunctionProtoKind::Function => return true,
-        FunctionProtoKind::AsyncFunction => &crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR,
-        FunctionProtoKind::Generator => &crate::object::GENERATOR_INTRINSIC_PROTO_PTR,
-        FunctionProtoKind::AsyncGenerator => &crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR,
+        FunctionProtoKind::AsyncFunction => {
+            crate::object::ASYNC_FUNCTION_INTRINSIC_PROTO_PTR.erase()
+        }
+        FunctionProtoKind::Generator => crate::object::GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+        FunctionProtoKind::AsyncGenerator => {
+            crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR.erase()
+        }
     };
     let proto = slot.load(Ordering::Acquire) as *const ObjectHeader;
     if proto.is_null() {
@@ -953,9 +957,9 @@ pub extern "C" fn js_generator_attach_closure_prototype(
 /// ```
 #[rustfmt::skip] fn build_generator_tower(
     is_async: bool,
-    ctor_slot: &crate::object::RealmAtomicI64,
-    proto_slot: &crate::object::RealmAtomicI64,
-    gen_proto_slot: &crate::object::RealmAtomicI64,
+    ctor_slot: crate::object::RealmAtomicI64Ref,
+    proto_slot: crate::object::RealmAtomicI64Ref,
+    gen_proto_slot: crate::object::RealmAtomicI64Ref,
 ) {
     // #7251: this builds an IMMORTAL object graph (the tower hangs off an
     // agent-local intrinsic root for the life of the thread) by threading
@@ -1160,9 +1164,11 @@ pub(crate) fn ensure_function_kind_tower(kind: crate::closure::shape::FunctionPr
     use crate::closure::shape::FunctionProtoKind;
     let ctor_slot = match kind {
         FunctionProtoKind::Function => return,
-        FunctionProtoKind::AsyncFunction => &crate::object::ASYNC_FUNCTION_INTRINSIC_PTR,
-        FunctionProtoKind::Generator => &crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR,
-        FunctionProtoKind::AsyncGenerator => &crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR,
+        FunctionProtoKind::AsyncFunction => crate::object::ASYNC_FUNCTION_INTRINSIC_PTR.erase(),
+        FunctionProtoKind::Generator => crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+        FunctionProtoKind::AsyncGenerator => {
+            crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.erase()
+        }
     };
     if ctor_slot.load(Ordering::Acquire) == 0 {
         build_function_kind_tower(kind);
@@ -1181,15 +1187,15 @@ fn build_function_kind_tower(kind: crate::closure::shape::FunctionProtoKind) {
             FunctionProtoKind::AsyncFunction => build_async_function_tower(),
             FunctionProtoKind::Generator => build_generator_tower(
                 false,
-                &crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR,
-                &crate::object::GENERATOR_INTRINSIC_PROTO_PTR,
-                &crate::object::GENERATOR_PROTOTYPE_PTR,
+                crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+                crate::object::GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+                crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
             ),
             FunctionProtoKind::AsyncGenerator => build_generator_tower(
                 true,
-                &crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR,
-                &crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR,
-                &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
+                crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+                crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+                crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
             ),
         }
     }

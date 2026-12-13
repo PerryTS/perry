@@ -109,6 +109,7 @@ pub(super) const VERIFIED_BARRIER_STEMS: &[(&str, StemKind)] = &[
     ("ctor_prologue", StemKind::ValueAndGenerationTested),
     ("dynarr.set", StemKind::ValueAndGenerationTested),
     ("idxset.bounded", StemKind::ValueAndGenerationTested),
+    ("idxset.extend", StemKind::ValueAndGenerationTested),
     ("idxset.inbounds", StemKind::ValueAndGenerationTested),
     ("idxset.recv_captured", StemKind::ValueAndGenerationTested),
     ("idxset.recv_global", StemKind::ValueAndGenerationTested),
@@ -700,7 +701,7 @@ fn check_marking_predicate(body: &str, cond: &str) -> Result<(), String> {
 /// Every other value-and-generation stem is an overwrite: numeric arm
 /// required, and no store to the slot ahead of the value gate.
 fn stem_is_init_store(stem: &str) -> bool {
-    matches!(stem, "append" | "ctor_prologue" | "l2b")
+    matches!(stem, "append" | "ctor_prologue" | "l2b" | "idxset.extend")
 }
 
 /// The slot address the barrier call in block `barrier` passes (its second
@@ -1786,7 +1787,8 @@ fn probe_ir(stem: &str) -> String {
         "ctor_prologue" => ctor_prologue_ir(),
         "dynarr.set" => dynarr_set_ir(),
         "idxset.bounded" => idxset_bounded_ir(),
-        "idxset.inbounds" => idxset_inbounds_ir(),
+        // `lower_index_set_fast`: the in-bounds arm and the append arm.
+        "idxset.inbounds" | "idxset.extend" => idxset_inbounds_ir(),
         "idxset.recv_captured" => idxset_recv_captured_ir(),
         "idxset.recv_global" => idxset_recv_global_ir(),
         "idxset.recv_prop" => super::index_set_barrier_tests::ir(),

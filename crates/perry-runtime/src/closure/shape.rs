@@ -50,7 +50,7 @@ pub(crate) use perry_abi::intrinsic_serials::{
 pub(crate) use perry_abi::FunctionProtoKind;
 
 crate::perry_thread_local! {
-    static FUNCTION_PROTOTYPE_SLOT: std::sync::atomic::AtomicI64 =
+    pub(crate) static FUNCTION_PROTOTYPE_SLOT: std::sync::atomic::AtomicI64 =
         const { std::sync::atomic::AtomicI64::new(0) };
 }
 
@@ -59,11 +59,11 @@ crate::perry_thread_local! {
 /// A GC pointer in a static: scanned (kept alive AND rewritten on a move) by
 /// [`scan_function_prototype_roots_mut`], registered from
 /// `object::scan_object_cache_roots_mut`.
-pub(crate) static FUNCTION_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static FUNCTION_PROTOTYPE_PTR: crate::object::RealmAtomicI64<FUNCTION_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&FUNCTION_PROTOTYPE_SLOT);
 
-/// This realm's `%Function.prototype%`, building the realm global (which
-/// allocates it) when none exists yet. For a read that continues ON that
+/// This realm's `%Function.prototype%`, birthing the Function family alone
+/// (`ensure_function_intrinsics`, never the realm global) when none exists yet. For a read that continues ON that
 /// object: a function's [[Prototype]] exists as soon as the function does,
 /// whether or not code has named it yet. [`FUNCTION_PROTOTYPE_PTR`] alone is
 /// 0 until then and answers only "has anything been installed there".
@@ -73,8 +73,7 @@ pub(crate) fn function_prototype_ptr_materialized() -> usize {
     if proto != 0 {
         return proto as usize;
     }
-    let _ = crate::object::realm_core();
-    FUNCTION_PROTOTYPE_PTR.load(std::sync::atomic::Ordering::Acquire) as usize
+    crate::object::ensure_function_intrinsics() as usize
 }
 
 /// GC root for [`FUNCTION_PROTOTYPE_PTR`].

@@ -227,7 +227,7 @@ pub(super) fn transform_static_literal_requires_with_bunfs(
                     // an ESM namespace is not its module.exports value, and
                     // hoisting the load would execute conditional requires.
                     std::fs::read_to_string(target).is_ok_and(|source| {
-                        crate::commands::compile::cjs_wrap::is_commonjs(&source)
+                        crate::commands::compile::cjs_wrap::is_commonjs_file(&source, target)
                     })
                 }) {
                     if !is_native_addon && discovered_side_effects.insert(target.clone()) {

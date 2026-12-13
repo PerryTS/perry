@@ -90,7 +90,7 @@ pub struct CompileArgs {
     /// Input TypeScript file
     pub input: PathBuf,
 
-    /// Output executable name
+    /// Output executable name, or a directory for web-runtime (default: dist)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
@@ -146,7 +146,7 @@ pub struct CompileArgs {
 
     /// Target platform: ios-simulator, ios, visionos-simulator, visionos,
     /// android, android-x86_64, ios-widget, ios-widget-simulator, watchos-widget,
-    /// watchos-widget-simulator, android-widget, wearos-tile, web, wasm,
+    /// watchos-widget-simulator, android-widget, wearos-tile, web, wasm, web-runtime,
     /// windows, windows-x86_64, windows-aarch64, linux (default: native host).
     /// See docs/src/cli/flags.md
     /// for the full target table.
@@ -447,6 +447,16 @@ pub struct CompileArgs {
     /// See `docs/src/cli/fast-math.md` for the full behavior contract.
     #[arg(long)]
     pub fast_math: bool,
+
+    /// Turn off the prototype-pollution assumption (DECISIONS 217): by
+    /// default perry assumes that a property write whose key is not the
+    /// literal `__proto__` (`o[k] = v`, a for-in or `Object.assign` copy,
+    /// `Reflect.set`) never has the key `"__proto__"`, and the program stops
+    /// with an error when one does. With this flag such a write sets the
+    /// prototype as in Node. Also settable via
+    /// `PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`.
+    #[arg(long)]
+    pub allow_computed_proto_writes: bool,
 
     /// Control floating-point contraction separately from broad fast-math.
     /// `off` preserves independent multiply/add rounding. `on` and `fast`
@@ -775,6 +785,10 @@ pub struct CompilationContext {
     pub(crate) uses_thread_codec: bool,
     pub(crate) uses_date: bool,
     pub(crate) uses_perf_hooks: bool,
+    /// Some module calls `performance.now()` on the global with no arguments
+    /// (`perry_hir::folded_call::global_performance_now`). Alone it needs only
+    /// the clock; `uses_perf_hooks` records every other `performance` use.
+    pub(crate) uses_performance_now: bool,
     pub(crate) uses_os: bool,
     pub(crate) uses_messaging: bool,
     pub(crate) uses_event_target: bool,
@@ -816,6 +830,8 @@ pub struct CompilationContext {
     /// destructive Phase-2 ArkUI harvest (see `harmonyos_index_ets`) — UI
     /// is rendered declaratively from the emitted `.ets`, not via FFIs.
     pub needs_ui: bool,
+    /// Only a complete web-runtime HIR proof may discharge UI as a pattern producer.
+    pub(crate) web_dom_is_closed: bool,
     /// HarmonyOS Phase 2: ArkUI source harvested from the entry module's
     /// `App({body: ...})` call by `perry-codegen-arkts::emit_index_ets`.
     /// `Some(...)` means the link path can skip the perry-ui-* lib (UI
@@ -1096,6 +1112,8 @@ pub struct CompilationContext {
     /// Native capabilities and computed member keys may occur in different modules.
     pub uses_computed_member_keys: bool,
     pub uses_date_computed_member_keys: bool,
+    /// `Date` named in the source, as against reached through an escaped global object.
+    pub uses_date_named: bool,
     pub uses_file_handle_capability: bool,
     pub uses_bun_file_capability: bool,
     pub uses_turnloop: bool,
@@ -1151,6 +1169,17 @@ pub struct CompilationContext {
     /// module is only known at runtime, so auto-optimized runtimes must retain
     /// optional builtin namespace data such as the HTTP/2 key tables.
     pub uses_get_builtin_module: bool,
+    /// A module uses the global object as a value (`globalThis[k]`, `show(
+    /// globalThis)`), which reaches every global by a run-time key. Like a
+    /// dynamic-code site, this is reach the source never names:
+    /// `perry.dynamicCode.exclude` may leave its subsystems out, while a
+    /// static use (`Temporal.Now`) is recorded in the `uses_*` flags instead.
+    pub global_object_escapes: bool,
+    /// Subsystems a run-time key can reach through a name the source never
+    /// spells: `Date` read by a computed member (`toTemporalInstant`) and
+    /// `process` read by one (`process.report`). Recorded apart from the
+    /// `uses_*` flags so `perry.dynamicCode.exclude` can leave them out.
+    pub reached_by_run_time_key: std::collections::BTreeSet<super::dynamic_code::DynamicGroup>,
     /// A module can obtain `node:module` without importing it by name: the
     /// global object used as a value (`globalThis[k]`), `process` read under
     /// an opaque computed key (`process[k]`, so `getBuiltinModule`), or the
@@ -1184,7 +1213,7 @@ pub struct CompilationContext {
     /// elsewhere) silently iterates 0 times because the iterable's static
     /// type is unknown and the `SetValues`/`MapEntries` wrap is skipped at
     /// `lower_decl.rs:3737-3747`. See ECS demo-simple repro / #412.
-    pub cross_module_class_field_types: HashMap<String, Vec<(String, perry_hir::types::Type)>>,
+    pub cross_module_class_field_types: perry_hir::ImportedClassFields,
     /// #10848: program-wide union of built-in members the program replaces
     /// (`console.log = f`, `Object.defineProperty(Math, "max", …)`, …),
     /// scanned from each module's AST before it is lowered and installed on
@@ -1207,7 +1236,7 @@ pub struct CompilationContext {
     /// constructor writes as data fields when `x` is an inherited accessor
     /// from an imported superclass. Getter and setter names stay separate so
     /// imported accessors preserve their JavaScript descriptor capabilities.
-    pub cross_module_class_accessors: HashMap<String, perry_hir::ClassAccessorNames>,
+    pub cross_module_class_accessors: perry_hir::ImportedClassAccessors,
     /// Minimum Windows version for `--target windows` builds. One of `"7"`,
     /// `"8"`, `"10"`. `"10"` (default) means "no subsystem version suffix";
     /// `"7"` and `"8"` emit `,5.1` / `,6.02` on the linker `/SUBSYSTEM:` flag
@@ -1369,6 +1398,12 @@ pub struct CompilationContext {
     /// one combined diagnostic naming every offending site so the
     /// reviewer can fix the whole surface at once.
     pub lockdown: bool,
+    /// `perry.dynamicCode.exclude` in package.json: subsystems the host
+    /// leaves out although a dynamic-code site (or a `globalThis` value used
+    /// by a run-time key) could reach them. Empty by default: nothing is
+    /// excluded. A static use (`Intl.NumberFormat`, `Temporal.Now`, ...) still
+    /// keeps its subsystem.
+    pub dynamic_code_exclude: std::collections::BTreeSet<super::dynamic_code::DynamicGroup>,
     /// #502: host-controlled URL/host egress allowlist
     /// (`perry.allowedHosts: [...]` in `package.json`). When
     /// non-empty, the compile-time egress pass walks every
@@ -1502,6 +1537,24 @@ impl std::fmt::Debug for CompilationContext {
     }
 }
 
+#[cfg(test)]
+impl CompilationContext {
+    /// `Temporal` is linked by a static use or a run-time key (test helper).
+    pub(crate) fn temporal_reached(&self) -> bool {
+        self.uses_temporal
+            || self
+                .reached_by_run_time_key
+                .contains(&super::dynamic_code::DynamicGroup::Temporal)
+    }
+    /// The diagnostics subsystem likewise.
+    pub(crate) fn diagnostics_reached(&self) -> bool {
+        self.uses_diagnostics
+            || self
+                .reached_by_run_time_key
+                .contains(&super::dynamic_code::DynamicGroup::Diagnostics)
+    }
+}
+
 impl CompilationContext {
     /// Does a linked native addon reach `reach`? An addon reaches what its
     /// Node-API imports reach; an open one (`World`) reaches everything.
@@ -1551,6 +1604,7 @@ impl CompilationContext {
             uses_thread_codec: false,
             uses_date: false,
             uses_perf_hooks: false,
+            uses_performance_now: false,
             uses_os: false,
             uses_messaging: false,
             uses_event_target: false,
@@ -1566,6 +1620,7 @@ impl CompilationContext {
             bun_platform: false,
             native_browser_code_type: None,
             needs_ui: false,
+            web_dom_is_closed: false,
             harmonyos_index_ets: None,
             needs_plugins: false,
             needs_stdlib: false,
@@ -1634,6 +1689,7 @@ impl CompilationContext {
             uses_json_engine: false,
             uses_computed_member_keys: false,
             uses_date_computed_member_keys: false,
+            uses_date_named: false,
             uses_file_handle_capability: false,
             uses_bun_file_capability: false,
             uses_turnloop: false,
@@ -1654,18 +1710,20 @@ impl CompilationContext {
             uses_child_process: false,
             uses_node_test: false,
             uses_get_builtin_module: false,
+            global_object_escapes: false,
+            reached_by_run_time_key: Default::default(),
             reaches_node_module_by_value: false,
             uses_dynamic_native_constants: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,
             needs_thread: false,
-            cross_module_class_field_types: HashMap::new(),
+            cross_module_class_field_types: Default::default(),
             patched_builtins: Default::default(),
             realm_reach: Default::default(),
             patched_builtins_lowered_modules: 0,
             patched_builtins_grew_after_lower: false,
             proto_census: Default::default(),
-            cross_module_class_accessors: HashMap::new(),
+            cross_module_class_accessors: Default::default(),
             min_windows_version: "10".to_string(),
             windows_subsystem: "auto".to_string(),
             entry_canonical: None,
@@ -1695,6 +1753,7 @@ impl CompilationContext {
             emit_attest: false,
             emit_sandbox: false,
             lockdown: false,
+            dynamic_code_exclude: Default::default(),
             allowed_hosts: Vec::new(),
             allow_dynamic_hosts: false,
             allow_native_library: Vec::new(),

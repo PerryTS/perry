@@ -163,6 +163,7 @@ pub(crate) mod nanbox_inline;
 mod native_memory;
 mod native_record;
 pub(crate) mod numeric_order;
+pub(crate) mod accessor_literal;
 mod object_literal;
 mod pod_layout_constants;
 mod pod_record;
@@ -488,6 +489,8 @@ pub(crate) struct FnCtx<'a> {
     pub program_has_tla: bool,
     /// See `CompileOptions::program_may_register_loader_hooks`.
     pub program_may_register_loader_hooks: bool,
+    /// See `CompileOptions::performance_now_is_clock`.
+    pub performance_now_is_clock: bool,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,
@@ -605,7 +608,9 @@ pub(crate) struct FnCtx<'a> {
     /// truthiness result directly. Guarded user-method dispatch uses this to
     /// keep the statically-resolved arm's constructively-Boolean result native
     /// while applying full `js_is_truthy` semantics to the dynamic override
-    /// arm. The ordinary JSValue result remains available for every other use.
+    /// arm. A relational compare's dynamic diamond publishes its arms' `i1`
+    /// the same way (R-COND-I1). The ordinary JSValue result remains
+    /// available for every other use.
     pub truthy_call_result_requested: bool,
     /// `(canonical boxed result, native truthiness)` published by the
     /// outermost call lowering that honored `truthy_call_result_requested`.
@@ -1422,6 +1427,34 @@ pub(crate) struct FnCtx<'a> {
     /// the poll contract's tolerance. Holds the counter's i32 slot; set and
     /// cleared by the packed fast-clone lowering.
     pub poll_stride_counter_slot: Option<String>,
+    /// Depth of R-LOOP-NOPOLL-CLONE fast copies being lowered
+    /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
+    /// call blocks are cut afterwards.
+    pub nopoll_clone_depth: u32,
+    /// Typed receivers a nopoll fast copy loaded once at its entry
+    /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
+    /// Set only while that copy is lowered.
+    pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
+    /// path, so that lowering does not take the rule again and recurse.
+    pub ta_int_cmp_off: bool,
+    /// Array bindings a nopoll fast copy found live (not forwarded) at its
+    /// entry, after healing them there (`heal_holder::heal_at_entry`): the
+    /// copy's reads of them skip the forwarded test. Set only while that
+    /// copy is lowered.
+    pub nopoll_live: std::collections::HashSet<u32>,
+    /// R-NOPOLL-IC: the learned region words (word, tries globals) the
+    /// generic copies of the enclosing nopoll splits created, by what the
+    /// word encodes (keys, stored/boxed/R masks). A fast copy primes no word
+    /// (the prime is a call, cut to the generic copy), so its guards share
+    /// the generic copy's: one word per (keys, masks) means the same thing
+    /// at every site, and each guard still tests the object's shape id.
+    pub nopoll_region_sites: std::collections::HashMap<(Vec<String>, u32, u32, u32), (String, String)>,
+    /// Loops lowered so far inside a call-free clone TIER (element-shape,
+    /// stable-packed, packed-f64, callback-deopt indexed): their poll was
+    /// elided by the tier, not by a nopoll fast copy. A loop whose generic
+    /// lowering took such a tier gets no second fast copy.
+    pub call_free_tier_loops: u32,
     /// Update-only INTEGER accumulators (`c++` count loops) inside a packed
     /// fast clone: while a local id is in this set, `Expr::Update` touches
     /// ONLY its parallel i32 slot (a promotable alloca — the loop-carried
@@ -3452,6 +3485,7 @@ pub(crate) use masked_window::masked_window_fact_for_index;
 #[cfg(test)]
 mod computed_store_rooting_tests;
 mod index_set;
+pub(crate) mod proto_key_guard;
 mod index_set_guarded;
 mod index_set_packed_loop;
 mod index_set_rep;
@@ -4889,12 +4923,20 @@ pub(crate) fn lower_expr_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
         } => binary::lower_boolean_logical_value(ctx, expr),
         Expr::Compare {
             op, left, right, ..
-        } => match literals_vars::compare_operand_read(ctx, left, right) {
-            Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                lower_compare_value(ctx, *op, left, right)
-            }),
-            None => lower_compare_value(ctx, *op, left, right),
-        },
+        } => {
+            // R-TA-INT-CMP: integer element reads compare as integers.
+            if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
+                compare::lower_unfused(ctx, expr)
+            })? {
+                return Ok(Some(LoweredValue::i1(bit)));
+            }
+            match literals_vars::compare_operand_read(ctx, left, right) {
+                Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
+                    lower_compare_value(ctx, *op, left, right)
+                }),
+                None => lower_compare_value(ctx, *op, left, right),
+            }
+        }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,

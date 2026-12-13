@@ -31,10 +31,59 @@ struct CallerLevel {
     busy: bool,
 }
 
+/// Counts the linear-memory growths of this thread's stores. wasm grows a
+/// memory without the embedder, and reallocates its bytes; the embedder
+/// compares the count where JS can next observe a memory. It limits nothing.
+struct GrowthCounter;
+
+impl wasmi::ResourceLimiter for GrowthCounter {
+    fn memory_growing(
+        &mut self,
+        _current: usize,
+        _desired: usize,
+        _maximum: Option<usize>,
+    ) -> Result<bool, wasmi_core::LimiterError> {
+        MEMORY_GROWTHS.with(|count| count.set(count.get() + 1));
+        Ok(true)
+    }
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        _desired: usize,
+        _maximum: Option<usize>,
+    ) -> Result<bool, wasmi_core::LimiterError> {
+        Ok(true)
+    }
+    fn instances(&self) -> usize {
+        usize::MAX
+    }
+    fn tables(&self) -> usize {
+        usize::MAX
+    }
+    fn memories(&self) -> usize {
+        usize::MAX
+    }
+}
+
+fn count_memory_growths(store: &mut Store<()>) {
+    // A zero-sized value: the leak allocates nothing.
+    store.limiter(|_| Box::leak(Box::new(GrowthCounter)));
+}
+
+/// How often a memory of this thread was created or asked to grow.
+pub(super) fn memory_growths() -> u64 {
+    MEMORY_GROWTHS.with(Cell::get)
+}
+
+thread_local! {
+    static MEMORY_GROWTHS: Cell<u64> = const { Cell::new(0) };
+}
+
 thread_local! {
     static HOST_RUNTIME: UnsafeCell<SharedRuntime> = UnsafeCell::new({
         let engine = Engine::default();
-        let store = Store::new(&engine, ());
+        let mut store = Store::new(&engine, ());
+        count_memory_growths(&mut store);
         SharedRuntime { engine, store }
     });
     static ROOT_BUSY: Cell<bool> = const { Cell::new(false) };

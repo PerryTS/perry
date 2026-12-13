@@ -134,6 +134,7 @@ pub(crate) use census::object_tables_census;
 #[cfg(test)]
 mod bound_method_receiver_tests;
 mod collection_proto_thunks;
+pub(crate) mod decl_fill_members;
 mod data_view_registry;
 mod dataview_proto_thunks;
 pub(crate) mod date_proto_thunks;
@@ -162,7 +163,7 @@ pub(crate) mod store_key;
 #[cfg(feature = "dyn-eval")]
 pub(crate) use global_this::install_dyn_eval;
 pub(crate) use global_this::{
-    birth_lazy_family, birth_unborn_family_of, unborn_declared_statics_of,
+    birth_lazy_family, birth_unborn_family_of, birth_without_realm_global, bind_without_realm_global, namespace_without_realm_global, unborn_declared_statics_of,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use global_this::{
@@ -178,6 +179,8 @@ mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
+#[path = "runtime_layouts/builtin_chain_image.rs"]
+pub(crate) mod builtin_chain_image;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;
 pub(crate) mod owned_state_bag;
@@ -493,16 +496,21 @@ pub use to_string_tag::{js_object_to_string, object_prototype_to_string};
 /// current thread's real atomic. This preserves the explicit atomic API at the
 /// call sites while making it impossible to publish one arena's raw pointer to
 /// another realm (#8002/#8003).
-pub(crate) struct RealmAtomicI64 {
-    slot: crate::tls_hot::HotRef<AtomicI64>,
+///
+/// The handle names its slot's key type `R`, so a first touch on a thread
+/// calls that key's own resolver directly. Helpers that must stay GC leaves
+/// read these roots (`perry_family_run_admits` reads the generator
+/// prototypes); a resolver behind a function pointer is a call the GC
+/// call-effects graph cannot close. A holder that picks one of several roots
+/// at run time takes the erased [`RealmAtomicI64Ref`] instead.
+pub(crate) struct RealmAtomicI64<R: crate::tls_hot::HotResolve> {
+    slot: &'static crate::tls_hot::HotKey<AtomicI64, R>,
 }
-impl RealmAtomicI64 {
+impl<R: crate::tls_hot::HotResolve> RealmAtomicI64<R> {
     // `pub(crate)` so a family that owns its own prototype singletons can
     // declare them in its own module (`timer.rs`) instead of parking them here.
-    pub(crate) const fn new<R: crate::tls_hot::HotResolve>(
-        slot: &'static crate::tls_hot::HotKey<AtomicI64, R>,
-    ) -> Self {
-        Self { slot: slot.erase() }
+    pub(crate) const fn new(slot: &'static crate::tls_hot::HotKey<AtomicI64, R>) -> Self {
+        Self { slot }
     }
     #[inline(always)]
     pub(crate) fn load(&self, ordering: Ordering) -> i64 {
@@ -515,7 +523,36 @@ impl RealmAtomicI64 {
         });
     }
     #[inline(always)]
-    pub(crate) fn with_slot<R>(&self, f: impl FnOnce(&AtomicI64) -> R) -> R {
+    pub(crate) fn with_slot<T>(&self, f: impl FnOnce(&AtomicI64) -> T) -> T {
+        self.slot.with(f)
+    }
+    /// This root behind a handle that does not name its key type.
+    pub(crate) const fn erase(&self) -> RealmAtomicI64Ref {
+        RealmAtomicI64Ref {
+            slot: self.slot.erase(),
+        }
+    }
+}
+/// [`RealmAtomicI64`] with its key type erased, for holders that pick a root
+/// at run time (the root scanners, a family's per-kind prototype). Its first
+/// touch on a thread resolves through a function pointer.
+#[derive(Clone, Copy)]
+pub(crate) struct RealmAtomicI64Ref {
+    slot: crate::tls_hot::HotRef<AtomicI64>,
+}
+impl RealmAtomicI64Ref {
+    #[inline(always)]
+    pub(crate) fn load(&self, ordering: Ordering) -> i64 {
+        self.slot.with(|slot| slot.load(ordering))
+    }
+    #[inline(always)]
+    pub(crate) fn store(&self, value: i64, ordering: Ordering) {
+        self.slot.with(|slot| {
+            crate::gc::runtime_store_root_atomic_raw_i64(slot, value, ordering);
+        });
+    }
+    #[inline(always)]
+    pub(crate) fn with_slot<T>(&self, f: impl FnOnce(&AtomicI64) -> T) -> T {
         self.slot.with(f)
     }
     #[cfg(test)]
@@ -524,14 +561,12 @@ impl RealmAtomicI64 {
     }
 }
 /// `u64` twin of [`RealmAtomicI64`] for NaN-boxed root words.
-pub(crate) struct RealmAtomicU64 {
-    slot: crate::tls_hot::HotRef<AtomicU64>,
+pub(crate) struct RealmAtomicU64<R: crate::tls_hot::HotResolve> {
+    slot: &'static crate::tls_hot::HotKey<AtomicU64, R>,
 }
-impl RealmAtomicU64 {
-    const fn new<R: crate::tls_hot::HotResolve>(
-        slot: &'static crate::tls_hot::HotKey<AtomicU64, R>,
-    ) -> Self {
-        Self { slot: slot.erase() }
+impl<R: crate::tls_hot::HotResolve> RealmAtomicU64<R> {
+    const fn new(slot: &'static crate::tls_hot::HotKey<AtomicU64, R>) -> Self {
+        Self { slot }
     }
 
     #[inline(always)]
@@ -540,7 +575,30 @@ impl RealmAtomicU64 {
     }
 
     #[inline(always)]
-    pub(crate) fn with_slot<R>(&self, f: impl FnOnce(&AtomicU64) -> R) -> R {
+    pub(crate) fn with_slot<T>(&self, f: impl FnOnce(&AtomicU64) -> T) -> T {
+        self.slot.with(f)
+    }
+
+    /// This root behind a handle that does not name its key type.
+    pub(crate) const fn erase(&self) -> RealmAtomicU64Ref {
+        RealmAtomicU64Ref {
+            slot: self.slot.erase(),
+        }
+    }
+}
+/// `u64` twin of [`RealmAtomicI64Ref`].
+#[derive(Clone, Copy)]
+pub(crate) struct RealmAtomicU64Ref {
+    slot: crate::tls_hot::HotRef<AtomicU64>,
+}
+impl RealmAtomicU64Ref {
+    #[inline(always)]
+    pub(crate) fn load(&self, ordering: Ordering) -> u64 {
+        self.slot.with(|slot| slot.load(ordering))
+    }
+
+    #[inline(always)]
+    pub(crate) fn with_slot<T>(&self, f: impl FnOnce(&AtomicU64) -> T) -> T {
         self.slot.with(f)
     }
 
@@ -558,70 +616,85 @@ crate::perry_thread_local! {
     static OS_CONSTANTS_ERRNO_CACHE_SLOT: AtomicU64 = const { AtomicU64::new(0) };
     static OS_CONSTANTS_PRIORITY_CACHE_SLOT: AtomicU64 = const { AtomicU64::new(0) };
     static OS_CONSTANTS_DLOPEN_CACHE_SLOT: AtomicU64 = const { AtomicU64::new(0) };
-    static TYPED_ARRAY_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static TYPED_ARRAY_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ASYNC_FUNCTION_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ASYNC_FUNCTION_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static GENERATOR_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static GENERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ASYNC_GENERATOR_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ASYNC_GENERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static LOCAL_STORAGE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static SESSION_STORAGE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static URL_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static OBJECT_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static OBJECT_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static TYPED_ARRAY_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static TYPED_ARRAY_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static ASYNC_FUNCTION_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static ASYNC_FUNCTION_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
+    pub(crate) static GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
+    pub(crate) static GENERATOR_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static GENERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
+    pub(crate) static ASYNC_GENERATOR_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
+    pub(crate) static ASYNC_GENERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static LOCAL_STORAGE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static SESSION_STORAGE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static URL_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static OBJECT_INTRINSIC_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static OBJECT_INTRINSIC_PROTO_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
 }
 
-static HTTP_METHODS_CACHE: RealmAtomicU64 = RealmAtomicU64::new(&HTTP_METHODS_CACHE_SLOT);
-static FS_CONSTANTS_CACHE: RealmAtomicU64 = RealmAtomicU64::new(&FS_CONSTANTS_CACHE_SLOT);
-static OS_CONSTANTS_CACHE: RealmAtomicU64 = RealmAtomicU64::new(&OS_CONSTANTS_CACHE_SLOT);
-static OS_CONSTANTS_SIGNALS_CACHE: RealmAtomicU64 =
+static HTTP_METHODS_CACHE: RealmAtomicU64<HTTP_METHODS_CACHE_SLOT> =
+    RealmAtomicU64::new(&HTTP_METHODS_CACHE_SLOT);
+static FS_CONSTANTS_CACHE: RealmAtomicU64<FS_CONSTANTS_CACHE_SLOT> =
+    RealmAtomicU64::new(&FS_CONSTANTS_CACHE_SLOT);
+static OS_CONSTANTS_CACHE: RealmAtomicU64<OS_CONSTANTS_CACHE_SLOT> =
+    RealmAtomicU64::new(&OS_CONSTANTS_CACHE_SLOT);
+static OS_CONSTANTS_SIGNALS_CACHE: RealmAtomicU64<OS_CONSTANTS_SIGNALS_CACHE_SLOT> =
     RealmAtomicU64::new(&OS_CONSTANTS_SIGNALS_CACHE_SLOT);
-static OS_CONSTANTS_ERRNO_CACHE: RealmAtomicU64 =
+static OS_CONSTANTS_ERRNO_CACHE: RealmAtomicU64<OS_CONSTANTS_ERRNO_CACHE_SLOT> =
     RealmAtomicU64::new(&OS_CONSTANTS_ERRNO_CACHE_SLOT);
-static OS_CONSTANTS_PRIORITY_CACHE: RealmAtomicU64 =
+static OS_CONSTANTS_PRIORITY_CACHE: RealmAtomicU64<OS_CONSTANTS_PRIORITY_CACHE_SLOT> =
     RealmAtomicU64::new(&OS_CONSTANTS_PRIORITY_CACHE_SLOT);
-static OS_CONSTANTS_DLOPEN_CACHE: RealmAtomicU64 =
+static OS_CONSTANTS_DLOPEN_CACHE: RealmAtomicU64<OS_CONSTANTS_DLOPEN_CACHE_SLOT> =
     RealmAtomicU64::new(&OS_CONSTANTS_DLOPEN_CACHE_SLOT);
 
-pub(crate) static TYPED_ARRAY_INTRINSIC_PTR: RealmAtomicI64 =
+pub(crate) static TYPED_ARRAY_INTRINSIC_PTR: RealmAtomicI64<TYPED_ARRAY_INTRINSIC_PTR_SLOT> =
     RealmAtomicI64::new(&TYPED_ARRAY_INTRINSIC_PTR_SLOT);
-pub(crate) static TYPED_ARRAY_INTRINSIC_PROTO_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&TYPED_ARRAY_INTRINSIC_PROTO_PTR_SLOT);
-pub(crate) static ASYNC_FUNCTION_INTRINSIC_PTR: RealmAtomicI64 =
+pub(crate) static TYPED_ARRAY_INTRINSIC_PROTO_PTR: RealmAtomicI64<
+    TYPED_ARRAY_INTRINSIC_PROTO_PTR_SLOT,
+> = RealmAtomicI64::new(&TYPED_ARRAY_INTRINSIC_PROTO_PTR_SLOT);
+pub(crate) static ASYNC_FUNCTION_INTRINSIC_PTR: RealmAtomicI64<ASYNC_FUNCTION_INTRINSIC_PTR_SLOT> =
     RealmAtomicI64::new(&ASYNC_FUNCTION_INTRINSIC_PTR_SLOT);
-pub(crate) static ASYNC_FUNCTION_INTRINSIC_PROTO_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&ASYNC_FUNCTION_INTRINSIC_PROTO_PTR_SLOT);
-pub(crate) static GENERATOR_FUNCTION_INTRINSIC_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT);
-pub(crate) static GENERATOR_INTRINSIC_PROTO_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&GENERATOR_INTRINSIC_PROTO_PTR_SLOT);
-pub(crate) static GENERATOR_PROTOTYPE_PTR: RealmAtomicI64 =
+pub(crate) static ASYNC_FUNCTION_INTRINSIC_PROTO_PTR: RealmAtomicI64<
+    ASYNC_FUNCTION_INTRINSIC_PROTO_PTR_SLOT,
+> = RealmAtomicI64::new(&ASYNC_FUNCTION_INTRINSIC_PROTO_PTR_SLOT);
+pub(crate) static GENERATOR_FUNCTION_INTRINSIC_PTR: RealmAtomicI64<
+    GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT,
+> = RealmAtomicI64::new(&GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT);
+pub(crate) static GENERATOR_INTRINSIC_PROTO_PTR: RealmAtomicI64<
+    GENERATOR_INTRINSIC_PROTO_PTR_SLOT,
+> = RealmAtomicI64::new(&GENERATOR_INTRINSIC_PROTO_PTR_SLOT);
+pub(crate) static GENERATOR_PROTOTYPE_PTR: RealmAtomicI64<GENERATOR_PROTOTYPE_PTR_SLOT> =
     RealmAtomicI64::new(&GENERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT);
-pub(crate) static ASYNC_GENERATOR_INTRINSIC_PROTO_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&ASYNC_GENERATOR_INTRINSIC_PROTO_PTR_SLOT);
-pub(crate) static ASYNC_GENERATOR_PROTOTYPE_PTR: RealmAtomicI64 =
-    RealmAtomicI64::new(&ASYNC_GENERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR: RealmAtomicI64<
+    ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT,
+> = RealmAtomicI64::new(&ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR_SLOT);
+pub(crate) static ASYNC_GENERATOR_INTRINSIC_PROTO_PTR: RealmAtomicI64<
+    ASYNC_GENERATOR_INTRINSIC_PROTO_PTR_SLOT,
+> = RealmAtomicI64::new(&ASYNC_GENERATOR_INTRINSIC_PROTO_PTR_SLOT);
+pub(crate) static ASYNC_GENERATOR_PROTOTYPE_PTR: RealmAtomicI64<
+    ASYNC_GENERATOR_PROTOTYPE_PTR_SLOT,
+> = RealmAtomicI64::new(&ASYNC_GENERATOR_PROTOTYPE_PTR_SLOT);
 /// `%URL.prototype%`, recorded when the `URL` builtin's prototype is built.
 /// `new URL(...)` links instances to THIS object rather than to whatever
 /// `globalThis.URL.prototype` currently is: a program may shadow or replace
 /// the global binding (a module-level `function URL`), and the instances the
 /// native constructor builds must keep the real component accessors (#11585).
-pub(crate) static URL_INTRINSIC_PROTO_PTR: RealmAtomicI64 =
+pub(crate) static URL_INTRINSIC_PROTO_PTR: RealmAtomicI64<URL_INTRINSIC_PROTO_PTR_SLOT> =
     RealmAtomicI64::new(&URL_INTRINSIC_PROTO_PTR_SLOT);
 /// `%Object%` and `%Object.prototype%`, built by `ensure_object_intrinsics`
 /// without the realm global and adopted by it.
-pub(crate) static OBJECT_INTRINSIC_PTR: RealmAtomicI64 =
+pub(crate) static OBJECT_INTRINSIC_PTR: RealmAtomicI64<OBJECT_INTRINSIC_PTR_SLOT> =
     RealmAtomicI64::new(&OBJECT_INTRINSIC_PTR_SLOT);
-pub(crate) static OBJECT_INTRINSIC_PROTO_PTR: RealmAtomicI64 =
+pub(crate) static OBJECT_INTRINSIC_PROTO_PTR: RealmAtomicI64<OBJECT_INTRINSIC_PROTO_PTR_SLOT> =
     RealmAtomicI64::new(&OBJECT_INTRINSIC_PROTO_PTR_SLOT);
-pub(crate) static LOCAL_STORAGE_PTR: RealmAtomicI64 = RealmAtomicI64::new(&LOCAL_STORAGE_PTR_SLOT);
-pub(crate) static SESSION_STORAGE_PTR: RealmAtomicI64 =
+pub(crate) static LOCAL_STORAGE_PTR: RealmAtomicI64<LOCAL_STORAGE_PTR_SLOT> =
+    RealmAtomicI64::new(&LOCAL_STORAGE_PTR_SLOT);
+pub(crate) static SESSION_STORAGE_PTR: RealmAtomicI64<SESSION_STORAGE_PTR_SLOT> =
     RealmAtomicI64::new(&SESSION_STORAGE_PTR_SLOT);
 
 per_test_global! {
@@ -1364,6 +1437,15 @@ fn transition_edge_places_key(
 /// insert so repeated row-object builders get valid cache targets;
 /// larger shapes stay lazy to avoid O(N²) prefix cloning for one-off
 /// dictionaries and are validated on lookup.
+///
+/// The cache holds `next_keys` weakly and a hit hands that list out with no
+/// read barrier (unlike the canonical-keys trie's `weak_hit`). That is sound
+/// only because every consumer installs the hit's target by stamping a shape
+/// through `stamp_object_shape_id_with_carrier_note` (or its birth, same-keys
+/// and key-add forms), whose SATB log of the new shape's keys slot keeps the
+/// list for the cycle that is marking. A consumer that publishes the target
+/// any other way must keep the list itself (`closure_shape_key_added` takes
+/// only a target naming the list its bag already carries).
 #[inline(always)]
 fn transition_cache_lookup(
     prev_shape_id: LayoutWord,
@@ -1650,13 +1732,13 @@ pub fn scan_object_cache_roots(mark: &mut dyn FnMut(f64)) {
 pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     // Object-owned weak layout caches: rewrite moves without retaining keys.
     for slot in [
-        &HTTP_METHODS_CACHE,
-        &FS_CONSTANTS_CACHE,
-        &OS_CONSTANTS_CACHE,
-        &OS_CONSTANTS_SIGNALS_CACHE,
-        &OS_CONSTANTS_ERRNO_CACHE,
-        &OS_CONSTANTS_PRIORITY_CACHE,
-        &OS_CONSTANTS_DLOPEN_CACHE,
+        HTTP_METHODS_CACHE.erase(),
+        FS_CONSTANTS_CACHE.erase(),
+        OS_CONSTANTS_CACHE.erase(),
+        OS_CONSTANTS_SIGNALS_CACHE.erase(),
+        OS_CONSTANTS_ERRNO_CACHE.erase(),
+        OS_CONSTANTS_PRIORITY_CACHE.erase(),
+        OS_CONSTANTS_DLOPEN_CACHE.erase(),
     ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_nanbox_u64_slot(slot, Ordering::Relaxed, Ordering::Relaxed);
@@ -1666,21 +1748,21 @@ pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'
     // Realm intrinsic towers and Web Storage brands point into the calling
     // thread's arena, so visit only this agent's backing atomics.
     for slot in [
-        &TYPED_ARRAY_INTRINSIC_PTR,
-        &TYPED_ARRAY_INTRINSIC_PROTO_PTR,
-        &ASYNC_FUNCTION_INTRINSIC_PTR,
-        &ASYNC_FUNCTION_INTRINSIC_PROTO_PTR,
-        &GENERATOR_FUNCTION_INTRINSIC_PTR,
-        &GENERATOR_INTRINSIC_PROTO_PTR,
-        &GENERATOR_PROTOTYPE_PTR,
-        &ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR,
-        &ASYNC_GENERATOR_INTRINSIC_PROTO_PTR,
-        &ASYNC_GENERATOR_PROTOTYPE_PTR,
-        &LOCAL_STORAGE_PTR,
-        &SESSION_STORAGE_PTR,
-        &URL_INTRINSIC_PROTO_PTR,
-        &OBJECT_INTRINSIC_PTR,
-        &OBJECT_INTRINSIC_PROTO_PTR,
+        TYPED_ARRAY_INTRINSIC_PTR.erase(),
+        TYPED_ARRAY_INTRINSIC_PROTO_PTR.erase(),
+        ASYNC_FUNCTION_INTRINSIC_PTR.erase(),
+        ASYNC_FUNCTION_INTRINSIC_PROTO_PTR.erase(),
+        GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+        GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+        GENERATOR_PROTOTYPE_PTR.erase(),
+        ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+        ASYNC_GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+        ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
+        LOCAL_STORAGE_PTR.erase(),
+        SESSION_STORAGE_PTR.erase(),
+        URL_INTRINSIC_PROTO_PTR.erase(),
+        OBJECT_INTRINSIC_PTR.erase(),
+        OBJECT_INTRINSIC_PROTO_PTR.erase(),
     ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);
@@ -1691,15 +1773,15 @@ pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'
     // objects. Each iterator instance's `[[Prototype]]` points here, so these
     // must stay live for the lifetime of any iterator.
     for slot in [
-        &iterator_prototypes::ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::ARRAY_ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR,
-        &iterator_prototypes::WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR,
-        &iterator_prototypes::URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
+        iterator_prototypes::ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::ARRAY_ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::ITERATOR_HELPER_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR.erase(),
+        iterator_prototypes::URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.erase(),
     ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);

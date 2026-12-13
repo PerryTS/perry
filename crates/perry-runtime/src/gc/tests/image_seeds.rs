@@ -20,6 +20,9 @@ struct ListCell {
     gc: GcHeader,
     arr: ArrayHeader,
     slots: [u64; 2],
+    /// Room past the cell's own slots, for the sabotage twin only (the header's
+    /// size and the array's capacity do not cover it).
+    spare: u64,
 }
 
 const LIST_CELL: u32 = (GC_HEADER_SIZE + std::mem::size_of::<ArrayHeader>() + 16) as u32;
@@ -43,6 +46,7 @@ const fn list_cell() -> ListCell {
         // Written by `image_list` (a Rust initializer cannot tag an address);
         // codegen emits the tagged words at link time.
         slots: [0, 0],
+        spare: 0,
     }
 }
 
@@ -321,4 +325,290 @@ fn reserved_seeds_link_without_growing_the_tables() {
         "the exact-facts map did not grow"
     );
     assert_eq!(seed.record_keys(), list as u64);
+}
+
+/// R-SEED-IMAGE write audit: the bytes of the image list cell (header, array
+/// header, slots). Every later write must copy out to the heap, so these never
+/// change; the collector's remembered set covers a heap edge only if one is
+/// ever stored, and none is.
+fn cell_bytes() -> Vec<u8> {
+    unsafe {
+        let cell = std::ptr::addr_of!(LIST).cast::<u8>();
+        std::slice::from_raw_parts(cell, std::mem::size_of::<ListCell>()).to_vec()
+    }
+}
+
+fn assert_cell_untouched(before: &[u8], what: &str) {
+    assert!(cell_bytes() == before, "the image list cell changed: {what}");
+}
+
+/// The seeded `{value, done}` parent as the trie names it.
+unsafe fn seeded_parent(list: *mut ArrayHeader) -> crate::object::canonical_keys::CanonicalKeys {
+    let names: [&[u8]; 2] = [b"value", b"done"];
+    let arr = crate::object::alloc::build_keys_source_array(std::ptr::null_mut(), 0, &names);
+    crate::gc::layout_init_all_pointer_slots(arr as *mut u8);
+    let parent = crate::object::canonical_keys::canonicalize(
+        &crate::object::canonical_keys::SharedLayout::shape_cache_entry(),
+        arr,
+        2,
+    );
+    assert_eq!(parent.as_ptr(), list, "the seeded list is the trie's list");
+    parent
+}
+
+/// Extend the seeded list with run-time keys (a heap string, a Symbol, an
+/// attributed accessor-like entry), remove a key and redefine attributes: each
+/// answer is a heap list, the image cell never changes, and the collections
+/// in between leave the cell and the seeded record alone.
+unsafe fn mutate_the_seeded_list(
+    list: *mut ArrayHeader,
+    parent: crate::object::canonical_keys::CanonicalKeys,
+    before: &[u8],
+) {
+    use crate::object::canonical_keys::{self as ck, Appended};
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let heap_key = crate::string::js_string_from_bytes(b"runtimeKey".as_ptr(), 10);
+    let symbol = crate::JSValue::from_bits(crate::symbol::js_symbol_new_empty().to_bits());
+    let mut children = Vec::new();
+    children.push(ck::extend_key(&proof, parent, heap_key));
+    assert_cell_untouched(before, "a heap string key was appended");
+    children.push(ck::extend_slot(&proof, parent, Appended::Slot(symbol), 0));
+    assert_cell_untouched(before, "a Symbol key was appended");
+    children.push(ck::extend_key_with_entry(&proof, parent, heap_key, 1));
+    assert_cell_untouched(before, "a key with a non-default attribute entry was appended");
+    gc_collect_minor();
+    gc_collect_full_mark_sweep_with_trigger(trigger());
+    gc_collect_minor();
+    assert_cell_untouched(before, "a minor and a full collection ran");
+    let view = parent.view();
+    children.push(ck::rebuild_removing(&proof, view, 0));
+    children.push(ck::rebuild_with_entries(&proof, view, 0, |_, _, entry| entry | 1));
+    assert_cell_untouched(before, "a key was removed and attributes redefined");
+    for child in &children {
+        assert_ne!(child.as_ptr(), list, "a write answered the image cell itself");
+        assert!(
+            !crate::value::addr_class::realm::is_image_object(child.as_ptr() as usize),
+            "a run-time list lives on the heap"
+        );
+    }
+    gc_collect_full_mark_sweep_with_trigger(trigger());
+    gc_collect_minor();
+    assert_cell_untouched(before, "a second minor and full collection ran");
+    assert_eq!(seeded_parent(list).as_ptr(), list, "the seed's list is still the cell");
+}
+
+#[test]
+fn run_time_keys_extend_a_seeded_list_by_copy_and_never_write_the_image_cell() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x305, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    let before = cell_bytes();
+    unsafe { mutate_the_seeded_list(list, seeded_parent(list), &before) };
+    assert_eq!(seed.record_keys(), list as u64);
+}
+
+/// Sabotage twin: the same run, but the cell is given room past its keys (as
+/// if codegen emitted spare capacity), so the trie's tip append writes the new
+/// key INTO the image cell. The audit above must see it.
+#[test]
+#[should_panic(expected = "the image list cell changed")]
+fn sabotage_a_seeded_list_with_spare_room_is_written_in_place_and_the_audit_goes_red() {
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let mut seed = Seed::new(0x306, b"value\0done\0");
+    static_shapes::install_image_seed(&seed.row(Some(keys()), list));
+    struct Restore(*mut ArrayHeader);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            unsafe {
+                (*self.0).length = 2;
+                (*self.0).capacity = 2;
+                (*std::ptr::addr_of_mut!(LIST)).spare = 0;
+            }
+        }
+    }
+    let _restore = Restore(list);
+    let before = cell_bytes();
+    let parent = unsafe { seeded_parent(list) };
+    unsafe { (*list).capacity = 3 };
+    let before = {
+        let mut b = before;
+        // The capacity word is the sabotage itself, not a write the audit hunts.
+        let at = GC_HEADER_SIZE + std::mem::offset_of!(ArrayHeader, capacity);
+        b[at..at + 4].copy_from_slice(&3u32.to_ne_bytes());
+        b
+    };
+    unsafe { mutate_the_seeded_list(list, parent, &before) };
+}
+
+/// SEEDLINK S2: the seed image's node rows born into the agent's fresh trie,
+/// then a seed published on its born node. Answers (birth took the rows and
+/// refused a second birth, the seed's keys are its cell on node 2, a by-names
+/// walk of the same keys reaches the cell and mints nothing).
+fn born_seed_rows_walk(
+    sabotage: Option<crate::object::canonical_keys::NodeRowSabotage>,
+) -> (bool, bool, bool) {
+    use crate::codegen_abi::{PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = unsafe {
+        [
+            PerryTrieNodeImageV2 {
+                parent: SEED_IMAGE_NO_NODE,
+                len: 1,
+                edge_hash: (*k[0].atom).hash,
+                cell: list as *const u8,
+            },
+            PerryTrieNodeImageV2 {
+                parent: 0,
+                len: 2,
+                edge_hash: (*k[1].atom).hash,
+                cell: list as *const u8,
+            },
+        ]
+    };
+    ck::reset_for_test();
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        let born = ck::birth_seed_nodes(&rows);
+        let again = ck::birth_seed_nodes(&rows);
+        let seeded =
+            ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        (
+            born && !again,
+            seeded.node() == 2 && seeded.view().arr() as usize == list as usize,
+        )
+    };
+    let (born, published) = match sabotage {
+        Some(which) => ck::with_node_row_sabotage(which, birth),
+        None => birth(),
+    };
+    let minted = ck::trie_minted();
+    let walked = by_names(&[b"value", b"done"]) == list as u64 && ck::trie_minted() == minted;
+    (born, published, walked)
+}
+
+#[test]
+fn born_seed_rows_are_the_nodes_a_walk_of_their_keys_reaches() {
+    let (born, published, walked) = born_seed_rows_walk(None);
+    assert!(born, "a fresh trie takes the rows once");
+    assert!(published, "the seed's keys are its cell on its born node");
+    assert!(walked, "a walk of the same keys reaches the born nodes and mints none");
+}
+
+/// Twin: a birth that does not enter the rows' edges leaves the walk to mint
+/// a second list for the same keys.
+#[test]
+fn sabotaged_birth_without_edges_lets_a_walk_mint_a_second_list() {
+    let (_, _, walked) = born_seed_rows_walk(Some(
+        crate::object::canonical_keys::NodeRowSabotage::BirthSkipsEdges,
+    ));
+    assert!(!walked, "the twin must go red: without edges the walk mints its own list");
+}
+
+/// SEEDLINK S3: the `{value, done}` seed's record born from its image row
+/// (node ordinal 1 = node 2, plain, imaged) after its trie rows. Answers:
+/// the verifier's difference (`None`: the born record is the computed one,
+/// indexed and in its family), and whether an intern of the same facts
+/// returns the born word without minting.
+fn born_seed_record(
+    sabotage: Option<shapes::SeedRecordSabotage>,
+) -> (Option<&'static str>, bool) {
+    use crate::codegen_abi::{
+        PerrySeedImageEntryV2, PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN,
+        SEED_RECORD_IMAGED,
+    };
+    use crate::object::canonical_keys as ck;
+    use perry_abi::facts as f;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = unsafe {
+        [
+            PerryTrieNodeImageV2 {
+                parent: SEED_IMAGE_NO_NODE,
+                len: 1,
+                edge_hash: (*k[0].atom).hash,
+                cell: list as *const u8,
+            },
+            PerryTrieNodeImageV2 {
+                parent: 0,
+                len: 2,
+                edge_hash: (*k[1].atom).hash,
+                cell: list as *const u8,
+            },
+        ]
+    };
+    ck::reset_for_test();
+    let mut seed = Seed::new(0x3a5, b"value\0done\0");
+    let row = seed.row(Some(k), list);
+    let word = seed.word();
+    let entry = PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: f::integrity_facts_key(
+            f::facts_finish(f::facts_fold_scalars(f::list_identity(2, 0), 2, 2, 0, 0, 0, 0, 0, 0)),
+            0,
+        ),
+        // A bit this agent did not seed: birth must drop it.
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+    };
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let mut born = [0u64];
+        assert_eq!(shapes::birth_seed_records(&[row], &[entry], &mut born), 1);
+        assert_eq!(born[0], 1);
+        shapes::born_seed_record_differs(&row, &entry, word)
+    };
+    let differs = match sabotage {
+        Some(which) => shapes::with_seed_record_sabotage(which, birth),
+        None => birth(),
+    };
+    let keys = unsafe {
+        let _no_gc = GcSuppressScope::new();
+        ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true)
+    };
+    let interned = shapes::shape_descriptor_ensure(keys.view(), 2, 2).ok() == Some(word);
+    (differs, interned)
+}
+
+#[test]
+fn born_seed_records_are_the_computed_records() {
+    let (differs, interned) = born_seed_record(None);
+    assert_eq!(differs, None, "the born record is the computed one, indexed, in its family");
+    assert!(interned, "an intern of the seed's facts returns the born word");
+}
+
+/// Twin: a record born outside the exact-facts index lets an intern of the
+/// same facts mint a second word.
+#[test]
+fn sabotaged_record_birth_without_the_facts_index_lets_an_intern_mint_a_second_word() {
+    let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::SkipFactsIndex));
+    assert_eq!(differs, Some("exact-facts index"));
+    assert!(!interned, "the twin must go red: the intern mints its own word");
+}
+
+/// Twin: a row bit the agent did not seed, kept, is a colour the record's
+/// receivers do not hold.
+#[test]
+fn sabotaged_record_birth_keeping_unseeded_colours_differs_from_the_computed_record() {
+    let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours));
+    assert_eq!(differs, Some("record fields"), "the twin must go red: the masks differ");
+}
+
+/// Twin: a record indexed under another facts key is not found by its own.
+#[test]
+fn sabotaged_record_birth_under_a_wrong_facts_key_is_caught_by_the_verifier() {
+    let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::WrongFactsKey));
+    assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
+    assert!(!interned);
 }

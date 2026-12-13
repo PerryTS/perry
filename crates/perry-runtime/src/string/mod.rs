@@ -1459,6 +1459,11 @@ pub(crate) fn intern_table_census() -> (usize, usize) {
 
 pub(crate) use iter_object::dispatch_string_iterator_step;
 
+#[cfg(test)]
+pub(crate) use intern::{
+    sabotage_image_storage, test_atom_storage, test_atom_table_names,
+    test_move_atoms_to_image_storage, ImageStorageSabotage,
+};
 pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,

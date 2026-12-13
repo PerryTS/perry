@@ -1552,6 +1552,7 @@ pub(crate) unsafe fn refresh_array_numeric_layout_resolved(arr: *mut ArrayHeader
     }
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_mark_numeric_f64_layout(arr: *mut ArrayHeader) -> i32 {
     let arr = clean_arr_ptr_mut(arr);
@@ -1590,6 +1591,7 @@ unsafe fn demote_probed_raw_f64_array(arr: *mut ArrayHeader) {
     crate::typed_feedback::invalidate_representation_change(arr as usize);
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_note_numeric_write(arr: *mut ArrayHeader, value_bits: u64) {
     // A Number never downgrades the raw-f64 layout: nothing to clear, so do
@@ -1835,6 +1837,16 @@ pub(crate) fn array_byte_size(slots: usize) -> usize {
     if slots > super::alloc::ARRAY_MAX_CAPACITY as usize {
         super::alloc::array_length_range_error()
     }
+    array_byte_size_within_ceiling(slots)
+}
+
+/// [`array_byte_size`] for a slot count the caller has already held to
+/// [`super::alloc::ARRAY_MAX_CAPACITY`] (an existing allocation, or a request
+/// a non-collecting path declined past the ceiling). It carries no edge to
+/// the RangeError throw.
+#[inline]
+pub(crate) fn array_byte_size_within_ceiling(slots: usize) -> usize {
+    debug_assert!(slots <= super::alloc::ARRAY_MAX_CAPACITY as usize);
     std::mem::size_of::<ArrayHeader>() + slots * std::mem::size_of::<f64>()
 }
 

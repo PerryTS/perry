@@ -459,26 +459,8 @@ fn lower_property_site(
     byte_offset: u32,
     global_reference: Option<bool>,
 ) -> Result<String> {
-    // A static global read of a coloured declared data global loads the
-    // global binding object's slot (`layout_read::begin_global`); its miss is
-    // the read below, entry call included.
-    if global_reference.is_some()
-        && let Some(arm) = crate::expr::layout_read::begin_global(ctx, property)
-    {
-        let obj_box = lower_expr(ctx, object)?;
-        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
-        let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
-        return Ok(crate::expr::layout_read::finish(ctx, arm, &value));
-    }
-    // Under a native host the entered realm's binding object (an ordinary
-    // object) answers first; its miss is the read below, entry call included.
-    if global_reference.is_some()
-        && let Some(arm) = super::host_binding_read::begin(ctx, property)
-    {
-        let obj_box = lower_expr(ctx, object)?;
-        crate::expr::calls::emit_call_location_at(ctx, byte_offset);
-        let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
-        return Ok(crate::expr::layout_read::finish(ctx, arm, &value));
+    if global_reference.is_some() {
+        return lower_global_site(ctx, object, property, byte_offset, global_reference);
     }
     let obj_box = lower_expr(ctx, object)?;
     // #5247: record this access's source location right after the receiver is
@@ -537,6 +519,38 @@ fn lower_property_site(
     };
     Ok(match args_arm {
         Some(arm) => arguments_rep::finish(ctx, arm, &value),
+        None => value,
+    })
+}
+
+/// [`lower_property_site`] for a static global read. First arm that applies:
+/// a declared accessor global calls its getter on the realm's core
+/// (`layout_read::begin_global_accessor`); a coloured declared data global
+/// loads the global binding object's slot (`layout_read::begin_global`);
+/// under a native host the entered realm's binding object answers
+/// (`host_binding_read::begin`). Their miss (or the read with no arm): a
+/// declared core data global's binding before the realm global exists
+/// (`layout_read::begin_global_unbuilt`), then the entry call and its site.
+fn lower_global_site(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    byte_offset: u32,
+    global_reference: Option<bool>,
+) -> Result<String> {
+    let arm = crate::expr::layout_read::begin_global_accessor(ctx, property)
+        .or_else(|| crate::expr::layout_read::begin_global(ctx, property))
+        .or_else(|| super::host_binding_read::begin(ctx, property));
+    let unbuilt = crate::expr::layout_read::begin_global_unbuilt(ctx, property);
+    let obj_box = lower_expr(ctx, object)?;
+    crate::expr::calls::emit_call_location_at(ctx, byte_offset);
+    let value = lower_property_site_tail(ctx, property, global_reference, obj_box)?;
+    let value = match unbuilt {
+        Some(unbuilt) => crate::expr::layout_read::finish(ctx, unbuilt, &value),
+        None => value,
+    };
+    Ok(match arm {
+        Some(arm) => crate::expr::layout_read::finish(ctx, arm, &value),
         None => value,
     })
 }

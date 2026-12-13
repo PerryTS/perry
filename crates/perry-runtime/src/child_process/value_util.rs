@@ -78,8 +78,16 @@ pub(crate) fn cp_str_key(bytes: &[u8]) -> *mut StringHeader {
 }
 
 pub(crate) fn cp_get_field(value: f64, name: &[u8]) -> f64 {
+    if cp_object_ptr(value).is_none() {
+        return cp_undefined();
+    }
+    // Making the key string allocates and may collect: the object is rooted
+    // across it and resolved from the root's current value.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let object = scope.root_nanbox_f64(value);
+    let (key, value) = object.across_nanbox(|| cp_str_key(name));
     match cp_object_ptr(value) {
-        Some(obj) => js_object_get_field_by_name_f64(obj, cp_str_key(name)),
+        Some(obj) => js_object_get_field_by_name_f64(obj, key),
         None => cp_undefined(),
     }
 }
@@ -160,7 +168,6 @@ pub(crate) unsafe fn cp_read_string_header(ptr: i64) -> String {
 }
 
 pub(crate) unsafe fn cp_read_arg_strings(args_ptr: i64) -> Vec<String> {
-    let mut out = Vec::new();
     // `args_ptr` is the unboxed lower-48-bit pointer. Codegen strips the NaN-box
     // tag, so `null`/`undefined`/a non-array object arrive here as a small or
     // non-array pointer (e.g. masked `null` == 2). #3079: only dereference it as
@@ -169,41 +176,29 @@ pub(crate) unsafe fn cp_read_arg_strings(args_ptr: i64) -> Vec<String> {
     // guard `spawnSync("echo", null)` dereferences a bogus pointer and crashes.
     let raw = args_ptr as usize;
     if raw < 0x10000 {
-        return out;
+        return Vec::new();
     }
-    let header = (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    let t = (*header).obj_type;
-    if crate::gc_type_is_not_array!(t) && t != crate::gc::GC_TYPE_LAZY_ARRAY {
-        return out;
-    }
-    let arr = crate::array::clean_arr_ptr(args_ptr as *const crate::array::ArrayHeader);
-    if arr.is_null() {
-        return out;
-    }
-    let n = (*arr).length as usize;
-    for i in 0..n {
-        if let Some(s) = cp_value_to_string(crate::array::js_array_get_f64(arr, i as u32)) {
-            out.push(s);
-        }
-    }
-    out
+    cp_args_from_value(cp_box_ptr(raw as *const u8))
 }
 
 /// Collect a NaN-boxed args value (array of strings) into owned Rust strings.
 pub(crate) fn cp_args_from_value(value: f64) -> Vec<String> {
-    match cp_array_ptr(value) {
-        Some(arr) => {
-            let n = unsafe { (*arr).length };
-            let mut out = Vec::with_capacity(n as usize);
-            for i in 0..n {
-                if let Some(s) = cp_value_to_string(crate::array::js_array_get_f64(arr, i)) {
-                    out.push(s);
-                }
-            }
-            out
+    // An element can be an accessor, and its getter can collect and move the
+    // list: the list is rooted and looked up again for every element.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let list = scope.root_nanbox_f64(value);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(arr) = cp_array_ptr(list.get_nanbox_f64()) {
+        if i >= unsafe { (*arr).length } {
+            break;
         }
-        None => Vec::new(),
+        if let Some(s) = cp_value_to_string(crate::array::js_array_get_f64(arr, i)) {
+            out.push(s);
+        }
+        i += 1;
     }
+    out
 }
 
 /// True when a codegen-supplied raw argument slot holds a dereferenceable heap

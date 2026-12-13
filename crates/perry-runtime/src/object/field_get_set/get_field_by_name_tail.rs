@@ -7,7 +7,7 @@ use crate::codegen_abi::LayoutWord;
 /// Object-deref tail of `js_object_get_field_by_name`.
 pub(crate) fn get_field_by_name_object_tail(
     obj: *const ObjectHeader,
-    key: *const crate::StringHeader,
+    mut key: *const crate::StringHeader,
 ) -> JSValue {
     if crate::hot_diag::receiver_repr_on() {
         let addr = (obj as u64 & 0x0000_FFFF_FFFF_FFFF) as usize;
@@ -28,7 +28,9 @@ pub(crate) fn get_field_by_name_object_tail(
         }
     }
     // Strip NaN-boxing tags if present (defensive: handle POINTER_TAG, UNDEFINED, NULL, etc.)
-    let obj = {
+    // Mutable: a class chain walk that runs a getter rebinds it to the moved receiver
+    // (`class_chain_field_rooted`).
+    let mut obj = {
         let bits = obj as u64;
         let top16 = bits >> 48;
         if top16 == 0x7FFD || top16 >= 0x7FF8 {
@@ -171,10 +173,13 @@ pub(crate) fn get_field_by_name_object_tail(
                 // behavior. A `delete fn.caller` (handled above) still wins, and a
                 // genuine own data prop of that name takes precedence so the rare
                 // `Object.defineProperty(fn, "caller", …)` round-trips.
-                if matches!(name_str, "caller" | "arguments")
-                    && crate::closure::closure_get_dynamic_prop(obj as usize, name_str).to_bits()
-                        == crate::value::TAG_UNDEFINED
-                {
+                // One Get, whose value is the answer: it can run a getter that
+                // moves the function and the key.
+                if matches!(name_str, "caller" | "arguments") {
+                    let val = crate::closure::closure_get_dynamic_prop(obj as usize, name_str);
+                    if val.to_bits() != crate::value::TAG_UNDEFINED {
+                        return JSValue::from_bits(val.to_bits());
+                    }
                     crate::fs::validate::throw_type_error_with_code(
                         "Restricted function property access",
                         "ERR_INVALID_ARG_TYPE",
@@ -516,11 +521,12 @@ pub(crate) fn get_field_by_name_object_tail(
                     // off any strict-mode function throws a TypeError; Perry has
                     // no sloppy mode, so this covers every function. A genuine own
                     // data prop of that name still wins.
-                    if matches!(name_str, "caller" | "arguments")
-                        && crate::closure::closure_get_dynamic_prop(obj as usize, name_str)
-                            .to_bits()
-                            == crate::value::TAG_UNDEFINED
-                    {
+                    // One Get, as there.
+                    if matches!(name_str, "caller" | "arguments") {
+                        let val = crate::closure::closure_get_dynamic_prop(obj as usize, name_str);
+                        if val.to_bits() != crate::value::TAG_UNDEFINED {
+                            return JSValue::from_bits(val.to_bits());
+                        }
                         crate::fs::validate::throw_type_error_with_code(
                             "Restricted function property access",
                             "ERR_INVALID_ARG_TYPE",
@@ -581,16 +587,23 @@ pub(crate) fn get_field_by_name_object_tail(
                 }
                 if let Ok(name_str) = std::str::from_utf8(name_bytes) {
                     // User-attached own property (`fn.x = 1`) takes precedence.
-                    let val = crate::closure::closure_get_dynamic_prop(obj as usize, name_str);
+                    // The Get can run a getter and collect: the function and
+                    // the key that `name_str` borrows are rooted across it and
+                    // reloaded.
+                    let scope = crate::gc::RuntimeHandleScope::new();
+                    let function = scope.root_raw_const_ptr(obj);
+                    let key_root = scope.root_string_ptr(key);
+                    let ((val, key), obj) = function.across_const::<ObjectHeader, _>(|| {
+                        key_root.across_const::<crate::StringHeader, _>(|| {
+                            crate::closure::closure_get_dynamic_prop(obj as usize, name_str)
+                        })
+                    });
                     if val.to_bits() != crate::value::TAG_UNDEFINED {
                         return JSValue::from_bits(val.to_bits());
                     }
-                    if matches!(name_str, "caller" | "arguments") {
-                        crate::fs::validate::throw_type_error_with_code(
-                            "Restricted function property access",
-                            "ERR_INVALID_ARG_TYPE",
-                        );
-                    }
+                    let Some(name_str) = crate::string::header_str_checked(key) else {
+                        return JSValue::undefined();
+                    };
                     // #3664: `g.constructor` for a generator/async-generator
                     // function resolves through its [[Prototype]] (`%Generator%`)
                     // to `%GeneratorFunction%` / `%AsyncGeneratorFunction%`.
@@ -758,13 +771,19 @@ pub(crate) fn get_field_by_name_object_tail(
                         // {value}); new Error().prop`.
                         let kind_name =
                             crate::error::error_kind_constructor_name((*err_ptr).error_kind);
+                        // A prototype's getter can answer `undefined` after
+                        // moving the key the next prototype is asked for.
+                        let scope = crate::gc::RuntimeHandleScope::new();
+                        let key = scope.root_string_ptr(key);
                         for proto_name in [kind_name, "Error"] {
                             let proto = crate::object::builtin_prototype_value(proto_name);
                             let pv = JSValue::from_bits(proto.to_bits());
                             if pv.is_pointer() {
                                 let proto_ptr = pv.as_pointer::<ObjectHeader>();
                                 if !proto_ptr.is_null() {
-                                    let v = js_object_get_field_by_name(proto_ptr, key);
+                                    let v = key.with_const_ptr(|key| {
+                                        js_object_get_field_by_name(proto_ptr, key)
+                                    });
                                     if !v.is_undefined() {
                                         return JSValue::from_bits(v.bits());
                                     }
@@ -994,18 +1013,12 @@ pub(crate) fn get_field_by_name_object_tail(
             let class_id = (*obj).class_id;
             let mut proto_read_miss = 0u64;
             if class_id != 0 {
-                let receiver =
-                    f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
                 // #11391: not when the recorded chain replaced this walk's.
                 if class_walk {
-                    if let Some(v) =
-                        super::super::class_registry::resolve_proto_chain_field_noting_miss(
-                            class_id,
-                            key,
-                            receiver,
-                            &mut proto_read_miss,
-                        )
-                    {
+                    let found;
+                    (found, obj, key) =
+                        class_chain_field_rooted(obj, key, class_id, &mut proto_read_miss);
+                    if let Some(v) = found {
                         if !super::class_object_template::evaluation_chain_lost_method(obj, key) {
                             return v;
                         }
@@ -1371,14 +1384,10 @@ pub(crate) fn get_field_by_name_object_tail(
             // object — return its value directly. `pipe`, `[Equal.symbol]`,
             // etc. on Effect's EffectPrototype reach here.
             if class_walk {
-                let receiver =
-                    f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
-                if let Some(v) = super::super::class_registry::resolve_proto_chain_field_noting_miss(
-                    class_id,
-                    key,
-                    receiver,
-                    &mut proto_read_miss,
-                ) {
+                let found;
+                (found, obj, key) =
+                    class_chain_field_rooted(obj, key, class_id, &mut proto_read_miss);
+                if let Some(v) = found {
                     // An evaluation's prototype that lost one of the template's
                     // methods (`class_object_template`): the template's
                     // prototype, shared by every evaluation, must not answer.
@@ -1559,6 +1568,38 @@ pub(crate) fn get_field_by_name_object_tail(
         // Key not found
         JSValue::undefined()
     }
+}
+
+/// `[[Get]]` of `key` through the class prototype chain of `class_id`
+/// (`resolve_proto_chain_field_noting_miss`) with `obj` as receiver. The walk
+/// can run a class getter, which may collect and move both the receiver and
+/// the key: they are rooted across it and returned read back, and the caller
+/// continues with those, never with its pre-walk copies.
+unsafe fn class_chain_field_rooted(
+    obj: *const ObjectHeader,
+    key: *const crate::StringHeader,
+    class_id: u32,
+    proto_read_miss: &mut u64,
+) -> (
+    Option<JSValue>,
+    *const ObjectHeader,
+    *const crate::StringHeader,
+) {
+    let receiver = f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_raw_const_ptr(obj);
+    let key_h = scope.root_string_ptr(key);
+    let ((found, key), obj) = receiver_h.across_const::<ObjectHeader, _>(|| {
+        key_h.across_const::<crate::StringHeader, _>(|| {
+            super::super::class_registry::resolve_proto_chain_field_noting_miss(
+                class_id,
+                key,
+                receiver,
+                proto_read_miss,
+            )
+        })
+    });
+    (found, obj, key)
 }
 
 /// `[[Get]]` of `key` through a buffer cell's actual `[[Prototype]]`

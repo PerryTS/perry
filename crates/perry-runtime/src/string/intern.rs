@@ -57,8 +57,9 @@ use atom_entry::AtomEntry;
 /// Pointer mismatch always falls back to comparing bytes.
 pub(crate) struct AtomTable {
     /// Open addressing, linear probe, power-of-two capacity; `string_ptr == 0`
-    /// is an empty slot. Entries are never removed.
-    slots: Vec<AtomEntry>,
+    /// is an empty slot. Entries are never removed. Heap or image storage
+    /// ([`AtomSlots`]): every reader and writer goes through the same slice.
+    slots: AtomSlots,
     /// What lookups read: `slots`, or no slots while `hidden`.
     seen: *const [AtomEntry],
     /// This agent's full cycle is marking ([`hide_weak_names`]).
@@ -79,6 +80,46 @@ struct ProbeView {
     mask: usize,
 }
 
+/// Where an [`AtomTable`]'s slots live. `Image`: the program's driver-laid
+/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV2::slots`),
+/// claimed by the first agent at birth (`intern_birth.rs`); `Heap`: a
+/// Rust-heap buffer. Both are the same weak table: inserts write a slot in
+/// place, the full's metadata rewrite and prune visit every slot of either,
+/// and growth always moves the table to `Heap` (the image is abandoned, never
+/// written again). Not a GC object, not a root.
+enum AtomSlots {
+    Heap(Vec<AtomEntry>),
+    Image(&'static mut [AtomEntry]),
+}
+
+impl AtomSlots {
+    #[allow(dead_code)]
+    fn is_image(&self) -> bool {
+        matches!(self, AtomSlots::Image(_))
+    }
+}
+
+impl std::ops::Deref for AtomSlots {
+    type Target = [AtomEntry];
+    #[inline(always)]
+    fn deref(&self) -> &[AtomEntry] {
+        match self {
+            AtomSlots::Heap(v) => v,
+            AtomSlots::Image(s) => s,
+        }
+    }
+}
+
+impl std::ops::DerefMut for AtomSlots {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut [AtomEntry] {
+        match self {
+            AtomSlots::Heap(v) => v,
+            AtomSlots::Image(s) => s,
+        }
+    }
+}
+
 impl Drop for AtomTable {
     fn drop(&mut self) {
         crate::object::shapes::retract_agent_atoms(self.probe_addr());
@@ -88,7 +129,7 @@ impl Drop for AtomTable {
 impl AtomTable {
     fn new() -> Self {
         AtomTable {
-            slots: Vec::new(),
+            slots: AtomSlots::Heap(Vec::new()),
             seen: &[],
             hidden: false,
             len: 0,
@@ -107,9 +148,11 @@ impl AtomTable {
     /// First slot of `hash`. FNV-1a ends in a multiply, so its low bits depend
     /// only on the low bits of the input bytes and cluster for ASCII keys
     /// that differ in their last characters; fold the well-mixed high half in.
+    /// The driver lays out the image slots by the same rule
+    /// (`codegen_abi::atom_home`).
     #[inline(always)]
     fn home(hash: u64, mask: usize) -> usize {
-        ((hash ^ (hash >> 32)) as usize) & mask
+        crate::codegen_abi::atom_home(hash, mask)
     }
 
     /// The atom for `bytes` (whose FNV-1a hash is `hash`), if any.
@@ -198,6 +241,10 @@ impl AtomTable {
         hash: u64,
     ) -> Option<*const StringHeader> {
         let atom = self.probe_from(from, bytes, hash).ok()?;
+        #[cfg(test)]
+        if self.slots.is_image() && image_storage_sabotaged(ImageStorageSabotage::HiddenLookupSkipsShade) {
+            return Some(atom);
+        }
         if !is_image_string(atom) {
             crate::gc::gc_weak_read_shade(crate::value::STRING_TAG | atom as u64);
         }
@@ -289,20 +336,54 @@ impl AtomTable {
         // A filled table, not a zeroed allocation: freed tables of earlier
         // growth are reused already mapped (a zeroed allocation took fresh
         // pages on every growth: +70 faults on fastify_inject).
-        let old = std::mem::replace(&mut self.slots, vec![AtomEntry::default(); cap]);
-        self.replace_from(old);
+        // Growth of image storage moves the table to the heap: the image
+        // slots are abandoned and never written again.
+        let old = std::mem::replace(
+            &mut self.slots,
+            AtomSlots::Heap(vec![AtomEntry::default(); cap]),
+        );
+        #[cfg(test)]
+        if old.is_image() && image_storage_sabotaged(ImageStorageSabotage::GrowthDropsImageEntries) {
+            self.len = 0;
+            self.sync_probe();
+            return;
+        }
+        self.replace_from(&old);
     }
 
     /// Re-place the live entries of `old` (the previous `slots`) into the
     /// fresh `slots`.
-    fn replace_from(&mut self, old: Vec<AtomEntry>) {
+    fn replace_from(&mut self, old: &[AtomEntry]) {
         // A string's key word is `key_word_of_hash` of its text, and the
         // keyed probe takes an entry's home from that word alone.
         assert!(self.slots.len() as u64 <= 1 << 32);
-        for entry in old.into_iter().filter(|e| e.string_ptr != 0) {
+        for &entry in old.iter().filter(|e| e.string_ptr != 0) {
             self.place(entry);
         }
         self.sync_probe();
+    }
+
+    /// Entries were removed (prune): re-place the survivors so every probe
+    /// chain is unbroken, in the storage the table has. Heap storage takes a
+    /// fresh buffer of the same capacity; image storage is re-placed in
+    /// place (only its claiming agent ever touches it).
+    fn rebuild_after_removal(&mut self) {
+        let capacity = self.slots.len();
+        match &mut self.slots {
+            AtomSlots::Heap(_) => {
+                let old = std::mem::replace(
+                    &mut self.slots,
+                    AtomSlots::Heap(vec![AtomEntry::default(); capacity]),
+                );
+                self.replace_from(&old);
+            }
+            AtomSlots::Image(slots) => {
+                let live: Vec<AtomEntry> =
+                    slots.iter().filter(|e| e.string_ptr != 0).copied().collect();
+                slots.fill(AtomEntry::default());
+                self.replace_from(&live);
+            }
+        }
     }
 
     fn place(&mut self, entry: AtomEntry) {
@@ -1408,7 +1489,7 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
     #[cfg(feature = "external-gc")]
     if crate::gc::host_active() && !visitor.is_metadata_rewrite_phase() {
         let _ = ATOMS.try_with(|t| unsafe {
-            for entry in &mut (*t.get()).slots {
+            for entry in (*t.get()).slots.iter_mut() {
                 if entry.native_program_root {
                     visitor.visit_usize_slot(&mut entry.string_ptr);
                 }
@@ -1428,8 +1509,16 @@ pub(crate) fn scan_property_atoms(visitor: &mut crate::gc::RuntimeRootVisitor<'_
     if young_only {
         return;
     }
+    // Image and heap storage alike: every slot is visited. A slot naming an
+    // image string is left as it is (`visit_metadata_raw_addr` answers only
+    // for a moved heap object).
     let _ = ATOMS.try_with(|t| unsafe {
-        for entry in &mut (*t.get()).slots {
+        let table = &mut *t.get();
+        #[cfg(test)]
+        if sweep_skips_image_storage() && table.slots.is_image() {
+            return;
+        }
+        for entry in table.slots.iter_mut() {
             if entry.string_ptr != 0 {
                 visitor.visit_metadata_usize_slot(&mut entry.string_ptr);
             }
@@ -1472,8 +1561,12 @@ pub(crate) fn reset_native_program_atom_directory() {
 pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
     let _ = ATOMS.try_with(|t| unsafe {
         let table = &mut *t.get();
+        #[cfg(test)]
+        if sweep_skips_image_storage() && table.slots.is_image() {
+            return;
+        }
         let mut removed = false;
-        for entry in &mut table.slots {
+        for entry in table.slots.iter_mut() {
             if entry.string_ptr != 0 && is_dead(entry.string_ptr) {
                 // GC_STORE_AUDIT(POINTER_FREE): Weak atom pruning writes string_ptr=0 after is_dead; removes pointer rather than installing an edge.
                 entry.string_ptr = 0;
@@ -1486,11 +1579,77 @@ pub(crate) fn prune_property_atoms(is_dead: &dyn Fn(usize) -> bool) {
             }
         }
         if removed {
-            let capacity = table.slots.len();
-            let old = std::mem::replace(&mut table.slots, vec![AtomEntry::default(); capacity]);
-            table.replace_from(old);
+            table.rebuild_after_removal();
         }
     });
+}
+
+/// Sabotage twins of the image-storage GC tests, per thread.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ImageStorageSabotage {
+    None,
+    /// The full's atom passes (metadata rewrite and prune) skip image storage.
+    SweepSkipsImage,
+    /// Growth out of image storage drops the image's entries.
+    GrowthDropsImageEntries,
+    /// A lookup while the full marks does not shade a name in image storage.
+    HiddenLookupSkipsShade,
+}
+
+#[cfg(test)]
+thread_local! {
+    static IMAGE_STORAGE_SABOTAGE: std::cell::Cell<ImageStorageSabotage> =
+        const { std::cell::Cell::new(ImageStorageSabotage::None) };
+}
+
+#[cfg(test)]
+fn image_storage_sabotaged(which: ImageStorageSabotage) -> bool {
+    IMAGE_STORAGE_SABOTAGE.with(|c| c.get()) == which
+}
+
+#[cfg(test)]
+fn sweep_skips_image_storage() -> bool {
+    image_storage_sabotaged(ImageStorageSabotage::SweepSkipsImage)
+}
+
+#[cfg(test)]
+pub(crate) fn sabotage_image_storage(which: ImageStorageSabotage) {
+    IMAGE_STORAGE_SABOTAGE.with(|c| c.set(which));
+}
+
+/// Test hook: does this thread's table name `addr` in any slot?
+#[cfg(test)]
+pub(crate) fn test_atom_table_names(addr: usize) -> bool {
+    ATOMS
+        .try_with(|t| unsafe { (*t.get()).slots.iter().any(|e| e.string_ptr == addr) })
+        .unwrap()
+}
+
+/// Test hook: this thread's table moves to image storage of `capacity`
+/// slots (a leaked zeroed array standing in for `perry_atom_slots`), holding
+/// the entries it holds, as a claimed image would.
+#[cfg(test)]
+pub(crate) fn test_move_atoms_to_image_storage(capacity: usize) {
+    let _ = ATOMS.try_with(|t| unsafe {
+        let table = &mut *t.get();
+        assert!(capacity.is_power_of_two() && table.len * 2 <= capacity);
+        let image: &'static mut [AtomEntry] =
+            Box::leak(vec![AtomEntry::default(); capacity].into_boxed_slice());
+        let old = std::mem::replace(&mut table.slots, AtomSlots::Image(image));
+        table.replace_from(&old);
+    });
+}
+
+/// Test hook: (image storage?, capacity, atom count) of this thread's table.
+#[cfg(test)]
+pub(crate) fn test_atom_storage() -> (bool, usize, usize) {
+    ATOMS
+        .try_with(|t| unsafe {
+            let table = &*t.get();
+            (table.slots.is_image(), table.slots.len(), table.len)
+        })
+        .unwrap()
 }
 
 #[unsafe(no_mangle)]

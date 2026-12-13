@@ -76,6 +76,7 @@ fn entry_opts(target: Option<&str>) -> CompileOptions {
         module_init_deps: Vec::new(),
         program_has_tla: false,
         program_may_register_loader_hooks: false,
+        performance_now_is_clock: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -134,6 +135,7 @@ fn empty_entry_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
     }
 }
 

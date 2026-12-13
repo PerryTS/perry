@@ -20,14 +20,16 @@ mod active_functions_storage {
             crate::dyn_eval_hook_roots::resolve_active_functions_storage(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::ACTIVE_FUNCTIONS@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::ACTIVE_FUNCTIONS@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use active_functions_storage::KEY as ACTIVE_FUNCTIONS;
 mod pin_top_storage {
@@ -48,14 +50,16 @@ mod pin_top_storage {
             crate::dyn_eval_hook_roots::resolve_pin_top_storage(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::PIN_TOP@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::PIN_TOP@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use pin_top_storage::KEY as PIN_TOP;
 

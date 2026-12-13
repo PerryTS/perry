@@ -1056,7 +1056,10 @@ impl<'a> Gen<'a> {
                 let c = self.m.tok(TokKind::ClassObj(tm));
                 self.m.add_tok(n, c);
             }
-            None => self.m.add_tok(n, TOP),
+            None => {
+                crate::family_reach::top_origin(&mut self.m, None, std::panic::Location::caller());
+                self.m.add_tok(n, TOP)
+            }
         }
         n
     }
@@ -1302,6 +1305,7 @@ impl<'a> Gen<'a> {
                     birth_tm,
                     birth_tm.is_some(),
                 );
+                self.m.stores[site as usize].copy_define = true;
                 self.m.cons(s, Cons::Spread { into: o, site });
                 self.prim_node(prim::UNDEF)
             }

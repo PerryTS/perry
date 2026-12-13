@@ -47,9 +47,19 @@ use super::index_get::guarded_array::{
 ///     %within_cap = icmp ult %idx_i32, %capacity
 ///     %dense_append = icmp eq %idx_i32, %length
 ///     %can_extend_inline = and %within_cap, %dense_append
-///     br i1 %can_extend_inline, label %extend_inline, label %runtime_extend
+///     br i1 %can_extend_inline, label %extend_inline, label %grow
+///
+///   grow:                       ; R-APPEND-GROW: a full array, idx == length
+///     br i1 %dense_append, label %grow_call, label %runtime_extend
+///   grow_call:
+///     %grown = call i64 @js_array_grow_for_push(arr_handle)  ; null = declined
+///     br i1 (%grown == 0), label %runtime_extend, label %grown
+///   grown:
+///     store double nanbox(%grown), ptr %local_slot
+///     br extend_inline
 ///
 ///   extend_inline:
+///     %head = phi [arr_handle, %check_capacity], [%grown, %grown]
 ///     store double %v, ptr %element_ptr
 ///     %new_len = add i32 %idx, 1
 ///     store i32 %new_len, ptr @ arr_handle+0
@@ -599,10 +609,66 @@ pub(crate) fn lower_index_set_fast(
             blk.and(I1, &within_cap, &dense_append)
         }
     };
-    ctx.block()
-        .cond_br(&can_extend_inline, &extend_inline_label, &realloc_label);
+    let check_cap_end = ctx.block().label.clone();
+    // R-APPEND-GROW: an append (`idx == length`) that finds the array full
+    // asks push's `js_array_grow_for_push` for room and stores into the grown
+    // head through `extend_inline`, instead of the runtime extend. The guard
+    // word, the null named layout (`length` writable) and the `ext` arm's
+    // prototype test are push's admission; the helper never collects, runs
+    // JavaScript or throws, and declines (null) everything else, which takes
+    // the runtime extend as before. Feedback builds keep the recorded arm.
+    let grown = if super::array_push::grow_for_push_enabled()
+        && !super::typed_feedback_emission_enabled()
+    {
+        let grow_idx = ctx.new_block("idxset.grow");
+        let call_idx = ctx.new_block("idxset.grow.call");
+        let grown_idx = ctx.new_block("idxset.grown");
+        let grow_label = ctx.block_label(grow_idx);
+        let call_label = ctx.block_label(call_idx);
+        let grown_label = ctx.block_label(grown_idx);
+        ctx.block()
+            .cond_br(&can_extend_inline, &extend_inline_label, &grow_label);
+        // Not extendable inline: `idx >= capacity` (the widened arm) or
+        // `idx != length`. With `idx == length` it is the full case.
+        ctx.current_block = grow_idx;
+        {
+            let blk = ctx.block();
+            let dense_append = blk.icmp_eq(I32, &idx_i32, &length);
+            blk.cond_br(&dense_append, &call_label, &realloc_label);
+        }
+        ctx.current_block = call_idx;
+        let grown = {
+            let blk = ctx.block();
+            let grown = blk.call(I64, super::array_push::GROW_FOR_PUSH, &[(I64, &arr_handle)]);
+            let declined = blk.icmp_eq(I64, &grown, "0");
+            blk.cond_br(&declined, &realloc_label, &grown_label);
+            grown
+        };
+        ctx.current_block = grown_idx;
+        {
+            // The local slot takes the grown head, as the realloc arm's.
+            let blk = ctx.block();
+            let grown_box = nanbox_pointer_inline(blk, &grown);
+            blk.store(DOUBLE, &grown_box, &slot);
+            blk.br(&extend_inline_label);
+        }
+        Some((grown, ctx.block_label(grown_idx)))
+    } else {
+        ctx.block()
+            .cond_br(&can_extend_inline, &extend_inline_label, &realloc_label);
+        None
+    };
 
     ctx.current_block = extend_inline_idx;
+    // The head the append stores into: the receiver, or its grown head.
+    let pre_grow_handle = arr_handle.clone();
+    let arr_handle = match &grown {
+        Some((grown, grown_end)) => ctx.block().phi(
+            I64,
+            &[(&pre_grow_handle, &check_cap_end), (grown, grown_end)],
+        ),
+        None => arr_handle,
+    };
     crate::expr::store_census::bump(ctx, crate::expr::store_census::ELEM_STORE_APPEND);
     // The kind first, exactly as the in-bounds arm.
     let ext_value = if value_is_canonical_raw_f64 {
@@ -728,11 +794,21 @@ pub(crate) fn lower_index_set_fast(
                 );
             }
             if write_barrier_needed {
-                emit_write_barrier_slot_on_block(
-                    ctx.block(),
+                // The slot was the hole at `length` (`idx == length` here):
+                // the store drops nothing, so the barrier is the
+                // `SlotStore::Init` one behind the inline value and
+                // parent-generation tests, as `a[a.length] = v`'s
+                // (`array_append.rs`); a young array never calls it.
+                let parent_box = nanbox_pointer_inline(ctx.block(), &arr_handle);
+                let parent_bits = ctx.block().bitcast_double_to_i64(&parent_box);
+                crate::expr::write_barrier::emit_write_barrier_slot_value_and_generation_tested(
+                    ctx,
                     &arr_handle,
+                    &parent_bits,
                     &element_addr,
                     &value_bits,
+                    "idxset.extend",
+                    crate::expr::SlotStore::Init,
                 );
             }
         }
@@ -768,7 +844,11 @@ pub(crate) fn lower_index_set_fast(
         let new_handle = blk.call(
             I64,
             "js_array_set_f64_extend_strict",
-            &[(I64, &arr_handle), (I32, &idx_i32), (DOUBLE, val_double)],
+            &[
+                (I64, &pre_grow_handle),
+                (I32, &idx_i32),
+                (DOUBLE, val_double),
+            ],
         );
         let new_box = nanbox_pointer_inline(blk, &new_handle);
         blk.store(DOUBLE, &new_box, &slot);

@@ -364,14 +364,16 @@ mod watch_queue_tls {
             crate::fs_hook_slots::resolve_watch_queue(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Arc<EventQueue>, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::QUEUE@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Arc<EventQueue>, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::QUEUE@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use watch_queue_tls::KEY as QUEUE;
 
@@ -530,16 +532,18 @@ mod watch_shared_tls {
             crate::fs_hook_slots::resolve_watch_shared(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<
-        RefCell<Option<Option<SharedInstance>>>,
-        Resolve,
-    > = crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-        module_path!(),
-        "::SHARED@",
-        line!(),
-        ":",
-        column!()
-    )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<
+            RefCell<Option<Option<SharedInstance>>>,
+            Resolve,
+        > = crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+            module_path!(),
+            "::SHARED@",
+            line!(),
+            ":",
+            column!()
+        )));
+    }
 }
 use watch_shared_tls::KEY as SHARED;
 

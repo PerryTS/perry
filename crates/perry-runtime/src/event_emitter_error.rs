@@ -36,9 +36,7 @@ pub(crate) fn throw_unhandled_error_event(args: &[f64]) -> ! {
     let first = args.first().copied().unwrap_or(undefined);
 
     // `arg instanceof Error` → rethrow the original value untouched.
-    let is_error =
-        crate::value::js_is_truthy(crate::object::js_util_types_is_native_error(first)) != 0;
-    if is_error {
+    if crate::error::is_error_instance(first) {
         // emit receives program payloads and runtime-built errors; this slice does not map a rest element to its caller.
         crate::exception::throw_open(first);
     }

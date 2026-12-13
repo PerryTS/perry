@@ -192,6 +192,15 @@ pub extern "C" fn perry_host_realm_end_v1() {
     HOST_REALM_PRISTINE.with(|state| state.set(0));
 }
 
+/// A host realm owns this thread's agent slots: one is published (state 1)
+/// or they are withdrawn (2), until the realm ends
+/// ([`perry_host_realm_end_v1`]). The runtime realm's own seals then leave
+/// the slots alone (`builtin_proto::publish_realm_prototype`).
+#[inline]
+pub(crate) fn host_realm_owns_slots() -> bool {
+    HOST_REALM_PRISTINE.with(|state| state.get()) & STATE != 0
+}
+
 /// One realm is published on this thread (state 1) and the thread realm's
 /// cells name that realm's intrinsics ([`bind_thread_realm_cells`]); every
 /// object on the thread was born in it, so a default prototype link is the

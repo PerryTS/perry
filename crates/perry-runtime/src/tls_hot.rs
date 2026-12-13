@@ -638,6 +638,11 @@ impl SlotId {
         Self(std::sync::atomic::AtomicU32::new(SLOT_UNASSIGNED), name)
     }
 
+    /// The declaration's name; empty for an anonymous one.
+    fn name(&self) -> &'static str {
+        self.1
+    }
+
     /// The claimed index, or a sentinel `>= HOT_SLOT_CAPACITY`.
     ///
     /// Relaxed is sufficient: the index is a pure allocation decision, and the
@@ -677,15 +682,118 @@ impl Default for SlotId {
     }
 }
 
-/// One slot per logical declaration across provider images. The C entry point
-/// below owns this registry even when the runtime's Rust crate hashes differ.
-/// Provider images must come from the same source/ABI, as for HotTls itself.
+/// Declarations compiled into this image get their slot index at link time.
+///
+/// Every [`crate::perry_thread_local`] static is placed in one link section, so a
+/// declaration's index is its ordinal in that section: its address minus the
+/// section's start, over the entry size. Nothing is looked up or registered, and
+/// every thread finds a declaration at the same index in its own cache for the
+/// same reason as before: one index per declaration for the life of the process.
+///
+/// Only a declaration that is *not* in this image's section is claimed by name:
+/// one in another provider image (a separately built copy of the runtime that
+/// shares this cache through the interposed [`js_tls_hot_claim_slot`]), and an
+/// anonymous or hand-built [`SlotId`]. A provider's declaration that this image
+/// also declares under the same name gets this image's ordinal, so both copies
+/// still share one slot; any other takes the next index after the section's.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_vendor = "apple"
+))]
+mod linked {
+    use super::SlotId;
+
+    #[cfg(not(target_vendor = "apple"))]
+    unsafe extern "C" {
+        #[link_name = "__start_perry_tls_slots"]
+        static START: SlotId;
+        #[link_name = "__stop_perry_tls_slots"]
+        static STOP: SlotId;
+    }
+    #[cfg(target_vendor = "apple")]
+    unsafe extern "C" {
+        #[link_name = "\u{1}section$start$__DATA$__perry_tls"]
+        static START: SlotId;
+        #[link_name = "\u{1}section$end$__DATA$__perry_tls"]
+        static STOP: SlotId;
+    }
+
+    /// Keeps the section, and so the two linker-defined bounds, alive even when
+    /// no declaration is linked in.
+    #[used]
+    #[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = "perry_tls_slots"))]
+    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tls"))]
+    static ANCHOR: SlotId = SlotId::named("tls_hot::anchor");
+
+    /// This image's declarations, in link order.
+    pub(super) fn entries() -> &'static [SlotId] {
+        // SAFETY: the linker defines both bounds around the section, whose
+        // entries are all `SlotId`-sized and aligned (`HotKey` is `repr(C)`
+        // with the `SlotId` first and only zero-sized fields after it, which
+        // the declaration macros assert).
+        unsafe {
+            let lo = &raw const START;
+            let hi = &raw const STOP;
+            std::slice::from_raw_parts(lo, hi.offset_from(lo) as usize)
+        }
+    }
+}
+
+/// Platforms without section bounds claim everything by name.
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_vendor = "apple"
+)))]
+mod linked {
+    use super::SlotId;
+    pub(super) fn entries() -> &'static [SlotId] {
+        &[]
+    }
+}
+
+/// The link-time index of the declaration whose [`SlotId`] lives at `addr`, if
+/// it is one of this image's.
+fn linked_ordinal(addr: usize) -> Option<usize> {
+    let entries = linked::entries();
+    let lo = entries.as_ptr() as usize;
+    let off = addr.checked_sub(lo)?;
+    let size = std::mem::size_of::<SlotId>();
+    (off < entries.len() * size && off % size == 0).then(|| off / size)
+}
+
+/// The first index handed out by name: just past this image's link-time ones.
+fn name_base() -> usize {
+    linked::entries().len().min(HOT_SLOT_CAPACITY)
+}
+
+/// A link-time index as the slot value: past the cache is an overflow.
+fn ordinal_slot(ordinal: usize) -> u32 {
+    if ordinal < HOT_SLOT_CAPACITY {
+        ordinal as u32
+    } else {
+        SLOT_OVERFLOW
+    }
+}
+
+/// Names claimed by declarations that are not in this image's section.
 static CLAIM_LOCK: std::sync::Mutex<std::collections::BTreeMap<Vec<u8>, u32>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The provider images share HotTls, so slot identities must be shared too.
 /// Use a C entry point for preemption even when separate runtime builds have
 /// different Rust crate hashes. Names identify declarations, never TLS values.
+///
+/// `anonymous` is the address of the declaration's [`SlotId`]. One in this
+/// image's link section answers with its ordinal and touches no table; any
+/// other (see [`linked`]) is claimed by name.
 ///
 /// # Safety
 /// For a nonempty name, `name` must point to `len` readable bytes. A name must
@@ -698,21 +806,31 @@ pub unsafe extern "C" fn js_tls_hot_claim_slot(
     len: usize,
     anonymous: usize,
 ) -> u32 {
+    if let Some(ordinal) = linked_ordinal(anonymous) {
+        return ordinal_slot(ordinal);
+    }
     let key = if len == 0 {
         anonymous_claim_key(anonymous)
     } else {
-        std::slice::from_raw_parts(name, len).to_vec()
+        let bytes = std::slice::from_raw_parts(name, len);
+        if let Some(ordinal) = linked::entries()
+            .iter()
+            .position(|e| e.name().as_bytes() == bytes)
+        {
+            return ordinal_slot(ordinal);
+        }
+        bytes.to_vec()
     };
     let mut slots = CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     if let Some(&idx) = slots.get(&key) {
         return idx;
     }
-    if slots.len() >= HOT_SLOT_CAPACITY {
+    let idx = name_base() + slots.len();
+    if idx >= HOT_SLOT_CAPACITY {
         return SLOT_OVERFLOW;
     }
-    let idx = slots.len() as u32;
-    slots.insert(key, idx);
-    idx
+    slots.insert(key, idx as u32);
+    idx as u32
 }
 
 /// `anonymous:<address in decimal>`, the claim key of an unnamed declaration.
@@ -738,15 +856,23 @@ fn anonymous_claim_key(address: usize) -> Vec<u8> {
     key
 }
 
+/// The index the next by-name claim receives: every index handed out by name
+/// is below it. A claim record (`claims_in_order`) is cut at such a value.
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub extern "C" fn js_tls_hot_claimed_slots() -> u32 {
-    CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner()).len() as u32
+    (name_base() + CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner()).len()) as u32
 }
 
-/// How many declarations have claimed a slot in this process.
+/// How many declarations have claimed a slot in this process: those of this
+/// image's section that have been touched, and those claimed by name.
 pub fn claimed_slots() -> u32 {
-    js_tls_hot_claimed_slots()
+    let linked = linked::entries()
+        .iter()
+        .filter(|e| e.raw() != SLOT_UNASSIGNED)
+        .count();
+    let named = CLAIM_LOCK.lock().unwrap_or_else(|p| p.into_inner()).len();
+    (linked + named) as u32
 }
 
 /// How many slots *this thread* has populated.
@@ -854,6 +980,41 @@ impl<T: 'static, const GUARD: usize> HotCell<T, GUARD> {
     }
 }
 
+/// The value of an expression-form [`crate::perry_thread_local`] before and
+/// after its first touch: `None` until the declaration's resolver runs its
+/// initialiser ([`HotCell::lazy_value_addr`]). It has drop glue exactly when
+/// `T` has, so the declaration's `GUARD` and destructor are unchanged.
+#[doc(hidden)]
+pub struct LazySlot<T>(UnsafeCell<Option<T>>);
+
+impl<T> LazySlot<T> {
+    pub const EMPTY: Self = Self(UnsafeCell::new(None));
+}
+
+impl<T: 'static, const GUARD: usize> HotCell<LazySlot<T>, GUARD> {
+    /// The address of this thread's value, made by `init` on the first touch.
+    ///
+    /// As with std's lazy storage, an initialiser that touched the same
+    /// declaration (and so filled it) is overwritten by the outer value; the
+    /// address stays the same, so an address it published still names it.
+    #[doc(hidden)]
+    pub fn lazy_value_addr(&self, init: impl FnOnce() -> T) -> *mut u8 {
+        let slot = self.inner.0.get();
+        // SAFETY: the calling thread's own storage; no reference into the
+        // slot is held across `init`, which may touch it again.
+        unsafe {
+            if (*slot).is_none() {
+                let value = init();
+                drop((*slot).replace(value));
+            }
+            match &mut *slot {
+                Some(value) => value as *mut T as *mut u8,
+                None => std::hint::unreachable_unchecked(),
+            }
+        }
+    }
+}
+
 /// Nulls this thread's cached pointer when the value it points into is about
 /// to be destroyed.
 struct SlotGuard {
@@ -896,6 +1057,7 @@ pub trait HotResolve: 'static {
 /// `with` and `try_with` accept the same closures as `std::thread::LocalKey`.
 /// Android uses the pooled backend's [`AccessError`]; other platforms retain
 /// std's exact error type.
+#[repr(C)] // `slot` first: a declaration's address is its `SlotId`'s (see `linked`)
 pub struct HotKey<T: 'static, R: HotResolve> {
     // Each declaration owns its claim; embedding it avoids a second static
     // allocation and relocation while its address remains stable for life.
@@ -1163,7 +1325,8 @@ macro_rules! perry_thread_local {
 /// of the same name (type namespace only) that names its resolver in the
 /// static's type, and an anonymous `const` holding the storage and the
 /// resolver impl. The enum and the const carry only the declaration's `cfg`
-/// attributes; docs and link sections stay on the static.
+/// attributes; the other attributes (docs) stay on the static, whose section
+/// is the slot section's (see [`__perry_linked_slot`]).
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __perry_thread_local_one {
@@ -1175,31 +1338,146 @@ macro_rules! __perry_thread_local_one {
         }
         $crate::__perry_thread_local_cfg! { [$($attrs)*] []
             const _: () = {
-                // `GUARD` is 1 exactly when `$t` has drop glue, so the guard —
-                // and with it the thread-local's destructor — exists exactly when
-                // a cached address could otherwise outlive the value.
-                type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
-                $crate::__perry_thread_local_storage!(Storage, $($init)+);
-                impl $crate::tls_hot::HotResolve for $name {
-                    fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
-                        STORAGE.try_with(|cell| {
-                            // A guard ignores an uncached index at teardown; for a
-                            // drop-free T this operation is empty by construction.
-                            cell.arm_guard(idx);
-                            cell.value_addr()
-                        })
-                    }
-                }
+                $crate::__perry_thread_local_resolver! { $name, $t, $($init)+ }
             };
         }
-        $($attrs)*
-        $vis static $name: $crate::tls_hot::HotKey<$t, $name> =
-            // Module/name alone collide for function-local declarations.
-            // Avoid file!(): Cargo can use relative vs absolute source paths
-            // for the same crate in workspace and standalone provider builds.
-            $crate::tls_hot::HotKey::new($crate::tls_hot::SlotId::named(concat!(
-                module_path!(), "::", stringify!($name), "@", line!(), ":", column!()
-            )));
+        $crate::__perry_linked_slot! {
+            $($attrs)*
+            $vis static $name: $crate::tls_hot::HotKey<$t, $name> =
+                // Module/name alone collide for function-local declarations.
+                // Avoid file!(): Cargo can use relative vs absolute source paths
+                // for the same crate in workspace and standalone provider builds.
+                $crate::tls_hot::HotKey::new($crate::tls_hot::SlotId::named(concat!(
+                    module_path!(), "::", stringify!($name), "@", line!(), ":", column!()
+                )));
+        }
+    };
+}
+
+/// A [`HotKey`] static placed in the link section whose ordinals are the slot
+/// indices (see `tls_hot::linked`). Every declaration of a key goes through
+/// this, the hand-written ones included.
+///
+/// That section is the key's only one, on every target. A declaration that
+/// names its own would give the static two `link_section`s; rustc keeps the
+/// first, so the key would leave this image's slot section and be claimed by
+/// name. The key holds a [`SlotId`](crate::tls_hot::SlotId) and no code
+/// pointer, so where it lives keeps nothing else linked: no declaration needs
+/// a section of its own, and naming one is a compile error.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __perry_linked_slot {
+    (@no_section) => {};
+    (@no_section #[link_section $($a:tt)*] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[unsafe(link_section $($a:tt)*)] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[cfg_attr($c:meta, link_section $($a:tt)*)] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[cfg_attr($c:meta, unsafe(link_section $($a:tt)*))] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @named_section }
+    };
+    (@no_section #[$($other:tt)*] $($rest:tt)*) => {
+        $crate::__perry_linked_slot! { @no_section $($rest)* }
+    };
+    (@named_section) => {
+        ::core::compile_error!(
+            "a thread-local key's section is the slot section: drop the declaration's link_section"
+        );
+    };
+    ($(#[$($attr:tt)*])* $vis:vis static $name:ident: $t:ty = $init:expr;) => {
+        $crate::__perry_linked_slot! { @no_section $(#[$($attr)*])* }
+        $(#[$($attr)*])*
+        #[cfg_attr(
+            any(
+                target_os = "linux",
+                target_os = "android",
+                target_os = "freebsd",
+                target_os = "netbsd",
+                target_os = "openbsd"
+            ),
+            unsafe(link_section = "perry_tls_slots")
+        )]
+        #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_tls"))]
+        $vis static $name: $t = {
+            const _: () = assert!(
+                ::core::mem::size_of::<$t>() == ::core::mem::size_of::<$crate::tls_hot::SlotId>()
+                    && ::core::mem::align_of::<$t>()
+                        == ::core::mem::align_of::<$crate::tls_hot::SlotId>(),
+                "a link-section slot entry must be exactly a SlotId"
+            );
+            $init
+        };
+    };
+}
+
+/// The storage and the resolver of one declaration.
+///
+/// `GUARD` is 1 exactly when `$t` has drop glue, so the guard (and with it the
+/// thread-local's destructor) exists exactly when a cached address could
+/// otherwise outlive the value.
+///
+/// The `const` form hands its initialiser to `std::thread_local!` as is. The
+/// expression form keeps std's storage `const` too, an empty [`LazySlot`], and
+/// runs the initialiser here, in Perry code, on the first touch. std's lazy
+/// storage would run it inside `get_or_init_slow`, whose unreachable-state
+/// abort formats an `io::Error`: an edge every first touch of every
+/// expression-form thread-local carried into the GC effects analysis.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __perry_thread_local_resolver {
+    ($name:ident, $t:ty, const $init:block) => {
+        type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
+        $crate::__perry_thread_local_storage!(Storage, const $init);
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    // A guard ignores an uncached index at teardown; for a
+                    // drop-free T this operation is empty by construction.
+                    cell.arm_guard(idx);
+                    cell.value_addr()
+                })
+            }
+        }
+    };
+    ($name:ident, $t:ty, expr ($init:expr_2021)) => {
+        #[cfg(not(target_os = "android"))]
+        type Storage = $crate::tls_hot::HotCell<
+            $crate::tls_hot::LazySlot<$t>,
+            { ::core::mem::needs_drop::<$t>() as usize },
+        >;
+        #[cfg(not(target_os = "android"))]
+        ::std::thread_local! {
+            static STORAGE: Storage = const { <Storage>::new($crate::tls_hot::LazySlot::EMPTY) };
+        }
+        #[cfg(not(target_os = "android"))]
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    let value = cell.lazy_value_addr(|| $init);
+                    // A guard ignores an uncached index at teardown; for a
+                    // drop-free T this operation is empty by construction.
+                    cell.arm_guard(idx);
+                    value
+                })
+            }
+        }
+        #[cfg(target_os = "android")]
+        type Storage = $crate::tls_hot::HotCell<$t, { ::core::mem::needs_drop::<$t>() as usize }>;
+        #[cfg(target_os = "android")]
+        $crate::__perry_thread_local_storage!(Storage, expr ($init));
+        #[cfg(target_os = "android")]
+        impl $crate::tls_hot::HotResolve for $name {
+            fn resolve(idx: u32) -> ::core::result::Result<*mut u8, $crate::tls_hot::AccessError> {
+                STORAGE.try_with(|cell| {
+                    cell.arm_guard(idx);
+                    cell.value_addr()
+                })
+            }
+        }
     };
 }
 
@@ -1585,6 +1863,92 @@ mod tests {
             "slot capacity {} exhausted at {after} claims",
             super::HOT_SLOT_CAPACITY
         );
+    }
+
+    /// A declaration in this image's section claims its link-time ordinal, and
+    /// a worker thread resolves the same index in its own cache.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_vendor = "apple"
+    ))]
+    #[test]
+    fn a_declaration_claims_its_link_time_ordinal() {
+        PROBE_CONST.with(|c| c.set(7));
+        PROBE_SECOND.with(|c| c.set(8));
+        let entries = super::linked::entries();
+        let ordinal = |key: &super::SlotId| {
+            super::linked_ordinal(key as *const super::SlotId as usize)
+                .expect("the declaration is not in the link section")
+        };
+        let a = ordinal(&PROBE_CONST.slot);
+        let b = ordinal(&PROBE_SECOND.slot);
+        assert_ne!(a, b);
+        assert_eq!(PROBE_CONST.slot_index() as usize, a);
+        assert_eq!(PROBE_SECOND.slot_index() as usize, b);
+        // A subsystem's declaration is in the section on every target too (on
+        // Apple this one used to name its own section, which won over this one).
+        crate::json::TO_JSON_RESOLVED_FOR.with(|c| c.get());
+        let json = ordinal(&crate::json::TO_JSON_RESOLVED_FOR.slot);
+        assert_eq!(crate::json::TO_JSON_RESOLVED_FOR.slot_index() as usize, json);
+        assert!(
+            entries.len() < super::HOT_SLOT_CAPACITY,
+            "{} declarations",
+            entries.len()
+        );
+        // Every declaration name is unique: two sharing one would have shared a slot.
+        let mut names: Vec<&str> = entries.iter().map(|e| e.name()).collect();
+        names.sort_unstable();
+        let total = names.len();
+        names.dedup();
+        assert_eq!(names.len(), total, "two declarations share a name");
+        // A worker finds the declaration at the index the parent claimed.
+        let (wa, wb) = std::thread::spawn(|| {
+            PROBE_CONST.with(|c| c.set(1));
+            PROBE_SECOND.with(|c| c.set(2));
+            (PROBE_CONST.slot_index(), PROBE_SECOND.slot_index())
+        })
+        .join()
+        .expect("probe thread panicked");
+        assert_eq!((wa as usize, wb as usize), (a, b));
+        assert_eq!(
+            super::hot().slot(a as u32) as usize,
+            PROBE_CONST.with(|c| c as *const _ as usize)
+        );
+        assert_eq!(PROBE_CONST.with(|c| c.get()), 7);
+    }
+
+    /// A provider's copy of a declaration this image also declares gets this
+    /// image's ordinal; one it does not declare is placed after the section's.
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_vendor = "apple"
+    ))]
+    #[test]
+    fn a_provider_claim_by_name_matches_the_image_or_follows_it() {
+        PROBE_CONST.with(|c| c.get());
+        let ordinal = PROBE_CONST.slot_index();
+        let name = PROBE_CONST.slot.name().as_bytes();
+        // SAFETY: a readable name; the address is that of no declaration.
+        let same = unsafe { super::js_tls_hot_claim_slot(name.as_ptr(), name.len(), 0x10) };
+        assert_eq!(same, ordinal);
+        let other = b"tls_hot::tests::provider_only@1:1";
+        // SAFETY: as above.
+        let (first, again) = unsafe {
+            (
+                super::js_tls_hot_claim_slot(other.as_ptr(), other.len(), 0x10),
+                super::js_tls_hot_claim_slot(other.as_ptr(), other.len(), 0x20),
+            )
+        };
+        assert_eq!(first, again);
+        assert!(first as usize >= super::linked::entries().len());
     }
 
     /// A value with a destructor must stop being served from the cache the

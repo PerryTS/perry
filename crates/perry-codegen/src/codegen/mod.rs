@@ -29,6 +29,7 @@
 //! Anything else (objects, arrays, classes, closures, async, imports, …)
 //! errors with an actionable "Phase X not yet supported" message.
 
+pub mod cteval;
 pub mod reach_report;
 pub(crate) mod realm_image;
 pub mod source_need;
@@ -198,7 +199,7 @@ mod string_pool;
 pub(crate) fn string_pool_image_pointer(entry: &crate::strings::StringEntry) -> String {
     string_pool::image_pointer(entry)
 }
-pub(crate) use string_pool::{emit_image_record, image_record_symbol};
+pub(crate) use string_pool::{emit_image_record, image_record_symbol, image_record_symbol_of};
 pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;
@@ -1432,6 +1433,7 @@ fn lower_module(
         module_deferred_readiness: opts.module_deferred_readiness.clone(),
         program_has_tla: opts.program_has_tla,
         program_may_register_loader_hooks: opts.program_may_register_loader_hooks,
+        performance_now_is_clock: opts.performance_now_is_clock,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
@@ -1451,6 +1453,7 @@ fn lower_module(
         &module_prefix,
         &cjs_property_exports,
         global_transfer::enabled(thread_agents, opts.program_has_worker),
+        cteval::session_active() && !opts.is_entry_module && !opts.program_has_worker,
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
@@ -2181,6 +2184,17 @@ fn lower_module(
     llmod.number_loop_metadata();
     llmod.publish_native_rep_records(typed_clone_rejection_records);
 
+    if let Some(c) = cteval::active() {
+        cteval::capture(
+            &c,
+            &module_prefix,
+            opts.is_entry_module,
+            opts.deferred_module_prefixes.contains(&module_prefix),
+            hir.classes.iter().any(|c| !cteval::shape_only(c)),
+            &opts.non_entry_module_prefixes,
+            &llmod,
+        );
+    }
     if let Some(census) = &reach_census {
         census.bind_namespace_getters(&hir.name, &module_prefix, &opts.namespace_entries);
         census.capture(&hir.name, &llmod)?;

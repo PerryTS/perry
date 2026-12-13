@@ -1,0 +1,1 @@
+- Stdlib: for await over a readline interface on a piped stdin yields every line and ends at end of input, as in node (#16530).

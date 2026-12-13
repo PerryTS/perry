@@ -880,22 +880,8 @@ fn callback_arg(line: &str) -> f64 {
 }
 
 fn close_custom_interface(handle: i64) {
-    // Resolve any outstanding async-iteration `next()` with `{ done: true }`
-    // and mark the stream ended, before delivering the `'close'` event.
-    let pending = with_interface_mut(handle, |state| {
-        if state.async_iter_active {
-            state.ended = true;
-            let p = state.pending_next;
-            state.pending_next = 0;
-            p
-        } else {
-            0
-        }
-    })
-    .unwrap_or(0);
-    if pending != 0 {
-        resolve_pending_next(pending, undefined(), true);
-    }
+    // End async iteration before delivering the `'close'` event.
+    let _ = end_async_iter(handle);
     let cb = with_interface_mut(handle, |state| {
         if state.closed {
             None
@@ -990,8 +976,47 @@ fn deliver_async_iter_line(handle: i64, line: String) {
     })
     .flatten();
     if let Some((promise, line)) = pending {
-        resolve_pending_next(promise, boxed_str(line.as_bytes()), false);
+        let p = promise as *mut perry_runtime::Promise;
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let promise_handle = scope.root_raw_mut_ptr(p);
+        let value = boxed_str(line.as_bytes());
+        resolve_pending_next(
+            promise_handle.get_raw_mut_ptr::<perry_runtime::Promise>() as usize,
+            value,
+            false,
+        );
     }
+}
+
+/// The interface emitted `'close'`: end its async iteration (Node's
+/// `events.on(rl, 'line', { close: ['close'] })`). Lines already buffered
+/// still come first; an outstanding `next()` only waits on an empty buffer,
+/// so it resolves `{ done: true }`. Returns whether it resolved one.
+fn end_async_iter(handle: i64) -> bool {
+    let pending = with_interface_mut(handle, |state| {
+        if state.async_iter_active {
+            state.ended = true;
+            std::mem::take(&mut state.pending_next)
+        } else {
+            0
+        }
+    })
+    .unwrap_or(0);
+    if pending == 0 {
+        return false;
+    }
+    resolve_pending_next(pending, undefined(), true);
+    true
+}
+
+/// Whether the stdin-backed interface has a `for await` consumer that has
+/// not ended. It is a line listener like `rl.on('line')`: the pump feeds it
+/// and it keeps the stdin reader alive.
+fn stdin_async_iter_open() -> bool {
+    with_interface(STDIN_READLINE_HANDLE, |state| {
+        state.async_iter_active && !state.ended
+    })
+    .unwrap_or(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -1014,10 +1039,18 @@ fn resolved_iter_promise(value: f64, done: bool) -> f64 {
 }
 
 /// Resolve an outstanding `next()` Promise (raw pointer) with `{ value, done }`.
+/// The promise has left the scanned `pending_next` slot, so it is rooted
+/// across the result allocation (which may run a moving collection).
 fn resolve_pending_next(promise: usize, value: f64, done: bool) {
     let p = promise as *mut perry_runtime::Promise;
     if !p.is_null() {
-        perry_runtime::js_promise_resolve(p, iter_result(value, done));
+        let scope = perry_runtime::gc::RuntimeHandleScope::new();
+        let promise_handle = scope.root_raw_mut_ptr(p);
+        let result = iter_result(value, done);
+        perry_runtime::js_promise_resolve(
+            promise_handle.get_raw_mut_ptr::<perry_runtime::Promise>(),
+            result,
+        );
     }
 }
 
@@ -1511,6 +1544,7 @@ pub extern "C" fn js_readline_close(_handle: i64) -> f64 {
     // `has_line_callbacks` would keep the event loop alive.
     QUESTION_CALLBACK.with(|cb| *cb.borrow_mut() = None);
     LINE_CALLBACK.with(|cb| *cb.borrow_mut() = None);
+    let _ = end_async_iter(STDIN_READLINE_HANDLE);
     let already = CLOSE_FIRED.with(|f| {
         let was = *f.borrow();
         *f.borrow_mut() = true;

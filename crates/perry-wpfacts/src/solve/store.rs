@@ -380,7 +380,7 @@ impl Model {
             self.mark_hard(t, Hard::E7Delete, reason);
         }
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
-            if self.nodes[self.fields[&(t, a)] as usize].enum_key {
+            if self.nodes[self.fields[&(t, a)] as usize].enum_key() {
                 self.delete_enum_named(t, a, reason);
             }
         }
@@ -694,6 +694,21 @@ impl Model {
                     "a host string record's [[Set]] ToString",
                 );
             }
+            return;
+        }
+        // DECISIONS 217 (owner 2026-12-13, OPT2): without
+        // `--allow-computed-proto-writes` a [[Set]] site the program checks
+        // (`StoreSite::proto_checked`: a computed key that is not the literal
+        // `"__proto__"` by `perry_hir::proto_key`, an `Object.assign` copy,
+        // `Reflect.set`) never has the key `"__proto__"`: the program stops
+        // before such a write (`js_proto_key_guard`, the runtime funnels). It
+        // runs no setter and writes no own property. A definition is no
+        // [[Set]]; an unchecked site keeps the Node treatment.
+        if !self.computed_proto_writes
+            && self.is_proto_key(key)
+            && self.stores.get(site as usize).is_some_and(|s| s.proto_checked)
+            && !self.own_define_site(site)
+        {
             return;
         }
         // SKINROOT12: a same-key copy's named `__proto__` store runs into
@@ -1084,12 +1099,18 @@ impl Model {
         if !theirs {
             self.census_store_ctx(Some((site, self.store_at)));
             if !builtins::builtin_function(self, t) {
-                let value = if self.non_enumerable_define(site) {
-                    builtins::WriteValue::NonEnumerable(src)
+                // A named [[Set]] (no definition, no element) keeps a realm
+                // accessor it meets (10.1.9.2): `note_native_set_write`.
+                if matches!(wkey, Key::Named(_)) && !num_only && !self.own_define_site(site) {
+                    builtins::note_native_set_write(self, t, Some(wkey), &what, src);
                 } else {
-                    builtins::WriteValue::Value(src)
-                };
-                builtins::note_native_data_write(self, t, Some(wkey), &what, value);
+                    let value = if self.non_enumerable_define(site) {
+                        builtins::WriteValue::NonEnumerable(src)
+                    } else {
+                        builtins::WriteValue::Value(src)
+                    };
+                    builtins::note_native_data_write(self, t, Some(wkey), &what, value);
+                }
             }
             self.census_store_ctx(None);
         }
@@ -1102,8 +1123,13 @@ impl Model {
         // An element store's key is a number: it never names `__proto__`.
         // OPTIMISTIC (owner 2026-11-16): an unknown string key of a store is
         // never "__proto__" (DECISIONS 217, as for computed reads). Only a
-        // key whose KNOWN strings include it runs the setter.
-        if (key.is_any() && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
+        // key whose KNOWN strings include it runs the setter, and only with
+        // `--allow-computed-proto-writes` or at a site the program does not
+        // check: at a checked site no computed key does (`proto_checked`).
+        if (key.is_any()
+            && (self.computed_proto_writes
+                || !self.stores.get(site as usize).is_some_and(|s| s.proto_checked))
+            && !num_only && !json_key && self.key_names_known_str(key, "__proto__")
             || matches!(key, Key::Named(a) if self.is_proto_key(Key::Named(a))))
             && !self.own_define_site(site)
         {
@@ -1677,11 +1703,14 @@ impl Model {
 impl Model {
     /// A site that defines an own property ([[DefineOwnProperty]], no
     /// [[Set]]): `defineProperty`, a class field (CreateDataPropertyOrThrow,
-    /// 7.3.6 / 10.2.10 DefineField), a literal-descriptor or birth define.
+    /// 7.3.6 / 10.2.10 DefineField), a literal-descriptor or birth define,
+    /// an object spread / rest copy (CopyDataProperties 7.3.25:
+    /// CreateDataPropertyOrThrow, `StoreSite::copy_define`).
     pub(crate) fn own_define_site(&self, site: SiteId) -> bool {
         self.define_site(site)
             || self.stores.get(site as usize).is_some_and(|s| {
                 s.define_attrs.is_some()
+                    || s.copy_define
                     || s.desc.starts_with("field ")
                     || s.desc.starts_with("define ")
             })

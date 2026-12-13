@@ -38,3 +38,14 @@ pub struct CoreErrorOwn {
 }
 
 include!(concat!(env!("OUT_DIR"), "/core_error_own.rs"));
+
+include!(concat!(env!("OUT_DIR"), "/cteval_entries.rs"));
+
+/// The CTEVAL class the runtime declares for `symbol`; `None`: undeclared, so a
+/// compile-time init that reaches it trips.
+pub fn cteval_class(symbol: &str) -> Option<perry_runtime_manifest::cteval::Class> {
+    CTEVAL_ENTRIES
+        .binary_search_by(|(s, _)| (*s).cmp(symbol))
+        .ok()
+        .map(|i| CTEVAL_ENTRIES[i].1)
+}

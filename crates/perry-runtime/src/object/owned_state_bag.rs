@@ -32,6 +32,8 @@ pub(crate) const INTL_SLOTS: u32 = 29;
 /// A marked prototype's ChainDesc node (`layout_probe/chain_glue.rs`): the
 /// malloc address as a plain number word, so the tracer skips it.
 pub(crate) const CHAIN_NODE: u32 = 30;
+/// The `ArrayBuffer` a `WebAssembly.Memory` last published ([[BufferObject]]).
+pub(crate) const WASM_MEMORY_BUFFER: u32 = 33;
 #[cfg(feature = "native-host-wasm")]
 pub(crate) const NATIVE_WASM_WRAPPER: u32 = 31;
 #[cfg(feature = "native-host-wasm")]

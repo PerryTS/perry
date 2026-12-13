@@ -88,6 +88,9 @@ pub(crate) fn ns_by_name(name: &str) -> Option<BuiltinNs> {
 /// names. An object a declared object holds (`process.stdin`) is not a
 /// global name: only a node module or an undotted global host object is.
 pub(super) fn node_module(name: &str) -> Option<BuiltinNs> {
+    if name == "process" {
+        return Some(BuiltinNs::Process);
+    }
     if !name.starts_with("node:") && name.contains('.') {
         return None;
     }
@@ -98,34 +101,53 @@ pub(super) fn node_module(name: &str) -> Option<BuiltinNs> {
 }
 
 /// The node module object `require(m)` or a namespace import of `m` names,
-/// when the realm declares it (`fs` and `node:fs` alike).
+/// when the realm declares it (`fs` and `node:fs` alike). `process` is the
+/// global process object (node: `require("process") === globalThis.process`,
+/// and the export cell `k` of `node:process` holds `process[k]`): every form
+/// that names the module (`require`, a namespace, default or named import)
+/// reads the members that one object declares.
 pub(crate) fn node_module_ns(m: &str) -> Option<BuiltinNs> {
     let bare = m.strip_prefix("node:").unwrap_or(m);
+    if bare == "process" {
+        return Some(BuiltinNs::Process);
+    }
     node_module(&format!("node:{bare}"))
 }
 
-/// The builtin module object `require(name)` returns: the global `process`
-/// for `process` (node: `require("process") === globalThis.process`), else
-/// the namespace the realm declares (`fs` and `node:fs` alike).
+/// The builtin module object `require(name)` returns (`node_module_ns`).
 pub(crate) fn builtin_module_tok(m: &mut Model, name: &str) -> Option<Tok> {
-    let bare = name.strip_prefix("node:").unwrap_or(name);
-    let ns = if bare == "process" {
-        BuiltinNs::Process
-    } else {
-        node_module_ns(bare)?
-    };
+    let ns = node_module_ns(name)?;
     Some(m.tok(TokKind::Builtin(ns)))
 }
 
-/// Every name `require` resolves to a builtin module object: `process` and
-/// the namespaces the realm declares.
+/// Every builtin module `require` / `import()` can return, one spelling
+/// each: the entries of the runtime's builtin inventory
+/// (`MODULE_BUILTIN_MODULES` plus Perry's scheme-only extensions) that its
+/// resolver `supported_builtin_module_name` accepts, the one function
+/// `require`, `createRequire`, `import()` and `process.getBuiltinModule`
+/// resolve a builtin specifier with. Any other specifier resolves as a path
+/// or throws, so a realm namespace no accepted spelling names (a member
+/// such as `node:crypto.webcrypto`, a global such as `Temporal`, an
+/// `_`-internal) is never a module object.
 pub(super) fn builtin_module_names() -> impl Iterator<Item = &'static str> {
-    std::iter::once("process").chain(
-        crate::native_effects::realm()
-            .iter()
-            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Namespace)
-            .map(|e| e.name),
-    )
+    perry_realm_table::MODULE_BUILTIN_MODULES
+        .iter()
+        .chain(perry_realm_table::PERRY_BUILTIN_MODULE_EXTENSIONS)
+        .copied()
+        .filter(|s| perry_realm_table::supported_builtin_module_name(s).is_some())
+}
+
+/// The builtin modules a constant specifier resolves to: the inventory
+/// spelling of the module the runtime resolver accepts `spec` as (`fs`,
+/// `node:fs`), none when it accepts no builtin (`crypto.constants`, the
+/// bare `sqlite`): those resolve as paths.
+pub(super) fn builtin_module_names_of(spec: &str) -> Vec<&'static str> {
+    let Some(name) = perry_realm_table::supported_builtin_module_name(spec) else {
+        return Vec::new();
+    };
+    builtin_module_names()
+        .filter(|n| perry_realm_table::supported_builtin_module_name(n) == Some(name))
+        .collect()
 }
 
 /// `spec` names the builtin `name` (`fs`, `node:fs`).

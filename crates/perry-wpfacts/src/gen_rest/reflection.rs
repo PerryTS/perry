@@ -439,6 +439,7 @@ impl<'a> Gen<'a> {
                 // a loader's read or parse error). Per unit a path whose
                 // module is another unit's resolves to that unit's value.
                 if self.m.unit_mode && outside {
+                    crate::family_reach::top_origin(&mut self.m, None, std::panic::Location::caller());
                     self.m.add_tok(out, TOP);
                 }
                 let spec = self.tmp("dynimport specifier");

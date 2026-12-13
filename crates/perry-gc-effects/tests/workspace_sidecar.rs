@@ -147,6 +147,15 @@ const PINNED_LEAF: &[&str] = &[
     // #9480's own-field dispatch probe; it walks a shape's keys array the
     // same way.
     "js_object_get_own_field_or_undef",
+    // EFFECTS2. The no-collect push grow answers null where it would need a
+    // collection or the RangeError: it has no edge to either.
+    "js_array_grow_for_push",
+    // Rooting an SSO argument's bytes for a native call: const thread-local
+    // storage, no lazy initialiser.
+    "js_ffi_arg_ptr",
+    // A family run's admission walk reads prototypes and atoms only; each
+    // realm slot it touches resolves through its own storage.
+    "perry_family_run_admits",
 ];
 
 /// The store barriers and notes codegen emits beside every pointer store and

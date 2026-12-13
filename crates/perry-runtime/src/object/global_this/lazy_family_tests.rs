@@ -450,8 +450,8 @@ fn storage_areas_are_made_by_their_getters() {
     let proto = crate::array::intrinsic_prototype_addr_if_bound(storage);
     assert_ne!(proto, 0, "the first read of the global births Storage");
     for slot in [
-        &crate::object::LOCAL_STORAGE_PTR,
-        &crate::object::SESSION_STORAGE_PTR,
+        crate::object::LOCAL_STORAGE_PTR.erase(),
+        crate::object::SESSION_STORAGE_PTR.erase(),
     ] {
         let area = slot.load(std::sync::atomic::Ordering::Acquire) as usize;
         assert_ne!(area, 0, "the getter made the area");

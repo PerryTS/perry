@@ -67,6 +67,7 @@ pub(crate) unsafe fn prove_inline_arena_state(state: *const InlineArenaState) ->
     !(*state).data.is_null()
 }
 
+crate::cteval!(pure);
 /// Slow path for inline bump alloc. Called from emitted IR when the
 /// fast-path bump check fails (would overflow the current block).
 ///
@@ -94,6 +95,7 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 
+crate::cteval!(pure);
 /// x86-64 Linux: an allocation slow path JS calls directly, entered through a
 /// shim that hands its caller's frame to the collections it can run
 /// (`gc::roots::walk_origin`). Allocation runs no JS, which is what lets it
@@ -261,6 +263,22 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
     match crate::gc::open_full_assist_quantum() {
         Some(q) => limit.min(offset.saturating_add(q)),
         None => limit,
+    }
+}
+
+/// A cycle's TAMS for the block a runtime allocation is about to enter: the
+/// block's top BEFORE the cell is placed.
+///
+/// [`allocation_limit`] records it too, but the slow arms call that after they
+/// allocated (`js_inline_arena_slow_alloc`, `arena_alloc_slow`, the block
+/// forward-scan's resync). A cell the runtime placed first in a block the
+/// cycle had not entered then sat below the TAMS recorded after it, with no
+/// mark bit: compiled code writes its header image without a birth colour, so
+/// the cell was a birth the mark neither traced nor counted live.
+#[inline]
+pub(crate) fn note_cycle_entry(data: *mut u8, offset: usize) {
+    if crate::gc::gc_birth_extra_flags() != 0 && !data.is_null() {
+        unsafe { super::MarkBits::of(data as usize).note_tams(data as usize + offset) };
     }
 }
 

@@ -223,6 +223,20 @@ pub(crate) fn js_jsvalue_to_string_impl(
             }
             // BufferHeader-backed values need handling before GC-header probes.
             // ArrayBuffer, SharedArrayBuffer, and DataView inherit object tags.
+            // OrdinaryToPrimitive(O, string) of a buffer, typed array or Date
+            // reads `toString` (then `valueOf`) through [[Get]]: an own
+            // property or a subclass method shadows the built-in conversion
+            // below, which the inherited built-in method performs anyway.
+            // (`js_to_primitive` above found no `@@toPrimitive`.)
+            if !skip_to_primitive
+                && (crate::buffer::is_registered_buffer(ptr as usize)
+                    || crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize)
+                        .is_some()
+                    || crate::date::is_date_cell_addr(ptr as usize))
+            {
+                let primitive = unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
+                return js_jsvalue_to_string_impl(primitive, reject_symbol);
+            }
             if crate::buffer::is_registered_buffer(ptr as usize) {
                 if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
                     let branded = unsafe { crate::object::js_object_to_string(value) };

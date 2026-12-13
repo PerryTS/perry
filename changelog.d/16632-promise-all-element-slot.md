@@ -1,0 +1,1 @@
+A pending native element of `Promise.all` holds its element reaction in its own empty reaction slot (result promise, call state, index) instead of a per-element metadata edge, owned-state bag and record list: three objects and 320 bytes fewer per pending element, no Rust decode at settlement; job order unchanged.

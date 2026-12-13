@@ -1,0 +1,1 @@
+- Wpfacts: R-TOP-HOLDS: a value held as unknown is bounded by what reaches it; fs sync methods and node:crypto Hash/Hmac get exact effects, so Temporal is no longer linked into programs that never reach it (#16534).

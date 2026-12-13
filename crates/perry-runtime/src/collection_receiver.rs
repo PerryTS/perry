@@ -19,6 +19,7 @@
 
 use crate::value::JSValue;
 
+crate::cteval!(pure);
 /// Throw the `TypeError` for calling collection method `method` on the
 /// non-object `receiver`.
 ///

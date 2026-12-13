@@ -173,13 +173,21 @@ macro_rules! runtime_layout {
     ($name:ident, $($args:tt)*) => {
         runtime_layout!(@layout typed, $name, $($args)*);
     };
+    // `chain_image = ROW`: the layout carries chain image row `ROW` of
+    // `builtin_chain_image` (CHAINIMG). The compiler emits the reference in
+    // the layout's descriptor (`PerryLayoutDesc::chain_image`), so the row is
+    // linked into a program exactly when its realm reaches the layout.
     (@layout $mode:ident, $name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
-        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*]);
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])? $(, chain_image = $row:ident)?) => {
+        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*] $(, chain_image = $row)?);
     };
     (@layout $mode:ident, $name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
-        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*]);
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])? $(, chain_image = $row:ident)?) => {
+        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*], [$($row)?]);
+    };
+    (@chain_image) => { std::ptr::null() };
+    (@chain_image $row:ident) => {
+        (&raw const crate::object::builtin_chain_image::$row).cast::<core::ffi::c_void>()
     };
     (@attrs) => { 0 };
     (@attrs $attrs:expr_2021) => { $attrs };
@@ -361,7 +369,7 @@ macro_rules! runtime_layout {
     // `<NAME>::desc()`, a weak reference to that symbol. Tests, which link
     // no program, expand the same declaration into a definition of their own
     // (item 10): `image_keys` null, so their births take the heap-list path.
-    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
+    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?], [$($row:ident)?]) => {
         #[allow(non_snake_case)]
         pub mod $name {
             use super::*;
@@ -445,6 +453,14 @@ macro_rules! runtime_layout {
                     definition()
                 }
             }
+            /// Whether this program defines the layout (its realm reaches
+            /// it). A birth that may run in a program without it asks first
+            /// and takes another path instead of aborting in [`desc`].
+            #[inline(always)]
+            #[allow(dead_code)]
+            pub fn defined() -> bool {
+                !definition().is_null()
+            }
             /// The layout symbol's address, or null when the program does
             /// not define it.
             #[cfg(not(target_os = "windows"))]
@@ -501,7 +517,8 @@ macro_rules! runtime_layout {
             index: $name::INDEX.as_ptr(),
             class_id: 0, parent_class_id: 0, methods: std::ptr::null(),
             gc_header_word: crate::object::layout_desc::layout_gc_header_word($name::SLOT_COUNT as u32),
-            _tail_pad: [0; 32],
+            chain_image: runtime_layout!(@chain_image $($row)?),
+            _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
         };
     };
 }
@@ -520,7 +537,14 @@ pub static perry_test_layout_descriptors: u8 = 1;
 #[cold]
 #[inline(never)]
 pub(crate) fn undefined_runtime_layout(name: &'static str) -> ! {
-    eprintln!("Perry internal error: runtime layout {name} is born, but the program's realm does not reach it");
+    // Through `raw_stderr`, not `eprintln!`: layout derivation sits under GC
+    // leaves (`perry_family_run_admits`), whose graph must not hold `core::fmt`
+    // or an `io::Error` drop.
+    crate::raw_stderr::Line::new()
+        .str("Perry internal error: runtime layout ")
+        .str(name)
+        .str(" is born, but the program's realm does not reach it")
+        .emit();
     std::process::abort()
 }
 
@@ -586,6 +610,7 @@ pub(crate) mod intrinsic_private_atoms {
     );
 }
 include!("runtime_layouts/builtin_prototypes.rs");
+include!("runtime_layouts/family_prototypes.rs");
 include!("runtime_layouts/node_prototypes.rs");
 include!("runtime_layouts/node_prototype_birth.rs");
 
@@ -1333,6 +1358,24 @@ const fn runtime_layout_word(name: &str) -> u32 {
     if same(name, "FUNCTION_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("FUNCTION_PROTOTYPE", 0);
     }
+    if same(name, "MAP_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("MAP_PROTOTYPE", 0);
+    }
+    if same(name, "SET_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("SET_PROTOTYPE", 0);
+    }
+    if same(name, "REGEXP_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("REGEXP_PROTOTYPE", 0);
+    }
+    if same(name, "TEXT_DECODER_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("TEXT_DECODER_PROTOTYPE", 0);
+    }
+    if same(name, "EVENT_TARGET_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("EVENT_TARGET_PROTOTYPE", 0);
+    }
+    if same(name, "ERROR_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("ERROR_PROTOTYPE", 0);
+    }
     if same(name, "HTTP_SERVER") {
         return crate::codegen_abi::native_layout_word("HTTP_SERVER", 1);
     }
@@ -1715,7 +1758,8 @@ const TEST_LAYOUT_ROWS: u32 = 13;
 #[cfg(not(test))]
 const TEST_LAYOUT_ROWS: u32 = 0;
 
-/// The word of test-band row `k` (`k < TEST_LAYOUT_ROWS`): rows 0..10 are
+/// The word of test-band row `k`; `k >= TEST_LAYOUT_ROWS` names a row past
+/// the band (the family rows a literal test descriptor takes). Rows 0..10 are
 /// the `runtime_layout!` test layouts above, 10..13 the hand-written test
 /// descriptors (`decl_prototype_birth_tests`, `class_family_birth`,
 /// `hole_tests`). Counted from the native rows, so a native row added on

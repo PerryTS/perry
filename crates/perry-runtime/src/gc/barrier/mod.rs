@@ -904,6 +904,7 @@ pub(super) fn drain_incremental_mark_barrier_seeds(valid_ptrs: &ValidPointerSet)
     }
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_write_barriers_emitted(active: u32) {
     if active != 0 {
@@ -1469,7 +1470,7 @@ fn relocate_old_object_remembered_slots(
     if !barrier_parent_addr_is_dereferenceable(new_parent_addr) {
         return true;
     }
-    if crate::value::addr_class::realm::is_image_object(new_parent_addr) {
+    if super::image_cells::is_image_cell(new_parent_addr) {
         // An image parent's coverage is its cell, not slots (`gc::image_cells`).
         super::image_cells::remember_image_cell(new_parent_addr);
         return true;
@@ -1575,7 +1576,7 @@ pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<Rememberi
         // Before the malloc arm: an image cell's header passes the structural
         // malloc test (known type, no ARENA flag) but is no malloc cell.
         crate::arena::HeapGeneration::Unknown
-            if crate::value::addr_class::realm::is_image_object(parent_addr) =>
+            if super::image_cells::is_image_cell(parent_addr) =>
         {
             Some(RememberingParent::Image)
         }
@@ -1930,7 +1931,7 @@ pub(crate) use runtime_stores::*;
 mod leaf;
 // GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
 pub(crate) mod satb;
-pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store};
+pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store, satb_pre_store_ptr};
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier
 /// activity. Returns 0 in Phase C1 since no codegen-emitted

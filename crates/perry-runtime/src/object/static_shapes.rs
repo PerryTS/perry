@@ -617,20 +617,65 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 /// not image is minted from its names.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
-    // Canonical image atoms must precede the seeds: an image list is linked
-    // under its atoms, and a by-names mint stores the atoms the pools find.
-    // Descriptors still follow the seeds and share their ids.
-    super::layout_desc::seed_static_atoms();
-    // The function family records take their info keys before any closure is observed.
-    crate::state::state().shapes.key_function_families();
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
-    // SAFETY: the program's table: `count` seeds follow its header.
-    reserve_for_seeds(unsafe { program.seeds() });
-    install_image_seeds(program);
+    {
+        // SEEDLINK S3 order (GC review): trace and evacuation decode an
+        // object's slots from its record, so no collection runs in this agent
+        // until its static-band records are born. A collection owed while
+        // the atoms, the born records and the seeds that still publish go in
+        // runs when this scope closes, after them.
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        // Canonical image atoms must precede the seeds: an image list is
+        // linked under its atoms, and a by-names mint stores the atoms the
+        // pools find. Descriptors still follow the seeds and share their ids.
+        super::layout_desc::seed_static_atoms();
+        // SAFETY: the program's table: `count` seeds follow its header.
+        reserve_for_seeds(unsafe { program.seeds() });
+        // SEEDLINK S2: the seeds' lists are the agent's first trie nodes
+        // (birth copies them from the image), so they go in before any other
+        // list.
+        install_image_seeds(program);
+        #[cfg(debug_assertions)]
+        STATIC_RECORDS_BORN.with(|born| born.set(true));
+    }
+    // The function family records take their info keys before any closure is
+    // observed; no closure exists before the seeds are in.
+    crate::state::state().shapes.key_function_families();
     // Object model step 0: atoms and compiler-owned layouts, after the
     // hash-band seeds (a by-facts hit keeps their ids).
     super::layout_desc::register_static_layouts_in(program);
+}
+
+#[cfg(debug_assertions)]
+crate::perry_thread_local! {
+    /// This agent's static-band seed records are born
+    /// ([`js_shape_run_static_seed`] has installed its seeds).
+    static STATIC_RECORDS_BORN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// SEEDLINK S3 order (GC review): an object stamped with a program static
+/// row (a link-time row above the native rows: the seeds' and every other
+/// compiler-assigned layout) is decoded from its record, so none is read,
+/// traced or copied in an agent before that agent's static-band records are
+/// born. Called where the decoder takes an object's record and where a
+/// worker's realm copy reads a cell's word.
+#[cfg(debug_assertions)]
+pub(crate) fn debug_assert_static_row_born(word: u32) {
+    use crate::codegen_abi::{LayoutWord, LAYOUT_TAG, NATIVE_LAYOUT_ROWS};
+    let word = LayoutWord(word);
+    if word.0 & LAYOUT_TAG == 0 || word.band() != 0 {
+        return;
+    }
+    let row = word.row().0;
+    if row < NATIVE_LAYOUT_ROWS || row >= super::class_image::layout_image().static_rows {
+        return;
+    }
+    assert!(
+        STATIC_RECORDS_BORN.with(|born| born.get()),
+        "an object of static layout word {:#x} is decoded before this agent's static-band records are born",
+        word.0
+    );
 }
 
 /// R-SEED-IMAGE P1: the agent's layout state is sized from the program
@@ -653,8 +698,60 @@ fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
     let seeds = unsafe { program.seeds() };
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     let before = SEED_BY_NAMES_MINTS.with(|count| count.get());
-    for seed in seeds {
-        install_image_seed(seed);
+    match program_seed_image().filter(|image| image.seed_count as usize == seeds.len()) {
+        Some(image) => {
+            let verify = image.verify != 0;
+            if verify {
+                super::canonical_keys::set_seed_image_verifies();
+            }
+            // SAFETY: the program's seed image: its entries and nodes.
+            let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
+            // Birth copies the image's nodes into the agent's trie; the seeds
+            // then publish their lists on them. A trie that already holds a
+            // list links each seed from its keys instead.
+            // SEEDLINK S3: then the plain seeds' records are born from
+            // their rows; the other seeds publish as before.
+            let mut born_rows = vec![0u64; seeds.len().div_ceil(64)];
+            let (born, records) = {
+                let _no_gc = crate::gc::GcSuppressScope::new();
+                // SAFETY: the program's seed image's nodes and rows; GC is
+                // suppressed.
+                unsafe {
+                    let born = super::canonical_keys::birth_seed_nodes(nodes);
+                    let records = if born {
+                        shapes::birth_seed_records(seeds, entries, &mut born_rows)
+                    } else {
+                        0
+                    };
+                    (born, records)
+                }
+            };
+            for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
+                if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    // SAFETY: a born row's request, read for the census.
+                    census_layout_request("seed", seed.request, unsafe {
+                        (*seed.request).layout_word
+                    });
+                    continue;
+                }
+                install_seed(seed, born.then_some(*entry));
+            }
+            if verify {
+                eprintln!(
+                    "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
+                    seeds.len(),
+                    nodes.len(),
+                    born,
+                    super::canonical_keys::plain_lists_verified(),
+                    records
+                );
+            }
+        }
+        None => {
+            for seed in seeds {
+                install_image_seed(seed);
+            }
+        }
     }
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
     {
@@ -698,10 +795,75 @@ fn seed_list_not_canonical() -> ! {
     }
 }
 
+/// The program's seed image: the driver's seed unit defines it, a runtime
+/// without a program (or a dylib, a wasm or dynamic-layout image) has this
+/// empty one.
+#[cfg(not(target_family = "wasm"))]
+#[used(linker)]
+#[linkage = "weak"]
+#[unsafe(export_name = "perry_program_seed_image")]
+static PROGRAM_SEED_IMAGE: crate::codegen_abi::PerrySeedImageV1 =
+    crate::codegen_abi::PerrySeedImageV1::EMPTY;
+
+/// The seed image birth links from, if the program has one. Read through the
+/// address (the definition is weak: the program's replaces it at link time).
+fn program_seed_image() -> Option<&'static crate::codegen_abi::PerrySeedImageV1> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        // The external-gc build keeps the computed link, as for the atom image.
+        if cfg!(feature = "external-gc") {
+            return None;
+        }
+        let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
+        // SAFETY: the linker's definition of the symbol: an immutable image.
+        let image = unsafe { &*image };
+        (image.seed_count != 0).then_some(image)
+    }
+}
+
 /// One seed: link its image key list and publish the record, or, without an
 /// image list (the driver imaged no list, or the cell does not hold the
 /// atoms' strings), mint by names.
 pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
+    install_seed(seed, None);
+}
+
+/// The computed link of an imaged seed must reach the list the image linked
+/// and mint no node (`PERRY_SEED_IMAGE_VERIFY`): it re-validates the cell key
+/// by key and probes every level.
+///
+/// # Safety
+/// As [`super::canonical_keys::link_image_list`]; GC is suppressed.
+#[cold]
+#[inline(never)]
+unsafe fn verify_seed_link(
+    seed: &crate::codegen_abi::PerryStaticSeedV1,
+    imaged: super::canonical_keys::CanonicalKeys,
+) {
+    let minted = super::canonical_keys::trie_minted();
+    let keys = std::slice::from_raw_parts(
+        seed.keys as *const super::layout_desc::PerryLayoutKey,
+        seed.key_count as usize,
+    );
+    let computed = super::canonical_keys::link_image_list(
+        &super::canonical_keys::SharedLayout::shape_cache_entry(),
+        keys,
+        seed.list as *mut ArrayHeader,
+    );
+    let same = computed.is_some_and(|c| {
+        c.node() == imaged.node() && c.view().arr() as usize == imaged.view().arr() as usize
+    });
+    if !same || super::canonical_keys::trie_minted() != minted {
+        super::canonical_keys::broken_seed_image("the computed link of a seed differs");
+    }
+}
+
+fn install_seed(
+    seed: &crate::codegen_abi::PerryStaticSeedV1,
+    image: Option<crate::codegen_abi::PerrySeedImageEntryV2>,
+) {
     let count = seed.key_count;
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
         return;
@@ -720,18 +882,35 @@ pub(crate) fn install_image_seed(seed: &crate::codegen_abi::PerryStaticSeedV1) {
     } else {
         // Linking allocates nothing from the heap, as layout registration.
         let _no_gc = crate::gc::GcSuppressScope::new();
-        // SAFETY: `keys` is `count` compiler-owned key records of this
-        // program and `list` the user address of its image cell.
-        unsafe {
-            let keys = std::slice::from_raw_parts(
-                seed.keys as *const super::layout_desc::PerryLayoutKey,
-                count as usize,
-            );
-            super::canonical_keys::link_image_list(
-                &super::canonical_keys::SharedLayout::shape_cache_entry(),
-                keys,
-                seed.list as *mut ArrayHeader,
-            )
+        match image.filter(|entry| entry.node != crate::codegen_abi::SEED_IMAGE_NO_NODE) {
+            // SAFETY: the agent's trie was born from the program's seed
+            // image, which names this seed's list and node.
+            Some(entry) => unsafe {
+                let keys = super::canonical_keys::seed_image_node_keys(
+                    &super::canonical_keys::SharedLayout::shape_cache_entry(),
+                    entry.node,
+                    seed.list as *mut ArrayHeader,
+                    count,
+                    entry.flags & crate::codegen_abi::SEED_KEYS_PLAIN != 0,
+                );
+                if super::canonical_keys::seed_image_verifies() {
+                    verify_seed_link(seed, keys);
+                }
+                Some(keys)
+            },
+            // SAFETY: `keys` is `count` compiler-owned key records of this
+            // program and `list` the user address of its image cell.
+            None => unsafe {
+                let keys = std::slice::from_raw_parts(
+                    seed.keys as *const super::layout_desc::PerryLayoutKey,
+                    count as usize,
+                );
+                super::canonical_keys::link_image_list(
+                    &super::canonical_keys::SharedLayout::shape_cache_entry(),
+                    keys,
+                    seed.list as *mut ArrayHeader,
+                )
+            },
         }
     };
     let Some(keys) = linked else {
@@ -990,6 +1169,7 @@ fn publish_layout_facts(
     census_layout_request(path, static_request, (word).0)
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_class_keys_static(
     keys: u64,

@@ -524,6 +524,29 @@ fn emit_instrument_cfgs() -> bool {
     variant
 }
 
+/// The CTEVAL runner's runtime (`scripts/build_cteval_runtime.sh`, archives
+/// `libperry_runtime_cteval.a` / `libperry_stdlib_cteval.a`) compiles under
+/// `cfg(perry_cteval_runner)`: every runtime funnel that enters a callee's
+/// body checks the callee while a candidate init runs (`cteval_callee!`).
+/// Only the runner's link uses these archives; a program links the ordinary
+/// ones, which carry no check at all. An env var, as for the instruments: the
+/// ext crates co-built with the runtime would switch a feature on by Cargo's
+/// unification.
+fn emit_cteval_runner_cfg() {
+    println!("cargo:rerun-if-env-changed=PERRY_RUNTIME_CTEVAL_RUNNER");
+    println!("cargo:rustc-check-cfg=cfg(perry_cteval_runner)");
+    if std::env::var("PERRY_RUNTIME_CTEVAL_RUNNER").is_ok_and(|v| v == "1") {
+        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        assert!(
+            var("CARGO_CFG_TARGET_OS") == "linux"
+                && var("CARGO_CFG_TARGET_ARCH") == "x86_64"
+                && var("CARGO_CFG_TARGET_ENV") == "gnu",
+            "PERRY_RUNTIME_CTEVAL_RUNNER=1: the CTEVAL runner runs on Linux x86_64 (gnu) only"
+        );
+        println!("cargo:rustc-cfg=perry_cteval_runner");
+    }
+}
+
 /// Compile the runtime-catch shim `src/ffi/perry_trap.ll` (ehfree 2b) into
 /// `libperry_trap.a`. It is built once, here, with the runtime; generated
 /// programs never emit it.
@@ -610,7 +633,11 @@ fn write_family_table(out: &Path) {
 fn write_family_bits(out: &Path) {
     let bit = perry_runtime_manifest::families::family_bit("typedarray");
     assert!(bit != 0, "the family table names typedarray");
-    let text = format!("pub(crate) const BYTE_CELLS: u64 = {bit:#x};\n");
+    let temporal = perry_runtime_manifest::families::family_bit("temporal");
+    assert!(temporal != 0, "the family table names temporal");
+    let text = format!(
+        "pub(crate) const BYTE_CELLS: u64 = {bit:#x};\npub(crate) const TEMPORAL: u64 = {temporal:#x};\n"
+    );
     std::fs::write(out.join("family_bits.rs"), text).expect("emit family bits");
 }
 
@@ -682,6 +709,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(perry_check_contracts)");
     println!("cargo:rustc-check-cfg=cfg(perry_contract_checks)");
     let instrumented_variant = emit_instrument_cfgs();
+    emit_cteval_runner_cfg();
     if std::env::var("PERRY_CHECK_CONTRACTS").as_deref() == Ok("1") || instrumented_variant {
         println!("cargo:rustc-cfg=perry_check_contracts");
     }

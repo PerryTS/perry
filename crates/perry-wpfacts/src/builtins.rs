@@ -32,7 +32,7 @@ mod namespace_lookup;
 pub(crate) use buffer_statics::{
     buffer_static_call, folded_static as buffer_folded_static, BufferStatic,
 };
-pub(crate) use builtin_resolver::builtin_resolver_result;
+pub(crate) use builtin_resolver::{builtin_resolver_result, cjs_default_module_tok};
 mod namespace_members;
 mod native_parent_realm;
 mod native_protocol;
@@ -72,7 +72,7 @@ pub(crate) use call_effects::host_events::{
 };
 pub(crate) use call_effects::results::runtime_global_event;
 use call_effects::results::{all_arg_values, arg, ret_prim, ret_tok};
-pub(crate) use call_effects::site_births::json_value;
+pub(crate) use call_effects::site_births::{clone_tree, json_value};
 pub(crate) use call_effects::site_births::{
     buffer_pool, native_new_instance, site_dense_arr_result, site_tmpl_born, site_tmpl_image,
     site_tmpl_result, slice_births_enabled, to_object, to_object_into, trap_args_array,
@@ -84,7 +84,8 @@ use call_effects::site_births::{
 };
 pub use call_effects::unknown::other_unit_accessor;
 use call_effects::unknown::{
-    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_prim_method,
+    implicit_args, unknown_method, unknown_method_at, unknown_method_proto, unknown_ns_method,
+    unknown_prim_method,
     Recv,
 };
 pub(crate) use collections::construct_into;
@@ -127,6 +128,8 @@ pub(crate) use intrinsic::receivers::{
 pub(crate) use intrinsic::writes::intrinsic_miss_on;
 pub use intrinsic::writes::intrinsic_written;
 use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
+#[cfg(test)]
+pub(crate) use loads::declared_any;
 pub use loads::*;
 pub(crate) use members::realm_parent_constructor;
 pub use members::Family;
@@ -150,7 +153,9 @@ use namespace_calls::statics::{ns_method, ns_method_inner};
 pub(crate) use namespace_calls::statics::{
     process_emit, process_emitter_call, process_listener_registered,
 };
-use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
+use namespace_lookup::{
+    builtin_module_names, builtin_module_names_of, node_module, same_builtin, vm_member,
+};
 pub(crate) use namespace_lookup::{
     builtin_module_tok, node_module_ns, ns_by_name, ns_parent, NATIVE_ERRORS, TYPED_ARRAYS,
 };
@@ -164,7 +169,8 @@ pub(crate) use namespace_members::own_loads::{
 };
 pub(crate) use namespace_members::presence::{
     builtin_fn_own_length, builtin_fn_proto_method, builtin_value_absent, builtin_value_sets,
-    fn_object_proto_member, global_declared_unwritten, program_fn_chain_member,
+    fn_object_proto_member, global_declared_accessor_unreplaced, global_declared_unwritten,
+    program_fn_chain_member,
 };
 pub(crate) use namespace_members::realm_accessors::{
     realm_born_setter, realm_ctor_prototype, realm_getter_load, realm_proto_getter,
@@ -184,9 +190,9 @@ pub use native_protocol::{
     native_parent_keys, native_parent_of, native_parent_summarized, native_parent_value,
     native_proto, native_writers_why, native_written, native_written_but_program_accessor,
     native_written_by, note_foreign_holds, note_global_holder, note_global_in_top,
-    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_write,
-    note_realm_held, program_global_fn, require_parts, runtime_global_call, settle_native_given,
-    summarized_member_call, GlobalAnyRead, WriteValue,
+    note_handed_to_unknown, note_native_accessor, note_native_data_write, note_native_set_write,
+    note_native_write, note_realm_held, program_global_fn, require_parts, runtime_global_call,
+    settle_native_given, summarized_member_call, GlobalAnyRead, WriteValue,
 };
 use native_protocol::{native_method, native_skips, opaque_written};
 use promise_settle::promise_value;

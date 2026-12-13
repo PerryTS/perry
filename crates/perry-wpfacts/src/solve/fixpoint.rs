@@ -98,8 +98,8 @@ impl Model {
                         ci += 1;
                     }
                     let node = &mut self.nodes[n as usize];
-                    if !node.in_wl {
-                        node.in_wl = true;
+                    if !node.in_wl() {
+                        node.set_in_wl(true);
                         self.wl.push_back(n);
                     }
                 }
@@ -139,51 +139,87 @@ impl Model {
     /// beside ⊤ is that ⊤. A node that held ⊤ and a value before the value
     /// escaped drops the value, as it does when ⊤ arrives after the escape
     /// (`add_tokens_s`) or the escaped value after ⊤. The prune visits every
-    /// node, so it runs once the work since the last one reaches the node
-    /// count: it costs at most the work it follows. A dropped member leaves
+    /// node and rebuilds each set that holds such a value, so the next one is
+    /// due once the work since the last one ended reaches the node count and
+    /// what that one cost: a solve's prunes cost at most its other work and
+    /// one prune more. A prune's own work counts toward no prune. Waiting
+    /// only leaves covered values listed longer. A dropped member leaves
     /// the node's delta too. One that escapes between two prunes may still
     /// be delivered: the node delivered ⊤ beside it, so the receiver holds
     /// ⊤ and drops it on arrival (`add_tokens_s`).
-    pub(super) fn prune_late_escaped(&mut self) {
+    pub(crate) fn prune_late_escaped(&mut self) {
         let late = std::mem::take(&mut self.late_esc);
-        self.late_esc_at = self.work_total();
+        let start = self.work_total();
         let mut members = Vec::new();
+        #[cfg(debug_assertions)]
         for n in 0..self.nodes.len() {
-            let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
-            let cover = |t: Tok| escaped_beside_top(esc, pm, ab, t);
-            let node = &mut self.nodes[n];
-            if !node.pts.contains_tok(TOP) {
-                continue;
-            }
-            // Every other member that escaped before this prune left at an
-            // earlier one, or when it or ⊤ arrived.
-            let holds = if late.len() < node.pts.len() {
-                late.iter().any(|&t| cover(t) && node.pts.contains_tok(t))
-            } else {
-                members.clear();
-                node.pts.sorted_into(&mut members);
-                members.iter().any(|&t| cover(t))
-            };
-            if !holds {
-                continue;
-            }
-            if self.ledger.is_some() || self.k3_held.is_some() {
-                members.clear();
-                node.pts.sorted_into(&mut members);
-                let gone: Vec<Tok> = members.iter().copied().filter(|&t| cover(t)).collect();
-                self.ledger_again_beside_top(n as NodeId, &gone);
-            }
-            let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
-            let cover = |t: Tok| escaped_beside_top(esc, pm, ab, t);
-            let node = &mut self.nodes[n];
-            let old = std::mem::take(&mut node.pts);
-            let before = old.len() as u64;
-            node.pts = self.sets.retain(old, |t| !cover(t));
-            let pending = node.delta.len() as u64;
-            self.pending.retain(&mut node.delta, |t| !cover(t));
-            node.dropped = true;
-            self.charge_work(before + pending);
+            debug_assert!(!self.nodes[n].pts.contains_tok(TOP) || self.is_top_holder(n as NodeId));
         }
+        // Only a node holding ⊤ has a member to drop: the ⊤ holders, in node
+        // order. The prune adds no node and no ⊤.
+        for wi in 0..self.top_holders.len() {
+            let mut bits = self.top_holders[wi];
+            while bits != 0 {
+                let n = wi * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                self.prune_beside_top(n, &late, &mut members);
+            }
+        }
+        self.late_esc_at = self.work_total();
+        self.late_esc_cost = self.late_esc_at - start;
+    }
+
+    /// Node `n` holds ⊤ (`top_holders`).
+    pub(crate) fn set_top_holder(&mut self, n: NodeId) {
+        let w = n as usize / 64;
+        if w >= self.top_holders.len() {
+            self.top_holders.resize(w + 1, 0);
+        }
+        self.top_holders[w] |= 1 << (n % 64);
+    }
+
+    pub(crate) fn is_top_holder(&self, n: NodeId) -> bool {
+        self.top_holders
+            .get(n as usize / 64)
+            .is_some_and(|w| w & (1 << (n % 64)) != 0)
+    }
+
+    /// Node `n` of `prune_late_escaped`.
+    fn prune_beside_top(&mut self, n: usize, late: &[Tok], members: &mut Vec<Tok>) {
+        let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
+        let cover = |t: Tok| escaped_beside_top(esc, pm, ab, t);
+        let node = &mut self.nodes[n];
+        if !node.pts.contains_tok(TOP) {
+            return;
+        }
+        // Every other member that escaped before this prune left at an
+        // earlier one, or when it or ⊤ arrived.
+        let holds = if late.len() < node.pts.len() {
+            late.iter().any(|&t| cover(t) && node.pts.contains_tok(t))
+        } else {
+            members.clear();
+            node.pts.sorted_into(members);
+            members.iter().any(|&t| cover(t))
+        };
+        if !holds {
+            return;
+        }
+        if self.ledger.is_some() || self.k3_held.is_some() {
+            members.clear();
+            node.pts.sorted_into(members);
+            let gone: Vec<Tok> = members.iter().copied().filter(|&t| cover(t)).collect();
+            self.ledger_again_beside_top(n as NodeId, &gone);
+        }
+        let (esc, pm, ab) = (&self.esc_writer_bits, &self.param_marker, &self.arg_bits);
+        let cover = |t: Tok| escaped_beside_top(esc, pm, ab, t);
+        let node = &mut self.nodes[n];
+        let old = std::mem::take(&mut node.pts);
+        let before = old.len() as u64;
+        node.pts = self.sets.retain(old, |t| !cover(t));
+        let pending = node.delta.len() as u64;
+        self.pending.retain(&mut node.delta, |t| !cover(t));
+        node.set_dropped(true);
+        self.charge_work(before + pending);
     }
 
     pub(super) fn solve_fixpoint(&mut self) {
@@ -207,8 +243,9 @@ impl Model {
             self.prof_mark(NO_NODE, "marker links");
             self.replay_marker_links();
             self.prof_mark(NO_NODE, "settle");
+            let gap = self.late_esc_cost.max(self.nodes.len() as u64);
             if !self.late_esc.is_empty()
-                && self.work_total() >= self.late_esc_at.saturating_add(self.nodes.len() as u64)
+                && self.work_total() >= self.late_esc_at.saturating_add(gap)
             {
                 self.prof_mark(NO_NODE, "late escapes");
                 self.prune_late_escaped();
@@ -244,7 +281,7 @@ impl Model {
             if self.inert_node(n) {
                 // D2: an inert body's node keeps what it holds; its
                 // activation re-delivers it (`wake_activated`).
-                self.nodes[n as usize].in_wl = false;
+                self.nodes[n as usize].set_in_wl(false);
                 continue;
             }
             if self.profile.is_some() && self.pops & 0x3ffff == 0 {
@@ -268,19 +305,23 @@ impl Model {
             }
             let (dprim, dstrs, dsyms, drange) = {
                 let node = &mut self.nodes[n as usize];
-                node.in_wl = false;
+                node.set_in_wl(false);
                 self.pending.take(&mut node.delta, &mut delta);
-                (
+                let taken = (
                     std::mem::take(&mut node.dprim),
-                    std::mem::take(&mut node.dstrs),
-                    std::mem::take(&mut node.dsyms),
-                    std::mem::take(&mut node.drange) && node.prim & (prim::NUM | prim::STR) != 0,
-                )
+                    node.dstrs(),
+                    node.dsyms(),
+                    node.drange() && node.prim & (prim::NUM | prim::STR) != 0,
+                );
+                node.set_dstrs(false);
+                node.set_dsyms(false);
+                node.set_drange(false);
+                taken
             };
             if delta.is_empty() && dprim == 0 && !dstrs && !dsyms && !drange {
                 continue;
             }
-            if self.nodes[n as usize].front_watch && !delta.is_empty() {
+            if self.nodes[n as usize].front_watch() && !delta.is_empty() {
                 let ts: Vec<Tok> = delta.iter().copied().collect();
                 self.rest_front_arrived(n, &ts);
             }
@@ -305,6 +346,21 @@ impl Model {
                 | if dsyms { prim::SYMBOL } else { 0 };
             let sstrs = self.nodes[n as usize].strs;
             let ssyms = self.nodes[n as usize].syms;
+            // STRDELTA: every successor holds what the node delivered last
+            // (`Node::strs_sent`; a new edge got the whole set at
+            // registration), so the atoms gained since suffice
+            // (`Model::join_strs_delta`). An inert body's foreign edge got
+            // no registration: it takes the whole set, as before.
+            let mut sdelta = std::mem::take(&mut self.strs_scratch);
+            let use_sdelta =
+                dstrs && self.strs_delta(self.nodes[n as usize].strs_sent, sstrs, &mut sdelta);
+            self.strs_src_at = self.nodes[n as usize].strs_sent_at;
+            if sprim & prim::STR != 0 {
+                self.strs_epoch = self.strs_epoch.saturating_add(1);
+                let node = &mut self.nodes[n as usize];
+                node.strs_sent = sstrs;
+                node.strs_sent_at = self.strs_epoch;
+            }
             // Sets change interned (`SetTable::extend`); one made outside
             // this solve (an earlier solve, whose index is gone) is interned
             // here, so covering below stays a pointer test.
@@ -339,7 +395,12 @@ impl Model {
             let mut i = 0;
             while i < self.nodes[n as usize].succ.len() {
                 let s = self.nodes[n as usize].succ[i];
-                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs, ssyms) {
+                let sd = (use_sdelta
+                    && !self.act.as_ref().is_some_and(|a| {
+                        !a.foreign_edges.is_empty() && a.foreign_edges.contains(&(n, s))
+                    }))
+                .then_some(&sdelta[..]);
+                if self.try_copy_delivery(n, s, i as u32, &delta, sprim, sstrs, sd, ssyms) {
                     self.charge_work(1 + delivery_overhead);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[1] += 1 + delivery_overhead;
@@ -375,9 +436,9 @@ impl Model {
                     return;
                 }
                 if covered {
-                    self.add_tokens_v(s, toks, sprim, sstrs, ssyms);
+                    self.add_tokens_vd(s, toks, sprim, sstrs, sd, ssyms);
                 } else {
-                    let extra = self.copy_to(n, s, toks, sprim, sstrs, ssyms);
+                    let extra = self.copy_to(n, s, toks, sprim, sstrs, sd, ssyms);
                     self.charge_work(extra);
                     if let Some(p) = self.prof.as_mut() {
                         p.step[3] += extra;
@@ -389,6 +450,7 @@ impl Model {
                 i += 1;
             }
             self.cur_range = None;
+            self.strs_scratch = sdelta;
             let ncons = self.nodes[n as usize].cons.len();
             for i in 0..ncons {
                 let c = self.nodes[n as usize].cons[i];

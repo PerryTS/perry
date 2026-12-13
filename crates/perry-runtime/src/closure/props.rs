@@ -237,7 +237,7 @@ pub(crate) unsafe fn install_bag(ptr: usize, bag: *mut ObjectHeader) {
     // all". It now has one, so it leaves that state (#7630's tag-checked
     // `UNKNOWN`, the state a pointer capture store would also produce).
     crate::gc::layout_note_closure_edge_installed(ptr as *mut u8);
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*closure).props) as *const u64);
+    crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*closure).props));
     // GC_STORE_AUDIT(BARRIERED): header raw-pointer edge store + object-slot
     // barrier, mirroring `object_meta_ensure`'s `meta` install.
     (*closure).props = bag;

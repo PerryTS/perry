@@ -1,0 +1,1 @@
+Faster: array push growth, FFI argument pointers and family-run admission are proven never to collect, so compiled callers keep values in registers across them instead of spilling them for the collector.

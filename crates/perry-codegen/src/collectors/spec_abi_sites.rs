@@ -195,6 +195,36 @@ pub(crate) fn unrebound_params(params: &[Param], body: &[Stmt]) -> HashSet<u32> 
         .collect()
 }
 
+/// The bindings a `charCodeAt` cursor may follow
+/// (`lower_string_method::char_code_at::utf16_cursor`): the parameters the
+/// body never rebinds ([`unrebound_params`]), and the locals one `Stmt::Let`
+/// binds and nothing else writes that the body reads as a `charCodeAt`
+/// receiver (a `const s = ...`, an inlined parameter's copy). Such a local
+/// names one string from its `Let` until that `Let` runs again, which
+/// restarts its cursor (`reset_utf16_cursor`).
+pub(crate) fn utf16_cursor_bindings(params: &[Param], body: &[Stmt]) -> HashSet<u32> {
+    let mut scan = ModuleScan::default();
+    walk_stmts(body, 0, &mut scan);
+    let written = |id: &u32| {
+        scan.writes.contains(id)
+            || scan.other_bindings.contains(id)
+            || scan.boxed_prealloc.contains(id)
+            || scan.with_fallback_writes.contains(id)
+    };
+    let mut ids: HashSet<u32> = params
+        .iter()
+        .map(|param| param.id)
+        .filter(|id| !written(id) && !scan.let_counts.contains_key(id))
+        .collect();
+    ids.extend(
+        scan.let_counts
+            .iter()
+            .filter(|&(id, &n)| n == 1 && scan.cca_receivers.contains(id) && !written(id))
+            .map(|(id, _)| *id),
+    );
+    ids
+}
+
 /// Callee-side demotion for a specialized entry: which parameters of `f` must
 /// keep the boxed protocol.
 ///
@@ -558,6 +588,8 @@ struct ModuleScan {
     /// value would yield the box address, so these can never be `TaPtr`
     /// bindings.
     boxed_prealloc: HashSet<u32>,
+    /// Locals read as the receiver of a `.charCodeAt(..)` call, any depth.
+    cca_receivers: HashSet<u32>,
     /// #7170 R1: `Stmt::Let { id, init: Expr::Closure { func_id } }` — the id
     /// the closure literal was bound to, and which function it lowers. Recorded
     /// unconditionally; [`single_binding_closure_locals`] applies the
@@ -647,6 +679,16 @@ fn classify_store_key(index: &Expr) -> StoreKey {
 }
 
 fn record_expr_use(e: &Expr, depth: u32, scan: &mut ModuleScan) {
+    if let Expr::Call { callee, .. } | Expr::RegionCall { callee, .. } = e {
+        if let Expr::PropertyGet {
+            object, property, ..
+        } = callee.as_ref()
+        {
+            if let (Expr::LocalGet(id), "charCodeAt") = (object.as_ref(), property.as_str()) {
+                scan.cca_receivers.insert(*id);
+            }
+        }
+    }
     match e {
         Expr::LocalGet(id) => {
             scan.len_unsafe_uses.insert(*id);

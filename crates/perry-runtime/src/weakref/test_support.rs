@@ -1,5 +1,24 @@
 use super::WEAK_HOLDERS;
 
+/// Record `record`'s job as a weak pass that found its target dead would:
+/// the cell becomes `Queued` and its registry is recorded under `domain`.
+fn seed_recorded_cell(
+    registry: f64,
+    record: f64,
+    domain: Option<crate::async_context::JobDomainToken>,
+) {
+    use super::*;
+    let record_ptr = js_nanbox_get_pointer(record) as *mut ObjectHeader;
+    unsafe {
+        write_object_field_bits_raw(
+            record_ptr,
+            FINREG_RECORD_STATE_FIELD,
+            FinregCellState::Queued.bits(),
+        );
+    }
+    record_registry_job(registry, domain);
+}
+
 #[test]
 fn cancellation_releases_finalization_records_without_delivering_cleanup_callbacks() {
     use super::*;
@@ -38,17 +57,10 @@ fn cancellation_releases_finalization_records_without_delivering_cleanup_callbac
         let entries = unsafe { object_field_bits(reg, FINREG_ENTRIES_FIELD) };
         let entries = (entries & POINTER_MASK) as *mut ArrayHeader;
         let record = js_array_get_f64(entries, js_array_length(entries) - 1);
-        PENDING_FINALIZATION_JOBS.with(|jobs| {
-            jobs.borrow_mut().push(PendingFinalizationJob {
-                registry: registry.get_nanbox_f64(),
-                record,
-                callback: callback.get_nanbox_f64(),
-                held,
-                domain: Some(owner.token()),
-            })
-        });
+        seed_recorded_cell(registry.get_nanbox_f64(), record, Some(owner.token()));
     }
-    assert_eq!(pending_finalization_jobs_count(), 2);
+    // One job per registry: both cells ride on it.
+    assert_eq!(pending_finalization_jobs_count(), 1);
     let before = registry.get_nanbox_f64().to_bits();
     crate::gc::gc_collect_minor();
     assert_ne!(before, registry.get_nanbox_f64().to_bits());
@@ -109,6 +121,25 @@ pub(crate) fn weak_holder_addresses() -> Vec<usize> {
         WEAK_HOLDERS.with(|holders| holders.borrow().iter().copied().collect::<Vec<_>>());
     addresses.sort_unstable();
     addresses
+}
+
+/// `js_weakref_new` without the `%WeakRef.prototype%` read: a WeakRef holder
+/// for a fixture that must not touch globalThis, whose first touch births every
+/// intrinsic family (`function_birth_satb.rs` needs Function unborn).
+pub(crate) fn weakref_without_realm(target: f64) -> *mut crate::object::ObjectHeader {
+    use super::*;
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let target_handle = scope.root_nanbox_f64(target);
+    let obj = scope.root_raw_mut_ptr(js_object_alloc(CLASS_ID_WEAKREF, 0));
+    obj.with_mut_ptr::<ObjectHeader, _>(|obj| unsafe {
+        define_internal_slot(
+            obj,
+            &crate::object::runtime_layouts::NP_SYMBOL_WEAK_REF_TARGET,
+            target_handle.get_nanbox_u64(),
+        );
+    });
+    obj.with_mut_ptr(|obj| weak_holder_register(obj));
+    obj.with_mut_ptr(|obj| obj)
 }
 
 pub(crate) fn register_weak_holder_address(addr: usize) {
@@ -194,15 +225,7 @@ fn empty_checkpoint_delivers_recorded_finalization_job() {
         let record = js_array_get_f64((entries & POINTER_MASK) as *mut ArrayHeader, 0);
         let owner = crate::async_context::job_domain::JobDomain::new();
         let sibling = crate::async_context::job_domain::JobDomain::new();
-        PENDING_FINALIZATION_JOBS.with(|jobs| {
-            jobs.borrow_mut().push(PendingFinalizationJob {
-                registry: registry.get_nanbox_f64(),
-                record,
-                callback: callback.get_nanbox_f64(),
-                held: 41.0,
-                domain: Some(owner.token()),
-            })
-        });
+        seed_recorded_cell(registry.get_nanbox_f64(), record, Some(owner.token()));
         assert!(!crate::promise::microtasks::empty_checkpoint_eligible_for_test());
         sibling.run(|| {
             assert!(!eligible_finalization_jobs_pending());

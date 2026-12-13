@@ -112,6 +112,13 @@ pub extern "C" fn perry_wasm_host_memory_span(handle: *mut c_void, out_len: *mut
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// How often a memory of this thread was created or asked to grow. While the
+/// count stands still, every span read before is still current.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wasm_host_memory_growths() -> u64 {
+    host_runtime::memory_growths()
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_wasm_host_memory_grow(handle: *mut c_void, delta: u32) -> i64 {
     let Some(Extern::Memory(memory)) = extern_from_handle(handle) else {

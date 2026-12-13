@@ -428,19 +428,28 @@ fn install_stream_methods(proto: &mut PayloadPrototype, kind: DigestKind) {
     proto.method("close", builtin!(digest_destroy_thunk, 0), 0);
 }
 
+// R-TOP-HOLDS (node 26 lib/internal/crypto/hash.js): `update(data, enc)`
+// validates the encoding and takes a string or ArrayBufferView (a TypeError
+// that describes anything else), feeds the native state and returns `this`;
+// `digest(enc)` converts a truthy encoding with `${enc}` and returns a string
+// or a fresh Buffer; `copy(options)` is `new Hash(this, options)`: it reads
+// options.outputLength and keeps the options as `_options`. None of them
+// calls program code beyond that conversion or keeps an argument elsewhere.
 fn install_hash_prototype(proto: &mut PayloadPrototype) {
     // node's own names on Hash.prototype: copy, update, digest (+ the
     // stream internals); the stream methods node inherits from Transform
     // are installed here directly.
-    proto.method("copy", builtin!(hash_copy_thunk, 1), 1);
-    proto.method("update", builtin!(hash_update_thunk, 2), 2);
-    proto.method("digest", builtin!(hash_digest_thunk, 1), 1);
+    proto.method("copy", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.copy", effects = { reads(field(arg(0), outputLength)); coerce(field(arg(0), outputLength), ShallowInspect); stores(fresh); returns(fresh("node:crypto.Hash.prototype", fields = {_options: arg(0)})) })] export crate::crypto::hash_handles::hash_copy_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
+    proto.method("update", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hash_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2);
+    proto.method("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hash.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hash_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
     install_stream_methods(proto, DigestKind::Hash);
 }
 
+// R-TOP-HOLDS: Hmac's `update` and `digest` are Hash's (a finalized Hmac
+// digests to an empty string or Buffer instead of throwing).
 fn install_hmac_prototype(proto: &mut PayloadPrototype) {
-    proto.method("update", builtin!(hmac_update_thunk, 2), 2);
-    proto.method("digest", builtin!(hmac_digest_thunk, 1), 1);
+    proto.method("update", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.update", effects = { coerce(arg(0), ShallowInspect); coerce(arg(1), ShallowInspect); returns(this) })] export crate::crypto::hash_handles::hmac_update_thunk, 2; with_declared(2), with_flags(perry_runtime::closure::FN_BUILTIN)), 2);
+    proto.method("digest", perry_runtime::fn_info!(#[realm("node:crypto.Hmac.prototype.digest", effects = { coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str) | fresh(Buffer.prototype)) })] export crate::crypto::hash_handles::hmac_digest_thunk, 1; with_declared(1), with_flags(perry_runtime::closure::FN_BUILTIN)), 1);
     install_stream_methods(proto, DigestKind::Hmac);
 }
 
@@ -797,7 +806,7 @@ extern "C" fn hmac_digest_thunk(_c: *const ClosureHeader, this: JsThis, enc: f64
 
 /// `hash.copy()` (#1369): an independent Hash whose state is a snapshot of
 /// this one. A digested hash throws `ERR_CRYPTO_HASH_FINALIZED`.
-extern "C" fn hash_copy_thunk(_c: *const ClosureHeader, this: JsThis, _options: f64) -> f64 {
+extern "C" fn hash_copy_thunk(_c: *const ClosureHeader, this: JsThis, options: f64) -> f64 {
     let this = this.as_f64();
     let snapshot = unsafe { native_payload::payload_mut::<HashPayload>(this, &HASH_FAMILY) }
         .map(|p| (p.state.clone(), p.output_len));
@@ -810,7 +819,7 @@ extern "C" fn hash_copy_thunk(_c: *const ClosureHeader, this: JsThis, _options: 
                 state: Some(state),
                 output_len,
             },
-            UNDEFINED,
+            options,
         ),
     }
 }

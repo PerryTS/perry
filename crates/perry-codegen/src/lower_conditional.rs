@@ -7,6 +7,9 @@
 pub(crate) mod array_record;
 #[path = "lower_conditional_numeric_schedule.rs"]
 mod numeric_schedule;
+#[cfg(test)]
+#[path = "lower_conditional_truthy_tests.rs"]
+mod string_truthy_tests;
 use anyhow::Result;
 use perry_hir::{Expr, LogicalOp};
 
@@ -45,6 +48,9 @@ pub(crate) fn lower_truthy(ctx: &mut FnCtx<'_>, cond_val: &str, cond_expr: &Expr
     // (`expr::booleans`): a proof about the values, not the annotation.
     if let Some(truthy) = crate::expr::booleans::truthy(ctx, cond_val, cond_expr) {
         return truthy;
+    }
+    if crate::type_analysis::string_value_is_runtime_guaranteed(ctx, cond_expr) {
+        return lower_proven_string_truthy(ctx, cond_val);
     }
     if is_numeric_expr(ctx, cond_expr)
         && !expr_may_return_boxed_value_from_raw_f64_fallback(ctx, cond_expr)
@@ -175,6 +181,43 @@ pub(crate) fn lower_truthy(ctx: &mut FnCtx<'_>, cond_val: &str, cond_expr: &Expr
             (&slow_res, &slow_pred),
         ],
     )
+}
+
+/// Truthiness of a value proven to be a String (`SHORT_STRING_TAG` or
+/// `STRING_TAG`, nothing else): non-empty. An inline string keeps its length
+/// in bits 40..47; a heap string keeps its UTF-16 length in the leading `u32`
+/// of its `StringHeader`, read through `safe_load_i32_from_ptr`, which answers
+/// 0 for a sub-page payload exactly as `js_is_truthy`'s null check does.
+pub(crate) fn lower_proven_string_truthy(ctx: &mut FnCtx<'_>, cond_val: &str) -> String {
+    let bits = ctx.block().bitcast_double_to_i64(cond_val);
+    let top16 = ctx.block().lshr(I64, &bits, "48");
+    let is_sso = ctx
+        .block()
+        .icmp_eq(I64, &top16, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
+    let sso_idx = ctx.new_block("strtruthy.sso");
+    let heap_idx = ctx.new_block("strtruthy.heap");
+    let merge_idx = ctx.new_block("strtruthy.merge");
+    let sso_l = ctx.block_label(sso_idx);
+    let heap_l = ctx.block_label(heap_idx);
+    let merge_l = ctx.block_label(merge_idx);
+    ctx.block().cond_br(&is_sso, &sso_l, &heap_l);
+
+    ctx.current_block = sso_idx;
+    let len_bits = ctx.block().and(I64, &bits, &(0xFFu64 << 40).to_string());
+    let sso_res = ctx.block().icmp_ne(I64, &len_bits, "0");
+    let sso_pred = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+
+    ctx.current_block = heap_idx;
+    let handle = ctx.block().and(I64, &bits, crate::nanbox::POINTER_MASK_I64);
+    let len = ctx.block().safe_load_i32_from_ptr(&handle);
+    let heap_res = ctx.block().icmp_ne(I32, &len, "0");
+    let heap_pred = ctx.block().label.clone();
+    ctx.block().br(&merge_l);
+
+    ctx.current_block = merge_idx;
+    ctx.block()
+        .phi(I1, &[(&sso_res, &sso_pred), (&heap_res, &heap_pred)])
 }
 
 /// A test consumer needs only truthiness. Logical operands retain JavaScript

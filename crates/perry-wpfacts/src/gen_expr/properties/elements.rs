@@ -63,7 +63,7 @@ impl<'a> Gen<'a> {
                 let conv = std::mem::take(&mut self.conv_here);
                 let o = self.expr(fx, object);
                 let i = self.index_key_node(fx, index);
-                self.m.nodes[i as usize].int_use = true;
+                self.m.nodes[i as usize].set_int_use(true);
                 self.to_property_key(i);
                 let key = self.read_key(fx.module, index);
                 let idx = self.for_in_key_of(fx.module, index).unwrap_or(i);
@@ -184,7 +184,7 @@ impl<'a> Gen<'a> {
             } => {
                 let o = self.expr(fx, object);
                 let i = self.index_key_node(fx, index);
-                self.m.nodes[i as usize].int_use = true;
+                self.m.nodes[i as usize].set_int_use(true);
                 self.to_property_key(i);
                 let v = self.expr_zs(fx, value);
                 if let Some(kp) = self.for_in_key_of(fx.module, index) {
@@ -268,7 +268,7 @@ impl<'a> Gen<'a> {
             } => {
                 let o = self.expr(fx, object);
                 let i = self.index_key_node(fx, index);
-                self.m.nodes[i as usize].int_use = true;
+                self.m.nodes[i as usize].set_int_use(true);
                 self.to_property_key(i);
                 let key = self.key_of(fx.module, index);
                 self.element_site(fx, e, o, i, key, crate::derive::ElementOp::Read);

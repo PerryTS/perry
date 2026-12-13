@@ -1059,3 +1059,129 @@ fn unmoved_holders_have_no_heal() {
     assert!(!ir.contains("harg.heal"), "{ir}");
     assert!(heal_stores(&ir).is_empty(), "{ir}");
 }
+
+/// The basic blocks of one function body: label -> its lines.
+fn blocks_of<'a>(f: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
+    let mut out: Vec<(String, Vec<&str>)> = vec![("entry".to_string(), Vec::new())];
+    for l in f.iter().skip(1) {
+        if let Some(label) = l
+            .strip_suffix(':')
+            .filter(|s| !s.starts_with(char::is_whitespace))
+        {
+            out.push((label.to_string(), Vec::new()));
+        } else if let Some(b) = out.last_mut() {
+            b.1.push(l);
+        }
+    }
+    out
+}
+
+fn names_value(line: &str, name: &str) -> bool {
+    let key = format!("%{name}");
+    line.match_indices(&key).any(|(i, _)| {
+        !line[i + key.len()..]
+            .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    })
+}
+
+fn defined_value(line: &str) -> Option<String> {
+    let (lhs, _) = line.trim().split_once(" = ")?;
+    lhs.strip_prefix('%').map(str::to_string)
+}
+
+fn branch_targets(lines: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in lines {
+        for part in l.split("label %").skip(1) {
+            let end = part
+                .find(|c: char| c == ',' || c.is_whitespace())
+                .unwrap_or(part.len());
+            out.push(part[..end].to_string());
+        }
+    }
+    out
+}
+
+/// R-NOPOLL-HEAL: the nopoll fast copy reads a healed array binding from its
+/// slot, never from the value the split loaded before the heal. No value
+/// defined in the split block's heal chain (the slot load and its tag test)
+/// or in a `nopoll.heal*` block is named inside the blocks of the fast copy,
+/// and the copy re-loads the slot the heal stores into.
+#[test]
+fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
+    let ir = heal_ir(HEAL_GROWABLE);
+    let f = body(&ir, "__plain");
+    let blocks = blocks_of(&f);
+    let at = |label: &str| {
+        blocks
+            .iter()
+            .position(|(l, _)| l.starts_with(label))
+            .unwrap_or_else(|| panic!("{label}\n{}", f.join("\n")))
+    };
+    let split = blocks
+        .iter()
+        .position(|(_, ls)| ls.iter().any(|l| l.contains("label %nopoll.heal.test")))
+        .expect("a heal at the split");
+    let last_store = blocks[split]
+        .1
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("store "))
+        .unwrap_or(0);
+    let mut stale: Vec<String> = blocks[split].1[last_store..]
+        .iter()
+        .filter_map(|l| defined_value(l))
+        .collect();
+    for (label, ls) in &blocks {
+        if label.starts_with("nopoll.heal") {
+            stale.extend(ls.iter().filter_map(|l| defined_value(l)));
+        }
+    }
+    assert!(
+        stale.len() > 4,
+        "the pre-heal chain is found\n{}",
+        f.join("\n")
+    );
+    let heal = blocks
+        .iter()
+        .position(|(l, _)| l.starts_with("nopoll.heal.") && !l.starts_with("nopoll.heal.test"))
+        .expect("the heal block");
+    let slot = blocks[heal]
+        .1
+        .iter()
+        .rev()
+        .find(|l| l.trim_start().starts_with("store ptr addrspace(1)"))
+        .and_then(|l| l.rsplit("ptr ").next())
+        .expect("the heal stores into the slot")
+        .trim()
+        .to_string();
+    // The fast copy: reachable from nopoll.fast, not through generic or join.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![blocks[at("nopoll.fast")].0.clone()];
+    while let Some(b) = work.pop() {
+        if b.starts_with("nopoll.generic")
+            || b.starts_with("nopoll.join")
+            || !seen.insert(b.clone())
+        {
+            continue;
+        }
+        let i = blocks.iter().position(|(l, _)| *l == b).expect("block");
+        work.extend(branch_targets(&blocks[i].1));
+    }
+    assert!(seen.len() > 3, "the fast copy has blocks: {seen:?}");
+    let mut reloads = false;
+    for (label, ls) in &blocks {
+        if !seen.contains(label) {
+            continue;
+        }
+        for l in ls {
+            for s in &stale {
+                assert!(
+                    !names_value(l, s),
+                    "fast copy block {label} uses the pre-heal value %{s}\n{l}"
+                );
+            }
+            reloads |= l.contains("= load ptr addrspace(1), ptr ") && l.ends_with(&slot);
+        }
+    }
+    assert!(reloads, "the fast copy re-loads {slot}\n{}", f.join("\n"));
+}

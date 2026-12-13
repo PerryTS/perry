@@ -30,7 +30,9 @@ use super::shapes::{
 };
 use super::ObjectHeader;
 use crate::codegen_abi::LayoutWord;
+use crate::object::shapes::shape_descriptor_for_word;
 use crate::object::shapes::shape_descriptor_of_receiver;
+use crate::object::shapes::shape_record_for_word;
 use crate::object::shapes::shape_record_of_receiver;
 use crate::object::shapes::shape_rep_of_receiver;
 
@@ -253,8 +255,10 @@ unsafe fn install_i32_lanes_learned(obj: *mut ObjectHeader, id: LayoutWord, mask
     let Some(from) = shape_record_of_receiver(id.0) else {
         return false;
     };
+    // The record's weak edge, not a receiver's word: a pruned target may
+    // have had its row reused, so the generation is checked.
     let target = from.field_define_target();
-    let Some(to) = shape_record_of_receiver(target.0) else {
+    let Some(to) = shape_record_for_word(target) else {
         return false;
     };
     let mut rep = from.rep();
@@ -489,9 +493,11 @@ pub(crate) fn completed_shape_matches_layout(actual: LayoutWord, expected: Layou
     if actual == expected {
         return true;
     }
+    // `actual` is a live receiver's header word. `expected` is a layout a
+    // site or guard holds, which nothing here carries: checked.
     let (Some(a), Some(b)) = (
         shape_descriptor_of_receiver((actual).0),
-        shape_descriptor_of_receiver((expected).0),
+        shape_descriptor_for_word(expected),
     ) else {
         return false;
     };
@@ -883,12 +889,17 @@ pub(crate) fn shape_slot_is_any(id: LayoutWord, slot: u32) -> bool {
 
 /// Exact raw-double admission. SPECIAL may also be non-Any, but ConstFn
 /// holds a pointer and must never take an emitted F64 store/read path.
+///
+/// `id` is the layout a guard holds, which nothing here carries: the read
+/// checks the word's generation, and a stale word names no lane.
 #[inline]
 pub(crate) fn shape_slot_is_f64(id: LayoutWord, slot: u32) -> bool {
-    matches!(
-        object_slot_rep_of(id, slot),
-        field_rep::REP_F64 | field_rep::REP_F64_DEPRECATED
-    )
+    shape_record_for_word(id).is_some_and(|record| {
+        matches!(
+            record.lane(slot),
+            field_rep::REP_F64 | field_rep::REP_F64_DEPRECATED
+        )
+    })
 }
 
 /// Does every trace of an object check the field-representation invariant

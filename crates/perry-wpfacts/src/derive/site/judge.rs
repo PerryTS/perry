@@ -644,6 +644,18 @@ pub(in crate::derive) fn judge(
                 receivers.push(m.tok_name(t));
                 native_arms += 1;
             }
+            // R-GLOBAL-ACCESSOR-READ: the global object's own accessor the
+            // realm declares, with a declared getter, that no definition or
+            // delete replaced (`builtins::global_declared_accessor_unreplaced`;
+            // a [[Set]] runs its setter and keeps it): [[Get]] calls the
+            // realm's getter (10.1.8.1), codegen's guarded accessor arm. A
+            // read only decides the arm: the site stays generic (PerKind).
+            TokKind::Builtin(_)
+                if crate::builtins::global_declared_accessor_unreplaced(m, t, s.key) =>
+            {
+                receivers.push(m.tok_name(t));
+                native_arms += 1;
+            }
             // BFRECV1: a call `ns.k( … )` on a module namespace exotic object
             // of the program's own modules, under a name that resolves to one
             // binding (`resolve_export`, ResolveExport 16.2.1.6.3: never

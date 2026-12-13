@@ -46,12 +46,34 @@ pub(in crate::builtins) enum Recv {
     Ignored,
 }
 
+/// `unknown_method_proto(.., own = true)` for a method of builtin
+/// namespace `ns` called without a receiver: its result is what a value of
+/// the namespace's realm holder reaches (R-TOP-HOLDS).
+pub(in crate::builtins) fn unknown_ns_method(m: &mut Model, call: CallId, why: &str, ns: BuiltinNs) {
+    let t = m.tok(TokKind::Builtin(ns));
+    let holder = crate::family_reach::tok_bound(m, t);
+    unknown_method_held(m, call, why, None, Recv::Own, Some(holder))
+}
+
 pub(in crate::builtins) fn unknown_method_at(
     m: &mut Model,
     call: CallId,
     why: &str,
     proto: Option<usize>,
     recv: Recv,
+) {
+    unknown_method_held(m, call, why, proto, recv, None)
+}
+
+/// `holder`: the bound of the method's result when the call names no
+/// receiver (`Some(None)`: none); `None`: derived from the receiver.
+fn unknown_method_held(
+    m: &mut Model,
+    call: CallId,
+    why: &str,
+    proto: Option<usize>,
+    recv: Recv,
+    holder: Option<Option<crate::family_reach::TopBound>>,
 ) {
     // −0 tolerance: unknown code receives the arguments.
     m.zs_call_args(call);
@@ -92,13 +114,13 @@ pub(in crate::builtins) fn unknown_method_at(
             .take()
             .filter(|(_, _, is_call, id)| *is_call && *id == call)
             .map(|(t, a, _, _)| (t, a));
-        unknown_method_proto_inner(m, call, why, proto, recv);
+        unknown_method_proto_inner(m, call, why, proto, recv, holder);
         let d = m.diagnostic.as_mut().unwrap();
         d.cur_call = saved.0;
         d.census.as_mut().unwrap().active_gate = saved.1;
         return;
     }
-    unknown_method_proto_inner(m, call, why, proto, recv);
+    unknown_method_proto_inner(m, call, why, proto, recv, holder);
 }
 fn unknown_method_proto_inner(
     m: &mut Model,
@@ -106,6 +128,7 @@ fn unknown_method_proto_inner(
     why: &str,
     proto: Option<usize>,
     recv: Recv,
+    holder: Option<Option<crate::family_reach::TopBound>>,
 ) {
     m.diagnostic_builtin(call, |_| format!("opaque-summary:{why}"));
     let c = m.calls[call as usize].clone();
@@ -135,7 +158,22 @@ fn unknown_method_proto_inner(
         (None, ThisArg::Tok(t)) => m.escape(*t, r),
         (None, ThisArg::Undef) => {}
     }
-    m.add_top(c.ret, |_| format!("result: {why}"));
+    // R-TOP-HOLDS: the result is what the method makes on its receiver.
+    let at = std::panic::Location::caller();
+    let bound = match (m.cur_this, &c.this) {
+        _ if recv == Recv::Primitive => Some(crate::family_reach::TopBound::Propagated),
+        (Some(t), _) => crate::family_reach::tok_bound(m, t),
+        (None, ThisArg::Tok(t)) => crate::family_reach::tok_bound(m, *t),
+        (None, ThisArg::Node(n)) => {
+            for t in m.nodes[*n as usize].pts.to_sorted() {
+                let b = crate::family_reach::tok_bound(m, t);
+                crate::family_reach::top_origin(m, b, at);
+            }
+            Some(crate::family_reach::TopBound::Propagated)
+        }
+        _ => holder.flatten(),
+    };
+    m.add_top_bounded(c.ret, bound, |_| format!("result: {why}"));
     m.add_prim(c.ret, prim::ALL);
 }
 

@@ -121,6 +121,15 @@ pub(crate) fn eligible(domain: &Option<JobDomainToken>) -> bool {
         })
 }
 
+/// Both unowned, or owned by the same task.
+pub(crate) fn same(a: &Option<JobDomainToken>, b: &Option<JobDomainToken>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0),
+        _ => false,
+    }
+}
+
 pub(crate) fn cancelled(domain: &Option<JobDomainToken>) -> bool {
     domain
         .as_ref()

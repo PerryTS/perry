@@ -41,6 +41,7 @@ pub use crate::codegen_abi::{AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE};
 #[repr(C)]
 pub struct AgentPtrs([Cell<*const u8>; AGENT_PTR_SLOTS]);
 
+crate::cteval!(pure);
 /// The per-agent block. Exported under a stable name for generated code;
 /// `#[thread_local]` (not `thread_local!`) because generated code must be able
 /// to name the TLS symbol itself. Const-initialised and without drop glue, so

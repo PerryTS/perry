@@ -88,6 +88,10 @@ pub struct RuntimeLayoutVariant {
     pub parent_class_id: u32,
     pub prototype: RuntimeLayoutPrototype,
     pub keys: Vec<RuntimeLayoutKey>,
+    /// The runtime's chain image row symbol this layout's descriptor names
+    /// (`runtime_layout!` `chain_image = ROW`: `perry_chain_image_<ROW>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain_image: Option<String>,
     pub source: String,
     pub line: usize,
 }

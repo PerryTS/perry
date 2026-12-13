@@ -6,8 +6,11 @@
 //!
 //! The edge `S --(-p)--> S'` lives on S (`ShapeSteps::delete`), is
 //! written by the first such delete (the mutation, never a read) and is
-//! weak: a use checks that S' is present and mints it again if not. ShapeIds
-//! are never reused, so a present id is the record the edge named.
+//! weak: a use checks that S' is present and mints it again if not. The edge
+//! holds S''s layout word. A ShapeId is never reused, and a dense row freed
+//! by a retired shape is reused only at the next generation of its word (on
+//! 32-bit targets), which the checked read compares: a present word is the
+//! record the edge named.
 //!
 //! Only named deletes take the step (the key is in the program text, so the
 //! records minted are bounded by the shapes times the named keys deleted).

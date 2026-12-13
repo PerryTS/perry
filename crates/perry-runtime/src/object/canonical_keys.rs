@@ -112,6 +112,12 @@ use crate::StringHeader;
 pub(crate) mod static_seed;
 pub(crate) use static_seed::from_static_layout;
 pub(crate) use static_seed::link_image_list;
+pub(crate) use static_seed::{
+    birth_seed_nodes, broken_seed_image, note_plain_list_verified, plain_lists_verified, seed_image_node_keys,
+    seed_image_verifies, set_seed_image_verifies, trie_minted,
+};
+#[cfg(test)]
+pub(crate) use static_seed::{with_node_row_sabotage, NodeRowSabotage};
 
 /// Retain the image spelling of a confirmed equal key in its existing owner.
 /// This changes only a string's representation, never its value, position,
@@ -151,7 +157,7 @@ pub(crate) use records::{CanonicalKeys, LiveObject, SharedLayout};
 
 /// No trie node: an owned (dictionary) list, or a list whose holder never
 /// learned one. Shared with `ObjectKeys` and the shape record's packed field.
-pub(crate) const NO_NODE: u32 = u32::MAX;
+pub(crate) const NO_NODE: u32 = perry_abi::facts::NO_NODE;
 /// Node ids are below this: the shape record carries a node in 24 bits
 /// (`ShapeRecord::keys_node`), beside the element kind's byte. An encoding
 /// capacity, like the ShapeId space: ids of pruned nodes are reused, so it
@@ -159,7 +165,7 @@ pub(crate) const NO_NODE: u32 = u32::MAX;
 /// ShapeId exhaustion does.
 pub(crate) const NODE_ID_LIMIT: u32 = (1 << 24) - 1;
 /// The permanent empty node. Its optional backing follows the weak prune.
-pub(crate) const ROOT_NODE: u32 = 0;
+pub(crate) const ROOT_NODE: u32 = perry_abi::facts::ROOT_NODE;
 
 struct Node {
     /// Weak backing array. A published node's list is its first `len`
@@ -195,6 +201,12 @@ struct Node {
     /// reached. The dictionary trigger reads it: a list no other receiver has
     /// reached is unique to the object growing it. See [`take_unique_run`].
     run: u32,
+    /// R-SEED-IMAGE P3: this published list is a seed image cell whose keys
+    /// the program's seed image proved plain (`perry_abi::SEED_KEYS_PLAIN`),
+    /// so a record without attributes on it takes `ListFacts::PLAIN`
+    /// (`shapes_store::list_facts_for`). A fact of the list; a reused node
+    /// starts without it.
+    image_plain: bool,
 }
 
 /// The shape-table half of a node's record (CKI S2), stored as the trie's
@@ -385,6 +397,7 @@ impl CanonicalTable {
                 all_ptr: true,
                 backing_slots: 0,
                 run: 0,
+                image_plain: false,
             }],
             shapes: PagedColumn::with_root(NodeShapes {
                 backing_owner: ROOT_NODE,
@@ -434,6 +447,7 @@ impl CanonicalTable {
             all_ptr,
             backing_slots: 0,
             run: 0,
+            image_plain: false,
         };
         let id = if self.free != NO_NODE {
             let id = self.free;
@@ -692,6 +706,7 @@ impl CanonicalTable {
                 all_ptr: true,
                 backing_slots: 0,
                 run: 0,
+                image_plain: false,
             };
             self.shapes[id as usize].clear();
             self.free = id;
@@ -749,6 +764,22 @@ static CANON_IN_PLACE_APPENDS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// no canonical arrays, so `None` is not a lost answer; it is the right one.
 fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
+}
+
+/// Is `node` the published list at `keys` that the program's seed image
+/// proved plain? `false` when the table is in use (the caller reads the
+/// list instead).
+#[inline]
+pub(crate) fn node_keys_are_plain(node: u32, keys: u64) -> bool {
+    CANONICAL_KEYS
+        .try_with(|t| {
+            t.try_borrow().is_ok_and(|t| {
+                t.nodes.get(node as usize).is_some_and(|n| {
+                    n.image_plain && n.published && n.addr as u64 == keys
+                })
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// The published lists of this agent whose keys all carry default
@@ -1007,6 +1038,52 @@ fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
     }
 }
 
+/// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
+/// hands a caller a list the table holds (`probe`, `probe_born_layout`,
+/// `find_canonical`, `canonical_prefix`, `publish_canonical`'s hit,
+/// `empty_backing`, the static seed links) builds its handle here.
+///
+/// The trie holds its lists weakly, so a list no object still carries is
+/// white while a cycle marks. Handing it out makes a strong reference that
+/// neither the store barrier nor allocate-black observes: the birth that
+/// takes it is black and never traced, and after the final remark no root
+/// scan finds it either. So, while a cycle is open (the incremental barrier
+/// is active from its first slice to sweep entry), the list is marked and
+/// pushed as a mark seed, the same read barrier the atom table's
+/// `lookup_hidden` and `WeakRef.deref` use. The pre-sweep drains trace its
+/// keys and attributes; the sweep-entry prune then sees it marked and keeps
+/// its node. Outside a cycle this is one predictable branch.
+#[inline(always)]
+fn weak_hit(addr: usize, len: u32, node: u32) -> CanonicalKeys {
+    if !crate::gc::incremental_mark_barrier_globally_idle() {
+        shade_weak_hit(addr);
+    }
+    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
+}
+
+/// [`weak_hit`]'s barrier once a cycle may be marking. An image list is not
+/// a heap object and is never swept.
+#[cold]
+#[inline(never)]
+fn shade_weak_hit(addr: usize) {
+    #[cfg(test)]
+    if SKIP_WEAK_HIT_SHADE.with(std::cell::Cell::get) {
+        return;
+    }
+    if addr == 0 || crate::value::addr_class::realm::is_image_object(addr) {
+        return;
+    }
+    crate::gc::gc_weak_read_shade(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only sabotage: [`weak_hit`] hands its list out without the read
+    /// barrier (`gc/tests/weak_canonical_keys_read_barrier.rs` twin).
+    pub(crate) static SKIP_WEAK_HIT_SHADE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The node a holder carries, validated: `Some` exactly when that node still
 /// publishes this `(backing, count)`. One read of the node and three
 /// compares, the same condition under which the address index this replaced
@@ -1102,11 +1179,7 @@ unsafe fn probe(
     with_table_or(None, |t| {
         let id = probe_node(t, node_of(t, parent)?, parent_len, appended, entry, h)?;
         let node = &t.nodes[id as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            id,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, id));
         if hit.is_some() {
             t.note_reached(id);
         }
@@ -1142,11 +1215,7 @@ pub(crate) unsafe fn probe_born_layout(
             })?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            parent,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
         if hit.is_some() {
             t.note_reached(parent);
         }
@@ -1312,6 +1381,7 @@ unsafe fn extend_token(
         // after the last write is the precondition it documents.
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
+    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
@@ -1609,7 +1679,7 @@ pub(crate) unsafe fn canonical_prefix(
             if addr != keys.arr() as usize {
                 t.note_reached(id);
             }
-            Some(CanonicalKeys::new(addr as *mut ArrayHeader, len, id))
+            Some(weak_hit(addr, len, id))
         });
         if let Some(hit) = hit {
             return hit;
@@ -1704,11 +1774,7 @@ unsafe fn find_canonical(
             parent = probe_node(t, parent, i, slot, entry, slot.edge_hash(entry))?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            parent,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
         // A declared whole list is not one receiver's growth. The list this
         // very array already spells at this count is the holder's own: it
         // arrives nowhere new.
@@ -1742,6 +1808,7 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
     if !all_ptr {
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
+    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
@@ -1768,7 +1835,7 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
         }
         if t.nodes[parent as usize].published {
             let node = &t.nodes[parent as usize];
-            CanonicalKeys::new(node.addr as *mut ArrayHeader, node.len, parent)
+            weak_hit(node.addr, node.len, parent)
         } else {
             t.publish(parent, fresh as usize, all_ptr);
             t.own_backing(parent, len);
@@ -1786,7 +1853,7 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
         let root = &t.nodes[ROOT_NODE as usize];
         root.published.then_some(root.addr)
     }) {
-        return CanonicalKeys::new(addr as *mut ArrayHeader, 0, ROOT_NODE);
+        return weak_hit(addr, 0, ROOT_NODE);
     }
     let fresh = crate::array::js_array_alloc_canonical_keys(0, true, false);
     stamp_shared(fresh);
@@ -1796,11 +1863,7 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
             t.publish(ROOT_NODE, fresh as usize, true);
             t.own_backing(ROOT_NODE, 0);
         }
-        CanonicalKeys::new(
-            t.nodes[ROOT_NODE as usize].addr as *mut ArrayHeader,
-            0,
-            ROOT_NODE,
-        )
+        weak_hit(t.nodes[ROOT_NODE as usize].addr, 0, ROOT_NODE)
     })
 }
 

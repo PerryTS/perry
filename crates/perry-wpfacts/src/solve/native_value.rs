@@ -553,6 +553,7 @@ impl Model {
                     region,
                     ret,
                     "unknown code may throw in the region (an operation on ⊤)",
+                    Some(crate::family_reach::TopBound::Propagated),
                 );
             }
             let why = self.reason("ToString(this) of a String.prototype method");

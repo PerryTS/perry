@@ -6,6 +6,8 @@
 use super::super::*;
 use super::support::*;
 
+mod refill;
+
 const NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
 /// Old objects between the rooted head and the parent the fixture cuts, so the
 /// sliced mark reaches that parent long after the head.
@@ -618,6 +620,143 @@ fn a_minor_inside_an_open_full_leaves_weak_names_to_the_shading_lookup() {
     .expect("the fixture thread")
 }
 
+/// SEEDLINK S1, gc condition 3: the shading rule for a lookup while the full
+/// marks (`AtomTable::lookup_hidden`) applies to image storage unchanged: a
+/// name only the image-stored table holds, looked up after the snapshot, is
+/// shaded and survives the sweep. Returns whether it survived.
+fn weak_name_in_image_storage_looked_up_while_marking(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> bool {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let (_, _, len) = crate::string::test_atom_storage();
+        crate::string::test_move_atoms_to_image_storage(crate::codegen_abi::atom_slot_capacity(
+            len + 64,
+        ));
+        let text = b"zz_image_weak_while_marking";
+        let name = crate::string::property_atom_from_bytes(text) as usize;
+        open_budgeted_full_past_snapshot();
+        assert!(!is_marked(name), "premise: only the index holds the name");
+        assert!(crate::string::test_atom_storage().0, "premise: image storage");
+        crate::string::sabotage_image_storage(sabotage);
+        assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
+        crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        heap_objects().contains(&name)
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
+#[test]
+fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
+    assert!(
+        weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::None
+        ),
+        "the sweep freed a name looked up while the full marked"
+    );
+}
+
+/// Twin: a lookup that does not shade lets the sweep free the name it returned.
+#[test]
+fn sabotaged_unshaded_lookup_in_image_storage_loses_the_name() {
+    assert!(
+        !weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::HiddenLookupSkipsShade
+        ),
+        "the twin must go red: an unshaded name is swept"
+    );
+}
+
+/// SEEDLINK S1, gc condition 4: program run-time atoms past the image's
+/// capacity (the archive bound) move the table from image to heap storage,
+/// here while a sliced full is open: every name, the ones in the image before
+/// the growth and the ones after, is found during and after the cycle, and
+/// survives it. Returns (moved to the heap, names found while marking, names
+/// found and live after the cycle).
+fn image_storage_grows_inside_an_open_full(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> (bool, bool, bool) {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let (_, _, len) = crate::string::test_atom_storage();
+        let capacity = crate::codegen_abi::atom_slot_capacity(len + 8);
+        crate::string::test_move_atoms_to_image_storage(capacity);
+        let texts: Vec<Vec<u8>> = (0..capacity / 2 + 64)
+            .map(|i| format!("zz_grow_{i}").into_bytes())
+            .collect();
+        // Interned into the image before the full opens: weak, then looked up.
+        let early: Vec<usize> = texts[..4]
+            .iter()
+            .map(|t| crate::string::property_atom_from_bytes(t) as usize)
+            .collect();
+        open_budgeted_full_past_snapshot();
+        crate::string::sabotage_image_storage(sabotage);
+        let mut names = early.clone();
+        for t in &texts[4..] {
+            names.push(crate::string::property_atom_from_bytes(t) as usize);
+        }
+        crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+        let (image, grown, _) = crate::string::test_atom_storage();
+        let moved = !image && grown > capacity;
+        let found_marking = texts
+            .iter()
+            .zip(&names)
+            .all(|(t, &n)| crate::string::property_atom_from_bytes(t) as usize == n);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let found_after = texts.iter().zip(&names).all(|(t, &n)| {
+            let hash = crate::object::key_bytes_hash(t.as_ptr(), t.len());
+            live.contains(&n) && crate::string::atom_lookup(t, hash) == Some(n as *const _)
+        });
+        (moved, found_marking, found_after)
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
+#[test]
+fn image_atom_storage_grows_to_the_heap_inside_an_open_full() {
+    let (moved, found_marking, found_after) =
+        image_storage_grows_inside_an_open_full(crate::string::ImageStorageSabotage::None);
+    assert!(moved, "past its capacity the table moves from image to heap storage");
+    assert!(found_marking, "every name is found while the full marks");
+    assert!(found_after, "every name is found and live after the cycle");
+}
+
+/// Twin: growth that drops the image's entries loses the names it held.
+#[test]
+fn sabotaged_growth_dropping_image_entries_loses_names() {
+    let (moved, found_marking, _) = image_storage_grows_inside_an_open_full(
+        crate::string::ImageStorageSabotage::GrowthDropsImageEntries,
+    );
+    assert!(moved, "premise: the table grew");
+    assert!(!found_marking, "the twin must go red: names held in the image are lost");
+}
+
 #[test]
 fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
     let r = minor_inside_open_full(InCycleSabotage { born_in_cycle: true, ..Default::default() });
@@ -1004,6 +1143,12 @@ struct Baseline {
     /// `old_reclaim_open_bytes(baseline)` == band: every arm opens at its
     /// threshold (lead 0).
     open_at_band: bool,
+    /// The growth arm's reading after the full minus the baseline it left.
+    growth_arm_left: usize,
+    /// The backoff shifts of the growth arm and of the band after a full that
+    /// freed as much as was born while it ran.
+    growth_arm_shift: u32,
+    band_shift: u32,
 }
 
 fn baseline_after_births(sabotaged: bool) -> Baseline {
@@ -1014,6 +1159,19 @@ fn baseline_after_births(sabotaged: bool) -> Baseline {
         reset_global_roots();
         let _roots = ShadowAndGlobalRootResetGuard;
         promote_young_space_for_tests();
+        // Dead old bytes, as many as are born below: a full that frees them is
+        // productive, whatever was born while it ran.
+        for _ in 0..256 {
+            alloc_old_test_object(1024);
+        }
+        // Both arms score the full by the reading they take when they are due.
+        policy::test_reset_major_pacing_backoff();
+        let left = policy::test_set_collection_post_in_use_bytes(usize::MAX / 4);
+        assert!(policy::arena_growth_full_escalation_due(), "premise: the growth arm is due");
+        policy::test_set_collection_post_in_use_bytes(left);
+        policy::test_set_old_reclaim_backoff_shift(0);
+        assert!(policy::old_reclaim_pressure_due(usize::MAX / 4, 0), "premise: the band is due");
+        policy::test_set_old_reclaim_last_post_in_use(policy::test_old_reclaim_pre_in_use_bytes());
         crate::gc::cycle::BASELINE_OCCUPANCY_SABOTAGED.with(|s| s.set(sabotaged));
         open_budgeted_full_past_snapshot();
         let mut born_objs = Vec::new();
@@ -1035,8 +1193,17 @@ fn baseline_after_births(sabotaged: bool) -> Baseline {
         let baseline = policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.get());
         let band = policy::gc_old_reclaim_growth_band_bytes(baseline);
         let open_at_band = policy::old_reclaim_open_bytes(baseline) == band;
+        let (growth_arm_baseline, growth_arm_shift, _) = policy::major_pacing_snapshot();
         drop(born_objs);
-        Baseline { born, growth_left: reading.saturating_sub(baseline), open_at_band }
+        Baseline {
+            born,
+            growth_left: reading.saturating_sub(baseline),
+            open_at_band,
+            growth_arm_left: policy::pacing_escalation_reading_bytes()
+                .saturating_sub(growth_arm_baseline),
+            growth_arm_shift,
+            band_shift: policy::test_old_reclaim_backoff_shift(),
+        }
     })
     .join()
     .expect("baseline fixture thread must not panic")
@@ -1047,13 +1214,21 @@ fn the_full_baseline_is_what_the_mark_kept_and_births_are_growth() {
     let b = baseline_after_births(false);
     assert!(b.growth_left >= b.born, "births in the full are growth toward the next band: {b:?}");
     assert!(b.open_at_band, "lead 0: due at the band: {b:?}");
+    assert!(b.growth_arm_left >= b.born, "and growth toward the growth arm's threshold: {b:?}");
+    assert_eq!(
+        (b.growth_arm_shift, b.band_shift),
+        (0, 0),
+        "births do not make a full that freed as many bytes futile: {b:?}"
+    );
 }
 
 #[test]
 fn sabotaged_occupancy_baseline_holds_the_births() {
     let b = baseline_after_births(true);
     assert!(
-        b.growth_left < b.born,
+        b.growth_left < b.born
+            && b.growth_arm_left < b.born
+            && (b.growth_arm_shift, b.band_shift) == (1, 1),
         "the occupancy baseline swallows the births: the fixture must bite: {b:?}"
     );
 }
@@ -1302,6 +1477,159 @@ fn sabotaged_threshold_open_drains_a_budgeted_full_that_walks_the_dead_blocks() 
     assert!(
         a.limit_drains == 1 && a.dead_blocks == 0,
         "H = 0 opened a budgeted cycle: the fixture must bite: {a:?}"
+    );
+}
+
+// ---- R-ESCALATION-IS-SYNC: a minor whose arena-growth arm is due runs the sync full ----
+
+#[derive(Debug)]
+struct Escalated {
+    /// The old-reclaim band's headroom when the minor escalated (not the arm
+    /// that owes the full).
+    band_headroom: usize,
+    /// A budgeted cycle was open after the minor.
+    active: bool,
+    /// Bytes freed by the collection, and the unreachable old bytes planted.
+    freed: u64,
+    planted: u64,
+    /// The old reading before and after it.
+    old_before: usize,
+    old_after: usize,
+}
+
+/// Unreachable old cells, the growth arm at its threshold and the old-reclaim
+/// band far below its own, then one minor that may escalate.
+fn escalated_minor(sabotaged: bool) -> Escalated {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let mut planted = 0u64;
+        for _ in 0..(4 * 2 * MIB / 64) {
+            let user = crate::arena::arena_alloc_gc_old(56, 8, GC_TYPE_STRING) as usize;
+            planted += u64::from((*header_from_user_ptr(user as *const u8)).size);
+        }
+        let old_before = policy::old_gen_reclaimable_pressure_bytes();
+        let band_reading = old_before + policy::external_side_old_reclaim_pressure_bytes();
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.set(band_reading));
+        policy::test_reset_major_pacing_backoff();
+        policy::test_set_major_pacing_baseline(0);
+        policy::test_set_collection_post_in_use_bytes(policy::major_pacing_config().0);
+        use policy::budgeted_test as sw;
+        sw::ESCALATION_OPENS_SABOTAGED.with(|s| s.set(sabotaged));
+        let step = policy::GC_STEP_BYTES.with(|c| c.replace(usize::MAX / 4));
+        let freed_before = GC_STATS.with(|stats| stats.borrow().total_freed_bytes);
+        let _ = gc_collect_minor_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
+        let out = Escalated {
+            band_headroom: policy::gc_old_reclaim_growth_band_bytes(band_reading),
+            active: gc_budgeted_cycle_active(),
+            freed: GC_STATS.with(|stats| stats.borrow().total_freed_bytes) - freed_before,
+            planted,
+            old_before,
+            old_after: policy::old_gen_reclaimable_pressure_bytes(),
+        };
+        sw::ESCALATION_OPENS_SABOTAGED.with(|s| s.set(false));
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        policy::GC_STEP_BYTES.with(|c| c.set(step));
+        out
+    })
+    .join()
+    .expect("escalated-minor fixture thread must not panic")
+}
+
+#[test]
+fn an_escalated_minor_runs_the_synchronous_full() {
+    let e = escalated_minor(false);
+    assert!(e.band_headroom > 0, "premise: the band has headroom, the growth arm none: {e:?}");
+    assert!(!e.active, "the arm is at its threshold: no budgeted full: {e:?}");
+    assert!(
+        e.old_after as u64 + e.planted <= e.old_before as u64,
+        "the dead old bytes are free when the minor returns: {e:?}"
+    );
+}
+
+#[test]
+fn sabotaged_escalation_open_holds_the_dead_bytes_past_the_minor() {
+    let e = escalated_minor(true);
+    assert!(
+        e.active && e.old_after >= e.old_before,
+        "a full opened with the band's headroom: the fixture must bite: {e:?}"
+    );
+}
+
+// ---- R-ARM-OWNS for the stepper: a growth full's goal is the growth arm's ----
+
+#[derive(Debug)]
+struct GrowthGoal {
+    /// The band's headroom at the open.
+    band_headroom: usize,
+    /// `goal - R_open` of the growth full the step started.
+    goal_over_open: usize,
+}
+
+/// The arena trigger and the growth arm due, the band far below its threshold,
+/// then one explicit step: it starts the growth full.
+fn stepped_growth_full(goal_from_band: bool) -> GrowthGoal {
+    std::thread::spawn(move || {
+        let _moving = policy::force_moving_gc_pacing();
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let band_reading = policy::old_gen_reclaimable_pressure_bytes()
+            + policy::external_side_old_reclaim_pressure_bytes();
+        policy::GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|b| b.set(band_reading));
+        policy::test_reset_major_pacing_backoff();
+        policy::test_set_major_pacing_baseline(0);
+        // Injected: the opening minor leaves the arm's reading where it is.
+        let reading = policy::test_set_pacing_arena_in_use(Some(policy::major_pacing_config().0));
+        use policy::budgeted_test as sw;
+        sw::GOAL_FROM_BAND_SABOTAGED.with(|s| s.set(goal_from_band));
+        triggers.make_arena_trigger_due();
+        budgeted_step();
+        // At its threshold the full owes its end at once; the limit ask of this
+        // step leaves that to the next precise safepoint (#11873).
+        let (open, goal, _) = policy::test_open_full_goal().expect("premise: the step opened it");
+        sw::GOAL_FROM_BAND_SABOTAGED.with(|s| s.set(false));
+        policy::test_set_pacing_arena_in_use(reading);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        GrowthGoal {
+            band_headroom: policy::gc_old_reclaim_growth_band_bytes(band_reading),
+            goal_over_open: goal.saturating_sub(open),
+        }
+    })
+    .join()
+    .expect("growth-goal fixture thread must not panic")
+}
+
+#[test]
+fn the_growth_arm_owns_its_goal() {
+    let g = stepped_growth_full(false);
+    assert!(g.band_headroom > 0, "premise: the band has headroom: {g:?}");
+    assert_eq!(g.goal_over_open, 0, "the growth arm is at its threshold, so its goal is R_open: {g:?}");
+}
+
+#[test]
+fn sabotaged_growth_goal_from_the_band_is_a_band_away() {
+    let g = stepped_growth_full(true);
+    assert!(
+        g.goal_over_open >= g.band_headroom / 2,
+        "the band's goal for the growth arm: the fixture must bite: {g:?}"
     );
 }
 

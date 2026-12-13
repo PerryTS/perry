@@ -90,8 +90,6 @@ pub(crate) use header::{buffer_family_type_owned, header_is_owned};
 pub(crate) use header::{
     drop_owned_backing_at_thread_exit, finalize_collected_dead_buffer, is_foreign_backed_buffer,
 };
-// Only the wasm host re-points a foreign wrapper (#9611); see the fn's docs.
-pub(crate) use header::rebind_foreign_buffer;
 
 // ---- Re-exports: ArrayBuffer detach / transfer (ES2024) ----
 // `detach_array_buffer` dereferences the raw address it is given, so it stays

@@ -237,6 +237,10 @@ void _mi_prim_out_stderr( const char* msg ) {
 // Environment
 //----------------------------------------------------------------
 
+bool _mi_prim_env_may_have_options(void) {
+  return true;
+}
+
 bool _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   // cannot call getenv() when still initializing the C runtime.
   if (_mi_preloading()) return false;

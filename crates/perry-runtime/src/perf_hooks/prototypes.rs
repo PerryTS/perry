@@ -278,6 +278,19 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
         return;
     }
 
+    // node: `class Performance extends EventTarget`: the prototype's parent is
+    // `EventTarget.prototype`, born here with it (its first observation)
+    // rather than at realm setup.
+    if class_name == "Performance" {
+        // proto is held raw across this call, which can birth EventTarget.prototype: sound only because _no_move (GcSuppressScope) spans the whole function.
+        let target_proto = crate::object::builtin_prototype_value("EventTarget");
+        if crate::value::JSValue::from_bits(target_proto.to_bits()).is_pointer() {
+            crate::object::prototype_chain::object_set_static_prototype(
+                proto as usize,
+                target_proto.to_bits(),
+            );
+        }
+    }
     let constructor_key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
     crate::object::define_builtin_data_property(
         proto,
@@ -328,13 +341,13 @@ pub(crate) unsafe fn attach_perf_hooks_constructor(
                 ),
                 (
                     "mark",
-                    crate::fn_info!(#[realm(Performance.prototype.mark, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), detail), field(arg(1), startTime)); coerce(field(arg(1), startTime), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMark.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) })] export crate::perf_hooks::prototypes::performance_methods::mark, 2; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Performance.prototype.mark, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), detail), field(arg(1), startTime)); coerce(field(arg(1), startTime), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMark.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) }, births = [Date])] export crate::perf_hooks::prototypes::performance_methods::mark, 2; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),
                 (
                     "measure",
-                    crate::fn_info!(#[realm(Performance.prototype.measure, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), start), field(arg(1), end), field(arg(1), duration), field(arg(1), detail)); coerce(arg(1), ToPrimitive); coerce(field(arg(1), start), ToPrimitive); coerce(field(arg(1), end), ToPrimitive); coerce(field(arg(1), duration), ToPrimitive); coerce(arg(2), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMeasure.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) })] export crate::perf_hooks::prototypes::performance_methods::measure, 3; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
+                    crate::fn_info!(#[realm(Performance.prototype.measure, effects = { coerce(arg(0), ToPrimitive); reads(field(arg(1), start), field(arg(1), end), field(arg(1), duration), field(arg(1), detail)); coerce(arg(1), ToPrimitive); coerce(field(arg(1), start), ToPrimitive); coerce(field(arg(1), end), ToPrimitive); coerce(field(arg(1), duration), ToPrimitive); coerce(arg(2), ToPrimitive); escapes(field(arg(1), detail)); stores(fresh); returns(fresh(PerformanceMeasure.prototype, fields = {name: prim(str), entryType: prim(str), startTime: prim(num), duration: prim(num)})) }, births = [Date])] export crate::perf_hooks::prototypes::performance_methods::measure, 3; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
                     1,
                     true,
                 ),

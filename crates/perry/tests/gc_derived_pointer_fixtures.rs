@@ -9,6 +9,10 @@
 //!   `class_guard_memo`, the derived reference with a nonzero offset from its
 //!   base. A getter on some receivers runs user code inside the run's miss
 //!   call, so a collection moves the receiver while the handle is live.
+//! * `test_gap_gc_index_append_grow`: R-APPEND-GROW. Index appends into full
+//!   arrays grow through `js_array_grow_for_push` right after the stored
+//!   value's allocation; the grown head is written back to the binding and
+//!   every later read and store goes through it while collections move it.
 //!
 //! Each is compiled with the evacuation verifier and loop polls, and run under
 //! the stress line (seeded schedule at rate 1, forced evacuation, the
@@ -146,5 +150,14 @@ fn run_receiver_handle_follows_the_moved_receiver() {
         ),
         // node tests/parity/language/class/test_gap_gc_receiver_handle_relocation.ts
         "24005000\n",
+    );
+}
+
+#[test]
+fn index_append_grow_follows_the_moved_array() {
+    run_fixture(
+        include_str!("../../../tests/parity/language/array/test_gap_gc_index_append_grow.ts"),
+        // node tests/parity/language/array/test_gap_gc_index_append_grow.ts
+        "310800463\n",
     );
 }

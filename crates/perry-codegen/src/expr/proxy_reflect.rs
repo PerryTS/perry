@@ -516,7 +516,11 @@ pub(crate) fn lower_put_value_dyn_ic_inline(
 pub(crate) fn static_string_write_key(ctx: &FnCtx<'_>, key: &Expr) -> Option<String> {
     match key {
         Expr::String(property) => Some(property.clone()),
-        Expr::LocalGet(id) => ctx.const_string_locals.get(id).cloned(),
+        Expr::LocalGet(id) => ctx
+            .const_string_locals
+            .get(id)
+            .filter(|p| super::proto_key_guard::const_key_admitted(p))
+            .cloned(),
         _ => None,
     }
 }
@@ -701,6 +705,7 @@ pub(crate) fn put_value_index_fast_path(
     target: &Expr,
     key: &Expr,
     receiver: &Expr,
+    element_offset: u32,
 ) -> bool {
     // `PutValueSet` stores the assignment base in both `target` and `receiver`;
     // those two HIR trees describe one source evaluation, not two evaluations
@@ -773,7 +778,11 @@ pub(crate) fn put_value_index_fast_path(
     // A field declared as a typed array takes `index_set::lower`'s declared
     // element-kind store (expr/typed_element.rs).
     let recv_declared_element = super::typed_element::declared_kind(ctx, target).is_some();
-    (recv_unknown || recv_typed_array || recv_declared_element) && !key_is_static_string_or_symbol
+    // R-TA-SITE: the facts prove every receiver value an owner of one kind
+    // (expr/typed_element.rs `site_kind`).
+    let recv_site_kind = super::typed_element::site_kind(ctx, element_offset).is_some();
+    (recv_unknown || recv_typed_array || recv_declared_element || recv_site_kind)
+        && !key_is_static_string_or_symbol
 }
 
 fn try_lower_process_env_put_value_set(
@@ -847,6 +856,10 @@ fn try_lower_process_env_put_value_set(
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr))
+}
+
+fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     match expr {
@@ -959,7 +972,15 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             downgrade_unknown_call_expr(ctx, key);
             downgrade_unknown_call_expr(ctx, value);
             downgrade_unknown_call_expr(ctx, receiver);
-            lower_boxed_operand_call(ctx, "js_reflect_set", &[target, key, value, receiver])
+            // DECISIONS 217: a literal `"__proto__"` key (`perry_hir::proto_key`)
+            // runs the setter unchecked; any other key is checked by the
+            // runtime after ToPropertyKey.
+            let entry = if perry_hir::proto_key::is_literal_proto_key(key) {
+                "js_reflect_set_literal_key"
+            } else {
+                "js_reflect_set"
+            };
+            lower_boxed_operand_call(ctx, entry, &[target, key, value, receiver])
         }
         Expr::PutValueSet {
             target,
@@ -1077,7 +1098,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     *strict,
                 );
             }
-            if put_value_index_fast_path(ctx, target, key, receiver) {
+            if put_value_index_fast_path(ctx, target, key, receiver, *element_offset) {
                 return super::index_set::lower(
                     ctx,
                     &Expr::IndexSet {

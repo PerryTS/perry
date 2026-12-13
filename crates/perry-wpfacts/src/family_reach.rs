@@ -36,7 +36,7 @@
 //! [`derive`]. The activation pass and the final pass run the same rules;
 //! the published set is the final pass's.
 
-use crate::model::{prim, BuiltinNs, Key, Model, Native, TmplKind, Tok, TokKind, TOP};
+use crate::model::{prim, BuiltinNs, Key, Model, Native, NodeId, TmplKind, Tok, TokKind, TOP};
 use crate::pts::FxHashMap;
 use perry_runtime_manifest::families::{self, FamilySet, RUNTIME_FAMILIES};
 
@@ -72,6 +72,14 @@ pub struct FamilyReach {
     /// names what a program in an unknown world observes anyway; it is no
     /// fact and nothing may act on it.
     pub closed: Vec<FamilyVerdict>,
+    /// Diagnostics only (as `closed`): every cause that makes every family
+    /// live (L0, and L1 other than calls of unknown function values), not
+    /// only the first.
+    pub every: Vec<String>,
+    /// Diagnostics only (as `closed`): R-TOP-HOLDS, per family an unknown
+    /// value may hold a value of, the first holder that brings it; or the
+    /// causes that make an unknown value hold anything.
+    pub top_holds: Vec<String>,
 }
 
 impl FamilyReach {
@@ -114,6 +122,16 @@ impl FamilyReach {
                     f.reason.replace(['\n', '\r'], " ")
                 )
             }))
+            .chain(
+                self.every
+                    .iter()
+                    .map(|why| format!("# family_reach_every {}", why.replace(['\n', '\r'], " "))),
+            )
+            .chain(
+                self.top_holds
+                    .iter()
+                    .map(|l| format!("# family_reach_top_holds {}", l.replace(['\n', '\r'], " "))),
+            )
             .collect()
     }
 }
@@ -127,6 +145,25 @@ pub(crate) struct State {
     why: Vec<Option<String>>,
     /// An L1 event a hook saw.
     all: Option<String>,
+    /// R-TOP-HOLDS: the realm entries a ⊤ origin may make values of
+    /// ([`TopBound::Entry`]) and the realm holders it may hand out
+    /// ([`TopBound::Holder`]).
+    top_entries: crate::pts::FxHashSet<&'static str>,
+    top_holders: crate::pts::FxHashSet<&'static str>,
+    /// R-TOP-HOLDS: the realm entries whose program calls make a ⊤
+    /// ([`TopBound::Call`]), and the operands of each call of an IPC-birthing
+    /// one (`ipc_birth`) with whether it spreads.
+    top_call_entries: crate::pts::FxHashSet<&'static str>,
+    ipc_calls: Vec<(Vec<crate::model::NodeId>, bool)>,
+    /// R-TOP-HOLDS: the ⊤ origins no rule bounds (`file:line`): the first,
+    /// or with the closed-world diagnostic every distinct one.
+    top_unbounded: Vec<String>,
+    /// Diagnostic: per unbounded origin site, how often and the first
+    /// distinct reasons (`note_unbounded_why`).
+    top_unbounded_whys: crate::pts::FxHashMap<String, (u32, Vec<String>)>,
+    /// R-TOP-HOLDS: the escape reasons whose escaped functions only unknown
+    /// code calls (a call of ⊤): their parameters hold what ⊤ holds.
+    pub(crate) top_call_reasons: crate::pts::FxHashSet<u32>,
     /// The first route into the runtime's generic method dispatcher the
     /// solve resolved that no member-call site states
     /// ([`NativeDispatch::open`]).
@@ -188,9 +225,21 @@ pub(crate) struct Index {
     holders: FxHashMap<&'static str, FamilySet>,
     /// Entry -> its [[Prototype]] (`RealmEntry::proto`).
     protos: FxHashMap<&'static str, &'static str>,
+    /// Entry -> its declared births less a receiver its body never hands
+    /// out (`call_births`; R-TOP-HOLDS).
+    born: FxHashMap<&'static str, Vec<&'static str>>,
+    /// Root -> the roots its entries' births and prototypes are under
+    /// (R-TOP-HOLDS: what a value of the root reaches).
+    root_next: FxHashMap<&'static str, Vec<&'static str>>,
     /// Root holder -> everything reachable below it: the families of its
     /// entries and of their declared births (the text part's closure).
     roots: FxHashMap<&'static str, FamilySet>,
+    /// Object entry (a namespace, prototype or exotic object that is not a
+    /// root: `process.stdin`, `process.stdio.<prototype>`) -> the families
+    /// of it, its members and what they declare born, and the holders its
+    /// members' births and its prototypes are under (R-TOP-HOLDS: what a
+    /// value of that one object reaches, finer than its root's closure).
+    objects: FxHashMap<&'static str, (FamilySet, Vec<&'static str>)>,
     /// Key -> the prototype members under that key that add a family to
     /// their holder's (`normalize` on `String.prototype`, `toLocaleString` on
     /// `Date.prototype`): the holder's own families (empty for core: its
@@ -239,6 +288,37 @@ fn is_global_holder(name: &str) -> bool {
     matches!(name, "%Global%" | "globalThis" | "global")
 }
 
+/// The receiver a bound native method (`provider = bound_method`: the
+/// function object the runtime calls through `BOUND_METHOD_FUNC_PTR`) holds
+/// as its first capture, when a call of it can never hand that receiver out:
+/// its body's declared effects are closed (no `open`) and read no `this`, so
+/// the receiver is in no result, no throw and no store of the call.
+/// `node:fs.existsSync` holds `node:fs.default` that way and answers a
+/// boolean. The generator lists the capture among the births (the image
+/// edge from the function object to its receiver); no program operation
+/// reads a capture of a native function object.
+fn hidden_receiver(e: &perry_hir::realm_manifest::RealmEntry) -> Option<&'static str> {
+    const BODY: &str = "\"body\":\"crate::closure::BOUND_METHOD_FUNC_PTR\"";
+    const CAPTURE: &str = "\"captures\":[{\"kind\":\"reference\",\"value\":\"";
+    if e.effects.is_empty() || !e.facts.contains(BODY) {
+        return None;
+    }
+    let effects = format!("{:?}", e.effects);
+    if effects.contains("Open") || effects.contains("root: This") {
+        return None;
+    }
+    let at = e.facts.find(CAPTURE)? + CAPTURE.len();
+    let receiver = &e.facts[at..at + e.facts[at..].find('"')?];
+    e.births.iter().copied().find(|b| *b == receiver)
+}
+
+/// What a call of realm entry `e` may make or hand out: its declared births
+/// less a receiver it never hands out (`hidden_receiver`).
+pub(crate) fn call_births(e: &perry_hir::realm_manifest::RealmEntry) -> Vec<&'static str> {
+    let hidden = hidden_receiver(e);
+    e.births.iter().copied().filter(|b| Some(*b) != hidden).collect()
+}
+
 pub(crate) fn index() -> &'static Index {
     static INDEX: std::sync::OnceLock<Index> = std::sync::OnceLock::new();
     INDEX.get_or_init(|| {
@@ -252,7 +332,10 @@ pub(crate) fn index() -> &'static Index {
                 .iter()
                 .filter_map(|e| Some((e.name, e.proto?)))
                 .collect(),
+            born: realm.iter().map(|e| (e.name, call_births(e))).collect(),
+            root_next: Default::default(),
             roots: Default::default(),
+            objects: Default::default(),
             member_keys: Default::default(),
             namespace_keys: Default::default(),
             computed: Vec::new(),
@@ -343,6 +426,62 @@ pub(crate) fn index() -> &'static Index {
                 let slot = ix.namespace_keys.entry(key).or_insert((0, e.name));
                 slot.0 |= own | reach;
             }
+        }
+        for e in realm {
+            let root = families::entry_root(e.name);
+            let next: Vec<&'static str> = call_births(e)
+                .into_iter()
+                .chain(e.proto)
+                .map(families::entry_root)
+                .filter(|&r| r != root)
+                .collect();
+            if !next.is_empty() {
+                let v = ix.root_next.entry(root).or_default();
+                for r in next {
+                    if !v.contains(&r) {
+                        v.push(r);
+                    }
+                }
+            }
+        }
+        // Object entries: an object below its root is closed over its own
+        // members (the names under it) and what they declare born and
+        // inherit, each birth under its own object when it is one, else
+        // under its root.
+        let objects: crate::pts::FxHashSet<&'static str> = realm
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    RealmKind::Namespace | RealmKind::Prototype | RealmKind::Exotic
+                ) && families::entry_root(e.name) != e.name
+                    && families::entry_module(e.name).is_none()
+            })
+            .map(|e| e.name)
+            .collect();
+        let mut sorted: Vec<&perry_hir::realm_manifest::RealmEntry> = realm.iter().collect();
+        sorted.sort_unstable_by_key(|e| e.name);
+        for &o in &objects {
+            let mut set: FamilySet = 0;
+            let mut next: Vec<&'static str> = Vec::new();
+            let start = sorted.partition_point(|e| e.name < o);
+            for e in sorted[start..].iter().take_while(|e| e.name.starts_with(o)) {
+                if e.name != o && !child(o, e.name) {
+                    continue;
+                }
+                let x = ix.entries[e.name];
+                set |= x.own | x.reach;
+                for b in call_births(e).into_iter().chain(e.proto) {
+                    if b == o || child(o, b) {
+                        continue;
+                    }
+                    let to = if objects.contains(b) { b } else { families::entry_root(b) };
+                    if !next.contains(&to) {
+                        next.push(to);
+                    }
+                }
+            }
+            ix.objects.insert(o, (set, next));
         }
         let of = |ix: &Index, holder: &str| ix.members.get(holder).cloned().unwrap_or_default();
         ix.string_proto = of(&ix, "String.prototype");
@@ -711,10 +850,6 @@ impl Verdicts {
             .collect()
     }
 
-    fn all(&mut self, why: impl FnOnce() -> String) {
-        self.mark(families::all_families(), why);
-    }
-
     fn full(&self) -> bool {
         self.live == families::all_families()
     }
@@ -855,11 +990,45 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
     );
     let m = &g.m;
     let mut v = Verdicts::new();
+    let diagnostic = closed_requested(m) && !unit && !m.aborted;
+    let mut holds_lines = Vec::new();
     if let Some(why) = unknown_world(m, unit) {
-        v.all(|| why);
+        // R-TOP-HOLDS: a family of `TOP_HOLDS_FAMILIES` is live by L1 only
+        // when an unknown value may hold a value of it (or reach the global
+        // object, run interpreted code, or come from an unbounded origin).
+        let bounded = top_holds_families();
+        v.mark(families::all_families() & !bounded, || why.clone());
+        let every = if why.starts_with("L0:") {
+            Some(why)
+        } else {
+            every_family_cause(m, dynamic_code)
+        };
+        match every {
+            Some(e) => {
+                if diagnostic {
+                    holds_lines.push(format!("every family: {e}"));
+                }
+                v.mark(bounded, || e)
+            }
+            None => match top_holds(m) {
+                Ok(held) => {
+                    for (set, holder) in held {
+                        if diagnostic {
+                            holds_lines.push(format!("{} {holder}", first_name(set)));
+                        }
+                        v.mark(set & bounded, || format!("L1:an unknown value may hold {holder}"));
+                    }
+                }
+                Err(e) => {
+                    if diagnostic {
+                        holds_lines.push(format!("every family: {e}"));
+                    }
+                    v.mark(bounded, || e)
+                }
+            },
+        }
     }
     // L2, L3, L4.
-    let diagnostic = closed_requested(m) && !unit && !m.aborted;
     let closed = (!v.full() || diagnostic).then(|| closed_world(g, dynamic_code));
     if let Some(closed) = &closed {
         for (i, why) in closed.why.iter().enumerate() {
@@ -881,6 +1050,8 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
             .filter(|_| diagnostic)
             .map(Verdicts::verdicts)
             .unwrap_or_default(),
+        every: if diagnostic { every_family(m) } else { Vec::new() },
+        top_holds: holds_lines,
     }
 }
 
@@ -904,6 +1075,503 @@ fn unknown_world(m: &Model, unit: bool) -> Option<String> {
     } else {
         unknown_value(m)
     }
+}
+
+// ------------------------------------------------------------ R-TOP-HOLDS
+
+/// Rule R-TOP-HOLDS (owner 2026-12-11): the families whose L1 verdict is
+/// what an unknown value may hold, instead of every family. A ⊤ value is
+/// one unknown code holds: a value that escaped to it, or one a modeled
+/// origin makes. So it can be a value of family F only if an escaped token
+/// or a bounded origin reaches F through the realm (members under any key,
+/// prototypes, declared births). The rule is general; it is switched on
+/// family by family.
+pub(crate) const TOP_HOLDS_FAMILIES: &[&str] = &["temporal"];
+
+fn top_holds_families() -> FamilySet {
+    TOP_HOLDS_FAMILIES
+        .iter()
+        .fold(0, |set, f| set | families::family_bit(f))
+}
+
+/// What one origin of ⊤ (`Model::add_top_bounded`) may make.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum TopBound {
+    /// A value unknown code already holds (what a call of ⊤ returns or
+    /// throws, a parameter of a function only ⊤ calls, an own value of a ⊤
+    /// object): it adds nothing to what ⊤ holds.
+    Propagated,
+    /// A value realm entry `.0` makes when it runs: its own families and its
+    /// declared births.
+    Entry(&'static str),
+    /// A value reachable from realm holder `.0` (a root): its members under
+    /// any key, their births and prototypes.
+    Holder(&'static str),
+    /// What a call of realm entry `.0` in the program makes: [`Entry`], less
+    /// the IPC birth (`IPC_ADVANCED_BIRTH`) when no such call's options may
+    /// request advanced serialization ([`State::ipc_calls`]).
+    Call(&'static str),
+}
+
+/// The birth site of a ChildProcess whose IPC channel uses advanced
+/// serialization (perry-runtime child_process/v8_serde.rs): the Dates its
+/// 'message' listeners receive.
+const IPC_ADVANCED_BIRTH: &str = "%ChildProcessAdvancedIpc%";
+
+/// Whether realm entry `name` births the IPC birth site (spawn, exec,
+/// execFile, fork): a program call of it is bounded by its options.
+pub(crate) fn ipc_birth(name: &str) -> bool {
+    index()
+        .born
+        .get(name)
+        .is_some_and(|b| b.contains(&IPC_ADVANCED_BIRTH))
+}
+
+/// Record a program call of an IPC-birthing entry with operands `args`
+/// (`spread`: it spreads some): its bound is [`TopBound::Call`].
+pub(crate) fn ipc_call(m: &mut Model, name: &'static str, args: &[NodeId], spread: bool) -> TopBound {
+    if m.family_reach.on {
+        m.family_reach.ipc_calls.push((args.to_vec(), spread));
+    }
+    TopBound::Call(name)
+}
+
+/// Whether one recorded call's options may request `serialization:
+/// "advanced"` (node normalizeSpawnArguments / fork: an object operand after
+/// the command is the options; an array is the argument list, a function the
+/// callback). An object the solve does not know, ⊤, or a `serialization`
+/// value that may be "advanced" (any string, ⊤): may.
+fn ipc_may_advanced(m: &Model, args: &[NodeId], spread: bool) -> bool {
+    if spread {
+        return true;
+    }
+    let key = m.atom_index.get("serialization").copied();
+    let advanced = m.atom_index.get("advanced").copied();
+    let may = |n: NodeId| {
+        let nd = &m.nodes[n as usize];
+        nd.pts.contains_tok(TOP)
+            || (nd.prim & prim::STR != 0
+                && (m.strs_any(nd.strs)
+                    || advanced.is_some_and(|a| m.str_atoms(nd.strs).contains(&a))))
+    };
+    for &a in args.iter().skip(1) {
+        let nd = &m.nodes[a as usize];
+        if nd.pts.contains_tok(TOP) {
+            return true;
+        }
+        for t in nd.pts.to_sorted() {
+            match &m.toks[t as usize] {
+                TokKind::Func(..) | TokKind::Bound(_) => {}
+                // An Array is the argument list (`ArrayIsArray(args)`), never
+                // the options: what its elements hold requests nothing.
+                TokKind::Obj(tm, _) if matches!(m.tmpls[*tm as usize].kind, TmplKind::Arr { .. }) => {}
+                TokKind::Obj(tm, _)
+                    if matches!(
+                        m.tmpls[*tm as usize].kind,
+                        TmplKind::Lit { .. } | TmplKind::Class { literal_shape: true, .. }
+                    ) =>
+                {
+                    let any = [m.field_any.get(&t), m.named_any.get(&t)];
+                    if any.into_iter().flatten().any(|&n| may(n)) {
+                        return true;
+                    }
+                    if key.and_then(|k| m.fields.get(&(t, k))).is_some_and(|&n| may(n)) {
+                        return true;
+                    }
+                }
+                _ => return true,
+            }
+        }
+    }
+    false
+}
+
+/// A ⊤ origin at `at`; `None`: no rule bounds what it holds.
+#[inline]
+pub(crate) fn top_origin(
+    m: &mut Model,
+    bound: Option<TopBound>,
+    at: &'static std::panic::Location<'static>,
+) {
+    if m.family_reach.on {
+        top_origin_slow(m, bound, at);
+    }
+}
+
+#[inline(never)]
+fn top_origin_slow(m: &mut Model, bound: Option<TopBound>, at: &'static std::panic::Location<'static>) {
+    let s = &mut m.family_reach;
+    match bound {
+        Some(TopBound::Propagated) => {}
+        Some(TopBound::Entry(e)) => {
+            s.top_entries.insert(e);
+        }
+        Some(TopBound::Holder(h)) => {
+            s.top_holders.insert(h);
+        }
+        Some(TopBound::Call(e)) => {
+            s.top_call_entries.insert(e);
+        }
+        None => {
+            let max = if s.top_unbounded.is_empty() {
+                1
+            } else if m.explain || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed") {
+                32
+            } else {
+                0
+            };
+            let s = &mut m.family_reach;
+            let file = at.file().rsplit_once("src/").map_or(at.file(), |(_, f)| f);
+            let w = format!("{file}:{}", at.line());
+            if s.top_unbounded.len() < max && !s.top_unbounded.contains(&w) {
+                s.top_unbounded.push(w);
+            }
+        }
+    }
+}
+
+/// Whether an unbounded origin's reason is recorded (the closed-world
+/// diagnostic).
+pub(crate) fn want_unbounded_why(m: &Model, bound: Option<TopBound>) -> bool {
+    bound.is_none()
+        && m.family_reach.on
+        && std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
+}
+
+/// Record the reason of an unbounded origin at `at` (diagnostic).
+pub(crate) fn note_unbounded_why(m: &mut Model, at: &'static std::panic::Location<'static>, why: &str) {
+    let file = at.file().rsplit_once("src/").map_or(at.file(), |(_, f)| f);
+    let e = m
+        .family_reach
+        .top_unbounded_whys
+        .entry(format!("{file}:{}", at.line()))
+        .or_default();
+    e.0 += 1;
+    let w: String = why.chars().take(160).collect();
+    if e.1.len() < 8 && !e.1.contains(&w) {
+        e.1.push(w);
+    }
+}
+
+/// The realm entry named `name`, as the table's own string.
+pub(crate) fn entry_name(name: &str) -> Option<&'static str> {
+    index().entries.get_key_value(name).map(|(k, _)| *k)
+}
+
+/// What the parameters of a function escaped for `reason` hold: a value ⊤
+/// holds when only unknown code calls it (a call of ⊤); `None` otherwise
+/// (the runtime or an opaque builtin may call it with values it makes).
+pub(crate) fn param_bound(m: &Model, reason: u32) -> Option<TopBound> {
+    m.family_reach
+        .top_call_reasons
+        .contains(&reason)
+        .then_some(TopBound::Propagated)
+}
+
+/// The object entry `name` (`Index::objects`), as a holder.
+pub(crate) fn object_holder(name: &str) -> Option<&'static str> {
+    index().objects.get_key_value(name).map(|(k, _)| *k)
+}
+
+/// The root of a realm holder named `name` (an entry name or a root).
+pub(crate) fn holder_root(name: &str) -> Option<&'static str> {
+    let root = families::entry_root(name);
+    index().roots.get_key_value(root).map(|(k, _)| *k)
+}
+
+/// What unknown code that holds token `t` may reach through it; `None`:
+/// anything (the global object, a generic built-in function value, a
+/// Proxy, a value of another unit).
+pub(crate) fn tok_bound(m: &Model, t: Tok) -> Option<TopBound> {
+    use crate::model::TmplKind as K;
+    match &m.toks[t as usize] {
+        TokKind::Builtin(BuiltinNs::Other | BuiltinNs::GlobalThis) => None,
+        // process.stdin / process.stdout / process.stderr are the realm
+        // entries `process.stdin` / `.stdout` / `.stderr`: unknown code
+        // holding one reaches what that object's members produce and
+        // inherit (`Index::objects`), not all of `process`.
+        TokKind::Builtin(ns @ (BuiltinNs::Stdin | BuiltinNs::Stdout | BuiltinNs::Stderr)) => {
+            let entry = match ns {
+                BuiltinNs::Stdin => "process.stdin",
+                BuiltinNs::Stdout => "process.stdout",
+                _ => "process.stderr",
+            };
+            m.native_shape(t)
+                .and_then(|s| holder_root(s.name))
+                .or_else(|| object_holder(entry))
+                .or_else(|| holder_root(entry))
+                .map(TopBound::Holder)
+        }
+        // A method of `Object.prototype` (`o[k]` on an object whose chain
+        // ends there, or one under its own key): a member of that holder.
+        TokKind::Builtin(BuiltinNs::ObjectProtoMethod | BuiltinNs::ObjectProtoOwn(_)) => {
+            holder_root("Object.prototype").map(TopBound::Holder)
+        }
+        TokKind::Builtin(_) => m
+            .native_shape(t)
+            .and_then(|s| holder_root(s.name))
+            .map(TopBound::Holder),
+        TokKind::NativeProto(n, _) => holder_root(n).map(TopBound::Holder),
+        TokKind::BuiltinFn(Native::Member { identity, .. }) => Some(TopBound::Entry(identity)),
+        TokKind::BuiltinFn(Native::Any) => None,
+        TokKind::BuiltinFn(_) => Some(TopBound::Propagated),
+        TokKind::Obj(tm, _) | TokKind::Proto(tm) | TokKind::ClassObj(tm) => {
+            match m.tmpls[*tm as usize].kind {
+                // A box (`members::box_chain`: own-keys arrays, `JSON.parse`
+                // objects, descriptors, the `requireStack` array of a require
+                // error) is an ordinary array, object or null-prototype object
+                // whose own values the model holds: bounded like a program
+                // object.
+                K::BObj { what, .. }
+                    if crate::builtins::members::box_chain(what)
+                        != crate::builtins::members::BoxChain::Unknown =>
+                {
+                    Some(TopBound::Propagated)
+                }
+                // An iterator over a source (`AsyncFromSyncIterator`, an
+                // array or string iterator) or an iterator result: a core
+                // object whose own values (the source, `value`) the model
+                // holds; its prototype chain is core.
+                K::BObj { what, .. }
+                    if (what == "IterResult"
+                        || crate::builtins::members::bobj_family(what)
+                            == crate::builtins::members::Family::Iterator)
+                        && holder_root(&bobj_holder(what)).is_none() =>
+                {
+                    Some(TopBound::Propagated)
+                }
+                K::BObj { what, .. } => holder_root(&bobj_holder(what)).map(TopBound::Holder),
+                _ => Some(TopBound::Propagated),
+            }
+        }
+        TokKind::Top
+        | TokKind::Func(..)
+        | TokKind::Bound(_)
+        | TokKind::ObjectProto
+        | TokKind::ModNs(_) => Some(TopBound::Propagated),
+        _ => None,
+    }
+}
+
+/// The program classes in `tm`'s `extends` chain whose parent is no
+/// program class: the parent values a ⊤ holder of an instance reaches.
+fn parent_bounds(m: &Model, tm: crate::model::TmplId, out: &mut Vec<Option<TopBound>>) {
+    let mut cur = Some(tm);
+    for _ in 0..64 {
+        let Some(c) = cur else { return };
+        let t = &m.tmpls[c as usize];
+        if let Some((module, class)) = &t.native_parent {
+            out.push(
+                holder_root(class)
+                    .or_else(|| holder_root(&format!("node:{module}.{class}")))
+                    .map(TopBound::Holder),
+            );
+        }
+        if let Some((value, _)) = t.parent_value {
+            for p in m.nodes[value as usize].pts.to_sorted() {
+                if !matches!(m.toks[p as usize], TokKind::ClassObj(_)) {
+                    out.push(tok_bound(m, p));
+                }
+            }
+        }
+        cur = t.parent;
+    }
+}
+
+/// R-TOP-HOLDS: per family an unknown value may hold a value of, the first
+/// holder that brings it. `Err`: an unknown value may hold anything (the
+/// reason).
+fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
+    let ix = index();
+    // The core prototypes: their values exist in every program.
+    let mut roots: Vec<(&'static str, String)> =
+        ["Object", "Function", "Array", "String", "Number", "BigInt", "Symbol", "Boolean", "Error"]
+            .iter()
+            .filter_map(|r| holder_root(r).map(|k| (k, format!("core {k}"))))
+            .collect();
+    let mut out: Vec<(FamilySet, String)> = Vec::new();
+    let mut have: FamilySet = 0;
+    // The first holder per family; for a family of `TOP_HOLDS_FAMILIES`
+    // every holder (the diagnostic names each).
+    let bounded = top_holds_families();
+    let mut add = |set: FamilySet, why: &dyn Fn() -> String, out: &mut Vec<(FamilySet, String)>| {
+        let new = set & !have;
+        if new != 0 {
+            have |= new;
+            out.push((new, why()));
+        } else if set & bounded != 0 && out.len() < 64 {
+            out.push((set & bounded, why()));
+        }
+    };
+    let mut entries: Vec<(&'static str, String)> = Vec::new();
+    let mut call_entries: Vec<(&'static str, String)> = Vec::new();
+    let bound = |b: Option<TopBound>, why: String, roots: &mut Vec<_>, entries: &mut Vec<_>| match b {
+        None => Err(format!("L1:an unknown value may hold anything ({why})")),
+        Some(TopBound::Propagated) => Ok(()),
+        Some(TopBound::Entry(e)) => {
+            entries.push((e, why));
+            Ok(())
+        }
+        Some(TopBound::Holder(h)) => {
+            roots.push((h, why));
+            Ok(())
+        }
+        Some(TopBound::Call(e)) => {
+            entries.push((e, why));
+            Ok(())
+        }
+    };
+    let mut escaped: Vec<Tok> = m.escaped.keys().copied().collect();
+    escaped.sort_unstable();
+    // Every unbounded escaped value, named in the one reason (the first
+    // decides; the rest tell the diagnostic what else is unbounded).
+    let mut unbounded: Vec<String> = Vec::new();
+    for t in escaped {
+        match &m.toks[t as usize] {
+            TokKind::BuiltinFn(Native::Family(_)) => {
+                for n in crate::builtins::summary_natives(m, t) {
+                    if let &Native::Member { identity, .. } = n {
+                        entries.push((identity, format!("escaped {identity}")));
+                    }
+                }
+            }
+            TokKind::Obj(tm, _) | TokKind::Proto(tm) | TokKind::ClassObj(tm) => {
+                let mut parents = Vec::new();
+                let tmpl = &m.tmpls[*tm as usize];
+                if tmpl.parent.is_some() || tmpl.parent_value.is_some() || tmpl.native_parent.is_some() {
+                    parent_bounds(m, *tm, &mut parents);
+                }
+                for b in parents {
+                    if let Err(e) = bound(b, format!("escaped {} (its class parent)", m.tok_name(t)), &mut roots, &mut entries) {
+                        unbounded.push(e);
+                    }
+                }
+                if let Err(e) = bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries) {
+                    unbounded.push(e);
+                }
+            }
+            _ => {
+                let why = match m.escaped.get(&t).and_then(|&r| m.reasons.get(r as usize)) {
+                    Some(r) if tok_bound(m, t).is_none() => format!("escaped {} for: {}", m.tok_name(t), r.chars().take(160).collect::<String>()),
+                    _ => format!("escaped {}", m.tok_name(t)),
+                };
+                if let Err(e) = bound(tok_bound(m, t), why, &mut roots, &mut entries) {
+                    unbounded.push(e);
+                }
+            }
+        }
+    }
+    if let Some(first) = unbounded.first() {
+        let rest: Vec<&str> = unbounded[1..].iter().take(24).map(|e| e.as_str()).collect();
+        return Err(if rest.is_empty() {
+            first.clone()
+        } else {
+            format!("{first} (also {} more: {})", unbounded.len() - 1, rest.join(" | "))
+        });
+    }
+    let s = &m.family_reach;
+    let mut es: Vec<_> = s.top_entries.iter().copied().collect();
+    es.sort_unstable();
+    entries.extend(es.into_iter().map(|e| (e, format!("a value {e} makes"))));
+    let mut cs: Vec<_> = s.top_call_entries.iter().copied().collect();
+    cs.sort_unstable();
+    call_entries.extend(cs.into_iter().map(|e| (e, format!("a value a call of {e} makes"))));
+    let ipc_advanced = s
+        .ipc_calls
+        .iter()
+        .any(|(args, spread)| ipc_may_advanced(m, args, *spread));
+    let mut hs: Vec<_> = s.top_holders.iter().copied().collect();
+    hs.sort_unstable();
+    roots.extend(hs.into_iter().map(|h| (h, format!("a value of {h}"))));
+    // An entry: its own families and its births; a program call's, less the
+    // IPC birth its options are proven not to request.
+    let calls = call_entries.into_iter().map(|(e, w)| (e, w, !ipc_advanced));
+    for (e, why, no_ipc) in entries.into_iter().map(|(e, w)| (e, w, false)).chain(calls) {
+        if let Some(x) = ix.entries.get(e) {
+            add(x.own | x.reach, &|| why.clone(), &mut out);
+        }
+        for b in ix.born.get(e).map_or(&[][..], |v| &v[..]) {
+            if no_ipc && *b == IPC_ADVANCED_BIRTH {
+                continue;
+            }
+            if is_global_holder(b) {
+                return Err(format!("L1:an unknown value may hold the global object ({why})"));
+            }
+            // A birth that is an object entry (`process.stdin`, which its
+            // async iterator hands out) is that object, closed over its own
+            // members, not every entry under its root (`process`, whose
+            // listener registrations birth a message clone).
+            if let Some(r) = object_holder(b).or_else(|| holder_root(b)) {
+                roots.push((r, format!("{why}: {b}")));
+            }
+        }
+    }
+    // Holders, closed over births and prototypes. A Date a runtime reader
+    // makes (a structured clone, an IPC message, a native addon) is a birth
+    // of the member that reads it (`births = [Date]`), so it is in this walk.
+    let mut seen = crate::pts::FxHashSet::default();
+    while let Some((r, why)) = roots.pop() {
+        if !seen.insert(r) {
+            continue;
+        }
+        if is_global_holder(r) {
+            return Err(format!("L1:an unknown value may hold the global object ({why})"));
+        }
+        let (fams, next) = match ix.objects.get(r) {
+            Some((set, next)) => (*set, &next[..]),
+            None => (ix.root(r), ix.root_next.get(r).map_or(&[][..], |v| &v[..])),
+        };
+        add(fams, &|| why.clone(), &mut out);
+        for &n in next {
+            if !seen.contains(n) {
+                roots.push((n, format!("{why} > {n}")));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The causes that make an unknown value hold anything: L1 events a hook
+/// saw (the global object under an unknown key, an unclassified generic
+/// mint), interpreted code, an origin no rule bounds.
+fn every_family_cause(m: &Model, dynamic_code: Option<&str>) -> Option<String> {
+    if let Some(why) = &m.family_reach.all {
+        return Some(why.clone());
+    }
+    if m.interp_runs || m.dyn_eval.is_some() {
+        return Some("L1:interpreted code may run".into());
+    }
+    // Code beside the program may name the realm (`Model::realm_nameable`).
+    if m.realm_held {
+        return Some("L1:unknown code holds the realm".into());
+    }
+    if let Some(linked) = dynamic_code {
+        return Some(format!("L1:dynamic code is linked ({linked})"));
+    }
+    m.family_reach
+        .top_unbounded
+        .first()
+        .map(|at| format!("L1:an unknown value no rule bounds is made at {at}"))
+}
+
+/// Every L1 cause other than calls of unknown function values (the
+/// diagnostic `family_reach_every` lines).
+fn every_family(m: &Model) -> Vec<String> {
+    m.family_reach
+        .all
+        .iter()
+        .cloned()
+        .chain(unknown_value(m))
+        .chain(
+            m.family_reach
+                .top_unbounded
+                .iter()
+                .map(|at| match m.family_reach.top_unbounded_whys.get(at) {
+                    Some((n, w)) => format!("R-TOP-HOLDS unbounded origin at {at} n={n} whys: {}", w.join(" | ")),
+                    None => format!("R-TOP-HOLDS unbounded origin at {at}"),
+                }),
+        )
+        .collect()
 }
 
 /// Whether the program's routes into the runtime's generic method

@@ -26,11 +26,9 @@ pub(super) unsafe fn store_promise_closure_slot(
     value: ClosurePtr,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw closure fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    // Pointer-width: `on_fulfilled`, `on_rejected` and `next` are adjacent
+    // four-byte fields on wasm32.
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 #[inline]
@@ -40,11 +38,7 @@ pub(super) unsafe fn store_promise_next_slot(
     value: *mut Promise,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw next fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 // Unhandled-rejection tracking (HostPromiseRejectionTracker) lives in
@@ -312,6 +306,10 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         }
         super::async_step::trace_async_settle(promise, "fulfill");
         let await_token = super::await_reaction::take_token(promise);
+        let all_index = match await_token {
+            None => super::all_slot::take_index(promise),
+            Some(_) => None,
+        };
         (*promise).state = PromiseState::Fulfilled;
         release_native_pin(promise);
         store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).value), value);
@@ -331,10 +329,12 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         let promise_all_states = combinators::promise_all_take_all_handlers(promise);
         let overflow_reactions = promise_take_overflow_reactions(promise);
         let has_overflow = !overflow_reactions.is_empty();
-        let has_normal_handler = !(*promise).on_fulfilled.is_null() || !(*promise).next.is_null();
+        let has_normal_handler = all_index.is_none()
+            && (!(*promise).on_fulfilled.is_null() || !(*promise).next.is_null());
         if has_settle_listeners
             || !promise_all_states.is_empty()
             || has_normal_handler
+            || all_index.is_some()
             || has_overflow
         {
             let task_context = context_for_promise(promise);
@@ -368,6 +368,9 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
                         task_context,
                         token,
                     );
+                } else if let Some(index) = all_index {
+                    super::all_slot::enqueue(&mut q, promise, index, value, true, task_context);
+                    clear_promise_context(promise);
                 } else if has_normal_handler {
                     q.enqueue_promise_job(Task::Promise(promise, value, true, task_context));
                 } else {
@@ -540,8 +543,13 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         // The Await reaction's token leaves the fulfillment word before the
         // pending completion moves into it.
         let await_token = super::await_reaction::take_token(promise);
-        // Preserve the pending completion in the now-unused fulfillment word
-        // before reason becomes the rejection result.
+        let all_index = match await_token {
+            None => super::all_slot::take_index(promise),
+            Some(_) => None,
+        };
+        // Preserve the pending completion (or a Promise.all slot reaction's
+        // state array) in the now-unused fulfillment word before reason
+        // becomes the rejection result.
         if (*promise).reason.to_bits() != 0 {
             store_promise_jsvalue_slot(
                 promise,
@@ -563,10 +571,12 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         let promise_all_states = combinators::promise_all_take_all_handlers(promise);
         let overflow_reactions = promise_take_overflow_reactions(promise);
         let has_overflow = !overflow_reactions.is_empty();
-        let has_normal_handler = !(*promise).on_rejected.is_null() || !(*promise).next.is_null();
+        let has_normal_handler = all_index.is_none()
+            && (!(*promise).on_rejected.is_null() || !(*promise).next.is_null());
         if !has_settle_listeners
             && promise_all_states.is_empty()
             && !has_normal_handler
+            && all_index.is_none()
             && !has_overflow
         {
             // No reaction attached at rejection time → currently unhandled.
@@ -584,6 +594,7 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         if has_settle_listeners
             || !promise_all_states.is_empty()
             || has_normal_handler
+            || all_index.is_some()
             || has_overflow
         {
             let task_context = context_for_promise(promise);
@@ -617,6 +628,9 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
                         task_context,
                         token,
                     );
+                } else if let Some(index) = all_index {
+                    super::all_slot::enqueue(&mut q, promise, index, reason, false, task_context);
+                    clear_promise_context(promise);
                 } else if has_normal_handler {
                     q.enqueue_promise_job(Task::Promise(promise, reason, false, task_context));
                 } else {
@@ -678,9 +692,12 @@ pub extern "C" fn js_promise_then(
         // this very path via `invoke_then`, so `const c = p.then();
         // Promise.all([p])` lost `c`). `.finally` deliberately nulls `next`
         // but always sets both wrapper closures, so it is still detected.
-        let slot_occupied = !(*promise).on_fulfilled.is_null()
+        // A Promise.all element reaction yields the slot when it can do so
+        // without reordering (`all_slot::yield_slot`).
+        let slot_occupied = (!(*promise).on_fulfilled.is_null()
             || !(*promise).on_rejected.is_null()
-            || !(*promise).next.is_null();
+            || !(*promise).next.is_null())
+            && !super::all_slot::yield_slot(promise);
 
         if !slot_occupied {
             // Fast path: first reaction uses the inline slot (unchanged behavior).

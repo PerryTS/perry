@@ -181,6 +181,7 @@ use pin::{note_preflight_skipped, note_preflight_walked, young_pin_latch_armed};
 // `regex` prefetches its owner-table walks through this too.
 pub(crate) mod prefetch;
 
+mod copy_place;
 mod copying;
 mod leaf_escape;
 mod leaf_service;
@@ -191,6 +192,7 @@ pub(crate) use leaf_service::{remember_promoted_large_container, repair_promoted
 pub(crate) fn probe_leaf_escape_store(parent_addr: usize, child_addr: usize) {
     leaf_escape::probe_store(parent_addr, child_addr);
 }
+mod copying_array_scan;
 mod copying_first_cycle;
 mod copying_object_scan;
 mod copying_parent_facts;
@@ -562,16 +564,8 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         // it; without the latch the predicate is still true at the next minor
         // and the collector livelocks on fulls that free nothing.
         note_survivor_promotion_handoff_full();
-        // R-ARM-OWNS (TRIGFULL1 v2, row 6): this minor opens the budgeted
-        // full when the band has headroom; else main's synchronous full.
-        if let Some(outcome) = policy::gc_minor_try_open_escalated_full(
-            GcTriggerKind::SurvivorPromotionBytes,
-            copying,
-            moves,
-            prev_in_alloc,
-        ) {
-            return outcome;
-        }
+        // R-ESCALATION-IS-SYNC: the handoff is due only with the band at its
+        // threshold, so the arm's headroom is 0 (R-AT-THRESHOLD-IS-SYNC).
         let outcome = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(
             GcTriggerKind::SurvivorPromotionBytes,
         ));
@@ -583,11 +577,14 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
     // only a full mark-sweep reclaims stubs. Escalate to a full once the arena's
     // live bytes exceed K× the last full's live set (belt-and-suspenders for
     // callers that reach a minor outside the budgeted pressure path).
+    // R-ESCALATION-IS-SYNC: the growth arm is asked only here, where it is due,
+    // so its headroom is 0 (R-AT-THRESHOLD-IS-SYNC): the synchronous full. A
+    // budgeted full opened here would promote into fresh blocks until its sweep
+    // ends, on top of the dead bytes it was started to reclaim.
     if may_escalate && arena_growth_full_escalation_due() {
-        if let Some(outcome) =
-            policy::gc_minor_try_open_escalated_full(trigger.kind, copying, moves, prev_in_alloc)
-        {
-            return outcome;
+        #[cfg(test)]
+        if policy::budgeted_test::ESCALATION_OPENS_SABOTAGED.with(std::cell::Cell::get) {
+            return policy::test_open_escalated_full(prev_in_alloc);
         }
         let outcome =
             gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(trigger.kind));
@@ -2073,6 +2070,15 @@ pub(crate) use ephemeron::weak_collection_store_barrier;
 /// Run before a fixture allocates JS objects or enters a destructive GC window.
 #[doc(hidden)]
 pub fn initialize_runtime_fixture() {
+    std::thread_local! {
+        static FIXTURE_BORN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    // Idempotent per thread, like gc_init: the birth allocates, and a test
+    // thread reaches it from its first allocation as well as from the fixture.
+    // The latch is taken first so the allocations of the birth do not re-enter.
+    if FIXTURE_BORN.with(|c| c.replace(true)) {
+        return;
+    }
     gc_init();
     crate::object::static_shapes::js_shape_run_static_seed();
 }

@@ -144,6 +144,15 @@ fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
     let mut stdlib = Vec::new();
     walk(&root.join("perry-stdlib/src"), &mut stdlib);
     for s in &stdlib {
+        // `deliver_worker_message`: `let event = b"<name>"`, then
+        // `os::js_process_emit(event, [args])`.
+        if s.contains("os::js_process_emit(event_bits, args)") {
+            let mut rest = s.as_str();
+            while let Some(i) = rest.find("let event = b\"") {
+                rest = &rest[i + "let event = b\"".len()..];
+                found.insert(rest[..rest.find('"').unwrap()].to_string());
+            }
+        }
         if s.contains("call_process_method(\n        b\"emit\"")
             || s.contains("call_process_method(b\"emit\"")
         {
@@ -159,4 +168,90 @@ fn the_rule_covers_every_event_the_runtime_emits_with_arguments() {
         .map(|s| s.to_string())
         .collect();
     assert_eq!(found, cases);
+}
+
+/// A `message` listener under advanced IPC (`serialization: "advanced"`,
+/// chosen by the parent process) and a `workerMessage` listener get a
+/// structured clone (`%ProcessEventClone%`): a Date may arrive, so a read of
+/// `getTime` on the argument has a Date receiver. `workerMessage`'s second
+/// argument is the sender's thread id.
+#[test]
+fn a_message_listener_is_handed_a_structured_clone() {
+    for event in ["message", "workerMessage"] {
+        let src = format!(
+            r#"
+            const seen: any[] = [];
+            process.on("{event}", (m: any, from: any) => {{ seen.push(m.getTime, from); }});
+            console.log(seen.length);
+        "#
+        );
+        let pf = facts(&src);
+        let rs = reads(&pf, "getTime");
+        assert!(!rs.is_empty(), "{event}: no read\n{}", pf.dump_text());
+        for s in rs {
+            assert!(
+                s.receivers.iter().any(|r| r.contains("Date")),
+                "{event}: {:?} top={}\n{}",
+                s.receivers,
+                s.top,
+                pf.dump_text()
+            );
+        }
+    }
+}
+
+/// `process.emitWarning(w)` hands `w` itself to the `warning` listeners
+/// (env_misc.rs `js_process_emit_warning`), in the direct form and through
+/// the member's value: the listener's parameter holds the program's object,
+/// what it writes there is a value of the object's field, and nothing
+/// unknown runs.
+#[test]
+fn a_warning_listener_is_handed_the_programs_warning() {
+    for emit in [
+        "process.emitWarning(w);",
+        "const { emitWarning } = process; emitWarning(w);",
+    ] {
+        let src = format!(
+            r#"
+            class Notice extends Error {{ n: any = 1; }}
+            const w = new Notice("x");
+            process.on("warning", (e: any) => {{ e.n = "two"; }});
+            {emit}
+            setTimeout(() => console.log(w.n), 1);
+        "#
+        );
+        let stops = stop_blocks(&src);
+        assert!(stops.is_empty(), "{emit}: {stops:#?}");
+        let pf = facts(&src);
+        let n = field(tmpl(&pf, "Notice"), "n");
+        assert!(
+            !n.kind.top
+                && n.kind.prims & crate::model::prim::STR != 0
+                && n.kind.prims & crate::model::prim::NUM != 0,
+            "{emit}: {:?}\n{}",
+            n.kind,
+            pf.dump_text()
+        );
+    }
+}
+
+/// Only a `warning` listener (or one of a computed event) gets the warning:
+/// a signal listener's parameter does not hold it.
+#[test]
+fn a_signal_listener_is_handed_no_warning() {
+    let src = r#"
+        class Notice extends Error { n: any = 1; }
+        const w = new Notice("x");
+        process.on("SIGTERM", (e: any) => { e.n = "two"; });
+        process.emitWarning(w);
+        console.log(w.n);
+    "#;
+    let pf = facts(src);
+    let n = field(tmpl(&pf, "Notice"), "n");
+    assert!(
+        !n.kind.top && n.kind.prims & crate::model::prim::STR == 0,
+        "{:?}\n{}",
+        n.kind,
+        pf.dump_text()
+    );
 }

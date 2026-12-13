@@ -345,6 +345,7 @@ mod tests {
     }
 }
 
+pub mod cteval;
 pub mod families;
 mod realm_exports;
 #[cfg(test)]

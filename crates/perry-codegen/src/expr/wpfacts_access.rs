@@ -766,7 +766,43 @@ pub(crate) fn prove(
                 Ok(None) => {}
             }
         }
-        let Some(name) = class_name_of(ctx, cid) else {
+        let name = class_name_of(ctx, cid);
+        // An object-literal class another module declares: no parent, no
+        // accessor, no private element, and a constructor that only stores
+        // its keys (`ProgramLayouts::literal_keys`). Its birth rep is that
+        // module's: a slot that only ever holds Numbers takes a canonical
+        // double on a boxed and on an F64 lane; another store needs the rep.
+        let foreign = if name.is_none() {
+            ctx.program_layouts.literal_slot(cid, property)
+        } else {
+            None
+        };
+        if let Some(idx) = foreign {
+            if idx != f.slot || f.reserved {
+                crate::fallback_diag::refuse("facts slot disagrees with the literal's layout");
+                return None;
+            }
+            if access != Access::Get
+                && (f.kind_mask != K_NUM || crate::codegen::key_may_be_constfn_at(property, idx))
+            {
+                crate::fallback_diag::refuse("store to another module's literal needs its rep");
+                return None;
+            }
+            slot.get_or_insert(idx);
+            slots.push(idx);
+            kind_mask |= f.kind_mask;
+            ta_stable &= f.ta_stable;
+            ta_kind = match ta_kind {
+                None => Some(f.ta_kind),
+                Some(k) if k == f.ta_kind => Some(k),
+                Some(_) => Some(None),
+            };
+            all_f64 = false;
+            any_f64 |= f.kind_mask == K_NUM;
+            names.push(format!("class#{cid}"));
+            continue;
+        }
+        let Some(name) = name else {
             crate::fallback_diag::refuse("receiver class is absent from codegen class metadata");
             if crate::fallback_diag::enabled() {
                 let family = ctx.program_layouts.families.contains_key(&cid);

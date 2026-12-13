@@ -561,6 +561,7 @@ unsafe fn method_key_of_string_ref<'a>(
     }
 }
 
+crate::cteval!(dispatch);
 /// Static-name compiled callsites pass an immutable AOT descriptor rather than
 /// a thread-local heap pointer. The runtime resolves it to its read-only byte
 /// slice while preserving the existing dispatch tower.
@@ -1250,6 +1251,7 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
     )
 }
 
+crate::cteval!(dispatch);
 #[unsafe(no_mangle)]
 // Dynamic native calls may synchronously throw from the selected module
 // implementation. Keep this bridge unwind-capable so a generated caller's JS

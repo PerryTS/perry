@@ -386,12 +386,12 @@ fn test_finreg_callback_unregistering_a_queued_cell_cancels_it() {
     register_dying(1.0, first);
     register_dying(2.0, second);
     let _ = gc_collect_minor();
-    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 2);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(rooted_registry()),
         vec![Queued, Queued]
     );
-    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 2);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
     crate::promise::js_promise_run_microtasks_event_loop();
     assert_eq!(
         cleanup_calls(),
@@ -520,14 +520,13 @@ fn test_finreg_drain_rebuilds_a_registry_once_its_removed_cells_are_half() {
         register_dying(10.0 + held as f64, undefined());
     }
     let _ = gc_collect_minor();
-    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 8);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
     crate::promise::js_promise_run_microtasks_event_loop();
     assert_eq!(cleanup_calls(), 8);
-    let mut states = vec![Live, Live];
-    states.extend([Removed; 8]);
+    // The job ends with one rebuild: its 8 removed cells are more than half.
     assert_eq!(
         crate::weakref::test_support::finreg_cell_states(rooted_registry()),
-        states
+        vec![Live, Live]
     );
 
     register_dying(20.0, undefined());
@@ -543,4 +542,143 @@ fn test_finreg_drain_rebuilds_a_registry_once_its_removed_cells_are_half() {
         crate::weakref::test_support::finreg_cell_states(rooted_registry()),
         vec![Live, Live, Removed]
     );
+}
+
+// ---------------------------------------------------------------------------
+// R-REGISTRY-JOB: one cleanup job per registry (spec
+// HostEnqueueFinalizationRegistryCleanupJob), not one tick per cell.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static HELD_SEEN: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn held_seen() -> Vec<f64> {
+    HELD_SEEN.with(|seen| seen.borrow().clone())
+}
+
+extern "C" fn recording_finreg_callback(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    held: f64,
+) -> f64 {
+    CLEANUP_CALLS.with(|calls| calls.set(calls.get() + 1));
+    HELD_SEEN.with(|seen| seen.borrow_mut().push(held));
+    undefined()
+}
+
+/// The first callback drops the target rooted in shadow slot 2 and collects.
+extern "C" fn collecting_finreg_callback(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    held: f64,
+) -> f64 {
+    recording_finreg_callback(closure, this, held);
+    if cleanup_calls() == 1 {
+        js_shadow_slot_set(2, crate::value::TAG_UNDEFINED);
+        crate::gc::js_gc_collect();
+    }
+    undefined()
+}
+
+fn make_recording_finreg(callback: *const crate::closure::JsFunctionInfo) {
+    HELD_SEEN.with(|seen| seen.borrow_mut().clear());
+    make_rooted_finreg_calling(callback);
+}
+
+/// Register a dying target in the registry rooted in shadow slot `slot`.
+fn register_dying_in(slot: u32, held: f64) {
+    let target = crate::object::js_object_alloc(0, 0);
+    crate::weakref::js_finreg_register(
+        f64::from_bits(js_shadow_slot_get(slot)),
+        f64::from_bits(object_bits(target)),
+        held,
+        undefined(),
+    );
+}
+
+/// Three dead cells: one pending job, one tick, every cell delivered in that
+/// tick, newest first (V8's usual order), and the job leaves nothing behind.
+#[test]
+fn test_finreg_registry_job_delivers_every_recorded_cell_in_one_tick() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    make_recording_finreg(crate::fn_info!(recording_finreg_callback, 1));
+    for held in [1.0, 2.0, 3.0] {
+        register_dying(held, undefined());
+    }
+    let _ = gc_collect_minor();
+    assert_eq!(
+        crate::weakref::pending_finalization_jobs_count(),
+        1,
+        "one job for the registry, not one per cell"
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+    assert_eq!(
+        crate::builtins::drain_queued_microtasks_count(),
+        1,
+        "one tick"
+    );
+    assert_eq!(held_seen(), vec![3.0, 2.0, 1.0]);
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        Vec::new(),
+        "the job rebuilds the array once its removed cells are half of it"
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 0);
+}
+
+/// Two registries with dead cells: each drain delivers one registry's job, so
+/// the second one waits for the next drain (Node runs one task per registry,
+/// with the first one's ticks and microtasks in between).
+#[test]
+fn test_finreg_two_registries_take_one_drain_each() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    make_recording_finreg(crate::fn_info!(recording_finreg_callback, 1));
+    let cb = crate::closure::js_closure_alloc(crate::fn_info!(recording_finreg_callback, 1), 0);
+    let second = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(cb as usize)));
+    js_shadow_slot_set(1, object_bits(second));
+    register_dying_in(0, 1.0);
+    register_dying_in(1, 10.0);
+    register_dying_in(0, 2.0);
+    register_dying_in(1, 20.0);
+    let _ = gc_collect_minor();
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 2);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
+    assert_eq!(crate::builtins::drain_queued_microtasks_count(), 1);
+    let first = held_seen();
+    assert!(
+        first == vec![2.0, 1.0] || first == vec![20.0, 10.0],
+        "one registry's cells, all of them: {first:?}"
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::builtins::drain_queued_microtasks_count(), 1);
+    assert_eq!(cleanup_calls(), 4);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+}
+
+/// A collection inside a cleanup callback that finds another cell of the same
+/// registry dead: that cell runs in the same job (Node: before the callback's
+/// microtasks), and no second job is left pending.
+#[test]
+fn test_finreg_cell_recorded_during_the_job_runs_in_that_job() {
+    let _guard = CopyingNurseryTestGuard::new(3);
+    make_recording_finreg(crate::fn_info!(collecting_finreg_callback, 1));
+    let kept = rooted_object(2);
+    crate::weakref::js_finreg_register(rooted_registry(), kept, 9.0, undefined());
+    register_dying(1.0, undefined());
+    register_dying(2.0, undefined());
+    let _ = gc_collect_minor();
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live, Queued, Queued]
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::builtins::drain_queued_microtasks_count(), 1);
+    let mut seen = held_seen();
+    seen.sort_by(f64::total_cmp);
+    assert_eq!(seen, vec![1.0, 2.0, 9.0]);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 0);
 }

@@ -38,37 +38,48 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 // the process-global handles resolve to per-agent atomics and are scanned in
 // `object/mod.rs::scan_object_cache_roots_mut` (#8002).
 crate::perry_thread_local! {
-    static ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ARRAY_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static MAP_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static SET_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static STRING_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static REGEXP_STRING_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static ITERATOR_HELPER_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static ARRAY_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static MAP_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static SET_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static STRING_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static REGEXP_STRING_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
+    pub(crate) static ITERATOR_HELPER_PROTOTYPE_PTR_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
+    pub(crate) static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT: AtomicI64 =
+        const { AtomicI64::new(0) };
 }
 
-pub(crate) static ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
+pub(crate) static ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<ITERATOR_PROTOTYPE_PTR_SLOT> =
     super::RealmAtomicI64::new(&ITERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static ARRAY_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&ARRAY_ITERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static MAP_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&MAP_ITERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static SET_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&SET_ITERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static STRING_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&STRING_ITERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static REGEXP_STRING_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&REGEXP_STRING_ITERATOR_PROTOTYPE_PTR_SLOT);
-pub(crate) static ITERATOR_HELPER_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&ITERATOR_HELPER_PROTOTYPE_PTR_SLOT);
-pub(crate) static WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static ARRAY_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    ARRAY_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&ARRAY_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static MAP_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    MAP_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&MAP_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static SET_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    SET_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&SET_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static STRING_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    STRING_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&STRING_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static REGEXP_STRING_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    REGEXP_STRING_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&REGEXP_STRING_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static ITERATOR_HELPER_PROTOTYPE_PTR: super::RealmAtomicI64<
+    ITERATOR_HELPER_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&ITERATOR_HELPER_PROTOTYPE_PTR_SLOT);
+pub(crate) static WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&WRAP_FOR_VALID_ITERATOR_PROTOTYPE_PTR_SLOT);
 /// `%URLSearchParamsIteratorPrototype%`, built on the first URLSearchParams
 /// iterator ([`ensure_url_search_params_iterator_prototype`]).
-pub(crate) static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64 =
-    super::RealmAtomicI64::new(&URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT);
+pub(crate) static URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR: super::RealmAtomicI64<
+    URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT,
+> = super::RealmAtomicI64::new(&URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR_SLOT);
 
 /// Sticky per-family siblings of `PERRY_ARRAY_ITERATION_NOT_PRISTINE`: the
 /// Map / Set / String iterator PROTOTYPE object escaped to user code, so
@@ -607,15 +618,17 @@ pub(crate) fn iterator_prototype_for_class_id(class_id: u32) -> Option<f64> {
     ensure_iterator_prototypes();
     let slot = match class_id {
         crate::array::ARRAY_ITERATOR_CLASS_ID | crate::buffer::BUFFER_ITERATOR_CLASS_ID => {
-            &ARRAY_ITERATOR_PROTOTYPE_PTR
+            ARRAY_ITERATOR_PROTOTYPE_PTR.erase()
         }
-        crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => &MAP_ITERATOR_PROTOTYPE_PTR,
-        crate::collection_iter_object::SET_ITERATOR_CLASS_ID => &SET_ITERATOR_PROTOTYPE_PTR,
-        crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
-        crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
-        crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
+        crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => MAP_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::collection_iter_object::SET_ITERATOR_CLASS_ID => SET_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::string::STRING_ITERATOR_CLASS_ID => STRING_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => {
+            REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase()
+        }
+        crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => ITERATOR_HELPER_PROTOTYPE_PTR.erase(),
         crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
-            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR
+            URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.erase()
         }
         _ => return None,
     };
@@ -670,15 +683,17 @@ pub(crate) fn attach_iterator_prototype(obj_ptr: *mut ObjectHeader, class_id: u3
     ensure_iterator_prototypes();
     let slot = match class_id {
         crate::array::ARRAY_ITERATOR_CLASS_ID | crate::buffer::BUFFER_ITERATOR_CLASS_ID => {
-            &ARRAY_ITERATOR_PROTOTYPE_PTR
+            ARRAY_ITERATOR_PROTOTYPE_PTR.erase()
         }
-        crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => &MAP_ITERATOR_PROTOTYPE_PTR,
-        crate::collection_iter_object::SET_ITERATOR_CLASS_ID => &SET_ITERATOR_PROTOTYPE_PTR,
-        crate::string::STRING_ITERATOR_CLASS_ID => &STRING_ITERATOR_PROTOTYPE_PTR,
-        crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => &REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
-        crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => &ITERATOR_HELPER_PROTOTYPE_PTR,
+        crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => MAP_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::collection_iter_object::SET_ITERATOR_CLASS_ID => SET_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::string::STRING_ITERATOR_CLASS_ID => STRING_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::regex::REGEXP_STRING_ITERATOR_CLASS_ID => {
+            REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase()
+        }
+        crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID => ITERATOR_HELPER_PROTOTYPE_PTR.erase(),
         crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => {
-            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR
+            URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.erase()
         }
         _ => return,
     };
@@ -785,21 +800,21 @@ pub(crate) unsafe fn call_overridden_iterator_next(
     if ITERATOR_PROTOTYPE_PTR.load(Ordering::Acquire) == 0 {
         return None;
     }
-    let (slot, canonical): (&crate::object::RealmAtomicI64, *const u8) = match class_id {
+    let (slot, canonical): (crate::object::RealmAtomicI64Ref, *const u8) = match class_id {
         crate::array::ARRAY_ITERATOR_CLASS_ID => (
-            &ARRAY_ITERATOR_PROTOTYPE_PTR,
+            ARRAY_ITERATOR_PROTOTYPE_PTR.erase(),
             array_iterator_next_thunk as *const u8,
         ),
         crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => (
-            &MAP_ITERATOR_PROTOTYPE_PTR,
+            MAP_ITERATOR_PROTOTYPE_PTR.erase(),
             map_iterator_next_thunk as *const u8,
         ),
         crate::collection_iter_object::SET_ITERATOR_CLASS_ID => (
-            &SET_ITERATOR_PROTOTYPE_PTR,
+            SET_ITERATOR_PROTOTYPE_PTR.erase(),
             set_iterator_next_thunk as *const u8,
         ),
         crate::string::STRING_ITERATOR_CLASS_ID => (
-            &STRING_ITERATOR_PROTOTYPE_PTR,
+            STRING_ITERATOR_PROTOTYPE_PTR.erase(),
             string_iterator_next_thunk as *const u8,
         ),
         _ => return None,
@@ -1190,23 +1205,23 @@ unsafe fn iterator_family_owner(
     let (canonical, family_root) = match (*obj).class_id {
         crate::array::ARRAY_ITERATOR_CLASS_ID | crate::buffer::BUFFER_ITERATOR_CLASS_ID => (
             array_iterator_next_thunk as *const u8,
-            &ARRAY_ITERATOR_PROTOTYPE_PTR,
+            ARRAY_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         crate::collection_iter_object::MAP_ITERATOR_CLASS_ID => (
             map_iterator_next_thunk as *const u8,
-            &MAP_ITERATOR_PROTOTYPE_PTR,
+            MAP_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         crate::collection_iter_object::SET_ITERATOR_CLASS_ID => (
             set_iterator_next_thunk as *const u8,
-            &SET_ITERATOR_PROTOTYPE_PTR,
+            SET_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         crate::string::STRING_ITERATOR_CLASS_ID => (
             string_iterator_next_thunk as *const u8,
-            &STRING_ITERATOR_PROTOTYPE_PTR,
+            STRING_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID => (
             url_search_params_iterator_next_thunk as *const u8,
-            &URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR,
+            URL_SEARCH_PARAMS_ITERATOR_PROTOTYPE_PTR.erase(),
         ),
         _ => return None,
     };

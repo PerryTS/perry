@@ -729,6 +729,9 @@ fn indexed_owner(g: &Gen, nodes: &[NodeId]) -> Option<IndexedOwner> {
 /// both sorted by id.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleBindings {
+    /// The module's import names that are one `const` of another module, each
+    /// with the local id its facts are under (`imported_consts`).
+    pub imported_consts: Vec<crate::ImportedConst>,
     pub locals: Vec<(u32, BindingFacts)>,
     pub this_of: Vec<(u32, BindingFacts)>,
     /// TRUNC-ONLY locals (`trunc_locals`), sorted: the driver makes each of
@@ -812,6 +815,10 @@ pub struct ModuleBindings {
     /// Sorted.
     pub method_sites: Vec<(perry_hir::folded_call::Site, String, u16)>,
     pub quiet_elements: Vec<u32>,
+    /// Typed-array element sites (`ta_elements`, R-TA-SITE): by
+    /// `element_offset`, the one owner kind every receiver value has at
+    /// every copy. Sorted.
+    pub ta_elements: Vec<(u32, u8)>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at
@@ -999,8 +1006,8 @@ fn facts_of(g: &Gen, nodes: &[NodeId]) -> BindingFacts {
     for (i, &n) in nodes.iter().enumerate() {
         let node = &m.nodes[n as usize];
         out.prims |= node.prim;
-        out.int_demand |= node.int_demand;
-        out.zero_tol |= node.zs_tol;
+        out.int_demand |= node.int_demand();
+        out.zero_tol |= node.zs_tol();
         if i == 0 {
             range = node.range;
             unbounded = range.is_top() || range.is_empty();
@@ -1248,11 +1255,11 @@ pub(crate) fn tok_arr_rep(m: &Model, t: Tok, tm: u32, hole_free: bool) -> ArrRep
 /// (`Model::num_fields`), which feed the element node, so its demand lands
 /// there; with I32 at rest on (PR B, `rest_elems`) that demand counts too.
 pub(crate) fn elem_demand(m: &Model, t: Tok, node: &crate::model::Node) -> bool {
-    node.int_demand
+    node.int_demand()
         || m.rest_elems
             && m.num_fields
                 .get(&t)
-                .is_some_and(|&n| m.nodes[n as usize].int_demand)
+                .is_some_and(|&n| m.nodes[n as usize].int_demand())
 }
 
 /// The Number representation of what `nodes` hold together (a field over
@@ -1272,7 +1279,7 @@ pub(crate) fn number_rep_of_nodes(m: &Model, nodes: &[NodeId]) -> Rep {
         }
         values |= node.prim != 0;
         range = range.join(node.range);
-        demand |= node.int_demand;
+        demand |= node.int_demand();
     }
     if !values {
         return Rep::Boxed;
@@ -1348,7 +1355,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                             } else if nd.range.is_empty() {
                                 "none".to_string()
                             } else {
-                                format!("[{},{}]", nd.range.lo, nd.range.hi)
+                                format!("[{},{}]", { nd.range.lo }, { nd.range.hi })
                             };
                             format!("{:#x}/{}/{r}", nd.prim, nd.pts.to_sorted().len())
                         })
@@ -1366,7 +1373,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                     ));
                 }
             }
-            if !(matches!(b.rep, Rep::F64 | Rep::I32) || b.int_range.is_some() || node.int_use) {
+            if !(matches!(b.rep, Rep::F64 | Rep::I32) || b.int_range.is_some() || node.int_use()) {
                 continue;
             }
             let range = b
@@ -1380,7 +1387,7 @@ pub(crate) fn rep_probe(g: &Gen) -> Vec<String> {
                 b.prims,
                 (b.other || !b.class_ids.is_empty()) as u8,
                 b.int_demand as u8,
-                node.int_use as u8,
+                node.int_use() as u8,
             ));
         }
     }
@@ -1419,8 +1426,8 @@ fn rest_probe(m: &Model) -> Vec<String> {
                 prims |= node.prim;
                 other |= !node.pts.is_empty();
                 range = range.join(node.range);
-                demand |= node.int_demand;
-                zsign |= node.zsign;
+                demand |= node.int_demand();
+                zsign |= node.zsign();
             }
             if prims & crate::model::prim::NUM == 0 {
                 return None;
@@ -1428,7 +1435,7 @@ fn rest_probe(m: &Model) -> Vec<String> {
             let range = if range.is_top() || range.is_empty() {
                 "top".to_string()
             } else {
-                format!("[{},{}]", range.lo, range.hi)
+                format!("[{},{}]", { range.lo }, { range.hi })
             };
             Some(format!(
                 "# rest {what} prims={prims:#x} other={} range={range} demand={} zsign={}",

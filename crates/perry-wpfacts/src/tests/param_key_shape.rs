@@ -42,7 +42,7 @@ fn program(decls: &str, calls: &str) -> String {
 
 /// Is `obj.len()` proven?
 fn len_proven(program: &str) -> bool {
-    proven(&call_of(&facts(program), "len").verdict)
+    proven(&call_of(&facts_allow_proto(program), "len").verdict)
 }
 
 fn proven_with(decls: &str, calls: &str) -> bool {
@@ -106,12 +106,12 @@ fn a_call_passing_proto_gives_the_prototype() {
 /// Only a computed key whose known strings include "__proto__" can give
 /// the prototype (DECISIONS 217). Check the same path with both keys.
 fn check_setter_key(program_for: impl Fn(&str) -> String) {
-    let ordinary = facts(&program_for("String(process.argv[2])"));
+    let ordinary = facts_allow_proto(&program_for("String(process.argv[2])"));
     let call = call_of(&ordinary, "len");
     assert_eq!(call.verdict, Verdict::T0Mono);
     assert!(matches!(call.targets.as_slice(), [t] if t.starts_with("t.ts:V::len#")));
 
-    let relink = facts(&program_for("Math.random() < 0.5 ? '__proto__' : 'field'"));
+    let relink = facts_allow_proto(&program_for("Math.random() < 0.5 ? '__proto__' : 'field'"));
     let call = call_of(&relink, "len");
     assert!(
         matches!(&call.verdict, Verdict::No(reason) if reason.starts_with("escape:")),

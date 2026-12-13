@@ -22,6 +22,7 @@ pub mod eval_classifier;
 pub mod fn_proto;
 pub mod folded_call;
 pub mod fx;
+pub mod imported_globals;
 pub mod ir;
 pub mod js_transform;
 pub(crate) mod jsx;
@@ -47,6 +48,7 @@ pub fn is_typescript_source(path: &std::path::Path) -> bool {
 pub mod namespace_pairs;
 pub mod patched_builtins;
 pub mod private_names;
+pub mod proto_key;
 pub mod solid_jsx;
 pub mod source_remap;
 pub mod stable_hash;
@@ -62,7 +64,7 @@ pub use analysis::{
 };
 pub use audit::{audit_module, AuditManifest, ModuleAudit};
 pub use capability::{audit_module_capabilities, CapabilityPolicy, CapabilityViolation};
-pub use class_accessors::ClassAccessorNames;
+pub use class_accessors::{ClassAccessorNames, ImportedClassAccessors, ImportedClassFields};
 pub use deferral::{arm_deferral_sink, disarm_deferral_sink, try_defer_refusal, DeferredRefusal};
 pub use dynamic_import::{
     collect_dynamic_import_local_candidate_literals, collect_dynamic_import_param_literals,
@@ -99,8 +101,9 @@ pub use lower::{
 pub use monomorph::{monomorphize_module, monomorphize_modules};
 pub use native_profile::exported_native_pod_abi;
 pub use patched_builtins::proto_census::{
-    install_lowering_census as install_lowering_proto_census, scan_module as scan_proto_census,
-    ProtoCensus,
+    install_lowering_census as install_lowering_proto_census,
+    install_lowering_census_linked as install_lowering_proto_census_linked,
+    scan_module as scan_proto_census, ProtoCensus,
 };
 pub use patched_builtins::{
     clear_patched_builtins, patched_prototype_methods, scan_module as scan_patched_builtins,

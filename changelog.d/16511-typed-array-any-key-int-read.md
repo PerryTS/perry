@@ -1,0 +1,1 @@
+- Codegen: an any-key byte-view read in an int context takes the typed-array keyed get (length, byteLength, numeric strings no longer read as 0); a DataView/ArrayBuffer numeric-string key reads undefined (#16511).

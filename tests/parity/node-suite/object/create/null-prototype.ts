@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // #1175: Object.create(null) must be observable as a null-prototype object,
 // independently from querystring.parse.
 const dict: any = Object.create(null);

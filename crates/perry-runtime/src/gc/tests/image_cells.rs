@@ -591,6 +591,150 @@ fn knockout_the_arming_reconstruct_loses_a_store_made_before_arming() {
 // (c) adding a key: shape transition and overflow storage on the heap
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Weak references: an immortal cell is never cleared or finalized
+// ---------------------------------------------------------------------------
+
+/// A symbol cell of the realm image, as codegen emits a runtime layout's
+/// symbol key (`ATOM_KIND_IMAGE_SYMBOL`: node's `kCapture` on
+/// `EventEmitter.prototype` is one a program can read).
+#[repr(C, align(8))]
+struct ImageSymbolCell {
+    gc: GcHeader,
+    symbol: crate::symbol::SymbolHeader,
+}
+
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows")),
+    unsafe(link_section = "perry_realm")
+)]
+static mut WEAK_IMAGE_SYMBOL: ImageSymbolCell = ImageSymbolCell {
+    gc: GcHeader {
+        obj_type: GC_TYPE_SYMBOL,
+        gc_flags: IMAGE_FLAGS,
+        _reserved: 0,
+        size: (GC_HEADER_SIZE + std::mem::size_of::<crate::symbol::SymbolHeader>()) as u32,
+    },
+    symbol: crate::symbol::SymbolHeader {
+        magic: crate::symbol::SYMBOL_MAGIC,
+        registered: 0,
+        description: std::ptr::null_mut(),
+        id: 0x1A6E,
+    },
+};
+
+/// The immortal targets a program can hold weakly: an image object, an image
+/// symbol and a runtime symbol of the process symbol space.
+fn immortal_weak_targets() -> [(&'static str, u64); 3] {
+    let image_symbol = unsafe { std::ptr::addr_of!(WEAK_IMAGE_SYMBOL.symbol) } as usize;
+    assert!(crate::value::addr_class::realm::is_image_object(
+        image_symbol
+    ));
+    let space_symbol = crate::symbol::persistent_symbol("kImgWeak") as usize;
+    assert!(!crate::value::addr_class::realm::is_image_object(
+        space_symbol
+    ));
+    [
+        ("image object", POINTER_TAG | object_user() as u64),
+        ("image symbol", POINTER_TAG | image_symbol as u64),
+        ("space symbol", POINTER_TAG | space_symbol as u64),
+    ]
+}
+
+extern "C" fn weak_cleanup(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _held: f64,
+) -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// What survives of `target` in a program's three weak holders after one
+/// `collector` run: (WeakRef still derefs to it, the WeakMap entry keyed by it
+/// still holds its young string value, a FinalizationRegistry cleanup job was
+/// queued for it).
+fn weak_holders_after(target: u64, collector: Collector) -> (bool, bool, bool) {
+    let frame = js_shadow_frame_push(3);
+    let weak = crate::weakref::js_weakref_new(f64::from_bits(target));
+    js_shadow_slot_set(0, ptr_bits(weak as usize));
+    let map = crate::weakref::js_weakmap_new();
+    js_shadow_slot_set(1, ptr_bits(map as usize));
+    crate::weakref::js_weakmap_set(
+        f64::from_bits(ptr_bits(map as usize)),
+        f64::from_bits(target),
+        f64::from_bits(young_payload("held-by-an-immortal-key")),
+    );
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(weak_cleanup, 1), 0);
+    let registry = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(callback as usize)));
+    js_shadow_slot_set(2, ptr_bits(registry as usize));
+    crate::weakref::js_finreg_register(
+        f64::from_bits(ptr_bits(registry as usize)),
+        f64::from_bits(target),
+        f64::from_bits(crate::value::TAG_TRUE),
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    );
+    let jobs = crate::weakref::pending_finalization_jobs_count();
+
+    collect(collector);
+
+    let weak = f64::from_bits(js_shadow_slot_get(0));
+    let map = f64::from_bits(js_shadow_slot_get(1));
+    let kept = crate::weakref::js_weakref_deref(weak).to_bits() == target;
+    let value = crate::weakref::js_weakmap_get(map, f64::from_bits(target)).to_bits();
+    let entry = value & TAG_MASK == STRING_TAG && names_live_object(value);
+    if entry {
+        unsafe { assert_string_slot(value, "held-by-an-immortal-key") };
+    }
+    let finalized = crate::weakref::pending_finalization_jobs_count() > jobs;
+    js_shadow_frame_pop(frame);
+    (kept, entry, finalized)
+}
+
+/// An immortal cell is never collected, so every collector keeps it as a
+/// WeakRef referent and as a live WeakMap key (whose value it keeps), and none
+/// finalizes it: the minor and the full give the same answer.
+#[test]
+fn an_immortal_weak_target_is_never_cleared_or_finalized_by_any_collector() {
+    let _image = ImageFixture::take();
+    let _quiet = quiet();
+    for collector in EVERY_COLLECTOR {
+        for (name, target) in immortal_weak_targets() {
+            assert_eq!(
+                weak_holders_after(target, collector),
+                (true, true, false),
+                "{collector:?} must keep the {name} in every weak holder and never finalize it"
+            );
+        }
+    }
+}
+
+/// The twin: with the old predicate (only a well-known symbol kept) a full
+/// collection clears the immortal target, drops its WeakMap value and queues
+/// its finalizer, while a copying minor still keeps it.
+#[test]
+fn knockout_the_weak_rule_clears_an_immortal_target_in_a_full_collection() {
+    let _image = ImageFixture::take();
+    let _quiet = quiet();
+    let _knock = sabotage::Guard::arm(sabotage::WEAK);
+    for (name, target) in immortal_weak_targets() {
+        for collector in [Collector::FullMarkSweep, Collector::BudgetedFull] {
+            assert_eq!(
+                weak_holders_after(target, collector),
+                (false, false, true),
+                "with the weak rule knocked out, {collector:?} should clear the {name}"
+            );
+        }
+        assert_eq!(
+            weak_holders_after(target, Collector::CopyingMinor),
+            (true, true, false),
+            "the copying minor keeps the {name} even without the rule"
+        );
+    }
+}
+
 #[test]
 fn adding_keys_to_the_image_object_survives_every_collector() {
     let _image = ImageFixture::take();
@@ -646,6 +790,7 @@ fn an_image_object_on_a_seeded_shape_needs_no_visit_to_survive_full_collections(
     // seed's image cell as its canonical list instead of publishing a heap
     // list the seed would have to share.
     crate::test_support::bootstrap_test_thread();
+    crate::gc::initialize_runtime_fixture();
     let word = super::image_seeds::install_value_done_seed(0x305);
     let _image = ImageFixture::take();
     let _quiet = quiet();
@@ -1365,3 +1510,386 @@ mod under_a_host_heap {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// (e) an image Array grown past its capacity: an immortal forwarding stub
+// whose forwarding word is a root of every collection (CTEVAL: a module's
+// imaged `point` takes `point.push(3)`)
+// ---------------------------------------------------------------------------
+
+#[repr(C, align(8))]
+struct ArrayCellFixture {
+    gc: GcHeader,
+    array: crate::array::ArrayHeader,
+    slots: [u64; 2],
+}
+
+const ARRAY_CELL: u32 =
+    (GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>() + 16) as u32;
+
+/// Parked like the object cell (see `PARKED`) until a test takes it.
+const fn array_cell() -> ArrayCellFixture {
+    ArrayCellFixture {
+        gc: GcHeader {
+            obj_type: PARKED,
+            gc_flags: IMAGE_FLAGS,
+            _reserved: GC_LAYOUT_SIDE_MASK | GC_LAYOUT_ALL_POINTERS,
+            size: ARRAY_CELL,
+        },
+        array: crate::array::ArrayHeader {
+            length: 2,
+            capacity: 2,
+            named: std::ptr::null_mut(),
+            ek_prefix: 0,
+            ek_kind: 0,
+        },
+        slots: [crate::value::TAG_UNDEFINED; 2],
+    }
+}
+
+/// A CTEVAL program cell: only those grow (a realm cell is static).
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows")),
+    unsafe(link_section = "perry_program")
+)]
+static mut GROW_CELL: ArrayCellFixture = array_cell();
+
+fn grow_cell() -> *mut ArrayCellFixture {
+    std::ptr::addr_of_mut!(GROW_CELL)
+}
+fn grow_header() -> *mut GcHeader {
+    unsafe { std::ptr::addr_of_mut!((*grow_cell()).gc) }
+}
+fn grow_user() -> *mut crate::array::ArrayHeader {
+    unsafe { std::ptr::addr_of_mut!((*grow_cell()).array) }
+}
+
+/// The image plus a live `[1, 2]` Array cell at capacity; restored (parked,
+/// unforwarded) on drop, before the image fixture forgets its set.
+struct GrowCell {
+    _image: ImageFixture,
+}
+
+impl GrowCell {
+    fn take() -> Self {
+        let image = ImageFixture::take();
+        unsafe {
+            *grow_cell() = array_cell();
+            (*grow_cell()).gc.obj_type = GC_TYPE_ARRAY;
+            (*grow_cell()).slots = [1.0f64.to_bits(), 2.0f64.to_bits()];
+        }
+        Self { _image: image }
+    }
+}
+
+impl Drop for GrowCell {
+    fn drop(&mut self) {
+        unsafe { *grow_cell() = array_cell() };
+    }
+}
+
+fn forwarding_word() -> usize {
+    unsafe {
+        assert_ne!((*grow_header()).gc_flags & GC_FLAG_FORWARDED, 0);
+        forwarding_address(grow_header()) as usize
+    }
+}
+
+/// `point.push("third-…")` on the image cell: the growth retires the cell
+/// into a stub and returns the young head.
+fn grow_image_array(third: &str) -> usize {
+    let head = crate::array::js_array_push_jsvalue(grow_user(), young_payload(third)) as usize;
+    assert_ne!(head, grow_user() as usize, "the push must reallocate");
+    assert!(
+        matches!(
+            crate::arena::classify_heap_generation(head),
+            crate::arena::HeapGeneration::Nursery
+        ),
+        "an image source may forward into the nursery"
+    );
+    assert_eq!(forwarding_word(), head);
+    head
+}
+
+/// The stub still resolves to a live `[1, 2, third]` head at its forwarding
+/// word. Asks the heap first, never dereferencing a lost head.
+fn assert_head_live(third: &str) -> usize {
+    let head = forwarding_word();
+    assert!(
+        names_live_object(POINTER_TAG | head as u64),
+        "the forwarding word names no live object: {head:#x}"
+    );
+    assert_eq!(crate::array::clean_arr_ptr(grow_user()) as usize, head);
+    unsafe {
+        let arr = head as *const crate::array::ArrayHeader;
+        assert_eq!((*arr).length, 3);
+        let elements = crate::array::array_elements_ptr(arr) as *const u64;
+        assert_eq!(*elements, 1.0f64.to_bits());
+        assert_eq!(*elements.add(1), 2.0f64.to_bits());
+        assert_string_slot(*elements.add(2), third);
+    }
+    head
+}
+
+#[test]
+fn growing_an_image_array_installs_a_remembered_immortal_stub() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    grow_image_array("third");
+    assert!(
+        crate::gc::image_cells::image_cell_remembered(grow_header()),
+        "the stub store is barriered: the cell is remembered"
+    );
+    // The program walk and the tracked-header admission accept the stub; the
+    // realm walk (static cells, a worker's realm copy) never sees it.
+    let mut walked = false;
+    crate::value::addr_class::program_image::for_each_cell(&mut |h| walked |= h == grow_header());
+    assert!(walked, "the program walk steps over a forwarded cell");
+    let mut in_realm = false;
+    crate::value::addr_class::realm::for_each_cell(&mut |h| in_realm |= h == grow_header());
+    assert!(!in_realm, "a program cell is not a realm cell");
+    assert!(!crate::value::addr_class::realm::is_image_object(grow_user() as usize));
+    assert!(unsafe { crate::value::addr_class::realm::header(grow_user() as usize) }.is_none());
+    assert!(unsafe {
+        crate::value::addr_class::try_read_tracked_gc_header(grow_user() as usize).is_some()
+    });
+    assert_head_live("third");
+}
+
+/// The young head is moved by two collections in a row (copied twice, or
+/// evacuated then promoted); the forwarding word follows it each time, and a
+/// full collection then keeps it as an image→old edge.
+fn young_head_moves_twice(collector: Collector) {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    let _verify = VerifyEvacuationTestGuard::on();
+    let third = format!("third-{collector:?}");
+    let born = grow_image_array(&third);
+    collect(collector);
+    let first = assert_head_live(&third);
+    assert_ne!(first, born, "{collector:?} must move the young head");
+    collect(collector);
+    let second = assert_head_live(&third);
+    collect(Collector::FullMarkSweep);
+    assert_head_live(&third);
+    let _ = second;
+}
+
+#[test]
+fn a_young_grown_head_moved_twice_by_the_copying_minor_stays_reachable() {
+    young_head_moves_twice(Collector::CopyingMinor);
+}
+
+#[test]
+fn a_young_grown_head_evacuated_twice_stays_reachable() {
+    young_head_moves_twice(Collector::EvacuatingMinor);
+}
+
+#[test]
+fn a_young_grown_head_survives_every_collector() {
+    for collector in EVERY_COLLECTOR {
+        let _cell = GrowCell::take();
+        let _quiet = quiet();
+        let _verify = VerifyEvacuationTestGuard::on();
+        let third = format!("every-{collector:?}");
+        grow_image_array(&third);
+        collect(collector);
+        assert_head_live(&third);
+        collect(collector);
+        assert_head_live(&third);
+        collect(Collector::FullMarkSweep);
+        assert_head_live(&third);
+    }
+}
+
+/// The sabotage twins: knock out one clause, grow, collect; the head is lost.
+fn grown_head_lost_without(clause: u8, collector: Collector) {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    // The knockout loses the head on purpose: its loss is the subject.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    let _knock = sabotage::Guard::arm(clause);
+    grow_image_array("doomed-head");
+    collect(collector);
+    collect(Collector::FullMarkSweep);
+    let head = forwarding_word();
+    assert!(
+        !names_live_object(POINTER_TAG | head as u64),
+        "with clause {clause:#x} knocked out, {collector:?} should have lost the grown head"
+    );
+}
+
+#[test]
+fn knockout_the_stub_barrier_loses_the_grown_head_in_a_copying_minor() {
+    grown_head_lost_without(sabotage::BARRIER, Collector::CopyingMinor);
+}
+
+#[test]
+fn knockout_the_copying_root_pass_loses_the_grown_head() {
+    grown_head_lost_without(sabotage::COPY, Collector::CopyingMinor);
+}
+
+#[test]
+fn knockout_the_post_move_rewrite_loses_the_grown_head_in_an_evacuating_minor() {
+    grown_head_lost_without(sabotage::REWRITE, Collector::EvacuatingMinor);
+}
+
+// ---------------------------------------------------------------------------
+// R-HEAL-HOLDER into an image holder slot (perry-codegen `expr/heal_holder.rs`)
+// ---------------------------------------------------------------------------
+
+/// The image object's `done` slot holds the program Array (what the image or
+/// a module init left there); the Array grows into a stub; then the generated
+/// heal runs on that holder: read the stub word, resolve the live head with
+/// `js_array_forwarded_head` (`clean_owned_arr_ptr`), and, while the holder
+/// still holds the stub, store the head with the field store's barrier (the
+/// slot write, the #7511 gate, `js_write_barrier_slot`). `knock` disables one
+/// clause for the heal store only. Returns the healed head.
+fn heal_image_holder(third: &str, knock: Option<u8>) -> usize {
+    let stub_bits = POINTER_TAG | grow_user() as u64;
+    // Image to image: nothing collectable, so the holder is not remembered.
+    unsafe {
+        *done_slot() = stub_bits;
+        js_write_barrier_slot(POINTER_TAG | object_user() as u64, done_slot() as u64, stub_bits);
+    }
+    assert!(!crate::gc::image_cells::image_cell_remembered(object_header()));
+    grow_image_array(third);
+    unsafe {
+        let read = *done_slot();
+        assert_eq!(read, stub_bits);
+        assert_ne!((*grow_header()).gc_flags & GC_FLAG_FORWARDED, 0, "the holder names a stub");
+        let head = crate::array::js_array_forwarded_head((read & POINTER_MASK) as i64) as usize;
+        assert_eq!(head, forwarding_word(), "the resolver returns the live head");
+        let _knock = knock.map(sabotage::Guard::arm);
+        if *done_slot() == read {
+            let healed = POINTER_TAG | head as u64;
+            *done_slot() = healed;
+            assert!(parent_flags_may_need_remembering((*object_header()).gc_flags));
+            js_write_barrier_slot(POINTER_TAG | object_user() as u64, done_slot() as u64, healed);
+        }
+        head
+    }
+}
+
+/// The healed holder names the live head the stub forwards to.
+fn holder_names_the_head() -> bool {
+    let word = unsafe { *done_slot() };
+    word == POINTER_TAG | forwarding_word() as u64 && names_live_object(word)
+}
+
+#[test]
+fn a_heal_into_an_image_holder_survives_every_collector() {
+    for collector in EVERY_COLLECTOR {
+        let _cell = GrowCell::take();
+        let _quiet = quiet();
+        let _verify = VerifyEvacuationTestGuard::on();
+        let third = format!("healed-{collector:?}");
+        heal_image_holder(&third, None);
+        assert!(
+            crate::gc::image_cells::image_cell_remembered(object_header()),
+            "the heal store is barriered: the holder is remembered"
+        );
+        for _ in 0..2 {
+            collect(collector);
+            assert!(holder_names_the_head(), "{collector:?}: the holder lost the head");
+            assert_head_live(&third);
+        }
+        collect(Collector::FullMarkSweep);
+        assert!(holder_names_the_head(), "{collector:?}: the holder lost the head in a full");
+    }
+}
+
+/// The twin: without the barrier on the heal store, the holder is not
+/// remembered, so a copying minor moves the head (the stub's forwarding word,
+/// a root, follows it) and leaves the holder naming the old address.
+#[test]
+fn knockout_the_heal_barrier_leaves_the_image_holder_stale() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    // The stale holder is the subject; the verifier would abort on it.
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    let healed = heal_image_holder("stale-holder", Some(sabotage::BARRIER));
+    assert!(!crate::gc::image_cells::image_cell_remembered(object_header()));
+    collect(Collector::CopyingMinor);
+    assert_ne!(forwarding_word(), healed, "the copying minor moved the head");
+    assert!(
+        !holder_names_the_head(),
+        "with the heal barrier knocked out the holder should still name the moved-from head"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A worker never reaches a program cell
+// ---------------------------------------------------------------------------
+
+/// Does `bits` (a tagged pointer or a raw word) name a program cell address?
+fn names_program_image(bits: u64) -> bool {
+    let addr = if bits >> 48 == 0 { bits } else { bits & POINTER_MASK } as usize;
+    let (start, end) = crate::value::addr_class::program_image::bounds();
+    addr >= start && addr < end
+}
+
+/// CTEVAL forced on beside a worker: the primary agent grows and writes its
+/// program cell (an imaged module value), then a worker's realm is born by
+/// the evacuation. The copy is of the static realm alone: no program cell is
+/// a source, no copied word names one, so the worker sees none of the
+/// primary's pushes or writes; it evaluates its modules itself (its module
+/// values are its own births). The primary's cell keeps its own grown head.
+#[test]
+fn a_worker_realm_never_sees_the_primary_program_cells() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    let head = grow_image_array("primary-push");
+    let mut realm_cells = 0usize;
+    crate::value::addr_class::realm::for_each_cell(&mut |_| realm_cells += 1);
+    let evacuation = crate::gc::image_evacuate::evacuate_realm_image();
+    assert!(
+        evacuation.cell_count() <= realm_cells,
+        "the copy sources realm cells only"
+    );
+    assert_eq!(evacuation.forward(grow_user() as usize), None, "no copy of the program cell");
+    assert_eq!(evacuation.forward(head), None);
+    for copy in evacuation.copies() {
+        let size = unsafe { (*copy).size } as usize;
+        let mut at = copy as usize + GC_HEADER_SIZE;
+        while at + 8 <= copy as usize + size {
+            let bits = unsafe { std::ptr::read(at as *const u64) };
+            assert!(!names_program_image(bits), "a worker copy names a program cell: {bits:#x}");
+            assert_ne!(bits & POINTER_MASK, head as u64, "a worker copy names the primary's head");
+            at += 8;
+        }
+    }
+    assert!(
+        crate::gc::image_evacuate::words_pointing_into_image(&evacuation).is_empty(),
+        "every realm word was forwarded into the worker's copies"
+    );
+    // The worker's own module value: a fresh birth in its heap, `[1, 2]`.
+    let fresh = crate::array::js_array_alloc(2);
+    unsafe {
+        let fresh = crate::array::js_array_push_jsvalue(fresh, 1.0f64.to_bits());
+        let fresh = crate::array::js_array_push_jsvalue(fresh, 2.0f64.to_bits());
+        assert_eq!((*fresh).length, 2, "the worker's value is not the primary's grown one");
+        assert!(!crate::value::addr_class::program_image::contains(fresh as usize));
+    }
+    // The primary still sees its own grown value.
+    assert_head_live("primary-push");
+}
+
+/// A realm cell the primary wrote to name a program cell would carry that
+/// edge into a worker's copy: the evacuation refuses it (a primary-written
+/// cell is never a source).
+#[test]
+#[should_panic(expected = "primary-written")]
+fn a_worker_realm_copy_refuses_a_primary_written_program_edge() {
+    let _cell = GrowCell::take();
+    let _quiet = quiet();
+    let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
+    unsafe { *done_slot() = POINTER_TAG | grow_user() as u64 };
+    let _ = crate::gc::image_evacuate::evacuate_realm_image();
+}
+
+#[path = "image_cells_program.rs"]
+mod program_cells;

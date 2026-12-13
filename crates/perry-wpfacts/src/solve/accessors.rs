@@ -188,7 +188,8 @@ impl Model {
                 ));
                 self.cons(src, Cons::TopSink { reason });
                 let v = self.node_l("realm-setter-undeclared");
-                self.add_top(v, |_| {
+                let bound = crate::family_reach::tok_bound(self, holder);
+                self.add_top_bounded(v, bound, |_| {
                     format!("store through realm accessor {what}: setter effects undeclared")
                 });
                 let n = self.node_l("realm-setter-this");
@@ -639,6 +640,54 @@ impl Model {
         }
     }
 
+    /// The walks that reached `holder` (`visits`) under a key that may name
+    /// accessor key `key`.
+    fn visits_of_key(&self, holder: Tok, key: Atom) -> Vec<(Tok, Key, ChainAct)> {
+        let k = Key::Named(key);
+        let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
+        self.visits
+            .get(&holder)
+            .map(|v| {
+                v.iter()
+                    .copied()
+                    .filter(|&(_, kk, _)| {
+                        wildcard || kk == k || (kk.is_any() && self.shape_admits(holder, kk, key))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Accessor `f` joined (holder, `key`): each descriptor query among
+    /// `visits` (those of the holder, `visits_of_key`) that asks for its
+    /// half and may name `key` holds it, as `accessor_functions` gives it
+    /// to the queries that reach the holder later. A query reaches each
+    /// holder once (`lookup_holder`): this is how it sees what the holder
+    /// gains after.
+    fn lookups_get(&mut self, visits: &[(Tok, Key, ChainAct)], key: Atom, f: Tok, setter: bool) {
+        let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
+        for &(_, query, act) in visits {
+            if let ChainAct::Lookup {
+                dst,
+                setter: wanted,
+            } = act
+            {
+                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
+                    self.add_tok(dst, f);
+                }
+            }
+        }
+    }
+
+    /// A class body (or a stand-in) declares accessor `f` on `holder`
+    /// under `key` during generation: the descriptor queries that already
+    /// reached the holder hold it (`lookups_get`), as for one the solve
+    /// installs (`accessor_installed`).
+    pub(crate) fn declared_accessor(&mut self, holder: Tok, key: Atom, f: Tok, setter: bool) {
+        let visits = self.visits_of_key(holder, key);
+        self.lookups_get(&visits, key, f, setter);
+    }
+
     /// Accessor `f` was installed on (holder, key) while solving. With
     /// `replay`, lookups that reached the holder before it had a group for
     /// this key run it now; later ones find it through the group.
@@ -652,29 +701,8 @@ impl Model {
     ) {
         let k = Key::Named(key);
         let wildcard = self.atoms[key as usize] == crate::STAR_KEY;
-        let visits: Vec<_> = self
-            .visits
-            .get(&holder)
-            .map(|v| {
-                v.iter()
-                    .copied()
-                    .filter(|&(_, kk, _)| {
-                        wildcard || kk == k || (kk.is_any() && self.shape_admits(holder, kk, key))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        for &(_, query, act) in &visits {
-            if let ChainAct::Lookup {
-                dst,
-                setter: wanted,
-            } = act
-            {
-                if wanted == setter && (wildcard || self.key_may_name(query, key)) {
-                    self.add_tok(dst, f);
-                }
-            }
-        }
+        let visits = self.visits_of_key(holder, key);
+        self.lookups_get(&visits, key, f, setter);
         let visits: Vec<_> = visits
             .into_iter()
             .filter(|&(_, _, act)| !matches!(act, ChainAct::Lookup { .. }))
@@ -729,28 +757,43 @@ impl Model {
         let numeric = self.numeric_accessor_key(key);
         let num = self.atom(NUM_KEY);
         let nk = Key::Any(self.number_key_shape());
-        let mut pending = Vec::new();
-        for (&t, visits) in &self.visits {
-            for &(origin, k, act) in visits {
-                let numeric_read = k == Key::Named(num) && numeric;
-                if !matches!(act, ChainAct::Lookup { .. })
-                    && (wildcard || k.is_any() || k == Key::Named(key) || numeric_read)
-                {
-                    pending.push((origin, t, if numeric_read { nk } else { k }, act));
+        // The visits other than descriptor queries under a computed key, under
+        // `key` (every key: STAR), and a number-key read under a numeric key
+        // (walked with the number-key shape): `visits_any` and `visits_named`
+        // hold exactly those entries of `visits`.
+        let mut pending: Vec<_> = self
+            .visits_any
+            .iter()
+            .map(|&(t, origin, k, act)| (origin, t, k, act))
+            .collect();
+        let named_key = |a: Atom| if a == num && numeric { nk } else { Key::Named(a) };
+        let mut take = |a: Atom, v: &[(Tok, Tok, ChainAct)]| {
+            let k = named_key(a);
+            pending.extend(v.iter().map(|&(t, origin, act)| (origin, t, k, act)));
+        };
+        if wildcard {
+            for (&a, v) in &self.visits_named {
+                take(a, v);
+            }
+        } else {
+            for a in [Some(key), (numeric && key != num).then_some(num)].into_iter().flatten() {
+                if let Some(v) = self.visits_named.get(&a) {
+                    take(a, v);
                 }
             }
         }
-        // Hash-map order must not choose the worklist's first-arrival path.
+        // Hash-map order must not choose the worklist's first-arrival path:
+        // the order is a function of the entries alone.
         pending.sort_unstable_by_key(|&(origin, t, k, act)| {
             let k = match k {
                 Key::Named(a) => (0, a),
                 Key::Any(s) => (1, s),
             };
             let act = match act {
-                ChainAct::Load(n, _) => (0, n),
-                ChainAct::Store(n, _) => (1, n),
-                ChainAct::Call(c) => (2, c),
-                ChainAct::Lookup { dst, setter } => (3 + u8::from(setter), dst),
+                ChainAct::Load(n, r) => (0, n, r),
+                ChainAct::Store(n, r) => (1, n, r),
+                ChainAct::Call(c) => (2, c, 0),
+                ChainAct::Lookup { dst, setter } => (3 + u8::from(setter), dst, 0),
             };
             (origin, t, k, act)
         });

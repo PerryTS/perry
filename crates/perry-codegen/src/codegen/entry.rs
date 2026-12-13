@@ -205,6 +205,9 @@ pub(super) fn compile_module_entry(
     // Image run (`PERRY_SNAP_IMAGE_RUN` set while compiling): a plain program
     // only; one with top-level await or a worker has no image.
     let snap_image = crate::stubs::snap_image_run() && !entry_in_init;
+    // CTEVAL (`PERRY_CTEVAL`, the driver installs the collector only for a
+    // plain host program): the runner takes over here when the run asks.
+    let cteval = super::cteval::active().is_some() && !entry_in_init;
     if !is_entry || entry_in_init {
         module_init::compile_module_init(
             llmod,
@@ -243,6 +246,10 @@ pub(super) fn compile_module_entry(
                 llmod.declare_function(&format!("{}__init", prefix), VOID, &[]);
             }
             llmod.declare_function(&format!("__perry_prepare_literals_{}", prefix), VOID, &[]);
+        }
+        if is_entry && cteval {
+            llmod.declare_function("js_cteval_enter", VOID, &[PTR]);
+            llmod.declare_function(super::cteval::RUNNER, VOID, &[]);
         }
         if is_entry && snap_image {
             llmod.declare_function("js_snap_image_begin", VOID, &[PTR, PTR, PTR, PTR]);
@@ -722,6 +729,11 @@ pub(super) fn compile_module_entry(
             if crate::expr::store_census::enabled() {
                 blk.call_void("perry_store_census_arm", &[]);
             }
+            // DECISIONS 217: the runtime's [[Set]] funnels check a copied or
+            // converted `"__proto__"` key unless the flag is on.
+            if !crate::expr::proto_key_guard::allowed() {
+                blk.call_void("js_proto_key_guard_arm", &[]);
+            }
             if write_barriers_enabled() {
                 blk.call_void("js_gc_write_barriers_emitted", &[(I32, "1")]);
             }
@@ -945,6 +957,12 @@ pub(super) fn compile_module_entry(
             // registrations), right before the first module body, so none of
             // them is program state. Deferred pools prepare in their own wrapper
             // and stay after the baseline.
+            // CTEVAL: with `PERRY_CTEVAL_OUT` set at run time the runtime runs
+            // the candidate inits and captures their module values, then
+            // exits; otherwise it returns at once.
+            if cteval {
+                blk.call_void("js_cteval_enter", &[(PTR, &format!("@{}", super::cteval::RUNNER))]);
+            }
             if snap_image {
                 let a = crate::stubs::SNAP_TLS_ANCHORS.map(|n| format!("@{n}"));
                 blk.call_void(
@@ -1105,6 +1123,7 @@ pub(super) fn compile_module_entry(
             program_has_worker: cross_module.program_has_worker,
             program_has_tla: cross_module.program_has_tla,
             program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
+            performance_now_is_clock: cross_module.performance_now_is_clock,
             program_has_thread_agents: cross_module.program_has_thread_agents,
             func: main,
             module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1300,6 +1319,12 @@ pub(super) fn compile_module_entry(
             held_lens: Vec::new(),
             loop_polls: Default::default(),
             poll_stride_counter_slot: None,
+            nopoll_clone_depth: 0,
+            nopoll_typed: Default::default(),
+            ta_int_cmp_off: false,
+            nopoll_live: Default::default(),
+            nopoll_region_sites: Default::default(),
+            call_free_tier_loops: 0,
             deferred_integer_update_accumulators: HashSet::new(),
             local_slot_reps: HashMap::new(),
             // #7109: this entry body selects canonical i32/u32/Str on the same

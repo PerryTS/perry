@@ -20,10 +20,10 @@ fn generator_intrinsic_keys_share_images_and_inline_shapes() {
                 Some(return_atom)
             );
             for slot in [
-                &crate::object::GENERATOR_INTRINSIC_PROTO_PTR,
-                &crate::object::GENERATOR_PROTOTYPE_PTR,
-                &crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR,
-                &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
+                crate::object::GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+                crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
+                crate::object::ASYNC_GENERATOR_INTRINSIC_PROTO_PTR.erase(),
+                crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
             ] {
                 let proto = slot.load(Ordering::Acquire) as *mut ObjectHeader;
                 assert!(!proto.is_null());
@@ -60,8 +60,8 @@ fn generator_intrinsic_keys_share_images_and_inline_shapes() {
                     assert_eq!(atom as *const crate::StringHeader, return_atom);
                 }
                 for slot in [
-                    &crate::object::GENERATOR_PROTOTYPE_PTR,
-                    &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
+                    crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
+                    crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
                 ] {
                     let proto = slot.load(Ordering::Acquire) as usize;
                     let result = crate::object::shapes::layout_probe::perry_probe_get(
@@ -89,7 +89,7 @@ fn generator_prototype_inherits_from_iterator_prototype() {
         .spawn(|| {
             crate::gc::ensure_gc_initialized();
             ensure_generator_intrinsics();
-            let parent_of = |slot: &crate::object::RealmAtomicI64| {
+            let parent_of = |slot: crate::object::RealmAtomicI64Ref| {
                 let proto = slot.load(Ordering::Acquire);
                 crate::object::js_object_get_prototype_of(crate::value::js_nanbox_pointer(proto))
                     .to_bits()
@@ -99,11 +99,11 @@ fn generator_prototype_inherits_from_iterator_prototype() {
             )
             .to_bits();
             assert_eq!(
-                parent_of(&crate::object::GENERATOR_PROTOTYPE_PTR),
+                parent_of(crate::object::GENERATOR_PROTOTYPE_PTR.erase()),
                 iterator_proto
             );
             assert_ne!(
-                parent_of(&crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR),
+                parent_of(crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase()),
                 iterator_proto,
                 "async generators keep %AsyncIteratorPrototype%"
             );
@@ -127,9 +127,9 @@ fn function_kind_towers_are_born_on_first_observation() {
             crate::object::layout_desc::seed_static_atoms();
             let _ = crate::object::js_get_global_this();
             for slot in [
-                &crate::object::ASYNC_FUNCTION_INTRINSIC_PTR,
-                &crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR,
-                &crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR,
+                crate::object::ASYNC_FUNCTION_INTRINSIC_PTR.erase(),
+                crate::object::GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
+                crate::object::ASYNC_GENERATOR_FUNCTION_INTRINSIC_PTR.erase(),
             ] {
                 assert_eq!(
                     slot.load(Ordering::Acquire),

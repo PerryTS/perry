@@ -59,6 +59,7 @@ import argparse
 import collections
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -205,26 +206,89 @@ def js_text_range(binary):
     return 0, 0
 
 
+def run_on_terminal(cmd, cwd, timeout, input_file):
+    """Run `cmd` with a pseudo-terminal as its standard streams, so an
+    interactive program takes its own paths (raw mode, window size, key
+    decoding). Once the program has printed something, the window is resized
+    and the bytes of `input_file` are typed. SIGTERM at `timeout`."""
+    import fcntl
+    import pty
+    import select
+    import struct
+    import termios
+    import time
+    pid, fd = pty.fork()
+    if pid == 0:
+        if cwd:
+            os.chdir(cwd)
+        os.execvpe(cmd[0], cmd, dict(os.environ, TERM="xterm-256color"))
+
+    def size(rows, cols):
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    size(40, 120)
+    typed = open(input_file, "rb").read()
+    start = time.monotonic()
+    first = None
+    sent = False
+    alive = True
+    while alive and time.monotonic() - start < timeout:
+        r, _, _ = select.select([fd], [], [], 0.1)
+        if r:
+            try:
+                alive = bool(os.read(fd, 65536))
+            except OSError:
+                alive = False
+            if first is None:
+                first = time.monotonic()
+        now = time.monotonic()
+        # valgrind runs the program slowly: type once it has printed (or after 20 s)
+        if not sent and ((first is not None and now - first > 1.0) or now - start > 20):
+            size(30, 100)
+            os.write(fd, typed)
+            sent = True
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        pass
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        if done:
+            break
+        try:
+            if select.select([fd], [], [], 0.1)[0]:
+                os.read(fd, 65536)
+        except OSError:
+            time.sleep(0.1)
+    else:
+        os.kill(pid, signal.SIGKILL)
+        os.waitpid(pid, 0)
+    os.close(fd)
+
+
 def executed_symbols(binary, args, cwd=None, timeout=3600, stdin=None):
     """Run under callgrind; the names of the functions that ran at least once.
     A program still running at `timeout` gets SIGTERM, so callgrind writes
     what ran so far."""
     with tempfile.TemporaryDirectory(prefix="perry-hot-text-") as tmp:
         out = os.path.join(tmp, "callgrind.out")
-        with open(stdin or os.devnull, "rb") as feed:
-            p = subprocess.Popen(
-                ["valgrind", "--tool=callgrind", "--demangle=no", "--dump-instr=no", "-q",
-                 f"--callgrind-out-file={out}", binary, *args],
-                cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=feed)
-            try:
-                p.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                p.terminate()
+        cmd = ["valgrind", "--tool=callgrind", "--demangle=no", "--dump-instr=no", "-q",
+               f"--callgrind-out-file={out}", binary, *args]
+        if stdin and stdin.startswith("pty:"):
+            run_on_terminal(cmd, cwd, timeout, stdin[4:])
+        else:
+            with open(stdin or os.devnull, "rb") as feed:
+                p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=feed)
                 try:
-                    p.wait(timeout=120)
+                    p.wait(timeout=timeout)
                 except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait()
+                    p.terminate()
+                    try:
+                        p.wait(timeout=120)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait()
         ran = set()
         if os.path.exists(out):
             for line in open(out, errors="replace"):
@@ -422,7 +486,8 @@ def corpus_entries(path=CORPUS):
         stdin = None
         if " < " in line:
             line, stdin = (x.strip() for x in line.split(" < ", 1))
-            stdin = os.path.join(ROOT, stdin)
+            on_terminal = stdin.startswith("pty:")
+            stdin = ("pty:" if on_terminal else "") + os.path.join(ROOT, stdin[4:] if on_terminal else stdin)
         parts = line.split()
         source = os.path.join(ROOT, parts[0])
         name = re.sub(r"[^A-Za-z0-9_.-]", "_", " ".join([os.path.relpath(source, ROOT), *parts[1:]]))

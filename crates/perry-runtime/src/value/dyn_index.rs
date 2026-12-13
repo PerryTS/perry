@@ -169,11 +169,20 @@ fn cached_u8_index_set(addr: usize, index: f64, value: f64) -> bool {
     )
 }
 
+crate::cteval!(pure);
 /// Tag-aware dynamic index dispatch for `obj[key]` where `obj` has unknown
 /// static type. Issue #514. Strings → js_string_char_at; objects stringify
 /// numeric keys (`obj[0]` is `obj["0"]`), while arrays/buffers keep numeric
 /// element reads. LAZY_ARRAY / FORWARDED arrays route through
 /// `js_array_get_f64` to chase the materialized chain.
+///
+/// CTEVAL `pure`: the complete keyed `[[Get]]`, the exit of every guarded
+/// element read. It reads cells; the code it can run (a getter, a Proxy
+/// trap, ToPropertyKey/ToPrimitive of the key) enters through the runtime
+/// call funnels, which the runner's runtime checks (`cteval_callee!`). The
+/// declared-pure `js_packed_arraylike_index_get` already ends here for every
+/// receiver and key it does not answer itself, and its `[[Set]]` twin
+/// `js_dyn_index_set_strict` is declared pure the same way.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     let bits = value.to_bits();
@@ -235,9 +244,11 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
     // through to the full dispatch below unchanged.
     if jsval.is_pointer() {
         let raw_ptr = (bits & POINTER_MASK) as usize;
-        if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr) {
+        // One ownership proof per read (R-ONE-PROBE): the admitted cell is
+        // what the fast read takes.
+        if let Some(cell) = crate::typedarray_hook_slots::TypedArrayCell::admit(raw_ptr) {
             if let Some(v) =
-                crate::typedarray_hook_slots::typed_array_fast_index_get(raw_ptr, kind, index)
+                crate::typedarray_hook_slots::typed_array_fast_index_get_cell(cell, index)
             {
                 return v;
             }
@@ -389,7 +400,13 @@ pub extern "C" fn js_dyn_index_get(value: f64, index: f64) -> f64 {
         if key_jsval.is_string() || key_jsval.is_short_string() {
             let key_ptr = js_get_string_pointer_unified(index) as *const crate::StringHeader;
             if !key_ptr.is_null() {
-                if let Some(canon) = unsafe { canonical_buffer_index(key_ptr) } {
+                // An ArrayBuffer / SharedArrayBuffer / DataView has no
+                // integer-indexed elements (#8149): its `"0"` is an ordinary
+                // key like any other, so only a byte view reads the byte.
+                let indexed = !crate::buffer::is_non_indexed_buffer_view(raw_ptr);
+                if let Some(canon) =
+                    unsafe { canonical_buffer_index(key_ptr) }.filter(|_| indexed)
+                {
                     let len = unsafe { crate::buffer::store::raw_length(buf as usize) };
                     if canon >= len {
                         return f64::from_bits(TAG_UNDEFINED);
@@ -674,6 +691,7 @@ pub extern "C" fn js_dyn_index_set(obj: f64, index: f64, value: f64) -> f64 {
     js_dyn_index_set_strict(obj, index, value, 0)
 }
 
+crate::cteval!(pure);
 /// Strictness-aware entry point for generated computed assignments. Keep the
 /// three-argument export above for runtime callers that intentionally retain
 /// the historical sloppy-assignment behavior.
@@ -724,9 +742,9 @@ pub extern "C" fn js_dyn_index_set_strict(obj: f64, index: f64, value: f64, stri
     // it (the slow path still flips it for the cases it owns).
     if jsval.is_pointer() {
         let raw_ptr = (bits & POINTER_MASK) as usize;
-        if let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr) {
-            if crate::typedarray_hook_slots::typed_array_fast_index_set(raw_ptr, kind, index, value)
-            {
+        // One ownership proof per store (R-ONE-PROBE).
+        if let Some(cell) = crate::typedarray_hook_slots::TypedArrayCell::admit(raw_ptr) {
+            if crate::typedarray_hook_slots::typed_array_fast_index_set_cell(cell, index, value) {
                 return value;
             }
         }
