@@ -203,6 +203,8 @@ Use `--output-type` to change what's produced:
 
 A native `staticlib` build also writes a manifest beside the archive, named with the archive's extension replaced: `libfoo.a` gets `libfoo.linkdeps.json`. The host passes the C compiler driver its `archive`, every `link_archives[].path` and every `link_args` entry; the arguments include the target’s system libraries (on Linux, `-lm -lpthread -ldl`). Supply any additional archives and frameworks required by `perry.nativeLibrary` packages.
 
+The build also writes the program's atom image object beside the archive, `libfoo.a` gets `libfoo.atom_image.o`, and lists it under `link_objects` in the manifest. The host links it as an object file, not inside an archive: the runtime defines a weak fallback for the image symbol, so an archive member would never be pulled in. With `--no-link` the same object is written as `_perry_atom_image.o` next to the other objects. The image is laid out for the runtime archive the compile finds (`PERRY_RUNTIME_DIR`), so compile against the runtime the host links. An image laid out for a different runtime still works, but the runtime then copies the image into a table of its own instead of using it in place. To check the image is used, compile with `PERRY_SEED_IMAGE_VERIFY=1` in the environment and run the program: at startup it prints `perry-seed-image: atoms verified (N atoms, M slots, image storage)` to stderr, where `image storage` means the image is used in place and `heap storage` means it was copied.
+
 ## General Build and Platform Flags
 
 | Flag | Description |
