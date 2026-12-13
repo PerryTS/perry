@@ -210,6 +210,42 @@ fn a_call_of_an_undeclared_native_value_trips_its_module() {
     );
 }
 
+/// A module global that is a function object is imaged: the closure's info
+/// word (its body's `JsFunctionInfo`) is a link-time reference to the same
+/// `$info` symbol in the program, not the runner's address. Before, the word
+/// kept the runner's address, the program read a foreign arity and the call
+/// threw "Maximum call width exceeded" (and the verify run found the cell's
+/// slots differ).
+#[test]
+fn an_imaged_function_object_names_its_info_in_the_program() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (_tsv, _txt, stdout) = compile(
+        dir.path(),
+        &[
+            (
+                "util.ts",
+                "export function cached<T>(getter: () => T): () => T {\n  return () => getter();\n}\nexport const flag = cached(() => true);\nexport const pick = <T>(a: T, b: T): T => a;\n",
+            ),
+            (
+                "main.ts",
+                "import { flag, pick, cached } from \"./util\";\nconst box = cached(() => 5);\nconsole.log(flag(), pick(5, 6), box(), pick.length);\n",
+            ),
+        ],
+    );
+    assert_eq!(stdout, "true 5 5 2\n");
+    assert_eq!(image_status(dir.path(), "util_ts"), "imaged");
+    let verify = Command::new(dir.path().join("main_bin"))
+        .current_dir(dir.path())
+        .env("PERRY_CTEVAL_VERIFY", "1")
+        .output()
+        .expect("run binary (verify)");
+    let err = String::from_utf8_lossy(&verify.stderr);
+    assert!(
+        verify.status.success() && err.contains("attached roots") && err.contains("diffs 0"),
+        "{err}"
+    );
+}
+
 /// A candidate init that throws marks only its own module: the capture goes
 /// on and images the others.
 #[test]
