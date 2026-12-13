@@ -5478,6 +5478,7 @@ jobs:
       if: always()
     # Last on purpose: a failure here cannot skip any suite above.
     - name: Stage the compiler and wasip1 archive for web-runtime-browser
+      id: kit_stage
       if: ${{ !cancelled() }}
       env:
         ARCHIVE: ${{ steps.p1_runtime.outputs.archive }}
@@ -5485,7 +5486,7 @@ jobs:
         mkdir -p target/web-runtime-kit
         cp target/perry-dev/perry "$ARCHIVE" target/web-runtime-kit/
     - name: Hand the compiler and wasip1 archive to web-runtime-browser
-      if: ${{ !cancelled() }}
+      if: ${{ !cancelled() && steps.kit_stage.outcome == 'success' }}
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
         name: web-runtime-kit-${{ github.sha }}
