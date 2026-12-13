@@ -4149,7 +4149,7 @@ function perry_ui_scrollview_create() {
   return uiAlloc(el);
 }
 // @dom spacer
-function perry_ui_divider_create() { return uiAlloc(document.createElement("hr")); }
+// @dom divider
 function perry_ui_progressview_create(value) {
   const el = document.createElement("progress");
   if (value !== undefined && value > 0) { el.max = 1; el.value = value; }
@@ -4365,49 +4365,15 @@ function perry_ui_widget_set_overlay_frame(overlayH, x, y, width, height) {
 }
 
 // ---------- Styling ----------
-function perry_ui_set_background(h, r, g, b, a) {
-  const el = uiGet(h); if (el) el.style.backgroundColor = `rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
-}
-function perry_ui_set_foreground(h, r, g, b, a) {
-  const el = uiGet(h); if (el) el.style.color = `rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
-}
-function perry_ui_set_font_size(h, size) { const el = uiGet(h); if (el) el.style.fontSize = size + "px"; }
+// @dom colors-and-size
 function perry_ui_set_font_weight(h, weight) { const el = uiGet(h); if (el) el.style.fontWeight = weight; }
-// `textSetFontWeight(widget, size, weight)` sets the size and the weight together.
-// The weight is Apple's `systemFont(ofSize:weight:)` scale, which macOS uses as is:
-// regular 0, medium 0.23, semibold 0.3, bold 0.4, heavy 0.56, black 0.62, and the
-// light weights below 0. It is not linear, so CSS weights come from its named points.
-const __appleFontWeights = [[-0.8, 100], [-0.6, 200], [-0.4, 300], [0, 400], [0.23, 500], [0.3, 600], [0.4, 700], [0.56, 800], [0.62, 900]];
-function uiCssFontWeight(weight) {
-  const w = Number(weight) || 0;
-  const points = __appleFontWeights;
-  if (w <= points[0][0]) return points[0][1];
-  for (let i = 1; i < points.length; i++) {
-    const [x1, y1] = points[i];
-    if (w <= x1) {
-      const [x0, y0] = points[i - 1];
-      return __Math.round((y0 + (y1 - y0) * (w - x0) / (x1 - x0)) / 100) * 100;
-    }
-  }
-  return 900;
-}
-function perry_ui_text_set_font_weight(h, size, weight) {
-  const el = uiGet(h); if (!el) return;
-  el.style.fontSize = size + "px";
-  el.style.fontWeight = String(uiCssFontWeight(weight));
-}
-function perry_ui_set_font_family(h, family) { const el = uiGet(h); if (el) el.style.fontFamily = family; }
-function perry_ui_set_padding(h, top, left, bottom, right) {
-  const el = uiGet(h); if (!el) return;
-  if (left === undefined) left = bottom = right = top;
-  el.style.padding = `${top}px ${right}px ${bottom}px ${left}px`;
-}
+// @dom typography
 function perry_ui_set_frame(h, width, height) {
   const el = uiGet(h); if (!el) return;
   if (width > 0) el.style.width = width + "px";
   if (height > 0) el.style.height = height + "px";
 }
-function perry_ui_set_corner_radius(h, radius) { const el = uiGet(h); if (el) el.style.borderRadius = radius + "px"; }
+// @dom corner-radius
 function perry_ui_set_border(h, width, r, g, b, a) {
   const el = uiGet(h); if (el) el.style.border = `${width}px solid rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
 }
@@ -4505,15 +4471,7 @@ function perry_ui_stack_set_alignment(h, alignment) {
   }[Number(alignment)];
   if (value) el.style.alignItems = value;
 }
-// Drop shadow (issue #185 Phase B closure 2). Same arg shape as the
-// Apple CALayer twin — `(r,g,b,a)` is shadow color, `blur` is shadow
-// radius, `(offsetX, offsetY)` is shadow offset (positive y = downward,
-// matching CALayer + native HTML semantics).
-function perry_ui_widget_set_shadow(h, r, g, b, a, blur, offsetX, offsetY) {
-  const el = uiGet(h);
-  if (!el) return;
-  el.style.boxShadow = `${offsetX}px ${offsetY}px ${blur}px rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
-}
+// @dom shadow
 function perry_ui_set_opacity(h, opacity) { const el = uiGet(h); if (el) el.style.opacity = opacity; }
 function perry_ui_set_enabled(h, enabled) {
   // On a Toggle the checkbox is the control: disabling its wrapper leaves the keyboard working.
@@ -4555,18 +4513,7 @@ function perry_ui_widget_set_background_gradient(h, r1, g1, b1, a1, r2, g2, b2, 
   const dir = direction === 1 ? "to right" : "to bottom";
   el.style.background = `linear-gradient(${dir}, ${c1}, ${c2})`;
 }
-function perry_ui_widget_set_max_width(h, maxWidth) {
-    if (!Number.isFinite(maxWidth) || maxWidth < 0) return;
-    const el = uiGet(h);
-    if (!el) return;
-    el.style.boxSizing = "border-box";
-    el.style.width = "100%";
-    el.style.minWidth = "0";
-    el.style.maxWidth = maxWidth + "px";
-    el.style.flexShrink = "1";
-    el.style.marginLeft = "auto";
-    el.style.marginRight = "auto";
-}
+// @dom max-width
 
 function perry_ui_widget_set_width(h, w) {
     const el = uiGet(h);
@@ -4584,9 +4531,7 @@ function perry_ui_widget_set_hugging(h, priority) {
 }
 function perry_ui_widget_match_parent_width(h) { const el = uiGet(h); if (el) el.style.width = "100%"; }
 function perry_ui_widget_match_parent_height(h) { const el = uiGet(h); if (el) el.style.height = "100%"; }
-function perry_ui_widget_set_edge_insets(h, top, left, bottom, right) {
-  perry_ui_set_padding(h, top, left, bottom, right);
-}
+// @dom edge-insets
 function perry_ui_stack_set_detaches_hidden(h) { /* no-op in web */ }
 // NSStackView distributions: 0 Fill, 1 FillEqually, 2 FillProportionally,
 // 3 EqualSpacing, 4 EqualCentering.
@@ -4813,7 +4758,7 @@ function perry_ui_navstack_register_route(id, name, body) {
 // @dom update-text
 function perry_ui_text_set_selectable(h, selectable) { const el = uiGet(h); if (el) el.style.userSelect = selectable ? "text" : "none"; }
 function perry_ui_text_set_wraps(h) { const el = uiGet(h); if (el) el.style.wordWrap = "break-word"; }
-function perry_ui_text_set_color(h, r, g, b, a) { perry_ui_set_foreground(h, r, g, b, a); }
+// @dom text-color
 function perry_ui_text_set_letter_spacing(h, points) { const el = uiGet(h); if (el) el.style.letterSpacing = points === 0 ? "normal" : points + "px"; }
 function perry_ui_text_set_line_height(h, multiple) { const el = uiGet(h); if (el && multiple > 0) el.style.lineHeight = multiple === 1 ? "normal" : String(multiple); }
 function perry_ui_button_set_bordered(h, bordered) { const el = uiGet(h); if (el) el.style.border = bordered ? "" : "none"; }

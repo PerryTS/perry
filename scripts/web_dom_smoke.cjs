@@ -60,6 +60,10 @@ async function check(engine, horizontal) {
         onRun() { document.body.dataset.running = "yes"; },
       });
       const label = ui.perry_ui_text_create(put(64, "Count: 0"));
+      ui.perry_ui_text_set_font_weight(label, 22, 0.4);
+      ui.perry_ui_text_set_font_family(label, put(256, "Ménlo"));
+      ui.perry_ui_text_set_color(label, 1, 0.5, 0, 0.5);
+      ui.perry_ui_widget_set_edge_insets(label, 1, 2, 3, 4);
       const button = ui.perry_web_button_create(put(128, "Increment"), 17);
       const stack = horizontal ? ui.perry_ui_hstack_create(12) : ui.perry_ui_vstack_create(16);
       const handles = [stack, label, button];
@@ -88,6 +92,25 @@ async function check(engine, horizontal) {
     await stack.getByRole("button", { name: "Increment" }).click();
     assert.deepEqual(errors, []);
     assert.equal(await label.innerText(), "Count: 1");
+    assert.deepEqual(await label.evaluate(el => {
+      const css = getComputedStyle(el);
+      return [css.fontSize, css.fontWeight, css.fontFamily, css.color, css.padding];
+    }), ["22px", "700", "Ménlo", "rgba(255, 127, 0, 0.5)", "1px 4px 3px 2px"]);
+    // A null callback ID fails in the real session resolver, before any element exists.
+    const failures = await page.evaluate(session => {
+      const { env } = new Function("getGuest", session)(() => null);
+      const before = uiHandles.size;
+      const messages = [
+        () => env.perry_web_button_create(0n, 0),
+        () => env.perry_web_toggle_create(0n, 0),
+        () => env.perry_web_slider_create(0, 1, 0),
+      ].map(create => { try { create(); } catch (error) { return error.message; } });
+      return { messages, created: uiHandles.size - before };
+    }, source("perry/src/commands/compile/run_pipeline/dom-session.js"));
+    assert.deepEqual(failures, {
+      messages: ["Button", "Toggle", "Slider"].map(kind => `Cannot retain ${kind} callback`),
+      created: 0,
+    });
     console.log(engine.name() + (horizontal ? " HStack" : "") + ": Count: 0 → Count: 1");
   } finally {
     await browser.close();

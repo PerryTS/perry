@@ -7,8 +7,8 @@ let finish, fail;
 let invoke, invokeControl, turn;
 const env = createWebDomImports({
     getMemory: () => getGuest().memory,
-    resolveCallback(id) {
-        if (!id) throw new Error("Cannot retain UI callback");
+    resolveCallback(id, kind = "Button") {
+        if (!id) throw new Error(`Cannot retain ${kind} callback`);
         const callback = value => {
             if (disposed) return;
             events.push({ id, value });

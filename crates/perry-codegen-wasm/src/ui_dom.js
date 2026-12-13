@@ -128,6 +128,8 @@ function perry_ui_slider_create(min, max, callback) {
 function perry_ui_spacer_create() {
   const el = document.createElement("div"); el.style.flex = "1 1 0%"; return uiAlloc(el);
 }
+// @dom divider
+function perry_ui_divider_create() { return uiAlloc(document.createElement("hr")); }
 // @dom children
 function perry_ui_widget_add_child(parentH, childH) {
   const p = uiGet(parentH), c = uiGet(childH);
@@ -151,6 +153,73 @@ function uiStackItem(stack, child) {
   } else return;
   if (row) child.style.minWidth = "0"; else child.style.minHeight = "0";
 }
+// @dom colors-and-size
+function perry_ui_set_background(h, r, g, b, a) {
+  const el = uiGet(h); if (el) el.style.backgroundColor = `rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
+}
+function perry_ui_set_foreground(h, r, g, b, a) {
+  const el = uiGet(h); if (el) el.style.color = `rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
+}
+function perry_ui_set_font_size(h, size) { const el = uiGet(h); if (el) el.style.fontSize = size + "px"; }
+// @dom typography
+// `textSetFontWeight(widget, size, weight)` sets the size and the weight together.
+// The weight is Apple's `systemFont(ofSize:weight:)` scale, which macOS uses as is:
+// regular 0, medium 0.23, semibold 0.3, bold 0.4, heavy 0.56, black 0.62, and the
+// light weights below 0. It is not linear, so CSS weights come from its named points.
+const __appleFontWeights = [[-0.8, 100], [-0.6, 200], [-0.4, 300], [0, 400], [0.23, 500], [0.3, 600], [0.4, 700], [0.56, 800], [0.62, 900]];
+function uiCssFontWeight(weight) {
+  const w = Number(weight) || 0;
+  const points = __appleFontWeights;
+  if (w <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [x1, y1] = points[i];
+    if (w <= x1) {
+      const [x0, y0] = points[i - 1];
+      return __Math.round((y0 + (y1 - y0) * (w - x0) / (x1 - x0)) / 100) * 100;
+    }
+  }
+  return 900;
+}
+function perry_ui_text_set_font_weight(h, size, weight) {
+  const el = uiGet(h); if (!el) return;
+  el.style.fontSize = size + "px";
+  el.style.fontWeight = String(uiCssFontWeight(weight));
+}
+function perry_ui_set_font_family(h, family) { const el = uiGet(h); if (el) el.style.fontFamily = family; }
+function perry_ui_set_padding(h, top, left, bottom, right) {
+  const el = uiGet(h); if (!el) return;
+  if (left === undefined) left = bottom = right = top;
+  el.style.padding = `${top}px ${right}px ${bottom}px ${left}px`;
+}
+// @dom corner-radius
+function perry_ui_set_corner_radius(h, radius) { const el = uiGet(h); if (el) el.style.borderRadius = radius + "px"; }
+// @dom shadow
+// Drop shadow (issue #185 Phase B closure 2). Same arg shape as the
+// Apple CALayer twin — `(r,g,b,a)` is shadow color, `blur` is shadow
+// radius, `(offsetX, offsetY)` is shadow offset (positive y = downward,
+// matching CALayer + native HTML semantics).
+function perry_ui_widget_set_shadow(h, r, g, b, a, blur, offsetX, offsetY) {
+  const el = uiGet(h);
+  if (!el) return;
+  el.style.boxShadow = `${offsetX}px ${offsetY}px ${blur}px rgba(${r*255|0},${g*255|0},${b*255|0},${a})`;
+}
+// @dom max-width
+function perry_ui_widget_set_max_width(h, maxWidth) {
+    if (!Number.isFinite(maxWidth) || maxWidth < 0) return;
+    const el = uiGet(h);
+    if (!el) return;
+    el.style.boxSizing = "border-box";
+    el.style.width = "100%";
+    el.style.minWidth = "0";
+    el.style.maxWidth = maxWidth + "px";
+    el.style.flexShrink = "1";
+    el.style.marginLeft = "auto";
+    el.style.marginRight = "auto";
+}
+// @dom edge-insets
+function perry_ui_widget_set_edge_insets(h, top, left, bottom, right) {
+  perry_ui_set_padding(h, top, left, bottom, right);
+}
 // @dom text-ids
 const uiTextIds = new Map();      // text id  -> [widget handle, ...]
 // @dom register-text
@@ -161,6 +230,8 @@ function uiTextRegister(handle, id) {
 }
 // @dom update-text
 function perry_ui_text_set_string(h, text) { const el = uiGet(h); if (el) el.textContent = String(text ?? ""); }
+// @dom text-color
+function perry_ui_text_set_color(h, r, g, b, a) { perry_ui_set_foreground(h, r, g, b, a); }
 // @dom lifecycle
 function perry_ui_app_run() { /* In browser, app is already running */ }
 function perry_ui_app_set_body(appH, rootH) {

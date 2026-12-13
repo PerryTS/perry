@@ -16,7 +16,7 @@ The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
 The legacy HTML backend and web-runtime use the same DOM functions for
-App, VStack, HStack, Spacer, Text and Button. For a horizontal counter,
+App, VStack, HStack, Spacer, Divider, Text and Button. For a horizontal counter,
 import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
 
 ```typescript,no-test
@@ -28,6 +28,18 @@ body: HStack(12, [
 ```
 
 The spacer takes the row's remaining width, with a 12 px gap on each side.
+
+For a styled counter, compile `docs/examples/ui/styling/counter_card.ts`
+with the same command and a fresh output directory. The adapter supports:
+
+- `textSetFontSize`, `textSetFontFamily`, `textSetFontWeight` and `textSetColor`.
+  Font weight takes both the size and the native weight (0.4 maps to CSS 700).
+- `setPadding` (one value or top, left, bottom, right), `setCornerRadius`,
+  `widgetSetBackgroundColor` and `widgetSetShadow`. The same setters handle
+  these styles in stack literals.
+- `widgetSetMaxWidth`, which centers the widget and includes padding in its
+  width limit. See `docs/examples/ui/layout/max-width.ts`.
+
 The shared source is
 `crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
 matching slot in `wasm_runtime.js` before minification. Keep the two sets of
@@ -38,9 +50,9 @@ For web-runtime, load `UI_DOM_JS` and `web-dom.js` in the same browser scope.
 `createWebDomImports({ getMemory, resolveCallback, onRun })` returns the DOM
 functions for the Wasm `env` namespace, not a complete import object.
 
-- `getMemory()` supplies the current instance's WebAssembly memory. Text and
-  titles are copied from guest strings during each call. No view is cached
-  across memory growth.
+- `getMemory()` supplies the current instance's WebAssembly memory. Text,
+  titles and font families are copied from guest strings during each call.
+  No view is cached across memory growth.
 - `resolveCallback(id)` returns a zero-argument host function for an opaque
   i32 ID. The guest retains the closure before importing
   `perry_web_button_create(label, id)`. The host owns invocation and release;
@@ -64,3 +76,6 @@ This tests the import seam, not guest State, GC or the compiler.
 `PERRY_BIN` (default: `target/release/perry`) and exercises guest callbacks in both browsers.
 `node scripts/web_runtime_layout.cjs` compiles nested stacks and checks
 child order, zero and nonzero gaps, equal spacer growth and the guest callback.
+`node scripts/web_runtime_styles.cjs` compiles seven unmodified examples and checks
+divider placement, responsive width, dynamic colors before and after clicks,
+computed styles and counter interactions.
