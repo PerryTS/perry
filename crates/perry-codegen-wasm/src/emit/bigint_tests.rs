@@ -218,3 +218,72 @@ fn worker_value_to_bits_rejects_bigint() {
         "true\ntrue perry/thread: a BigInt cannot be passed to a worker on the web target"
     );
 }
+
+// The number branch of every guarded operator (`-` `*` `/`, bitwise, shifts, `<` `<=`
+// `>` `>=`, unary `-` `~`, `++` `--`) reads its operands from locals: only the bridge
+// branch, the `else` of the guard, may open a frame in linear memory. A spill before
+// the guard put 14 i64.store and 29 i64.load in every iteration of a plain int loop.
+#[test]
+fn numeric_operators_touch_no_memory_outside_the_bridge_branch() {
+    let source = r#"
+function f(a: number, b: number): number {
+  let i = a;
+  i++;
+  --i;
+  const c = (a * 12345.678 - b) / b;
+  const d = ((a ^ b) | (i << 2)) & ((~b) >>> 1) & (a >> 1);
+  const e = ((c < d) as any) ^ ((c <= d) as any) ^ ((c > d) as any) ^ ((c >= d) as any) ^ 1;
+  return -(c - d) * e;
+}
+console.log(f(3, 4));
+"#;
+    let ast = perry_parser::parse_typescript(source, "spill.ts").unwrap();
+    let module = perry_hir::lower::lower_module(&ast, "spill", "spill.ts").unwrap();
+    let wasm = crate::emit::compile_to_wasm(&[("spill.ts".into(), module)]);
+    let marker = 12345.678f64.to_bits() as i64;
+    let mut found = None;
+    for payload in wasmparser::Parser::new(0).parse_all(&wasm) {
+        let wasmparser::Payload::CodeSectionEntry(body) = payload.unwrap() else {
+            continue;
+        };
+        let ops: Vec<_> = body
+            .get_operators_reader()
+            .unwrap()
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        let has_marker = ops.iter().any(|op| match op {
+            wasmparser::Operator::I64Const { value } => *value == marker,
+            wasmparser::Operator::F64Const { value } => value.bits() as i64 == marker,
+            _ => false,
+        });
+        if !has_marker {
+            continue;
+        }
+        // One flag per open block: true once its `else` began, i.e. inside a bridge branch.
+        let (mut open, mut fast, mut bridge) = (Vec::new(), 0, 0);
+        for op in &ops {
+            use wasmparser::Operator::*;
+            match op {
+                Block { .. } | Loop { .. } | If { .. } => open.push(false),
+                Else => *open.last_mut().unwrap() = true,
+                End => {
+                    open.pop();
+                }
+                I64Load { .. } | I64Store { .. } | GlobalSet { .. } => {
+                    if open.contains(&true) {
+                        bridge += 1;
+                    } else {
+                        fast += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        found = Some((fast, bridge));
+    }
+    let (fast, bridge) = found.expect("f's body holds the marker constant");
+    assert_eq!(fast, 0, "frame access outside a bridge branch");
+    assert!(bridge > 0, "the bridge branches are still emitted");
+    assert_eq!(run_web_source(source), "-9257.2585");
+}

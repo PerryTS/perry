@@ -60,27 +60,28 @@ impl<'a> FuncEmitCtx<'a> {
         bridge: &str,
         op: NumericOp,
     ) {
-        let count = operands.len() as u32;
-        self.emit_frame_begin(func, count);
-        for (slot, operand) in operands.iter().enumerate() {
-            self.emit_store_arg(func, slot as u32, operand);
+        for operand in operands {
+            self.emit_expr(func, operand);
         }
-        self.emit_guarded_frame(func, count, bridge, op);
+        // Every operand is evaluated, so nothing else can reuse these scratch locals
+        // before the guard below has read them.
+        let locals = match operands.len() {
+            1 => vec![self.temp_store_local],
+            2 => vec![self.temp_local, self.temp_store_local],
+            n => unreachable!("guarded operator with {n} operands"),
+        };
+        for &local in locals.iter().rev() {
+            func.instruction(&Instruction::LocalSet(local));
+        }
+        self.emit_guarded_locals(func, &locals, bridge, op);
     }
 
     /// `++` / `--` of the i64 on the stack, leaving the updated value: f64 ±1 for a
     /// plain number, else `js_inc` / `js_dec`, so a bigint steps by `1n` and a string,
-    /// `null` or boolean is converted first, as JS does.
+    /// `null` or boolean is converted first, as JS does. Callers may keep `temp_local`
+    /// live across it.
     pub(super) fn emit_guarded_step(&mut self, func: &mut Function, increment: bool) {
         func.instruction(&Instruction::LocalSet(self.temp_store_local));
-        self.emit_frame_begin(func, 1);
-        self.emit_slot_addr(func, 0);
-        func.instruction(&Instruction::LocalGet(self.temp_store_local));
-        func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
-            offset: 0,
-            align: 3,
-            memory_index: 0,
-        }));
         let (bridge, step) = if increment {
             ("js_inc", Instruction::F64Add)
         } else {
@@ -90,20 +91,27 @@ impl<'a> FuncEmitCtx<'a> {
             convert: &[],
             finish: vec![f64_const(1.0), step, Instruction::I64ReinterpretF64],
         };
-        self.emit_guarded_frame(func, 1, bridge, op);
+        self.emit_guarded_locals(func, &[self.temp_store_local], bridge, op);
     }
 
-    /// The guard and both branches of a guarded operator whose `count` operands are
-    /// already stored in the open frame.
-    fn emit_guarded_frame(&mut self, func: &mut Function, count: u32, bridge: &str, op: NumericOp) {
+    /// The guard and both branches of a guarded operator whose operands are in
+    /// `locals`. Only the bridge branch opens a frame: the number branch reads the
+    /// locals and touches no memory.
+    fn emit_guarded_locals(
+        &mut self,
+        func: &mut Function,
+        locals: &[u32],
+        bridge: &str,
+        op: NumericOp,
+    ) {
         // Every NaN-boxed tag lies in 0x7FFC..=0x7FFF, the values whose top 14 bits are set.
-        for slot in 0..count {
-            self.emit_slot_load(func, slot);
+        for (i, &local) in locals.iter().enumerate() {
+            func.instruction(&Instruction::LocalGet(local));
             func.instruction(&Instruction::I64Const(50));
             func.instruction(&Instruction::I64ShrU);
             func.instruction(&Instruction::I64Const(0x1FFF));
             func.instruction(&Instruction::I64Eq);
-            if slot > 0 {
+            if i > 0 {
                 func.instruction(&Instruction::I32Or);
             }
         }
@@ -112,8 +120,8 @@ impl<'a> FuncEmitCtx<'a> {
             ValType::I64,
         )));
         self.block_depth += 1;
-        for slot in 0..count {
-            self.emit_slot_load(func, slot);
+        for &local in locals {
+            func.instruction(&Instruction::LocalGet(local));
             func.instruction(&Instruction::F64ReinterpretI64);
             for convert in op.convert {
                 func.instruction(convert);
@@ -122,24 +130,20 @@ impl<'a> FuncEmitCtx<'a> {
         for finish in &op.finish {
             func.instruction(finish);
         }
-        // The bridge call below closes the frame; this branch pops it itself.
-        let sp = self.emitter.nan_temp_global;
-        func.instruction(&Instruction::GlobalGet(sp));
-        func.instruction(&Instruction::I32Const((count * 8) as i32));
-        func.instruction(&Instruction::I32Sub);
-        func.instruction(&Instruction::GlobalSet(sp));
         func.instruction(&Instruction::Else);
+        let count = locals.len() as u32;
+        self.emit_frame_begin(func, count);
+        for (slot, &local) in locals.iter().enumerate() {
+            self.emit_slot_addr(func, slot as u32);
+            func.instruction(&Instruction::LocalGet(local));
+            func.instruction(&Instruction::I64Store(wasm_encoder::MemArg {
+                offset: 0,
+                align: 3,
+                memory_index: 0,
+            }));
+        }
         self.emit_memcall(func, bridge, count);
         self.block_depth -= 1;
         func.instruction(&Instruction::End);
-    }
-
-    fn emit_slot_load(&self, func: &mut Function, slot: u32) {
-        self.emit_slot_addr(func, slot);
-        func.instruction(&Instruction::I64Load(wasm_encoder::MemArg {
-            offset: 0,
-            align: 3,
-            memory_index: 0,
-        }));
     }
 }

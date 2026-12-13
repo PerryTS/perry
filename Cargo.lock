@@ -5101,6 +5101,7 @@ dependencies = [
  "perry-parser",
  "perry-transform",
  "wasm-encoder 0.258.3",
+ "wasmparser 0.258.3",
 ]
 
 [[package]]

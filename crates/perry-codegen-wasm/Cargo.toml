@@ -19,3 +19,4 @@ perry-base64.workspace = true
 [dev-dependencies]
 perry-parser.workspace = true
 perry-transform.workspace = true
+wasmparser = "0.258"
