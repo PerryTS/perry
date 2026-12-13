@@ -117,15 +117,34 @@ pub(crate) fn builtin_module_tok(m: &mut Model, name: &str) -> Option<Tok> {
     Some(m.tok(TokKind::Builtin(ns)))
 }
 
-/// Every name `require` resolves to a builtin module object: `process` and
-/// the namespaces the realm declares.
+/// Every builtin module `require` / `import()` can return, one spelling
+/// each: the entries of the runtime's builtin inventory
+/// (`MODULE_BUILTIN_MODULES` plus Perry's scheme-only extensions) that its
+/// resolver `supported_builtin_module_name` accepts, the one function
+/// `require`, `createRequire`, `import()` and `process.getBuiltinModule`
+/// resolve a builtin specifier with. Any other specifier resolves as a path
+/// or throws, so a realm namespace no accepted spelling names (a member
+/// such as `node:crypto.webcrypto`, a global such as `Temporal`, an
+/// `_`-internal) is never a module object.
 pub(super) fn builtin_module_names() -> impl Iterator<Item = &'static str> {
-    std::iter::once("process").chain(
-        crate::native_effects::realm()
-            .iter()
-            .filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Namespace)
-            .map(|e| e.name),
-    )
+    perry_realm_table::MODULE_BUILTIN_MODULES
+        .iter()
+        .chain(perry_realm_table::PERRY_BUILTIN_MODULE_EXTENSIONS)
+        .copied()
+        .filter(|s| perry_realm_table::supported_builtin_module_name(s).is_some())
+}
+
+/// The builtin modules a constant specifier resolves to: the inventory
+/// spelling of the module the runtime resolver accepts `spec` as (`fs`,
+/// `node:fs`), none when it accepts no builtin (`crypto.constants`, the
+/// bare `sqlite`): those resolve as paths.
+pub(super) fn builtin_module_names_of(spec: &str) -> Vec<&'static str> {
+    let Some(name) = perry_realm_table::supported_builtin_module_name(spec) else {
+        return Vec::new();
+    };
+    builtin_module_names()
+        .filter(|n| perry_realm_table::supported_builtin_module_name(n) == Some(name))
+        .collect()
 }
 
 /// `spec` names the builtin `name` (`fs`, `node:fs`).
