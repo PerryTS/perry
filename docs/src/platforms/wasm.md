@@ -72,10 +72,13 @@ directory is the shell's when a listed directory contains it, and `/` otherwise.
 The directories above a listed one exist for `stat` and `realpath`, but cannot be
 listed or changed.
 The host refuses a path that leaves the listed directories through `..`, an
-absolute path or a symlink, refuses to create a symlink that points outside them,
-and refuses to hard link a symlink. It cannot defend against another process
-that rewrites a listed directory while the program runs, because Node has no
-`openat`.
+absolute path or a symlink, and refuses to hard link a symlink. A program can
+create a symlink only if its target has no `..`, is relative or inside a listed
+directory, and does not pass through a link that leads out. Renaming does not
+re-check links that were already on the host: one that uses `..` can then point
+outside, although the program still cannot follow it. The host also cannot
+defend against another process that rewrites a listed directory while the
+program runs, because Node has no `openat`.
 
 Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
 `stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on

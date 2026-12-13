@@ -142,11 +142,47 @@ test("the guest cannot create a link that points outside", posix, t => {
     // Both spellings of the grant are inside it.
     assert.equal(wasi.symlink(name + "/dir/file", "by-name"), OK);
     assert.equal(wasi.symlink(root + "/dir/file", "by-root"), OK);
-    assert.equal(wasi.symlink("../dir/file", "dir/up"), OK);
-    for (const path of ["by-name", "by-root", "dir/up"]) assert.equal(wasi.read(wasi.open(path).fd), "inside");
+    assert.equal(wasi.symlink("file", "dir/down"), OK);
+    for (const path of ["by-name", "by-root", "dir/down"]) assert.equal(wasi.read(wasi.open(path).fd), "inside");
     assert.equal(wasi.symlink("loop", "loop"), OK);
     assert.equal(wasi.stat("loop"), ELOOP);
     untouched();
+});
+
+test("a link cannot climb out through another link", posix, t => {
+    const { wasi, root, untouched } = sandbox(t);
+    assert.equal(wasi.symlink(".", "x"), OK);
+    assert.equal(wasi.symlink("x/../outside/secret", "evil"), EPERM);
+    assert.deepEqual(fs.readdirSync(root).sort(), ["dir", "x"]);
+    untouched();
+});
+
+test("a target cannot pass through a host link that leads out", posix, t => {
+    const { wasi, root, outside, name, untouched } = sandbox(t);
+    fs.symlinkSync(outside, join(root, "out"));
+    for (const target of ["out", "out/secret", name + "/out/secret", "dir/../out"]) {
+        assert.equal(wasi.symlink(target, "a"), EPERM, target);
+    }
+    assert.deepEqual(fs.readdirSync(root).sort(), ["dir", "out"]);
+    untouched();
+});
+
+// Relative targets without ".." point inside wherever the link is moved.
+test("renaming a link to the root cannot make it escape", posix, t => {
+    const { wasi, root } = sandbox(t);
+    assert.equal(wasi.symlink("../x", "dir/up"), EPERM);
+    assert.equal(wasi.symlink("file", "dir/down"), OK);
+    assert.equal(wasi.rename("dir/down", "down"), OK);
+    assert.equal(fs.readlinkSync(join(root, "down")), "file");
+});
+
+test("renaming a directory upward cannot make its links escape", posix, t => {
+    const { wasi, root } = sandbox(t);
+    assert.equal(wasi.mkdir("dir/sub"), OK);
+    assert.equal(wasi.symlink("../../x", "dir/sub/up"), EPERM);
+    assert.equal(wasi.symlink("new/file", "dir/sub/down"), OK);
+    assert.equal(wasi.rename("dir/sub", "sub"), OK);
+    assert.deepEqual(fs.readdirSync(join(root, "sub")), ["down"]);
 });
 
 test("an open directory is checked again on every use", posix, t => {

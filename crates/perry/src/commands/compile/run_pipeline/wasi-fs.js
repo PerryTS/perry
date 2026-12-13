@@ -95,17 +95,22 @@ function createWasiFs(fs, preopens, memory, bytes) {
     // A granted directory itself cannot be removed or renamed.
     const child = location => location.parts.length ? location.path : fail("EBUSY");
 
-    // Refuse to store a symlink target that points outside, so no escaping link
-    // is left on the host for unsandboxed programs to follow.
-    function checkTarget(target, depth) {
+    // A new link names something under a grant without "..", so it stays inside
+    // wherever it or its directory is renamed. What already exists of the target
+    // is walked, so it cannot pass through a link that leads out.
+    function checkTarget(target, location) {
+        if (split(target).includes("..")) fail("EPERM");
+        let from = { dir: true, pre: location.pre, parts: location.parts.slice(0, -1) };
         if (target[0] === "/") {
             const inside = locate(target) || fail("EPERM");
-            depth = 0;
+            from = { dir: true, pre: inside.pre, parts: [] };
             target = inside.rest.join("/");
         }
-        for (const part of split(target)) {
-            depth += part === ".." ? -1 : 1;
-            if (depth < 0) fail("EPERM");
+        try {
+            resolve(from, target, true);
+        } catch (error) {
+            // Nothing is reachable past these, so there is nothing left to follow.
+            if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
         }
     }
 
@@ -298,7 +303,7 @@ function createWasiFs(fs, preopens, memory, bytes) {
         path_symlink(p, n, fd, q, m) {
             const target = text(p, n);
             const location = at(fd, q, m, false);
-            checkTarget(target, location.parts.length - 1);
+            checkTarget(target, location);
             fs.symlinkSync(target, child(location));
         },
         path_readlink(fd, p, n, out, length, used) {
