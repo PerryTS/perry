@@ -1006,13 +1006,10 @@ fn detect_optional_feature_usage_with_capabilities(
     }) {
         ctx.uses_bigint = true;
     }
-    if computed.opaque_members
-        && (ctx.native_module_imports.contains("process")
-            || hir_debug.contains(r#"property: "process""#)
-            || hir_debug.contains(r#"NativeModuleRef("process")"#)
-            || hir_debug.contains(r#"module: "process""#))
-    {
-        // `process[key]` can name `report`.
+    // `process[key]` can name `report`: a read of `process` under a run-time
+    // key, or `process` used as a value, which any code may then index. An
+    // opaque key on another object cannot reach it.
+    if module_reads_process_by_value(hir_module) {
         ctx.reached_by_run_time_key
             .insert(super::super::dynamic_code::DynamicGroup::Diagnostics);
     }
@@ -1869,6 +1866,35 @@ mod tests {
             r#"const m = { exports: {} }; process.dlopen(m, String(process.stdin));"#,
         ] {
             assert!(detect_for_source(source).uses_os, "{source}");
+        }
+    }
+
+    /// `process.report` is reached by a run-time key only through `process`
+    /// itself: `process[k]`, or `process` used as a value that any code may
+    /// index. An opaque key on another object in a module that names
+    /// `process` does not select the diagnostics.
+    #[test]
+    fn diagnostics_follow_process_read_by_a_run_time_key() {
+        use crate::commands::compile::dynamic_code::DynamicGroup;
+        let reached = |source: &str| {
+            detect_for_source(source)
+                .reached_by_run_time_key
+                .contains(&DynamicGroup::Diagnostics)
+        };
+        for source in [
+            "const o: any = { a: 1 }; const k = process.argv[2] ?? \"a\"; console.log(o[k], process.env.HOME, process.platform);",
+            "const a: any = [1, 2]; const k: any = process.argv[2]; process.stdout.write(String(a[k]));",
+            "function pick(o: any, k: string) { return o[k]; } console.log(pick({ x: 1 }, process.argv[2] ?? \"x\"), process.cwd());",
+        ] {
+            assert!(!reached(source), "{source}");
+        }
+        for source in [
+            "const k = process.argv[2] ?? \"report\"; console.log(typeof (process as any)[k]);",
+            "const p: any = process; const k = process.argv[2] ?? \"report\"; console.log(typeof p[k]);",
+            "function pick(o: any, k: string) { return o[k]; } console.log(typeof pick(process, process.argv[2] ?? \"report\"));",
+            "import * as proc from \"node:process\"; const k = proc.argv[2] ?? \"report\"; console.log(typeof (proc as any)[k]);",
+        ] {
+            assert!(reached(source), "{source}");
         }
     }
 
