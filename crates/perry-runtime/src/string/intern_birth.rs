@@ -536,6 +536,111 @@ mod tests {
         }
     }
 
+    /// Entries of `table` whose string is neither an image string (an entry
+    /// of `image_atoms`: the table computed from the sections) nor one of
+    /// `own`, the strings the agent itself minted.
+    fn foreign_entries(
+        table: &[AtomEntry],
+        image_atoms: &AtomTable,
+        own: &[usize],
+    ) -> Vec<usize> {
+        let image: std::collections::BTreeSet<usize> = image_atoms
+            .slots
+            .iter()
+            .filter(|e| e.string_ptr != 0)
+            .map(|e| e.string_ptr)
+            .collect();
+        table
+            .iter()
+            .filter(|e| e.string_ptr != 0)
+            .map(|e| e.string_ptr)
+            .filter(|p| !image.contains(p) && !own.contains(p))
+            .collect()
+    }
+
+    /// A heap atom stand-in: a distinct leaked header (the table never reads
+    /// through its entries' strings when placing).
+    fn leaked_atom() -> usize {
+        // SAFETY: an all-zero header is a valid empty string header.
+        Box::leak(Box::new(unsafe { std::mem::zeroed::<StringHeader>() })) as *mut StringHeader
+            as usize
+    }
+
+    /// The primary agent claims the slot array, interns run-time atoms into
+    /// it and outgrows it (the claimed array keeps its heap atoms: growth
+    /// abandons it without zeroing). A worker born afterwards places only
+    /// from the image's read-only rows: every entry is an image string or
+    /// one the worker minted itself, never a primary heap atom.
+    /// Returns (primary's atoms, worker table, its own atoms, computed, image
+    /// slots as left by the primary).
+    unsafe fn primary_outgrows_then_worker_is_born(
+    ) -> (Vec<usize>, AtomTable, Vec<usize>, AtomTable, &'static [AtomEntry]) {
+        let mut computed = AtomTable::new();
+        computed.seed_program_names();
+        let records = key_records().iter().filter(|s| !s.is_null()).count();
+        let runtime = crate::object::layout_desc::image_atoms().count();
+        let claimed = std::sync::atomic::AtomicBool::new(false);
+        let image = image_of_key_records(records, Some(runtime + 8));
+        let mut primary = AtomTable::new();
+        primary.seed_from_image(image, &claimed);
+        assert!(primary.slots.is_image());
+        let mut primary_atoms = Vec::new();
+        for i in 0..4u64 {
+            let atom = leaked_atom();
+            primary.insert(0x9e37_79b9_0000 + i * 977, atom as *const StringHeader);
+            primary_atoms.push(atom);
+        }
+        assert!(primary.slots.is_image(), "the first run-time atoms fit the claimed array");
+        for i in 0..(image.slot_count as u64 * 2) {
+            let atom = leaked_atom();
+            primary.insert(0x1234_5678_0000 + i * 7919, atom as *const StringHeader);
+            primary_atoms.push(atom);
+        }
+        assert!(!primary.slots.is_image(), "the primary resized to the heap");
+        let abandoned = std::slice::from_raw_parts(image.slots as *const AtomEntry, image.slot_count as usize);
+        let mut worker = AtomTable::new();
+        worker.seed_from_image(image, &claimed);
+        assert!(!worker.slots.is_image());
+        let mut own = Vec::new();
+        for i in 0..64u64 {
+            let atom = leaked_atom();
+            worker.insert(0x5555_0000 + i * 104729, atom as *const StringHeader);
+            own.push(atom);
+        }
+        // Keep the primary alive (its Drop retracts nothing the test reads).
+        std::mem::forget(primary);
+        (primary_atoms, worker, own, computed, abandoned)
+    }
+
+    /// SEEDLINK S1: a worker never reads the claimed slots.
+    #[test]
+    fn worker_table_holds_no_primary_heap_atom() {
+        unsafe {
+            let (primary_atoms, worker, own, computed, abandoned) =
+                primary_outgrows_then_worker_is_born();
+            assert!(
+                abandoned.iter().any(|e| primary_atoms.contains(&e.string_ptr)),
+                "the abandoned array still holds the primary's heap atoms (not zeroed)"
+            );
+            let foreign = foreign_entries(&worker.slots, &computed, &own);
+            assert!(foreign.is_empty(), "worker holds {} foreign atoms", foreign.len());
+            assert!(!worker.slots.iter().any(|e| primary_atoms.contains(&e.string_ptr)));
+        }
+    }
+
+    /// Twin: a table placed from the claimed slots (what a worker must never
+    /// do) holds the primary's heap atoms, so the same check goes red.
+    #[test]
+    #[should_panic(expected = "foreign atoms")]
+    fn twin_table_placed_from_claimed_slots_holds_primary_heap_atoms() {
+        unsafe {
+            let (_primary_atoms, _worker, own, computed, abandoned) =
+                primary_outgrows_then_worker_is_born();
+            let foreign = foreign_entries(abandoned, &computed, &own);
+            assert!(foreign.is_empty(), "twin holds {} foreign atoms", foreign.len());
+        }
+    }
+
     /// An image without a slot array, or one already claimed, is never
     /// claimed (again).
     #[test]
