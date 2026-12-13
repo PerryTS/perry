@@ -7,6 +7,8 @@ function createWasiFs(fs, preopens, memory, bytes) {
         EACCES: 2, EBADF: 8, EBUSY: 10, EEXIST: 20, EFBIG: 22, EINVAL: 28, EIO: 29, EISDIR: 31,
         ELOOP: 32, EMFILE: 33, EMLINK: 34, ENAMETOOLONG: 37, ENFILE: 41, ENOENT: 44, ENOSPC: 51,
         ENOSYS: 52, ENOTDIR: 54, ENOTEMPTY: 55, ENOTSUP: 58, ENXIO: 60, EPERM: 63, EROFS: 69, EXDEV: 75,
+        // node:fs refusing a path under the ancestors-only "/".
+        ERR_INVALID_ARG_VALUE: 63,
     };
     const fail = code => { throw Object.assign(new Error(code), { code }); };
     const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -15,6 +17,9 @@ function createWasiFs(fs, preopens, memory, bytes) {
     // Descriptors below 3 are the host's stdio, which has no file operations.
     const get = fd => fds.get(fd) || fail(fd < 3 ? "ENOSYS" : "EBADF");
     const file = fd => { const entry = get(fd); return entry.dir ? fail("EISDIR") : entry; };
+    // memoryFs() does not know how a file was opened, so the mode is checked here.
+    const READ = 2n, WRITE = 64n;
+    const opened = (fd, right) => { const entry = file(fd); return entry.rights & right ? entry : fail("EBADF"); };
     const split = path => path.split("/").filter(part => part && part !== ".");
     const join = (pre, parts) => parts.length ? pre.root.replace(/\/$/, "") + "/" + parts.join("/") : pre.root;
 
@@ -23,6 +28,7 @@ function createWasiFs(fs, preopens, memory, bytes) {
         const wanted = split(path);
         let best;
         for (const pre of preopens) {
+            if (pre.ancestorsOnly) continue;
             for (const base of [pre.name, pre.root]) {
                 const prefix = split(base);
                 if (prefix.every((part, i) => wanted[i] === part) && !(best?.length >= prefix.length)) {
@@ -185,7 +191,11 @@ function createWasiFs(fs, preopens, memory, bytes) {
         },
         fd_fdstat_set_flags(fd, flags) { file(fd).append = (flags & 1) !== 0; },
         fd_filestat_get(fd, p) { filestat(p, entryStat(get(fd))); },
-        fd_filestat_set_size(fd, size) { fs.ftruncateSync(file(fd).handle, Number(size)); },
+        fd_filestat_set_size(fd, size) {
+            const entry = file(fd);
+            if (!(entry.rights & WRITE)) fail("EINVAL");
+            fs.ftruncateSync(entry.handle, Number(size));
+        },
         fd_filestat_set_times(fd, atime, mtime, flags) {
             const entry = get(fd);
             const values = times(entryStat(entry), atime, mtime, flags);
@@ -194,25 +204,25 @@ function createWasiFs(fs, preopens, memory, bytes) {
         },
         fd_advise: fd => void file(fd),
         fd_allocate(fd, offset, length) {
-            const { handle } = file(fd);
+            const { handle } = opened(fd, WRITE);
             const end = offset + length;
             if (fs.fstatSync(handle, { bigint: true }).size < end) fs.ftruncateSync(handle, Number(end));
         },
         fd_sync(fd) { const entry = get(fd); if (!entry.dir) fs.fsyncSync(entry.handle); },
         fd_datasync(fd) { const entry = get(fd); if (!entry.dir) fs.fdatasyncSync(entry.handle); },
         fd_read(fd, iovs, count, done) {
-            const entry = file(fd);
+            const entry = opened(fd, READ);
             transfer(iovs, count, done, read(entry, entry.position));
             entry.position += memory().getUint32(done, true);
         },
         fd_write(fd, iovs, count, done) {
-            const entry = file(fd);
+            const entry = opened(fd, WRITE);
             if (entry.append) entry.position = Number(fs.fstatSync(entry.handle, { bigint: true }).size);
             transfer(iovs, count, done, write(entry, entry.position));
             entry.position += memory().getUint32(done, true);
         },
-        fd_pread(fd, iovs, count, offset, done) { transfer(iovs, count, done, read(file(fd), Number(offset))); },
-        fd_pwrite(fd, iovs, count, offset, done) { transfer(iovs, count, done, write(file(fd), Number(offset))); },
+        fd_pread(fd, iovs, count, offset, done) { transfer(iovs, count, done, read(opened(fd, READ), Number(offset))); },
+        fd_pwrite(fd, iovs, count, offset, done) { transfer(iovs, count, done, write(opened(fd, WRITE), Number(offset))); },
         fd_seek(fd, offset, whence, p) {
             const entry = file(fd);
             const base = whence === 0 ? 0 : whence === 1 ? entry.position
@@ -310,6 +320,38 @@ function createWasiFs(fs, preopens, memory, bytes) {
         };
     }
     return { imports, guestPath };
+}
+
+// wasi-libc's realpath() reads every ancestor of a path, including those above
+// a granted directory. This adds a "/" that answers for them and nothing else.
+// Its root is not a valid host path, so no other operation can reach the host.
+function withAncestors(fs, preopens) {
+    if (preopens.some(pre => pre.name === "/")) return { fs, preopens };
+    const above = new Set();
+    for (const pre of preopens) {
+        const parts = pre.name.split("/").filter(Boolean);
+        parts.forEach((part, i) => above.add(i ? "\0/" + parts.slice(0, i).join("/") : "\0"));
+    }
+    const no = () => false;
+    const directory = {
+        isDirectory: () => true, isFile: no, isSymbolicLink: no,
+        dev: 0n, ino: 0n, nlink: 1n, size: 0n, atimeNs: 0n, mtimeNs: 0n, ctimeNs: 0n,
+    };
+    const answer = (path, found) => {
+        if (above.has(path)) return found();
+        throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    return {
+        preopens: [...preopens, { name: "/", root: "\0", ancestorsOnly: true }],
+        fs: {
+            ...fs,
+            lstatSync: (path, options) => path[0] === "\0"
+                ? answer(path, () => directory) : fs.lstatSync(path, options),
+            readlinkSync: path => path[0] === "\0"
+                ? answer(path, () => { throw Object.assign(new Error("EINVAL"), { code: "EINVAL" }); })
+                : fs.readlinkSync(path),
+        },
+    };
 }
 
 // The node:fs subset above over a tree in memory. It never follows symlinks:
@@ -467,5 +509,5 @@ async function hostFs(browser) {
     const fs = await import("node:fs");
     const { resolve } = await import("node:path");
     const preopens = granted.map(dir => ({ name: resolve(dir), root: fs.realpathSync(dir) }));
-    return { fs, preopens };
+    return withAncestors(fs, preopens);
 }

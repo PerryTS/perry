@@ -6,9 +6,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 const source = fs.readFileSync(new URL("./wasi-fs.js", import.meta.url), "utf8");
-const { createWasiFs, memoryFs } = new Function(source + "\nreturn { createWasiFs, memoryFs };")();
+const { createWasiFs, memoryFs, withAncestors } =
+    new Function(source + "\nreturn { createWasiFs, memoryFs, withAncestors };")();
 
-const OK = 0, EEXIST = 20, ELOOP = 32, ENOENT = 44, ENOTDIR = 54, ENOTEMPTY = 55, EPERM = 63, EBUSY = 10;
+const OK = 0, EBADF = 8, EINVAL = 28, EEXIST = 20, ELOOP = 32, ENOENT = 44, ENOTDIR = 54, ENOTEMPTY = 55, EPERM = 63, EBUSY = 10;
 const FOLLOW = 1, CREAT = 1, EXCL = 4, TRUNC = 8, APPEND = 1, READ = 2n, WRITE = 64n;
 
 function guest(backend, preopens) {
@@ -168,6 +169,25 @@ test("host paths are spelled as the guest sees them", posix, () => {
     assert.equal(guestPath("/private/var"), undefined);
 });
 
+test("ancestors of a grant are visible as directories and nothing more", posix, t => {
+    const { base, root, outside, untouched } = sandbox(t);
+    const granted = withAncestors(fs, [{ name: root, root }]);
+    const wasi = guest(granted.fs, granted.preopens);
+    // The second preopen is the added "/".
+    const at = path => path.slice(1);
+    for (const path of [".", at(base)]) assert.equal(wasi.stat(path, FOLLOW, 4), OK, path);
+    for (const path of [at(outside), at(join(outside, "secret")), "etc", at(base) + "/missing"]) {
+        assert.equal(wasi.stat(path, FOLLOW, 4), ENOENT, path);
+        assert.equal(wasi.open(path, { fd: 4 }).code, ENOENT, path);
+    }
+    const listing = wasi.open(at(base), { fd: 4 });
+    assert.equal(wasi.imports.fd_readdir(listing.fd, 16384, 4096, 0n, 512), EPERM);
+    assert.equal(wasi.open(at(outside) + "/new", { fd: 4, oflags: CREAT, rights: WRITE }).code, ENOENT);
+    // It is not a grant: a link may still not point there.
+    assert.equal(wasi.symlink(join(outside, "secret"), "a"), EPERM);
+    untouched();
+});
+
 const backends = {
     memory: () => guest(memoryFs(), [{ name: "/", root: "/" }]),
     node: t => sandbox(t).wasi,
@@ -187,7 +207,10 @@ for (const [label, make] of Object.entries(backends)) {
         const more = wasi.open("work/a", { rights: WRITE, fdflags: APPEND });
         assert.equal(wasi.write(more.fd, "!"), OK);
         wasi.imports.fd_close(more.fd);
-        assert.equal(wasi.read(wasi.open("work/a").fd), "hello world!");
+        const only = wasi.open("work/a");
+        assert.equal(wasi.write(only.fd, "x"), EBADF);
+        assert.equal(wasi.imports.fd_filestat_set_size(only.fd, 0n), EINVAL);
+        assert.equal(wasi.read(only.fd), "hello world!");
         assert.equal(wasi.open("work/a", { oflags: CREAT | EXCL, rights: WRITE }).code, EEXIST);
         assert.equal(wasi.open("work/missing").code, ENOENT);
         assert.equal(wasi.stat("work/a/b"), ENOTDIR);
