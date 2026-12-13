@@ -27,15 +27,13 @@ and `web-runtime`, in `perry-codegen-wasm/src/ui_dom.js`.
 | Colour alpha | The alpha channel of an RGBA colour is applied. | [Widgets](widgets.md#text); `perry-ui-macos/src/widgets/text.rs:217` | Text colour drops alpha on GTK4 (`perry-ui-gtk4/src/widgets/text.rs:36`) and Windows (`perry-ui-windows/src/widgets/text.rs:266`). |
 | Slider value | The value is a continuous double with no fixed step. | `perry-ui-macos/src/widgets/slider.rs:75` | Android rounds to `0.01` steps (`perry-ui-android/src/widgets/slider.rs:47`). Windows has 1000 steps over the range (`perry-ui-windows/src/widgets/slider.rs:51`). iOS and tvOS narrow to 32-bit float (`perry-ui-ios/src/widgets/slider.rs:67`, `perry-ui-tvos/src/widgets/slider.rs:43`). |
 | Enabled | `widgetSetEnabled(w, 0)` disables a control and `1` enables it. It does not change the opacity the program set. | [Widgets](widgets.md#common-widget-helpers) | Web sets and clears the element's opacity (`ui_dom.js`, `perry_ui_set_enabled`). |
-| Hidden | `widgetSetHidden(w, 1)` hides a widget, which still takes its space in a stack unless `stackSetDetachesHidden` is set. **Unverified, see below.** | [Layout](layout.md#detaching-hidden-views) | Web removes it from layout (`perry/src/commands/compile/run_pipeline/web-dom.js:84`), as does Windows (`perry-ui-windows/src/layout.rs`). `stackSetDetachesHidden` does nothing on iOS and GTK4 (`perry-ui-ios/src/widgets/mod.rs:730`, `perry-ui-gtk4/src/widgets/mod.rs:644`). |
+| Hidden | `widgetSetHidden(w, 1)` hides a widget, which still takes its space in a stack. `stackSetDetachesHidden(stack, 1)` collapses it. | [Layout](layout.md#detaching-hidden-views) | Every backend collapses a hidden widget by default: macOS never turns AppKit's `detachesHiddenViews` off (`perry-ui-macos/src/widgets/mod.rs:303`), iOS (`-ios/src/widgets/mod.rs:202`), tvOS (`-tvos/src/widgets/mod.rs:97`), visionOS (`-visionos/src/widgets/mod.rs:226`), watchOS (`perry-ui-watchos/swift/PerryWatchApp.swift:195`), GTK4 (`perry-ui-gtk4/src/widgets/mod.rs:69`), Android (`View.GONE`, `perry-ui-android/src/widgets/mod.rs:132`), Windows (`perry-ui-windows/src/layout.rs:77`), `--target web` (`perry-codegen-wasm/src/wasm_runtime.js:4468`) and `web-runtime` (`perry/src/commands/compile/run_pipeline/web-dom.js:88`). |
 | Widget release | Removing a widget from its parent leaves its handle valid, so it can be added again. **Partly unverified, see below.** | `perry-ui-macos/src/widgets/mod.rs:79` | `web-runtime` releases the buttons of a removed subtree unless it is reattached at once ([web DOM](web-dom.md)). |
 
 ## Not yet verified or decided
 
-- **Hidden:** no backend code shows that macOS keeps the space. The macOS stack
-  constructors never set `detachesHiddenViews`, so AppKit's own default decides,
-  and it has not been checked by running a program. Whether disabling or hiding a
-  container affects its children is not specified.
+- **Containers:** whether disabling or hiding a container affects its children
+  is not specified.
 - **Widget release:** no rule says when a removed widget's memory is reclaimed.
   No removal from the widget registry was found in the macOS, iOS, GTK4, Windows
   or Android backends.
