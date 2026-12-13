@@ -822,6 +822,23 @@ fn with_set<R>(f: impl FnOnce(&PatchedBuiltins) -> R) -> Option<R> {
     PATCHED.with(|p| p.borrow().as_deref().map(f))
 }
 
+/// May any code replace `ns.member` at run time: a program write to it or to
+/// any member of `ns`, `ns` handed on as a value (code the scan cannot follow
+/// may write into it), or a store into the global object under a non-static
+/// key ([`namespace_call_guarded_by_scan`])? Dynamic code writes no namespace
+/// member (owner rule 2026-11-29). Unlike [`namespace_member_patched`] the
+/// escaped namespace is not left to the facts lowering's pairs: this is for a
+/// caller that needs `ns.member` to be the builtin on every path.
+pub fn namespace_member_replaceable(ns: &str, member: &str) -> bool {
+    with_set(|s| {
+        s.contains(&(ns.to_string(), member.to_string()))
+            || s.contains(&(ns.to_string(), ANY_MEMBER.to_string()))
+            || s.contains(&(NS_ESCAPED.to_string(), ns.to_string()))
+            || s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string()))
+    })
+    .unwrap_or(false)
+}
+
 /// Was `ns.member` (for a builtin namespace `ns`) replaced by program code?
 pub fn namespace_member_patched(ns: &str, member: &str) -> bool {
     with_set(|s| {
