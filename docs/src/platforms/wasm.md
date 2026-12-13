@@ -53,6 +53,32 @@ before changing the array, inserts every supplied item, and returns the removed
 elements. With no insertion items, it only deletes; omitting `deleteCount`
 deletes from `start` to the end.
 
+## Filesystem on `--target web-runtime`
+
+The experimental [`web-runtime`](../cli/flags.md#experimental-web-runtime) target
+serves `node:fs` from its `perry-host.js`. In a browser, and under Node by
+default, files live in memory: the tree starts with `/` and an empty `/tmp`, the
+working directory is `/`, and everything is gone when the program exits.
+
+Under Node, `PERRY_WEB_PREOPEN` lists the host directories the program may use,
+separated by `:`. Nothing else on the host is reachable.
+
+```sh
+PERRY_WEB_PREOPEN="$PWD:/tmp" node dist/perry-host.js
+```
+
+Each directory appears to the program at the same absolute path. The working
+directory is the shell's when a listed directory contains it, and `/` otherwise.
+The host refuses a path that leaves the listed directories through `..`, an
+absolute path or a symlink, refuses to create a symlink that points outside them,
+and refuses to hard link a symlink. It cannot defend against another process
+that rewrites a listed directory while the program runs, because Node has no
+`openat`.
+
+Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
+`stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on
+Windows.
+
 ## UI Mapping
 
 Perry widgets map to HTML elements:
