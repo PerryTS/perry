@@ -165,6 +165,70 @@ pub(crate) unsafe fn builtin_set_receiver(recv: f64) -> Option<*mut TypedArrayHe
     (info.code == set_thunk as *const u8).then_some(addr as *mut TypedArrayHeader)
 }
 
+/// R-UNBORN-CALL: whether `Get(recv, name)` is a builtin METHOD of the
+/// typed array `recv`'s chain while its kind prototype is unborn, so the
+/// caller runs its native body without the `Get` (which would birth the
+/// family). Link by link, in the realm the `Get` reads (this realm's
+/// intrinsic slots, as `typed_array_instance_prototype`):
+///
+/// * `recv` is on its default chain ([`default_chain`]'s cell test) and not
+///   a Node `Buffer` (whose `[[Prototype]]` is `Buffer.prototype`);
+/// * its kind prototype is UNBORN, so it holds exactly its declared keys
+///   (`runtime_layouts::<KIND>_ARRAY_PROTOTYPE`) and links to
+///   `%TypedArray%.prototype` as declared; a born kind prototype answers
+///   `false`: its `Get` reads structure and births nothing;
+/// * `%TypedArray%.prototype` when born is read from structure (a program
+///   write to `%TypedArray%.prototype.fill` is seen), when unborn from its
+///   declaration (`runtime_layouts::TYPED_ARRAY_PROTOTYPE`).
+///
+/// The first holder must be a declared data METHOD (born: an own data value
+/// that is a runtime builtin method closure); anything else, or a name the
+/// chain reaches past `%TypedArray%.prototype`, answers `false` (today's
+/// complete path). GC leaf: allocates nothing and runs no code.
+///
+/// # Safety
+/// `recv` is any NaN-boxed value.
+pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool {
+    use crate::object::runtime_layouts::{declared_key, DeclaredKey};
+    let bits = recv.to_bits();
+    if bits & !POINTER_MASK != POINTER_TAG {
+        return false;
+    }
+    let addr = (bits & POINTER_MASK) as usize;
+    let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(addr) else {
+        return false;
+    };
+    if !crate::buffer::store::bag(addr).is_null() || crate::buffer::is_node_buffer(addr) {
+        return false;
+    }
+    if kind_prototype(kind).is_some() {
+        return false;
+    }
+    let Some(kind_atoms) = crate::object::runtime_layouts::typed_array_kind_prototype_atoms(kind)
+    else {
+        return false;
+    };
+    match declared_key(kind_atoms, name) {
+        DeclaredKey::Method => return true,
+        DeclaredKey::Other => return false,
+        DeclaredKey::Absent => {}
+    }
+    match typed_array_prototype() {
+        Some(ta_proto) => match own_data(ta_proto, name) {
+            Some(Some(value)) => {
+                super::builtin_proto::is_builtin_method(f64::from_bits(value))
+                    && declared_key(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS, name)
+                        == DeclaredKey::Method
+            }
+            _ => false,
+        },
+        None => {
+            declared_key(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS, name)
+                == DeclaredKey::Method
+        }
+    }
+}
+
 /// OrdinaryHasInstance(C, `value`) for `C` the realm's typed-array
 /// constructor with instance class id `class_id`, whose `prototype` (not
 /// writable, not configurable) is its kind's intrinsic prototype `P`, when

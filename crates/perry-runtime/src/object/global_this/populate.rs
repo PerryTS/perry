@@ -76,6 +76,9 @@ mod declaration_keys_tests;
 #[path = "lazy_family_tests.rs"]
 mod lazy_family_tests;
 #[cfg(test)]
+#[path = "unborn_call_tests.rs"]
+mod unborn_call_tests;
+#[cfg(test)]
 #[path = "two_phase_tests.rs"]
 mod two_phase_tests;
 #[cfg(all(test, feature = "native-host-objects"))]
