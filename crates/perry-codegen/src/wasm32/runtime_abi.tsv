@@ -4409,8 +4409,8 @@ js_timer_validate_callback	i64	f64,i32s
 js_tls_check_server_identity	f64	f64,f64
 js_tls_client_attach_socket_prototype	void	i64
 js_tls_client_certificate	f64	i64,i32s,f64
-js_tls_client_check_identity	f64	i64,f64
-js_tls_client_check_identity_from_metadata	f64	i64
+js_tls_client_check_identity	f64	i64,f64,ptr
+js_tls_client_check_identity_from_metadata	f64	i64,ptr
 js_tls_client_is_connected	i32s	i64
 js_tls_client_preflight	i32s	f64,ptr,usize,f64
 js_tls_client_record_closed	void	i64

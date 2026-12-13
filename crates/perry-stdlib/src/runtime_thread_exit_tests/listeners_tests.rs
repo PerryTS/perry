@@ -263,7 +263,8 @@ fn thread_exit_drops_the_socket_owned_tls_state() {
         assert_eq!(
             perry_runtime::tls::js_tls_client_check_identity(
                 raw(),
-                f64::from_bits(JSValue::undefined().bits())
+                f64::from_bits(JSValue::undefined().bits()),
+                &mut 0
             )
             .to_bits(),
             JSValue::undefined().bits()
