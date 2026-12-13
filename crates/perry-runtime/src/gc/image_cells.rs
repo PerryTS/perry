@@ -314,7 +314,9 @@ pub(crate) fn image_cell_remembered(header: *const GcHeader) -> bool {
 /// that needs a carrier ([`note_program_cell_restamped`]), overflow storage
 /// (linked through the object's meta record, a barriered child), and the
 /// image's own state at arming ([`reconstruct_image_remembered_set`]). A
-/// program Array of numbers is never visited.
+/// program Array of numbers is never visited. `IMAGE_REMEMBERED` only grows:
+/// nothing outside tests (`forget_for_tests`) removes a cell, which is what
+/// makes "visited iff remembered" sound once a cell is remembered.
 fn root_cells(minor_only: bool) -> Vec<*mut GcHeader> {
     let mut cells = image_remembered_headers();
     if minor_only || !agent_uses_image() {
@@ -331,7 +333,11 @@ fn root_cells(minor_only: bool) -> Vec<*mut GcHeader> {
 /// Does a full trace have to visit the program cell `header` for its shape's
 /// sake? Only an object carries a shape record the layout visitor notes
 /// (`gc_type_is_object`); every other heap word of any cell is a slot the
-/// barrier remembers when it is stored.
+/// barrier remembers when it is stored. A closure's ShapeId is never traced
+/// through the closure (its visit is captures and `props`): a keyed Function
+/// shape is an external carrier the shape table roots (`closure::shape`'s
+/// mint), and its own values and keys live in its bag, installed with the
+/// barrier.
 unsafe fn program_cell_shape_needs_visit(header: *mut GcHeader) -> bool {
     crate::gc_type_is_object!((*header).obj_type) && cell_shape_needs_visit(header)
 }
@@ -339,7 +345,9 @@ unsafe fn program_cell_shape_needs_visit(header: *mut GcHeader) -> bool {
 /// A shape stamp on the live object at `addr` (the stamp funnels' old-carrier
 /// branch): a program cell now on a record that needs a carrier is
 /// remembered, so every full trace visits it ([`root_cells`]). One range test
-/// for any other receiver.
+/// for any other receiver. The old-carrier note roots the keys from the next
+/// cycle on; the current open cycle relies on the SATB pre-store and the
+/// carrier-candidate shade.
 #[inline]
 pub(crate) fn note_program_cell_restamped(addr: usize) {
     if crate::value::addr_class::program_image::contains(addr) {
