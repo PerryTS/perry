@@ -1988,6 +1988,7 @@ mod hostchain;
 mod hostval3;
 mod in1;
 mod key2;
+mod substr1;
 mod key_inherit;
 mod key_sym_ns;
 mod key_sym_read;

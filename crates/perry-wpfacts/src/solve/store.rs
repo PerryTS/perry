@@ -310,6 +310,7 @@ impl Model {
             ks.iter()
                 .all(|&a| !self.atom_is_mark(a) && self.atoms[a as usize] != crate::STAR_KEY)
         });
+        let kn = &self.nodes[n as usize];
         match named {
             Some(ks) => {
                 for a in ks {

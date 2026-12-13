@@ -269,6 +269,11 @@ impl Model {
             s => {
                 let ok = self.str_atoms(s).iter().all(|&a| {
                     let t = &self.atoms[a as usize];
+                    if let Some(sp) = self.atom_span(a) {
+                        return ![".", "[", "]", ":", "/"]
+                            .iter()
+                            .any(|c| self.span_holds(&sp, c));
+                    }
                     if t.starts_with(crate::solve::strs::EXCL_MARK)
                         || t.starts_with(crate::solve::strs::PFXEXCL_MARK)
                     {
