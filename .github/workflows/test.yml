@@ -5431,6 +5431,7 @@ jobs:
           printf '%s=%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
         done
     - name: Build the bundled runtime for wasm32-wasip1 and check its imports
+      id: p1_runtime
       shell: bash
       run: |
         python scripts/wasi_imports_check.py --self-test
@@ -5439,6 +5440,7 @@ jobs:
         # own members; a linked module has them only when built with
         # PERRY_WASM_NET=1 or PERRY_WASM_DISCARD=1.
         python scripts/wasi_imports_check.py "$archive" --allow-perry-net --allow-perry-host
+        echo "archive=$archive" >> "$GITHUB_OUTPUT"
     - name: Image classifier checks as a wasip1 program
       run: python tests/integration/harnesses/wasi_image_selftest.py target/perry-dev/perry --flavour p1
     - name: wasip1 smoke, acceptance and gap probes (core module, preview 1 imports only)
@@ -5476,10 +5478,14 @@ jobs:
       if: always()
     # Last on purpose: a failure here cannot skip any suite above.
     - name: Stage the compiler and wasip1 archive for web-runtime-browser
+      if: ${{ !cancelled() }}
+      env:
+        ARCHIVE: ${{ steps.p1_runtime.outputs.archive }}
       run: |
         mkdir -p target/web-runtime-kit
-        cp target/perry-dev/perry target/wasm32-wasip1/release/libperry_runtime.a target/web-runtime-kit/
+        cp target/perry-dev/perry "$ARCHIVE" target/web-runtime-kit/
     - name: Hand the compiler and wasip1 archive to web-runtime-browser
+      if: ${{ !cancelled() }}
       uses: ./.github/actions/perry/actions/upload-artifact
       with:
         name: web-runtime-kit-${{ github.sha }}
@@ -5494,7 +5500,8 @@ jobs:
     permissions:
       contents: read
     needs: [plan, wasi-execution-p1]
-    if: needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.web_runtime_browser
+    # Runs after a failed wasip1 suite too; a missing kit fails the download.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.web_runtime_browser }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
