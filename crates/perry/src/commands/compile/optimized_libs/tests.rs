@@ -1180,6 +1180,17 @@ fn json_install_selection_keeps_native_producers_and_formatting_roots() {
             "engine includes formatting"
         );
     }
+    // A DOM program produces parsed values only when it says so: the
+    // web-runtime closed-DOM proof discharges UI as a producer.
+    ctx.native_module_imports.clear();
+    ctx.uses_json_format = false;
+    ctx.needs_ui = true;
+    assert!(selected(&ctx).contains(&engine), "unproven UI stays open");
+    ctx.web_dom_is_closed = true;
+    assert!(!selected(&ctx).contains(&engine));
+    assert!(!selected(&ctx).contains(&format));
+    ctx.uses_json_engine = true;
+    assert!(selected(&ctx).contains(&engine));
 }
 
 #[test]

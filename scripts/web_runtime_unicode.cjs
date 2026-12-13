@@ -1,4 +1,5 @@
 // Exercise the final P1 installer, not just the native feature plan.
+// A closed DOM program links neither the Unicode tables nor the JSON engine.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
@@ -11,8 +12,19 @@ const counter = readFileSync(join(__dirname, "../docs/examples/ui/counter.ts"), 
 const ui = 'import { App, Text } from "perry/ui";\n';
 const mount = 'App({ title: "Test", body: Text("Mounted") });\n';
 const test = 'console.log(re.test("Ω"), re.test("9"));\n';
-const letter = { installed: true, label: "Mounted", stdout: "true false\n" };
-const count = { installed: false, label: "Count: 0", stdout: "" };
+const letter = { unicode: true, json: true, label: "Mounted", stdout: "true false\n" };
+const count = { unicode: false, json: false, label: "Count: 0", stdout: "" };
+// A producer outside the closed set must find the engine: an empty hook is silent.
+const parsing = { unicode: true, json: true, label: "Count: 0", stdout: "", clicks: ["Count: 7"] };
+const parse = read => `
+    import { App, Button, State, Text, VStack } from "perry/ui";
+    const count = State(0);
+    const inputs = ['{"a":7}', "[\${"1000,".repeat(250)}7]"];
+    App({ title: "Test", body: VStack(16, [
+        Text(\`Count: \${count.value}\`),
+        Button("Test property", () => count.set(${read})),
+    ]) });
+`;
 const cases = [
     ["literal", ui + String.raw`const re = /\p{Letter}/u;` + test + mount, letter],
     ["dynamic", ui + String.raw`
@@ -30,7 +42,7 @@ const cases = [
                 count.set(re.test("Ω") ? 1 : 0);
             }),
         ]) });
-    `, { ...count, installed: true, clicks: ["Count: 1", "Count: 0"] }],
+    `, { ...count, unicode: true, json: true, clicks: ["Count: 1", "Count: 0"] }],
     ["computed", `
         import { App, Button, State, Text, VStack } from "perry/ui";
         const key = State(0);
@@ -38,8 +50,12 @@ const cases = [
             Text(\`Count: \${key.value}\`),
             Button("Read", () => key.set("012"[key.value])),
         ]) });
-    `, { ...count, installed: true }],
+    `, { ...count, unicode: true, json: true }],
     ["counter", counter, count],
+    ["json-parse", parse("JSON.parse(inputs[0]).a"), parsing],
+    ["json-computed", parse('(globalThis as any)["JS" + "ON"]["pa" + "rse"](inputs[0]).a'), parsing],
+    // Over 1 kB an array parses lazily; indexing it reads through the tape hooks.
+    ["json-lazy", parse("JSON.parse(inputs[1])[250]"), parsing],
 ];
 
 async function check(browser, output, expected) {
@@ -87,12 +103,15 @@ async function main() {
                     env: { ...process.env, PERRY_EXTRA_LINK_ARGS: "-Map=" + map } });
                 const symbols = readFileSync(join(root, map), "utf8");
                 assert.match(symbols, /perry_web_callback_invoke/);
-                assert.match(symbols, /\bjs_runtime_install_json_engine\b/);
                 assert.match(symbols, /\bjs_runtime_install_global_text\b/);
-                const installed = /\bjs_runtime_install_regex_unicode\b/.test(symbols);
+                const unicode = /\bjs_runtime_install_regex_unicode\b/.test(symbols);
+                // The computed spelling installs the whole namespace, not the engine alone.
+                const json = /\bjs_json_parse\b/.test(symbols);
                 const wasm = readFileSync(join(root, name, "app.wasm"));
-                console.log(name, mode, "unicode:", installed, "Node gzip-9:", gzipSync(wasm, { level: 9 }).length);
-                assert.equal(installed, expected.installed, name + " " + mode);
+                console.log(name, mode, "unicode:", unicode, "json:", json,
+                    "Node gzip-9:", gzipSync(wasm, { level: 9 }).length);
+                assert.equal(unicode, expected.unicode, name + " " + mode);
+                assert.equal(json, expected.json, name + " " + mode);
             }
         }
         for (const engine of [chromium, webkit]) {
