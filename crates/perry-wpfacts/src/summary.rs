@@ -364,6 +364,10 @@ pub struct SumState {
     /// Instances that are some caller's own context (a site, an object, a
     /// birth, a for-in key): not the shared run of every other caller.
     pub site_run: FxHashSet<u32>,
+    /// (site, function) for every kind-0 run: the functions that run at a
+    /// site. A closure run stands at its maker's site (`Inst::lay`), so the
+    /// chain NESTED-SITE-RUN walks holds these functions too.
+    pub site_fns: FxHashSet<(u32, FnIdx)>,
     /// Calls that belong to a summary: the shared body never runs them.
     pub templates: FxHashSet<CallId>,
     pub stats: String,
