@@ -37,4 +37,25 @@ try {
 } catch (e: any) {
   console.log("wx fs source rejected:", e.code);
 }
+
+for (const mode of [-1, 384.5]) {
+  const bad = ROOT + "/bad.bin";
+  await new Promise<void>((resolve) => {
+    fs.createWriteStream(bad, { flags: "wx", mode }).on("error", (e: any) => {
+      console.log("bad mode", mode, e.name, e.code, fs.existsSync(bad));
+      resolve();
+    });
+  });
+}
+
+const lc = fs.createWriteStream(ROOT + "/lc.bin");
+const f = () => {};
+const g = () => {};
+lc.on("error", f);
+lc.on("error", f);
+lc.on("error", g);
+console.log("listenerCount:", lc.listenerCount("error"), lc.listenerCount("error", f), lc.listenerCount("error", () => {}));
+lc.off("error", f);
+console.log("after off:", lc.listenerCount("error"), lc.listenerCount("error", f));
+await new Promise<void>((resolve) => lc.end(resolve));
 fs.rmSync(ROOT, { recursive: true, force: true });
