@@ -86,6 +86,7 @@ mod called_param_runs;
 mod captured;
 mod chw2_date_statics;
 mod chw4_has_instance;
+mod cjs_edge_loader;
 mod cjs_require;
 mod cjs_require_switch;
 mod class_call_throws;
