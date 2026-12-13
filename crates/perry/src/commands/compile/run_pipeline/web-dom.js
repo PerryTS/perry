@@ -66,11 +66,11 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       return BigInt(perry_ui_button_create(text, invoke));
     },
     perry_web_toggle_create(label, callbackId) {
-      return BigInt(perry_ui_toggle_create(readString(label), resolveCallback(callbackId)));
+      return BigInt(perry_ui_toggle_create(readString(label), resolveCallback(callbackId, "Toggle")));
     },
     perry_web_slider_create(min, max, callbackId) {
       // The shared helper defaults a falsy maximum to 100. Preserve an explicit zero.
-      return BigInt(perry_ui_slider_create(min, String(max), resolveCallback(callbackId)));
+      return BigInt(perry_ui_slider_create(min, String(max), resolveCallback(callbackId, "Slider")));
     },
     perry_ui_app_create(title, width, height) {
       return BigInt(perry_ui_app_create(readString(title), width, height));
