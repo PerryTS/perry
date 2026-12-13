@@ -51,7 +51,10 @@ web-runtime also builds these, following the [shared semantics](semantics.md):
 - `Picker` and `pickerAddItem`. The callback receives the selected index.
 - `ProgressView`, which is indeterminate.
 - `Section`, `ZStack`, and `ScrollView` with `scrollviewSetChild`, which
-  replaces the previous content.
+  replaces the previous content. As with any removed subtree, the replaced
+  controls stop responding unless it is reattached at once (see
+  [the DOM primitives](#dom-primitives)), so build the content again rather than
+  restoring an earlier one.
 - `ImageSymbol`, which draws `symbols/<name>.svg` from beside the page in the
   current text colour. The app ships those files.
 - `widgetSetWidth`, `widgetSetHeight` (negative and non-finite values are

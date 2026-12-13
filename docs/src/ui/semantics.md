@@ -31,7 +31,7 @@ and `web-runtime`, in `perry-codegen-wasm/src/ui_dom.js`.
 | Layering | `ZStack` puts its children on top of each other, back to front, each filling the stack. | [Layout](layout.md#zstack); `perry-ui-macos/src/widgets/zstack.rs` | `--target web` places them side by side (`perry-codegen-wasm/src/wasm_runtime.js`, `perry_ui_zstack_create`). |
 | Gradient direction | `widgetSetBackgroundGradient` runs top to bottom for a direction below `0.5` and left to right for any other. | `perry-ui-macos/src/widgets/mod.rs` (`set_background_gradient`) | Windows runs `0` left to right (`perry-ui-windows/src/widgets/mod.rs:2104`). `--target web` runs left to right only for exactly `1` (`wasm_runtime.js`). |
 | Fixed size | `widgetSetWidth` and `widgetSetHeight` fix that axis. A fixed width replaces a `widgetSetMaxWidth` cap. | [Widgets](widgets.md#common-widget-helpers); `perry-ui-macos/src/widgets/mod.rs` (`set_width`) | `--target web` lets a fixed height shrink and keeps the centring of an earlier cap (`wasm_runtime.js`). |
-| Widget release | Removing a widget from its parent leaves its handle valid, so it can be added again. **Partly unverified, see below.** | `perry-ui-macos/src/widgets/mod.rs:79` | `web-runtime` releases the buttons of a removed subtree unless it is reattached at once ([web DOM](web-dom.md)). |
+| Widget release | Removing a widget from its parent leaves its handle valid, so it can be added again. **Partly unverified, see below.** | `perry-ui-macos/src/widgets/mod.rs:79` | `web-runtime` releases the controls of a removed subtree unless it is reattached at once ([web DOM](web-dom.md)). |
 
 ## Not yet verified or decided
 
