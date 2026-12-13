@@ -47,6 +47,29 @@ distinct report paths when expanding coverage. Preserve each runner's exit
 status and archive its report even on failure. Only the separate browser job
 needs Playwright and Chromium.
 
+## Closed DOM programs
+
+`web_dom_is_closed` in `crates/perry/src/commands/compile/optimized_libs.rs`
+proves that a one-module `perry/ui` program can only render values and run its
+own callbacks. Such a program links neither the Unicode RegExp tables nor the
+JSON engine, so a wrong proof is not loud: `JSON.*` returns `undefined`. The
+proof admits an explicit set of names and expression kinds and stays open for
+everything else. Admit a new one only with a unit test and a browser control
+showing that it reaches no parser or pattern compiler.
+
+The admitted names are `WEB_DOM_CONSTRUCTORS` and `WEB_DOM_FUNCTIONS`: the
+widgets, state bindings and setters the DOM adapter provides. The admitted
+expressions are literals, locals, arrays, `+`, `-`, template interpolation,
+object literals, synchronous closures and State reads and writes. Loops,
+conditionals, comparisons, property and index reads and any other call, among
+them `console.log`, keep the program open. So does a `State` that no binding,
+`stateOnChange` or reactive `Text` consumes: the compiler rewrites it to a
+string-keyed registry the proof does not cover.
+
+```sh
+node scripts/web_runtime_unicode.cjs   # installers and behavior, both browsers
+```
+
 ## Performance harness
 
 `scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web`

@@ -17,6 +17,7 @@ use crate::async_context::{
     capture_context, restore_context, scan_snapshot_roots_mut, AsyncContextSnapshot,
 };
 
+mod all_slot;
 pub mod assimilate;
 pub mod async_step;
 mod await_reaction;
