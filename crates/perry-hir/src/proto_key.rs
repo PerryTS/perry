@@ -7,7 +7,10 @@
 //! read the same HIR: facts run after the last HIR pass (`hir_finish`), so a
 //! key the compiler folded to the constant (`o["__proto__"]`,
 //! `"__pro" + "to__"`, a `const k = "__proto__"` read the lowering or
-//! `module_const_fold` replaced by its literal) is `Expr::String` for both.
+//! `module_const_fold` replaced by its literal: a module const anywhere, a
+//! block, loop or function const at a key read its declaration has already
+//! run before, including from a closure created after it) is `Expr::String`
+//! for both.
 //!
 //! - A *literal* key is the compile-time constant string `"__proto__"` in the
 //!   HIR codegen consumes: the write runs the `__proto__` setter as in Node.
