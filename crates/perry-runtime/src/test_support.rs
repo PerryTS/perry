@@ -73,19 +73,20 @@ std::thread_local! {
     static PRISTINE_ARENA_FIXTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Per-thread runtime bootstrap for test threads. Runtime state is created
+/// Per-thread runtime bootstrap for test threads: the real agent birth
+/// (gc init plus the static seed, as initialize_runtime_fixture). Runtime state is created
 /// lazily per thread and libtest gives every case a fresh thread, so without
 /// this a fixture that reaches a producer before any `state()` call sees
 /// closures without a base shape, undefined layout-born fields, or aborts on an
 /// unregistered layout. Called from the arena's slow allocation path, which the
 /// first allocation on any thread always reaches, so it is the one place every
-/// fixture passes through, locked or not. A no-op once the thread has state.
+/// fixture passes through, locked or not. A no-op once the thread has been born.
 ///
 /// Fixtures that assert exact byte counts on a pristine arena opt out with
 /// [`opt_out_of_thread_bootstrap`] (seeding places the static atoms in it).
 pub(crate) fn bootstrap_test_thread() {
     if !PRISTINE_ARENA_FIXTURE.with(|c| c.get()) {
-        let _ = crate::state::state();
+        crate::gc::initialize_runtime_fixture();
     }
 }
 
