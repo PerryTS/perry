@@ -15,6 +15,13 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
 
+  // perry_dom_listen's kinds: the DOM event, the widget an error names, the payload.
+  const listenerKinds = [
+    ["click", "Button", () => []],
+    ["input", "TextInput", element => [element.value]],
+    ["change", "Picker", element => [element.selectedIndex]],
+  ];
+
   function readString(pointer) {
     if (!pointer) return "";
     // perry-runtime's StringHeader pins byte_len at +4 and the payload at
@@ -102,6 +109,11 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     },
     perry_ui_widget_add_child(parent, child) {
       perry_ui_widget_add_child(Number(parent), Number(child));
+      // A ZStack layers its children, so each one takes the same grid cell. Not a
+      // stylesheet: a Content-Security-Policy can refuse one.
+      if (uiGet(Number(parent))?.dataset.perryZstack !== undefined) {
+        uiGet(Number(child))?.style.setProperty("grid-area", "1 / 1");
+      }
     },
     perry_ui_vstack_create(spacing) {
       return BigInt(perry_ui_vstack_create(spacing));
@@ -123,16 +135,24 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       const element = uiGet(node);
       if (element) element.textContent = readSlice(text, length);
     },
+    perry_dom_set_attribute(node, name, nameLength, value, valueLength) {
+      uiGet(node)?.setAttribute(readSlice(name, nameLength), readSlice(value, valueLength));
+    },
+    perry_dom_set_style(node, name, nameLength, value, valueLength) {
+      uiGet(node)?.style.setProperty(readSlice(name, nameLength), readSlice(value, valueLength));
+    },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_dom_listen(node, kind, listener) {
-      if (kind !== 0) throw new Error(`Unknown DOM listener kind ${kind}`);
-      const invoke = resolveCallback(listener);
+      const listened = listenerKinds[kind];
+      if (!listened) throw new Error(`Unknown DOM listener kind ${kind}`);
+      const [event, widget, payload] = listened;
+      const invoke = resolveCallback(listener, widget);
       if (typeof invoke !== "function") throw new TypeError("Expected a callable handler");
       const element = uiGet(node);
       if (!element) throw new Error(`Unknown DOM node ${node}`);
       element._perryCallback = invoke;
-      element.addEventListener("click", () => {
-        if (element._perryCallback !== undefined) callWasmClosure(element._perryCallback);
+      element.addEventListener(event, () => {
+        if (element._perryCallback !== undefined) callWasmClosure(element._perryCallback, ...payload(element));
       });
     },
     perry_web_toggle_create(label, callbackId) {
