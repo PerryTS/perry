@@ -90,42 +90,48 @@ const cases = [
         { unicode: true, json: true, label: "Result: none", stdout: "", act: runToggle("Result: [1]true") }],
 ];
 
-// Compiles without a cache, then cold and warm, asserting the link map of each.
-function build(t, root, name, source, expected) {
+// Compiles without a cache, then cold and warm, recording what each link installed.
+function build(root, source) {
     mkdirSync(root);
     writeFileSync(join(root, "app.ts"), source);
     let dir;
-    for (const mode of ["uncached", "cold", "warm"]) {
+    const links = ["uncached", "cold", "warm"].map(mode => {
         writeFileSync(join(root, "link.map"), "");
         dir = compile(root, join(root, "app.ts"), {
             out: "dist", args: mode === "uncached" ? ["--no-cache"] : [],
             env: { PERRY_EXTRA_LINK_ARGS: "-Map=link.map" },
         });
         const symbols = readFileSync(join(root, "link.map"), "utf8");
-        assert.match(symbols, /perry_web_callback_invoke/);
-        assert.match(symbols, /\bjs_runtime_install_global_text\b/);
-        const unicode = /\bjs_runtime_install_regex_unicode\b/.test(symbols);
-        // The computed spelling installs the whole namespace, not the engine alone.
-        const json = /\bjs_json_parse\b/.test(symbols);
-        assert.deepEqual({ mode, unicode, json }, { mode, unicode: expected.unicode, json: expected.json });
-        const wasm = readFileSync(join(dir, "app.wasm"));
-        t.diagnostic(`${name} ${mode} gzip-9: ${gzipSync(wasm, { level: 9 }).length}`);
-    }
-    return dir;
+        return {
+            mode,
+            callbacks: /perry_web_callback_invoke/.test(symbols),
+            globalText: /\bjs_runtime_install_global_text\b/.test(symbols),
+            unicode: /\bjs_runtime_install_regex_unicode\b/.test(symbols),
+            // The computed spelling installs the whole namespace, not the engine alone.
+            json: /\bjs_json_parse\b/.test(symbols),
+            gzip: gzipSync(readFileSync(join(dir, "app.wasm")), { level: 9 }).length,
+        };
+    });
+    return { dir, links };
 }
 
 describe("Unicode and JSON engine selection", () => {
-    const root = workspace(), dirs = {};
-    for (const [name, source, expected] of cases) {
+    // Built during collection, so --test-name-pattern can select either engine alone.
+    const root = workspace();
+    const built = Object.fromEntries(cases.map(([name, source]) => [name, build(join(root, name), source)]));
+    for (const [name, , { unicode, json }] of cases) {
         test(`links ${name} with the engines it needs`, t => {
-            dirs[name] = build(t, join(root, name), name, source, expected);
+            for (const { gzip, ...link } of built[name].links) {
+                assert.deepEqual(link, { mode: link.mode, callbacks: true, globalText: true, unicode, json });
+                t.diagnostic(`${name} ${link.mode} gzip-9: ${gzip}`);
+            }
         });
     }
 
     eachEngine(({ open }) => {
         for (const [name, , expected] of cases) {
             test(name, async t => {
-                const { page } = await open(t, dirs[name]);
+                const { page } = await open(t, built[name].dir);
                 const label = page.locator("#perry-root span");
                 assert.equal(await label.first().innerText(), expected.label);
                 await expected.act?.(page);
