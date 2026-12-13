@@ -1,0 +1,205 @@
+// Drives the Preview 1 imports of wasi-fs.js the way a guest does.
+import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+const source = fs.readFileSync(new URL("./wasi-fs.js", import.meta.url), "utf8");
+const { createWasiFs, memoryFs } = new Function(source + "\nreturn { createWasiFs, memoryFs };")();
+
+const OK = 0, EEXIST = 20, ELOOP = 32, ENOENT = 44, ENOTDIR = 54, ENOTEMPTY = 55, EPERM = 63, EBUSY = 10;
+const FOLLOW = 1, CREAT = 1, EXCL = 4, TRUNC = 8, APPEND = 1, READ = 2n, WRITE = 64n;
+
+function guest(backend, preopens) {
+    const buffer = new ArrayBuffer(1 << 16);
+    const bytes = (p, n) => new Uint8Array(buffer, p, n);
+    const { imports } = createWasiFs(backend, preopens, () => new DataView(buffer), bytes);
+    const view = new DataView(buffer);
+    const put = (p, value) => {
+        const data = new TextEncoder().encode(value);
+        bytes(p, data.length).set(data);
+        return [p, data.length];
+    };
+    const api = {
+        imports,
+        open(path, { fd = 3, follow = FOLLOW, oflags = 0, rights = READ, fdflags = 0 } = {}) {
+            const code = imports.path_open(fd, follow, ...put(0, path), oflags, rights, 0n, fdflags, 512);
+            return { code, fd: code ? -1 : view.getUint32(512, true) };
+        },
+        stat: (path, follow = FOLLOW, fd = 3) => imports.path_filestat_get(fd, follow, ...put(0, path), 512),
+        mkdir: path => imports.path_create_directory(3, ...put(0, path)),
+        rmdir: path => imports.path_remove_directory(3, ...put(0, path)),
+        unlink: path => imports.path_unlink_file(3, ...put(0, path)),
+        rename: (from, to) => imports.path_rename(3, ...put(0, from), 3, ...put(1024, to)),
+        link: (from, to, follow = 0) => imports.path_link(3, follow, ...put(0, from), 3, ...put(1024, to)),
+        symlink: (target, path) => imports.path_symlink(...put(0, target), 3, ...put(1024, path)),
+        readlink(path) {
+            const code = imports.path_readlink(3, ...put(0, path), 2048, 256, 512);
+            return code || new TextDecoder().decode(bytes(2048, view.getUint32(512, true)));
+        },
+        write(fd, value) {
+            const [p, n] = put(4096, value);
+            view.setUint32(600, p, true);
+            view.setUint32(604, n, true);
+            return imports.fd_write(fd, 600, 1, 608);
+        },
+        read(fd) {
+            view.setUint32(600, 8192, true);
+            view.setUint32(604, 1024, true);
+            assert.equal(imports.fd_read(fd, 600, 1, 608), OK);
+            return new TextDecoder().decode(bytes(8192, view.getUint32(608, true)));
+        },
+        list(fd) {
+            assert.equal(imports.fd_readdir(fd, 16384, 4096, 0n, 512), OK);
+            const names = [];
+            for (let p = 16384; p < 16384 + view.getUint32(512, true);) {
+                const n = view.getUint32(p + 16, true);
+                names.push(new TextDecoder().decode(bytes(p + 24, n)));
+                p += 24 + n;
+            }
+            return names;
+        },
+    };
+    return api;
+}
+
+// A granted directory next to a secret it must not reach. The guest knows the
+// grant through an alias, as it does for /tmp on macOS.
+function sandbox(t) {
+    const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "perry-wasi-fs-")));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const root = join(base, "root"), outside = join(base, "outside"), name = join(base, "alias");
+    fs.mkdirSync(root);
+    fs.mkdirSync(outside);
+    fs.symlinkSync(root, name);
+    fs.writeFileSync(join(outside, "secret"), "secret");
+    fs.mkdirSync(join(root, "dir"));
+    fs.writeFileSync(join(root, "dir", "file"), "inside");
+    const untouched = () => {
+        assert.deepEqual(fs.readdirSync(outside), ["secret"]);
+        assert.equal(fs.readFileSync(join(outside, "secret"), "utf8"), "secret");
+        assert.equal(fs.statSync(join(outside, "secret")).nlink, 1);
+    };
+    return { base, root, outside, name, untouched, wasi: guest(fs, [{ name, root }]) };
+}
+
+const posix = { skip: process.platform === "win32" };
+
+test("dot-dot and absolute paths stay inside", posix, t => {
+    const { wasi, outside, untouched } = sandbox(t);
+    for (const path of ["..", "../outside/secret", "dir/../../outside/secret", join(outside, "secret")]) {
+        assert.equal(wasi.open(path).code, EPERM, path);
+        assert.equal(wasi.stat(path), EPERM, path);
+    }
+    assert.equal(wasi.open("../created", { oflags: CREAT, rights: WRITE }).code, EPERM);
+    assert.equal(wasi.mkdir("../created"), EPERM);
+    assert.equal(wasi.unlink("../outside/secret"), EPERM);
+    assert.equal(wasi.rename("dir/file", "../outside/file"), EPERM);
+    assert.equal(wasi.link("../outside/secret", "stolen"), EPERM);
+    assert.equal(wasi.rmdir("."), EBUSY);
+    assert.equal(wasi.stat("dir/../dir/file"), OK);
+    untouched();
+});
+
+test("symlinks already on the host cannot lead out", posix, t => {
+    const { wasi, root, outside, untouched } = sandbox(t);
+    fs.symlinkSync("../outside/secret", join(root, "relative"));
+    fs.symlinkSync(join(outside, "secret"), join(root, "absolute"));
+    fs.symlinkSync(outside, join(root, "out"));
+    fs.symlinkSync("../outside/new", join(root, "dangling"));
+    for (const path of ["relative", "absolute", "out", "out/secret", "dir/../out/secret"]) {
+        assert.equal(wasi.open(path).code, EPERM, path);
+        assert.equal(wasi.stat(path), EPERM, path);
+    }
+    assert.equal(wasi.open("dangling", { oflags: CREAT, rights: WRITE }).code, EPERM);
+    assert.equal(wasi.open("relative", { follow: 0 }).code, ELOOP);
+    assert.equal(wasi.open("dangling", { oflags: CREAT | EXCL, rights: WRITE }).code, EEXIST);
+    assert.equal(wasi.open("out/new", { follow: 0, oflags: CREAT, rights: WRITE }).code, EPERM);
+    assert.equal(wasi.mkdir("out/new"), EPERM);
+    assert.equal(wasi.unlink("out/secret"), EPERM);
+    assert.equal(wasi.rename("dir/file", "out/file"), EPERM);
+    assert.equal(wasi.rename("out/secret", "stolen"), EPERM);
+    // macOS link(2) follows a symlink.
+    assert.equal(wasi.link("absolute", "stolen"), EPERM);
+    assert.equal(wasi.link("absolute", "stolen", FOLLOW), EPERM);
+    assert.equal(wasi.rmdir("out"), ENOTDIR);
+    // The link itself is the guest's to inspect and remove.
+    assert.equal(wasi.stat("relative", 0), OK);
+    assert.equal(wasi.readlink("relative"), "../outside/secret");
+    assert.equal(wasi.unlink("out"), OK);
+    untouched();
+});
+
+test("the guest cannot create a link that points outside", posix, t => {
+    const { wasi, outside, name, root, untouched } = sandbox(t);
+    assert.equal(wasi.symlink(join(outside, "secret"), "a"), EPERM);
+    assert.equal(wasi.symlink("../outside/secret", "a"), EPERM);
+    assert.equal(wasi.symlink("../../outside/secret", "dir/a"), EPERM);
+    assert.equal(wasi.symlink(name + "/../outside/secret", "a"), EPERM);
+    assert.deepEqual(fs.readdirSync(root), ["dir"]);
+    // Both spellings of the grant are inside it.
+    assert.equal(wasi.symlink(name + "/dir/file", "by-name"), OK);
+    assert.equal(wasi.symlink(root + "/dir/file", "by-root"), OK);
+    assert.equal(wasi.symlink("../dir/file", "dir/up"), OK);
+    for (const path of ["by-name", "by-root", "dir/up"]) assert.equal(wasi.read(wasi.open(path).fd), "inside");
+    assert.equal(wasi.symlink("loop", "loop"), OK);
+    assert.equal(wasi.stat("loop"), ELOOP);
+    untouched();
+});
+
+test("an open directory is checked again on every use", posix, t => {
+    const { wasi, root, outside, untouched } = sandbox(t);
+    const { fd } = wasi.open("dir");
+    assert.equal(wasi.stat("file", FOLLOW, fd), OK);
+    assert.equal(wasi.stat("../../outside/secret", FOLLOW, fd), EPERM);
+    fs.symlinkSync(outside, join(root, "evil"));
+    assert.equal(wasi.rename("dir", "moved"), OK);
+    assert.equal(wasi.rename("evil", "dir"), OK);
+    assert.equal(wasi.open("secret", { fd }).code, EPERM);
+    untouched();
+});
+
+test("host paths are spelled as the guest sees them", posix, () => {
+    const preopens = [{ name: "/tmp", root: "/private/tmp" }];
+    const { guestPath } = createWasiFs(memoryFs(), preopens);
+    assert.equal(guestPath("/private/tmp/a"), "/tmp/a");
+    assert.equal(guestPath("/tmp"), "/tmp");
+    assert.equal(guestPath("/private/var"), undefined);
+});
+
+const backends = {
+    memory: () => guest(memoryFs(), [{ name: "/", root: "/" }]),
+    node: t => sandbox(t).wasi,
+};
+
+for (const [label, make] of Object.entries(backends)) {
+    test(`files round-trip on the ${label} backend`, posix, t => {
+        const wasi = make(t);
+        assert.equal(wasi.mkdir("work"), OK);
+        assert.equal(wasi.mkdir("work"), EEXIST);
+        const out = wasi.open("work/a", { oflags: CREAT | TRUNC, rights: READ | WRITE });
+        assert.equal(wasi.write(out.fd, "hello "), OK);
+        assert.equal(wasi.write(out.fd, "world"), OK);
+        assert.equal(wasi.imports.fd_seek(out.fd, 6n, 0, 512), OK);
+        assert.equal(wasi.read(out.fd), "world");
+        assert.equal(wasi.imports.fd_close(out.fd), OK);
+        const more = wasi.open("work/a", { rights: WRITE, fdflags: APPEND });
+        assert.equal(wasi.write(more.fd, "!"), OK);
+        wasi.imports.fd_close(more.fd);
+        assert.equal(wasi.read(wasi.open("work/a").fd), "hello world!");
+        assert.equal(wasi.open("work/a", { oflags: CREAT | EXCL, rights: WRITE }).code, EEXIST);
+        assert.equal(wasi.open("work/missing").code, ENOENT);
+        assert.equal(wasi.stat("work/a/b"), ENOTDIR);
+        assert.equal(wasi.stat("work/a/"), ENOTDIR);
+        assert.equal(wasi.rmdir("work"), ENOTEMPTY);
+        assert.equal(wasi.link("work/a", "work/b"), OK);
+        assert.equal(wasi.symlink("a", "work/c"), OK);
+        assert.equal(wasi.readlink("work/c"), "a");
+        assert.equal(wasi.rename("work/b", "work/d"), OK);
+        assert.deepEqual(wasi.list(wasi.open("work").fd), ["a", "c", "d"]);
+        for (const name of ["a", "c", "d"]) assert.equal(wasi.unlink("work/" + name), OK);
+        assert.equal(wasi.rmdir("work"), OK);
+        assert.equal(wasi.stat("work"), ENOENT);
+    });
+}

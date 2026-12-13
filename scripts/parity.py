@@ -362,6 +362,9 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
             return "compile_fail", "compile error" + tail
 
         run_env = {**base, "PERRY_STUB_DIAG": "off", **hdr["env"]}
+        if mode == "web-runtime" and not WINDOWS:
+            # Without a grant the host keeps files in memory; cases read the tree.
+            run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
         perry_exit = run([*prefix, *program, *hdr["argv"]], RUN_TIMEOUT, root, run_env,
                          work / "perry")

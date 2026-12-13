@@ -139,12 +139,17 @@ async function run() {
             memory().setUint32(written, 0, true);
             return 0;
         },
-        fd_prestat_get: () => BADF,
-        fd_prestat_dir_name: () => BADF,
         fd_close: () => 0,
         sched_yield: () => 0,
         proc_exit(code) { throw new Exit(code); },
     };
+    const { fs, preopens } = await hostFs(browser);
+    const files = createWasiFs(fs, preopens, memory, bytes);
+    // Descriptors 0..2 keep the stdio handlers above.
+    for (const [name, call] of Object.entries(files.imports)) {
+        const stdio = wasi[name];
+        wasi[name] = stdio ? (fd, ...args) => (fd < 3 ? stdio : call)(fd, ...args) : call;
+    }
     const dom = browser && typeof createPerryDomSession === "function"
         ? createPerryDomSession(() => instance.exports) : null;
     for (const imp of WebAssembly.Module.imports(module)) {
@@ -156,6 +161,14 @@ async function run() {
     }
     try {
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env });
+        // Preview 1 has no working directory and libc starts at "/".
+        const cwd = !browser && instance.exports.chdir && files.guestPath(process.cwd());
+        if (cwd) {
+            const path = new TextEncoder().encode(cwd + "\0");
+            const p = instance.exports.malloc(path.length);
+            bytes(p, path.length).set(path);
+            instance.exports.chdir(p);
+        }
         await WebAssembly.promising(instance.exports._start)();
         if (dom) await dom.start();
         else await drainHostTurns(instance.exports);

@@ -16,7 +16,7 @@ const PAGE: &str = r#"<!doctype html>
 <script type="module" src="./perry-host.js"></script>
 </html>
 "#;
-const HOST: &str = include_str!("perry-host.js");
+const HOST: &str = concat!(include_str!("perry-host.js"), include_str!("wasi-fs.js"));
 
 fn with_dom(host: &str) -> String {
     let mut page = host.to_owned();
@@ -491,6 +491,23 @@ pub(super) fn compile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_web_host_filesystem_never_leaves_a_granted_directory() {
+        let tests = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/commands/compile/run_pipeline/wasi-fs.test.mjs"
+        );
+        let result = std::process::Command::new("node")
+            .args(["--test", tests])
+            .output()
+            .expect("Node is required for web-runtime host tests");
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
 
     #[test]
     fn publication_installs_complete_files_without_clobbering_a_competing_file() {
