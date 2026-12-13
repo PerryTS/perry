@@ -36,7 +36,7 @@ export function compile(root, source, { out = basename(source, ".ts"), args = ["
     const file = basename(source);
     copyFileSync(source, join(root, file));
     execFileSync(compiler, ["compile", file, "--target", "web-runtime", "-o", out, ...args], {
-        cwd: root, timeout: 120000, stdio: ["ignore", "ignore", "pipe"],
+        cwd: root, timeout: 120000, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8",
         env: { ...process.env, ...env },
     });
     return join(root, out);

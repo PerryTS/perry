@@ -94,8 +94,11 @@ async function checkMixed(page, detach) {
         assert.equal(await output.textContent(), before);
     }
     // An event still queued at disposal never reaches the guest.
-    await page.evaluate(() => window.record(-1.5));
-    await dispose(page);
+    await page.evaluate(() => {
+        window.record(-1.5);
+        dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+    });
+    await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
     await page.evaluate(() => window.record(-2));
     assert.equal(await output.textContent(), before);
     assert.equal(await exact(page, "ON").isVisible(), true);
