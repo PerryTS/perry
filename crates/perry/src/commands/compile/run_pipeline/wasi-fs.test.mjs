@@ -39,11 +39,13 @@ function guest(backend, preopens) {
             const code = imports.path_readlink(3, ...put(0, path), 2048, 256, 512);
             return code || new TextDecoder().decode(bytes(2048, view.getUint32(512, true)));
         },
-        write(fd, value) {
-            const [p, n] = put(4096, value);
-            view.setUint32(600, p, true);
-            view.setUint32(604, n, true);
-            return imports.fd_write(fd, 600, 1, 608);
+        write(fd, ...values) {
+            values.forEach((value, i) => {
+                const [p, n] = put(4096 + 256 * i, value);
+                view.setUint32(700 + 8 * i, p, true);
+                view.setUint32(704 + 8 * i, n, true);
+            });
+            return imports.fd_write(fd, 700, values.length, 608);
         },
         read(fd) {
             view.setUint32(600, 8192, true);
@@ -224,13 +226,49 @@ test("ancestors of a grant are visible as directories and nothing more", posix, 
     untouched();
 });
 
+test("a failed later buffer reports what was already written", () => {
+    const memory = memoryFs();
+    const { writeSync } = memory;
+    let calls = 0;
+    memory.writeSync = (...args) => {
+        if (++calls === 2) throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+        return writeSync(...args);
+    };
+    const wasi = guest(memory, [{ name: "/", root: "/" }]);
+    const { fd } = wasi.open("a", { oflags: CREAT, rights: READ | WRITE });
+    assert.equal(wasi.write(fd, "one", "two"), OK);
+    assert.equal(wasi.write(fd, "!"), OK);
+    wasi.imports.fd_seek(fd, 0n, 0, 512);
+    assert.equal(wasi.read(fd), "one!");
+});
+
 const backends = {
     memory: () => guest(memoryFs(), [{ name: "/", root: "/" }]),
     node: t => sandbox(t).wasi,
 };
 
 for (const [label, make] of Object.entries(backends)) {
-    test(`files round-trip on the ${label} backend`, posix, t => {
+    const options = label === "memory" ? {} : posix;
+
+    test(`edge writes and removals on the ${label} backend`, options, t => {
+        const wasi = make(t);
+        const { fd } = wasi.open("a", { oflags: CREAT, rights: READ | WRITE });
+        wasi.write(fd, "abc");
+        wasi.imports.fd_seek(fd, 99n, 0, 512);
+        assert.equal(wasi.write(fd, ""), OK);
+        assert.equal(wasi.imports.fd_seek(fd, 0x20000000000001n, 0, 512), EINVAL);
+        wasi.imports.fd_fdstat_set_flags(fd, APPEND);
+        wasi.write(fd, "d");
+        assert.equal(wasi.imports.fd_pwrite(fd, 700, 1, 0n, 608), OK);
+        wasi.imports.fd_seek(fd, 0n, 0, 512);
+        assert.equal(wasi.read(fd), "abcdd");
+        assert.equal(wasi.mkdir("real"), OK);
+        assert.equal(wasi.symlink("real", "l"), OK);
+        assert.equal(wasi.rmdir("l/"), ENOTDIR);
+        assert.equal(wasi.rmdir("real/"), OK);
+    });
+
+    test(`files round-trip on the ${label} backend`, options, t => {
         const wasi = make(t);
         assert.equal(wasi.mkdir("work"), OK);
         assert.equal(wasi.mkdir("work"), EEXIST);

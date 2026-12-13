@@ -141,7 +141,14 @@ function createWasiFs(fs, preopens, memory, bytes) {
         for (let i = 0; i < count; ++i) {
             const view = memory();
             const length = view.getUint32(iovs + 8 * i + 4, true);
-            const moved = each(bytes(view.getUint32(iovs + 8 * i, true), length), total);
+            let moved;
+            try {
+                moved = each(bytes(view.getUint32(iovs + 8 * i, true), length), total);
+            } catch (error) {
+                // Bytes already moved are reported; the next call gets the error.
+                if (!total) throw error;
+                break;
+            }
             total += moved;
             if (moved < length) break;
         }
@@ -151,6 +158,8 @@ function createWasiFs(fs, preopens, memory, bytes) {
         fs.readSync(entry.handle, buffer, 0, buffer.length, position + total);
     const write = (entry, position) => (buffer, total) =>
         fs.writeSync(entry.handle, buffer, 0, buffer.length, position + total);
+
+    const endOf = entry => Number(fs.fstatSync(entry.handle, { bigint: true }).size);
 
     function open(entry) {
         let fd = 3;
@@ -222,18 +231,20 @@ function createWasiFs(fs, preopens, memory, bytes) {
         },
         fd_write(fd, iovs, count, done) {
             const entry = opened(fd, WRITE);
-            if (entry.append) entry.position = Number(fs.fstatSync(entry.handle, { bigint: true }).size);
+            if (entry.append) entry.position = endOf(entry);
             transfer(iovs, count, done, write(entry, entry.position));
             entry.position += memory().getUint32(done, true);
         },
         fd_pread(fd, iovs, count, offset, done) { transfer(iovs, count, done, read(opened(fd, READ), Number(offset))); },
-        fd_pwrite(fd, iovs, count, offset, done) { transfer(iovs, count, done, write(opened(fd, WRITE), Number(offset))); },
+        fd_pwrite(fd, iovs, count, offset, done) {
+            const entry = opened(fd, WRITE);
+            transfer(iovs, count, done, write(entry, entry.append ? endOf(entry) : Number(offset)));
+        },
         fd_seek(fd, offset, whence, p) {
             const entry = file(fd);
-            const base = whence === 0 ? 0 : whence === 1 ? entry.position
-                : Number(fs.fstatSync(entry.handle, { bigint: true }).size);
+            const base = whence === 0 ? 0 : whence === 1 ? entry.position : endOf(entry);
             const position = base + Number(offset);
-            if (position < 0 || whence > 2) fail("EINVAL");
+            if (position < 0 || !Number.isSafeInteger(position) || whence > 2) fail("EINVAL");
             entry.position = position;
             memory().setBigUint64(p, BigInt(position), true);
         },
@@ -289,7 +300,11 @@ function createWasiFs(fs, preopens, memory, bytes) {
             fs.lutimesSync(path, ...times(stat(path), atime, mtime, flags));
         },
         path_create_directory(fd, p, n) { fs.mkdirSync(child(at(fd, p, n, false))); },
-        path_remove_directory(fd, p, n) { fs.rmdirSync(child(at(fd, p, n, false))); },
+        path_remove_directory(fd, p, n) {
+            // A trailing slash would follow a final symlink and remove its target.
+            const path = text(p, n).replace(/(\/\.?)+$/, "");
+            fs.rmdirSync(child(resolve(get(fd), path, false)));
+        },
         path_unlink_file(fd, p, n) { fs.unlinkSync(child(at(fd, p, n, false))); },
         path_rename(fd, p, n, newFd, q, m) {
             fs.renameSync(child(at(fd, p, n, false)), child(at(newFd, q, m, false)));
@@ -491,6 +506,7 @@ function memoryFs() {
         },
         writeSync(handle, buffer, offset, length, position) {
             const value = open.get(handle);
+            if (!length) return 0;
             resize(value, Math.max(value.size, position + length));
             value.data.set(buffer.subarray(offset, offset + length), position);
             return length;
@@ -514,5 +530,5 @@ async function hostFs(browser) {
     const fs = await import("node:fs");
     const { resolve } = await import("node:path");
     const preopens = granted.map(dir => ({ name: resolve(dir), root: fs.realpathSync(dir) }));
-    return withAncestors(fs, preopens);
+    return { ...withAncestors(fs, preopens), host: true };
 }

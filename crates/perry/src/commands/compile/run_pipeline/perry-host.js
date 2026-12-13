@@ -143,7 +143,7 @@ async function run() {
         sched_yield: () => 0,
         proc_exit(code) { throw new Exit(code); },
     };
-    const { fs, preopens } = await hostFs(browser);
+    const { fs, preopens, host } = await hostFs(browser);
     const files = createWasiFs(fs, preopens, memory, bytes);
     // Descriptors 0..2 keep the stdio handlers above.
     for (const [name, call] of Object.entries(files.imports)) {
@@ -162,7 +162,7 @@ async function run() {
     try {
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env });
         // Preview 1 has no working directory and libc starts at "/".
-        const cwd = !browser && instance.exports.chdir && files.guestPath(process.cwd());
+        const cwd = host && instance.exports.chdir && files.guestPath(process.cwd());
         if (cwd) {
             const path = new TextEncoder().encode(cwd + "\0");
             const p = instance.exports.malloc(path.length);
