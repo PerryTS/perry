@@ -88,6 +88,42 @@ const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
 // Atom, hash, attribute byte, storage slot (`None`: the key's position).
 pub(crate) type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
 
+/// What a prototype declaration says of the string key `name`
+/// (R-UNBORN-CALL). An unborn intrinsic prototype is unwritten (every route
+/// to a reference births it first, and a birth fills exactly the declared
+/// keys), so its declaration is its own-key answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DeclaredKey {
+    /// Not declared: the lookup continues on the declared `[[Prototype]]`.
+    Absent,
+    /// A builtin method: a writable, configurable, non-enumerable data key
+    /// other than `constructor`. Asked only of layouts whose every such key
+    /// is born holding a runtime builtin method closure (premise test
+    /// `unborn_call_tests::declared_methods_are_born_builtins`).
+    Method,
+    /// Declared, and not a method: an accessor, read-only data, `constructor`.
+    Other,
+}
+
+/// [`DeclaredKey`] of `name` in the declaration `atoms` (a layout's
+/// `ATOMS`). Reads the declaration only: no program definition of the
+/// layout is needed. Allocation-free.
+pub(crate) fn declared_key(atoms: &[LayoutAtom], name: &[u8]) -> DeclaredKey {
+    let hash = atom_hash(name);
+    for &(atom, atom_hash, attrs, _) in atoms {
+        // SAFETY: a declaration's atoms are static image atoms.
+        if atom_hash != hash || unsafe { crate::object::layout_desc::atom_bytes(atom) } != Some(name) {
+            continue;
+        }
+        return if attrs == BUILTIN_METHOD && name != b"constructor" {
+            DeclaredKey::Method
+        } else {
+            DeclaredKey::Other
+        };
+    }
+    DeclaredKey::Absent
+}
+
 /// Does a declared key of `atoms` make its layout carry descriptors
 /// (`layout_desc::layout_key_declares_descriptor`)?
 pub(crate) const fn atoms_declare_descriptor(atoms: &[LayoutAtom]) -> bool {
@@ -611,6 +647,7 @@ pub(crate) mod intrinsic_private_atoms {
 }
 include!("runtime_layouts/builtin_prototypes.rs");
 include!("runtime_layouts/family_prototypes.rs");
+include!("runtime_layouts/typed_array_prototypes.rs");
 include!("runtime_layouts/node_prototypes.rs");
 include!("runtime_layouts/node_prototype_birth.rs");
 
@@ -1360,6 +1397,45 @@ const fn runtime_layout_word(name: &str) -> u32 {
     }
     if same(name, "MAP_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("MAP_PROTOTYPE", 0);
+    }
+    if same(name, "TYPED_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("TYPED_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "INT8_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("INT8_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT8_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT8_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT8_CLAMPED_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT8_CLAMPED_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "INT16_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("INT16_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT16_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT16_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "INT32_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("INT32_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT32_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT32_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "FLOAT16_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("FLOAT16_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "FLOAT32_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("FLOAT32_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "FLOAT64_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("FLOAT64_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "BIGINT64_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("BIGINT64_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "BIGUINT64_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("BIGUINT64_ARRAY_PROTOTYPE", 0);
     }
     if same(name, "SET_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("SET_PROTOTYPE", 0);
