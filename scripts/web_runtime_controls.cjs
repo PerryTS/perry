@@ -25,6 +25,80 @@ App({ title: "Mixed", width: 400, height: 300, body: VStack(6, [
 ]) });
 `;
 
+// Each slider callback takes about 1 ms so a long burst exceeds the pump's frame budget.
+const burst = `
+import { App, VStack, Text, Slider, Button, TextField, State } from "perry/ui";
+const level = State(0);
+const clicks = State(0);
+App({ title: "Burst", width: 400, height: 300, body: VStack(6, [
+    Slider(0, 1000, (v: number) => {
+        const start = Date.now();
+        while (Date.now() - start < 1) {}
+        console.log("slider", v);
+        Promise.resolve().then(() => console.log("micro", v));
+        level.set(v);
+    }),
+    Button("Click", () => {
+        console.log("click");
+        queueMicrotask(() => console.log("micro click"));
+        clicks.set(clicks.value + 1);
+    }),
+    TextField("Note", (v: string) => console.log("typed", v)),
+    Text(\`Value: \${level.value}\`), Text(\`Clicks: \${clicks.value}\`)
+]) });
+`;
+
+async function checkBurst(page, detach) {
+    const text = value => page.getByText(value, { exact: true });
+    const output = page.locator("#output");
+    await text("Value: 0").waitFor();
+    await page.evaluate(detach => {
+        const slider = document.querySelector('input[type="range"]');
+        const button = document.querySelector("button");
+        const field = document.querySelector('input:not([type="range"])');
+        for (let value = 1; value <= 150; value++) {
+            slider.value = String(value);
+            slider.dispatchEvent(new Event("input"));
+            if (!detach && value % 50 === 0) {
+                button.click();
+                field.value = "t" + value;
+                field.dispatchEvent(new Event("input"));
+            }
+        }
+        if (detach) {
+            button.click();
+            // Remove the slider while most of its input is still queued.
+            setTimeout(() => slider.remove(), 20);
+            return;
+        }
+        const later = window.setTimeout.bind(window);
+        window.hostTimers = 0;
+        window.setTimeout = (...args) => (window.hostTimers++, later(...args));
+        later(() => window.midway = document.querySelector("#perry-root").textContent, 0);
+    }, detach);
+    const lines = (from, to) => Array.from({ length: to - from + 1 },
+        (_, i) => `slider ${from + i}\nmicro ${from + i}\n`).join("");
+    const click = "click\nmicro click\n";
+    if (detach) {
+        await text("Clicks: 1").waitFor();
+        const log = await output.textContent();
+        const ran = log.split("\n").filter(line => line.startsWith("slider ")).length;
+        assert.ok(ran > 0 && ran < 150, `${ran} inputs ran before detach`);
+        assert.equal(log, lines(1, ran) + click);
+        assert.equal(await page.evaluate(() => window.released.size), 1);
+    } else {
+        await text("Clicks: 3").waitFor();
+        assert.equal(await output.textContent(),
+            [1, 51, 101].map(from => lines(from, from + 49) + click + `typed t${from + 49}\n`).join(""));
+        assert.equal(await text("Value: 150").isVisible(), true);
+        // The pump neither waits on a timer per event nor holds the page for the whole burst.
+        assert.equal(await page.evaluate(() => window.hostTimers), 0);
+        assert.equal(await page.evaluate(() => window.midway.includes("Value: 150")), false);
+    }
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })));
+    await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+}
+
 async function checkMixed(page, detach) {
     const text = value => page.getByText(value, { exact: true });
     const output = page.locator("#output");
@@ -102,6 +176,7 @@ async function check(browser, output, name, detach) {
     });
     await page.goto(origin + "/index.html");
     if (name === "mixed") await checkMixed(page, detach);
+    else if (name === "burst") await checkBurst(page, detach);
     else await checkExample(page, name, detach);
     assert.deepEqual(errors, []);
     await page.close();
@@ -152,9 +227,10 @@ async function main() {
     const compiler = resolve(process.env.PERRY_BIN || join(__dirname, "../target/release/perry"));
     const root = mkdtempSync(join(tmpdir(), "perry-controls-"));
     try {
-        for (const name of ["toggle", "slider", "mixed"]) {
+        for (const name of ["toggle", "slider", "mixed", "burst"]) {
             const file = name + ".ts";
-            if (name === "mixed") writeFileSync(join(root, file), mixed);
+            const source = { mixed, burst }[name];
+            if (source) writeFileSync(join(root, file), source);
             else copyFileSync(join(__dirname, "../docs/examples/ui/widgets", file), join(root, file));
             const output = join(root, name);
             execFileSync(compiler, ["compile", "--no-cache", file, "--target", "web-runtime",
