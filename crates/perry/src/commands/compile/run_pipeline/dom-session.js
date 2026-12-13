@@ -6,6 +6,9 @@ let timer, busy = false, disposed = false, ready = false;
 let finish, fail;
 let invoke, invokeControl, invokeText, turn;
 const encoder = new TextEncoder();
+// A macrotask without the timer clamp: queued input resumes after the page had a turn.
+const resume = new MessageChannel();
+resume.port1.onmessage = () => pump();
 const env = createWebDomImports({
     getMemory: () => getGuest().memory,
     resolveCallback(id, kind = "Button") {
@@ -60,32 +63,37 @@ function stop(event) {
 
 async function pump() {
     if (disposed || busy) return;
+    clearTimeout(timer);
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return stop();
     busy = true;
     let delay = -1;
+    const deadline = performance.now() + 8;
     try {
-        while (detached.length) guest.perry_web_callback_release(detached.pop());
-        if (events.length) {
-            const { id, value } = events.shift();
-            if (value === undefined) await invoke(id);
-            else if (typeof value !== "string") await invokeControl(id, value);
-            else {
-                const bytes = encoder.encode(value);
-                const at = guest.perry_web_input_reserve(bytes.length) >>> 0;
-                if (!at) throw new Error("Cannot reserve UI text input");
-                new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
-                await invokeText(id);
+        do {
+            while (detached.length) guest.perry_web_callback_release(detached.pop());
+            if (events.length) {
+                const { id, value } = events.shift();
+                if (value === undefined) await invoke(id);
+                else if (typeof value !== "string") await invokeControl(id, value);
+                else {
+                    const bytes = encoder.encode(value);
+                    const at = guest.perry_web_input_reserve(bytes.length) >>> 0;
+                    if (!at) throw new Error("Cannot reserve UI text input");
+                    new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
+                    await invokeText(id);
+                }
             }
-        }
-        if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
+            if (!disposed && guest.js_event_loop_host_driven()) delay = await turn();
+        } while (events.length && !disposed && guest.js_event_loop_host_driven()
+            && performance.now() < deadline);
     } catch (error) {
         disposed = true;
         fail(error);
     } finally {
         busy = false;
         if (disposed || !guest.js_event_loop_host_driven()) stop();
-        else if (events.length || detached.length) schedule(0);
+        else if (events.length || detached.length) resume.port2.postMessage(null);
         else if (delay >= 0) schedule(delay);
     }
 }
