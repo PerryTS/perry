@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // Object spread and object rest copy with CopyDataProperties (ECMA-262 7.3.25):
 // CreateDataPropertyOrThrow defines each key, so a source own key "__proto__"
 // becomes an own data property and the copy keeps %Object.prototype%.
