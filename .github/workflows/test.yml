@@ -5501,8 +5501,8 @@ jobs:
     permissions:
       contents: read
     needs: [plan, wasi-execution-p1]
-    # Runs after a failed wasip1 suite too; a missing kit fails the download.
-    if: ${{ !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).jobs.web_runtime_browser }}
+    # Runs after a failed wasip1 suite too, never after a skipped one; a missing kit fails the download.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wasi-execution-p1.result == 'success' || needs.wasi-execution-p1.result == 'failure') && fromJSON(needs.plan.outputs.plan).jobs.web_runtime_browser }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
