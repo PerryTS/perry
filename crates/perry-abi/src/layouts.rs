@@ -326,7 +326,7 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
-/// The exported name of the program's [`PerryAtomImageV2`]: the runtime
+/// The exported name of the program's [`PerryAtomImageV3`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 
@@ -341,10 +341,10 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// compile time) makes birth also compute the table from the sections and
 /// compare.
 ///
-/// SEEDLINK S1 (V2): `slots` is the first agent's atom slot array
-/// (`perry_atom_slots`): `slot_count` (a power of two, 0 = none)
-/// [`PerryAtomSlotV2`] rows, zero-initialised storage (`.bss`: no file bytes),
-/// and `slot_of` the slot of each row birth puts there, as
+/// SEEDLINK S1: `slots` is the first agent's atom slot array
+/// (`perry_atom_slots`): `slot_count` (a power of two, 0 = none) rows of the
+/// linked runtime's atom table entry, zero-initialised storage (`.bss`: no
+/// file bytes), and `slot_of` the slot of each row birth puts there, as
 /// [`atom_slot_indices`] places them: the 128 one-character strings (byte
 /// order), then the entries (entry order). The first agent claims the array,
 /// writes each row at its slot (no hash, no probe) and keeps it as its
@@ -354,13 +354,22 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// link's objects and runtime archive define): a derived count, not a tuning
 /// constant. A table that outgrows it moves to the Rust heap like any table
 /// that grows.
+///
+/// SEEDEXT1 (V3): the driver never writes a row, so the rows' layout is the
+/// runtime's alone: the runtime archive exports it
+/// ([`ATOM_ENTRY_LAYOUT_SYMBOL`]), the driver sizes the array by it and
+/// records it here (`slot_bytes`, `slot_align`), and birth claims the array
+/// only when that is its own entry's layout.
 #[repr(C)]
-pub struct PerryAtomImageV2 {
+pub struct PerryAtomImageV3 {
     pub count: u32,
     pub key_records: u32,
     pub verify: u32,
     pub slot_count: u32,
-    pub slots: *mut PerryAtomSlotV2,
+    /// The size and alignment of one row of `slots` (0 when `slots` is null).
+    pub slot_bytes: u32,
+    pub slot_align: u32,
+    pub slots: *mut u8,
     /// `128 + count` slot indices when `slots` is non-null.
     pub slot_of: *const u32,
     pub entries: [PerryAtomImageEntryV1; 0],
@@ -371,15 +380,11 @@ pub struct PerryAtomImageV2 {
 /// holds its size over this many records.
 pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
 
-/// One row of [`PerryAtomImageV2::slots`]: the runtime's atom table entry
-/// (`string/atom_entry.rs` `AtomEntry`, asserted equal in size and
-/// alignment). `string` null is an empty slot.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct PerryAtomSlotV2 {
-    pub hash: u64,
-    pub string: *const u8,
-}
+/// The exported name of the runtime's atom table entry layout: two `u32`,
+/// the entry's size and alignment (perry-runtime `string/atom_entry.rs`). The
+/// driver reads it from the runtime archive the program links and lays
+/// [`PerryAtomImageV3::slots`] out in it.
+pub const ATOM_ENTRY_LAYOUT_SYMBOL: &str = "perry_atom_entry_layout";
 
 /// The atom table's first slot for `hash` under `mask` (capacity - 1).
 /// FNV-1a ends in a multiply, so its low bits depend only on the low bits of
@@ -430,15 +435,17 @@ pub struct PerryAtomImageEntryV1 {
 }
 
 // Immutable program data every agent reads.
-unsafe impl Send for PerryAtomImageV2 {}
-unsafe impl Sync for PerryAtomImageV2 {}
-impl PerryAtomImageV2 {
+unsafe impl Send for PerryAtomImageV3 {}
+unsafe impl Sync for PerryAtomImageV3 {}
+impl PerryAtomImageV3 {
     /// The image of a program without one: no entries, nothing covered.
     pub const EMPTY: Self = Self {
         count: 0,
         key_records: 0,
         verify: 0,
         slot_count: 0,
+        slot_bytes: 0,
+        slot_align: 0,
         slots: core::ptr::null_mut(),
         slot_of: core::ptr::null(),
         entries: [],
