@@ -1,22 +1,16 @@
 // Toggle and Slider against the guest: ordering, bursts, detach and disposal.
+// A detached control keeps its callback, as on the native backends.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { compile, dispose, eachEngine, example, program, workspace } from "./harness.mjs";
 
-// Records successful guest releases, so a detached node is only poked afterwards.
-function spyReleases() {
-    window.released = new Set();
-    const instantiate = WebAssembly.instantiate;
-    WebAssembly.instantiate = async (...args) => {
-        const { exports } = await instantiate(...args);
-        const release = id => {
-            const result = exports.perry_web_callback_release(id);
-            if (result === 1) window.released.add(id);
-            return result;
-        };
-        return { exports: { ...exports, perry_web_callback_release: release } };
-    };
-}
+// Takes a control out of the tree and, a task later, puts it back.
+const reattach = element => {
+    const node = element.closest("label") || element;
+    const parent = node.parentNode;
+    node.remove();
+    return new Promise(done => setTimeout(() => done(parent.append(node))));
+};
 
 const exact = (page, value) => page.getByText(value, { exact: true });
 
@@ -35,7 +29,7 @@ async function checkExample(page, toggle, detach) {
     await exact(page, toggle ? "Enabled: true" : "Value: 37.5").waitFor();
     if (toggle) await input.uncheck();
     else await input.fill("0");
-    const expected = toggle ? "Enabled: false" : "Value: 0";
+    let expected = toggle ? "Enabled: false" : "Value: 0";
     await exact(page, expected).waitFor();
     const emit = element => {
         if (element.type === "checkbox") element.click();
@@ -46,9 +40,10 @@ async function checkExample(page, toggle, detach) {
     };
     const handle = await input.elementHandle();
     if (detach) {
-        await handle.evaluate(element => (element.closest("label") || element).remove());
-        await page.waitForFunction(() => window.released.size === 1);
+        await handle.evaluate(reattach);
         await handle.evaluate(emit);
+        expected = toggle ? "Enabled: true" : "Value: 99";
+        await exact(page, expected).waitFor();
     }
     await dispose(page);
     await handle.evaluate(emit);
@@ -68,10 +63,10 @@ async function checkMixed(page, detach) {
             toggle.click();
             slider.value = String(value);
             slider.dispatchEvent(new Event("input"));
-            if (remove) {
-                toggle.closest("label").remove();
-                slider.remove();
-            }
+            const nodes = remove ? [toggle.closest("label"), slider] : [];
+            const parents = nodes.map(node => node.parentNode);
+            nodes.forEach(node => node.remove());
+            if (remove) window.restore = () => nodes.forEach((node, i) => parents[i].append(node));
             button.click();
         };
         window.record(-1.25);
@@ -87,10 +82,10 @@ async function checkMixed(page, detach) {
     if (detach) {
         await page.evaluate(() => window.record(-1, true));
         await exact(page, "Recorded: 3").waitFor();
-        assert.equal(await page.evaluate(() => window.released.size), 2);
-        await page.evaluate(() => window.record(-1.5));
+        await page.evaluate(() => (window.restore(), window.record(-1.5)));
         await exact(page, "Recorded: 4").waitFor();
-        before += "record true 0\nrecord true 0\n";
+        before += "toggle boolean false\nslider number -1\nrecord false -1\n"
+            + "toggle boolean true\nslider number -1.5\nrecord true -1.5\n";
         assert.equal(await output.textContent(), before);
     }
     // An event still queued at disposal never reaches the guest.
@@ -135,12 +130,9 @@ async function checkBurst(page, detach) {
         (_, i) => `slider ${from + i}\nmicro ${from + i}\n`).join("");
     const click = "click\nmicro click\n";
     if (detach) {
+        // Input queued by a control that has since left the tree still runs.
         await exact(page, "Clicks: 1").waitFor();
-        const log = await output.textContent();
-        const ran = log.split("\n").filter(line => line.startsWith("slider ")).length;
-        assert.ok(ran > 0 && ran < 150, `${ran} inputs ran before detach`);
-        assert.equal(log, lines(1, ran) + click);
-        assert.equal(await page.evaluate(() => window.released.size), 1);
+        assert.equal(await output.textContent(), lines(1, 150) + click);
     } else {
         await exact(page, "Clicks: 3").waitFor();
         await page.waitForFunction(() => document.querySelector("#output").textContent.includes("typed t150"));
@@ -167,7 +159,7 @@ describe("controls", () => {
         for (const [name, dir, verify] of cases) {
             for (const detach of [true, false]) {
                 test(name + (detach ? ", detaching the control" : ""), async t => {
-                    const { page } = await open(t, dir, { init: spyReleases });
+                    const { page } = await open(t, dir);
                     await verify(page, detach);
                 });
             }

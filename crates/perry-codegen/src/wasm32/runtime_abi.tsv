@@ -2856,6 +2856,7 @@ js_object_alloc_class_inline_keys_stamped	ptr	i32u,i32u,i32u,ptr,i32u,i64
 js_object_alloc_class_with_keys	ptr	i32u,i32u,i32u,ptr,i32u
 js_object_alloc_fast	ptr	i32u,i32u
 js_object_alloc_fast_with_parent	ptr	i32u,i32u,i32u
+js_object_alloc_literal_key_attrs	ptr	ptr,i32u,ptr,i32u
 js_object_alloc_null_proto	ptr	i32u,i32u
 js_object_alloc_null_proto_entries	ptr	ptr,ptr,ptr,i32u
 js_object_alloc_null_proto_ordinary	ptr	i32u
@@ -2937,6 +2938,7 @@ js_object_literal_prototype_birth	f64
 js_object_literal_set_computed	f64	f64,f64,f64
 js_object_literal_set_prototype	f64	f64,f64
 js_object_literal_spread	f64	f64,f64
+js_object_literal_store_accessor	void	ptr,i32u,f64,f64
 js_object_literal_to_property_key	f64	f64
 js_object_live_slot_count	i32u	ptr
 js_object_lookup_getter	f64	f64,f64
@@ -5596,14 +5598,31 @@ perry_stub_warn_ffi	void	ptr,ptr,ptr
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
 perry_ui_button_create	i64	i64,f64
+perry_ui_button_set_bordered	void	i64,f64
+perry_ui_image_create_symbol	i64	i64
+perry_ui_picker_add_item	void	i64,i64
+perry_ui_picker_create	i64	f64
+perry_ui_progressview_create	i64	
+perry_ui_scrollview_create	i64	
+perry_ui_scrollview_set_child	void	i64,i64
+perry_ui_section_create	i64	i64
+perry_ui_securefield_create	i64	i64,f64
 perry_ui_slider_create	i64	f64,f64,f64
 perry_ui_state_bind_text_numeric	void	i64,i64,i64,i64
+perry_ui_state_bind_textfield	void	i64,i64
 perry_ui_state_bind_visibility	void	i64,i64,i64
 perry_ui_state_create	i64	f64
 perry_ui_state_get	f64	i64
 perry_ui_state_on_change	void	i64,f64
 perry_ui_state_set	void	i64,f64
+perry_ui_text_set_decoration	void	i64,i64
+perry_ui_textarea_create	i64	i64,f64
+perry_ui_textfield_create	i64	i64,f64
 perry_ui_toggle_create	i64	i64,f64
+perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_height	void	i64,f64
+perry_ui_widget_set_width	void	i64,f64
+perry_ui_zstack_create	i64	
 perry_update_notify_startup	void	ptr,i32s
 perry_updater_check_headers	ptr	f64
 perry_updater_check_url	ptr	f64
@@ -5628,12 +5647,13 @@ perry_verify_facts_tick	void
 perry_vfs_read_file_v1	i32s	ptr,usize,ptr,ptr
 perry_watchos_classes_registered	void	
 perry_web_callback_invoke	i32s	i32s
-perry_web_callback_release	i32s	i32s
 perry_web_callback_retain	i32s	f64
 perry_web_control_invoke	i32s	i32s,f64
 perry_web_dispose	void	
+perry_web_input_reserve	ptr	usize
 perry_web_loop_turn	f64	
 perry_web_state_release	i32s	i64
+perry_web_text_invoke	i32s	i32s
 perry_wpfacts_check_call	ptr	f64,i64,i64
 perry_wpfacts_check_call_miss	i32s	ptr,i64
 perry_wpfacts_check_field	i32s	f64,f64,i64,i64,i64,i32s,i32s,i32s,i32s,i64

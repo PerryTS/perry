@@ -40,6 +40,22 @@ const examples = {
         await assertStyles(icons.first(), { width: "32px", height: "32px" });
         assert.match(await icons.first().getAttribute("style"), /symbols\/star\.fill\.svg/);
     },
+    async swap(page) {
+        const button = name => page.getByRole("button", { name });
+        await button("swap").click();
+        await exact(page, "other").waitFor();
+        // A state write reaches the detached field.
+        await button("write").click();
+        await button("restore").click();
+        await button("press").click();
+        await exact(page, "count=1").waitFor();
+        const field = page.getByPlaceholder("draft");
+        assert.equal(await field.inputValue(), "written while away");
+        await field.fill("typed");
+        await button("swap").click();
+        await button("restore").click();
+        assert.equal(await field.inputValue(), "typed");
+    },
     async widgets(page) {
         // A ZStack's children share one cell, the last one on top.
         const front = exact(page, "front");
@@ -74,7 +90,7 @@ const examples = {
 describe("Rust widgets", () => {
     const root = workspace();
     const dirs = Object.fromEntries(Object.keys(examples).map(name => [name,
-        compile(root, name === "widgets" ? program("widgets.ts") : example(name + ".ts"))]));
+        compile(root, ["swap", "widgets"].includes(name) ? program(name + ".ts") : example(name + ".ts"))]));
 
     eachEngine(({ open }) => {
         for (const [name, verify] of Object.entries(examples)) {

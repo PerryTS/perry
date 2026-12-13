@@ -1,7 +1,6 @@
 // Imported callbacks carry registry IDs. Queue them until the guest has
 // unwound, including when a timer or another callback suspends in JSPI.
 const events = [];
-const detached = [];
 let timer, busy = false, disposed = false, ready = false;
 let finish, fail;
 let invoke, invokeControl, invokeText, turn;
@@ -25,19 +24,6 @@ const env = createWebDomImports({
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
 });
 
-const observer = new MutationObserver(records => {
-    const removed = records.flatMap(record => Array.from(record.removedNodes));
-    if (!removed.length) return;
-    for (const [handle, element] of uiHandles) {
-        if (element._perryCallback && !element.isConnected && removed.some(node => node.contains(element))) {
-            detached.push(element._perryCallback.id);
-            element._perryCallback = undefined;
-            uiHandles.delete(handle);
-        }
-    }
-    if (detached.length) schedule(0);
-});
-
 function schedule(delay) {
     if (!ready || busy || disposed) return;
     clearTimeout(timer);
@@ -48,13 +34,12 @@ function stop(event) {
     if (event?.persisted) return;
     disposed = true;
     clearTimeout(timer);
-    observer.disconnect();
     removeEventListener("pagehide", stop);
     if (busy || !ready) return;
     ready = false;
     for (const element of uiHandles.values()) element._perryCallback = undefined;
     uiHandles.clear();
-    events.length = detached.length = 0;
+    events.length = 0;
     try {
         getGuest().perry_web_dispose();
         finish();
@@ -71,7 +56,6 @@ async function pump() {
     const deadline = performance.now() + 8;
     try {
         do {
-            while (detached.length) guest.perry_web_callback_release(detached.pop());
             if (events.length) {
                 const { id, value, callback } = events.shift();
                 if (value === undefined) await invoke(id);
@@ -102,7 +86,7 @@ async function pump() {
     } finally {
         busy = false;
         if (disposed || !guest.js_event_loop_host_driven()) stop();
-        else if (events.length || detached.length) resume.port2.postMessage(null);
+        else if (events.length) resume.port2.postMessage(null);
         else if (delay >= 0) schedule(delay);
     }
 }
@@ -119,7 +103,6 @@ function start() {
         fail = reject;
         ready = true;
         if (disposed) return stop();
-        observer.observe(document.body, { childList: true, subtree: true });
         schedule(0);
     });
 }

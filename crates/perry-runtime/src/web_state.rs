@@ -275,20 +275,11 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
     for handle in bound {
         perry_ui_state_set(handle, text.get_nanbox_f64());
     }
-    // A state listener may have released the control, and a collection moved it.
+    // Read the closure again: a collection during the state listeners moves it.
     if let Some((_, callback)) = lookup(id) {
         invoke(callback, Some(text.get_nanbox_f64()));
     }
     1
-}
-
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_web_callback_release(id: i32) -> i32 {
-    with_registry_mut(|ui| {
-        let removed = ui.controls.remove(&id).is_some();
-        ui.prune();
-        i32::from(removed)
-    })
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]

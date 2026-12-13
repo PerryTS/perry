@@ -31,15 +31,12 @@ and `web-runtime`, in `perry-codegen-wasm/src/ui_dom.js`.
 | Layering | `ZStack` puts its children on top of each other, back to front, each filling the stack. | [Layout](layout.md#zstack); `perry-ui-macos/src/widgets/zstack.rs` | `--target web` places them side by side (`perry-codegen-wasm/src/wasm_runtime.js`, `perry_ui_zstack_create`). |
 | Gradient direction | `widgetSetBackgroundGradient` runs top to bottom for a direction below `0.5` and left to right for any other. | `perry-ui-macos/src/widgets/mod.rs` (`set_background_gradient`) | Windows runs `0` left to right (`perry-ui-windows/src/widgets/mod.rs:2104`). `--target web` runs left to right only for exactly `1` (`wasm_runtime.js`). |
 | Fixed size | `widgetSetWidth` and `widgetSetHeight` fix that axis. A fixed width replaces a `widgetSetMaxWidth` cap. | [Widgets](widgets.md#common-widget-helpers); `perry-ui-macos/src/widgets/mod.rs` (`set_width`) | `--target web` lets a fixed height shrink and keeps the centring of an earlier cap (`wasm_runtime.js`). |
-| Widget release | Removing a widget from its parent leaves its handle valid, so it can be added again. **Partly unverified, see below.** | `perry-ui-macos/src/widgets/mod.rs:79` | `web-runtime` releases the controls of a removed subtree unless it is reattached at once ([web DOM](web-dom.md)). |
+| Widget release | Detaching a widget (removing it from its parent, clearing the parent, or replacing a `ScrollView`'s content) releases neither the widget nor its callbacks: the handle stays valid and can be added again with working controls. Only destroying a widget would release it, and no API does that, so a widget lives as long as the program. | `perry-ui-macos/src/widgets/mod.rs` (`WIDGETS`, `remove_child`, `clear_children`); `perry-ui-gtk4/src/widgets/mod.rs` | On Android, clearing the root body after startup discards every widget created after it (`perry-ui-android/src/widgets/mod.rs`, `clear_children`). |
 
 ## Not yet verified or decided
 
 - **Containers:** whether disabling or hiding a container affects its children
   is not specified.
-- **Widget release:** no rule says when a removed widget's memory is reclaimed.
-  No removal from the widget registry was found in the macOS, iOS, GTK4, Windows
-  or Android backends.
 - **Labels:** the text shown for booleans, objects, non-finite numbers and very
   large or very small numbers is not specified.
 - **Stack defaults and slider precision on other toolkits:** Android and GTK4

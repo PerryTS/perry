@@ -325,6 +325,26 @@ fn containers_layer_and_scroll() {
 }
 
 #[test]
+fn replacing_scroll_content_keeps_the_callbacks() {
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc::register_runtime_handle_root_scanner_for_tests();
+    let callback = value::js_nanbox_pointer(js_closure_alloc(&CLICK_INFO, 0) as i64);
+    let scroll = perry_ui_scrollview_create();
+    OPS.take();
+    let button = perry_ui_button_create(str_ptr("press"), callback);
+    let id = listener(&OPS.take(), button, "press");
+    perry_ui_scrollview_set_child(scroll, button);
+    perry_ui_scrollview_set_child(scroll, perry_ui_zstack_create());
+    OPS.take();
+
+    // Only disposal releases: the detached button is still rooted and callable.
+    gc::gc_collect_minor();
+    assert_eq!(perry_web_callback_invoke(id), 1);
+    perry_web_dispose();
+    assert_eq!(perry_web_callback_invoke(id), 0);
+}
+
+#[test]
 fn a_fixed_size_pins_one_axis_and_ignores_invalid_values() {
     for invalid in [-1.0, f64::NAN, f64::INFINITY] {
         perry_ui_widget_set_width(7, invalid);
