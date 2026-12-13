@@ -118,6 +118,8 @@ pub fn state_set(handle: i64, value: f64) {
     });
 
     let formatted = label_text(value);
+    // Read before any binding runs user code, which can move a heap string.
+    let truthy = is_truthy(value);
 
     TEXT_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
@@ -151,18 +153,19 @@ pub fn state_set(handle: i64, value: f64) {
         }
     });
 
-    TOGGLE_BINDINGS.with(|b| {
-        if let Some(bindings) = b.borrow().get(&handle) {
-            for binding in bindings {
-                let on = is_truthy(value).into();
-                widgets::toggle::set_state(binding.toggle_handle, on);
-            }
-        }
+    // Setting a toggle runs its change callback, so no borrow is held across it.
+    let toggles: Vec<i64> = TOGGLE_BINDINGS.with(|b| {
+        b.borrow()
+            .get(&handle)
+            .map(|v| v.iter().map(|binding| binding.toggle_handle).collect())
+            .unwrap_or_default()
     });
+    for toggle in toggles {
+        widgets::toggle::set_state(toggle, truthy.into());
+    }
 
     VISIBILITY_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
-            let truthy = is_truthy(value);
             for binding in bindings {
                 widgets::set_hidden(binding.show_handle, !truthy);
                 if binding.hide_handle != 0 {
