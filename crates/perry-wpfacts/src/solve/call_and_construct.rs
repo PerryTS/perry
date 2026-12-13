@@ -1087,6 +1087,7 @@ impl Model {
             define_attrs: None,
             proto_named: false,
             assign: false,
+            copy_define: false,
             proto_of: None,
         });
         id

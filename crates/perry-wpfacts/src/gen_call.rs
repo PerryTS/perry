@@ -1305,6 +1305,7 @@ impl<'a> Gen<'a> {
                     birth_tm,
                     birth_tm.is_some(),
                 );
+                self.m.stores[site as usize].copy_define = true;
                 self.m.cons(s, Cons::Spread { into: o, site });
                 self.prim_node(prim::UNDEF)
             }

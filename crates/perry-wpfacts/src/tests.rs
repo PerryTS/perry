@@ -2020,6 +2020,7 @@ mod prim_call;
 mod prim_recv;
 mod proto_recv;
 mod proto_set_own;
+mod spread_proto_define;
 mod r6next;
 mod r9birth1;
 mod r9birth2;
