@@ -880,17 +880,22 @@ enum CipherFailure {
     Auth,
     /// The codec rejected the input (bad padding, bad key-wrap length).
     Failed,
+    /// A CBC/ECB input that is not whole blocks where no padding fills it.
+    WrongLength,
 }
 
 impl CipherFailure {
     const AUTH_CODE: u32 = 1;
     const FAILED_CODE: u32 = 2;
     const AFTER_FINAL_CODE: u32 = 3;
+    const WRONG_LENGTH_CODE: u32 = 4;
+    const FINAL_AFTER_FINAL_CODE: u32 = 5;
 
     fn code(self) -> u32 {
         match self {
             CipherFailure::Auth => Self::AUTH_CODE,
             CipherFailure::Failed => Self::FAILED_CODE,
+            CipherFailure::WrongLength => Self::WRONG_LENGTH_CODE,
         }
     }
 }
@@ -966,7 +971,7 @@ unsafe extern "C" fn cipher_stream_step(
         }
         StreamOp::FINAL => {
             if state.finished {
-                Ok(Vec::new())
+                Err(CipherFailure::FINAL_AFTER_FINAL_CODE)
             } else if state.kind.is_gcm() && !state.encrypt && state.auth_tag.is_none() {
                 state.finished = true;
                 Err(CipherFailure::AUTH_CODE)
@@ -1002,6 +1007,13 @@ unsafe extern "C" fn cipher_stream_error(_owner: f64, code: u32) -> f64 {
     let (message, error_code) = match code {
         CipherFailure::AUTH_CODE => (GCM_AUTH_FAILURE_MESSAGE, None),
         CipherFailure::AFTER_FINAL_CODE => ("Trying to add data in unsupported state", None),
+        CipherFailure::FINAL_AFTER_FINAL_CODE => {
+            ("Invalid state", Some("ERR_CRYPTO_INVALID_STATE"))
+        }
+        CipherFailure::WRONG_LENGTH_CODE => (
+            "error:1C80006B:Provider routines::wrong final block length",
+            Some("ERR_OSSL_WRONG_FINAL_BLOCK_LENGTH"),
+        ),
         _ => (
             "error:1C800064:Provider routines::bad decrypt",
             Some("ERR_OSSL_BAD_DECRYPT"),
@@ -1017,13 +1029,13 @@ unsafe extern "C" fn cipher_stream_error(_owner: f64, code: u32) -> f64 {
 }
 
 /// `destroy()` (including autoDestroy after `finish`/`end`) keeps the
-/// payload: node's `getAuthTag()` still answers after the stream is done.
-/// Only the buffered input and the step scratch are released.
+/// payload: node's `getAuthTag()` still answers after the stream is done,
+/// and a direct `final()` after an early `destroy()` still sees the buffered
+/// input. Only the step scratch is released.
 unsafe extern "C" fn cipher_stream_release(owner: f64) {
     for family in [&CIPHERIV_FAMILY, &DECIPHERIV_FAMILY] {
         if let Ok(state) = perry_runtime::native_payload::payload_mut::<CipherState>(owner, family)
         {
-            state.buffer = Vec::new();
             state.stream_out = Vec::new();
             let bytes = cipher_external_bytes(state);
             perry_runtime::native_payload::set_external_bytes(owner, family, bytes);
@@ -1037,6 +1049,10 @@ unsafe extern "C" fn cipher_stream_release(owner: f64) {
 fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
     state.finished = true;
     let plaintext_or_ct = std::mem::take(&mut state.buffer);
+    let block_mode = !state.kind.is_aead() && !state.kind.is_wrap();
+    if block_mode && (!state.encrypt || !state.auto_padding) && plaintext_or_ct.len() % 16 != 0 {
+        return Err(CipherFailure::WrongLength);
+    }
     let mut gcm_auth_failed = false;
     let output: Vec<u8> = match (state.kind, state.encrypt) {
         (CipherKind::Aes256Cbc, true) => {
@@ -1508,7 +1524,9 @@ unsafe fn cipher_step(
             let output = match final_output(state) {
                 Ok(v) => v,
                 Err(CipherFailure::Auth) => throw_plain_error(GCM_AUTH_FAILURE_MESSAGE),
-                Err(CipherFailure::Failed) => return nanbox_undefined(),
+                Err(CipherFailure::Failed | CipherFailure::WrongLength) => {
+                    return nanbox_undefined()
+                }
             };
             // #3381 — `final(outputEncoding)`: when an output encoding string
             // is passed, return an encoded JS string (e.g. hex/utf8) instead of
@@ -1750,6 +1768,12 @@ mod stream_step_tests {
             (status, code),
             (StepStatus::ERROR, CipherFailure::AUTH_CODE)
         );
+        // A second finalization is node's ERR_CRYPTO_INVALID_STATE, not a clean end.
+        let (status, code, _) = step(&mut untagged, StreamOp::FINAL, &[]);
+        assert_eq!(
+            (status, code),
+            (StepStatus::ERROR, CipherFailure::FINAL_AFTER_FINAL_CODE)
+        );
 
         let mut tampered = gcm_state(false);
         let mut tag = enc.auth_tag.clone().unwrap();
@@ -1769,6 +1793,31 @@ mod stream_step_tests {
         assert_eq!(
             (status, plain.as_slice()),
             (StepStatus::ENDED, &b"hello"[..])
+        );
+    }
+
+    #[test]
+    fn cbc_decrypt_of_a_partial_block_is_a_length_error_not_bad_decrypt() {
+        let cbc = |encrypt| CipherState {
+            kind: CipherKind::Aes128Cbc,
+            key: vec![0; 16],
+            iv: vec![0; 16],
+            ..gcm_state(encrypt)
+        };
+        let mut partial = cbc(false);
+        step(&mut partial, StreamOp::WRITE, &[0]);
+        let (status, code, _) = step(&mut partial, StreamOp::FINAL, &[]);
+        assert_eq!(
+            (status, code),
+            (StepStatus::ERROR, CipherFailure::WRONG_LENGTH_CODE)
+        );
+
+        let mut bad_padding = cbc(false);
+        step(&mut bad_padding, StreamOp::WRITE, &[0; 16]);
+        let (status, code, _) = step(&mut bad_padding, StreamOp::FINAL, &[]);
+        assert_eq!(
+            (status, code),
+            (StepStatus::ERROR, CipherFailure::FAILED_CODE)
         );
     }
 }

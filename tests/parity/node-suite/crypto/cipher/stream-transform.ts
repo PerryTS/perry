@@ -89,3 +89,31 @@ try {
 } catch (e: any) {
   console.log("wrong key rejected:", e.code, e.message);
 }
+
+// An incomplete final block is a length error, not bad decrypt.
+const partial = createDecipheriv("aes-128-cbc", cbcKey, cbcIv);
+try {
+  await pipeline(Readable.from([Buffer.alloc(1)]), partial, sink([]));
+  console.log("partial block: resolved");
+} catch (e: any) {
+  console.log("partial block rejected:", e.code, e.message);
+}
+
+// end() after a direct final() is an invalid state, not a clean end.
+const finalized = createCipheriv("aes-128-cbc", cbcKey, cbcIv);
+finalized.final();
+await new Promise<void>((resolve) => {
+  finalized.on("error", (e: any) => {
+    console.log("end after final:", e.code, e.message);
+    resolve();
+  });
+  finalized.end();
+});
+
+// destroy() keeps the written input for a direct final().
+const destroyed = createCipheriv("aes-128-cbc", cbcKey, cbcIv);
+destroyed.write("x");
+destroyed.destroy();
+const direct = createCipheriv("aes-128-cbc", cbcKey, cbcIv);
+direct.update("x");
+console.log("final after destroy:", destroyed.final().equals(direct.final()));
