@@ -2110,6 +2110,7 @@ mod super_ctor;
 mod sym_id;
 mod symfor_call;
 mod symkey1;
+mod symglob1;
 mod synth1;
 mod thisbind1;
 mod throw_extent;

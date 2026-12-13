@@ -1341,6 +1341,30 @@ mod tests {
         }
     }
 
+    /// SYMGLOB1: the program's own `Symbol.for`-keyed global stores (undici
+    /// `global.js`) do not make `Symbol.for` replaceable, so its keys stay
+    /// symbols and no interpreter is linked; another any-key global store
+    /// still does.
+    #[test]
+    fn symbol_for_keyed_global_stores_keep_symbol_for_keys() {
+        let reach_installed = |source: &str| {
+            let module = perry_parser::parse_typescript(source, "function-ctor-reach.ts")
+                .unwrap_or_else(|e| panic!("fixture must parse: {e}\n{source}"));
+            let mut set = crate::patched_builtins::PatchedBuiltins::new();
+            crate::patched_builtins::scan_module(&module, &mut set);
+            crate::patched_builtins::set_patched_builtins(std::sync::Arc::new(set));
+            let r = super::module_reach(&module);
+            crate::patched_builtins::clear_patched_builtins();
+            r
+        };
+        let base = "const k = Symbol.for('undici.globalDispatcher.1'); \
+             Object.defineProperty(globalThis, k, { value: 1, configurable: true }); \
+             export function get() { return (globalThis as any)[k]; }";
+        assert_eq!(reach_installed(base), super::Reach::No, "{base}");
+        let other = format!("{base} declare const s: string; (globalThis as any)[s] = 1;");
+        assert_eq!(reach_installed(&other), super::Reach::Yes, "{other}");
+    }
+
     /// Keys that may be `"constructor"` stay a reach: not a `const`, not a
     /// direct call of the global `Symbol`, or a value the module cannot see.
     #[test]
