@@ -559,7 +559,11 @@ fn lower_dynamic_compare_bits(
     pred: &str,
     helper: &str,
     helper_takes_bits: bool,
-) -> String {
+) -> (String, Option<String>) {
+    // R-COND-I1: a relational compare a branch tests (`lower_test`) also
+    // answers its truthiness as the `i1` each arm already has, so the branch
+    // does not re-test the merged boxed Boolean.
+    let want_bit = !helper_takes_bits && ctx.truthy_call_result_requested;
     let l_bits = ctx.block().bitcast_double_to_i64(l);
     let r_bits = ctx.block().bitcast_double_to_i64(r);
     let l_plain = emit_is_unboxed_number(ctx, &l_bits);
@@ -576,6 +580,7 @@ fn lower_dynamic_compare_bits(
 
     ctx.current_block = fast_idx;
     let bit = ctx.block().fcmp(pred, l, r);
+    let fast_bit = bit.clone();
     let fast_res = ctx.block().select(
         I1,
         &bit,
@@ -634,7 +639,7 @@ fn lower_dynamic_compare_bits(
         );
         let predecessor = ctx.block().label.clone();
         ctx.block().br(&merge_l);
-        string_incoming = Some((result, predecessor));
+        string_incoming = Some((result, bit, predecessor));
         ctx.current_block = coerce_idx;
     }
     let slow_res = if helper_takes_bits {
@@ -646,6 +651,10 @@ fn lower_dynamic_compare_bits(
             .call(DOUBLE, helper, &[(DOUBLE, l), (DOUBLE, r)]);
         ctx.block().bitcast_double_to_i64(&boxed)
     };
+    let slow_bit = want_bit.then(|| {
+        ctx.block()
+            .icmp_eq(I64, &slow_res, crate::nanbox::TAG_TRUE_I64)
+    });
     let slow_pred = ctx.block().label.clone();
     ctx.block().br(&merge_l);
 
@@ -654,10 +663,30 @@ fn lower_dynamic_compare_bits(
         (&fast_res[..], &fast_pred[..]),
         (&slow_res[..], &slow_pred[..]),
     ];
-    if let Some((result, predecessor)) = &string_incoming {
+    if let Some((result, _, predecessor)) = &string_incoming {
         incoming.push((&result[..], &predecessor[..]));
     }
-    ctx.block().phi(I64, &incoming)
+    let bits = ctx.block().phi(I64, &incoming);
+    let branch_bit = slow_bit.map(|slow_bit| {
+        let mut incoming = vec![
+            (&fast_bit[..], &fast_pred[..]),
+            (&slow_bit[..], &slow_pred[..]),
+        ];
+        if let Some((_, bit, predecessor)) = &string_incoming {
+            incoming.push((&bit[..], &predecessor[..]));
+        }
+        ctx.block().phi(I1, &incoming)
+    });
+    (bits, branch_bit)
+}
+
+/// Hand a relational compare's `i1` to the branch that requested it
+/// (`truthy_call_result_requested`, `lower_expr_with_truthy`), keyed by the
+/// boxed result's SSA name.
+fn publish_branch_bit(ctx: &mut FnCtx<'_>, boxed: &str, bit: Option<String>) {
+    if let Some(bit) = bit {
+        ctx.pending_truthy_call_result = Some((boxed.to_string(), bit));
+    }
 }
 
 /// A structural allocation proof, never an erased object annotation. Ordinary
@@ -935,6 +964,7 @@ fn lower_relational_against_number(
         CompareOp::Ge => "oge",
         _ => unreachable!("relational-number helper received equality op"),
     };
+    let want_bit = ctx.truthy_call_result_requested;
     let fast_bit = ctx.block().fcmp(pred, left_number, right_number);
     let fast_bits = ctx.block().select(
         I1,
@@ -951,14 +981,25 @@ fn lower_relational_against_number(
     let slow_result = ctx
         .block()
         .call(DOUBLE, fallback_fn, &[(DOUBLE, l), (DOUBLE, r)]);
+    let slow_bit = want_bit.then(|| {
+        let bits = ctx.block().bitcast_double_to_i64(&slow_result);
+        ctx.block()
+            .icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
+    });
     let slow_pred = ctx.block().label.clone();
     ctx.block().br(&merge_l);
 
     ctx.current_block = merge_idx;
-    ctx.block().phi(
+    let boxed = ctx.block().phi(
         DOUBLE,
         &[(&fast_result, &fast_pred), (&slow_result, &slow_pred)],
-    )
+    );
+    let bit = slow_bit.map(|slow_bit| {
+        ctx.block()
+            .phi(I1, &[(&fast_bit, &fast_pred), (&slow_bit, &slow_pred)])
+    });
+    publish_branch_bit(ctx, &boxed, bit);
+    boxed
 }
 
 /// Resolve equal-length heap strings of up to three bytes inline, and reject
@@ -1794,7 +1835,7 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     // call. Loose `==`'s cross-type coercions are not
                     // bit-decidable, so it keeps the bare call.
                     let result_bits = if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
-                        lower_dynamic_compare_bits(ctx, &l, &r, "oeq", "js_loose_eq", true)
+                        lower_dynamic_compare_bits(ctx, &l, &r, "oeq", "js_loose_eq", true).0
                     } else {
                         let ordinary_identity = ordinary_object_identity(ctx, left)
                             || ordinary_object_identity(ctx, right);
@@ -1971,7 +2012,7 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // above by the typed fast paths.
                 if matches!(op, CompareOp::LooseEq | CompareOp::LooseNe) {
                     let result_bits =
-                        lower_dynamic_compare_bits(ctx, &l, &r, "oeq", "js_loose_eq", true);
+                        lower_dynamic_compare_bits(ctx, &l, &r, "oeq", "js_loose_eq", true).0;
                     let blk = ctx.block();
                     if matches!(op, CompareOp::LooseNe) {
                         let cmp = blk.icmp_eq(I64, &result_bits, crate::nanbox::TAG_TRUE_I64);
@@ -2050,8 +2091,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                     // are the overwhelmingly common dynamic shape (erased ids,
                     // PIC-loaded fields); they take the raw `fcmp` inline and
                     // everything else keeps the helper.
-                    let bits = lower_dynamic_compare_bits(ctx, &l, &r, pred, fname, false);
-                    return Ok(ctx.block().bitcast_i64_to_double(&bits));
+                    let (bits, bit) = lower_dynamic_compare_bits(ctx, &l, &r, pred, fname, false);
+                    let boxed = ctx.block().bitcast_i64_to_double(&bits);
+                    publish_branch_bit(ctx, &boxed, bit);
+                    return Ok(boxed);
                 }
                 // Strict ===/!== where the operands are NOT both certainly
                 // numeric must NOT fall to the bare fcmp tail: a declared
@@ -2061,7 +2104,7 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 // js_eq answers correctly for every runtime shape, including
                 // the honest number-vs-object case (#3576 probe family).
                 if matches!(op, CompareOp::Eq | CompareOp::Ne) && !both_numeric {
-                    let result_bits = lower_dynamic_compare_bits(ctx, &l, &r, "oeq", "js_eq", true);
+                    let result_bits = lower_dynamic_compare_bits(ctx, &l, &r, "oeq", "js_eq", true).0;
                     let blk = ctx.block();
                     if matches!(op, CompareOp::Ne) {
                         let cmp = blk.icmp_eq(I64, &result_bits, crate::nanbox::TAG_TRUE_I64);
