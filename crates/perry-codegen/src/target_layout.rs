@@ -889,6 +889,9 @@ fn emitted_descriptor_type_has_exact_llvm_target_layout() {
         )] {
             let want = if lp64 { lp } else { ilp };
             assert_eq!(data.offset_of_element(&ty, element), Some(want as u64));
+            // The chain image row follows gc_header_word (perry-runtime
+            // `PerryLayoutDesc::chain_image`).
+            assert_eq!(data.offset_of_element(&ty, 19), Some(want as u64 + 8));
         }
     }
 }

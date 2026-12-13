@@ -5,7 +5,7 @@
 use super::*;
 
 mod absent;
-use crate::layout_desc::{desc_tail, key_off, ATOM_TY, DESC_TY, KEY_TY};
+use crate::layout_desc::{desc_tail_with_chain_image, key_off, ATOM_TY, DESC_TY, KEY_TY};
 pub(crate) use absent::define_unreached_runtime_layouts;
 
 pub(crate) struct LayoutKey {
@@ -38,6 +38,9 @@ pub(crate) struct LayoutFacts {
     pub(crate) keys: Vec<LayoutKey>,
     pub(crate) class_id: u32,
     pub(crate) parent_class_id: u32,
+    /// The runtime's chain image row symbol the descriptor names
+    /// (`perry_chain_image_<ROW>`), or None.
+    pub(crate) chain_image: Option<String>,
 }
 
 /// How a runtime layout's symbol keys are named.
@@ -106,6 +109,7 @@ pub(crate) fn runtime_layouts(
             keys,
             class_id: source.class_id,
             parent_class_id: source.parent_class_id,
+            chain_image: source.chain_image.clone(),
         });
     }
     Ok(result)
@@ -263,13 +267,23 @@ fn descriptor(
     // DESIGN §3.2 item 2: the descriptor's gc plan, derived as for program
     // descriptors.
     let gc_plan = perry_abi::layout_gc_plan(layout.slot_count, layout.rep);
+    // CHAINIMG: the layout's chain image row is the runtime's; this
+    // descriptor is its one reference in the program.
+    if let Some(row) = &layout.chain_image {
+        module.add_external_declaration(format!("@{row} = external global i8"));
+    }
     Ok((
         format!(
             "{DESC_TY} {{ i32 {}, i16 {}, i8 {}, i8 {}, i32 {}, i32 {}, i64 {}, ptr {prototype}, ptr @{base}_keys, i32 {key_count}, i32 {}, ptr @{base}_index, i32 {}, i32 {}, ptr null, i32 0, i32 {}, ptr {list}, {} }}",
             layout.family, layout.variant, layout.kind.code(), layout.integrity,
             layout.slot_count, layout.word as i32, crate::nanbox::i64_literal(layout.rep),
             capacity - 1, layout.class_id, layout.parent_class_id, gc_plan as i32,
-            desc_tail(&module.target_triple, crate::target_layout::HeaderForm::Meta, layout.slot_count),
+            desc_tail_with_chain_image(
+                &module.target_triple,
+                crate::target_layout::HeaderForm::Meta,
+                layout.slot_count,
+                layout.chain_image.as_deref(),
+            ),
         ),
         fixups,
     ))

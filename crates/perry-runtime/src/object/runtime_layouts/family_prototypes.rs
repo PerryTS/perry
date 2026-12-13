@@ -182,7 +182,7 @@ runtime_layout!(REGEXP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0
     ATOM_SYMBOL_MATCH_ALL => BUILTIN_METHOD,
     ATOM_SYMBOL_SPLIT => BUILTIN_METHOD,
     ATOM_SYMBOL_REPLACE => BUILTIN_METHOD,
-], realm = ["RegExp.prototype"]);
+], realm = ["RegExp.prototype"], chain_image = REGEXP_PROTOTYPE);
 
 /// R-DECL-FILL: the key positions of [`REGEXP_PROTOTYPE`]. The ten flag
 /// accessors take `FLAGS..FLAGS + 10` and the five symbol methods
@@ -230,7 +230,7 @@ runtime_layout!(TEXT_DECODER_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x
     TD_ATOM_FATAL => WEB_GETTER,
     TD_ATOM_IGNORE_BOM => WEB_GETTER,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
-], realm = ["TextDecoder.prototype"]);
+], realm = ["TextDecoder.prototype"], chain_image = TEXT_DECODER_PROTOTYPE);
 
 // `%EventTarget.prototype%` (WHATWG DOM §2.7), in the realm's own-key order.
 runtime_layout!(EVENT_TARGET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0017, 0,
@@ -240,7 +240,7 @@ runtime_layout!(EVENT_TARGET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x
     ET_ATOM_REMOVE_EVENT_LISTENER => WEB_METHOD,
     ET_ATOM_DISPATCH_EVENT => WEB_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
-], realm = ["EventTarget.prototype"]);
+], realm = ["EventTarget.prototype"], chain_image = EVENT_TARGET_PROTOTYPE);
 
 /// R-DECL-FILL: the key positions of [`TEXT_DECODER_PROTOTYPE`].
 pub(crate) mod text_decoder_proto_pos {
@@ -266,7 +266,7 @@ runtime_layout!(ERROR_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_00
     BP_ATOM_TO_STRING => BUILTIN_METHOD,
     BP_ATOM_NAME => BUILTIN_DATA,
     ER_ATOM_MESSAGE => BUILTIN_DATA,
-], realm = ["Error.prototype"]);
+], realm = ["Error.prototype"], chain_image = ERROR_PROTOTYPE);
 
 /// R-DECL-FILL: the key positions of [`ERROR_PROTOTYPE`].
 pub(crate) mod error_proto_pos {

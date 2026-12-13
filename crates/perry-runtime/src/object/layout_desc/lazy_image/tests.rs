@@ -39,7 +39,8 @@ const fn row(index: u32, kind: ShapeObjectKind, proto: *const PerryProtoFamily) 
         gc_plan: 0,
         image_keys: std::ptr::null_mut(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     }
 }
 static mut FACTS: [PerryLayoutDesc; 3] = [

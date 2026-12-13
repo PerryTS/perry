@@ -234,7 +234,7 @@ runtime_layout!(OBJECT_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0
     BP_ATOM_VALUE_OF => BUILTIN_METHOD,
     BP_ATOM_PROTO => BUILTIN_ACCESSOR,
     BP_ATOM_TO_LOCALE_STRING => BUILTIN_METHOD,
-], realm = ["Object.prototype"]);
+], realm = ["Object.prototype"], chain_image = OBJECT_PROTOTYPE);
 
 // `%Function.prototype%` (a callable ordinary object): ECMA-262 §20.2.3 and
 // the restricted `caller` / `arguments` accessors of §10.2.4
@@ -255,7 +255,7 @@ runtime_layout!(FUNCTION_PROTOTYPE, untyped, kind = LAYOUT_KIND_CALLABLE, 0x5254
     BP_ATOM_ARGUMENTS @ 2 => BUILTIN_ACCESSOR,
     BP_ATOM_CALLER @ 3 => BUILTIN_ACCESSOR,
     ATOM_SYMBOL_HAS_INSTANCE => BUILTIN_FROZEN,
-], realm = ["Function.prototype"]);
+], realm = ["Function.prototype"], chain_image = FUNCTION_PROTOTYPE);
 
 // `%Array.prototype%`'s named layout (`ArrayHeader.named`, object model step
 // 7): `Symbol.iterator` is its fixed slot 0, so array iteration reads one
@@ -302,7 +302,7 @@ runtime_layout!(ARRAY_PROTOTYPE_NAMED, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5
     BP_ATOM_AT => BUILTIN_METHOD,
     BP_ATOM_JOIN => BUILTIN_METHOD,
     BP_ATOM_CONCAT => BUILTIN_METHOD,
-], realm = ["Array.prototype"]);
+], realm = ["Array.prototype"], chain_image = ARRAY_PROTOTYPE_NAMED);
 // `%Map.prototype%` (ECMA-262 §24.1.3), in the realm's own-key order (the
 // order its population defines them). `@@iterator` is `entries` itself.
 runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013, 0,
@@ -320,7 +320,7 @@ runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013
     BP_ATOM_VALUES => BUILTIN_METHOD,
     ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
-], realm = ["Map.prototype"]);
+], realm = ["Map.prototype"], chain_image = MAP_PROTOTYPE);
 
 // `%Set.prototype%` (ECMA-262 §24.2.4 and the set-methods proposal), in the
 // realm's own-key order. `values` and `@@iterator` are `keys` itself.
@@ -345,7 +345,7 @@ runtime_layout!(SET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0014
     BP_ATOM_VALUES => BUILTIN_METHOD,
     ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
     ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
-], realm = ["Set.prototype"]);
+], realm = ["Set.prototype"], chain_image = SET_PROTOTYPE);
 
 /// The fixed slot of `Symbol.iterator` in [`ARRAY_PROTOTYPE_NAMED`].
 pub(crate) const ARRAY_PROTOTYPE_ITERATOR_SLOT: u32 = 0;

@@ -141,6 +141,19 @@ unsafe fn publish(n: *mut ChainNode, d: *const ChainDesc) {
 /// have nodes). An object whose establishment found no slot stays a
 /// boundary: a later mark does not retry it (exact; the reads walk).
 pub(crate) unsafe fn establish(obj: usize) {
+    establish_with(obj, std::ptr::null());
+}
+
+/// [`establish`] for a prototype born on layout `desc`
+/// (`layout_desc::alloc_layout_prototype`; a filled layout's after its last
+/// fill): its node takes the chain image row the layout carries
+/// (`PerryLayoutDesc::chain_image`). The row is reached through the born
+/// layout only, so a program links the rows of the layouts it births.
+pub(crate) unsafe fn establish_born(obj: usize, desc: *const crate::object::layout_desc::PerryLayoutDesc) {
+    establish_with(obj, (*desc).chain_image.cast::<cd::ChainImage>());
+}
+
+unsafe fn establish_with(obj: usize, born_image: *const cd::ChainImage) {
     let o = obj as *const ObjectHeader;
     // A marked exotic holder (an Array subclass prototype chain reaches
     // Array.prototype, an array) gets no node: it stays a boundary.
@@ -160,6 +173,7 @@ pub(crate) unsafe fn establish(obj: usize) {
         return;
     }
     let n = cd::new_node(PTR_TAG | obj as u64, false);
+    (*n).born_image = born_image;
     let head = ALL.with(|a| a.get());
     (*n).all_next = head;
     if !head.is_null() {
@@ -204,9 +218,9 @@ unsafe fn realm_default_first(o: *const ObjectHeader) {
     }
 }
 
-/// Rebuild `n`'s subtree, publishing each fresh desc. A node on a declared
-/// builtin prototype layout with a pristine chain copies its build-time
-/// chain image instead of listing its keys ([`image_desc`]).
+/// Rebuild `n`'s subtree, publishing each fresh desc. A node born on a
+/// layout that carries a chain image, with a pristine chain, copies the
+/// image instead of listing its keys ([`image_desc`]).
 unsafe fn rebuild(n: *mut ChainNode) {
     cd::rebuild_subtree_imaging(
         n,
@@ -216,41 +230,27 @@ unsafe fn rebuild(n: *mut ChainNode) {
     );
 }
 
-/// The build-time chain image of the declared builtin prototype layout
-/// `word` (CHAINIMG P1): a compare against the fixed layout words, never a
-/// lookup. A shadowed word (a program wrote the prototype) matches none.
-#[inline]
-pub(crate) fn image_of_word(word: u32) -> Option<&'static cd::ChainImage> {
-    use crate::object::builtin_chain_image as img;
-    use crate::object::runtime_layouts as rl;
-    match word {
-        w if w == rl::OBJECT_PROTOTYPE::WORD => Some(&img::OBJECT_PROTOTYPE),
-        w if w == rl::FUNCTION_PROTOTYPE::WORD => Some(&img::FUNCTION_PROTOTYPE),
-        w if w == rl::ARRAY_PROTOTYPE_NAMED::WORD => Some(&img::ARRAY_PROTOTYPE_NAMED),
-        w if w == rl::MAP_PROTOTYPE::WORD => Some(&img::MAP_PROTOTYPE),
-        w if w == rl::SET_PROTOTYPE::WORD => Some(&img::SET_PROTOTYPE),
-        w if w == rl::REGEXP_PROTOTYPE::WORD => Some(&img::REGEXP_PROTOTYPE),
-        w if w == rl::TEXT_DECODER_PROTOTYPE::WORD => Some(&img::TEXT_DECODER_PROTOTYPE),
-        w if w == rl::EVENT_TARGET_PROTOTYPE::WORD => Some(&img::EVENT_TARGET_PROTOTYPE),
-        w if w == rl::ERROR_PROTOTYPE::WORD => Some(&img::ERROR_PROTOTYPE),
-        _ => None,
-    }
-}
-
 /// `n`'s fresh desc as a copy of its chain image, or null (build it). The
-/// pristine rule (DYNP D2): the node's object is on the image's declared
-/// layout word exactly (no shadow bit: no program write), passes the same
+/// image is the row of the layout the node's object was born on
+/// ([`ChainNode::born_image`](cd::ChainNode)), never looked up by word. The
+/// pristine rule (DYNP D2): the node's object is still on that layout's word
+/// exactly (no shadow bit: no program write), passes the same
 /// own-key gate the lister applies ([`own_keys_gate`]), is not frozen, links
 /// where the image says (its parent is image-born from the image's parent,
 /// or its [[Prototype]] is null), and so every ancestor desc is its own
 /// image. Clears the node's `image` first, so a build leaves it null.
 unsafe fn image_desc(n: *mut ChainNode) -> *const ChainDesc {
     (*n).image = std::ptr::null();
-    let o = obj_of(n);
-    let Some(img) = image_of_word((*o).parent_class_id) else {
+    #[cfg(test)]
+    if image_verify::BUILD_ONLY.with(std::cell::Cell::get) {
         return std::ptr::null();
-    };
-    debug_assert_eq!(img.word, (*o).parent_class_id);
+    }
+    let o = obj_of(n);
+    let img = (*n).born_image;
+    if img.is_null() || (*img).word != (*o).parent_class_id {
+        return std::ptr::null();
+    }
+    let img = &*img;
     if (*n).open_above {
         return std::ptr::null();
     }
@@ -281,20 +281,31 @@ unsafe fn image_desc(n: *mut ChainNode) -> *const ChainDesc {
     let d = cd::from_image(n, img, list, pd);
     (*n).exotic = false;
     (*n).image = img;
+    #[cfg(any(test, perry_diagnostics))]
     image_verify::check(n, d);
     d
 }
 
-/// DYNP D1: the image copy equals `build` byte for byte. On under test
-/// builds, and in any build with `PERRY_CHAIN_IMAGE_VERIFY=1`: each copy is
-/// rebuilt the ordinary way and compared field by field (abort on any
-/// difference); the exit summary counts copies and builds (the census of
-/// image-born nodes).
+/// DYNP D1: the image copy equals `build` byte for byte. Compiled only into
+/// test builds and the instrumented runtime (`perry_diagnostics`: debug
+/// profile and the `_instr` archives); a release runtime has no verifier and
+/// reads no knob. Always on under test; in an instrumented build with
+/// `PERRY_CHAIN_IMAGE_VERIFY=1`: each copy is rebuilt the ordinary way and
+/// compared field by field (abort on any difference); the exit summary
+/// counts copies and builds (the census of image-born nodes).
+#[cfg(any(test, perry_diagnostics))]
 pub(crate) mod image_verify {
     use super::*;
     use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
 
     static STATE: AtomicU8 = AtomicU8::new(0);
+    #[cfg(test)]
+    thread_local! {
+        /// Set on the image generator's thread: every desc is built (no
+        /// copy), so a stale image is regenerated from `build` instead of
+        /// aborting the realm setup that births the rows' nodes.
+        pub(crate) static BUILD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
     static COPIES: AtomicU64 = AtomicU64::new(0);
     static CHECKED: AtomicU64 = AtomicU64::new(0);
 
