@@ -1204,6 +1204,8 @@ fn cell_forms(
     let f = crate::map::image_form();
     let mut derived: Vec<(usize, u8)> = Vec::new();
     let user = h + GC_HEADER_SIZE;
+    #[cfg(debug_assertions)]
+    let traced = slots.len();
     if t == GC_TYPE_MAP {
         let (eo, so) = (
             GC_HEADER_SIZE + f.header_entries,
@@ -1263,6 +1265,11 @@ fn cell_forms(
             _ => stop(stops, format::STOP_RAW_HEAP_WORD, io, bits),
         }
     }
+    #[cfg(debug_assertions)]
+    // SAFETY: `h` is a live cell the allocators hold.
+    unsafe {
+        check_ext_untraced(h, slots.get(traced..).unwrap_or(&[]));
+    }
     // Strings, big integers and buffers hold character or byte data, not words.
     use crate::gc::*;
     let data = matches!(
@@ -1292,6 +1299,39 @@ fn cell_forms(
             }
         }
         o += 8;
+    }
+}
+
+/// GC guard: an `Ext` slot that `cell_forms` adds is an untraced word (a
+/// link-time address in the binary, such as a function object's info word).
+/// The cell type's layout decoder must not visit its offset: a collector that
+/// traced it would follow an address into the binary's data as a heap edge.
+/// The first such offset the decoder visits, if any.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", any(debug_assertions, test)))]
+pub(crate) unsafe fn ext_slot_traced(h: usize, slots: &[(u32, Val)]) -> Option<u32> {
+    let mut visited: Vec<usize> = Vec::new();
+    // SAFETY: the caller passes a live cell; the slots are only read.
+    unsafe {
+        crate::gc::image_cells::visit_cell_slots_raw(h as *mut crate::gc::GcHeader, &mut |slot, _, own| {
+            if own {
+                visited.push(slot.wrapping_sub(h));
+            }
+        });
+    }
+    slots
+        .iter()
+        .filter(|s| matches!(s.1, Val::Ext { .. }))
+        .map(|s| s.0)
+        .find(|&o| visited.contains(&(o as usize)))
+}
+
+/// Panics when an `Ext` slot of `slots` is a word the layout decoder traces
+/// ([`ext_slot_traced`]); `cell_forms` runs it in debug builds.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", any(debug_assertions, test)))]
+pub(crate) unsafe fn check_ext_untraced(h: usize, slots: &[(u32, Val)]) {
+    // SAFETY: forwarded from the caller.
+    if let Some(off) = unsafe { ext_slot_traced(h, slots) } {
+        panic!("snap image: Ext slot at cell offset {off} is a word the layout decoder traces");
     }
 }
 
