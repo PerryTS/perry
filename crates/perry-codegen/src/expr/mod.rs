@@ -606,7 +606,9 @@ pub(crate) struct FnCtx<'a> {
     /// truthiness result directly. Guarded user-method dispatch uses this to
     /// keep the statically-resolved arm's constructively-Boolean result native
     /// while applying full `js_is_truthy` semantics to the dynamic override
-    /// arm. The ordinary JSValue result remains available for every other use.
+    /// arm. A relational compare's dynamic diamond publishes its arms' `i1`
+    /// the same way (R-COND-I1). The ordinary JSValue result remains
+    /// available for every other use.
     pub truthy_call_result_requested: bool,
     /// `(canonical boxed result, native truthiness)` published by the
     /// outermost call lowering that honored `truthy_call_result_requested`.

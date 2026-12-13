@@ -1003,3 +1003,57 @@ fn number_relation_uses_shared_sign_closed_guard_and_contiguous_singleton_range(
     assert!(ir.contains("icmp ult i64") && ir.contains(", 4"), "{ir}");
     assert!(ir.contains("call double @js_rel_lt("), "{ir}");
 }
+
+/// `let x: any; let y: any; let r: any; if (x <op> y) { r = 1; }`
+fn branch_cmp_ir(name: &str, op: CompareOp) -> String {
+    let local = |id: u32, name: &str| Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::Undefined),
+    };
+    ir_for(
+        name,
+        vec![
+            local(X, "x"),
+            local(Y, "y"),
+            local(R, "r"),
+            Stmt::If {
+                condition: Expr::Compare {
+                    byte_offset: 0,
+                    op,
+                    left: Box::new(Expr::LocalGet(X)),
+                    right: Box::new(Expr::LocalGet(Y)),
+                },
+                then_branch: vec![Stmt::Expr(Expr::LocalSet(R, Box::new(Expr::Integer(1))))],
+                else_branch: None,
+            },
+        ],
+    )
+}
+
+#[test]
+fn a_tested_dynamic_relation_merges_its_arms_bits() {
+    // R-COND-I1: the branch takes the `i1` each arm computed (fast fcmp,
+    // heap-string order, helper result == true), not the merged boxed Boolean
+    // compared with TRUE again.
+    for op in [CompareOp::Lt, CompareOp::Le, CompareOp::Gt, CompareOp::Ge] {
+        let tested = branch_cmp_ir("tested_relation", op);
+        let bit_phis = tested
+            .lines()
+            .filter(|l| l.contains(" = phi i1 [") && l.matches('[').count() == 3)
+            .count();
+        assert!(bit_phis >= 1, "the three-arm i1 merge is absent:\n{tested}");
+        // A relation whose value is kept publishes nothing.
+        let kept = cmp_ir("kept_relation", op, Expr::LocalGet(X), Expr::LocalGet(Y));
+        assert!(
+            !kept
+                .lines()
+                .any(|l| l.contains(" = phi i1 [") && l.matches('[').count() == 3),
+            "a kept relation must not build the branch bit:\n{kept}"
+        );
+    }
+}
