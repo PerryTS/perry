@@ -1193,6 +1193,26 @@ fn regex_unicode_install_selection_covers_external_producers() {
             .contains(&"perry-runtime/regex-unicode".to_string())
     };
     assert!(!selected(&ctx));
+    ctx.needs_ui = true;
+    assert!(selected(&ctx), "UI without a web-runtime proof stays open");
+    #[cfg(feature = "target-wasi")]
+    assert!(!web_dom_is_closed(&ctx), "missing HIR cannot prove closure");
+    ctx.web_dom_is_closed = true;
+    assert!(!selected(&ctx));
+    ctx.uses_regex_unicode = true;
+    assert!(selected(&ctx));
+    ctx.uses_regex_unicode = false;
+    ctx.needs_plugins = true;
+    assert!(selected(&ctx));
+    ctx.needs_plugins = false;
+    ctx.uses_worker_threads = true;
+    assert!(selected(&ctx));
+    ctx.uses_worker_threads = false;
+    ctx.uses_get_builtin_module = true;
+    assert!(selected(&ctx));
+    ctx.uses_get_builtin_module = false;
+    ctx.needs_ui = false;
+    ctx.web_dom_is_closed = false;
     ctx.uses_regex = true;
     assert!(
         !selected(&ctx),

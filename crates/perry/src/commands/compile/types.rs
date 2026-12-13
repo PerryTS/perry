@@ -816,6 +816,8 @@ pub struct CompilationContext {
     /// destructive Phase-2 ArkUI harvest (see `harmonyos_index_ets`) — UI
     /// is rendered declaratively from the emitted `.ets`, not via FFIs.
     pub needs_ui: bool,
+    /// Only a complete web-runtime HIR proof may discharge UI as a pattern producer.
+    pub(crate) web_dom_is_closed: bool,
     /// HarmonyOS Phase 2: ArkUI source harvested from the entry module's
     /// `App({body: ...})` call by `perry-codegen-arkts::emit_index_ets`.
     /// `Some(...)` means the link path can skip the perry-ui-* lib (UI
@@ -1603,6 +1605,7 @@ impl CompilationContext {
             bun_platform: false,
             native_browser_code_type: None,
             needs_ui: false,
+            web_dom_is_closed: false,
             harmonyos_index_ets: None,
             needs_plugins: false,
             needs_stdlib: false,

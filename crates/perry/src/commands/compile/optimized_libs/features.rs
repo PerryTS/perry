@@ -313,7 +313,7 @@ pub(crate) fn auto_optimized_cross_features(
         || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_worker_threads
-        || ctx.needs_ui
+        || (ctx.needs_ui && !ctx.web_dom_is_closed)
         || ctx.needs_plugins
         || !ctx.native_addons.is_empty()
         || ctx

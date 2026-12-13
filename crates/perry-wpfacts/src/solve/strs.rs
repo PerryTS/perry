@@ -150,6 +150,22 @@ fn canonical_parts(out: Vec<StringPart>) -> Vec<StringPart> {
         .collect()
 }
 
+/// Every atom of `small` is in `big` (both sorted, distinct).
+fn sorted_subset(small: &[Atom], big: &[Atom]) -> bool {
+    if small.len() > big.len() {
+        return false;
+    }
+    let mut rest = big;
+    for &t in small {
+        let i = rest.partition_point(|&x| x < t);
+        if rest.get(i) != Some(&t) {
+            return false;
+        }
+        rest = &rest[i + 1..];
+    }
+    true
+}
+
 /// The Number-to-String names that are no digit string (ECMA-262
 /// 6.1.6.1.20 Number::toString steps 1-4): keys a program writes via
 /// `obj[NaN]`, `obj[1 / 0]`, `obj[-1 / 0]`. Interned before the solve
@@ -283,6 +299,17 @@ impl Model {
         }
         let x = self.str_atoms(a);
         let y = self.str_atoms(b);
+        // A side that holds the other is the union: its set is already
+        // interned (`str_set` is the only maker of a set, one id per
+        // contents), so the merge below would rebuild it only to find it.
+        if a & !STRS_RUN >= STRS_SET0 && b & !STRS_RUN >= STRS_SET0 {
+            if sorted_subset(y, x) {
+                return a | run;
+            }
+            if sorted_subset(x, y) {
+                return b | run;
+            }
+        }
         let mut v: Vec<Atom> = Vec::with_capacity(x.len() + y.len());
         let (mut i, mut j) = (0, 0);
         while i < x.len() || j < y.len() {

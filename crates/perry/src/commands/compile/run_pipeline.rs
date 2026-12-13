@@ -857,6 +857,11 @@ fn compile_target(
         static_shape_ids,
         object_literal_method_candidates,
     ));
+    // The P1 installer runs after module jobs consume the executable HIR.
+    #[cfg(feature = "target-wasi")]
+    if web_runtime && ctx.needs_ui && ctx.native_modules.contains_key(&entry_path) {
+        ctx.web_dom_is_closed = optimized_libs::web_dom_is_closed(&ctx);
+    }
     let mut owned_modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &owned_modules {
         let mut link_module = perry_hir::Module::new(module.name.clone());
