@@ -71,7 +71,7 @@ The session queues the ID and primitive event value together and awaits
 button clicks. Rust looks up the control kind, boxes Toggle values as Perry
 booleans and passes finite, in-range Slider values as numbers. Invalid
 values, button IDs and released IDs return zero without calling the closure.
-Detach and disposal revoke these registrations just like button callbacks.
+As for buttons, detaching keeps these registrations; only disposal revokes them.
 
 `tests/web-runtime/controls.test.mjs` checks both documented examples in
 Chromium and WebKit ([how to run it](../testing/web-runtime.md#browser-suite)).
