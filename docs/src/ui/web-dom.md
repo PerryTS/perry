@@ -16,8 +16,8 @@ The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
 The legacy HTML backend and web-runtime use the same DOM functions for
-App, VStack, HStack, Spacer, Divider and Text. web-runtime builds Button in
-Rust from [DOM primitives](#dom-primitives). For a horizontal counter,
+App, VStack, HStack, Spacer, Divider and Text. web-runtime builds its other
+widgets in Rust from [DOM primitives](#dom-primitives). For a horizontal counter,
 import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
 
 ```typescript,no-test
@@ -44,6 +44,24 @@ with the same command and a fresh output directory. The adapter supports:
 - `widgetSetMaxWidth`, which centers the widget and includes padding in its
   width limit. See `docs/examples/ui/layout/max-width.ts`.
 
+web-runtime also builds these, following the [shared semantics](semantics.md):
+
+- `SecureField` and `TextArea`, which report their whole text like `TextField`
+  and accept `stateBindTextfield`.
+- `Picker` and `pickerAddItem`. The callback receives the selected index.
+- `ProgressView`, which is indeterminate.
+- `Section`, `ZStack`, and `ScrollView` with `scrollviewSetChild`, which
+  replaces the previous content.
+- `ImageSymbol`, which draws `symbols/<name>.svg` from beside the page in the
+  current text colour. The app ships those files.
+- `widgetSetWidth`, `widgetSetHeight` (negative and non-finite values are
+  ignored), `widgetSetBackgroundGradient`, `buttonSetBordered` and
+  `textSetDecoration`.
+
+`--target web` differs in three of them: its `ZStack` places the children side
+by side, its gradient runs left to right only for a direction of exactly `1`,
+and its fixed height can shrink. web-runtime follows the shared semantics.
+
 The shared source is
 `crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
 matching slot in `wasm_runtime.js` before minification. Keep the two sets of
@@ -57,12 +75,12 @@ functions for the Wasm `env` namespace, not a complete import object.
 - `getMemory()` supplies the current instance's WebAssembly memory. Text,
   titles and font families are copied from guest strings during each call.
   No view is cached across memory growth.
-- `resolveCallback(id)` returns a zero-argument host function for an opaque
-  i32 ID. The guest retains the closure before listening on a node with that ID.
-  The host owns invocation and release; the element stores only the function,
-  never a boxed guest value. A removed subtree releases its buttons unless they
-  are reattached before the observer runs. Unrelated removals do not affect
-  buttons waiting to be mounted.
+- `resolveCallback(id, kind)` returns a host function for an opaque i32 ID;
+  `kind` names the widget in errors. The guest retains the closure before
+  listening on a node with that ID. The host owns invocation and release; the
+  element stores only the function, never a boxed guest value. A removed subtree
+  releases its callbacks unless it is reattached before the observer runs.
+  Unrelated removals do not affect widgets waiting to be mounted.
 - `onRun(app)` receives the i64 app handle when the guest runs the app.
   The loader owns event-loop handoff.
 
@@ -81,10 +99,13 @@ nothing:
 |---|---|
 | `perry_dom_create(node, tag)` | Creates a detached element. |
 | `perry_dom_set_text(node, text)` | Replaces the element's text content. |
-| `perry_dom_listen(node, kind, listener)` | Calls callback ID `listener` on an event. Kind 0 is a click; ID 0 fails. |
+| `perry_dom_set_attribute(node, name, value)` | Sets an HTML attribute. |
+| `perry_dom_set_style(node, name, value)` | Sets an inline CSS property; an empty value removes it. |
+| `perry_dom_listen(node, kind, listener)` | Calls callback ID `listener` on an event. Kind 0 is a click, 1 a text input (passes the value), 2 a selection change (passes the index); ID 0 fails. |
 
-`node`, `kind` and `listener` are i32. `tag` and `text` are each a `(ptr, len)`
-pair naming UTF-8 bytes in guest memory, copied during the call. Rust allocates
+`node`, `kind` and `listener` are i32. `tag`, `text`, `name` and `value` are each
+a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
+Rust also appends nodes with the `perry_ui_widget_add_child` import. Rust allocates
 node IDs from 2^30 and the host stores the element in the `ui_dom.js` handle
 table, so the shared style and child functions accept these widgets too.
 
