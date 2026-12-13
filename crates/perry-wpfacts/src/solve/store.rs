@@ -1683,11 +1683,14 @@ impl Model {
 impl Model {
     /// A site that defines an own property ([[DefineOwnProperty]], no
     /// [[Set]]): `defineProperty`, a class field (CreateDataPropertyOrThrow,
-    /// 7.3.6 / 10.2.10 DefineField), a literal-descriptor or birth define.
+    /// 7.3.6 / 10.2.10 DefineField), a literal-descriptor or birth define,
+    /// an object spread / rest copy (CopyDataProperties 7.3.25:
+    /// CreateDataPropertyOrThrow, `StoreSite::copy_define`).
     pub(crate) fn own_define_site(&self, site: SiteId) -> bool {
         self.define_site(site)
             || self.stores.get(site as usize).is_some_and(|s| {
                 s.define_attrs.is_some()
+                    || s.copy_define
                     || s.desc.starts_with("field ")
                     || s.desc.starts_with("define ")
             })

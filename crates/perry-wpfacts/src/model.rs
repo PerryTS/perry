@@ -1881,6 +1881,11 @@ pub struct StoreSite {
     /// Set(to, key, v, true), so a source own key `"__proto__"` runs the
     /// Object.prototype setter; a spread / rest copy defines (13.2.5.5).
     pub assign: bool,
+    /// An object spread or object rest copy (CopyDataProperties, ECMA-262
+    /// 7.3.25): each key is written by CreateDataPropertyOrThrow, a
+    /// [[DefineOwnProperty]] that calls no setter, the `__proto__` accessor
+    /// included (10.1.6.3): `Model::own_define_site`.
+    pub copy_define: bool,
     /// SKINROOT12: on the named store `D["__proto__"] = S["__proto__"]` of
     /// a same-key copy, the copy's site. That store runs into a receiver
     /// only when the copy's key may be `"__proto__"` there: when the copy's
