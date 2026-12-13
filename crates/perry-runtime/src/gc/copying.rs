@@ -49,6 +49,10 @@ pub(super) struct MinorHeap {
     /// full whose mark births objects coloured, so a promoted copy keeps the
     /// mark the minor gave it (see `OpenFullScan`). Read once at the start.
     pub(super) open_full_colour: bool,
+    /// R-LEAF-NO-SCAN may leave leaf objects unqueued: neither a full trace
+    /// (whose walk notes every carrier) nor a layout-scan trace (which counts
+    /// every slot) is in progress. Read once at the start.
+    pub(super) skip_leaves: bool,
 }
 
 /// One copying minor: the shared [`MinorHeap`] and the state of the worker
@@ -205,6 +209,8 @@ impl CopyingNurseryCollector {
                 skip_remembering: false,
                 open_full_colour: super::minor_in_cycle::active()
                     && super::gc_birth_extra_flags() & GC_FLAG_MARKED != 0,
+                skip_leaves: !super::full_trace::full_trace_active()
+                    && !super::telemetry::layout_scan_trace_active(),
             },
             worklist: Vec::with_capacity(estimate),
             scan_from: 0,
@@ -409,7 +415,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                     let flags = crate::gc::mark_state::flags_in(bits, ptr.header);
                     if flags & GC_FLAG_MARKED == 0 && !super::pin::pinned_counts_as_marked(flags) {
                         crate::gc::mark_state::set_marked_in(bits, ptr.header);
-                        self.queue_child_scan::<DIAGNOSTICS>(ptr.header);
+                        self.queue_child_scan::<DIAGNOSTICS>(ptr.header, false);
                         self.marked_headers.push(ptr.header);
                     } else if flags & GC_FLAG_MARKED != 0
                         && !matches!(ptr.kind, CopyingPointerKind::YoungLarge)
@@ -420,7 +426,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
                     {
                         // Marked by the open full, not by this minor: see
                         // `OpenFullScan`.
-                        self.queue_child_scan::<DIAGNOSTICS>(ptr.header);
+                        self.queue_child_scan::<DIAGNOSTICS>(ptr.header, false);
                     }
                 }
                 addr
@@ -469,7 +475,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         if flags & GC_FLAG_MARKED == 0 {
             crate::gc::mark_state::set_marked_in(bits, header);
             let total = (*header).size as usize;
-            self.queue_child_scan::<DIAGNOSTICS>(header);
+            self.queue_child_scan::<DIAGNOSTICS>(header, false);
             #[cfg(perry_gc_instruments)]
             if DIAGNOSTICS {
                 super::diagnostic_hooks::life_reached(user, user);
@@ -635,7 +641,7 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         // survivor: `clear_marks` walks it, so a header missing from it carries
         // GC_FLAG_MARKED past the end of the cycle and reads as live to the
         // next full sweep. Only the worklist push is skipped.
-        self.queue_child_scan::<DIAGNOSTICS>(new_header);
+        self.queue_child_scan::<DIAGNOSTICS>(new_header, !promote);
         #[cfg(perry_gc_instruments)]
         if DIAGNOSTICS {
             super::diagnostic_hooks::life_reached(old_user as usize, new_user as usize);

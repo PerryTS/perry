@@ -422,7 +422,65 @@ const _: () = assert!(std::mem::offset_of!(ShapeRecord, rep) == 48);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, extras) == 56);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, proto_cell) == 64);
 
+/// R-LEAF-NO-SCAN: for `n` live inline slots (`n <= 32`), the low bit of each
+/// of the `n` two-bit `rep` lanes. A lane is non-pointer iff either of its
+/// bits is set (`field_rep::non_pointer_slot_bits`), so `n` lanes are all
+/// non-pointer iff `rep | rep >> 1` covers `LEAF_LANES[n]`. A constant of the
+/// lane encoding, indexed by the record's own slot count.
+const LEAF_LANES: [u64; 33] = {
+    let mut masks = [0u64; 33];
+    let mut n = 1;
+    while n <= 32 {
+        masks[n] = (masks[n - 1] << 2) | 1;
+        n += 1;
+    }
+    masks
+};
+const _: () = assert!(LEAF_LANES[32] == 0x5555_5555_5555_5555);
+const _: () = assert!(crate::object::field_rep::REP_SLOTS as usize + 1 == LEAF_LANES.len());
+
 impl ShapeRecord {
+    /// R-LEAF-NO-SCAN (MINORCOST1 S1), the record's half: would a copying
+    /// minor's scan of a receiver carrying this record visit no slot and make
+    /// no note? True iff
+    /// * every one of its `n <= 32` live inline lanes is non-pointer and no
+    ///   lane is a ConstFn (the payload selection is pointer-free);
+    /// * it names no evaluation holder (`extras` is 0 or a tagged rollback
+    ///   parent: no boxed brands);
+    /// * its keys edge is rooted by the shape table for this minor and the
+    ///   old-carrier note would change nothing. A copy that stays young
+    ///   (`copy_young`: the scan makes no note for a nursery receiver) needs
+    ///   only the gate of the minor's table root, `OLD_CARRIER || cache_carrier`
+    ///   (`family_has_root_carrier`); every other receiver needs the note to
+    ///   be a no-op, both old-carrier flags set
+    ///   (`old_generation_carrier_already_noted`), which also roots the keys.
+    ///
+    /// The header and meta conditions are the collector's half
+    /// (`gc::copying_parent_facts::object_is_minor_leaf`).
+    #[inline(always)]
+    pub(crate) fn holds_no_minor_edge(&self, copy_young: bool) -> bool {
+        let Some(&lanes) = LEAF_LANES.get(self.live_inline_slot_count as usize) else {
+            return false;
+        };
+        #[cfg(test)]
+        let lanes = leaf_sabotage::lanes(lanes);
+        const NOTED: u8 = RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
+        const ROOTED: u8 =
+            RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_CACHE_CARRIER | RECORD_FLAG_EXTERNAL_CARRIER;
+        let flags = self.flags();
+        let rooted = if copy_young {
+            flags & ROOTED != 0
+        } else {
+            flags & NOTED == NOTED
+        };
+        #[cfg(test)]
+        let rooted = rooted || leaf_sabotage::claims_rooted();
+        (self.rep | self.rep >> 1) & lanes == lanes
+            && self.special_constfn_mask == 0
+            && (self.extras == 0 || self.extras & 1 != 0)
+            && rooted
+    }
+
     /// The class family descriptor index plus one (see `family_and_enum`).
     #[inline(always)]
     pub(crate) fn family_desc_index_plus_one(&self) -> u32 {
@@ -2220,4 +2278,59 @@ impl OwnedChunks {
 #[cfg(test)]
 pub(super) fn snap_image_chunks_next_cell() -> usize {
     CHUNKS.next.as_ptr() as usize
+}
+
+/// Test-only sabotage of [`ShapeRecord::holds_no_minor_edge`]. Witness:
+/// `gc::tests::copying_leaf_queue`.
+#[cfg(test)]
+pub(crate) mod leaf_sabotage {
+    use std::cell::Cell;
+
+    thread_local! {
+        static IGNORE_TOP_LANE: Cell<bool> = const { Cell::new(false) };
+        static CLAIM_ROOTED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The lane mask, minus its top lane when sabotaged: a pointer lane at
+    /// the end of the object reads as non-pointer.
+    pub(super) fn lanes(lanes: u64) -> u64 {
+        if IGNORE_TOP_LANE.with(Cell::get) && lanes != 0 {
+            lanes & !(1u64 << (63 - lanes.leading_zeros()))
+        } else {
+            lanes
+        }
+    }
+
+    /// Every record reads as rooted and noted.
+    pub(super) fn claims_rooted() -> bool {
+        CLAIM_ROOTED.with(Cell::get)
+    }
+
+    pub(crate) struct IgnoreTopLane(bool);
+
+    impl IgnoreTopLane {
+        pub(crate) fn arm() -> Self {
+            Self(IGNORE_TOP_LANE.with(|c| c.replace(true)))
+        }
+    }
+
+    impl Drop for IgnoreTopLane {
+        fn drop(&mut self) {
+            IGNORE_TOP_LANE.with(|c| c.set(self.0));
+        }
+    }
+
+    pub(crate) struct ClaimRooted(bool);
+
+    impl ClaimRooted {
+        pub(crate) fn arm() -> Self {
+            Self(CLAIM_ROOTED.with(|c| c.replace(true)))
+        }
+    }
+
+    impl Drop for ClaimRooted {
+        fn drop(&mut self) {
+            CLAIM_ROOTED.with(|c| c.set(self.0));
+        }
+    }
 }
