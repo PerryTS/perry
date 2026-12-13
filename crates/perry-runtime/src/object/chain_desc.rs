@@ -158,6 +158,11 @@ pub(crate) struct ChainNode {
     /// image's parent (the pristine rule), so any structural write on the
     /// node or an ancestor (which rebuilds the subtree) clears it.
     pub(crate) image: *const ChainImage,
+    /// The chain image row of the layout this node's object was born on
+    /// (`PerryLayoutDesc::chain_image`, handed over at its birth's
+    /// establishment), or null. Fixed for the node's life; the pristine rule
+    /// decides at each (re)build whether the desc is a copy of it.
+    pub(crate) born_image: *const ChainImage,
 }
 
 /// One own key of a node, listed by the object-model glue.
@@ -427,6 +432,7 @@ pub(crate) unsafe fn new_node(obj: u64, exotic: bool) -> *mut ChainNode {
         wait_next: ptr::null_mut(),
         wait_prev: ptr::null_mut(),
         image: ptr::null(),
+        born_image: ptr::null(),
     }))
 }
 
@@ -617,6 +623,7 @@ pub(crate) unsafe fn from_image(
 /// The first difference between two descs of the same node, field by field
 /// (header, then every bucket), or None when they are identical: the D1
 /// check of an image copy against `build`.
+#[cfg(any(test, perry_diagnostics))]
 pub(crate) unsafe fn desc_difference(a: *const ChainDesc, b: *const ChainDesc) -> Option<String> {
     let head = |d: *const ChainDesc| {
         (
@@ -657,6 +664,7 @@ pub(crate) unsafe fn desc_difference(a: *const ChainDesc, b: *const ChainDesc) -
 }
 
 /// Free a desc that was never published (the D1 check's scratch build).
+#[cfg(any(test, perry_diagnostics))]
 pub(crate) unsafe fn free_unpublished(d: *const ChainDesc) {
     ChainDesc::free(d);
 }

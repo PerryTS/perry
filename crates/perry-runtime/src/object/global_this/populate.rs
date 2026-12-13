@@ -1301,11 +1301,11 @@ pub(super) fn birth_family(
             crate::external_family::birth(declaration.identity, proto_obj);
         }
         populate_builtin_prototype_methods(name, proto_obj);
-        if decl_fill.is_some() {
+        if let Some(fill) = decl_fill {
             // After the last fill, the chain node is set up once (one copy
-            // of its chain image). SAFETY: the filled prototype, marked at
-            // birth, in this birth's no-move window.
-            unsafe { crate::object::layout_probe::chain_glue::establish(proto_obj as usize) };
+            // of the chain image its layout carries). SAFETY: the filled
+            // prototype, marked at birth, in this birth's no-move window.
+            unsafe { fill.establish() };
         }
         crate::event_target_hook_slots::prototype_install_constructor_constants(
             name,

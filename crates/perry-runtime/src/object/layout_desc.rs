@@ -330,9 +330,23 @@ pub struct PerryLayoutDesc {
     /// A1 precompute, emitted by codegen under the asserts below. It has a reader in
     /// the birth: the idle `GcHeader` image ([`layout_gc_header_word`]).
     pub gc_header_word: u64,
+    /// The build-time chain image of a prototype born on this layout
+    /// (`chain_desc::ChainImage`, CHAINIMG), or null. The layout carries its
+    /// own row: codegen names the runtime's row symbol
+    /// (`perry_chain_image_<ROW>`) only in the descriptor of a layout whose
+    /// declaration names one (`runtime_layout!` `chain_image = ROW`), so a
+    /// program links the rows of the layouts its realm reaches and no other.
+    /// The prototype's birth hands it to the prototype's chain node
+    /// (`chain_glue::establish_born`).
+    pub chain_image: *const core::ffi::c_void,
     /// Keeps the size at 128 bytes (112 on ILP32), see `LAYOUT_DESC_FULL_SIZE_LP64`.
-    pub _tail_pad: [u8; 32],
+    pub _tail_pad: [u8; LAYOUT_DESC_TAIL_PAD],
 }
+
+/// `PerryLayoutDesc._tail_pad`: the descriptor's tail after `chain_image`
+/// (codegen `layout_desc::DESC_TY` spells the same `[24 x i8]`). On ILP32 the
+/// struct's 8-byte alignment rounds the 108 bytes up to 112.
+pub const LAYOUT_DESC_TAIL_PAD: usize = 24;
 
 const _: () = assert!(
     std::mem::offset_of!(PerryLayoutDesc, gc_header_word)
@@ -366,6 +380,11 @@ const _: () = assert!(
         } else {
             64
         }
+);
+// The field codegen's `DESC_TY` places after `gc_header_word`.
+const _: () = assert!(
+    std::mem::offset_of!(PerryLayoutDesc, chain_image)
+        == std::mem::offset_of!(PerryLayoutDesc, gc_header_word) + 8
 );
 const _: () = assert!(
     std::mem::size_of::<PerryLayoutDesc>()
@@ -502,7 +521,8 @@ section_sentinel!(
         parent_class_id: 0,
         methods: std::ptr::null(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     },
     "perry_layouts",
     "__DATA,__perry_layouts",
@@ -1050,10 +1070,11 @@ pub(crate) unsafe fn alloc_layout_prototype(
     // (one image copy of the filled object); any other is established now,
     // from the layout's key list (its slots are holes until population fills
     // them, and a desc hit on a hole continues in the walk at the holder).
+    // Either way the node takes the chain image row its layout carries.
     if super::proto_validity::mark_born_prototype(obj)
         && !super::runtime_layouts::declared_fill_layout(id)
     {
-        super::layout_probe::chain_glue::establish(obj as usize);
+        super::layout_probe::chain_glue::establish_born(obj as usize, desc);
     }
     obj
 }
@@ -1073,6 +1094,15 @@ pub(crate) struct DeclFill {
 }
 
 impl DeclFill {
+    /// The filled prototype's chain node is established after the last
+    /// fill, with the chain image row of the layout it was born on.
+    ///
+    /// # Safety
+    /// Every declared position is filled; the caller suppresses collection.
+    pub(crate) unsafe fn establish(self) {
+        super::layout_probe::chain_glue::establish_born(self.obj as usize, self.desc);
+    }
+
     /// The fill of `obj`, born on `desc` whose layout word is `word` (the
     /// layout's `WORD` constant). Aborts on any other object: a fill writes
     /// slots by the layout's positions, so it is sound only on that layout.

@@ -15,6 +15,11 @@ fn descriptor(source: &str, name: &str) -> Result<Vec<String>, String> {
             if fields.get(1).is_some_and(|field| field == "untyped") {
                 fields.remove(1);
             }
+            // A trailing `chain_image = ROW` names the layout's chain image
+            // row (descriptor data, not birth data).
+            if fields.last().is_some_and(|field| field.starts_with("chain_image=")) {
+                fields.pop();
+            }
             return Ok(fields);
         }
     }

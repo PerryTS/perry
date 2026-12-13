@@ -40,6 +40,7 @@ fn descriptor_values_and_direct_aliases_verify_on_each_target() {
                 }],
                 class_id: 0,
                 parent_class_id: 0,
+                chain_image: None,
             },
             LayoutFacts {
                 symbol: "perry_realm_layout_test_function".into(),
@@ -57,6 +58,7 @@ fn descriptor_values_and_direct_aliases_verify_on_each_target() {
                 keys: Vec::new(),
                 class_id: 0,
                 parent_class_id: 0,
+                chain_image: None,
             },
         ];
         let tags = emit_layouts(&mut module, 125, &layouts).unwrap();
@@ -180,7 +182,7 @@ fn program_runtime_layouts_are_exactly_r_and_equal_the_declared_facts() {
                 let symbol = &layout.symbol;
                 assert_eq!(symbol, &format!("perry_runtime_layout_{short}"));
                 let cells = fields(initializer(&ir, symbol, "hidden global"));
-                assert_eq!(cells.len(), 20, "{symbol}: {cells:?}");
+                assert_eq!(cells.len(), 21, "{symbol}: {cells:?}");
                 let slots = facts.keys.len() as u32;
                 let proto_code = match facts.prototype {
                     RuntimeLayoutPrototype::Object => 0,
@@ -243,6 +245,13 @@ fn program_runtime_layouts_are_exactly_r_and_equal_the_declared_facts() {
                     },
                 ];
                 assert_eq!(&cells[..18], &expected[..], "{source} {target}: {symbol}");
+                // CHAINIMG: the chain image row the layout declares, named by
+                // its descriptor only.
+                let row = facts
+                    .chain_image
+                    .as_ref()
+                    .map_or_else(|| "ptr null".to_string(), |row| format!("ptr @{row}"));
+                assert_eq!(cells[19], row, "{source} {target}: {symbol} chain image row");
                 // Every keyed layout carries its link-time list, symbol-keyed
                 // ones too: their symbol slots hold `undefined` until the first
                 // install stores the runtime's symbol (`image_keys::prepare`).

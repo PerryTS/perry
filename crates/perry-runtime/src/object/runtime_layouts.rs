@@ -173,13 +173,21 @@ macro_rules! runtime_layout {
     ($name:ident, $($args:tt)*) => {
         runtime_layout!(@layout typed, $name, $($args)*);
     };
+    // `chain_image = ROW`: the layout carries chain image row `ROW` of
+    // `builtin_chain_image` (CHAINIMG). The compiler emits the reference in
+    // the layout's descriptor (`PerryLayoutDesc::chain_image`), so the row is
+    // linked into a program exactly when its realm reaches the layout.
     (@layout $mode:ident, $name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
-        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*]);
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])? $(, chain_image = $row:ident)?) => {
+        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*] $(, chain_image = $row)?);
     };
     (@layout $mode:ident, $name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
-        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*]);
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])? $(, chain_image = $row:ident)?) => {
+        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*], [$($row)?]);
+    };
+    (@chain_image) => { std::ptr::null() };
+    (@chain_image $row:ident) => {
+        (&raw const crate::object::builtin_chain_image::$row).cast::<core::ffi::c_void>()
     };
     (@attrs) => { 0 };
     (@attrs $attrs:expr_2021) => { $attrs };
@@ -361,7 +369,7 @@ macro_rules! runtime_layout {
     // `<NAME>::desc()`, a weak reference to that symbol. Tests, which link
     // no program, expand the same declaration into a definition of their own
     // (item 10): `image_keys` null, so their births take the heap-list path.
-    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
+    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?], [$($row:ident)?]) => {
         #[allow(non_snake_case)]
         pub mod $name {
             use super::*;
@@ -509,7 +517,8 @@ macro_rules! runtime_layout {
             index: $name::INDEX.as_ptr(),
             class_id: 0, parent_class_id: 0, methods: std::ptr::null(),
             gc_header_word: crate::object::layout_desc::layout_gc_header_word($name::SLOT_COUNT as u32),
-            _tail_pad: [0; 32],
+            chain_image: runtime_layout!(@chain_image $($row)?),
+            _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
         };
     };
 }
