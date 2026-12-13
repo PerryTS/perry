@@ -51,10 +51,7 @@ web-runtime also builds these, following the [shared semantics](semantics.md):
 - `Picker` and `pickerAddItem`. The callback receives the selected index.
 - `ProgressView`, which is indeterminate.
 - `Section`, `ZStack`, and `ScrollView` with `scrollviewSetChild`, which
-  replaces the previous content. As with any removed subtree, the replaced
-  controls stop responding unless it is reattached at once (see
-  [the DOM primitives](#dom-primitives)), so build the content again rather than
-  restoring an earlier one.
+  replaces the previous content.
 - `ImageSymbol`, which draws `symbols/<name>.svg` from beside the page in the
   current text colour. The app ships those files.
 - `widgetSetWidth`, `widgetSetHeight` (negative and non-finite values are
@@ -80,10 +77,9 @@ functions for the Wasm `env` namespace, not a complete import object.
   No view is cached across memory growth.
 - `resolveCallback(id, kind)` returns a host function for an opaque i32 ID;
   `kind` names the widget in errors. The guest retains the closure before
-  listening on a node with that ID. The host owns invocation and release; the
-  element stores only the function, never a boxed guest value. A removed subtree
-  releases its callbacks unless it is reattached before the observer runs.
-  Unrelated removals do not affect widgets waiting to be mounted.
+  listening on a node with that ID. The host owns invocation; the element stores
+  only the function, never a boxed guest value. Detaching an element keeps both
+  ([widget release](semantics.md)).
 - `onRun(app)` receives the i64 app handle when the guest runs the app.
   The loader owns event-loop handoff.
 
