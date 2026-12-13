@@ -16,6 +16,7 @@ implementation they exercise.
 | Language feature matrix | `tests/features/` |
 | Compiler, CLI, runtime and platform integration | `tests/integration/` |
 | Testing tools and gate regressions | `tests/tooling/` |
+| `--target web-runtime` bundles in real browsers | `tests/web-runtime/` |
 | FFI textual-coverage accounting | `tests/coverage/` |
 | Shared resources and retained program fixtures | `tests/fixtures/` |
 
@@ -33,6 +34,7 @@ adding tests; sharing one parent directory does not flatten their fixtures.
 | Compatibility radars | [Node-core](compat/node-core/README.md), [Test262](compat/test262/README.md), [npm](compat/npm-sweep/README.md) |
 | Release integration | [Pinned release fixtures](integration/release/README.md) |
 | Script regressions | `npm run test:scripts` |
+| Web-runtime browser suite | `npm run test:web-runtime` ([requirements](../docs/src/testing/web-runtime.md#browser-suite)) |
 | Coverage audit | `bash tests/coverage/audit.sh` |
 | Layout regressions | `python3 tests/tooling/coverage/test_coverage_layout.py -v`, `python3 tests/tooling/features/test_feature_layout.py -v`, `python3 tests/tooling/compat/test_compat_layout.py -v` |
 | Rust | The owning crate's Cargo command; see [AGENTS.md](../AGENTS.md#building-and-testing) |

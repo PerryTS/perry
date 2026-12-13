@@ -73,8 +73,8 @@ booleans and passes finite, in-range Slider values as numbers. Invalid
 values, button IDs and released IDs return zero without calling the closure.
 Detach and disposal revoke these registrations just like button callbacks.
 
-With a web-runtime compiler, WASIP1 archive and local Playwright browsers,
-run `node scripts/web_runtime_controls.cjs` to check both documented examples.
+`tests/web-runtime/controls.test.mjs` checks both documented examples in
+Chromium and WebKit ([how to run it](../testing/web-runtime.md#browser-suite)).
 
 ## TextField
 

@@ -92,14 +92,10 @@ Widget behavior is in `crates/perry-runtime/src/web_ui/mod.rs`, written against
 the small `Host` interface. Tag names, node IDs and the imports are in
 `web_ui/dom.rs`, the web implementation of that interface.
 
-With `playwright-core` on Node's module path and Chromium and WebKit
-installed, run `node scripts/web_dom_smoke.cjs`. It clicks Increment in
-offline browser contexts and checks the label changes after memory growth.
-This tests the import seam, not guest State, GC or the compiler.
-`node scripts/web_runtime_counter.cjs` compiles the real counter with
-`PERRY_BIN` (default: `target/release/perry`) and exercises guest callbacks in both browsers.
-`node scripts/web_runtime_layout.cjs` compiles nested stacks and checks
-child order, zero and nonzero gaps, equal spacer growth and the guest callback.
-`node scripts/web_runtime_styles.cjs` compiles nine unmodified examples and checks
-divider placement, responsive width, dynamic colors before and after clicks,
-computed styles and counter interactions.
+The browser suite in `tests/web-runtime/` covers this seam
+([how to run it](../testing/web-runtime.md#browser-suite)). `dom-seam.test.mjs`
+drives the imports with a hand-written guest and checks the label after memory
+growth; it tests no guest State, GC or compiler. `counter.test.mjs`,
+`layout.test.mjs` and `styles.test.mjs` compile real programs and documentation
+examples and check guest callbacks, child order, spacer growth and computed
+styles in both browsers.

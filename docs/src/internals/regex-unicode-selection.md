@@ -101,9 +101,9 @@ The proof bit defaults to false. The WASI link regenerates its installer
 from the context after the HIR is gone, including on object-cache hits.
 Only the UI reason for Unicode membership is discharged; other producers
 and other uses of `needs_ui` (including JSON) are unchanged. Plain Preview 1
-does not opt in. With `PERRY_BIN` and `PERRY_RUNTIME_DIR` pointing to the
-compiler and Preview 1 archive, `node scripts/web_runtime_unicode.cjs` checks
-link maps and runs the controls in Chromium and WebKit.
+does not opt in. `tests/web-runtime/unicode.test.mjs`
+checks link maps and runs the controls in Chromium and WebKit
+([how to run it](../testing/web-runtime.md#browser-suite)).
 
 Membership callers in Perex include both executors, atom filtering, candidate
 construction, named-group parsing and binary-program validation. Compilation and

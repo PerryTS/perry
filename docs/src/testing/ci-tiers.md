@@ -48,6 +48,7 @@ must still establish the new margin.
 | `cargo-test-perry` |  |  | yes |
 | `gap-suite` | 12x fast | 3x fast | 3x fast |
 | `wasi-execution` | yes | yes | yes |
+| `web-runtime-browser` | yes | yes | yes |
 | `gc-call-effects` | yes | yes | yes |
 | `gc-stress` | 1x pr | 4x all | 4x all |
 | `e2e-scoped` | yes |  |  |
