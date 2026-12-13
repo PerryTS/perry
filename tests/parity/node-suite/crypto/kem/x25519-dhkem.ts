@@ -44,15 +44,22 @@ function failure(label: string, ciphertext: Buffer): Promise<void> {
   return new Promise((resolve) => {
     let calls = 0;
     let returned = false;
+    // The callback settles the case; a later turn then counts duplicate deliveries.
+    const watchdog = setTimeout(() => {
+      console.log(`${label}: calls ${calls}`);
+      resolve();
+    }, 5000);
     crypto.decapsulate(pair.privateKey, ciphertext, (err: any, value: any) => {
       calls++;
       console.log(`${label}: callback after return ${returned}, code ${err?.code}, value ${value}`);
+      if (calls > 1) return;
+      clearTimeout(watchdog);
+      setTimeout(() => {
+        console.log(`${label}: calls ${calls}`);
+        resolve();
+      }, 20);
     });
     returned = true;
-    setTimeout(() => {
-      console.log(`${label}: calls ${calls}`);
-      resolve();
-    }, 50);
   });
 }
 await failure("low-order point", Buffer.alloc(32));
