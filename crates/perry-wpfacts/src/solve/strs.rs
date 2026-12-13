@@ -150,18 +150,32 @@ fn canonical_parts(out: Vec<StringPart>) -> Vec<StringPart> {
         .collect()
 }
 
-/// Every atom of `small` is in `big` (both sorted, distinct).
+/// Every atom of `small` is in `big` (both sorted, distinct). Each atom is
+/// found by a galloping search from where the previous one was found, so
+/// the cost is at most a constant times that of the merge `strs_join`
+/// would make (|small| + |big|), and near |small| * log(|big| / |small|)
+/// when `small` is much shorter.
 fn sorted_subset(small: &[Atom], big: &[Atom]) -> bool {
     if small.len() > big.len() {
         return false;
     }
-    let mut rest = big;
+    let mut i = 0;
     for &t in small {
-        let i = rest.partition_point(|&x| x < t);
-        if rest.get(i) != Some(&t) {
+        // big[..i] < t. Gallop: probe i, i+1, i+3, i+7, ... until a probe
+        // is >= t or past the end; then search the last gap.
+        let mut j = i;
+        let mut step = 1;
+        while j < big.len() && big[j] < t {
+            i = j + 1;
+            j += step;
+            step *= 2;
+        }
+        let end = j.min(big.len());
+        let k = i + big[i..end].partition_point(|&x| x < t);
+        if big.get(k) != Some(&t) {
             return false;
         }
-        rest = &rest[i + 1..];
+        i = k + 1;
     }
     true
 }
