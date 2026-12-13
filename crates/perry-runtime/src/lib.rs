@@ -1556,6 +1556,7 @@ mod dyn_eval_hook_roots;
 mod interp_proto_guard;
 
 mod family_never;
+pub(crate) mod proto_key_guard;
 pub mod snap_census;
 
 #[cfg_attr(
