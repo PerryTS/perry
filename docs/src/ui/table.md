@@ -100,6 +100,11 @@ tableSetFilterText(table, "alice");
 console.log(tableGetFilterText(table));
 ```
 
+With `--target web-runtime` the table is an HTML `<table>` that renders every
+row. A click or the up and down arrow keys select a row; with multiple
+selection, Cmd (Ctrl elsewhere) toggles a row and Shift selects a range. A
+click on a column header calls the sort callback.
+
 These are implemented on macOS via `NSTableView.sortDescriptors` and
 `selectedRowIndexes`, and on Android. On Android, tapping a header toggles
 its sort direction and invokes the callback; multi-selection toggles rows

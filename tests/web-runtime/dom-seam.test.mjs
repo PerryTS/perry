@@ -78,6 +78,20 @@ eachEngine(({ newPage }) => {
         });
     });
 
+    test("widgets made by Rust and by the host never share a handle", async t => {
+        const page = await seam(t);
+        const kept = await page.evaluate(() => {
+            const memory = new WebAssembly.Memory({ initial: 1 });
+            new Uint8Array(memory.buffer, 16, 6).set(new TextEncoder().encode("button"));
+            const ui = createWebDomImports({ getMemory: () => memory, resolveCallback() {}, onRun() {} });
+            // Rust's first node, then more host widgets than lie below it.
+            ui.perry_dom_create(2 ** 16, 16, 6);
+            for (let i = 0; i < 2 ** 16 + 4; i++) ui.perry_ui_divider_create();
+            return uiHandles.get(2 ** 16).tagName;
+        });
+        assert.equal(kept, "BUTTON");
+    });
+
     test("a closed alert releases the handles inside it", async t => {
         const page = await seam(t);
         const left = await page.evaluate(() => {

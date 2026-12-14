@@ -30,6 +30,31 @@ pub fn perry_ui_table_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_UI_TABLE.iter().find(|s| s.method == method)
 }
 
+/// `Canvas.drawImage`'s three HTML overloads as the one runtime ABI,
+/// `(image, sx, sy, sw, sh, dx, dy, dw, dh)`; a size of -1 means the image's own.
+pub(crate) fn draw_image_args(args: &[Expr]) -> Option<Vec<Expr>> {
+    let zero = || Expr::Integer(0);
+    let natural = || Expr::Integer(-1);
+    let (image, rest) = args.split_first()?;
+    let (dx, dy, dw, dh) = match rest {
+        [dx, dy] => (dx.clone(), dy.clone(), natural(), natural()),
+        [dx, dy, dw, dh] => (dx.clone(), dy.clone(), dw.clone(), dh.clone()),
+        _ if args.len() == 9 => return Some(args.to_vec()),
+        _ => return None,
+    };
+    Some(vec![
+        image.clone(),
+        zero(),
+        zero(),
+        natural(),
+        natural(),
+        dx,
+        dy,
+        dw,
+        dh,
+    ])
+}
+
 pub fn perry_ui_instance_method_lookup(method: &str) -> Option<&'static UiSig> {
     PERRY_UI_INSTANCE_TABLE.iter().find(|s| s.method == method)
 }
@@ -408,42 +433,13 @@ pub fn lower_perry_ui_table_call(
             .chain(args.iter().cloned())
             .collect();
         &synthesised_args[..]
-    } else if sig.method == "drawImage" && sig.args.len() == 9 {
-        // Canvas.drawImage mirrors HTML Canvas' three overloads, but the
-        // native FFI surface uses one fixed ABI:
-        //   (image, sx, sy, sw, sh, dx, dy, dw, dh)
-        // A negative source/dest size is the runtime sentinel for intrinsic
-        // image dimensions.
-        synthesised_args = match args.len() {
-            3 => vec![
-                args[0].clone(),
-                Expr::Integer(0),
-                Expr::Integer(0),
-                Expr::Integer(-1),
-                Expr::Integer(-1),
-                args[1].clone(),
-                args[2].clone(),
-                Expr::Integer(-1),
-                Expr::Integer(-1),
-            ],
-            5 => vec![
-                args[0].clone(),
-                Expr::Integer(0),
-                Expr::Integer(0),
-                Expr::Integer(-1),
-                Expr::Integer(-1),
-                args[1].clone(),
-                args[2].clone(),
-                args[3].clone(),
-                args[4].clone(),
-            ],
-            9 => args.to_vec(),
-            _ => Vec::new(),
-        };
-        if synthesised_args.is_empty() {
-            args
-        } else {
-            &synthesised_args[..]
+    } else if sig.method == "drawImage" {
+        match draw_image_args(args) {
+            Some(expanded) => {
+                synthesised_args = expanded;
+                &synthesised_args[..]
+            }
+            None => args,
         }
     } else {
         args

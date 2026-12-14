@@ -160,6 +160,105 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     (_, invoke) => onTerminate(invoke.id),
   ];
 
+  // A Rust slice of f64, valid only during the import.
+  const readNumbers = (pointer, count) =>
+    Array.from(new Float64Array(getMemory().buffer, pointer >>> 0, count >>> 0));
+
+  // A canvas draws in CSS pixels on a backing store at the screen's density.
+  const contexts = new WeakMap();
+  function context2d(canvas) {
+    let context = contexts.get(canvas);
+    if (!context) {
+      const ratio = globalThis.devicePixelRatio || 1;
+      canvas.width *= ratio;
+      canvas.height *= ratio;
+      context = canvas.getContext("2d");
+      context.scale(ratio, ratio);
+      contexts.set(canvas, context);
+    }
+    return context;
+  }
+
+  // Rust allocates even handles in the same table: the host takes the odd ones.
+  uiAlloc = element => {
+    const handle = uiNextHandle;
+    uiNextHandle += 2;
+    uiHandles.set(handle, element);
+    return handle;
+  };
+
+  async function loadImage(node, url) {
+    const image = document.createElement("img");
+    image.src = url;
+    try { await image.decode(); } catch { return 0; }
+    uiHandles.set(node, image);
+    return 1;
+  }
+
+  // A camera's pending or live stream; stopping drops the request too.
+  const cameras = new WeakMap();
+  async function camera(video, action) {
+    if (action === 2) return video.pause();
+    if (action === 3) return video.play().catch(() => {});
+    if (action === 0) {
+      cameras.delete(video);
+      for (const track of video.srcObject?.getTracks() ?? []) track.stop();
+      video.srcObject = null;
+      return;
+    }
+    if (cameras.has(video)) return;
+    const request = {};
+    cameras.set(video, request);
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      if (cameras.get(video) !== request) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      // The attribute does not mute a video that is not parsed from HTML.
+      video.muted = true;
+      video.srcObject = stream;
+      await video.play();
+    } catch (error) {
+      for (const track of stream?.getTracks() ?? []) track.stop();
+      if (stream && video.srcObject === stream) video.srcObject = null;
+      if (cameras.get(video) === request) cameras.delete(video);
+      console.warn(`cameraStart: ${error.message}`);
+    }
+  }
+
+  // The 5x5 average around the frame pixel that `object-fit: cover` shows at
+  // (x, y) of the view, clamped to the frame as natively.
+  let sampler;
+  function sampleColor(video, x, y) {
+    const { videoWidth: width, videoHeight: height, clientWidth, clientHeight } = video;
+    // Metadata gives a size before there is a frame to read.
+    if (video.readyState < video.HAVE_CURRENT_DATA || !width || !height) return -1;
+    const scale = Math.max(clientWidth / width, clientHeight / height) || 1;
+    const around = (position, view, frame) => {
+      const shown = Math.min(1, Math.max(0, position)) * view - (view - frame * scale) / 2;
+      const at = Math.min(frame - 1, Math.max(0, Math.floor(shown / scale)));
+      const from = Math.max(0, at - 2);
+      return [from, Math.min(frame, at + 3) - from];
+    };
+    const [left, columns] = around(x, clientWidth || width, width);
+    const [top, rows] = around(y, clientHeight || height, height);
+    sampler ??= Object.assign(document.createElement("canvas"), { width: 5, height: 5 })
+      .getContext("2d", { willReadFrequently: true });
+    sampler.drawImage(video, left, top, columns, rows, 0, 0, columns, rows);
+    const { data } = sampler.getImageData(0, 0, columns, rows);
+    const [r, g, b] = [0, 1, 2].map(channel => {
+      let sum = 0;
+      for (let i = channel; i < data.length; i += 4) sum += data[i];
+      return Math.floor(sum / (columns * rows));
+    });
+    return r * 65536 + g * 256 + b;
+  }
+
+  // Perry's modifier bits.
+  const modifiers = event => event.metaKey | event.shiftKey << 1 | event.altKey << 2 | event.ctrlKey << 3;
+
   // A route is `location.pathname + search + hash`.
   const route = () => location.pathname + location.search + location.hash;
   const pushRoute = url => {
@@ -469,8 +568,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     perry_dom_on_keys(listener) {
       const invoke = listen(listener, "Key");
       for (const phase of ["down", "up"]) document.addEventListener("key" + phase, event => {
-        const modifiers = event.metaKey | event.shiftKey << 1 | event.altKey << 2 | event.ctrlKey << 3;
-        invoke(`${phase} ${event.code} ${modifiers} ${Number(event.repeat)}`);
+        invoke(`${phase} ${event.code} ${modifiers(event)} ${Number(event.repeat)}`);
       });
     },
     perry_dom_focus(node, focus) {
@@ -484,6 +582,76 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     // Without JSPI the host refuses to start the program before any import runs.
     perry_dom_clipboard_read: WebAssembly.Suspending
       ? new WebAssembly.Suspending(readClipboard) : () => -1,
+    perry_dom_canvas(node, name, nameLength, text, textLength, args, count) {
+      const element = uiGet(node);
+      if (!element) return;
+      const context = context2d(element), member = readSlice(name, nameLength);
+      const string = readSlice(text, textLength), numbers = readNumbers(args, count);
+      if (typeof context[member] !== "function") context[member] = count ? numbers[0] : string;
+      else if (textLength) context[member](string, ...numbers);
+      else context[member](...numbers);
+    },
+    perry_dom_canvas_gradient(node, args, count, colors, colorsLength) {
+      const element = uiGet(node);
+      if (!element) return;
+      const context = context2d(element);
+      const [x0, y0, x1, y1, ...points] = readNumbers(args, count);
+      const gradient = context.createLinearGradient(x0, y0, x1, y1);
+      readSlice(colors, colorsLength).split(";").forEach((color, stop) => gradient.addColorStop(stop, color));
+      // A separate path: the context's current one stays as the program left it.
+      const area = new Path2D();
+      for (let i = 0; i < points.length; i += 2) area.lineTo(points[i], points[i + 1]);
+      context.save();
+      context.fillStyle = gradient;
+      context.fill(area);
+      context.restore();
+    },
+    perry_dom_canvas_image(node, image, args, count) {
+      const element = uiGet(node), source = uiGet(image);
+      if (element && source) context2d(element).drawImage(source, ...readNumbers(args, count));
+    },
+    perry_dom_load_image: WebAssembly.Suspending
+      ? new WebAssembly.Suspending((node, url, length) => loadImage(node, readSlice(url, length)))
+      : () => 0,
+    perry_dom_on_pick(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const invoke = listen(listener, "Table");
+      element.dataset.perryPicker = "";
+      element.addEventListener("click", event => {
+        // A control inside a cell keeps its click.
+        if (event.target.closest("button,input,select,textarea,a")) return;
+        const picked = event.target.closest("[data-perry-pick]");
+        // A nested table's rows are its own.
+        if (picked?.closest("[data-perry-picker]") !== element) return;
+        element.focus({ preventScroll: true });
+        invoke(`${picked.dataset.perryPick} ${modifiers(event)}`);
+      });
+      element.addEventListener("keydown", event => {
+        if (event.target !== element || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        event.preventDefault();
+        invoke(`${event.key} ${modifiers(event)}`);
+      });
+      // A shift-click would otherwise select the text of the rows.
+      element.addEventListener("mousedown", event => { if (event.shiftKey) event.preventDefault(); });
+    },
+    perry_dom_camera(node, action) {
+      const video = uiGet(node);
+      if (video) camera(video, action);
+    },
+    perry_dom_camera_sample(node, x, y) {
+      const video = uiGet(node);
+      return video ? sampleColor(video, x, y) : -1;
+    },
+    perry_dom_on_tap(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const invoke = listen(listener, "Camera");
+      element.addEventListener("click", event => {
+        const box = element.getBoundingClientRect();
+        invoke(`${(event.clientX - box.left) / box.width} ${(event.clientY - box.top) / box.height}`);
+      });
+    },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_dom_listen(node, kind, listener) {
       const listened = listenerKinds[kind];
