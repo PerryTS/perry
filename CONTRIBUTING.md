@@ -105,8 +105,9 @@ git config core.hooksPath .githooks
 ```
 
 On every push, to any branch, it runs `rustfmt` over the `.rs` files the push
-changes and `cargo clippy` over the crates they belong to. A push that fails
-either check is refused. Pushes to `main` or a `v0.5.*` tag also run
+changes, `cargo clippy` over the crates they belong to, and
+`scripts/check_thread_locals.py`, which refuses a new raw `thread_local!` in a
+crate linked with the runtime. A push that fails any check is refused. Pushes to `main` or a `v0.5.*` tag also run
 `scripts/pre-tag-check.sh`. `PERRY_PRE_PUSH_CLIPPY=0 git push` skips Clippy, and
 `git push --no-verify` skips the hook entirely. It is a fast subset; the
 commands below are the full check.

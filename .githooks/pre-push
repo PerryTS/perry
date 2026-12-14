@@ -2,6 +2,7 @@
 # Fast pre-push gate for every branch: rustfmt and Clippy on what the push
 # changes, so formatting and deny-level lints fail here instead of in CI.
 # Pushes to main or a v0.5.* tag also run scripts/pre-tag-check.sh.
+# A push that touches crates/ also runs scripts/check_thread_locals.py.
 #
 # Activate per clone:   git config core.hooksPath .githooks
 # Bypass one push:      git push --no-verify
@@ -57,6 +58,12 @@ for entry in "${files[@]}"; do
     [[ "$path" == crates/*/* ]] && crates+=("$(cut -d/ -f2 <<<"$path")")
 done
 [[ $failed -eq 1 ]] && echo "  fix with: cargo fmt --all"
+
+# Reads the working tree, not the pushed blobs; a full scan takes a few seconds.
+if [[ ${#crates[@]} -gt 0 ]]; then
+    echo "pre-push: thread-local policy"
+    python3 scripts/check_thread_locals.py || failed=1
+fi
 
 if [[ "${PERRY_PRE_PUSH_CLIPPY:-1}" != "0" && ${#crates[@]} -gt 0 ]]; then
     args=()
