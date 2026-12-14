@@ -142,7 +142,10 @@ pub(crate) fn gc_note_external_side_alloc(bytes: usize) {
 /// writes it; a birth pays nothing new.
 pub(in crate::gc) fn ask_limit_at_external_birth(headroom: usize) {
     GC_EXTERNAL_SIDE_ALLOC_PENDING.with(|c| {
-        c.set(c.get().max(GC_EXTERNAL_SIDE_ALLOC_STEP.saturating_sub(headroom)));
+        c.set(
+            c.get()
+                .max(GC_EXTERNAL_SIDE_ALLOC_STEP.saturating_sub(headroom)),
+        );
     });
 }
 

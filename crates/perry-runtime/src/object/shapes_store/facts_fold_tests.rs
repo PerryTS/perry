@@ -64,7 +64,10 @@ fn old_facts_key(
         h = fold(h, 0x7_4346_4e);
         for entry in infos {
             h = fold(h, u64::from(entry.slot));
-            h = fold(h, crate::builtins::fn_metadata_owner::info_identity_word(entry.info));
+            h = fold(
+                h,
+                crate::builtins::fn_metadata_owner::info_identity_word(entry.info),
+            );
         }
     }
     if !brands.is_empty() {
@@ -86,7 +89,10 @@ fn shared_facts_fold_gives_the_runtime_values() {
     ];
     let nodes = [u32::MAX, 0, 1, 7, 300, (1 << 24) - 2];
     let reps = [0u64, 0b01, 0b10, 0b11, 0b0111_0110, 0xAAAA, u64::MAX];
-    let infos = [ConstFnSlotInfo { slot: 1, info: 0 }, ConstFnSlotInfo { slot: 3, info: 0 }];
+    let infos = [
+        ConstFnSlotInfo { slot: 1, info: 0 },
+        ConstFnSlotInfo { slot: 3, info: 0 },
+    ];
     let brands = [5u64, 9];
     let mut checked = 0u32;
     for &node in &nodes {
@@ -99,15 +105,24 @@ fn shared_facts_fold_gives_the_runtime_values() {
                         crate::object::field_rep::identity_with_special(rep),
                         old_identity_with_special(rep)
                     );
-                    for &(generation, holes, proto, summary) in
-                        &[(0u64, 0u32, 0u64, 0u8), (2, 1, 0x1234_5678, 3), (1, 0, 4, 0)]
-                    {
-                        for (i, b) in [(&[][..], &[][..]), (&infos[..], &[][..]), (&[][..], &brands[..]), (&infos[..], &brands[..])] {
+                    for &(generation, holes, proto, summary) in &[
+                        (0u64, 0u32, 0u64, 0u8),
+                        (2, 1, 0x1234_5678, 3),
+                        (1, 0, 4, 0),
+                    ] {
+                        for (i, b) in [
+                            (&[][..], &[][..]),
+                            (&infos[..], &[][..]),
+                            (&[][..], &brands[..]),
+                            (&infos[..], &brands[..]),
+                        ] {
                             let new = facts_key_proto_with_special(
-                                list, count, live, generation, kind, holes, proto, summary, rep, i, b,
+                                list, count, live, generation, kind, holes, proto, summary, rep, i,
+                                b,
                             );
                             let old = old_facts_key(
-                                list, count, live, generation, kind, holes, proto, summary, rep, i, b,
+                                list, count, live, generation, kind, holes, proto, summary, rep, i,
+                                b,
                             );
                             assert_eq!(new, old);
                             for flags in [0u16, 1, 2, 4] {

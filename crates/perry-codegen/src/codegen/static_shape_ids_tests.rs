@@ -728,10 +728,22 @@ fn a_literal_keys_global_is_the_seed_list_cell_of_its_content() {
     let cell = imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 2);
     assert_eq!(cell, crate::stubs::seed_list_symbol(&literal));
     assert_eq!(cell.as_deref(), Some("perry_seed_list_78006d00"));
-    assert_eq!(imaged_class_keys_cell(true, &entries[1].0, "x\0m\0", 2), None);
-    assert_eq!(imaged_class_keys_cell(false, &entries[0].0, "x\0m\0", 2), None);
-    assert_eq!(imaged_class_keys_cell(true, &entries[0].0, "m\0x\0", 2), None);
-    assert_eq!(imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 3), None);
+    assert_eq!(
+        imaged_class_keys_cell(true, &entries[1].0, "x\0m\0", 2),
+        None
+    );
+    assert_eq!(
+        imaged_class_keys_cell(false, &entries[0].0, "x\0m\0", 2),
+        None
+    );
+    assert_eq!(
+        imaged_class_keys_cell(true, &entries[0].0, "m\0x\0", 2),
+        None
+    );
+    assert_eq!(
+        imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 3),
+        None
+    );
     // The cell's content is seeded, so the seed unit defines the cell.
     assert_eq!(
         take_module_static_seeds(),
@@ -1014,9 +1026,14 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
         Some("perry_seed_list_6100"),
         "the literal's keys global is the seed's cell:\n{image}"
     );
-    assert!(image.contains("@perry_seed_list_6100 = external global i8"), "{image}");
+    assert!(
+        image.contains("@perry_seed_list_6100 = external global i8"),
+        "{image}"
+    );
     assert_eq!(
-        image.matches("call i64 @js_build_class_keys_array(").count(),
+        image
+            .matches("call i64 @js_build_class_keys_array(")
+            .count(),
         1,
         "only the declared class builds its keys at module init:\n{image}"
     );

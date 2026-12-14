@@ -4,7 +4,9 @@
 use crate::pts::{sort_u32, Pts};
 
 fn lcg(seed: &mut u64) -> u32 {
-    *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    *seed = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
     (*seed >> 33) as u32
 }
 
@@ -15,7 +17,13 @@ fn radix_sort_equals_comparison_sort() {
         let len = [0usize, 1, 2, 127, 128, 129, 300, 2047, 2048, 5000, 20000][round % 11];
         let bits = [4u32, 11, 12, 16, 22, 23, 31, 32][round % 8];
         let v: Vec<u32> = (0..len)
-            .map(|_| if bits == 32 { lcg(&mut seed) } else { lcg(&mut seed) & ((1u32 << bits) - 1) })
+            .map(|_| {
+                if bits == 32 {
+                    lcg(&mut seed)
+                } else {
+                    lcg(&mut seed) & ((1u32 << bits) - 1)
+                }
+            })
             .collect();
         let mut a = v.clone();
         let mut b = v;

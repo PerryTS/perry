@@ -242,7 +242,9 @@ impl AtomTable {
     ) -> Option<*const StringHeader> {
         let atom = self.probe_from(from, bytes, hash).ok()?;
         #[cfg(test)]
-        if self.slots.is_image() && image_storage_sabotaged(ImageStorageSabotage::HiddenLookupSkipsShade) {
+        if self.slots.is_image()
+            && image_storage_sabotaged(ImageStorageSabotage::HiddenLookupSkipsShade)
+        {
             return Some(atom);
         }
         if !is_image_string(atom) {
@@ -343,7 +345,8 @@ impl AtomTable {
             AtomSlots::Heap(vec![AtomEntry::default(); cap]),
         );
         #[cfg(test)]
-        if old.is_image() && image_storage_sabotaged(ImageStorageSabotage::GrowthDropsImageEntries) {
+        if old.is_image() && image_storage_sabotaged(ImageStorageSabotage::GrowthDropsImageEntries)
+        {
             self.len = 0;
             self.sync_probe();
             return;
@@ -378,8 +381,11 @@ impl AtomTable {
                 self.replace_from(&old);
             }
             AtomSlots::Image(slots) => {
-                let live: Vec<AtomEntry> =
-                    slots.iter().filter(|e| e.string_ptr != 0).copied().collect();
+                let live: Vec<AtomEntry> = slots
+                    .iter()
+                    .filter(|e| e.string_ptr != 0)
+                    .copied()
+                    .collect();
                 slots.fill(AtomEntry::default());
                 self.replace_from(&live);
             }
@@ -1757,15 +1763,25 @@ fn intern_prefix_grows_and_nothing_lives_above_the_width() {
         let above_width = || {
             INTERN_TABLE.with(|c| unsafe {
                 let live = c.live_len();
-                (*c.get()).iter().skip(live).filter(|e| e.string_ptr != 0).count()
+                (*c.get())
+                    .iter()
+                    .skip(live)
+                    .filter(|e| e.string_ptr != 0)
+                    .count()
             })
         };
         intern_all();
-        assert!(INTERN_TABLE.with(|c| c.bits()) > Table::START_BITS, "3000 names grow the table");
+        assert!(
+            INTERN_TABLE.with(|c| c.bits()) > Table::START_BITS,
+            "3000 names grow the table"
+        );
         assert_eq!(above_width(), 0);
         discard_weak_interns();
         INTERN_TABLE.with(|c| unsafe {
-            assert!((*c.get()).iter().all(|e| e.string_ptr == 0), "discard empties every slot");
+            assert!(
+                (*c.get()).iter().all(|e| e.string_ptr == 0),
+                "discard empties every slot"
+            );
         });
         intern_all();
         assert_eq!(above_width(), 0);

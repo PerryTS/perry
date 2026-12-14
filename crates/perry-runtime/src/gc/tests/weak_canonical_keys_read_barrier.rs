@@ -32,7 +32,11 @@ fn is_marked(user: usize) -> bool {
 
 unsafe fn birth() -> *mut crate::object::ObjectHeader {
     let _birth = crate::gc::GcSuppressScope::new();
-    let entries = [(KEYS[0], 7.0), (KEYS[1], 9.0), (KEYS[2], f64::from_bits(DATA))];
+    let entries = [
+        (KEYS[0], 7.0),
+        (KEYS[1], 9.0),
+        (KEYS[2], f64::from_bits(DATA)),
+    ];
     crate::object::alloc::object_alloc_null_proto_with_key_attrs(&entries, &ATTRS)
 }
 
@@ -52,7 +56,10 @@ unsafe fn get(obj: *const crate::object::ObjectHeader, name: &str) -> u64 {
     crate::object::js_object_get_field_by_name(obj, key(name)).bits()
 }
 
-unsafe fn descriptor(obj: *mut crate::object::ObjectHeader, name: &str) -> *const crate::object::ObjectHeader {
+unsafe fn descriptor(
+    obj: *mut crate::object::ObjectHeader,
+    name: &str,
+) -> *const crate::object::ObjectHeader {
     let objv = crate::value::js_nanbox_pointer(obj as i64);
     let d = crate::object::js_object_get_own_property_descriptor(objv, key_value(name));
     (d.to_bits() & POINTER_MASK) as *const crate::object::ObjectHeader
@@ -81,7 +88,10 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
             promote_young_space_for_tests();
             let list = keys_addr((*root & POINTER_MASK) as *const _);
             assert_ne!(list, 0, "premise: the first birth has a key list");
-            assert!(!crate::arena::pointer_in_nursery(list), "premise: the list is old");
+            assert!(
+                !crate::arena::pointer_in_nursery(list),
+                "premise: the list is old"
+            );
             *root = crate::value::TAG_UNDEFINED;
 
             crate::weakref::test_support::clear_weak_holders();
@@ -119,10 +129,20 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
             {
                 state.step(GcWorkBudget::bounded(1));
                 steps += 1;
-                assert!(steps < 200_000, "premise: weak processing was never reached");
+                assert!(
+                    steps < 200_000,
+                    "premise: weak processing was never reached"
+                );
             }
-            assert_ne!(gc_birth_extra_flags() & GC_FLAG_MARKED, 0, "premise: the cycle births black");
-            assert!(!is_marked(list), "premise: nothing reaches the old list strongly");
+            assert_ne!(
+                gc_birth_extra_flags() & GC_FLAG_MARKED,
+                0,
+                "premise: the cycle births black"
+            );
+            assert!(
+                !is_marked(list),
+                "premise: nothing reaches the old list strongly"
+            );
 
             // THE SUBJECT: the post-remark birth finds the white list in the trie.
             if sabotaged {
@@ -134,9 +154,17 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
             let obj = birth();
             super::super::barrier::satb::SATB_LOG_SABOTAGED.with(|s| s.set(false));
             SKIP_WEAK_HIT_SHADE.with(|s| s.set(false));
-            assert_eq!(keys_addr(obj), list, "premise: the birth reuses the published list");
+            assert_eq!(
+                keys_addr(obj),
+                list,
+                "premise: the birth reuses the published list"
+            );
             *root = ptr_bits(obj as usize);
-            assert_eq!(is_marked(list), !sabotaged, "the read barrier marks the handed-out list");
+            assert_eq!(
+                is_marked(list),
+                !sabotaged,
+                "the read barrier marks the handed-out list"
+            );
 
             // The verdict is the mark the sweep reads: run the cycle to its
             // sweep and enter it (the gap drain, the weak prunes and the sweep
@@ -145,7 +173,10 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
             while state.phase() != GcCyclePhase::Sweep {
                 state.step(GcWorkBudget::bounded(1));
                 steps += 1;
-                assert!(steps < 200_000, "premise: the cycle never reached its sweep");
+                assert!(
+                    steps < 200_000,
+                    "premise: the cycle never reached its sweep"
+                );
             }
             state.step(GcWorkBudget::bounded(1));
             let survived = is_marked(list);
@@ -160,7 +191,10 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
                 }
                 let attrs = crate::object::key_attrs::keys_attrs(list as *const _);
                 assert!(!attrs.is_null(), "premise: the list carries attributes");
-                assert!(is_marked(attrs as usize), "the list's attributes are traced");
+                assert!(
+                    is_marked(attrs as usize),
+                    "the list's attributes are traced"
+                );
             }
             let _ = state.run_to_completion();
             if !survived {
@@ -178,10 +212,18 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
             assert_eq!(get(d0, "enumerable"), crate::value::TAG_TRUE);
             assert_eq!(get(d0, "writable"), crate::value::TAG_TRUE);
             let d1 = descriptor(obj, KEYS[1]);
-            assert_eq!(get(d1, "enumerable"), crate::value::TAG_FALSE, "the attributes survive");
+            assert_eq!(
+                get(d1, "enumerable"),
+                crate::value::TAG_FALSE,
+                "the attributes survive"
+            );
             assert_eq!(get(d1, "value"), 9.0f64.to_bits());
             let d2 = descriptor(obj, KEYS[2]);
-            assert_eq!(get(d2, "writable"), crate::value::TAG_FALSE, "the attributes survive");
+            assert_eq!(
+                get(d2, "writable"),
+                crate::value::TAG_FALSE,
+                "the attributes survive"
+            );
             assert_eq!(get(d2, "value"), DATA);
             // The trie still answers the same list for the same keys.
             let again = birth();
@@ -196,7 +238,10 @@ fn keyed_birth_after_remark(sabotaged: bool, stamp_log_sabotaged: bool) -> bool 
 
 #[test]
 fn a_post_remark_keyed_birth_keeps_its_weakly_held_key_list() {
-    assert!(keyed_birth_after_remark(false, false), "the read barrier kept the key list");
+    assert!(
+        keyed_birth_after_remark(false, false),
+        "the read barrier kept the key list"
+    );
     assert!(
         keyed_birth_after_remark(false, true),
         "the read barrier alone keeps the key list"

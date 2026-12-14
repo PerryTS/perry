@@ -149,7 +149,10 @@ pub(crate) unsafe fn establish(obj: usize) {
 /// fill): its node takes the chain image row the layout carries
 /// (`PerryLayoutDesc::chain_image`). The row is reached through the born
 /// layout only, so a program links the rows of the layouts it births.
-pub(crate) unsafe fn establish_born(obj: usize, desc: *const crate::object::layout_desc::PerryLayoutDesc) {
+pub(crate) unsafe fn establish_born(
+    obj: usize,
+    desc: *const crate::object::layout_desc::PerryLayoutDesc,
+) {
     establish_with(obj, (*desc).chain_image.cast::<cd::ChainImage>());
 }
 
@@ -323,8 +326,8 @@ pub(crate) mod image_verify {
             1 => false,
             2 => true,
             _ => {
-                let on = cfg!(test)
-                    || std::env::var("PERRY_CHAIN_IMAGE_VERIFY").as_deref() == Ok("1");
+                let on =
+                    cfg!(test) || std::env::var("PERRY_CHAIN_IMAGE_VERIFY").as_deref() == Ok("1");
                 if STATE.swap(if on { 2 } else { 1 }, Relaxed) == 0 && on && !cfg!(test) {
                     // SAFETY: registering a plain extern "C" function.
                     unsafe { libc::atexit(summary) };

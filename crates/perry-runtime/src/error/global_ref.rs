@@ -370,11 +370,11 @@ pub extern "C-unwind" fn js_global_accessor_get(
         } else {
             match global_own_accessor_slot(obj, pos, key_bits) {
                 Some((slot, live, pair)) => {
-                    if stamp != 0
-                        && slot < live
-                        && crate::object::overflow::table(obj).is_null()
-                    {
-                        (*memo).store(stamp << 32 | (slot as u64 + 1), std::sync::atomic::Ordering::Relaxed);
+                    if stamp != 0 && slot < live && crate::object::overflow::table(obj).is_null() {
+                        (*memo).store(
+                            stamp << 32 | (slot as u64 + 1),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
                     }
                     pair
                 }
@@ -479,7 +479,8 @@ unsafe fn global_own_accessor_slot(
     }
     let count = keys.count();
     let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let key = crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)?;
+    let key =
+        crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)?;
     // The declared position first: the key word itself, else its text.
     let at_pos = pos < count && {
         let (slots, len) = crate::object::keys_array_dense_slots(keys.arr());
@@ -487,8 +488,10 @@ unsafe fn global_own_accessor_slot(
             let word = (*slots.add(pos as usize)).to_bits();
             let mut word_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
             word == key_bits
-                || crate::string::js_string_key_bytes(crate::JSValue::from_bits(word), &mut word_buf)
-                    == Some(key)
+                || crate::string::js_string_key_bytes(
+                    crate::JSValue::from_bits(word),
+                    &mut word_buf,
+                ) == Some(key)
         }
     };
     let pos = if at_pos {

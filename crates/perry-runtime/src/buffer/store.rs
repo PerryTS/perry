@@ -110,9 +110,8 @@ pub(crate) unsafe fn bag_lacks_each<const N: usize>(
     if d.keys == 0 || d.logical_key_count == 0 {
         return true;
     }
-    let (slots, len) = crate::object::keys_array_dense_slots(
-        d.keys as usize as *const crate::array::ArrayHeader,
-    );
+    let (slots, len) =
+        crate::object::keys_array_dense_slots(d.keys as usize as *const crate::array::ArrayHeader);
     if slots.is_null() || len < d.logical_key_count as usize {
         return false;
     }
@@ -120,7 +119,9 @@ pub(crate) unsafe fn bag_lacks_each<const N: usize>(
     (0..d.logical_key_count as usize).all(|i| {
         let key = crate::JSValue::from_bits((*slots.add(i)).to_bits());
         match crate::string::js_string_key_bytes(key, &mut sso) {
-            Some(stored) => !keys.iter().any(|k| crate::string::key_bytes_equal(stored, k)),
+            Some(stored) => !keys
+                .iter()
+                .any(|k| crate::string::key_bytes_equal(stored, k)),
             None => true,
         }
     })

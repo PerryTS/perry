@@ -272,7 +272,11 @@ pub(crate) unsafe fn note_write(
         // A namespace that is also a lazy family has no holder until its
         // birth: the global binds its unborn constructor.
         let live = holder_is_live(holder(i));
-        let unborn_ctor = if live { 0 } else { unborn_namespace_constructor(name) };
+        let unborn_ctor = if live {
+            0
+        } else {
+            unborn_namespace_constructor(name)
+        };
         if !live && unborn_ctor == 0 {
             continue;
         }

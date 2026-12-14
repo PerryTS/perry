@@ -53,7 +53,11 @@ fn check(name: &str, source: &str, expect: &str) {
         let run_env: Vec<(&str, String)> = verify.run_env();
         let run_env: Vec<(&str, &str)> = run_env.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let out = gc_verify::compile_and_run_verified(&d, source, &compile_env, &run_env);
-        assert_eq!(String::from_utf8_lossy(&out.stdout), expect, "[{name} {verify:?}]");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            expect,
+            "[{name} {verify:?}]"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

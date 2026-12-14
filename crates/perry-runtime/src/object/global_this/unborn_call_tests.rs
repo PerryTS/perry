@@ -23,8 +23,7 @@ fn is_true(value: f64) -> bool {
 }
 
 fn is_function(value: f64) -> bool {
-    crate::collection_iter::is_callable(value)
-        && JSValue::from_bits(value.to_bits()).is_pointer()
+    crate::collection_iter::is_callable(value) && JSValue::from_bits(value.to_bits()).is_pointer()
 }
 
 /// A declared key: a string or a symbol, as the value `Reflect.ownKeys`
@@ -46,20 +45,32 @@ fn declared_keys(atoms: &[LayoutAtom]) -> Vec<Declared> {
         // SAFETY: a declaration's atoms are static image atoms.
         if let Some(bytes) = unsafe { crate::object::layout_desc::atom_bytes(atom) } {
             let name = String::from_utf8(bytes.to_vec()).unwrap();
-            let key = crate::value::js_nanbox_string(
-                crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32) as i64,
-            );
-            strings.push(Declared { label: name.clone(), key, string: Some(name), attrs });
+            let key = crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+                name.as_ptr(),
+                name.len() as u32,
+            ) as i64);
+            strings.push(Declared {
+                label: name.clone(),
+                key,
+                string: Some(name),
+                attrs,
+            });
             continue;
         }
         // SAFETY: as above.
-        let symbol = unsafe { crate::object::layout_desc::atom_symbol(atom) }.expect("a symbol atom");
+        let symbol =
+            unsafe { crate::object::layout_desc::atom_symbol(atom) }.expect("a symbol atom");
         // SAFETY: a live symbol.
         let text = unsafe { crate::symbol::symbol_description_text(symbol) }
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default();
         let key = f64::from_bits(JSValue::pointer(symbol as *const u8).bits());
-        symbols.push(Declared { label: format!("[{text}]"), key, string: None, attrs });
+        symbols.push(Declared {
+            label: format!("[{text}]"),
+            key,
+            string: None,
+            attrs,
+        });
     }
     strings.extend(symbols);
     strings
@@ -94,9 +105,10 @@ fn alias_of(label: &str, key: &Declared) -> Option<f64> {
         unsafe { crate::object::method_call::spec_get_value(proto, name) }
     };
     match (label, key.string.as_deref(), key.label.as_str()) {
-        ("%TypedArray%.prototype", None, "[Symbol.iterator]") => {
-            Some(own(crate::value::js_nanbox_pointer(typed_array_intrinsic() as i64), b"values"))
-        }
+        ("%TypedArray%.prototype", None, "[Symbol.iterator]") => Some(own(
+            crate::value::js_nanbox_pointer(typed_array_intrinsic() as i64),
+            b"values",
+        )),
         ("%TypedArray%.prototype", Some("toString"), _) => Some(own(proto("Array"), b"toString")),
         ("Map.prototype", None, "[Symbol.iterator]") => Some(own(proto("Map"), b"entries")),
         ("Set.prototype", None, "[Symbol.iterator]") | ("Set.prototype", Some("keys"), _) => {
@@ -150,23 +162,32 @@ fn check_born_is_declared(
         if enumerable != (attrs & ENTRY_NON_ENUMERABLE == 0)
             || configurable != (attrs & ENTRY_NON_CONFIGURABLE == 0)
         {
-            failures.push(format!("{label}.{name}: enumerable/configurable differ from {attrs:#x}"));
+            failures.push(format!(
+                "{label}.{name}: enumerable/configurable differ from {attrs:#x}"
+            ));
         }
         let get = field(desc, "get");
         let is_accessor = is_function(get) || is_function(field(desc, "set"));
         if (attrs & ENTRY_ACCESSOR != 0) != is_accessor {
-            failures.push(format!("{label}.{name}: accessor/data differs from {attrs:#x}"));
+            failures.push(format!(
+                "{label}.{name}: accessor/data differs from {attrs:#x}"
+            ));
             continue;
         }
         if attrs & ENTRY_ACCESSOR != 0 {
             if is_function(get) != (attrs & ENTRY_HAS_GET != 0)
                 || is_function(field(desc, "set")) != (attrs & ENTRY_HAS_SET != 0)
             {
-                failures.push(format!("{label}.{name}: accessor halves differ from {attrs:#x}"));
+                failures.push(format!(
+                    "{label}.{name}: accessor halves differ from {attrs:#x}"
+                ));
             }
             let want = format!("get {name}");
             if is_function(get) && function_name(get).as_deref() != Some(want.as_str()) {
-                failures.push(format!("{label}.{name}: getter name {:?} != {want:?}", function_name(get)));
+                failures.push(format!(
+                    "{label}.{name}: getter name {:?} != {want:?}",
+                    function_name(get)
+                ));
             }
             continue;
         }
@@ -176,7 +197,9 @@ fn check_born_is_declared(
         let value = field(desc, "value");
         if d.string.as_deref() == Some("constructor") {
             if value.to_bits() != ctor.to_bits() {
-                failures.push(format!("{label}.constructor: not the intrinsic constructor"));
+                failures.push(format!(
+                    "{label}.constructor: not the intrinsic constructor"
+                ));
             }
             continue;
         }
@@ -188,7 +211,9 @@ fn check_born_is_declared(
             continue;
         }
         if !crate::object::builtin_proto::is_builtin_method(value) {
-            failures.push(format!("{label}.{name}: declared a method, born not a builtin method"));
+            failures.push(format!(
+                "{label}.{name}: declared a method, born not a builtin method"
+            ));
             continue;
         }
         match alias_of(label, d) {
@@ -198,7 +223,10 @@ fn check_born_is_declared(
             Some(_) => {}
             None => {
                 if function_name(value).as_deref() != Some(name.as_str()) {
-                    failures.push(format!("{label}.{name}: builtin named {:?}", function_name(value)));
+                    failures.push(format!(
+                        "{label}.{name}: builtin named {:?}",
+                        function_name(value)
+                    ));
                 }
             }
         }
@@ -237,12 +265,17 @@ fn declared_methods_are_born_builtins() {
             for (name, kind) in KINDS {
                 let atoms = rl::typed_array_kind_prototype_atoms(kind).expect("a declared kind");
                 let ctor = builtin_constructor_value(name);
-                check_born_is_declared(name, builtin_prototype_value(name), atoms, ctor, &mut failures);
+                check_born_is_declared(
+                    name,
+                    builtin_prototype_value(name),
+                    atoms,
+                    ctor,
+                    &mut failures,
+                );
             }
             // %TypedArray%: the [[Prototype]] of every kind constructor.
-            let ta_ctor = crate::object::js_object_get_prototype_of(
-                builtin_constructor_value("Int8Array"),
-            );
+            let ta_ctor =
+                crate::object::js_object_get_prototype_of(builtin_constructor_value("Int8Array"));
             check_born_is_declared(
                 "%TypedArray%.prototype",
                 crate::value::js_nanbox_pointer(typed_array_intrinsic() as i64),
@@ -251,7 +284,11 @@ fn declared_methods_are_born_builtins() {
                 &mut failures,
             );
             for name in ["Map", "Set"] {
-                let atoms = if name == "Map" { rl::MAP_PROTOTYPE::ATOMS } else { rl::SET_PROTOTYPE::ATOMS };
+                let atoms = if name == "Map" {
+                    rl::MAP_PROTOTYPE::ATOMS
+                } else {
+                    rl::SET_PROTOTYPE::ATOMS
+                };
                 check_born_is_declared(
                     &format!("{name}.prototype"),
                     builtin_prototype_value(name),
@@ -283,45 +320,110 @@ fn calls_through_unborn_declared_prototypes_birth_nothing() {
         .spawn(|| {
             js_get_global_this();
             let scope = crate::gc::RuntimeHandleScope::new();
-            let ta = crate::typedarray::js_typed_array_new(
-                crate::typedarray::KIND_UINT32 as i32,
-                4.0,
-            );
+            let ta =
+                crate::typedarray::js_typed_array_new(crate::typedarray::KIND_UINT32 as i32, 4.0);
             let ta = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(ta as i64));
-            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(I::Uint32Array), 0, "unborn at start");
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(I::Uint32Array),
+                0,
+                "unborn at start"
+            );
             let args = [5.0];
             for name in [&b"fill"[..], b"set", b"subarray", b"slice", b"join"] {
                 // SAFETY: a live typed array and one argument.
                 let selected = unsafe {
-                    crate::object::builtin_proto::redirect_call(ta.get_nanbox_f64(), name, args.as_ptr(), 1)
+                    crate::object::builtin_proto::redirect_call(
+                        ta.get_nanbox_f64(),
+                        name,
+                        args.as_ptr(),
+                        1,
+                    )
                 };
-                assert!(selected.is_none(), "{}: the declared builtin", String::from_utf8_lossy(name));
+                assert!(
+                    selected.is_none(),
+                    "{}: the declared builtin",
+                    String::from_utf8_lossy(name)
+                );
             }
-            for name in [&b"byteLength"[..], b"length", b"buffer", b"BYTES_PER_ELEMENT", b"constructor", b"hasOwnProperty", b"nope"] {
+            for name in [
+                &b"byteLength"[..],
+                b"length",
+                b"buffer",
+                b"BYTES_PER_ELEMENT",
+                b"constructor",
+                b"hasOwnProperty",
+                b"nope",
+            ] {
                 // SAFETY: as above.
                 let answered = unsafe {
-                    crate::object::typed_array_chain::unborn_chain_builtin_method(ta.get_nanbox_f64(), name)
+                    crate::object::typed_array_chain::unborn_chain_builtin_method(
+                        ta.get_nanbox_f64(),
+                        name,
+                    )
                 };
-                assert!(!answered, "{}: not a declared method", String::from_utf8_lossy(name));
+                assert!(
+                    !answered,
+                    "{}: not a declared method",
+                    String::from_utf8_lossy(name)
+                );
             }
-            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(I::Uint32Array), 0, "no birth");
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(I::Uint32Array),
+                0,
+                "no birth"
+            );
             let map = crate::map::js_map_alloc(4) as usize;
             let set = crate::set::js_set_alloc(4) as usize;
-            assert!(crate::collection_iter::constructor_adder_declared(I::Map, map, b"set"));
-            assert!(crate::collection_iter::constructor_adder_declared(I::Set, set, b"add"));
-            assert!(!crate::collection_iter::constructor_adder_declared(I::Map, map, b"size"));
-            assert!(!crate::collection_iter::constructor_adder_declared(I::Map, map, b"constructor"));
-            assert!(!crate::collection_iter::constructor_adder_declared(I::WeakMap, map, b"set"));
-            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(I::Map), 0, "Map unborn");
-            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(I::Set), 0, "Set unborn");
+            assert!(crate::collection_iter::constructor_adder_declared(
+                I::Map,
+                map,
+                b"set"
+            ));
+            assert!(crate::collection_iter::constructor_adder_declared(
+                I::Set,
+                set,
+                b"add"
+            ));
+            assert!(!crate::collection_iter::constructor_adder_declared(
+                I::Map,
+                map,
+                b"size"
+            ));
+            assert!(!crate::collection_iter::constructor_adder_declared(
+                I::Map,
+                map,
+                b"constructor"
+            ));
+            assert!(!crate::collection_iter::constructor_adder_declared(
+                I::WeakMap,
+                map,
+                b"set"
+            ));
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(I::Map),
+                0,
+                "Map unborn"
+            );
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(I::Set),
+                0,
+                "Set unborn"
+            );
             // Born: the structural path.
             builtin_prototype_value("Uint32Array");
             builtin_prototype_value("Map");
             // SAFETY: as above.
             assert!(!unsafe {
-                crate::object::typed_array_chain::unborn_chain_builtin_method(ta.get_nanbox_f64(), b"fill")
+                crate::object::typed_array_chain::unborn_chain_builtin_method(
+                    ta.get_nanbox_f64(),
+                    b"fill",
+                )
             });
-            assert!(!crate::collection_iter::constructor_adder_declared(I::Map, map, b"set"));
+            assert!(!crate::collection_iter::constructor_adder_declared(
+                I::Map,
+                map,
+                b"set"
+            ));
         })
         .unwrap()
         .join()

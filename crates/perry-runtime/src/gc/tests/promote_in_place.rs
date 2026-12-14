@@ -1365,8 +1365,7 @@ fn old_holes_that_take_a_whole_nursery_are_filled_by_evacuating_it() {
 
 use super::super::copying::bounded_probe_sabotage;
 use super::super::promote_in_place::{
-    bounded_probe_cap_bytes, bounded_probes, bounded_probes_capped,
-    last_bounded_probe_marked_bytes,
+    bounded_probe_cap_bytes, bounded_probes, bounded_probes_capped, last_bounded_probe_marked_bytes,
 };
 
 /// A chain of `count` young one-field objects, each naming the one before,
@@ -1409,14 +1408,20 @@ fn live_cohort_meets_the_cap(sabotage: u8) -> LiveCohort {
     let _promote = InPlacePromotionTestGuard::untraced();
     let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
     let (head, chain_bytes) = rooted_young_chain(20_000);
-    assert!(crate::arena::pointer_in_nursery(head), "premise: a young cohort");
+    assert!(
+        crate::arena::pointer_in_nursery(head),
+        "premise: a young cohort"
+    );
     let young_bytes = crate::arena::moving_from_space_in_use_bytes();
     assert!(
         chain_bytes * 10 >= young_bytes * 9,
         "premise: the cohort is the young generation ({chain_bytes} of {young_bytes})"
     );
-    let (capped, probes, untraced) =
-        (bounded_probes_capped(), bounded_probes(), untraced_promotion_cycles());
+    let (capped, probes, untraced) = (
+        bounded_probes_capped(),
+        bounded_probes(),
+        untraced_promotion_cycles(),
+    );
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let capped = bounded_probes_capped() - capped;
@@ -1439,9 +1444,16 @@ fn live_cohort_meets_the_cap(sabotage: u8) -> LiveCohort {
 #[test]
 fn a_live_cohort_reaches_the_probe_cap_and_promotes_untraced() {
     let r = live_cohort_meets_the_cap(0);
-    assert_eq!((r.capped, r.finished), (1, 0), "the probe ran and met its cap: {r:?}");
+    assert_eq!(
+        (r.capped, r.finished),
+        (1, 0),
+        "the probe ran and met its cap: {r:?}"
+    );
     assert_eq!(r.untraced, 1, "the retry promoted untraced: {r:?}");
-    assert!(r.head_kept_in_place_old, "promoted in place, not copied: {r:?}");
+    assert!(
+        r.head_kept_in_place_old,
+        "promoted in place, not copied: {r:?}"
+    );
     assert!(
         r.cap_bytes > 0 && r.cap_bytes * 30 <= r.young_bytes,
         "the cap is ~2.7% of the young generation: {r:?}"
@@ -1455,7 +1467,10 @@ fn a_live_cohort_reaches_the_probe_cap_and_promotes_untraced() {
 #[test]
 fn sabotaged_uncapped_probe_traces_the_whole_live_cohort() {
     let r = live_cohort_meets_the_cap(bounded_probe_sabotage::UNCAPPED);
-    assert_eq!(r.untraced, 1, "premise: the cohort still promotes untraced: {r:?}");
+    assert_eq!(
+        r.untraced, 1,
+        "premise: the cohort still promotes untraced: {r:?}"
+    );
     assert!(
         r.marked_bytes > r.cap_bytes + 4096,
         "without the cap the probe pays a full trace of the live cohort: the fixture must bite: {r:?}"
@@ -1496,8 +1511,11 @@ fn dying_cohort_after_a_live_phase(sabotage: u8) -> DyingAfterLive {
     const CHURN: usize = 1024;
     young_churn(CHURN, 1024);
     let old_before = crate::arena::old_gen_in_use_bytes();
-    let (probes, capped, untraced) =
-        (bounded_probes(), bounded_probes_capped(), untraced_promotion_cycles());
+    let (probes, capped, untraced) = (
+        bounded_probes(),
+        bounded_probes_capped(),
+        untraced_promotion_cycles(),
+    );
     let dying = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&dying, true, CopiedMinorFallbackReason::None, false);
     let result = DyingAfterLive {
@@ -1516,12 +1534,22 @@ fn dying_cohort_after_a_live_phase(sabotage: u8) -> DyingAfterLive {
 #[test]
 fn a_dying_cohort_after_a_live_phase_is_measured_and_evacuated() {
     let r = dying_cohort_after_a_live_phase(0);
-    assert_eq!(r.live_untraced, 1, "premise: the live phase promoted untraced: {r:?}");
-    assert_eq!(r.dying_finished, 1, "the probe finished under its cap: {r:?}");
-    assert_eq!(r.dying_untraced, 0, "no untraced promotion of the churn: {r:?}");
+    assert_eq!(
+        r.live_untraced, 1,
+        "premise: the live phase promoted untraced: {r:?}"
+    );
+    assert_eq!(
+        r.dying_finished, 1,
+        "the probe finished under its cap: {r:?}"
+    );
+    assert_eq!(
+        r.dying_untraced, 0,
+        "no untraced promotion of the churn: {r:?}"
+    );
     assert!(!r.dying_in_place, "the measured churn is evacuated: {r:?}");
     assert!(
-        r.reading_after.is_some_and(|p| p < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
+        r.reading_after
+            .is_some_and(|p| p < PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
         "the probe fed the predictor: {r:?}"
     );
     assert!(
@@ -1534,7 +1562,10 @@ fn a_dying_cohort_after_a_live_phase_is_measured_and_evacuated() {
 fn sabotaged_no_probe_promotes_the_dying_cohort_on_faith() {
     let r = dying_cohort_after_a_live_phase(bounded_probe_sabotage::NO_PROBE);
     assert_eq!(r.live_untraced, 1, "premise: {r:?}");
-    assert_eq!(r.dying_untraced, 1, "without the probe the churn promotes untraced: {r:?}");
+    assert_eq!(
+        r.dying_untraced, 1,
+        "without the probe the churn promotes untraced: {r:?}"
+    );
     assert!(
         r.old_growth >= r.churn_bytes && r.reading_after == Some(1000),
         "the churn is parked in old-gen and the reading stays stale: the fixture must bite: {r:?}"
@@ -1547,7 +1578,9 @@ fn chain_members(head: usize) -> Vec<usize> {
     let mut at = head;
     while at != 0 {
         out.push(at);
-        let next = unsafe { (at as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64 };
+        let next = unsafe {
+            (at as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64
+        };
         let bits = unsafe { next.read() };
         at = if bits == crate::value::TAG_UNDEFINED {
             0
@@ -1601,7 +1634,10 @@ fn probe_marks(sabotage: u8) -> ProbeMarks {
     let (probes, capped) = (bounded_probes(), bounded_probes_capped());
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(trace.copying_nursery.in_place_promotion, "premise: the chain is promoted in place");
+    assert!(
+        trace.copying_nursery.in_place_promotion,
+        "premise: the chain is promoted in place"
+    );
     let chain = chain_members(head);
     assert!(
         chain.len() == 20_000 && crate::arena::pointer_in_old_gen(head),
@@ -1624,17 +1660,24 @@ fn probe_marks(sabotage: u8) -> ProbeMarks {
     let finished_before = bounded_probes() - bounded_probes_capped();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
-    assert!(!trace.copying_nursery.in_place_promotion, "premise: the measured cohort is evacuated");
+    assert!(
+        !trace.copying_nursery.in_place_promotion,
+        "premise: the measured cohort is evacuated"
+    );
     let finished = (bounded_probes() - bounded_probes_capped()) - finished_before;
     let parent2 = (js_shadow_slot_get(1) & POINTER_MASK) as usize;
     assert_ne!(parent2, parent as usize, "premise: the parent moved");
     let child2 = chain_members(parent2)[1];
-    let evacuated_marked = [parent2, child2].iter().filter(|&&a| user_marked(a)).count();
+    let evacuated_marked = [parent2, child2]
+        .iter()
+        .filter(|&&a| user_marked(a))
+        .count();
     let fresh: Vec<usize> = (0..4000).map(|_| young_leaf()).collect();
     let fresh_young_marked = fresh.iter().filter(|&&a| user_marked(a)).count();
 
     // A full: it must trace through every promoted object to its child.
-    let _ = gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
+    let _ =
+        gc_collect_full_mark_sweep_with_trigger(GcTriggerSnapshot::capture(GcTriggerKind::Direct));
     let live = crate::gc::mark::heap_objects();
     let chain_kept_by_full = chain.iter().all(|a| live.contains(a));
     let child3 = chain_members((js_shadow_slot_get(1) & POINTER_MASK) as usize)
@@ -1659,12 +1702,31 @@ fn probe_marks(sabotage: u8) -> ProbeMarks {
 #[test]
 fn a_bounded_probe_leaves_no_mark_bit_and_the_next_full_traces_the_promoted_objects() {
     let r = probe_marks(0);
-    assert_eq!((r.capped, r.finished), (1, 1), "premise: one capped and one finished probe: {r:?}");
-    assert_eq!(r.promoted_marked, 0, "no promoted object carries a probe mark: {r:?}");
-    assert_eq!(r.evacuated_marked, 0, "no evacuated survivor carries one: {r:?}");
-    assert_eq!(r.fresh_young_marked, 0, "no young object born after the probes carries one: {r:?}");
-    assert!(r.chain_kept_by_full, "the full traced every promoted object's child: {r:?}");
-    assert!(r.evacuated_child_kept, "the full kept the evacuated child: {r:?}");
+    assert_eq!(
+        (r.capped, r.finished),
+        (1, 1),
+        "premise: one capped and one finished probe: {r:?}"
+    );
+    assert_eq!(
+        r.promoted_marked, 0,
+        "no promoted object carries a probe mark: {r:?}"
+    );
+    assert_eq!(
+        r.evacuated_marked, 0,
+        "no evacuated survivor carries one: {r:?}"
+    );
+    assert_eq!(
+        r.fresh_young_marked, 0,
+        "no young object born after the probes carries one: {r:?}"
+    );
+    assert!(
+        r.chain_kept_by_full,
+        "the full traced every promoted object's child: {r:?}"
+    );
+    assert!(
+        r.evacuated_child_kept,
+        "the full kept the evacuated child: {r:?}"
+    );
 }
 
 #[test]
@@ -1718,7 +1780,11 @@ fn live_phase_promoted_untraced() {
     let untraced = untraced_promotion_cycles();
     let live = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&live, true, CopiedMinorFallbackReason::None, false);
-    assert_eq!(untraced_promotion_cycles() - untraced, 1, "premise: the live phase promotes untraced");
+    assert_eq!(
+        untraced_promotion_cycles() - untraced,
+        1,
+        "premise: the live phase promotes untraced"
+    );
     assert_eq!(
         super::super::promote_in_place::last_young_survival_permille(),
         Some(1000),
@@ -1768,7 +1834,10 @@ fn young_large_beside_a_dying_cohort(sabotage: u8) -> YoungLargeDying {
     let y = young_number();
     unsafe { *o_fields = ptr_bits(y) };
     js_write_barrier_slot(ptr_bits(o as usize), o_fields as u64, ptr_bits(y));
-    assert!(crate::arena::remembered_slot_is_set(o_fields as usize), "premise: o's slot is remembered");
+    assert!(
+        crate::arena::remembered_slot_is_set(o_fields as usize),
+        "premise: o's slot is remembered"
+    );
     for _ in 0..4 {
         let _leaf = young_large_container();
     }
@@ -1780,7 +1849,8 @@ fn young_large_beside_a_dying_cohort(sabotage: u8) -> YoungLargeDying {
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let capped = bounded_probes_capped() - capped;
     let y_after = (unsafe { *o_fields } & POINTER_MASK) as usize;
-    let keep_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+    let keep_after =
+        (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
     let keep_children_intact = (0..KEEP_CHILDREN).all(|i| {
         let bits = crate::array::js_array_get_f64(keep_after, i).to_bits();
         let child = (bits & POINTER_MASK) as usize;
@@ -1790,7 +1860,9 @@ fn young_large_beside_a_dying_cohort(sabotage: u8) -> YoungLargeDying {
         finished: bounded_probes() - probes - capped,
         capped,
         in_place: trace.copying_nursery.in_place_promotion,
-        old_slot_follows_y: y_after != y && crate::arena::pointer_in_nursery(y_after) && holds_number(y_after),
+        old_slot_follows_y: y_after != y
+            && crate::arena::pointer_in_nursery(y_after)
+            && holds_number(y_after),
         old_slot_bit: crate::arena::remembered_slot_is_set(o_fields as usize),
         keep_children_intact,
         young_large_before,
@@ -1806,10 +1878,20 @@ fn young_large_beside_a_dying_cohort(sabotage: u8) -> YoungLargeDying {
 #[test]
 fn a_probe_with_young_large_in_use_measures_the_dying_cohort_and_evacuates() {
     let r = young_large_beside_a_dying_cohort(0);
-    assert_eq!((r.finished, r.capped), (1, 0), "the probe ran with young large present: {r:?}");
+    assert_eq!(
+        (r.finished, r.capped),
+        (1, 0),
+        "the probe ran with young large present: {r:?}"
+    );
     assert!(!r.in_place, "the measured cohort is evacuated: {r:?}");
-    assert!(r.old_slot_follows_y && r.old_slot_bit, "the old slot follows the evacuated `y`: {r:?}");
-    assert!(r.keep_children_intact, "the live container keeps its children: {r:?}");
+    assert!(
+        r.old_slot_follows_y && r.old_slot_bit,
+        "the old slot follows the evacuated `y`: {r:?}"
+    );
+    assert!(
+        r.keep_children_intact,
+        "the live container keeps its children: {r:?}"
+    );
     assert!(
         r.young_large_after * 2 < r.young_large_before,
         "the dying young-large leaves are freed: {r:?}"
@@ -1876,9 +1958,15 @@ fn capped_probe_with_young_large(sabotage: u8) -> CappedWithYoungLarge {
 #[test]
 fn a_capped_probe_with_young_large_in_use_leaves_the_remembered_bits_as_they_were() {
     let r = capped_probe_with_young_large(0);
-    assert_eq!(r.capped, 1, "the probe ran with young large present and met its cap: {r:?}");
+    assert_eq!(
+        r.capped, 1,
+        "the probe ran with young large present and met its cap: {r:?}"
+    );
     assert_eq!(r.untraced, 1, "the retry promoted untraced: {r:?}");
-    assert_eq!(r.bits_after, r.bits_before, "the probe took and recorded nothing: {r:?}");
+    assert_eq!(
+        r.bits_after, r.bits_before,
+        "the probe took and recorded nothing: {r:?}"
+    );
     assert!(r.old_slot_bit, "o's bit is intact: {r:?}");
 }
 
@@ -1915,11 +2003,21 @@ fn dying_map_after_a_live_phase(sabotage: u8) -> DyingHolder {
     for i in 0..64 {
         map = crate::map::js_map_set(map, i as f64, i as f64);
     }
-    assert!(crate::arena::young_owned_stores_may_exist(), "premise: a young store holder");
-    assert_eq!(crate::arena::young_large_in_use_bytes(), 0, "premise: no young large");
+    assert!(
+        crate::arena::young_owned_stores_may_exist(),
+        "premise: a young store holder"
+    );
+    assert_eq!(
+        crate::arena::young_large_in_use_bytes(),
+        0,
+        "premise: no young large"
+    );
     young_churn(1024, 1024);
-    let (probes, capped, untraced) =
-        (bounded_probes(), bounded_probes_capped(), untraced_promotion_cycles());
+    let (probes, capped, untraced) = (
+        bounded_probes(),
+        bounded_probes_capped(),
+        untraced_promotion_cycles(),
+    );
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let result = DyingHolder {
@@ -1935,10 +2033,16 @@ fn dying_map_after_a_live_phase(sabotage: u8) -> DyingHolder {
 #[test]
 fn a_probe_with_a_dying_store_holder_lets_the_retry_finalize_it() {
     let r = dying_map_after_a_live_phase(0);
-    assert_eq!(r.finished, 1, "the probe ran with a young store holder present: {r:?}");
+    assert_eq!(
+        r.finished, 1,
+        "the probe ran with a young store holder present: {r:?}"
+    );
     assert_eq!(r.untraced, 0, "no untraced promotion of the churn: {r:?}");
     assert!(!r.in_place, "the measured cohort is evacuated: {r:?}");
-    assert!(!r.holder_flag_after, "the dead holder was finalized, none is left young: {r:?}");
+    assert!(
+        !r.holder_flag_after,
+        "the dead holder was finalized, none is left young: {r:?}"
+    );
 }
 
 #[test]
@@ -1981,7 +2085,8 @@ fn strings_shape(sabotage: u8) -> StringsShape {
     let probes = bounded_probes();
     let mut young_large_peak = 0;
     for round in 0..4u32 {
-        let keep = (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+        let keep =
+            (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
         let child = young_number();
         crate::array::js_array_set_f64_extend(keep, round, f64::from_bits(ptr_bits(child)));
         for _ in 0..4 {
@@ -2013,12 +2118,21 @@ fn strings_shape(sabotage: u8) -> StringsShape {
 fn the_strings_shape_probes_past_its_long_lived_young_large_container() {
     let r = strings_shape(0);
     assert!(r.probes >= 1, "the probe runs in the strings shape: {r:?}");
-    assert!(r.keep_intact, "the long-lived container keeps its children: {r:?}");
-    assert!(r.young_large_after < r.young_large_peak, "dying leaves are freed: {r:?}");
+    assert!(
+        r.keep_intact,
+        "the long-lived container keeps its children: {r:?}"
+    );
+    assert!(
+        r.young_large_after < r.young_large_peak,
+        "dying leaves are freed: {r:?}"
+    );
 }
 
 #[test]
 fn sabotaged_commit_terms_never_probe_the_strings_shape() {
     let r = strings_shape(bounded_probe_sabotage::COMMIT_TERMS);
-    assert_eq!(r.probes, 0, "with the commit terms no probe runs: the fixture must bite: {r:?}");
+    assert_eq!(
+        r.probes, 0,
+        "with the commit terms no probe runs: the fixture must bite: {r:?}"
+    );
 }

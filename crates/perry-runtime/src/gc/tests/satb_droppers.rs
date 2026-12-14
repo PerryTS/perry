@@ -162,7 +162,11 @@ unsafe fn make_weakmap(x: u64) -> usize {
     WEAK_KEY.with(|c| c.set(k));
     let map = crate::weakref::js_weakmap_new();
     let map_bits = ptr_bits(map as usize);
-    let _ = crate::weakref::js_weakmap_set(f64::from_bits(map_bits), f64::from_bits(k), f64::from_bits(x));
+    let _ = crate::weakref::js_weakmap_set(
+        f64::from_bits(map_bits),
+        f64::from_bits(k),
+        f64::from_bits(x),
+    );
     // A WeakMap is born young, and the young space is outside the budgeted
     // full (R-YOUNG-OUT): a young holder is never white, so the fixture makes
     // the holder old (the other droppers' holders are born old).
@@ -172,7 +176,10 @@ unsafe fn make_weakmap(x: u64) -> usize {
     let map = (*map_root & POINTER_MASK) as usize;
     // Only the chain may reach the holder: empty the promotion root.
     *map_root = NUMBER;
-    assert!(!crate::arena::pointer_in_nursery(map), "premise: the WeakMap is old");
+    assert!(
+        !crate::arena::pointer_in_nursery(map),
+        "premise: the WeakMap is old"
+    );
     map
 }
 unsafe fn cut_weakmap_delete(h: usize, _x: u64) {
@@ -311,9 +318,9 @@ fn drop_during_mark(dropper: &'static Dropper, sabotaged: bool) -> (bool, usize)
             is_marked(y as usize),
             state.phase(),
             name.starts_with("WeakMap")
-                && crate::arena::pointer_in_nursery(
-                    crate::weakref::storage::owned_storage(holder as *const crate::ObjectHeader) as usize
-                ),
+                && crate::arena::pointer_in_nursery(crate::weakref::storage::owned_storage(
+                    holder as *const crate::ObjectHeader
+                ) as usize),
         );
         assert!(!is_marked(x as usize), "{name}: premise: `x` is white");
         assert!(satb_marking());

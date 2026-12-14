@@ -368,7 +368,10 @@ fn the_opening_minor_with_young_large_runs_no_bounded_probe() {
         "premise: the opening minor is traced for R-OPEN-JUDGED"
     );
     assert_eq!(probes, 0, "the opener runs no bounded probe");
-    assert!(left < burst / 4, "the full still frees the burst: {left} of {burst}");
+    assert!(
+        left < burst / 4,
+        "the full still frees the burst: {left} of {burst}"
+    );
 }
 
 #[test]

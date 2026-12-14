@@ -77,7 +77,9 @@ pub unsafe extern "C" fn perry_array_read_cold_shared(
 /// default chain and the receiver is a number, a string, a plain array (no
 /// own `[[Prototype]]`, no element descriptor) or a byte view.
 pub(crate) unsafe fn cteval_read_runs_no_code(receiver: f64) -> bool {
-    if PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.load(Ordering::Relaxed) & super::INDEX_INVALIDATED != 0 {
+    if PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.load(Ordering::Relaxed) & super::INDEX_INVALIDATED
+        != 0
+    {
         return false;
     }
     let bits = receiver.to_bits();

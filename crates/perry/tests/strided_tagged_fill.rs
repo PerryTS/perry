@@ -85,8 +85,7 @@ fn strided_fills_and_every_decline_route_match_node() {
         let mut command = Command::new(&output);
         command.current_dir(dir.path());
         if moving_gc {
-            command
-                .envs(gc_verify::SCHEDULED.run_env());
+            command.envs(gc_verify::SCHEDULED.run_env());
         }
         let run: Output = command.output().expect("run binary");
         if moving_gc {

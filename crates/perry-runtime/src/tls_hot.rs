@@ -1893,7 +1893,10 @@ mod tests {
         // Apple this one used to name its own section, which won over this one).
         crate::json::TO_JSON_RESOLVED_FOR.with(|c| c.get());
         let json = ordinal(&crate::json::TO_JSON_RESOLVED_FOR.slot);
-        assert_eq!(crate::json::TO_JSON_RESOLVED_FOR.slot_index() as usize, json);
+        assert_eq!(
+            crate::json::TO_JSON_RESOLVED_FOR.slot_index() as usize,
+            json
+        );
         assert!(
             entries.len() < super::HOT_SLOT_CAPACITY,
             "{} declarations",

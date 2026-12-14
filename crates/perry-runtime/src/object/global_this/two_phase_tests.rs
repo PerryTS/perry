@@ -317,7 +317,10 @@ fn internal_readers_run_the_phase_they_need() {
             "a phase-A read ran phase B"
         );
         let proto = builtin_prototype_value("WeakMap");
-        assert!(!fetch_globals::realm_is_complete(), "a WeakMap birth ran phase B");
+        assert!(
+            !fetch_globals::realm_is_complete(),
+            "a WeakMap birth ran phase B"
+        );
         assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
         let ctor = js_get_global_this_builtin_value("WeakMap".as_ptr(), 7);
         assert_eq!(
@@ -336,7 +339,10 @@ fn internal_readers_run_the_phase_they_need() {
         // family, a `Uint8Array` subclass) is a phase-B name.
         assert_eq!(crate::object::typed_array_intrinsic_proto_ptr() as usize, 0);
         let proto = builtin_prototype_value("Uint8Array");
-        assert!(!fetch_globals::realm_is_complete(), "a typed-array birth ran phase B");
+        assert!(
+            !fetch_globals::realm_is_complete(),
+            "a typed-array birth ran phase B"
+        );
         assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
         assert_ne!(crate::object::typed_array_intrinsic_proto_ptr() as usize, 0);
         let buffer = js_get_global_this_builtin_value("Buffer".as_ptr(), 6);
@@ -541,7 +547,11 @@ fn each_web_intrinsic_reader_births_without_phase_b() {
                 0,
                 "{name}"
             );
-            assert_eq!(crate::array::intrinsic_prototype_addr_if_bound(identity), 0, "{name}");
+            assert_eq!(
+                crate::array::intrinsic_prototype_addr_if_bound(identity),
+                0,
+                "{name}"
+            );
             let proto = crate::array::intrinsic_prototype_addr(identity);
             assert!(!fetch_globals::realm_is_complete(), "{name}");
             assert_ne!(proto, 0, "{name}");

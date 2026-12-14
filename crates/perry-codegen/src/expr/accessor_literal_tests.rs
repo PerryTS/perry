@@ -38,7 +38,10 @@ console.log(Object.keys(make(1)));
     assert_eq!(calls(&ir, "js_object_alloc_literal_key_attrs"), 1, "{ir}");
     // get x, set x, get y: one store per definition, one accessor per key.
     assert_eq!(calls(&ir, "js_object_literal_store_accessor"), 3, "{ir}");
-    assert!(ir.contains("c\"a\\00x\\00b\\00y\\00"), "keys in source order: {ir}");
+    assert!(
+        ir.contains("c\"a\\00x\\00b\\00y\\00"),
+        "keys in source order: {ir}"
+    );
     assert!(ir.contains("c\"dbdg"), "kinds per key: {ir}");
 }
 

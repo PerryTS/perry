@@ -79,8 +79,16 @@ fn non_literal_set_runs_the_setter_only_with_the_flag() {
     let on = dump_of(PROGRAM, true);
     let off = dump_of(PROGRAM, false);
     for key in ["computedProto", "assignProto", "forinProto", "constProto"] {
-        assert!(setter_ran(&on, key), "flag on, {key}: {}\n{on}", recv_line(&on, key));
-        assert!(!setter_ran(&off, key), "flag off, {key}: {}\n{off}", recv_line(&off, key));
+        assert!(
+            setter_ran(&on, key),
+            "flag on, {key}: {}\n{on}",
+            recv_line(&on, key)
+        );
+        assert!(
+            !setter_ran(&off, key),
+            "flag off, {key}: {}\n{off}",
+            recv_line(&off, key)
+        );
     }
 }
 
@@ -91,7 +99,11 @@ fn literal_set_runs_the_setter_both_ways() {
     for allow in [true, false] {
         let dump = dump_of(PROGRAM, allow);
         for key in ["dotProto", "bracketProto", "reflectProto"] {
-            assert!(setter_ran(&dump, key), "allow={allow}, {key}: {}\n{dump}", recv_line(&dump, key));
+            assert!(
+                setter_ran(&dump, key),
+                "allow={allow}, {key}: {}\n{dump}",
+                recv_line(&dump, key)
+            );
         }
     }
 }
@@ -158,7 +170,11 @@ fn scoped_const_key_is_the_literal_after_the_fold() {
     for allow in [true, false] {
         let dump = folded_dump_of(SCOPED, allow);
         for key in ["blockProto", "methodProto"] {
-            assert!(setter_ran(&dump, key), "allow={allow}, {key}: {}\n{dump}", recv_line(&dump, key));
+            assert!(
+                setter_ran(&dump, key),
+                "allow={allow}, {key}: {}\n{dump}",
+                recv_line(&dump, key)
+            );
         }
         assert_eq!(
             setter_ran(&dump, "letProto"),

@@ -82,7 +82,9 @@ pub(super) fn log_collection(
     // Only a full's line takes the note: a minor's line between the note and
     // the full's done line must leave it there.
     let assists = if full {
-        FULL_ASSISTS.try_with(|c| c.replace(usize::MAX)).unwrap_or(usize::MAX)
+        FULL_ASSISTS
+            .try_with(|c| c.replace(usize::MAX))
+            .unwrap_or(usize::MAX)
     } else {
         usize::MAX
     };

@@ -1608,7 +1608,8 @@ impl GcCycleState {
                         // entries its promotions record. Snapshot, clear and
                         // restore are one step (~0.1-0.15 ms measured).
                         #[cfg(test)]
-                        let one_step = self.young_out && !RS_ONE_STEP_SABOTAGED.with(std::cell::Cell::get);
+                        let one_step =
+                            self.young_out && !RS_ONE_STEP_SABOTAGED.with(std::cell::Cell::get);
                         #[cfg(not(test))]
                         let one_step = self.young_out;
                         reclaim_state
@@ -1861,8 +1862,10 @@ impl GcCycleState {
         // must publish the LIVE from-space share alongside the total; a
         // following copied minor subtracts that instead of the high-water.
         // Births since the sweep's snapshot are live at completion too.
-        let (born_live, born_large, born_old_late) =
-            self.sweep_birth_window.take().map_or((0, 0, 0), |window| window.walk_births());
+        let (born_live, born_large, born_old_late) = self
+            .sweep_birth_window
+            .take()
+            .map_or((0, 0, 0), |window| window.walk_births());
         let (arena_live_bytes, from_space_live, arena_large_live) = match self.sweep {
             Some(sweep) => (
                 sweep.arena_live_bytes.saturating_add(born_live) as usize,

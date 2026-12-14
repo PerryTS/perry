@@ -91,7 +91,10 @@ impl Unit {
         let mut out: Vec<String> = self
             .refs
             .iter()
-            .filter(|(s, _)| s.strip_prefix(&head).is_some_and(|id| id.bytes().all(|b| b.is_ascii_digit())))
+            .filter(|(s, _)| {
+                s.strip_prefix(&head)
+                    .is_some_and(|id| id.bytes().all(|b| b.is_ascii_digit()))
+            })
             .map(|(s, _)| s.clone())
             .collect();
         out.sort();
@@ -153,9 +156,14 @@ pub fn pure_builtin_infos() -> Vec<String> {
             crate::realm_manifest::REALM
                 .iter()
                 .find(|e| e.name == path)
-                .and_then(|e| serde_json::from_str::<perry_hir::realm_manifest::RealmDeclaration>(e.facts).ok())
+                .and_then(|e| {
+                    serde_json::from_str::<perry_hir::realm_manifest::RealmDeclaration>(e.facts)
+                        .ok()
+                })
                 .and_then(|d| d.info_symbol)
-                .unwrap_or_else(|| panic!("cteval!(pure: {path}): no realm native function of that name"))
+                .unwrap_or_else(|| {
+                    panic!("cteval!(pure: {path}): no realm native function of that name")
+                })
         })
         .collect()
 }
@@ -238,7 +246,10 @@ pub(crate) fn capture(
             Ok(())
         })
         .unwrap();
-        refs.push((f.name.clone(), super::reach_report::executable_references(&lines)));
+        refs.push((
+            f.name.clone(),
+            super::reach_report::executable_references(&lines),
+        ));
     }
     // Globals from the module's IR: named constants and rodata live outside
     // its `globals` list.
@@ -302,8 +313,10 @@ pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Ve
             defs.entry(s.as_str()).or_insert(r.as_slice());
         }
     }
-    let data: std::collections::HashSet<&str> =
-        units.iter().flat_map(|u| u.data.iter().map(String::as_str)).collect();
+    let data: std::collections::HashSet<&str> = units
+        .iter()
+        .flat_map(|u| u.data.iter().map(String::as_str))
+        .collect();
     let class_of = |e: &str| {
         if data.contains(e) && compiler_data(e) {
             Some(Class::Static)
@@ -354,7 +367,12 @@ pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Ve
         // module at run time unless the native is declared (DESIGN s3).
         let trips: Vec<&str> = entries
             .iter()
-            .filter(|e| !matches!(class_of(e), Some(Class::Pure | Class::Static | Class::Dispatch)))
+            .filter(|e| {
+                !matches!(
+                    class_of(e),
+                    Some(Class::Pure | Class::Static | Class::Dispatch)
+                )
+            })
             .map(String::as_str)
             .collect();
         let reason = if u.entry {
@@ -380,8 +398,10 @@ pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Ve
     let mut changed = true;
     while changed {
         changed = false;
-        let ok: BTreeMap<String, bool> =
-            out.iter().map(|v| (v.prefix.clone(), v.candidate)).collect();
+        let ok: BTreeMap<String, bool> = out
+            .iter()
+            .map(|v| (v.prefix.clone(), v.candidate))
+            .collect();
         for v in out.iter_mut().filter(|v| v.candidate) {
             let bad: Vec<&str> = v
                 .deps
@@ -402,12 +422,26 @@ pub fn solve(units: &[Unit], class_of: &dyn Fn(&str) -> Option<Class>) -> Vec<Ve
 /// The candidates in program init order (the entry's order; any candidate the
 /// order omits follows, by prefix).
 pub fn ordered(units: &[Unit], verdicts: &[Verdict]) -> Vec<String> {
-    let cand: BTreeSet<&str> =
-        verdicts.iter().filter(|v| v.candidate).map(|v| v.prefix.as_str()).collect();
-    let order = units.iter().find(|u| u.entry).map(|u| u.init_order.clone()).unwrap_or_default();
-    let mut out: Vec<String> = order.into_iter().filter(|p| cand.contains(p.as_str())).collect();
+    let cand: BTreeSet<&str> = verdicts
+        .iter()
+        .filter(|v| v.candidate)
+        .map(|v| v.prefix.as_str())
+        .collect();
+    let order = units
+        .iter()
+        .find(|u| u.entry)
+        .map(|u| u.init_order.clone())
+        .unwrap_or_default();
+    let mut out: Vec<String> = order
+        .into_iter()
+        .filter(|p| cand.contains(p.as_str()))
+        .collect();
     let have: BTreeSet<String> = out.iter().cloned().collect();
-    out.extend(cand.iter().filter(|p| !have.contains(**p)).map(|p| p.to_string()));
+    out.extend(
+        cand.iter()
+            .filter(|p| !have.contains(**p))
+            .map(|p| p.to_string()),
+    );
     out
 }
 
@@ -419,7 +453,11 @@ pub enum ImageWord {
     /// The user address of image cell `index`, plus `tag`.
     Cell { index: u32, tag: u64 },
     /// `symbol + offset`, plus `tag`: a place in the binary.
-    Symbol { symbol: String, offset: u64, tag: u64 },
+    Symbol {
+        symbol: String,
+        offset: u64,
+        tag: u64,
+    },
 }
 
 /// One captured cell to emit.
@@ -453,7 +491,11 @@ fn image_slot(w: &ImageWord) -> super::realm_image::Slot {
     match w {
         ImageWord::Bits(b) => Slot::Bits(*b),
         ImageWord::Cell { index, tag } => Slot::Cell(cell_symbol(*index), *tag),
-        ImageWord::Symbol { symbol, offset, tag } => Slot::Address {
+        ImageWord::Symbol {
+            symbol,
+            offset,
+            tag,
+        } => Slot::Address {
             symbol: symbol.clone(),
             offset: *offset,
             tag: *tag,
@@ -480,7 +522,10 @@ pub fn image_ll(cells: &[ImageCell], modules: &[ImagedModule], triple: &str) -> 
         c.slots.iter().for_each(|(_, w)| note(w));
     }
     for s in &externs {
-        llmod.add_raw_global(format!("@{} = external global i8", super::realm_image::llvm_identifier(s)));
+        llmod.add_raw_global(format!(
+            "@{} = external global i8",
+            super::realm_image::llvm_identifier(s)
+        ));
     }
     for m in modules {
         llmod.add_raw_global(format!("@{} = global i8 1", attach_flag(&m.prefix)));
@@ -511,9 +556,15 @@ pub fn image_ll(cells: &[ImageCell], modules: &[ImagedModule], triple: &str) -> 
 }
 
 /// The image unit as an object.
-pub fn image_object(cells: &[ImageCell], modules: &[ImagedModule], target: Option<&str>) -> Result<Vec<u8>> {
+pub fn image_object(
+    cells: &[ImageCell],
+    modules: &[ImagedModule],
+    target: Option<&str>,
+) -> Result<Vec<u8>> {
     let resolved = target.and_then(crate::resolve_target_triple);
-    let triple = resolved.clone().unwrap_or_else(|| "x86_64-unknown-linux-gnu".to_owned());
+    let triple = resolved
+        .clone()
+        .unwrap_or_else(|| "x86_64-unknown-linux-gnu".to_owned());
     crate::linker::compile_ll_to_object(&image_ll(cells, modules, &triple), resolved.as_deref())
 }
 
@@ -548,21 +599,29 @@ pub fn runner_roots(units: &[Unit], order: &[String]) -> Vec<(String, String)> {
 /// `names` holds one `<prefix>\t<global>\n` line per root.
 pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
     let roots = runner_roots(units, order);
-    let mut ll = String::from("; Perry CTEVAL runner, generated by perry-codegen::codegen::cteval\n\n");
+    let mut ll =
+        String::from("; Perry CTEVAL runner, generated by perry-codegen::codegen::cteval\n\n");
     ll.push_str("declare i1 @js_cteval_begin(ptr, ptr, i64)\n");
     ll.push_str("declare void @js_cteval_cut(ptr, i64, ptr, i64)\n");
     ll.push_str("declare void @js_cteval_declare(ptr, i64)\n");
     ll.push_str("declare void @js_cteval_run(ptr, ptr, i64)\n");
     // The function infos of the builtins declared pure: the gate admits a
     // builtin closure by its info.
-    let infos: Vec<String> = pure_builtin_infos().iter().map(|i| super::realm_image::llvm_identifier(i)).collect();
+    let infos: Vec<String> = pure_builtin_infos()
+        .iter()
+        .map(|i| super::realm_image::llvm_identifier(i))
+        .collect();
     for i in &infos {
         ll.push_str(&format!("@{i} = external global i8\n"));
     }
     ll.push_str(&format!(
         "@perry_cteval_pure = private constant [{} x ptr] [{}]\n",
         infos.len(),
-        infos.iter().map(|i| format!("ptr @{i}")).collect::<Vec<_>>().join(", ")
+        infos
+            .iter()
+            .map(|i| format!("ptr @{i}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     ));
     for (k, p) in order.iter().enumerate() {
         ll.push_str(&format!(
@@ -584,7 +643,10 @@ pub fn runner_ll(units: &[Unit], order: &[String]) -> String {
         roots.len(),
         list.join(", ")
     ));
-    let flags: Vec<String> = roots.iter().map(|(p, _)| format!("ptr @{}", attach_flag(p))).collect();
+    let flags: Vec<String> = roots
+        .iter()
+        .map(|(p, _)| format!("ptr @{}", attach_flag(p)))
+        .collect();
     ll.push_str(&format!(
         "@perry_cteval_flags = private constant [{} x ptr] [{}]\n",
         roots.len(),

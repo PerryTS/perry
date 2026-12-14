@@ -217,14 +217,18 @@ pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool
         Some(ta_proto) => match own_data(ta_proto, name) {
             Some(Some(value)) => {
                 super::builtin_proto::is_builtin_method(f64::from_bits(value))
-                    && declared_key(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS, name)
-                        == DeclaredKey::Method
+                    && declared_key(
+                        crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS,
+                        name,
+                    ) == DeclaredKey::Method
             }
             _ => false,
         },
         None => {
-            declared_key(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS, name)
-                == DeclaredKey::Method
+            declared_key(
+                crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS,
+                name,
+            ) == DeclaredKey::Method
         }
     }
 }
@@ -251,7 +255,11 @@ fn subarray_method() -> DeclaredMethod {
         f64,
         f64,
     ) -> f64 = super::typed_array_proto_thunks::ta_subarray_thunk;
-    DeclaredMethod { key: b"subarray", position: POSITION, code: thunk as *const u8 }
+    DeclaredMethod {
+        key: b"subarray",
+        position: POSITION,
+        code: thunk as *const u8,
+    }
 }
 
 /// The key list (its first `logical_key_count` slots) and the descriptor of

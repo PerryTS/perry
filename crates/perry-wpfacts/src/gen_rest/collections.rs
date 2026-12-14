@@ -416,15 +416,20 @@ impl Gen<'_> {
         if !strict || self.local(fx.module, *id) != n {
             return None;
         }
-        self.m.nodes[n as usize].pts.to_sorted().into_iter().find_map(|t| {
-            match self.m.toks[t as usize] {
+        self.m.nodes[n as usize]
+            .pts
+            .to_sorted()
+            .into_iter()
+            .find_map(|t| match self.m.toks[t as usize] {
                 crate::model::TokKind::Obj(tm, crate::model::NO_CTX)
-                    if matches!(self.m.tmpls[tm as usize].kind, crate::model::TmplKind::Args { .. }) =>
+                    if matches!(
+                        self.m.tmpls[tm as usize].kind,
+                        crate::model::TmplKind::Args { .. }
+                    ) =>
                 {
                     Some(tm)
                 }
                 _ => None,
-            }
-        })
+            })
     }
 }

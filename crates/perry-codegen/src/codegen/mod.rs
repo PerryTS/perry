@@ -70,8 +70,6 @@ mod class_artifacts;
 pub(crate) mod class_hierarchy;
 #[cfg(test)]
 mod clone_suffix_tests;
-#[cfg(test)]
-mod fetch_userland_tests;
 pub(crate) mod closed_targets;
 mod closure;
 mod closure_capture_cells;
@@ -79,6 +77,8 @@ mod closure_captures;
 mod closure_collect;
 mod constructor_contracts;
 mod deferred_namespace;
+#[cfg(test)]
+mod fetch_userland_tests;
 #[cfg(test)]
 mod number_local_root_tests;
 mod shared_class_method_bodies;

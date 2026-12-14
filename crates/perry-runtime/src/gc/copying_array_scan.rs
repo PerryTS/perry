@@ -171,7 +171,8 @@ unsafe fn assert_matches_generic_walk(header: *mut GcHeader, plan: &PlainArrayPl
     visit_gc_rewrite_slots::<{ cfg!(test) }>(header, |slot| {
         generic.push((slot.slot as usize, slot.is_parent_owned()));
     });
-    let elements = (0..plan.elements.slot_count()).map(|i| GcMutableSlot::new(plan.elements.slot(i), None));
+    let elements =
+        (0..plan.elements.slot_count()).map(|i| GcMutableSlot::new(plan.elements.slot(i), None));
     let expected: Vec<_> = plan
         .named
         .into_iter()

@@ -124,7 +124,10 @@ fn proto_field_written(src: &str) -> (bool, String) {
         .iter()
         .find(|t| t.fields.iter().any(|f| f.key == "c"))
         .unwrap_or_else(|| panic!("no D\n{dump}"));
-    (d.fields.iter().any(|f| f.key == "__proto__" && !f.readonly), dump)
+    (
+        d.fields.iter().any(|f| f.key == "__proto__" && !f.readonly),
+        dump,
+    )
 }
 
 /// A `defineProperty` through unknown code under an unknown key (it may
@@ -163,7 +166,10 @@ fn proto_set_unknown_define_reaches_a_runtime_prototype() {
         declare function external(): any;";
     let plain = format!("{head}\n{body}");
     let (written, dump) = proto_field_written(&plain);
-    assert!(!written, "premise: the setter is sure without the define\n{dump}");
+    assert!(
+        !written,
+        "premise: the setter is sure without the define\n{dump}"
+    );
     let reshaped = format!(
         "{head}
         const T: any = external();

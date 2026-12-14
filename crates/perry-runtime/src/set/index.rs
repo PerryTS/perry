@@ -772,10 +772,12 @@ mod tests {
         unsafe {
             assert!(!index_ptr(set).is_null());
             assert!(!crate::object::cell_meta::set_cell_meta(set).is_null());
-            assert!(!crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
-                set as usize,
-                crate::gc::GC_TYPE_SET
-            ));
+            assert!(
+                !crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+                    set as usize,
+                    crate::gc::GC_TYPE_SET
+                )
+            );
             // An own key withdraws the proof.
             assert!(crate::object::cell_expando_ensure(set as usize).is_some());
             assert!(crate::object::cell_meta::builtin_cell_has_own_key_or_proto(

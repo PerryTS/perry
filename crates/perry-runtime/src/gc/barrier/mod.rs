@@ -1575,9 +1575,7 @@ pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<Rememberi
         crate::arena::HeapGeneration::Old => Some(RememberingParent::Old),
         // Before the malloc arm: an image cell's header passes the structural
         // malloc test (known type, no ARENA flag) but is no malloc cell.
-        crate::arena::HeapGeneration::Unknown
-            if super::image_cells::is_image_cell(parent_addr) =>
-        {
+        crate::arena::HeapGeneration::Unknown if super::image_cells::is_image_cell(parent_addr) => {
             Some(RememberingParent::Image)
         }
         crate::arena::HeapGeneration::Unknown if malloc_gc_parent_addr(parent_addr) => {

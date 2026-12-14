@@ -57,9 +57,7 @@ fn no_member(v: &crate::KindFact) -> bool {
 #[test]
 fn mixed_number_and_string_constant_key_reads_no_chain_member() {
     let src = table("\"VK_ESCAPE\"");
-    for (mode, pf) in [
-        ("precise", facts(&src)),
-    ] {
+    for (mode, pf) in [("precise", facts(&src))] {
         let v = v_of(&pf);
         assert!(no_member(&v), "{mode}: {v:?}\n{}", pf.dump_text());
     }
@@ -69,9 +67,7 @@ fn mixed_number_and_string_constant_key_reads_no_chain_member() {
 #[test]
 fn mixed_key_constant_naming_a_member_reads_it() {
     let src = table("\"push\"");
-    for (mode, pf) in [
-        ("precise", facts(&src)),
-    ] {
+    for (mode, pf) in [("precise", facts(&src))] {
         let v = v_of(&pf);
         assert!(!no_member(&v), "{mode}: push must be read: {v:?}");
     }

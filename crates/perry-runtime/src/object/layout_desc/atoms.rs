@@ -107,7 +107,13 @@ pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32, *const Stri
             }
             if let Some(bytes) = atom_bytes(atom) {
                 let index = (*atom).index;
-                out.push((bytes, (*atom).hash, index & 0xFF, index >> 8, (*atom).string));
+                out.push((
+                    bytes,
+                    (*atom).hash,
+                    index & 0xFF,
+                    index >> 8,
+                    (*atom).string,
+                ));
             }
         }
     }

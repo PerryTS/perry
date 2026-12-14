@@ -13,7 +13,10 @@ const BURST_BUFFERS: usize = 9;
 /// completes (its limit, or its slices). Complete it.
 fn finish_open_full() {
     if policy::gc_budgeted_cycle_active() {
-        assert_eq!(complete_budgeted_gc_cycle().status, JS_GC_STEP_STATUS_COMPLETED);
+        assert_eq!(
+            complete_budgeted_gc_cycle().status,
+            JS_GC_STEP_STATUS_COMPLETED
+        );
     }
 }
 

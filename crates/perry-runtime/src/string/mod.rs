@@ -1459,11 +1459,6 @@ pub(crate) fn intern_table_census() -> (usize, usize) {
 
 pub(crate) use iter_object::dispatch_string_iterator_step;
 
-#[cfg(test)]
-pub(crate) use intern::{
-    sabotage_image_storage, test_atom_storage, test_atom_table_names,
-    test_move_atoms_to_image_storage, ImageStorageSabotage,
-};
 pub(crate) use intern::{
     is_program_atom, is_property_atom, property_atom, property_atom_from_value, property_atom_hash,
     prune_property_atoms, scan_property_atoms,
@@ -1475,6 +1470,11 @@ pub(crate) use intern::{
 #[cfg(feature = "external-gc")]
 pub(crate) use intern::{
     native_program_atom_directory_is_empty, reset_native_program_atom_directory,
+};
+#[cfg(test)]
+pub(crate) use intern::{
+    sabotage_image_storage, test_atom_storage, test_atom_table_names,
+    test_move_atoms_to_image_storage, ImageStorageSabotage,
 };
 
 pub(crate) mod byte_scan;

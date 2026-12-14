@@ -1029,15 +1029,7 @@ fn activation_pass<'a>(
         sabotage,
         ..Default::default()
     };
-    let (mut g, _, _) = generate(
-        sorted,
-        cfg,
-        None,
-        None,
-        Some(act),
-        Hold::Midway,
-        t0,
-    );
+    let (mut g, _, _) = generate(sorted, cfg, None, None, Some(act), Hold::Midway, t0);
     crate::diagnostics::keysnap_plan(&mut g);
     g.m.solve();
     while !g.m.aborted && g.walk_activated() {
@@ -1134,15 +1126,8 @@ fn compute_act<'a>(
         let activation = act.as_ref().map(|a| a.on.len());
         let again = act.clone();
         rounds += act.as_ref().is_some_and(|a| a.fixed) as usize;
-        let (mut g, mut gen_ms, mut t1) = generate(
-            &sorted,
-            cfg,
-            published,
-            view,
-            act.take(),
-            Hold::Once,
-            t0,
-        );
+        let (mut g, mut gen_ms, mut t1) =
+            generate(&sorted, cfg, published, view, act.take(), Hold::Once, t0);
         crate::diagnostics::keysnap_plan(&mut g);
         let activation =
             activation.map(|n| format!("active={n} functions={} rounds={rounds}", g.m.funcs.len()));

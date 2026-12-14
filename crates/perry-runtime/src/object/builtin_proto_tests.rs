@@ -462,7 +462,11 @@ fn no_locked_prototype_gains_an_own_proto_key() {
     let _lock = crate::gc::global_side_table_test_lock();
     let _no_move = crate::gc::GcSuppressScope::new();
     unsafe {
-        for family in [BuiltinProto::Map, BuiltinProto::Function, BuiltinProto::Promise] {
+        for family in [
+            BuiltinProto::Map,
+            BuiltinProto::Function,
+            BuiltinProto::Promise,
+        ] {
             let proto = sealed(family);
             let meta = meta_of(proto);
             assert_eq!(

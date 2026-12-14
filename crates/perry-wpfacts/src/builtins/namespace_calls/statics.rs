@@ -369,7 +369,12 @@ pub(in crate::builtins) fn ns_method_inner(
         if ns == BuiltinNs::GlobalThis {
             call_builtin_ns(m, BuiltinNs::Function, call);
         }
-        return unknown_ns_method(m, call, &format!("argument of builtin {ns:?}[computed]"), ns);
+        return unknown_ns_method(
+            m,
+            call,
+            &format!("argument of builtin {ns:?}[computed]"),
+            ns,
+        );
     };
     // Unknown code holds the realm: it may have replaced this member of the
     // namespace (`native_protocol::realm_replaced`, the one write predicate).

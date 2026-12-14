@@ -77,7 +77,8 @@ fn thread_global_is_bound_on_its_declared_layout() {
         for name in crate::codegen_abi::REALM_CORE_GLOBALS {
             let slot = crate::object::runtime_layouts::builtin_global_slot(name).unwrap();
             // SAFETY: the live realm global, on its static layout (inline slots).
-            let word = unsafe { *crate::meta_slots_of!(crate::meta_obj_runtime_born!(global)).add(slot) };
+            let word =
+                unsafe { *crate::meta_slots_of!(crate::meta_obj_runtime_born!(global)).add(slot) };
             let named = super::super::js_object_get_field_by_name(
                 global,
                 crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32),
@@ -104,8 +105,10 @@ fn slot_bound_global_equals_a_defined_global() {
     let (slot_bound, defined) = on_fresh_thread(|| {
         let thread_global = js_get_global_this();
         // A `vm`-style realm has no `Buffer` (node: none in a context).
-        let names: Vec<String> =
-            own_names(thread_global).into_iter().filter(|n| n != "Buffer").collect();
+        let names: Vec<String> = own_names(thread_global)
+            .into_iter()
+            .filter(|n| n != "Buffer")
+            .collect();
         let mut names = names;
         names.sort();
         let slot_bound: Vec<String> = names.iter().map(|n| descriptor(thread_global, n)).collect();
@@ -113,9 +116,12 @@ fn slot_bound_global_equals_a_defined_global() {
         let scope = crate::gc::RuntimeHandleScope::new();
         let plain = scope.root_raw_mut_ptr(plain);
         plain.with_mut_ptr::<ObjectHeader, _>(|plain| populate_global_this_builtins(plain));
-        let plain_value = crate::value::js_nanbox_pointer(plain.get_raw_mut_ptr::<ObjectHeader>() as i64);
-        let plain_names: Vec<String> =
-            own_names(plain_value).into_iter().filter(|n| n != "Buffer").collect();
+        let plain_value =
+            crate::value::js_nanbox_pointer(plain.get_raw_mut_ptr::<ObjectHeader>() as i64);
+        let plain_names: Vec<String> = own_names(plain_value)
+            .into_iter()
+            .filter(|n| n != "Buffer")
+            .collect();
         // Order: a layout-born global lists its keys in the declared layout order (as it did
         // before the slot stores: a define of an existing key keeps its position), a defined
         // one in definition order. The key set is what the binding must preserve.
@@ -125,7 +131,10 @@ fn slot_bound_global_equals_a_defined_global() {
         assert_eq!(sorted_names, sorted_plain, "own key set");
         let mut plain_names = plain_names;
         plain_names.sort();
-        let defined: Vec<String> = plain_names.iter().map(|n| descriptor(plain_value, n)).collect();
+        let defined: Vec<String> = plain_names
+            .iter()
+            .map(|n| descriptor(plain_value, n))
+            .collect();
         (slot_bound, defined)
     });
     assert_eq!(slot_bound, defined);

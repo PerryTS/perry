@@ -62,7 +62,9 @@ pub(crate) unsafe fn birth_seed_records(
     entries: &[PerrySeedImageEntryV2],
     born: &mut [u64],
 ) -> u32 {
-    use crate::codegen_abi::{LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED};
+    use crate::codegen_abi::{
+        LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED,
+    };
     use crate::object::canonical_keys as ck;
     debug_assert!(crate::gc::gc_is_suppressed());
     // The colour bits this agent gave the image atoms themselves: a row's
@@ -104,7 +106,8 @@ pub(crate) unsafe fn birth_seed_records(
         if !crate::object::field_rep::is_valid_with_special(seed.rep, 0) {
             ck::broken_seed_image("an imaged record's rep is not a plain seed's");
         }
-        let keys = ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, true);
+        let keys =
+            ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, true);
         if keys.view().arr() as usize != seed.list as usize {
             continue;
         }
@@ -196,7 +199,9 @@ unsafe fn debug_assert_row_keys_are_image_strings(list: *const u8, count: u32) {
         let bits = *words.add(i);
         assert!(
             bits & TAG_MASK == STRING_TAG
-                && crate::value::addr_class::is_static_string_address((bits & POINTER_MASK) as usize),
+                && crate::value::addr_class::is_static_string_address(
+                    (bits & POINTER_MASK) as usize
+                ),
             "a born seed row's key {i} is not an image string ({bits:#x})"
         );
     }
@@ -251,8 +256,9 @@ pub(crate) unsafe fn born_seed_record_differs(
         return Some("exact-facts index");
     }
     drop(inner);
-    if crate::object::canonical_keys::with_list_shapes(node, |l| l.family.as_slice().contains(&word))
-        != Some(true)
+    if crate::object::canonical_keys::with_list_shapes(node, |l| {
+        l.family.as_slice().contains(&word)
+    }) != Some(true)
     {
         return Some("family");
     }
@@ -292,17 +298,17 @@ mod tests {
                     if !crate::object::field_rep::is_valid_with_special(rep, 0) {
                         continue;
                     }
-                    let born = template
-                        .with_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
-                    let stamped = ShapeRecord::plain_seed_list_templates()
-                        [usize::from(n <= live)]
+                    let born =
+                        template.with_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
+                    let stamped = ShapeRecord::plain_seed_list_templates()[usize::from(n <= live)]
                         .with_plain_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
                     assert_eq!(stamped, born, "plain row n={n} live={live} rep={rep:#x}");
-                    let mut fresh = ShapeRecord::new(list, n, live, 0, ShapeObjectKind::Ordinary, 0)
-                        .with_proto_id(PROTO_ID_DEFAULT)
-                        .with_summary(0)
-                        .with_special_facts(rep, &[], &[])
-                        .with_keys_node(node);
+                    let mut fresh =
+                        ShapeRecord::new(list, n, live, 0, ShapeObjectKind::Ordinary, 0)
+                            .with_proto_id(PROTO_ID_DEFAULT)
+                            .with_summary(0)
+                            .with_special_facts(rep, &[], &[])
+                            .with_keys_node(node);
                     fresh.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
                     let computed = unsafe { table.slab_mut().written(id.0, word, fresh) };
                     assert_eq!(born, computed, "n={n} live={live} rep={rep:#x}");
@@ -321,7 +327,11 @@ mod tests {
                         )),
                         0,
                     );
-                    assert_eq!(computed.facts_key_with_keys(list), row, "n={n} live={live} rep={rep:#x}");
+                    assert_eq!(
+                        computed.facts_key_with_keys(list),
+                        row,
+                        "n={n} live={live} rep={rep:#x}"
+                    );
                     checked += 1;
                 }
             }

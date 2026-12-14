@@ -408,7 +408,9 @@ pub(crate) fn build_from(
         }
     };
     let root_vals: Vec<Val> = roots.map_or(Vec::new(), |r| {
-        r.iter().map(|&b| w.val(b).unwrap_or(Val::Opaque(b))).collect()
+        r.iter()
+            .map(|&b| w.val(b).unwrap_or(Val::Opaque(b)))
+            .collect()
     });
     let mut img = Image::default();
     for (i, &h) in headers.iter().enumerate() {
@@ -497,8 +499,11 @@ pub(crate) fn build_from(
             && reserved & crate::codegen_abi::BYTES_OUT_OF_LINE != 0
         {
             // SAFETY: a live byte cell of the allocators.
-            if let Some((len, cap, data)) = unsafe { crate::buffer::store::owner_extent(h + GC_HEADER_SIZE) } {
-                let total = (GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE + cap as usize + 7) & !7;
+            if let Some((len, cap, data)) =
+                unsafe { crate::buffer::store::owner_extent(h + GC_HEADER_SIZE) }
+            {
+                let total =
+                    (GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE + cap as usize + 7) & !7;
                 bytes.truncate(GC_HEADER_SIZE + crate::codegen_abi::BYTES_STORE);
                 bytes.extend_from_slice(data);
                 bytes.resize(total, 0);
@@ -695,7 +700,10 @@ fn merged(mut v: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     test,
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
 ))]
-pub(crate) fn mark_live(headers: Vec<usize>, roots: impl FnOnce(&mut dyn FnMut(u64))) -> Vec<usize> {
+pub(crate) fn mark_live(
+    headers: Vec<usize>,
+    roots: impl FnOnce(&mut dyn FnMut(u64)),
+) -> Vec<usize> {
     use crate::gc::{GcHeader, GC_HEADER_SIZE};
     use crate::value::{BIGINT_TAG, POINTER_MASK, POINTER_TAG, STRING_TAG, TAG_MASK};
     let cell_of = |hs: &[usize], bits: u64| -> Option<usize> {
@@ -1307,16 +1315,24 @@ fn cell_forms(
 /// The cell type's layout decoder must not visit its offset: a collector that
 /// traced it would follow an address into the binary's data as a heap edge.
 /// The first such offset the decoder visits, if any.
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", any(debug_assertions, test)))]
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu",
+    any(debug_assertions, test)
+))]
 pub(crate) unsafe fn ext_slot_traced(h: usize, slots: &[(u32, Val)]) -> Option<u32> {
     let mut visited: Vec<usize> = Vec::new();
     // SAFETY: the caller passes a live cell; the slots are only read.
     unsafe {
-        crate::gc::image_cells::visit_cell_slots_raw(h as *mut crate::gc::GcHeader, &mut |slot, _, own| {
-            if own {
-                visited.push(slot.wrapping_sub(h));
-            }
-        });
+        crate::gc::image_cells::visit_cell_slots_raw(
+            h as *mut crate::gc::GcHeader,
+            &mut |slot, _, own| {
+                if own {
+                    visited.push(slot.wrapping_sub(h));
+                }
+            },
+        );
     }
     slots
         .iter()
@@ -1327,7 +1343,12 @@ pub(crate) unsafe fn ext_slot_traced(h: usize, slots: &[(u32, Val)]) -> Option<u
 
 /// Panics when an `Ext` slot of `slots` is a word the layout decoder traces
 /// ([`ext_slot_traced`]); `cell_forms` runs it in debug builds.
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu", any(debug_assertions, test)))]
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    target_env = "gnu",
+    any(debug_assertions, test)
+))]
 pub(crate) unsafe fn check_ext_untraced(h: usize, slots: &[(u32, Val)]) {
     // SAFETY: forwarded from the caller.
     if let Some(off) = unsafe { ext_slot_traced(h, slots) } {

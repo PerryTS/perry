@@ -536,7 +536,10 @@ pub(crate) fn import_meta_object_init(
     let properties = vec![
         ("dirname".to_string(), data(Expr::String(dirname), true)),
         ("filename".to_string(), data(Expr::String(filename), true)),
-        ("main".to_string(), data(Expr::Bool(ctx.is_entry_module), true)),
+        (
+            "main".to_string(),
+            data(Expr::Bool(ctx.is_entry_module), true),
+        ),
         (
             "resolve".to_string(),
             data(import_meta_resolve_value(ctx, byte_offset), true),
@@ -547,7 +550,10 @@ pub(crate) fn import_meta_object_init(
             data(Expr::LocalGet(require_local), false),
         ),
     ];
-    Expr::ObjectCreate(Box::new(Expr::Null), Some(Box::new(Expr::Object(properties))))
+    Expr::ObjectCreate(
+        Box::new(Expr::Null),
+        Some(Box::new(Expr::Object(properties))),
+    )
 }
 
 pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32) -> Expr {

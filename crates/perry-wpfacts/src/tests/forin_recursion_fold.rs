@@ -21,7 +21,12 @@ fn facts(src: &str) -> ProgramFacts {
 fn finishes_small(src: &str) {
     let pf = facts(src);
     assert!(!pf.stats.aborted, "the solve finishes: {:?}", pf.stats);
-    assert!(pf.stats.nodes < 5_000, "nodes {}: {:?}", pf.stats.nodes, pf.stats);
+    assert!(
+        pf.stats.nodes < 5_000,
+        "nodes {}: {:?}",
+        pf.stats.nodes,
+        pf.stats
+    );
 }
 
 const CLONE: &str = r#"
@@ -55,7 +60,11 @@ fn exact(pf: &ProgramFacts, key: &str) {
     let v: Vec<_> = pf.sites.iter().filter(|s| s.key == key).collect();
     assert!(!v.is_empty(), "site {key} in\n{}", pf.dump_text());
     for s in v {
-        let objs = s.receivers.iter().filter(|r| r.starts_with("t.ts:")).count();
+        let objs = s
+            .receivers
+            .iter()
+            .filter(|r| r.starts_with("t.ts:"))
+            .count();
         assert!(
             !s.top && objs == 1,
             "{key}: {:?} top={}\n{}",

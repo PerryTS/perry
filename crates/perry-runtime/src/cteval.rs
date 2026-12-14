@@ -36,7 +36,12 @@ pub extern "C" fn js_cteval_enter(runner: extern "C" fn()) {
 /// # Safety
 /// `roots` holds `n` addresses of live JSValue words; `names` is `len` bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_cteval_cut(roots: *const *const u64, n: usize, names: *const u8, len: usize) {
+pub unsafe extern "C" fn js_cteval_cut(
+    roots: *const *const u64,
+    n: usize,
+    names: *const u8,
+    len: usize,
+) {
     // SAFETY: the runner's constant tables.
     let (addrs, names) = unsafe {
         (
@@ -45,7 +50,10 @@ pub unsafe extern "C" fn js_cteval_cut(roots: *const *const u64, n: usize, names
         )
     };
     // SAFETY: each root is a module global, a live JSValue word.
-    let words: Vec<u64> = addrs.iter().map(|&a| unsafe { std::ptr::read_volatile(a) }).collect();
+    let words: Vec<u64> = addrs
+        .iter()
+        .map(|&a| unsafe { std::ptr::read_volatile(a) })
+        .collect();
     let names: Vec<(String, String)> = String::from_utf8_lossy(names)
         .lines()
         .map(|l| {
@@ -78,7 +86,8 @@ pub unsafe extern "C" fn js_cteval_cut(roots: *const *const u64, n: usize, names
 
 /// True while the capture run executes a candidate init: the dispatch gate
 /// (`cteval_gate`, linked in by the runner link's `--wrap`) checks only then.
-pub(crate) static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) static RUNNING: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// The first trip of the running init: why (the entry and the native).
 pub(crate) static TRIP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -101,7 +110,8 @@ static VERIFY_THROWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec:
 pub unsafe extern "C" fn js_cteval_run(init: extern "C-unwind" fn(), name: *const u8, len: usize) {
     use std::sync::atomic::Ordering;
     // SAFETY: the runner's constant module name.
-    let name = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name, len) }).into_owned();
+    let name =
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(name, len) }).into_owned();
     let capture = std::env::var_os("PERRY_CTEVAL_OUT").is_some();
     *TRIP.lock().unwrap_or_else(|e| e.into_inner()) = None;
     RUNNING.store(capture, Ordering::SeqCst);
@@ -114,9 +124,15 @@ pub unsafe extern "C" fn js_cteval_run(init: extern "C-unwind" fn(), name: *cons
         (None, Ok(())) => return,
     };
     if capture {
-        TRIPS.lock().unwrap_or_else(|e| e.into_inner()).push((name, why));
+        TRIPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((name, why));
     } else {
-        VERIFY_THROWS.lock().unwrap_or_else(|e| e.into_inner()).push(format!("init of {name}: {why}"));
+        VERIFY_THROWS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(format!("init of {name}: {why}"));
     }
 }
 
@@ -139,12 +155,21 @@ static VERIFY: std::sync::Mutex<Option<Vec<(usize, u64)>>> = std::sync::Mutex::n
 /// `roots` and `flags` hold `n` addresses each: a module global and its
 /// module's attach flag.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_cteval_begin(roots: *const *const u64, flags: *const *mut u8, n: usize) -> bool {
+pub unsafe extern "C" fn js_cteval_begin(
+    roots: *const *const u64,
+    flags: *const *mut u8,
+    n: usize,
+) -> bool {
     if std::env::var_os("PERRY_CTEVAL_OUT").is_some() || !verifying() {
         return true;
     }
     // SAFETY: the runner's constant tables.
-    let (roots, flags) = unsafe { (std::slice::from_raw_parts(roots, n), std::slice::from_raw_parts(flags, n)) };
+    let (roots, flags) = unsafe {
+        (
+            std::slice::from_raw_parts(roots, n),
+            std::slice::from_raw_parts(flags, n),
+        )
+    };
     let mut saved = Vec::new();
     for i in 0..n {
         // SAFETY: a live attach flag and module global.
@@ -190,15 +215,20 @@ impl Verify {
         }
         let ((ti, ai), (tf, af)) = (Self::split(image), Self::split(fresh));
         if ti != tf || !crate::gc::image_cells::is_image_cell(ai) || af == 0 {
-            self.diffs.push(format!("{path}: image {image:#x} fresh {fresh:#x}"));
+            self.diffs
+                .push(format!("{path}: image {image:#x} fresh {fresh:#x}"));
             return;
         }
         match (self.pairs.get(&ai), self.back.get(&af)) {
             (Some(&f), _) if f != af => {
-                self.diffs.push(format!("{path}: image cell {ai:#x} pairs {f:#x} and {af:#x}"));
+                self.diffs.push(format!(
+                    "{path}: image cell {ai:#x} pairs {f:#x} and {af:#x}"
+                ));
             }
             (_, Some(&i)) if i != ai => {
-                self.diffs.push(format!("{path}: fresh cell {af:#x} pairs {i:#x} and {ai:#x}"));
+                self.diffs.push(format!(
+                    "{path}: fresh cell {af:#x} pairs {i:#x} and {ai:#x}"
+                ));
             }
             (Some(_), _) => {}
             _ => {
@@ -214,11 +244,14 @@ impl Verify {
         let mut out = Vec::new();
         // SAFETY: a live cell (an image cell or one the inits just built).
         unsafe {
-            crate::gc::image_cells::visit_cell_slots_raw(header as *mut crate::gc::GcHeader, &mut |slot, bits, own| {
-                if own {
-                    out.push((slot.wrapping_sub(header), bits));
-                }
-            });
+            crate::gc::image_cells::visit_cell_slots_raw(
+                header as *mut crate::gc::GcHeader,
+                &mut |slot, bits, own| {
+                    if own {
+                        out.push((slot.wrapping_sub(header), bits));
+                    }
+                },
+            );
         }
         out.sort_unstable();
         out
@@ -254,15 +287,22 @@ impl Verify {
         if gi.obj_type == gf.obj_type && crate::gc::is_byte_family_type(gi.obj_type) {
             // SAFETY: live byte cells.
             if let (Some(i), Some(f)) = unsafe {
-                (crate::buffer::store::owner_extent(ai), crate::buffer::store::owner_extent(af))
+                (
+                    crate::buffer::store::owner_extent(ai),
+                    crate::buffer::store::owner_extent(af),
+                )
             } {
                 if (i.0, i.1) != (f.0, f.1) || i.2 != f.2 {
-                    self.diffs.push(format!("{path}: byte owner length {}/{} capacity {}/{} or bytes differ", i.0, f.0, i.1, f.1));
+                    self.diffs.push(format!(
+                        "{path}: byte owner length {}/{} capacity {}/{} or bytes differ",
+                        i.0, f.0, i.1, f.1
+                    ));
                     return;
                 }
                 let link = crate::codegen_abi::BYTES_LINK;
                 // SAFETY: the link word of each cell.
-                let (li, lf) = unsafe { (*((ai + link) as *const u64), *((af + link) as *const u64)) };
+                let (li, lf) =
+                    unsafe { (*((ai + link) as *const u64), *((af + link) as *const u64)) };
                 self.word(format!("{path}+link"), li, lf);
                 return;
             }
@@ -276,18 +316,28 @@ impl Verify {
         }
         let (si, sf) = (Self::slots(hi), Self::slots(hf));
         if si.iter().map(|s| s.0).ne(sf.iter().map(|s| s.0)) {
-            self.diffs.push(format!("{path}: slot offsets differ ({} / {})", si.len(), sf.len()));
+            self.diffs.push(format!(
+                "{path}: slot offsets differ ({} / {})",
+                si.len(),
+                sf.len()
+            ));
             return;
         }
         let size = gi.size as usize;
         // SAFETY: `size` bytes from each header.
         let (bi, bf) = unsafe {
-            (std::slice::from_raw_parts(hi as *const u8, size), std::slice::from_raw_parts(hf as *const u8, size))
+            (
+                std::slice::from_raw_parts(hi as *const u8, size),
+                std::slice::from_raw_parts(hf as *const u8, size),
+            )
         };
         let mut o = GC_HEADER_SIZE;
         for &(s, _) in si.iter().chain(std::iter::once(&(size, 0))) {
             if let Some(d) = (o..s.min(size)).find(|&k| bi[k] != bf[k]) {
-                self.diffs.push(format!("{path}: type {} byte {d} image {:#x} fresh {:#x}", gi.obj_type, bi[d], bf[d]));
+                self.diffs.push(format!(
+                    "{path}: type {} byte {d} image {:#x} fresh {:#x}",
+                    gi.obj_type, bi[d], bf[d]
+                ));
                 return;
             }
             o = s + 8;
@@ -323,19 +373,26 @@ fn verify_cut(addrs: &[*const u64], names: &[(String, String)]) {
     for &(i, image) in &saved {
         // SAFETY: a module global.
         let fresh = unsafe { std::ptr::read_volatile(addrs[i]) };
-        let name = names.get(i).map_or("?".to_owned(), |(m, g)| format!("{m}.{g}"));
+        let name = names
+            .get(i)
+            .map_or("?".to_owned(), |(m, g)| format!("{m}.{g}"));
         v.word(name, image, fresh);
         v.run();
     }
-    v.diffs.extend(VERIFY_THROWS.lock().unwrap_or_else(|e| e.into_inner()).drain(..));
+    v.diffs.extend(
+        VERIFY_THROWS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .drain(..),
+    );
     // `PERRY_CTEVAL_VERIFY=quiet` prints differences only (parity runs).
     let quiet = std::env::var_os("PERRY_CTEVAL_VERIFY").is_some_and(|v| v == "quiet");
     if !quiet || !v.diffs.is_empty() {
         eprintln!(
-        "perry: cteval verify: attached roots {} cells {} diffs {}",
-        saved.len(),
-        v.pairs.len(),
-        v.diffs.len()
+            "perry: cteval verify: attached roots {} cells {} diffs {}",
+            saved.len(),
+            v.pairs.len(),
+            v.diffs.len()
         );
     }
     if !v.diffs.is_empty() {
@@ -345,7 +402,6 @@ fn verify_cut(addrs: &[*const u64], names: &[(String, String)]) {
         std::process::exit(72);
     }
 }
-
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 fn capture(out: &std::ffi::OsStr, words: &[u64], names: &[(String, String)]) -> bool {
@@ -394,7 +450,10 @@ fn reach(img: &Image, from: &[&Val]) -> Vec<usize> {
             push(v, &mut work, &mut seen);
         }
     }
-    seen.iter().enumerate().filter_map(|(i, &s)| s.then_some(i)).collect()
+    seen.iter()
+        .enumerate()
+        .filter_map(|(i, &s)| s.then_some(i))
+        .collect()
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
@@ -412,7 +471,9 @@ fn form(v: &Val, bits: u64) -> String {
             }
         }
         Val::Cell { hi, index, .. } => format!("cell {index} tag {hi:#x}"),
-        Val::Ext { hi, region, off, .. } => format!("ext region {region} off {off:#x} tag {hi:#x}"),
+        Val::Ext {
+            hi, region, off, ..
+        } => format!("ext region {region} off {off:#x} tag {hi:#x}"),
         Val::Opaque(b) => format!("opaque {b:#x}"),
         Val::Sym(b) => format!("sym {b:#x}"),
         Val::Derived(k) => format!("derived {k}"),
@@ -436,7 +497,9 @@ fn dump(img: &Image, words: &[u64], vals: &[Val], names: &[(String, String)]) ->
         vals.len()
     );
     for (i, v) in vals.iter().enumerate() {
-        let (m, g) = names.get(i).map_or(("?", "?"), |(m, g)| (m.as_str(), g.as_str()));
+        let (m, g) = names
+            .get(i)
+            .map_or(("?", "?"), |(m, g)| (m.as_str(), g.as_str()));
         let _ = writeln!(s, "root\t{m}\t{g}\t{}", form(v, words[i]));
     }
     let mut modules: Vec<&str> = Vec::new();
@@ -455,7 +518,11 @@ fn dump(img: &Image, words: &[u64], vals: &[Val], names: &[(String, String)]) ->
         let cells = reach(img, &own);
         let b: usize = cells.iter().map(|&i| img.cells[i].size as usize).sum();
         let mut why: Vec<String> = Vec::new();
-        for st in img.stops.iter().filter(|st| cells.binary_search(&(st.cell as usize)).is_ok()) {
+        for st in img
+            .stops
+            .iter()
+            .filter(|st| cells.binary_search(&(st.cell as usize)).is_ok())
+        {
             why.push(format!("stop{}@{}", st.kind, st.cell));
         }
         for &i in &cells {
@@ -479,7 +546,11 @@ fn dump(img: &Image, words: &[u64], vals: &[Val], names: &[(String, String)]) ->
             own.len(),
             cells.len(),
             b,
-            if why.is_empty() { "imaged".to_owned() } else { format!("not-imaged {}", why.join(",")) }
+            if why.is_empty() {
+                "imaged".to_owned()
+            } else {
+                format!("not-imaged {}", why.join(","))
+            }
         );
     }
     for (i, c) in img.cells.iter().enumerate() {
@@ -494,10 +565,20 @@ fn dump(img: &Image, words: &[u64], vals: &[Val], names: &[(String, String)]) ->
                 format!("{off}={}", form(v, bits))
             })
             .collect();
-        let _ = writeln!(s, "cell\t{i}\ttype {}\tsize {}\tslots [{}]", c.obj_type, c.size, slots.join("; "));
+        let _ = writeln!(
+            s,
+            "cell\t{i}\ttype {}\tsize {}\tslots [{}]",
+            c.obj_type,
+            c.size,
+            slots.join("; ")
+        );
     }
     for st in &img.stops {
-        let _ = writeln!(s, "stop\tcell {}\tkind {}\toff {}\tvalue {:#x}", st.cell, st.kind, st.off, st.value);
+        let _ = writeln!(
+            s,
+            "stop\tcell {}\tkind {}\toff {}\tvalue {:#x}",
+            st.cell, st.kind, st.off, st.value
+        );
     }
     s
 }

@@ -1339,7 +1339,8 @@ pub(crate) fn old_arena_walk_all_headers_listing_holes(
             if block.data.is_null() || !block_filter(block_idx) {
                 continue;
             }
-            if block.extent_kind == super::region::Kind::LargeObject && !large_extent_lists_holes() {
+            if block.extent_kind == super::region::Kind::LargeObject && !large_extent_lists_holes()
+            {
                 continue;
             }
             let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);

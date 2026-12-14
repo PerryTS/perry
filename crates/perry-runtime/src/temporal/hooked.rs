@@ -36,7 +36,9 @@ static INSPECT_STRING: Hook<fn(f64) -> Option<String>> = Hook::empty();
 static CTOR_KIND: Hook<fn(*const u8) -> Option<TemporalKind>> = Hook::empty();
 
 pub fn call_method(recv: f64, name: &str, args: &[f64]) -> f64 {
-    CALL_METHOD.get().map_or_else(not_installed, |f| f(recv, name, args))
+    CALL_METHOD
+        .get()
+        .map_or_else(not_installed, |f| f(recv, name, args))
 }
 
 /// An empty slot: under a `family_reach` claim the program aborts
@@ -141,5 +143,7 @@ pub(crate) fn install() {
 }
 
 pub fn from_epoch_milliseconds(args: &[f64]) -> f64 {
-    FROM_EPOCH_MS.get().map_or_else(not_installed, |run| run(args))
+    FROM_EPOCH_MS
+        .get()
+        .map_or_else(not_installed, |run| run(args))
 }

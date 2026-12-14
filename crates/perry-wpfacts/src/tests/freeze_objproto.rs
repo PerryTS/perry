@@ -31,7 +31,11 @@ fn freezing_object_prototype_keeps_template_layouts() {
         "#
         ));
         let c = tmpl(&pf, "C");
-        assert!(c.prefix_stable && c.fixed_layout, "{freeze}\n{}", pf.dump_text());
+        assert!(
+            c.prefix_stable && c.fixed_layout,
+            "{freeze}\n{}",
+            pf.dump_text()
+        );
         let a = pf.sites.iter().find(|s| s.key == "a").expect("site .a");
         assert_eq!(a.verdict, Verdict::T0Mono, "{freeze}\n{}", pf.dump_text());
     }
@@ -127,4 +131,3 @@ fn store_onto_frozen_object_prototype_is_never_read() {
         pf.dump_text()
     );
 }
-

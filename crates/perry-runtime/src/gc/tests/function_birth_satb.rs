@@ -128,7 +128,10 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                 0,
                 "premise: Function is not born yet"
             );
-            assert!(subject_unborn(subject), "premise: the subject is not born yet");
+            assert!(
+                subject_unborn(subject),
+                "premise: the subject is not born yet"
+            );
             if subject == Subject::MathNamespace {
                 // What a program that reads `Math` installs at start-up: the
                 // namespace factory (no globalThis touch).
@@ -190,7 +193,10 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                     {
                         state.step(GcWorkBudget::bounded(1));
                         steps += 1;
-                        assert!(steps < 200_000, "premise: weak processing was never reached");
+                        assert!(
+                            steps < 200_000,
+                            "premise: weak processing was never reached"
+                        );
                     }
                     assert!(is_marked(tail), "premise: the mark is complete");
                 }
@@ -201,7 +207,10 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                 "premise: the cycle births black"
             );
 
-            assert!(subject_unborn(subject), "premise: nothing before the birth births the subject");
+            assert!(
+                subject_unborn(subject),
+                "premise: nothing before the birth births the subject"
+            );
             // THE SUBJECT: the birth without a realm global.
             if sabotaged {
                 super::super::barrier::set_birth_extra_flags(0);
@@ -252,13 +261,20 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
             };
             let proto = born_addr();
             assert_ne!(proto, 0, "the birth did not bind its object");
-            assert!(!crate::arena::pointer_in_nursery(proto), "premise: the object is born old");
+            assert!(
+                !crate::arena::pointer_in_nursery(proto),
+                "premise: the object is born old"
+            );
             assert!(
                 !crate::object::global_this_is_materialized(),
                 "premise: the birth built no realm global"
             );
             if subject == Subject::MathNamespace {
-                assert_ne!(math_ns(), 0, "the read noted the namespace in its realm cell");
+                assert_ne!(
+                    math_ns(),
+                    0,
+                    "the read noted the namespace in its realm cell"
+                );
                 assert_eq!(
                     class.to_bits() & POINTER_MASK,
                     math_ns() as u64,
@@ -285,7 +301,11 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                 Subject::ClassValue => {
                     // The class constructor is pinned old and never moves.
                     let class_after = crate::object::class_value::js_class_value(CLASS_ID);
-                    assert_eq!(class_after.to_bits(), class.to_bits(), "the class value changed");
+                    assert_eq!(
+                        class_after.to_bits(),
+                        class.to_bits(),
+                        "the class value changed"
+                    );
                     let want = crate::value::POINTER_TAG | proto as u64;
                     assert_eq!(
                         crate::object::js_object_get_prototype_of(class_after).to_bits(),
@@ -303,7 +323,11 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                         &[k],
                     )
                     .to_bits();
-                    assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+                    assert_eq!(
+                        r,
+                        crate::value::TAG_FALSE,
+                        "a method call through the chain"
+                    );
                 }
                 Subject::RegexFamily => {
                     let ctor = crate::array::intrinsic_constructor_addr_if_bound(regexp_identity());
@@ -317,14 +341,22 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                         &[exec],
                     )
                     .to_bits();
-                    assert_eq!(r, crate::value::TAG_TRUE, "RegExp.prototype keeps its members");
+                    assert_eq!(
+                        r,
+                        crate::value::TAG_TRUE,
+                        "RegExp.prototype keeps its members"
+                    );
                     let r = crate::object::builtin_proto::complete_call(
                         proto_v,
                         b"hasOwnProperty",
                         &[k],
                     )
                     .to_bits();
-                    assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+                    assert_eq!(
+                        r,
+                        crate::value::TAG_FALSE,
+                        "a method call through the chain"
+                    );
                 }
                 Subject::MathNamespace => {
                     // The young namespace, carried through the minor by its cell.
@@ -343,13 +375,21 @@ fn birth_during_full(subject: Subject, when: When, sabotaged: bool) -> bool {
                     );
                     let r = crate::object::builtin_proto::complete_call(ns, b"abs", &[-3.0]);
                     assert_eq!(r, 3.0, "Math.abs through the born namespace");
-                    let r = crate::object::builtin_proto::complete_call(ns, b"hasOwnProperty", &[k])
-                        .to_bits();
-                    assert_eq!(r, crate::value::TAG_FALSE, "a method call through the chain");
+                    let r =
+                        crate::object::builtin_proto::complete_call(ns, b"hasOwnProperty", &[k])
+                            .to_bits();
+                    assert_eq!(
+                        r,
+                        crate::value::TAG_FALSE,
+                        "a method call through the chain"
+                    );
                 }
             }
             let stats = verify_old_to_young_edges_covered();
-            assert_eq!(stats.missing_edges, 0, "an old-to-young edge is unremembered");
+            assert_eq!(
+                stats.missing_edges, 0,
+                "an old-to-young edge is unremembered"
+            );
             drop(Box::from_raw(chain_root));
             drop(Box::from_raw(marker_root));
             true
@@ -379,7 +419,11 @@ fn with_the_birth_colour_and_log_sabotaged_a_post_remark_function_birth_is_lost(
 
 #[test]
 fn a_regex_family_born_alone_after_the_final_remark_survives() {
-    assert!(birth_during_full(Subject::RegexFamily, When::AfterRemark, false));
+    assert!(birth_during_full(
+        Subject::RegexFamily,
+        When::AfterRemark,
+        false
+    ));
 }
 
 #[test]
@@ -392,7 +436,11 @@ fn with_the_birth_colour_and_log_sabotaged_a_post_remark_regex_family_birth_is_l
 
 #[test]
 fn a_math_namespace_born_by_an_unbuilt_global_read_after_the_final_remark_survives() {
-    assert!(birth_during_full(Subject::MathNamespace, When::AfterRemark, false));
+    assert!(birth_during_full(
+        Subject::MathNamespace,
+        When::AfterRemark,
+        false
+    ));
 }
 
 #[test]
@@ -430,7 +478,10 @@ fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
             let _roots = ShadowAndGlobalRootResetGuard;
             crate::gc::ensure_gc_initialized();
             crate::feature_hooks::js_runtime_install_global_math();
-            assert!(subject_unborn(Subject::MathNamespace), "premise: Math is not born yet");
+            assert!(
+                subject_unborn(Subject::MathNamespace),
+                "premise: Math is not born yet"
+            );
 
             // A rooted old marker, then a long old chain that keeps the full marking.
             let (marker, _) = alloc_old_test_object(0);
@@ -464,18 +515,30 @@ fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
                 "premise: the roots are traced while the full still marks"
             );
 
-            assert!(subject_unborn(Subject::MathNamespace), "premise: nothing before the read births Math");
+            assert!(
+                subject_unborn(Subject::MathNamespace),
+                "premise: nothing before the read births Math"
+            );
             let pos = perry_abi::REALM_GLOBAL_KEYS
                 .iter()
                 .position(|k| *k == "Math")
                 .expect("Math is a declared core global");
             let read = js_global_unbuilt_get(pos as u32);
-            assert!(crate::value::JSValue::from_bits(read.to_bits()).is_pointer(), "the read answers Math");
-            assert!(!crate::object::global_this_is_materialized(), "premise: no realm global");
+            assert!(
+                crate::value::JSValue::from_bits(read.to_bits()).is_pointer(),
+                "the read answers Math"
+            );
+            assert!(
+                !crate::object::global_this_is_materialized(),
+                "premise: no realm global"
+            );
 
             let ns = || -> usize {
                 let v = crate::array::realm_namespace_value("Math").to_bits();
-                assert!(crate::value::JSValue::from_bits(v).is_pointer(), "the realm cell names Math");
+                assert!(
+                    crate::value::JSValue::from_bits(v).is_pointer(),
+                    "the realm cell names Math"
+                );
                 (v & POINTER_MASK) as usize
             };
             let max = |ns: usize| -> usize {
@@ -484,14 +547,23 @@ fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
                     ns as *const crate::object::ObjectHeader,
                     key,
                 );
-                assert!(crate::value::JSValue::from_bits(v.bits()).is_pointer(), "Math.max is a function");
+                assert!(
+                    crate::value::JSValue::from_bits(v.bits()).is_pointer(),
+                    "Math.max is a function"
+                );
                 (v.bits() & POINTER_MASK) as usize
             };
             let old = |addr: usize| {
                 crate::arena::classify_heap_generation(addr) == crate::arena::HeapGeneration::Old
             };
-            assert!(crate::arena::pointer_in_nursery(ns()), "premise: Math is born young");
-            assert!(crate::arena::pointer_in_nursery(max(ns())), "premise: Math.max is born young");
+            assert!(
+                crate::arena::pointer_in_nursery(ns()),
+                "premise: Math is born young"
+            );
+            assert!(
+                crate::arena::pointer_in_nursery(max(ns())),
+                "premise: Math.max is born young"
+            );
 
             // Minors inside the open full until both are promoted.
             let before = minors_in_cycle();
@@ -506,9 +578,18 @@ fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
             }
             let ns_old = ns();
             let max_old = max(ns_old);
-            assert!(old(ns_old) && old(max_old), "premise: Math and Math.max are promoted");
-            assert!(minors_in_cycle() > before, "premise: the minors ran inside the full");
-            assert!(gc_budgeted_cycle_active(), "premise: the full is still open");
+            assert!(
+                old(ns_old) && old(max_old),
+                "premise: Math and Math.max are promoted"
+            );
+            assert!(
+                minors_in_cycle() > before,
+                "premise: the minors ran inside the full"
+            );
+            assert!(
+                gc_budgeted_cycle_active(),
+                "premise: the full is still open"
+            );
             assert!(satb_marking(), "premise: the full still marks");
 
             for _ in 0..1_000_000 {
@@ -520,10 +601,17 @@ fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
             assert!(!gc_budgeted_cycle_active(), "the full completes");
 
             let live = heap_objects();
-            assert!(live.contains(&ns_old), "the promoted Math namespace is kept");
+            assert!(
+                live.contains(&ns_old),
+                "the promoted Math namespace is kept"
+            );
             assert!(live.contains(&max_old), "the promoted Math.max is kept");
             assert_eq!(ns(), ns_old, "the realm cell still names the promoted Math");
-            assert_eq!(max(ns_old), max_old, "Math still holds the promoted Math.max");
+            assert_eq!(
+                max(ns_old),
+                max_old,
+                "Math still holds the promoted Math.max"
+            );
             let fp = crate::closure::shape::FUNCTION_PROTOTYPE_PTR
                 .load(std::sync::atomic::Ordering::Acquire) as usize;
             assert_eq!(
@@ -541,7 +629,10 @@ fn a_math_namespace_promoted_by_minors_inside_the_open_full_stays_intact() {
             );
             assert_eq!(r, 2.0, "Math.max(1, 2) === 2");
             let stats = verify_old_to_young_edges_covered();
-            assert_eq!(stats.missing_edges, 0, "an old-to-young edge is unremembered");
+            assert_eq!(
+                stats.missing_edges, 0,
+                "an old-to-young edge is unremembered"
+            );
             drop(Box::from_raw(chain_root));
             drop(Box::from_raw(marker_root));
         })

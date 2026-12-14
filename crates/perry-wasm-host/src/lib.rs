@@ -74,7 +74,9 @@ impl ModuleInner {
     /// The `index`th export in binary order.
     fn export_nth(&self, index: usize) -> Option<wasmi::ExportType<'_>> {
         let name = self.export_names.get(index)?;
-        self.module.exports().find(|export| export.name() == &**name)
+        self.module
+            .exports()
+            .find(|export| export.name() == &**name)
     }
 }
 

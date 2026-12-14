@@ -599,7 +599,11 @@ fn compute_object_cache_key_with_env(
     );
     h.field(
         "performance_clock",
-        if opts.performance_now_is_clock { "1" } else { "0" },
+        if opts.performance_now_is_clock {
+            "1"
+        } else {
+            "0"
+        },
     );
     h.field(
         "loader_hooks",

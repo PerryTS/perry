@@ -1648,4 +1648,3 @@ fn heritage_unborn_global<'e>(
     let class_id = *ctx.class_ids.get(class_name)?;
     (class_id != 0).then_some((class_id, property.as_str()))
 }
-

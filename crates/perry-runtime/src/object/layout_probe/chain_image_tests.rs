@@ -18,18 +18,43 @@ fn image_layouts() -> Vec<(&'static str, Option<&'static str>, *const ObjectHead
         ("OBJECT_PROTOTYPE", None, op),
         ("FUNCTION_PROTOTYPE", Some("OBJECT_PROTOTYPE"), fp),
         ("ARRAY_PROTOTYPE_NAMED", Some("OBJECT_PROTOTYPE"), named),
-        ("MAP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Map")),
-        ("SET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Set")),
-        ("REGEXP_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("RegExp")),
-        ("TEXT_DECODER_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("TextDecoder")),
-        ("EVENT_TARGET_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("EventTarget")),
-        ("ERROR_PROTOTYPE", Some("OBJECT_PROTOTYPE"), born_prototype("Error")),
+        (
+            "MAP_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            born_prototype("Map"),
+        ),
+        (
+            "SET_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            born_prototype("Set"),
+        ),
+        (
+            "REGEXP_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            born_prototype("RegExp"),
+        ),
+        (
+            "TEXT_DECODER_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            born_prototype("TextDecoder"),
+        ),
+        (
+            "EVENT_TARGET_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            born_prototype("EventTarget"),
+        ),
+        (
+            "ERROR_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            born_prototype("Error"),
+        ),
     ]
 }
 
 /// The realm's prototype of lazy family `name`, born now.
 fn born_prototype(name: &str) -> *const ObjectHeader {
-    let identity = crate::object::BuiltinConstructorIdentity::for_name(name).expect("a builtin family");
+    let identity =
+        crate::object::BuiltinConstructorIdentity::for_name(name).expect("a builtin family");
     crate::array::intrinsic_prototype_addr(identity) as *const ObjectHeader
 }
 
@@ -84,7 +109,10 @@ unsafe fn generate() -> String {
             (*pn).desc = live;
         }
         assert!((*d).boundary.is_null(), "{name}: the build has a boundary");
-        let r = record_of(super::super::super::ordinary_dir_addr(), LayoutWord((*obj).parent_class_id));
+        let r = record_of(
+            super::super::super::ordinary_dir_addr(),
+            LayoutWord((*obj).parent_class_id),
+        );
         let own = (*r).logical_key_count;
         out.push_str(&format!(
             "\n#[unsafe(export_name = \"perry_chain_image_{name}\")]\npub(crate) static {name}: ChainImage = ChainImage {{\n    word: crate::object::runtime_layouts::{name}::WORD,\n    parent: {},\n    own: {own},\n    mask: {},\n    count: {},\n    enum_count: {},\n    store_clear: {},\n    entries: &[\n",
@@ -148,7 +176,10 @@ fn builtin_chain_image_is_current() {
         tx.send(unsafe { generate() }).unwrap();
     });
     let text = rx.recv().unwrap();
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/object/runtime_layouts/builtin_chain_image.rs");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/object/runtime_layouts/builtin_chain_image.rs"
+    );
     if std::env::var("PERRY_CHAIN_IMAGE_WRITE").as_deref() == Ok("1") {
         std::fs::write(path, &text).expect("write the chain image file");
         return;
@@ -177,7 +208,10 @@ fn image_copies_equal_build_on_a_fresh_realm() {
             assert!(!img.is_null(), "{name}: the birth handed the node no row");
             let img = &*img;
             assert_eq!(img.word, (*obj).parent_class_id, "{name}: image word");
-            assert!(std::ptr::eq((*n).image, img), "{name}: node is not image-born");
+            assert!(
+                std::ptr::eq((*n).image, img),
+                "{name}: node is not image-born"
+            );
             assert_eq!(image_verify::difference(n, (*n).desc), None, "{name}");
         }
     });
@@ -196,14 +230,20 @@ fn a_wrong_image_is_caught_by_the_compare() {
         let n = node_of(op);
         let good = &crate::object::builtin_chain_image::OBJECT_PROTOTYPE;
         let mut entries: Vec<ImageEntry> = good.entries.to_vec();
-        let own = entries.iter_mut().find(|e| e.from == IMAGE_OWN).expect("an own entry");
+        let own = entries
+            .iter_mut()
+            .find(|e| e.from == IMAGE_OWN)
+            .expect("an own entry");
         own.store ^= 1;
         let bad: &'static ChainImage = Box::leak(Box::new(ChainImage {
             entries: Box::leak(entries.into_boxed_slice()),
             parent: None,
             ..*good
         }));
-        let r = record_of(super::super::super::ordinary_dir_addr(), LayoutWord((*op).parent_class_id));
+        let r = record_of(
+            super::super::super::ordinary_dir_addr(),
+            LayoutWord((*op).parent_class_id),
+        );
         let list = crate::array::array_elements_ptr((*r).keys as usize as *const _) as *const u64;
         let d = cd::from_image(n, bad, list, std::ptr::null());
         let diff = image_verify::difference(n, d);
@@ -233,24 +273,37 @@ fn an_ancestor_write_before_birth_refuses_the_images() {
         let _ = crate::object::global_this::ensure_object_intrinsics();
         let op = crate::array::object_prototype_addr() as *mut ObjectHeader;
         let on = node_of(op);
-        assert!(!on.is_null() && !(*on).image.is_null(), "fresh Object.prototype not image-born");
+        assert!(
+            !on.is_null() && !(*on).image.is_null(),
+            "fresh Object.prototype not image-born"
+        );
         let k = key("chainImageX");
         crate::object::own_override::as_builtin_definition(|| {
             crate::object::js_object_set_field_by_name(op, k, 1.0)
         });
-        assert!((*node_of(op)).image.is_null(), "a written Object.prototype kept its image");
+        assert!(
+            (*node_of(op)).image.is_null(),
+            "a written Object.prototype kept its image"
+        );
         let _ = crate::object::js_get_global_this();
         for (name, _, obj) in image_layouts() {
             let n = node_of(obj);
             assert!(!n.is_null(), "{name}: no node");
-            assert!((*n).image.is_null(), "{name}: image-born under a written ancestor");
+            assert!(
+                (*n).image.is_null(),
+                "{name}: image-born under a written ancestor"
+            );
         }
         // Each refused descendant holds what `build` makes over the written
         // ancestor (the D1 field-by-field compare; the written prototype
         // itself is past the lister, its shadow bit set).
         for (name, _, obj) in image_layouts().into_iter().skip(1) {
             let n = node_of(obj);
-            assert_eq!(image_verify::difference(n, (*n).desc), None, "{name}: desc is not the build");
+            assert_eq!(
+                image_verify::difference(n, (*n).desc),
+                None,
+                "{name}: desc is not the build"
+            );
         }
     });
 }
@@ -277,20 +330,33 @@ fn an_ancestor_write_after_birth_clears_the_images() {
         crate::object::js_object_set_field_by_name(ap, ka, 3.0);
         let named = crate::array::array_property_bag(ap as *const crate::array::ArrayHeader)
             as *const ObjectHeader;
-        assert!((*node_of(named)).image.is_null(), "Array.prototype kept its image after a program write");
+        assert!(
+            (*node_of(named)).image.is_null(),
+            "Array.prototype kept its image after a program write"
+        );
         for (name, _, obj) in &layouts[..2] {
-            assert!(!(*node_of(*obj)).image.is_null(), "{name}: lost its image to a sibling write");
+            assert!(
+                !(*node_of(*obj)).image.is_null(),
+                "{name}: lost its image to a sibling write"
+            );
         }
         let op = layouts[0].2 as *mut ObjectHeader;
         crate::object::own_override::as_builtin_definition(|| {
             crate::object::js_object_set_field_by_name(op, key("chainImageY"), 2.0)
         });
         for (name, _, obj) in &layouts {
-            assert!((*node_of(*obj)).image.is_null(), "{name}: kept its image after the write");
+            assert!(
+                (*node_of(*obj)).image.is_null(),
+                "{name}: kept its image after the write"
+            );
         }
         // The unwritten descendant holds what `build` makes over the writer.
         let fnode = node_of(layouts[1].2);
-        assert_eq!(image_verify::difference(fnode, (*fnode).desc), None, "Function.prototype desc is not the build");
+        assert_eq!(
+            image_verify::difference(fnode, (*fnode).desc),
+            None,
+            "Function.prototype desc is not the build"
+        );
     });
 }
 
@@ -314,24 +380,45 @@ fn filled_map_and_set_prototypes_have_their_spec_descriptors() {
             let p = crate::symbol::well_known_symbol(s);
             f64::from_bits(crate::value::JSValue::pointer(p as *const u8).bits())
         };
-        let get = |o: f64, k: &str| crate::value::js_get_property(o, k.as_ptr() as i64, k.len() as i64);
+        let get =
+            |o: f64, k: &str| crate::value::js_get_property(o, k.as_ptr() as i64, k.len() as i64);
         let is_true = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
         let same_text = |v: f64, s: &str| crate::string::js_string_equals_value(v, text(s)) != 0;
         // (key, method name | "get size" for the accessor | tag for @@toStringTag)
         let map: &[(&str, bool, &str)] = &[
-            ("constructor", false, "Map"), ("size", false, "get size"), ("clear", false, "clear"),
-            ("delete", false, "delete"), ("entries", false, "entries"), ("forEach", false, "forEach"),
-            ("get", false, "get"), ("has", false, "has"), ("keys", false, "keys"), ("set", false, "set"),
-            ("values", false, "values"), ("iterator", true, "entries"), ("toStringTag", true, "Map"),
+            ("constructor", false, "Map"),
+            ("size", false, "get size"),
+            ("clear", false, "clear"),
+            ("delete", false, "delete"),
+            ("entries", false, "entries"),
+            ("forEach", false, "forEach"),
+            ("get", false, "get"),
+            ("has", false, "has"),
+            ("keys", false, "keys"),
+            ("set", false, "set"),
+            ("values", false, "values"),
+            ("iterator", true, "entries"),
+            ("toStringTag", true, "Map"),
         ];
         let set: &[(&str, bool, &str)] = &[
-            ("constructor", false, "Set"), ("size", false, "get size"), ("union", false, "union"),
-            ("intersection", false, "intersection"), ("difference", false, "difference"),
-            ("symmetricDifference", false, "symmetricDifference"), ("isSubsetOf", false, "isSubsetOf"),
-            ("isSupersetOf", false, "isSupersetOf"), ("isDisjointFrom", false, "isDisjointFrom"),
-            ("add", false, "add"), ("clear", false, "clear"), ("delete", false, "delete"),
-            ("entries", false, "entries"), ("forEach", false, "forEach"), ("has", false, "has"),
-            ("keys", false, "values"), ("values", false, "values"), ("iterator", true, "values"),
+            ("constructor", false, "Set"),
+            ("size", false, "get size"),
+            ("union", false, "union"),
+            ("intersection", false, "intersection"),
+            ("difference", false, "difference"),
+            ("symmetricDifference", false, "symmetricDifference"),
+            ("isSubsetOf", false, "isSubsetOf"),
+            ("isSupersetOf", false, "isSupersetOf"),
+            ("isDisjointFrom", false, "isDisjointFrom"),
+            ("add", false, "add"),
+            ("clear", false, "clear"),
+            ("delete", false, "delete"),
+            ("entries", false, "entries"),
+            ("forEach", false, "forEach"),
+            ("has", false, "has"),
+            ("keys", false, "values"),
+            ("values", false, "values"),
+            ("iterator", true, "values"),
             ("toStringTag", true, "Set"),
         ];
         for (family, rows) in [("Map", map), ("Set", set)] {
@@ -346,14 +433,27 @@ fn filled_map_and_set_prototypes_have_their_spec_descriptors() {
                 assert!(!is_true(get(d, "enumerable")), "{family}.{k} enumerable");
                 assert!(is_true(get(d, "configurable")), "{family}.{k} configurable");
                 if k == "size" {
-                    assert_eq!(get(d, "set").to_bits(), crate::value::TAG_UNDEFINED, "{family}.size set");
-                    assert!(same_text(get(get(d, "get"), "name"), want), "{family}.size getter name");
+                    assert_eq!(
+                        get(d, "set").to_bits(),
+                        crate::value::TAG_UNDEFINED,
+                        "{family}.size set"
+                    );
+                    assert!(
+                        same_text(get(get(d, "get"), "name"), want),
+                        "{family}.size getter name"
+                    );
                 } else if k == "toStringTag" {
-                    assert!(!is_true(get(d, "writable")), "{family}[@@toStringTag] writable");
+                    assert!(
+                        !is_true(get(d, "writable")),
+                        "{family}[@@toStringTag] writable"
+                    );
                     assert!(same_text(get(d, "value"), want), "{family}[@@toStringTag]");
                 } else {
                     assert!(is_true(get(d, "writable")), "{family}.{k} writable");
-                    assert!(same_text(get(get(d, "value"), "name"), want), "{family}.{k} name");
+                    assert!(
+                        same_text(get(get(d, "value"), "name"), want),
+                        "{family}.{k} name"
+                    );
                 }
             }
             let alias = if family == "Map" { "entries" } else { "values" };
@@ -364,7 +464,11 @@ fn filled_map_and_set_prototypes_have_their_spec_descriptors() {
             );
         }
         let sp = crate::value::js_nanbox_pointer(born_prototype("Set") as i64);
-        assert_eq!(get(sp, "keys").to_bits(), get(sp, "values").to_bits(), "Set keys === values");
+        assert_eq!(
+            get(sp, "keys").to_bits(),
+            get(sp, "values").to_bits(),
+            "Set keys === values"
+        );
     });
 }
 
@@ -389,7 +493,8 @@ fn filled_family_prototypes_have_their_spec_descriptors() {
             let p = crate::symbol::well_known_symbol(s);
             f64::from_bits(crate::value::JSValue::pointer(p as *const u8).bits())
         };
-        let get = |o: f64, k: &str| crate::value::js_get_property(o, k.as_ptr() as i64, k.len() as i64);
+        let get =
+            |o: f64, k: &str| crate::value::js_get_property(o, k.as_ptr() as i64, k.len() as i64);
         let is_true = |v: f64| v.to_bits() == crate::value::TAG_TRUE;
         let same_text = |v: f64, s: &str| crate::string::js_string_equals_value(v, text(s)) != 0;
         for (family, rows) in family_fill_rows() {
@@ -403,20 +508,38 @@ fn filled_family_prototypes_have_their_spec_descriptors() {
                 let key = if symbol { sym(k) } else { text(k) };
                 let d = crate::object::js_object_get_own_property_descriptor(ov, key);
                 let enumerable = matches!(kind, b'w' | b'G');
-                assert_eq!(is_true(get(d, "enumerable")), enumerable, "{family}.{k} enumerable");
+                assert_eq!(
+                    is_true(get(d, "enumerable")),
+                    enumerable,
+                    "{family}.{k} enumerable"
+                );
                 assert!(is_true(get(d, "configurable")), "{family}.{k} configurable");
                 match kind {
                     b'g' | b'G' => {
-                        assert_eq!(get(d, "set").to_bits(), crate::value::TAG_UNDEFINED, "{family}.{k} set");
-                        assert!(same_text(get(get(d, "get"), "name"), want), "{family}.{k} getter name");
+                        assert_eq!(
+                            get(d, "set").to_bits(),
+                            crate::value::TAG_UNDEFINED,
+                            "{family}.{k} set"
+                        );
+                        assert!(
+                            same_text(get(get(d, "get"), "name"), want),
+                            "{family}.{k} getter name"
+                        );
                     }
                     b't' | b'd' => {
-                        assert_eq!(is_true(get(d, "writable")), kind == b'd', "{family}.{k} writable");
+                        assert_eq!(
+                            is_true(get(d, "writable")),
+                            kind == b'd',
+                            "{family}.{k} writable"
+                        );
                         assert!(same_text(get(d, "value"), want), "{family}.{k} value");
                     }
                     _ => {
                         assert!(is_true(get(d, "writable")), "{family}.{k} writable");
-                        assert!(same_text(get(get(d, "value"), "name"), want), "{family}.{k} name");
+                        assert!(
+                            same_text(get(get(d, "value"), "name"), want),
+                            "{family}.{k} name"
+                        );
                     }
                 }
             }
@@ -430,32 +553,61 @@ type FillRow = (&'static str, bool, u8, &'static str);
 /// each layout's key order.
 fn family_fill_rows() -> Vec<(&'static str, &'static [FillRow])> {
     vec![
-        ("RegExp", &[
-            ("constructor", false, b'm', "RegExp"), ("flags", false, b'g', "get flags"),
-            ("source", false, b'g', "get source"), ("global", false, b'g', "get global"),
-            ("ignoreCase", false, b'g', "get ignoreCase"), ("multiline", false, b'g', "get multiline"),
-            ("dotAll", false, b'g', "get dotAll"), ("sticky", false, b'g', "get sticky"),
-            ("unicode", false, b'g', "get unicode"), ("unicodeSets", false, b'g', "get unicodeSets"),
-            ("hasIndices", false, b'g', "get hasIndices"), ("exec", false, b'm', "exec"),
-            ("test", false, b'm', "test"), ("compile", false, b'm', "compile"),
-            ("toString", false, b'm', "toString"), ("match", true, b'm', "[Symbol.match]"),
-            ("search", true, b'm', "[Symbol.search]"), ("matchAll", true, b'm', "[Symbol.matchAll]"),
-            ("split", true, b'm', "[Symbol.split]"), ("replace", true, b'm', "[Symbol.replace]"),
-        ]),
-        ("TextDecoder", &[
-            ("constructor", false, b'm', "TextDecoder"), ("decode", false, b'w', "decode"),
-            ("encoding", false, b'G', "get encoding"), ("fatal", false, b'G', "get fatal"),
-            ("ignoreBOM", false, b'G', "get ignoreBOM"), ("toStringTag", true, b't', "TextDecoder"),
-        ]),
-        ("EventTarget", &[
-            ("constructor", false, b'm', "EventTarget"), ("addEventListener", false, b'w', "addEventListener"),
-            ("removeEventListener", false, b'w', "removeEventListener"),
-            ("dispatchEvent", false, b'w', "dispatchEvent"), ("toStringTag", true, b't', "EventTarget"),
-        ]),
-        ("Error", &[
-            ("constructor", false, b'm', "Error"), ("toString", false, b'm', "toString"),
-            ("name", false, b'd', "Error"), ("message", false, b'd', ""),
-        ]),
+        (
+            "RegExp",
+            &[
+                ("constructor", false, b'm', "RegExp"),
+                ("flags", false, b'g', "get flags"),
+                ("source", false, b'g', "get source"),
+                ("global", false, b'g', "get global"),
+                ("ignoreCase", false, b'g', "get ignoreCase"),
+                ("multiline", false, b'g', "get multiline"),
+                ("dotAll", false, b'g', "get dotAll"),
+                ("sticky", false, b'g', "get sticky"),
+                ("unicode", false, b'g', "get unicode"),
+                ("unicodeSets", false, b'g', "get unicodeSets"),
+                ("hasIndices", false, b'g', "get hasIndices"),
+                ("exec", false, b'm', "exec"),
+                ("test", false, b'm', "test"),
+                ("compile", false, b'm', "compile"),
+                ("toString", false, b'm', "toString"),
+                ("match", true, b'm', "[Symbol.match]"),
+                ("search", true, b'm', "[Symbol.search]"),
+                ("matchAll", true, b'm', "[Symbol.matchAll]"),
+                ("split", true, b'm', "[Symbol.split]"),
+                ("replace", true, b'm', "[Symbol.replace]"),
+            ],
+        ),
+        (
+            "TextDecoder",
+            &[
+                ("constructor", false, b'm', "TextDecoder"),
+                ("decode", false, b'w', "decode"),
+                ("encoding", false, b'G', "get encoding"),
+                ("fatal", false, b'G', "get fatal"),
+                ("ignoreBOM", false, b'G', "get ignoreBOM"),
+                ("toStringTag", true, b't', "TextDecoder"),
+            ],
+        ),
+        (
+            "EventTarget",
+            &[
+                ("constructor", false, b'm', "EventTarget"),
+                ("addEventListener", false, b'w', "addEventListener"),
+                ("removeEventListener", false, b'w', "removeEventListener"),
+                ("dispatchEvent", false, b'w', "dispatchEvent"),
+                ("toStringTag", true, b't', "EventTarget"),
+            ],
+        ),
+        (
+            "Error",
+            &[
+                ("constructor", false, b'm', "Error"),
+                ("toString", false, b'm', "toString"),
+                ("name", false, b'd', "Error"),
+                ("message", false, b'd', ""),
+            ],
+        ),
         // FAMILY_ROWS
     ]
 }

@@ -541,13 +541,19 @@ fn dying_cohort_beside_a_dead_parent(no_probe: bool) -> DeadParentProbe {
     let _guard = CopyingNurseryTestGuard::new(4);
     let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _promote = super::super::InPlacePromotionTestGuard::untraced();
-    let _sabotage =
-        bounded_probe_sabotage::Guard::arm(if no_probe { bounded_probe_sabotage::NO_PROBE } else { 0 });
+    let _sabotage = bounded_probe_sabotage::Guard::arm(if no_probe {
+        bounded_probe_sabotage::NO_PROBE
+    } else {
+        0
+    });
     cohort::seed_for_tests(0, 0, 0);
 
     const COUNT: usize = 6000;
     let leaf = rooted_young_strings(0, COUNT);
-    assert!(crate::arena::pointer_in_nursery(leaf), "premise: young population");
+    assert!(
+        crate::arena::pointer_in_nursery(leaf),
+        "premise: young population"
+    );
     old_parent_of_young_strings(64);
     assert!(
         remembered_coverage_page_count() > 0,
@@ -556,8 +562,11 @@ fn dying_cohort_beside_a_dead_parent(no_probe: bool) -> DeadParentProbe {
     // The cohort dies before the minor: only the dead parent names any of it.
     js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
 
-    let (probes, capped, untraced) =
-        (bounded_probes(), bounded_probes_capped(), untraced_promotion_cycles());
+    let (probes, capped, untraced) = (
+        bounded_probes(),
+        bounded_probes_capped(),
+        untraced_promotion_cycles(),
+    );
     promotion_record::begin_recording();
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     promotion_record::finish_recording();
@@ -591,8 +600,14 @@ fn dying_cohort_beside_a_dead_parent(no_probe: bool) -> DeadParentProbe {
 #[test]
 fn a_dying_cohort_beside_a_dead_parent_feeds_the_predictor_through_the_probe() {
     let r = dying_cohort_beside_a_dead_parent(false);
-    assert_eq!(r.probe_finished, 1, "the probe finished under its cap: {r:?}");
-    assert!(!r.in_place && !r.untraced, "the measured cohort is evacuated: {r:?}");
+    assert_eq!(
+        r.probe_finished, 1,
+        "the probe finished under its cap: {r:?}"
+    );
+    assert!(
+        !r.in_place && !r.untraced,
+        "the measured cohort is evacuated: {r:?}"
+    );
     assert!(
         r.predictor_after_minor
             .is_some_and(|p| p < super::super::PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
@@ -608,7 +623,10 @@ fn a_dying_cohort_beside_a_dead_parent_feeds_the_predictor_through_the_probe() {
 #[test]
 fn sabotaged_no_probe_leaves_the_dead_parent_cohort_unfed() {
     let r = dying_cohort_beside_a_dead_parent(true);
-    assert!(r.in_place && r.untraced, "premise: promoted untraced: {r:?}");
+    assert!(
+        r.in_place && r.untraced,
+        "premise: promoted untraced: {r:?}"
+    );
     assert_eq!(
         r.full_view,
         Some(survival::MinorView::DeadParent),

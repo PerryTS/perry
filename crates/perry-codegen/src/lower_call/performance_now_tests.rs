@@ -23,8 +23,9 @@ fn ir_of(source: &str, clock: bool) -> String {
 }
 
 fn calls_clock(ir: &str) -> bool {
-    ir.lines()
-        .any(|l| (l.contains("call ") || l.contains("invoke ")) && l.contains("@js_performance_now("))
+    ir.lines().any(|l| {
+        (l.contains("call ") || l.contains("invoke ")) && l.contains("@js_performance_now(")
+    })
 }
 
 const SOURCE: &str = "const t = performance.now();\nconsole.log(t >= 0);\n";
@@ -43,6 +44,9 @@ fn a_program_with_the_family_reads_the_property() {
 
 #[test]
 fn now_with_arguments_reads_the_property() {
-    let ir = ir_of("const t = performance.now(1);\nconsole.log(t >= 0);\n", true);
+    let ir = ir_of(
+        "const t = performance.now(1);\nconsole.log(t >= 0);\n",
+        true,
+    );
     assert!(!calls_clock(&ir), "{ir}");
 }

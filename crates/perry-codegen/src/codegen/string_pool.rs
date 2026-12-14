@@ -630,7 +630,11 @@ pub(super) fn emit_string_pool(
             // that record before main: no build, no mint, no root (the cell
             // is an immortal image object), no header image (a literal).
             if runtime_boxed_images {
-                blk.store(I64, &class_keys_cell_value(cell), &format!("@{global_name}"));
+                blk.store(
+                    I64,
+                    &class_keys_cell_value(cell),
+                    &format!("@{global_name}"),
+                );
             }
             continue;
         }

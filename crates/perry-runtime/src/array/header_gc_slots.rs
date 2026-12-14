@@ -242,7 +242,10 @@ pub(crate) unsafe fn fill_resolved_array_slot(
     // Born-old arrays still need the old->young edge; a scalar child skips by
     // shape before the old-gen classification runs (see the note in
     // `note_array_slot_layout_only`).
-    debug_assert!(!crate::gc::image_cells::is_image_cell(arr as usize), "array slot store: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(arr as usize),
+        "array slot store: image cell parent"
+    );
     if !crate::gc::barrier_scalar_child_skips(value_bits)
         && crate::arena::pointer_in_old_gen(arr as usize)
     {
@@ -279,7 +282,10 @@ pub(crate) unsafe fn note_array_slot_layout_only(
     // young arrays pay ~one cached compare.
     // A store the slot barrier would skip by shape anyway needs no old-gen
     // classification first.
-    debug_assert!(!crate::gc::image_cells::is_image_cell(arr as usize), "array slot store: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(arr as usize),
+        "array slot store: image cell parent"
+    );
     if !crate::gc::barrier_scalar_child_skips(value_bits)
         && crate::arena::pointer_in_old_gen(arr as usize)
     {
@@ -503,7 +509,10 @@ pub(crate) unsafe fn rebuild_array_layout_exact(arr: *mut ArrayHeader) {
 
 #[inline]
 pub(crate) unsafe fn replay_array_growth_write_barriers(arr: *mut ArrayHeader) {
-    debug_assert!(!crate::gc::image_cells::is_image_cell(arr as usize), "replay_array_growth_write_barriers: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(arr as usize),
+        "replay_array_growth_write_barriers: image cell parent"
+    );
     if arr.is_null() || !crate::arena::pointer_in_old_gen(arr as usize) {
         return;
     }

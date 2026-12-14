@@ -1107,8 +1107,7 @@ fn lower_relational_against_number(
         .call(DOUBLE, fallback_fn, &[(DOUBLE, l), (DOUBLE, r)]);
     let slow_bit = want_bit.then(|| {
         let bits = ctx.block().bitcast_double_to_i64(&slow_result);
-        ctx.block()
-            .icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
+        ctx.block().icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64)
     });
     let slow_pred = ctx.block().label.clone();
     ctx.block().br(&merge_l);
@@ -1470,9 +1469,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         op, left, right, ..
     } = expr
     {
-        if let Some(bit) = super::typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
-            lower_unfused(ctx, expr)
-        })? {
+        if let Some(bit) =
+            super::typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
+                lower_unfused(ctx, expr)
+            })?
+        {
             let tagged = ctx.block().select(
                 I1,
                 &bit,

@@ -257,7 +257,8 @@ pub(super) fn install_collection_proto_methods(
             // functions with equivalent behavior.
             f.value(p::KEYS, values_value);
             f.value(p::ITERATOR, values_value);
-            for (i, (name, info, captures_proto)) in set_methods::methods().into_iter().enumerate() {
+            for (i, (name, info, captures_proto)) in set_methods::methods().into_iter().enumerate()
+            {
                 let method = super::global_this::create_builtin_rest_method(
                     name,
                     info,

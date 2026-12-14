@@ -63,7 +63,10 @@ const fn program_array() -> ProgramArrayFixture {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_program")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
@@ -72,7 +75,10 @@ const fn program_array() -> ProgramArrayFixture {
 static mut PROGRAM_OBJECT: ProgramObjectFixture = program_object();
 
 #[used]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_program")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
@@ -105,7 +111,10 @@ const fn program_closure() -> ProgramClosureFixture {
 }
 
 #[used]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_program")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
@@ -225,16 +234,31 @@ fn a_program_cell_is_a_full_trace_root_iff_it_is_remembered() {
     let _cells = ProgramCells::take();
     let _quiet = quiet();
     let _verify = VerifyEvacuationTestGuard::on();
-    assert_eq!(program_full_roots(), 0, "an object on a static layout and an Array of numbers");
+    assert_eq!(
+        program_full_roots(),
+        0,
+        "an object on a static layout and an Array of numbers"
+    );
     crate::array::js_array_set_f64(arr_user(), 0, 2.0);
     prog_set("done", crate::value::TAG_TRUE);
-    assert_eq!(program_full_roots(), 0, "number and boolean stores make no visit");
+    assert_eq!(
+        program_full_roots(),
+        0,
+        "number and boolean stores make no visit"
+    );
     assert_eq!(program_remembered(), 0);
     crate::array::js_array_set_jsvalue(arr_user(), 0, young_payload("element"));
-    assert!(remembered(arr_header()), "a collectable element store remembers the Array");
+    assert!(
+        remembered(arr_header()),
+        "a collectable element store remembers the Array"
+    );
     assert_eq!(program_full_roots(), 1);
     assert_eq!(program_full_roots(), program_remembered());
-    for collector in [Collector::FullMarkSweep, Collector::EvacuatingMinor, Collector::BudgetedFull] {
+    for collector in [
+        Collector::FullMarkSweep,
+        Collector::EvacuatingMinor,
+        Collector::BudgetedFull,
+    ] {
         collect(collector);
         unsafe { assert_string_slot(arr_slot(0), "element") };
     }
@@ -323,7 +347,10 @@ fn program_store_before_arming_survives(knock: u8) -> bool {
     let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     let _knock = sabotage::Guard::arm(knock);
     prog_set("done", young_payload("before-arming"));
-    assert!(!remembered(prog_header()), "an unarmed barrier records nothing");
+    assert!(
+        !remembered(prog_header()),
+        "an unarmed barrier records nothing"
+    );
     collect(Collector::CopyingMinor);
     collect(Collector::FullMarkSweep);
     names_live_object(unsafe { *prog_done_slot() })
@@ -349,7 +376,10 @@ fn reprototype_program_object() {
             f64::from_bits(POINTER_TAG | proto),
         )
     };
-    assert!(unsafe { (*prog()).object.meta.is_null() }, "no meta record: no child stored");
+    assert!(
+        unsafe { (*prog()).object.meta.is_null() },
+        "no meta record: no child stored"
+    );
 }
 
 fn program_shape_survives(knock: u8) -> bool {
@@ -357,7 +387,11 @@ fn program_shape_survives(knock: u8) -> bool {
     let _quiet = quiet();
     let _knock = sabotage::Guard::arm(knock);
     reprototype_program_object();
-    assert_eq!(remembered(prog_header()), knock == 0, "the stamp remembers the cell");
+    assert_eq!(
+        remembered(prog_header()),
+        knock == 0,
+        "the stamp remembers the cell"
+    );
     collect(Collector::FullMarkSweep);
     collect(Collector::BudgetedFull);
     prog_get("value") == 1.0f64.to_bits()
@@ -382,7 +416,11 @@ fn program_shape_before_arming_survives(knock: u8) -> bool {
     reset_barrier_arming_for_tests();
     let _knock = sabotage::Guard::arm(knock);
     collect(Collector::CopyingMinor);
-    assert_eq!(remembered(prog_header()), knock == 0, "the reconstruct remembers the cell");
+    assert_eq!(
+        remembered(prog_header()),
+        knock == 0,
+        "the reconstruct remembers the cell"
+    );
     collect(Collector::FullMarkSweep);
     collect(Collector::FullMarkSweep);
     prog_get("value") == 1.0f64.to_bits()
@@ -442,7 +480,11 @@ fn overflow_storage_linked_into_a_program_object_survives_every_collector() {
     for collector in EVERY_COLLECTOR {
         collect(collector);
         for i in 0..24 {
-            assert_eq!(prog_get(&format!("k{i}")), (i as f64).to_bits(), "k{i} after {collector:?}");
+            assert_eq!(
+                prog_get(&format!("k{i}")),
+                (i as f64).to_bits(),
+                "k{i} after {collector:?}"
+            );
         }
         unsafe { assert_string_slot(prog_get("s"), "overflow-string") };
         assert_eq!(prog_get("value"), 1.0f64.to_bits());
@@ -454,7 +496,10 @@ fn array_path_keeps_child(op: impl FnOnce(u64), index: usize) {
     let _quiet = quiet();
     let _verify = VerifyEvacuationTestGuard::on();
     op(young_payload("array-path"));
-    assert!(remembered(arr_header()), "the store path remembers the program Array");
+    assert!(
+        remembered(arr_header()),
+        "the store path remembers the program Array"
+    );
     assert_eq!(
         unsafe { (*arr_header()).gc_flags } & GC_FLAG_FORWARDED,
         0,
@@ -484,9 +529,11 @@ fn a_push_within_capacity_into_a_program_array_is_remembered() {
 
 #[test]
 fn an_element_store_into_a_program_array_is_remembered() {
-    array_path_keeps_child(|bits| crate::array::js_array_set_jsvalue(arr_user(), 0, bits), 0);
+    array_path_keeps_child(
+        |bits| crate::array::js_array_set_jsvalue(arr_user(), 0, bits),
+        0,
+    );
 }
-
 
 /// Run `op` (a bulk write of a young string into the program Array) and
 /// report whether the cell was remembered and the child survived every
@@ -497,7 +544,10 @@ fn bulk_write_keeps_child(op: impl FnOnce(u64), index: usize, expect_remembered:
     let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     op(young_payload("bulk-path"));
     let is_remembered = remembered(arr_header());
-    assert_eq!(is_remembered, expect_remembered, "remembered after the bulk write");
+    assert_eq!(
+        is_remembered, expect_remembered,
+        "remembered after the bulk write"
+    );
     assert_eq!(
         unsafe { (*arr_header()).gc_flags } & GC_FLAG_FORWARDED,
         0,
@@ -573,17 +623,30 @@ fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
     let _quiet = quiet();
     let _verify = VerifyEvacuationTestGuard::on();
     let f = fn_user();
-    assert!(crate::closure::is_closure_ptr(f), "premise: the program cell is a function");
+    assert!(
+        crate::closure::is_closure_ptr(f),
+        "premise: the program cell is a function"
+    );
     let extra = crate::object::js_object_alloc(0, 1);
-    assert!(crate::arena::pointer_in_nursery(extra as usize), "premise: the value is young");
+    assert!(
+        crate::arena::pointer_in_nursery(extra as usize),
+        "premise: the value is young"
+    );
     crate::object::js_object_set_field_by_name(
         extra,
         key("tag"),
         f64::from_bits(young_payload("fn-extra")),
     );
-    crate::closure::closure_set_dynamic_prop(f, "extra", f64::from_bits(POINTER_TAG | extra as u64));
+    crate::closure::closure_set_dynamic_prop(
+        f,
+        "extra",
+        f64::from_bits(POINTER_TAG | extra as u64),
+    );
     crate::closure::closure_set_dynamic_prop(f, "n", 7.0);
-    assert!(remembered(fn_header()), "the bag install remembers the closure");
+    assert!(
+        remembered(fn_header()),
+        "the bag install remembers the closure"
+    );
     let check = |when: &str| unsafe {
         assert_eq!(
             crate::closure::props::bag_own_key_names(f),
@@ -591,14 +654,18 @@ fn an_own_property_on_a_program_closure_survives_forced_evacuation_and_full() {
             "own keys {when}"
         );
         let id = (*(f as *const ClosureHeader)).shape_id;
-        let record = crate::object::shapes::shape_record_of_receiver(id.0)
-            .expect("a keyed Function shape");
+        let record =
+            crate::object::shapes::shape_record_of_receiver(id.0).expect("a keyed Function shape");
         assert!(
             record.is_static_record(),
             "the keyed Function shape is an external carrier {when}"
         );
         let bag = crate::closure::props::shape_record(f).expect("the bag has a record");
-        assert_eq!(record.keys(), bag.keys(), "the closure's keys are its bag's {when}");
+        assert_eq!(
+            record.keys(),
+            bag.keys(),
+            "the closure's keys are its bag's {when}"
+        );
         let keys = record.keys() as usize;
         assert!(
             heap_objects().contains(&keys)
@@ -683,7 +750,10 @@ unsafe fn old_unreferenced_keys_array() -> *mut crate::array::ArrayHeader {
     promote_young_space_for_tests();
     let arr = (*root & POINTER_MASK) as *mut crate::array::ArrayHeader;
     *root = 1.0f64.to_bits();
-    assert!(!crate::arena::pointer_in_nursery(arr as usize), "premise: the keys array is old");
+    assert!(
+        !crate::arena::pointer_in_nursery(arr as usize),
+        "premise: the keys array is old"
+    );
     arr
 }
 
@@ -702,8 +772,14 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
         let keys = old_unreferenced_keys_array();
         let (sentinel, _) = alloc_old_test_object(0);
         crate::array::js_array_set_jsvalue(arr_user(), 0, ptr_bits(sentinel as usize));
-        assert!(remembered(arr_header()), "premise: the program Array is a root cell");
-        assert!(!remembered(prog_header()), "premise: the program object is not");
+        assert!(
+            remembered(arr_header()),
+            "premise: the program Array is a root cell"
+        );
+        assert!(
+            !remembered(prog_header()),
+            "premise: the program object is not"
+        );
         // A long old chain keeps the cycle marking while the stamp lands.
         let mut next = 1.0f64.to_bits();
         let mut tail = 0usize;
@@ -734,13 +810,18 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
             satb_marking() && is_marked(sentinel as usize) && !is_marked(tail),
             "premise: the root cells were taken and the full still marks"
         );
-        assert!(!is_marked(keys as usize), "premise: nothing marked names the keys array");
+        assert!(
+            !is_marked(keys as usize),
+            "premise: nothing marked names the keys array"
+        );
 
         {
             let _candidate = knock
                 .carrier_candidate
                 .then(crate::object::shapes::TestShapeYoungLogSuppression::new);
-            let _remember = knock.remember.then(|| sabotage::Guard::arm(sabotage::DYNAMIC));
+            let _remember = knock
+                .remember
+                .then(|| sabotage::Guard::arm(sabotage::DYNAMIC));
             crate::gc::barrier::satb::SATB_LOG_SABOTAGED.with(|s| s.set(knock.satb));
             crate::object::shapes::stamp_object_shape(prog_user() as *mut ObjectHeader, keys, 2, 2);
             crate::gc::barrier::satb::SATB_LOG_SABOTAGED.with(|s| s.set(false));
@@ -748,7 +829,10 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
         let stamped =
             crate::object::shapes::object_shape_descriptor(prog_user() as *mut ObjectHeader)
                 .expect("the stamp published a descriptor");
-        assert_eq!(stamped.keys, keys as u64, "premise: the program object carries the keys");
+        assert_eq!(
+            stamped.keys, keys as u64,
+            "premise: the program object carries the keys"
+        );
         let is_remembered = remembered(prog_header());
 
         let sweep = GcCyclePhase::Sweep.ffi_code();
@@ -758,12 +842,20 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
             }
             budgeted_step();
         }
-        assert_eq!(budgeted_phase(), sweep, "premise: the full reached its sweep");
+        assert_eq!(
+            budgeted_phase(),
+            sweep,
+            "premise: the full reached its sweep"
+        );
         let marked_at_sweep_entry = is_marked(keys as usize);
         complete_budgeted_gc_cycle();
         let keys_live_after = heap_objects().contains(&(keys as usize));
         drop(Box::from_raw(chain_root));
-        Restamp { remembered: is_remembered, marked_at_sweep_entry, keys_live_after }
+        Restamp {
+            remembered: is_remembered,
+            marked_at_sweep_entry,
+            keys_live_after,
+        }
     }
 }
 
@@ -771,7 +863,10 @@ fn restamp_in_open_full(knock: RestampKnock) -> Restamp {
 fn a_restamp_in_an_open_full_keeps_the_new_keys_through_the_sweep() {
     let r = restamp_in_open_full(RestampKnock::default());
     assert!(r.remembered, "the stamp remembers the program object");
-    assert!(r.marked_at_sweep_entry, "the new keys are marked at sweep entry");
+    assert!(
+        r.marked_at_sweep_entry,
+        "the new keys are marked at sweep entry"
+    );
     assert!(r.keys_live_after);
 }
 
@@ -786,13 +881,35 @@ fn a_restamp_in_an_open_full_keeps_the_new_keys_through_the_sweep() {
 #[test]
 fn restamp_twins() {
     let kept = |r: &Restamp| r.marked_at_sweep_entry && r.keys_live_after;
-    let r = restamp_in_open_full(RestampKnock { carrier_candidate: true, ..Default::default() });
-    assert!(r.remembered && kept(&r), "the carrier candidate log dropped");
-    let r = restamp_in_open_full(RestampKnock { satb: true, ..Default::default() });
-    assert!(r.remembered && kept(&r), "the remember alone keeps the keys");
-    let r = restamp_in_open_full(RestampKnock { remember: true, ..Default::default() });
-    assert!(!r.remembered && kept(&r), "the SATB pre-store alone keeps the keys");
-    let r = restamp_in_open_full(RestampKnock { satb: true, remember: true, ..Default::default() });
+    let r = restamp_in_open_full(RestampKnock {
+        carrier_candidate: true,
+        ..Default::default()
+    });
+    assert!(
+        r.remembered && kept(&r),
+        "the carrier candidate log dropped"
+    );
+    let r = restamp_in_open_full(RestampKnock {
+        satb: true,
+        ..Default::default()
+    });
+    assert!(
+        r.remembered && kept(&r),
+        "the remember alone keeps the keys"
+    );
+    let r = restamp_in_open_full(RestampKnock {
+        remember: true,
+        ..Default::default()
+    });
+    assert!(
+        !r.remembered && kept(&r),
+        "the SATB pre-store alone keeps the keys"
+    );
+    let r = restamp_in_open_full(RestampKnock {
+        satb: true,
+        remember: true,
+        ..Default::default()
+    });
     assert!(!r.remembered, "premise: the remember is knocked out");
     assert!(
         !r.marked_at_sweep_entry && !r.keys_live_after,

@@ -1549,7 +1549,10 @@ const fn array_cell() -> ArrayCellFixture {
 
 /// A CTEVAL program cell: only those grow (a realm cell is static).
 #[used]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_program")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
 #[cfg_attr(
     not(any(target_vendor = "apple", target_os = "windows")),
@@ -1651,7 +1654,9 @@ fn growing_an_image_array_installs_a_remembered_immortal_stub() {
     let mut in_realm = false;
     crate::value::addr_class::realm::for_each_cell(&mut |h| in_realm |= h == grow_header());
     assert!(!in_realm, "a program cell is not a realm cell");
-    assert!(!crate::value::addr_class::realm::is_image_object(grow_user() as usize));
+    assert!(!crate::value::addr_class::realm::is_image_object(
+        grow_user() as usize
+    ));
     assert!(unsafe { crate::value::addr_class::realm::header(grow_user() as usize) }.is_none());
     assert!(unsafe {
         crate::value::addr_class::try_read_tracked_gc_header(grow_user() as usize).is_some()
@@ -1753,22 +1758,42 @@ fn heal_image_holder(third: &str, knock: Option<u8>) -> usize {
     // Image to image: nothing collectable, so the holder is not remembered.
     unsafe {
         *done_slot() = stub_bits;
-        js_write_barrier_slot(POINTER_TAG | object_user() as u64, done_slot() as u64, stub_bits);
+        js_write_barrier_slot(
+            POINTER_TAG | object_user() as u64,
+            done_slot() as u64,
+            stub_bits,
+        );
     }
-    assert!(!crate::gc::image_cells::image_cell_remembered(object_header()));
+    assert!(!crate::gc::image_cells::image_cell_remembered(
+        object_header()
+    ));
     grow_image_array(third);
     unsafe {
         let read = *done_slot();
         assert_eq!(read, stub_bits);
-        assert_ne!((*grow_header()).gc_flags & GC_FLAG_FORWARDED, 0, "the holder names a stub");
+        assert_ne!(
+            (*grow_header()).gc_flags & GC_FLAG_FORWARDED,
+            0,
+            "the holder names a stub"
+        );
         let head = crate::array::js_array_forwarded_head((read & POINTER_MASK) as i64) as usize;
-        assert_eq!(head, forwarding_word(), "the resolver returns the live head");
+        assert_eq!(
+            head,
+            forwarding_word(),
+            "the resolver returns the live head"
+        );
         let _knock = knock.map(sabotage::Guard::arm);
         if *done_slot() == read {
             let healed = POINTER_TAG | head as u64;
             *done_slot() = healed;
-            assert!(parent_flags_may_need_remembering((*object_header()).gc_flags));
-            js_write_barrier_slot(POINTER_TAG | object_user() as u64, done_slot() as u64, healed);
+            assert!(parent_flags_may_need_remembering(
+                (*object_header()).gc_flags
+            ));
+            js_write_barrier_slot(
+                POINTER_TAG | object_user() as u64,
+                done_slot() as u64,
+                healed,
+            );
         }
         head
     }
@@ -1794,11 +1819,17 @@ fn a_heal_into_an_image_holder_survives_every_collector() {
         );
         for _ in 0..2 {
             collect(collector);
-            assert!(holder_names_the_head(), "{collector:?}: the holder lost the head");
+            assert!(
+                holder_names_the_head(),
+                "{collector:?}: the holder lost the head"
+            );
             assert_head_live(&third);
         }
         collect(Collector::FullMarkSweep);
-        assert!(holder_names_the_head(), "{collector:?}: the holder lost the head in a full");
+        assert!(
+            holder_names_the_head(),
+            "{collector:?}: the holder lost the head in a full"
+        );
     }
 }
 
@@ -1812,9 +1843,15 @@ fn knockout_the_heal_barrier_leaves_the_image_holder_stale() {
     // The stale holder is the subject; the verifier would abort on it.
     let _verify_off = crate::gc::verify::PostCollectionVerifyOff::new();
     let healed = heal_image_holder("stale-holder", Some(sabotage::BARRIER));
-    assert!(!crate::gc::image_cells::image_cell_remembered(object_header()));
+    assert!(!crate::gc::image_cells::image_cell_remembered(
+        object_header()
+    ));
     collect(Collector::CopyingMinor);
-    assert_ne!(forwarding_word(), healed, "the copying minor moved the head");
+    assert_ne!(
+        forwarding_word(),
+        healed,
+        "the copying minor moved the head"
+    );
     assert!(
         !holder_names_the_head(),
         "with the heal barrier knocked out the holder should still name the moved-from head"
@@ -1827,7 +1864,11 @@ fn knockout_the_heal_barrier_leaves_the_image_holder_stale() {
 
 /// Does `bits` (a tagged pointer or a raw word) name a program cell address?
 fn names_program_image(bits: u64) -> bool {
-    let addr = if bits >> 48 == 0 { bits } else { bits & POINTER_MASK } as usize;
+    let addr = if bits >> 48 == 0 {
+        bits
+    } else {
+        bits & POINTER_MASK
+    } as usize;
     let (start, end) = crate::value::addr_class::program_image::bounds();
     addr >= start && addr < end
 }
@@ -1850,15 +1891,26 @@ fn a_worker_realm_never_sees_the_primary_program_cells() {
         evacuation.cell_count() <= realm_cells,
         "the copy sources realm cells only"
     );
-    assert_eq!(evacuation.forward(grow_user() as usize), None, "no copy of the program cell");
+    assert_eq!(
+        evacuation.forward(grow_user() as usize),
+        None,
+        "no copy of the program cell"
+    );
     assert_eq!(evacuation.forward(head), None);
     for copy in evacuation.copies() {
         let size = unsafe { (*copy).size } as usize;
         let mut at = copy as usize + GC_HEADER_SIZE;
         while at + 8 <= copy as usize + size {
             let bits = unsafe { std::ptr::read(at as *const u64) };
-            assert!(!names_program_image(bits), "a worker copy names a program cell: {bits:#x}");
-            assert_ne!(bits & POINTER_MASK, head as u64, "a worker copy names the primary's head");
+            assert!(
+                !names_program_image(bits),
+                "a worker copy names a program cell: {bits:#x}"
+            );
+            assert_ne!(
+                bits & POINTER_MASK,
+                head as u64,
+                "a worker copy names the primary's head"
+            );
             at += 8;
         }
     }
@@ -1871,8 +1923,14 @@ fn a_worker_realm_never_sees_the_primary_program_cells() {
     unsafe {
         let fresh = crate::array::js_array_push_jsvalue(fresh, 1.0f64.to_bits());
         let fresh = crate::array::js_array_push_jsvalue(fresh, 2.0f64.to_bits());
-        assert_eq!((*fresh).length, 2, "the worker's value is not the primary's grown one");
-        assert!(!crate::value::addr_class::program_image::contains(fresh as usize));
+        assert_eq!(
+            (*fresh).length,
+            2,
+            "the worker's value is not the primary's grown one"
+        );
+        assert!(!crate::value::addr_class::program_image::contains(
+            fresh as usize
+        ));
     }
     // The primary still sees its own grown value.
     assert_head_live("primary-push");

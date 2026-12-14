@@ -684,7 +684,9 @@ impl<'a> Gen<'a> {
                     let t = self.m.tok(TokKind::Builtin(ns));
                     let b = crate::family_reach::tok_bound(&self.m, t);
                     crate::family_reach::top_origin(&mut self.m, b, std::panic::Location::caller());
-                    let r = self.m.reason("process event handler (called by the runtime)");
+                    let r = self
+                        .m
+                        .reason("process event handler (called by the runtime)");
                     self.m.family_reach.top_call_reasons.insert(r);
                     self.to_sink(h, "process event handler (called by the runtime)");
                 }

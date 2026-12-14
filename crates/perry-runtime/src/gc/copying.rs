@@ -904,7 +904,11 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             let mut below_tams = 0usize;
             for &(start, end) in &coloured {
                 let tams = crate::arena::MarkBits::of(start).tams();
-                below_tams += if tams == 0 { end } else { tams.clamp(start, end) } - start;
+                below_tams += if tams == 0 {
+                    end
+                } else {
+                    tams.clamp(start, end)
+                } - start;
             }
             super::barrier::note_cycle_old_bit_birth_bytes(below_tams);
         }
@@ -1012,7 +1016,8 @@ fn probe_rollback_keeps_marks(bounded_probe: bool) -> bool {
     #[cfg(test)]
     {
         bounded_probe
-            && BOUNDED_PROBE_SABOTAGE.with(std::cell::Cell::get) == bounded_probe_sabotage::KEEP_MARKS
+            && BOUNDED_PROBE_SABOTAGE.with(std::cell::Cell::get)
+                == bounded_probe_sabotage::KEEP_MARKS
     }
     #[cfg(not(test))]
     {
@@ -1473,9 +1478,8 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let can_roll_back = may_speculate
         && ptrs.malloc_registry_empty_at_start
         && untraced_promotion_instrument_veto::<DIAGNOSTICS>().is_none();
-    let can_speculate = can_roll_back
-        && young_large_bytes == 0
-        && !crate::arena::young_owned_stores_may_exist();
+    let can_speculate =
+        can_roll_back && young_large_bytes == 0 && !crate::arena::young_owned_stores_may_exist();
     let speculate_first_cycle = can_speculate && super::should_attempt_first_cycle_promotion();
     let speculate_parent_probe = can_speculate
         && !super::should_promote_young_in_place()

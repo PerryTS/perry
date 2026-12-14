@@ -657,7 +657,11 @@ pub(crate) unsafe fn desc_difference(a: *const ChainDesc, b: *const ChainDesc) -
             )
         };
         if f(ea.add(i)) != f(eb.add(i)) {
-            return Some(format!("bucket {i}: {:?} != {:?}", f(ea.add(i)), f(eb.add(i))));
+            return Some(format!(
+                "bucket {i}: {:?} != {:?}",
+                f(ea.add(i)),
+                f(eb.add(i))
+            ));
         }
     }
     None

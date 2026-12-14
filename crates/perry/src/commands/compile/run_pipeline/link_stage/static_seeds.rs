@@ -147,11 +147,13 @@ pub(super) fn write_atom_image(
         .add_archives(runtime_archives)
         .then(|| census.entry_layout())
         .flatten()
-        .map(|(entry_bytes, entry_align)| perry_codegen::stubs::RuntimeAtoms {
-            bound: census.atoms_beyond(&keys),
-            entry_bytes,
-            entry_align,
-        });
+        .map(
+            |(entry_bytes, entry_align)| perry_codegen::stubs::RuntimeAtoms {
+                bound: census.atoms_beyond(&keys),
+                entry_bytes,
+                entry_align,
+            },
+        );
     let bytes = perry_codegen::stubs::generate_atom_image_object(
         &keys,
         verify,
@@ -186,11 +188,16 @@ impl AtomCensus {
     fn add_object<'d, R: object::ReadRef<'d>>(&mut self, file: &object::File<'d, R>) {
         use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
         let mut records = std::collections::HashMap::new();
-        for section in file
-            .sections()
-            .filter(|s| matches!(s.name(), Ok("perry_atoms" | "__perry_atoms" | ".perryatm$m")))
-        {
-            records.insert(section.index(), (section.size() / perry_abi::STATIC_ATOM_RECORD_BYTES, 0u64));
+        for section in file.sections().filter(|s| {
+            matches!(
+                s.name(),
+                Ok("perry_atoms" | "__perry_atoms" | ".perryatm$m")
+            )
+        }) {
+            records.insert(
+                section.index(),
+                (section.size() / perry_abi::STATIC_ATOM_RECORD_BYTES, 0u64),
+            );
         }
         if records.is_empty() {
             return;
@@ -209,7 +216,10 @@ impl AtomCensus {
                 continue;
             }
             *named += 1;
-            let bare = name.strip_prefix('_').filter(|n| n.starts_with("perry_atom_")).unwrap_or(name);
+            let bare = name
+                .strip_prefix('_')
+                .filter(|n| n.starts_with("perry_atom_"))
+                .unwrap_or(name);
             match bare.strip_prefix("perry_atom_").and_then(hex_spelling) {
                 Some(spelling) if spelling.len() > 1 => {
                     self.spellings.insert(spelling);
@@ -293,7 +303,11 @@ fn entry_layout_in<'d>(
     use object::{Object, ObjectSection, ObjectSymbol};
     let wanted = perry_abi::ATOM_ENTRY_LAYOUT_SYMBOL.as_bytes();
     let is_wanted = |name: &[u8]| name.strip_prefix(b"_").unwrap_or(name) == wanted;
-    let symbol = archive.symbols().ok()??.flatten().find(|s| is_wanted(s.name()))?;
+    let symbol = archive
+        .symbols()
+        .ok()??
+        .flatten()
+        .find(|s| is_wanted(s.name()))?;
     let member = archive.member(symbol.offset()).ok()?;
     let (offset, size) = member.file_range();
     let object = object::File::parse(data.range(offset, size)).ok()?;
@@ -343,14 +357,23 @@ mod atom_census_tests {
     #[test]
     fn atoms_beyond_the_entries_count_each_spelling_once() {
         let mut census = AtomCensus::default();
-        for s in [&b"length"[..], b"name", b"other", b"\x01well_known_iterator"] {
+        for s in [
+            &b"length"[..],
+            b"name",
+            b"other",
+            b"\x01well_known_iterator",
+        ] {
             census.spellings.insert(s.to_vec());
         }
         census.unnamed = 2;
-        let keys: std::collections::BTreeSet<(bool, Vec<u8>)> =
-            [(false, b"length".to_vec()), (true, b"length".to_vec()), (false, b"name".to_vec()), (false, b"x".to_vec())]
-                .into_iter()
-                .collect();
+        let keys: std::collections::BTreeSet<(bool, Vec<u8>)> = [
+            (false, b"length".to_vec()),
+            (true, b"length".to_vec()),
+            (false, b"name".to_vec()),
+            (false, b"x".to_vec()),
+        ]
+        .into_iter()
+        .collect();
         assert_eq!(census.atoms_beyond(&keys), 2 + 2);
     }
 

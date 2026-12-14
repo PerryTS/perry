@@ -930,8 +930,10 @@ impl Visit for Scan {
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
         // `createDebug[key] = env[key]`: a plain store names no value.
-        if let (ast::AssignOp::Assign, ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m))) =
-            (a.op, &a.left)
+        if let (
+            ast::AssignOp::Assign,
+            ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m)),
+        ) = (a.op, &a.left)
         {
             self.member_parts(m);
             a.right.visit_with(self);

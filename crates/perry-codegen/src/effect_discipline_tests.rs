@@ -42,9 +42,7 @@ fn memory_attribute(text: &str) -> Option<&'static str> {
 const CORPUS: [(&str, &str); 3] = [
     (
         "merged_root",
-        include_str!(
-            "../../../tests/parity/language/class/test_gap_gc_merged_root_relocation.ts"
-        ),
+        include_str!("../../../tests/parity/language/class/test_gap_gc_merged_root_relocation.ts"),
     ),
     (
         "push_loop",
@@ -71,7 +69,10 @@ fn corpus_ir(target: &str) -> Vec<(String, String)> {
                 .unwrap_or_else(|e| panic!("{name}: lower: {e:?}"));
             let bytes = crate::compile_module(&module, ir_opts(target, true))
                 .unwrap_or_else(|e| panic!("{name}: codegen for {target}: {e:#}"));
-            (format!("{name} [{target}]"), String::from_utf8(bytes).unwrap())
+            (
+                format!("{name} [{target}]"),
+                String::from_utf8(bytes).unwrap(),
+            )
         })
         .collect()
 }
@@ -223,8 +224,10 @@ fn a_leaf_call_to_a_defined_function_reaches_no_collecting_call() {
                     callee.starts_with("perry_birth_"),
                     "{program}: leaf call of `{callee}`, which makes collecting calls {collecting:?}\n{line}"
                 );
-                let groups: Vec<&str> =
-                    header.split_whitespace().filter(|t| t.starts_with('#')).collect();
+                let groups: Vec<&str> = header
+                    .split_whitespace()
+                    .filter(|t| t.starts_with('#'))
+                    .collect();
                 let noinline = header.split_whitespace().any(|t| t == "noinline")
                     || ir.lines().any(|l| {
                         l.strip_prefix("attributes ")
@@ -234,13 +237,19 @@ fn a_leaf_call_to_a_defined_function_reaches_no_collecting_call() {
                                     && attrs.split_whitespace().any(|t| t == "noinline")
                             })
                     });
-                assert!(noinline, "{program}: birth helper `{callee}` is not noinline: {header}");
+                assert!(
+                    noinline,
+                    "{program}: birth helper `{callee}` is not noinline: {header}"
+                );
                 assert!(
                     first_arg.starts_with("ptr ") && !first_arg.ends_with(" null"),
                     "{program}: leaf birth call without a raw pointer: {line}"
                 );
             }
         }
-        assert!(leaf_calls > 0, "{target}: the corpus has no leaf call of a defined function");
+        assert!(
+            leaf_calls > 0,
+            "{target}: the corpus has no leaf call of a defined function"
+        );
     }
 }

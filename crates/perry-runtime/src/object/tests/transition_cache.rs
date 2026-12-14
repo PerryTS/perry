@@ -264,7 +264,10 @@ fn transition_cache_growth_never_reads_a_weak_pointer_key() {
         );
     }
     assert!(cache.bits() > start_bits, "the inserts grew the cache");
-    assert!(!held(STALE_KEY as u64), "a growth drops a pointer-namespace edge");
+    assert!(
+        !held(STALE_KEY as u64),
+        "a growth drops a pointer-namespace edge"
+    );
     let kept = content_ids.iter().filter(|&&id| held(id)).count();
     assert!(
         kept * 2 > content_ids.len(),

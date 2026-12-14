@@ -95,7 +95,8 @@ impl AtomTable {
                 PERRY_ASCII_CHARS.0.len() + image.count as usize,
             );
             let (ascii_slots, entry_slots) = slot_of.split_at(PERRY_ASCII_CHARS.0.len());
-            for ((byte, &string), &slot) in PERRY_ASCII_CHARS.0.iter().enumerate().zip(ascii_slots) {
+            for ((byte, &string), &slot) in PERRY_ASCII_CHARS.0.iter().enumerate().zip(ascii_slots)
+            {
                 // GC_STORE_AUDIT(ROOT): as `place_new`: an immutable, non-moving image string; no GC allocation.
                 slots[slot as usize] = AtomEntry::new(atom_hash(&[byte as u8]), string);
             }
@@ -174,14 +175,20 @@ impl AtomTable {
         let mut computed = Self::new();
         computed.seed_program_names();
         if let Err(difference) = self.same_atoms_as(&computed) {
-            eprintln!("Perry internal error: the atom image differs from the sections: {difference}");
+            eprintln!(
+                "Perry internal error: the atom image differs from the sections: {difference}"
+            );
             std::process::abort();
         }
         eprintln!(
             "perry-seed-image: atoms verified ({} atoms, {} slots, {} storage)",
             self.len,
             self.slots.len(),
-            if self.slots.is_image() { "image" } else { "heap" }
+            if self.slots.is_image() {
+                "image"
+            } else {
+                "heap"
+            }
         );
     }
 }
@@ -431,7 +438,11 @@ mod tests {
     /// out against the other build's archive.
     fn other_build_layout() -> [u32; 2] {
         let pair = std::mem::size_of::<crate::codegen_abi::PerryAtomImageEntryV1>() as u32;
-        let size = if ATOM_ENTRY_LAYOUT[0] == pair { pair + ATOM_ENTRY_LAYOUT[1] } else { pair };
+        let size = if ATOM_ENTRY_LAYOUT[0] == pair {
+            pair + ATOM_ENTRY_LAYOUT[1]
+        } else {
+            pair
+        };
         assert_ne!(size, ATOM_ENTRY_LAYOUT[0]);
         [size, ATOM_ENTRY_LAYOUT[1]]
     }
@@ -499,7 +510,10 @@ mod tests {
                 let image = image_of_key_records(covered, None);
                 let mut seeded = AtomTable::new();
                 seeded.seed_from_image(image, &std::sync::atomic::AtomicBool::new(false));
-                assert!(!seeded.slots.is_image(), "no slot array: a table of its own");
+                assert!(
+                    !seeded.slots.is_image(),
+                    "no slot array: a table of its own"
+                );
                 seeded.same_atoms_as(&computed).unwrap();
                 computed.same_atoms_as(&seeded).unwrap();
                 let image_string = &LITERAL.string as *const StringHeader;
@@ -533,7 +547,10 @@ mod tests {
             let slots = image.slots as usize;
             let mut first = AtomTable::new();
             first.seed_from_image(image, &claimed);
-            assert!(first.slots.is_image(), "the first agent claims the slot array");
+            assert!(
+                first.slots.is_image(),
+                "the first agent claims the slot array"
+            );
             assert!(claimed.load(std::sync::atomic::Ordering::Relaxed));
             assert_eq!(first.slots.as_ptr() as usize, slots);
             assert_eq!(first.slots.len(), image.slot_count as usize);
@@ -541,14 +558,20 @@ mod tests {
             computed.same_atoms_as(&first).unwrap();
             let mut worker = AtomTable::new();
             worker.seed_from_image(image, &claimed);
-            assert!(!worker.slots.is_image(), "a later agent never touches the array");
+            assert!(
+                !worker.slots.is_image(),
+                "a later agent never touches the array"
+            );
             worker.same_atoms_as(&computed).unwrap();
 
             let other = image_laid_out(records, Some(runtime), other_build_layout());
             let other_flag = std::sync::atomic::AtomicBool::new(false);
             let mut placed = AtomTable::new();
             placed.seed_from_image(other, &other_flag);
-            assert!(!placed.slots.is_image(), "rows of another entry layout are never claimed");
+            assert!(
+                !placed.slots.is_image(),
+                "rows of another entry layout are never claimed"
+            );
             assert!(!other_flag.load(std::sync::atomic::Ordering::Relaxed));
             placed.same_atoms_as(&computed).unwrap();
             computed.same_atoms_as(&placed).unwrap();
@@ -568,11 +591,7 @@ mod tests {
     /// Entries of `table` whose string is neither an image string (an entry
     /// of `image_atoms`: the table computed from the sections) nor one of
     /// `own`, the strings the agent itself minted.
-    fn foreign_entries(
-        table: &[AtomEntry],
-        image_atoms: &AtomTable,
-        own: &[usize],
-    ) -> Vec<usize> {
+    fn foreign_entries(table: &[AtomEntry], image_atoms: &AtomTable, own: &[usize]) -> Vec<usize> {
         let image: std::collections::BTreeSet<usize> = image_atoms
             .slots
             .iter()
@@ -603,8 +622,13 @@ mod tests {
     /// build (SEEDEXT1).
     /// Returns (primary's atoms, worker table, its own atoms, computed, the
     /// claimed slot array as the primary abandoned it).
-    unsafe fn primary_outgrows_then_worker_is_born()
-    -> (Vec<usize>, AtomTable, Vec<usize>, AtomTable, &'static [AtomEntry]) {
+    unsafe fn primary_outgrows_then_worker_is_born() -> (
+        Vec<usize>,
+        AtomTable,
+        Vec<usize>,
+        AtomTable,
+        &'static [AtomEntry],
+    ) {
         let mut computed = AtomTable::new();
         computed.seed_program_names();
         let records = key_records().iter().filter(|s| !s.is_null()).count();
@@ -620,14 +644,18 @@ mod tests {
             primary.insert(0x9e37_79b9_0000 + i * 977, atom as *const StringHeader);
             primary_atoms.push(atom);
         }
-        assert!(primary.slots.is_image(), "the first run-time atoms fit the claimed array");
+        assert!(
+            primary.slots.is_image(),
+            "the first run-time atoms fit the claimed array"
+        );
         for i in 0..(image.slot_count as u64 * 2) {
             let atom = leaked_atom();
             primary.insert(0x1234_5678_0000 + i * 7919, atom as *const StringHeader);
             primary_atoms.push(atom);
         }
         assert!(!primary.slots.is_image(), "the primary resized to the heap");
-        let abandoned = std::slice::from_raw_parts(image.slots as *const AtomEntry, image.slot_count as usize);
+        let abandoned =
+            std::slice::from_raw_parts(image.slots as *const AtomEntry, image.slot_count as usize);
         let mut worker = AtomTable::new();
         worker.seed_from_image(image, &claimed);
         assert!(!worker.slots.is_image());
@@ -649,12 +677,21 @@ mod tests {
             let (primary_atoms, worker, own, computed, abandoned) =
                 primary_outgrows_then_worker_is_born();
             assert!(
-                abandoned.iter().any(|e| primary_atoms.contains(&e.string_ptr)),
+                abandoned
+                    .iter()
+                    .any(|e| primary_atoms.contains(&e.string_ptr)),
                 "the abandoned array still holds the primary's heap atoms (not zeroed)"
             );
             let foreign = foreign_entries(&worker.slots, &computed, &own);
-            assert!(foreign.is_empty(), "worker holds {} foreign atoms", foreign.len());
-            assert!(!worker.slots.iter().any(|e| primary_atoms.contains(&e.string_ptr)));
+            assert!(
+                foreign.is_empty(),
+                "worker holds {} foreign atoms",
+                foreign.len()
+            );
+            assert!(!worker
+                .slots
+                .iter()
+                .any(|e| primary_atoms.contains(&e.string_ptr)));
         }
     }
 
@@ -667,7 +704,11 @@ mod tests {
             let (_primary_atoms, _worker, own, computed, abandoned) =
                 primary_outgrows_then_worker_is_born();
             let foreign = foreign_entries(abandoned, &computed, &own);
-            assert!(foreign.is_empty(), "twin holds {} foreign atoms", foreign.len());
+            assert!(
+                foreign.is_empty(),
+                "twin holds {} foreign atoms",
+                foreign.len()
+            );
         }
     }
 
@@ -720,12 +761,24 @@ mod tests {
             })
             .join()
             .unwrap();
-            assert!(!worker_claimed.0, "a worker never places its table in the image's array");
-            assert!(worker_claimed.1, "the worker's copied table holds the program's atoms");
-            assert!(!claimed.load(std::sync::atomic::Ordering::Relaxed), "the worker left the claim flag clear");
+            assert!(
+                !worker_claimed.0,
+                "a worker never places its table in the image's array"
+            );
+            assert!(
+                worker_claimed.1,
+                "the worker's copied table holds the program's atoms"
+            );
+            assert!(
+                !claimed.load(std::sync::atomic::Ordering::Relaxed),
+                "the worker left the claim flag clear"
+            );
             let mut primary = AtomTable::new();
             primary.seed_from_image(image, claimed);
-            assert!(primary.slots.is_image(), "the primary still claims the slot array");
+            assert!(
+                primary.slots.is_image(),
+                "the primary still claims the slot array"
+            );
             assert!(claimed.load(std::sync::atomic::Ordering::Relaxed));
             primary.same_atoms_as(&computed).unwrap();
         }
@@ -734,10 +787,16 @@ mod tests {
     /// The runtime exports its entry layout under the name the driver reads.
     #[test]
     fn the_entry_layout_is_exported_under_the_abi_name() {
-        assert_eq!(crate::codegen_abi::ATOM_ENTRY_LAYOUT_SYMBOL, "perry_atom_entry_layout");
+        assert_eq!(
+            crate::codegen_abi::ATOM_ENTRY_LAYOUT_SYMBOL,
+            "perry_atom_entry_layout"
+        );
         assert_eq!(
             ATOM_ENTRY_LAYOUT,
-            [std::mem::size_of::<AtomEntry>() as u32, std::mem::align_of::<AtomEntry>() as u32]
+            [
+                std::mem::size_of::<AtomEntry>() as u32,
+                std::mem::align_of::<AtomEntry>() as u32
+            ]
         );
     }
 

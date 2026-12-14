@@ -28,15 +28,15 @@ mod set_cells;
 pub use set_cells::*;
 mod realm_cells;
 pub use realm_cells::*;
-pub mod layouts;
 pub mod facts;
+pub mod layouts;
 pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;
 pub use realm_phase::{
-    realm_accessor_global, realm_core_global, realm_data_global, realm_global_position, realm_rest_global,
-    realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS, REALM_REST_GLOBALS,
-    REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
+    realm_accessor_global, realm_core_global, realm_data_global, realm_global_position,
+    realm_rest_global, realm_value_global, REALM_CORE_GLOBALS, REALM_GLOBAL_KEYS,
+    REALM_REST_GLOBALS, REALM_REST_NAMES, REALM_UNBOUND_POISON, REALM_VALUE_GLOBALS,
 };
 
 /// `object::shapes::SHAPE_ID_BASE`: the first ShapeId.

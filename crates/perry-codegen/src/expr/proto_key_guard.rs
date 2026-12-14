@@ -110,7 +110,8 @@ fn emit_check(ctx: &mut FnCtx<'_>, value: &str) {
     let nine = ctx.block().icmp_eq(I32, &len, "9");
     ctx.block().cond_br(&nine, &call_l, &done_l);
     ctx.current_block = call_idx;
-    ctx.block().call_void("js_proto_key_guard", &[(DOUBLE, value)]);
+    ctx.block()
+        .call_void("js_proto_key_guard", &[(DOUBLE, value)]);
     ctx.block().br(&done_l);
     ctx.current_block = done_idx;
 }

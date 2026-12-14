@@ -49,7 +49,10 @@ fn is_marked(user: usize) -> bool {
 fn layout_of(identity: Id) -> (*const crate::object::layout_desc::PerryLayoutDesc, u32) {
     match identity {
         Id::Map => (rl::MAP_PROTOTYPE::desc(), rl::MAP_PROTOTYPE::WORD),
-        Id::EventTarget => (rl::EVENT_TARGET_PROTOTYPE::desc(), rl::EVENT_TARGET_PROTOTYPE::WORD),
+        Id::EventTarget => (
+            rl::EVENT_TARGET_PROTOTYPE::desc(),
+            rl::EVENT_TARGET_PROTOTYPE::WORD,
+        ),
         _ => unreachable!(),
     }
 }
@@ -68,7 +71,8 @@ unsafe fn filled_slots(
 }
 
 fn pointer_of(bits: u64) -> Option<usize> {
-    super::super::layout::layout_pointer_bearing_bits(bits).then_some((bits & POINTER_MASK) as usize)
+    super::super::layout::layout_pointer_bearing_bits(bits)
+        .then_some((bits & POINTER_MASK) as usize)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -276,7 +280,11 @@ fn lazy_birth_during_full(identity: Id, when: When, sabotaged: bool) -> bool {
 
 #[test]
 fn a_map_born_by_an_ask_after_its_constructor_was_traced_keeps_its_prototype_and_fills() {
-    assert!(lazy_birth_during_full(Id::Map, When::AfterHolderTraced, false));
+    assert!(lazy_birth_during_full(
+        Id::Map,
+        When::AfterHolderTraced,
+        false
+    ));
 }
 
 #[test]
@@ -286,7 +294,11 @@ fn a_map_born_by_an_ask_after_the_final_remark_keeps_its_prototype_and_fills() {
 
 #[test]
 fn an_event_target_born_by_realm_setup_after_the_roots_were_traced_keeps_its_prototype_and_fills() {
-    assert!(lazy_birth_during_full(Id::EventTarget, When::AfterHolderTraced, false));
+    assert!(lazy_birth_during_full(
+        Id::EventTarget,
+        When::AfterHolderTraced,
+        false
+    ));
 }
 
 #[test]

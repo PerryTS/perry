@@ -23,7 +23,10 @@ use super::*;
 // the walk like the linker's padding between cells.
 #[cfg(any(target_vendor = "apple", target_os = "windows", target_family = "wasm"))]
 #[used(linker)]
-#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_program"))]
+#[cfg_attr(
+    target_vendor = "apple",
+    unsafe(link_section = "__DATA,__perry_program")
+)]
 #[cfg_attr(target_os = "windows", unsafe(link_section = ".perryprog$m"))]
 #[cfg_attr(target_family = "wasm", unsafe(link_section = "perry_program"))]
 static mut PROGRAM_SECTION_SENTINEL: [u64; 1] = [0];

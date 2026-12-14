@@ -64,12 +64,7 @@ pub(crate) fn ensure_function_intrinsics() -> *mut ObjectHeader {
                 error_proto_bits: None,
                 typed_array_intrinsic_ctor: std::ptr::null_mut(),
             };
-            super::populate::birth_family(
-                identity.declaration(),
-                ctor,
-                true,
-                &mut state,
-            );
+            super::populate::birth_family(identity.declaration(), ctor, true, &mut state);
             let proto = loaded();
             crate::array::note_prototype_addr_row(identity, proto as usize);
             crate::object::builtin_proto::seal_built_intrinsic(

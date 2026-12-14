@@ -1755,8 +1755,7 @@ fn rewrite_expr(expr: &mut Expr, shared: &HashSet<LocalId>, index_uses: &HashSet
             // no appended captures, so all of its args are values.
             let first_capture = args.len().saturating_sub(*cap_args_appended as usize);
             for (i, a) in args.iter_mut().enumerate() {
-                if i >= first_capture
-                    && matches!(a, Expr::LocalGet(id) if index_uses.contains(id))
+                if i >= first_capture && matches!(a, Expr::LocalGet(id) if index_uses.contains(id))
                 {
                     continue; // auto-appended capture argument: keep the array handle
                 }

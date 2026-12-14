@@ -805,7 +805,11 @@ fn compile_target(
     )?;
     // A CTEVAL build compiles every module: the candidate set comes from
     // each module's codegen, which a cached object would skip.
-    let object_cache = ObjectCache::new(&ctx.cache_dir, cache_target_dir, cache_enabled && cteval.is_none());
+    let object_cache = ObjectCache::new(
+        &ctx.cache_dir,
+        cache_target_dir,
+        cache_enabled && cteval.is_none(),
+    );
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).

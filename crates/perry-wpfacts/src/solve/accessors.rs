@@ -766,7 +766,13 @@ impl Model {
             .iter()
             .map(|&(t, origin, k, act)| (origin, t, k, act))
             .collect();
-        let named_key = |a: Atom| if a == num && numeric { nk } else { Key::Named(a) };
+        let named_key = |a: Atom| {
+            if a == num && numeric {
+                nk
+            } else {
+                Key::Named(a)
+            }
+        };
         let mut take = |a: Atom, v: &[(Tok, Tok, ChainAct)]| {
             let k = named_key(a);
             pending.extend(v.iter().map(|&(t, origin, act)| (origin, t, k, act)));
@@ -776,7 +782,10 @@ impl Model {
                 take(a, v);
             }
         } else {
-            for a in [Some(key), (numeric && key != num).then_some(num)].into_iter().flatten() {
+            for a in [Some(key), (numeric && key != num).then_some(num)]
+                .into_iter()
+                .flatten()
+            {
                 if let Some(v) = self.visits_named.get(&a) {
                     take(a, v);
                 }

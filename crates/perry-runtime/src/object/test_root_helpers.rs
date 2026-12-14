@@ -137,15 +137,27 @@ pub(crate) fn test_realm_owned_root_snapshot() -> Vec<(&'static str, usize, u64)
         ("HTTP_METHODS_CACHE", HTTP_METHODS_CACHE.erase()),
         ("FS_CONSTANTS_CACHE", FS_CONSTANTS_CACHE.erase()),
         ("OS_CONSTANTS_CACHE", OS_CONSTANTS_CACHE.erase()),
-        ("OS_CONSTANTS_SIGNALS_CACHE", OS_CONSTANTS_SIGNALS_CACHE.erase()),
+        (
+            "OS_CONSTANTS_SIGNALS_CACHE",
+            OS_CONSTANTS_SIGNALS_CACHE.erase(),
+        ),
         ("OS_CONSTANTS_ERRNO_CACHE", OS_CONSTANTS_ERRNO_CACHE.erase()),
-        ("OS_CONSTANTS_PRIORITY_CACHE", OS_CONSTANTS_PRIORITY_CACHE.erase()),
-        ("OS_CONSTANTS_DLOPEN_CACHE", OS_CONSTANTS_DLOPEN_CACHE.erase()),
+        (
+            "OS_CONSTANTS_PRIORITY_CACHE",
+            OS_CONSTANTS_PRIORITY_CACHE.erase(),
+        ),
+        (
+            "OS_CONSTANTS_DLOPEN_CACHE",
+            OS_CONSTANTS_DLOPEN_CACHE.erase(),
+        ),
     ] {
         roots.push((name, slot.test_slot_addr(), slot.load(Ordering::Acquire)));
     }
     for (name, slot) in [
-        ("TYPED_ARRAY_INTRINSIC_PTR", TYPED_ARRAY_INTRINSIC_PTR.erase()),
+        (
+            "TYPED_ARRAY_INTRINSIC_PTR",
+            TYPED_ARRAY_INTRINSIC_PTR.erase(),
+        ),
         (
             "TYPED_ARRAY_INTRINSIC_PROTO_PTR",
             TYPED_ARRAY_INTRINSIC_PROTO_PTR.erase(),
@@ -172,7 +184,10 @@ pub(crate) fn test_realm_owned_root_snapshot() -> Vec<(&'static str, usize, u64)
             ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
         ),
         ("OBJECT_INTRINSIC_PTR", OBJECT_INTRINSIC_PTR.erase()),
-        ("OBJECT_INTRINSIC_PROTO_PTR", OBJECT_INTRINSIC_PROTO_PTR.erase()),
+        (
+            "OBJECT_INTRINSIC_PROTO_PTR",
+            OBJECT_INTRINSIC_PROTO_PTR.erase(),
+        ),
         ("LOCAL_STORAGE_PTR", LOCAL_STORAGE_PTR.erase()),
         ("SESSION_STORAGE_PTR", SESSION_STORAGE_PTR.erase()),
         (

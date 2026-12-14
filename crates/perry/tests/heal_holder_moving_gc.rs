@@ -116,12 +116,7 @@ fn healed_old_holders_keep_young_heads_through_moving_collections() {
 
     for (label, envs) in [
         ("default", &[][..]),
-        (
-            "forced evacuation",
-            &[
-                ("PERRY_GC_FORCE_EVACUATE", "1"),
-            ][..],
-        ),
+        ("forced evacuation", &[("PERRY_GC_FORCE_EVACUATE", "1")][..]),
     ] {
         let mut run = Command::new(&binary);
         run.env_remove("PERRY_GC_FORCE_EVACUATE")

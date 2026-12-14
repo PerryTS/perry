@@ -1232,12 +1232,17 @@ impl Model {
         if !published {
             self.fn_props_top.insert(t);
             let all = self.all_fields(t);
-            self.add_top_held(all, t, Some(crate::family_reach::TopBound::Propagated), |m| {
-                format!(
-                    "property of an escaped function: {}",
-                    m.reasons[reason as usize]
-                )
-            });
+            self.add_top_held(
+                all,
+                t,
+                Some(crate::family_reach::TopBound::Propagated),
+                |m| {
+                    format!(
+                        "property of an escaped function: {}",
+                        m.reasons[reason as usize]
+                    )
+                },
+            );
             self.add_prim(all, prim::ALL);
         }
         let w = self.node_l("escaped-store");
@@ -1471,13 +1476,18 @@ impl Model {
         }
         if wr {
             let any = self.any_key_node(t);
-            self.add_top_held(any, t, Some(crate::family_reach::TopBound::Propagated), |m| {
-                format!(
-                    "field of escaped {}: {}",
-                    m.tok_kind_word(t),
-                    m.reasons[reason as usize]
-                )
-            });
+            self.add_top_held(
+                any,
+                t,
+                Some(crate::family_reach::TopBound::Propagated),
+                |m| {
+                    format!(
+                        "field of escaped {}: {}",
+                        m.tok_kind_word(t),
+                        m.reasons[reason as usize]
+                    )
+                },
+            );
             self.add_prim(any, prim::ALL);
         }
         // Its buffer is what unknown code reads as `.buffer` (`VIEWED_BUFFER`).
@@ -1549,12 +1559,16 @@ impl Model {
                 // Unknown code may construct it with unknown arguments.
                 let ret = self.node_l("top-new");
                 let args_n = self.node_l("top-args");
-                self.add_top_bounded(args_n, Some(crate::family_reach::TopBound::Propagated), |m| {
-                    format!(
-                        "constructor args from unknown code: {}",
-                        m.reasons[reason as usize]
-                    )
-                });
+                self.add_top_bounded(
+                    args_n,
+                    Some(crate::family_reach::TopBound::Propagated),
+                    |m| {
+                        format!(
+                            "constructor args from unknown code: {}",
+                            m.reasons[reason as usize]
+                        )
+                    },
+                );
                 self.add_prim(args_n, prim::ALL);
                 let call = self.calls.len() as CallId;
                 self.calls.push(CallSite {
@@ -1955,7 +1969,10 @@ impl Model {
         for tm in 0..self.tmpls.len() as TmplId {
             let tpl = &self.tmpls[tm as usize];
             let keep = |v: &[Atom]| -> Vec<Atom> {
-                v.iter().copied().filter(|&a| !self.objproto_set_fails(tm, a)).collect()
+                v.iter()
+                    .copied()
+                    .filter(|&a| !self.objproto_set_fails(tm, a))
+                    .collect()
             };
             let (definite, inert) = (keep(&tpl.definite), keep(&tpl.inert_definite));
             if definite.len() == tpl.definite.len() && inert.len() == tpl.inert_definite.len() {

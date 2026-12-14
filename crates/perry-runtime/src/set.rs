@@ -1310,11 +1310,9 @@ pub unsafe extern "C-unwind" fn js_readonly_set_has(receiver: f64, value: f64) -
         ) && !crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
             raw as usize,
             crate::gc::GC_TYPE_SET,
-        )
-            && crate::object::builtin_proto::pristine(
-                crate::object::builtin_proto::BuiltinProto::Set,
-            )
-        {
+        ) && crate::object::builtin_proto::pristine(
+            crate::object::builtin_proto::BuiltinProto::Set,
+        ) {
             return f64::from_bits(
                 crate::value::JSValue::bool(set_has_resolved(raw, value) != 0).bits(),
             );

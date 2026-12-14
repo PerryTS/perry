@@ -118,7 +118,10 @@ pub(crate) unsafe fn fn_sym_delete(ptr: usize, symbol: usize) -> bool {
 /// The function's own symbol slot (`own_symbol_slot` on its store).
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_slot(ptr: usize, symbol: f64) -> Option<crate::symbol::OwnSymbolSlot> {
-    crate::symbol::own_symbol_slot(crate::value::js_nanbox_pointer(born_bag_of(ptr) as i64), symbol)
+    crate::symbol::own_symbol_slot(
+        crate::value::js_nanbox_pointer(born_bag_of(ptr) as i64),
+        symbol,
+    )
 }
 
 /// Does the function's store own `symbol`?

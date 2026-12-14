@@ -412,10 +412,10 @@ mod wasm_instance_state;
 mod web_button;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 mod web_ffi;
-#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
-pub mod web_state;
 #[cfg(target_os = "wasi")]
 pub mod web_host;
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+pub mod web_state;
 pub mod web_storage;
 #[cfg(target_os = "wasi")]
 mod web_system;

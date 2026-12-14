@@ -1103,13 +1103,18 @@ fn ext_guard_closure() -> (usize, u32, u32) {
     let mut traced = Vec::new();
     // SAFETY: a live closure cell.
     unsafe {
-        crate::gc::image_cells::visit_cell_slots_raw(h as *mut crate::gc::GcHeader, &mut |slot, _, own| {
-            if own {
-                traced.push(slot - h);
-            }
-        });
+        crate::gc::image_cells::visit_cell_slots_raw(
+            h as *mut crate::gc::GcHeader,
+            &mut |slot, _, own| {
+                if own {
+                    traced.push(slot - h);
+                }
+            },
+        );
     }
-    let t = *traced.first().expect("a closure with a heap capture has a traced slot") as u32;
+    let t = *traced
+        .first()
+        .expect("a closure with a heap capture has a traced slot") as u32;
     (h, io, t)
 }
 

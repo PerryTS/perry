@@ -143,7 +143,9 @@ unsafe fn f64_object(
     (obj, words, strings)
 }
 
-unsafe fn record_of(obj: *const crate::object::ObjectHeader) -> crate::object::shapes::ShapeRecordRef {
+unsafe fn record_of(
+    obj: *const crate::object::ObjectHeader,
+) -> crate::object::shapes::ShapeRecordRef {
     crate::object::shapes::object_shape_record(obj).expect("fixture has a record")
 }
 
@@ -204,10 +206,16 @@ fn each_leaf_condition_alone_forces_a_queue() {
         // The control: the same fixture shape with every condition holding.
         let (control, _, _) = f64_object(15, &[]);
         note_external(control);
-        assert!(!copy_and_queued(control).0, "premise: the control is a leaf");
+        assert!(
+            !copy_and_queued(control).0,
+            "premise: the control is a leaf"
+        );
         let (any_lane, _, _) = f64_object(15, &[14]);
         note_external(any_lane);
-        assert!(copy_and_queued(any_lane).0, "(3) an Any lane is a pointer slot");
+        assert!(
+            copy_and_queued(any_lane).0,
+            "(3) an Any lane is a pointer slot"
+        );
         let (with_meta, _, _) = f64_object(15, &[]);
         crate::object::object_meta_ensure(
             crate::meta_obj_runtime_born!(with_meta),
@@ -219,13 +227,19 @@ fn each_leaf_condition_alone_forces_a_queue() {
         assert!(copy_and_queued(weak).0, "(1) a weak holder is scanned");
         let (arguments, _, _) = f64_object(15, &[]);
         (*header_from_user_ptr(arguments.cast()))._reserved |= crate::gc::OBJ_FLAG_ARGUMENTS;
-        assert!(copy_and_queued(arguments).0, "(2) an arguments tail is counted by size");
+        assert!(
+            copy_and_queued(arguments).0,
+            "(2) an arguments tail is counted by size"
+        );
         let (unrooted, _, _) = f64_object(17, &[]);
         assert!(
             !record_of(unrooted).keys_rooted_by_minor_table(),
             "premise: a fresh record nobody owns"
         );
-        assert!(copy_and_queued(unrooted).0, "(5) nothing roots its keys edge");
+        assert!(
+            copy_and_queued(unrooted).0,
+            "(5) nothing roots its keys edge"
+        );
     })
     .join()
     .unwrap();
@@ -285,7 +299,10 @@ fn a_minor_copies_an_unqueued_leaf_and_rewrites_its_parent() {
         let _ = gc_collect_minor();
         let parent_after = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         let leaf_after = (*fields_of(parent_after) & POINTER_MASK) as usize;
-        assert_ne!(leaf_after, leaf as usize, "the leaf moved and the slot was rewritten");
+        assert_ne!(
+            leaf_after, leaf as usize,
+            "the leaf moved and the slot was rewritten"
+        );
         for (i, word) in words.iter().enumerate() {
             assert_eq!(*fields_of(leaf_after).add(i), *word, "slot {i} copied");
         }
@@ -345,7 +362,10 @@ fn ignoring_the_top_lane_loses_the_child() {
         let child = (*fields_of(after).add(24) & POINTER_MASK) as usize;
         assert_ne!(child, strings[0], "control: a scanned slot is rewritten");
     }));
-    assert!(outcome.is_err(), "the sabotaged leaf must lose its child; got {outcome:?}");
+    assert!(
+        outcome.is_err(),
+        "the sabotaged leaf must lose its child; got {outcome:?}"
+    );
 }
 
 /// Promote `obj`'s block in place in a whole minor and report whether its
@@ -361,9 +381,8 @@ fn promoted_f64_receiver_notes_its_shape(n: u32, claim_rooted: bool, cross_check
     unsafe {
         let (obj, _, _) = f64_object(n, &[]);
         js_shadow_slot_set(0, ptr_bits(obj as usize));
-        let noted = || {
-            crate::object::shapes::old_generation_carrier_already_noted(Some(record_of(obj)))
-        };
+        let noted =
+            || crate::object::shapes::old_generation_carrier_already_noted(Some(record_of(obj)));
         assert!(!noted(), "premise: a fresh shape starts un-noted");
         {
             let _off = (!cross_check).then(leaf_cross_check::Off::arm);

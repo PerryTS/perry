@@ -69,8 +69,7 @@ fn a_multiply_chain_that_wraps_i64_declines_to_the_generic_path() {
         let mut command = Command::new(&output);
         command.current_dir(dir.path());
         if moving_gc {
-            command
-                .envs(gc_verify::SCHEDULED.run_env());
+            command.envs(gc_verify::SCHEDULED.run_env());
         }
         let run = command.output().expect("run binary");
         if moving_gc {

@@ -19,13 +19,16 @@ fn one(src: &str) -> ProgramFacts {
     let path = "t.ts".to_string();
     let module = perry_parser::parse_typescript(src, &fixture_source_path(&path)).expect("parses");
     let hir = perry_hir::lower_module(&module, "t", &fixture_source_path(&path)).expect("lowers");
-    crate::compute(&[(path, &hir)], &FactsConfig {
+    crate::compute(
+        &[(path, &hir)],
+        &FactsConfig {
             // DECISIONS 217: the Node treatment of a computed or copied
             // `__proto__` key (`--allow-computed-proto-writes`); the default is
             // `tests::computed_proto_writes`.
             computed_proto_writes: true,
             ..FactsConfig::default()
-        })
+        },
+    )
 }
 
 fn modules(mods: &[(&str, &str)]) -> ProgramFacts {

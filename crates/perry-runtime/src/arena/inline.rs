@@ -154,7 +154,12 @@ fn js_inline_arena_slow_alloc_body(
             arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
             super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
             arena.blocks[current].offset = offset;
-            super::allocators::quantum_tripped(offset, size, (*state).size, arena.blocks[current].bump_end)
+            super::allocators::quantum_tripped(
+                offset,
+                size,
+                (*state).size,
+                arena.blocks[current].bump_end,
+            )
         };
         if quantum_trip {
             crate::gc::gc_assist_quantum_trip();

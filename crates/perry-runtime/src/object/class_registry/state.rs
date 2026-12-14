@@ -1491,10 +1491,14 @@ pub(crate) fn reserved_global_builtin_parent_name(parent_id: u32) -> Option<&'st
         .iter()
         .find(|declaration| {
             declaration.prototype_class == Some(parent_id)
-                || declaration.instance_identity.as_ref().and_then(|identity| match identity {
-                    BuiltinInstanceIdentity::Class(id) => Some(*id),
-                    _ => None,
-                }) == Some(parent_id)
+                || declaration
+                    .instance_identity
+                    .as_ref()
+                    .and_then(|identity| match identity {
+                        BuiltinInstanceIdentity::Class(id) => Some(*id),
+                        _ => None,
+                    })
+                    == Some(parent_id)
         })
         .map(|declaration| declaration.name)
 }

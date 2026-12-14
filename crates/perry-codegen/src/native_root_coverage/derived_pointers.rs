@@ -108,7 +108,10 @@ fn the_run_receiver_handle_is_a_nonzero_offset_derived_pointer() {
         let sum = bodies(&ir, "sum");
         assert!(!sum.is_empty(), "{target}: no function `sum`");
         let handle = sum.iter().any(|body| !managed_arithmetic(body).is_empty());
-        assert!(handle, "{target}: `sum` has no run receiver handle; no subject");
+        assert!(
+            handle,
+            "{target}: `sum` has no run receiver handle; no subject"
+        );
         let derived: Vec<(&str, &str)> = sum
             .iter()
             .flat_map(|b| relocations(b))

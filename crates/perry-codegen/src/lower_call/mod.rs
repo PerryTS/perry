@@ -689,8 +689,7 @@ pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> R
     // `performance.now()` in a program that reads `performance` no other way
     // and links no perf_hooks family is the clock
     // (`CompileOptions::performance_now_is_clock`).
-    if ctx.performance_now_is_clock
-        && perry_hir::folded_call::global_performance_now(callee, args)
+    if ctx.performance_now_is_clock && perry_hir::folded_call::global_performance_now(callee, args)
     {
         return Ok(ctx
             .block()

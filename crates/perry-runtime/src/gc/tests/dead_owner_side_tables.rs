@@ -1044,8 +1044,14 @@ fn runtime_atom_in_image_storage_across_a_full(
         !crate::value::addr_class::is_static_string_address(atom),
         "premise: a run-time (heap) atom"
     );
-    assert!(crate::string::test_atom_storage().0, "premise: the table is in image storage");
-    assert!(crate::string::test_atom_table_names(atom), "premise: interned into the image");
+    assert!(
+        crate::string::test_atom_storage().0,
+        "premise: the table is in image storage"
+    );
+    assert!(
+        crate::string::test_atom_table_names(atom),
+        "premise: interned into the image"
+    );
     crate::string::sabotage_image_storage(sabotage);
     full_gc_with_no_block_persistence();
     crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
@@ -1067,8 +1073,14 @@ fn runtime_atom_in_image_storage_across_a_full(
 fn a_full_prunes_a_runtime_atom_in_image_storage_and_keeps_the_image_rows() {
     let (pruned, image, found) =
         runtime_atom_in_image_storage_across_a_full(crate::string::ImageStorageSabotage::None);
-    assert!(pruned, "the dead run-time atom's entry is cleared from image storage");
-    assert!(image, "the prune re-places in place: the table stays in image storage");
+    assert!(
+        pruned,
+        "the dead run-time atom's entry is cleared from image storage"
+    );
+    assert!(
+        image,
+        "the prune re-places in place: the table stays in image storage"
+    );
     assert!(found, "image-string entries are untouched and still found");
 }
 
@@ -1078,5 +1090,8 @@ fn sabotaged_sweep_skipping_image_storage_keeps_the_dead_entry() {
     let (pruned, _, _) = runtime_atom_in_image_storage_across_a_full(
         crate::string::ImageStorageSabotage::SweepSkipsImage,
     );
-    assert!(!pruned, "the twin must go red: the dead entry stays when image storage is skipped");
+    assert!(
+        !pruned,
+        "the twin must go red: the dead entry stays when image storage is skipped"
+    );
 }

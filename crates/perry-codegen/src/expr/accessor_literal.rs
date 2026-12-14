@@ -16,7 +16,6 @@
 //! object as `js_object_define_accessor` binds it
 //! (`js_object_literal_store_accessor`). Any other builder keeps its call.
 
-
 use anyhow::Result;
 use perry_hir::{Expr, Stmt};
 
@@ -127,9 +126,10 @@ fn plan<'a>(callee: &'a Expr, args: &'a [Expr]) -> Option<Plan<'a>> {
                         plan.keys.push(k.clone());
                         plan.kinds.push(b'd');
                     }
-                    ("js_object_define_accessor", [Expr::LocalGet(t), Expr::String(k), get, set])
-                        if *t == o && pending.is_none() =>
-                    {
+                    (
+                        "js_object_define_accessor",
+                        [Expr::LocalGet(t), Expr::String(k), get, set],
+                    ) if *t == o && pending.is_none() => {
                         let half = |e: &Expr| match e {
                             Expr::Undefined => Some(false),
                             Expr::Closure { .. } if !mentions(e, o) && !frame_dependent(e) => {
@@ -180,7 +180,11 @@ fn plan<'a>(callee: &'a Expr, args: &'a [Expr]) -> Option<Plan<'a>> {
 }
 
 /// Lower `callee(args)` as the literal it builds, when it is one (module doc).
-pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Result<Option<String>> {
+pub(crate) fn try_lower(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<Option<String>> {
     let Some(plan) = plan(callee, args) else {
         return Ok(None);
     };

@@ -366,7 +366,10 @@ pub(crate) unsafe fn spill_copy_into_fresh(
     super::rebuild_array_layout_from_slots(spill);
     // The buffer is fresh; the program cell reaches overflow storage through
     // the barriered meta link above, never through this replay.
-    debug_assert!(!crate::gc::image_cells::is_image_cell(spill as usize), "spill_copy_into_fresh: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(spill as usize),
+        "spill_copy_into_fresh: image cell parent"
+    );
     if !crate::arena::pointer_in_old_gen(spill as usize) {
         for i in from..to {
             crate::gc::runtime_write_barrier_slot(

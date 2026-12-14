@@ -187,7 +187,9 @@ fn collection_prototypes_install_the_generic_locale_string_thunk() {
     // populate onto any object.
     for builtin in ["Map", "Set", "WeakMap", "WeakSet"] {
         let proto = if matches!(builtin, "Map" | "Set") {
-            let value = crate::JSValue::from_bits(crate::object::builtin_prototype_value(builtin).to_bits());
+            let value = crate::JSValue::from_bits(
+                crate::object::builtin_prototype_value(builtin).to_bits(),
+            );
             assert!(value.is_pointer(), "{builtin}.prototype must be born");
             value.as_pointer::<crate::object::ObjectHeader>().cast_mut()
         } else {
