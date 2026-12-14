@@ -768,7 +768,9 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // Born on `runtime_layouts::TYPED_ARRAY_PROTOTYPE` when the realm reaches
     // it (filled slot by slot below, R-DECL-FILL), else an ordinary object its
     // installers define.
-    let proto = if crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::defined() {
+    let proto = if crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::defined()
+        && crate::typedarray_hook_slots::typed_array_proto_fill_installed()
+    {
         // SAFETY: a registered runtime descriptor with the default prototype,
         // in this no-move window.
         unsafe { crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::desc(), 0); realm { "%TypedArray%.prototype", members = { constructor; buffer = accessor(get = "%TypedArray%.prototype.buffer.<get>"); byteLength = accessor(get = "%TypedArray%.prototype.byteLength.<get>"); byteOffset = accessor(get = "%TypedArray%.prototype.byteOffset.<get>"); length = accessor(get = "%TypedArray%.prototype.length.<get>"); entries; keys; values; at; copyWithin; every; fill; filter; find; findIndex; findLast; findLastIndex; forEach; includes; indexOf; join; lastIndexOf; map; reverse; reduce; reduceRight; set; slice; some; sort; subarray; toReversed; toSorted; with; toLocaleString; toString = ref(Array.prototype.toString); [Symbol.toStringTag] = accessor(get = "%TypedArray%.prototype[\"@@toStringTag\"].<get>"); [Symbol.iterator] = ref("%TypedArray%.prototype.values"); }, births = ["%ArrayIteratorPrototype%", ArrayBuffer]; } } }
