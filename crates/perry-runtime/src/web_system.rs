@@ -1,16 +1,18 @@
-//! `perry/system` for `--target web-runtime`, behaving as the legacy `--target web`
-//! runtime does. Preferences and keychain are `localStorage` entries; the rest asks
-//! the page ([`crate::web_host`]) and does nothing under any other host.
+//! `perry/system` for `--target web-runtime`, returning what the native hosts
+//! return. Preferences and keychain are `localStorage` entries; the rest asks the
+//! page ([`crate::web_host`]) and does nothing under any other host.
 //!
 //! A `Str` argument arrives as a `StringHeader` address in an `i64`.
 
 use crate::gc::RuntimeHandleScope;
+use crate::value::JSValue;
 use crate::web_host::{self, put};
 use crate::web_storage::{self, js_string};
 
 const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
-/// The legacy runtime's prefix for keychain entries.
 const KEYCHAIN_PREFIX: &str = "__pk_";
+/// `localStorage` holds only strings, so a numeric preference has its own entry.
+const NUMBER_PREFIX: &str = "__pn_";
 
 fn read(string: i64) -> String {
     js_string(crate::value::js_nanbox_string(string))
@@ -33,12 +35,17 @@ fn ask(op: u8, strings: &[&str]) -> Vec<u8> {
 }
 
 fn get(key: &str) -> f64 {
-    boxed(&web_storage::local_get(key).unwrap_or_default())
+    web_storage::local_get(key).map_or(UNDEFINED, |value| boxed(&value))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_get(key: i64) -> f64 {
-    get(&read(key))
+    let key = read(key);
+    let number = web_storage::local_get(&(NUMBER_PREFIX.to_owned() + &key));
+    match number.and_then(|number| number.parse().ok()) {
+        Some(number) => number,
+        None => get(&key),
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -47,7 +54,16 @@ pub extern "C" fn perry_system_preferences_set(key: i64, value: f64) {
     let scope = RuntimeHandleScope::new();
     // The first storage access allocates.
     let value = scope.root_nanbox_f64(value);
-    web_storage::local_set(&key, value.get_nanbox_f64());
+    let kind = JSValue::from_bits(value.get_nanbox_f64().to_bits());
+    let numbered = NUMBER_PREFIX.to_owned() + &key;
+    let (store, drop) = if kind.is_number() {
+        (&numbered, &key)
+    } else {
+        (&key, &numbered)
+    };
+    // In this order a full quota leaves the old value.
+    web_storage::local_set(store, value.get_nanbox_f64());
+    web_storage::local_remove(drop);
 }
 
 #[unsafe(no_mangle)]
@@ -103,8 +119,7 @@ pub extern "C" fn perry_system_notification_send(title: i64, body: i64) {
     ask(web_host::NOTIFY, &[&read(title), &read(body)]);
 }
 
-// The rest the legacy runtime does not implement either: no effect, no callback,
-// `undefined` where the return type can carry it and an empty string where not.
+// The web has no counterpart for the rest.
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_register_remote(_callback: f64) {}
@@ -123,12 +138,19 @@ pub extern "C" fn perry_system_notification_cancel(_id: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_locale() -> i64 {
-    new_string("")
+    // The language alone, at most two letters, as the native hosts cut it.
+    let reply = ask(web_host::LOCALE, &[]);
+    let language: String = String::from_utf8_lossy(&reply)
+        .chars()
+        .take_while(|&c| c != '-')
+        .take(2)
+        .collect();
+    new_string(if language.is_empty() { "en" } else { &language })
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_device_model() -> i64 {
-    new_string("")
+    new_string(&String::from_utf8_lossy(&ask(web_host::DEVICE_MODEL, &[])))
 }
 
 #[unsafe(no_mangle)]
@@ -144,17 +166,25 @@ pub extern "C" fn perry_system_audio_start() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {}
 
+// The meters read as a native host's do before `audioStart`.
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
-    UNDEFINED
+    0.0
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
-    UNDEFINED
+    0.0
 }
 
+/// `count` levels of silence, capped at the native ring's 256.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_waveform(_count: f64) -> f64 {
-    UNDEFINED
+pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
+    let count = (count as usize).min(256) as u32;
+    let waveform = crate::array::js_array_alloc(count);
+    for _ in 0..count {
+        crate::array::js_array_push_f64(waveform, 0.0);
+    }
+    crate::value::js_nanbox_pointer(waveform as i64)
 }

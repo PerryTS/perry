@@ -18,7 +18,10 @@ links it on every PR.
 Start capturing audio from the device microphone. Returns `1` on success, `0`
 on failure (permission denied, no microphone, etc.).
 
-On platforms that require permission (iOS, Android, Web), the system
+`--target web-runtime` does not capture yet: `audioStart()` returns `0` and the
+meters read silence.
+
+On platforms that require permission (iOS, Android), the system
 permission dialog is shown automatically.
 
 ### `audioStop()`
@@ -94,7 +97,7 @@ then start the file writer.
 | Android | AudioRecord (JNI) | RECORD_AUDIO permission |
 | Linux | PulseAudio (libpulse-simple) | None (system-level) |
 | Windows | WASAPI (shared mode) | None |
-| Web | getUserMedia + AnalyserNode | Browser permission dialog |
+| Web (`--target web-runtime`) | not implemented | — |
 
 All platforms capture at 48 kHz mono and apply the same A-weighting filter
 (IEC 61672 standard, 3 cascaded biquad sections).
