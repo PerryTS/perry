@@ -14,6 +14,7 @@ mod canvas;
 pub(crate) mod chrome;
 mod dom;
 pub(crate) mod events;
+mod forms;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -37,6 +38,7 @@ enum Kind {
     Text,
     Column,
     Image,
+    DateField,
 }
 
 #[derive(Clone, Copy)]
