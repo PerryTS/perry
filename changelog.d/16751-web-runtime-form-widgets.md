@@ -1,0 +1,1 @@
+`--target web-runtime` now links the rest of the `perry/ui` form widgets: `WheelPicker`, `RadioGroup` and the picker get/set calls, `DatePicker`, `Label`, `Image(url)`, `Disclosure`, `BloomView`, `textareaGetString`/`textareaSetString`, `textfieldSetInputType`, `progressviewSetValue`, `toggleSetState`, `stateBindSlider` and `stateBindToggle`.

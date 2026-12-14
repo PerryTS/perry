@@ -49,7 +49,11 @@ struct State {
     labels: Vec<Rc<Label>>,
     visibility: Vec<Visibility>,
     rows: Vec<Rows>,
+    widgets: Vec<Bound>,
 }
+
+/// A widget that follows a state's later writes, as `(handle, writer)`.
+type Bound = (i64, fn(i64, f64));
 
 #[derive(Default)]
 struct Registry {
@@ -143,11 +147,12 @@ pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
-    let Some((labels, visibility, rows, listeners)) = with_registry_mut(|ui| {
+    let Some((labels, widgets, visibility, rows, listeners)) = with_registry_mut(|ui| {
         let state = ui.states.get_mut(&handle)?;
         state.value = value;
         Some((
             state.labels.len(),
+            state.widgets.len(),
             state.visibility.len(),
             state.rows.len(),
             state.listeners.len(),
@@ -162,6 +167,9 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     let argument = scope.root_nanbox_f64(value);
     for index in 0..labels {
         render(handle, index);
+    }
+    for index in 0..widgets {
+        render_widget(handle, index);
     }
     for index in 0..visibility {
         render_visibility(handle, index);
@@ -459,6 +467,25 @@ fn render_rows(handle: i64, index: usize) {
         return;
     };
     (rows.emit)(rows.container, render, current);
+}
+
+/// Binding moves nothing: the widget takes each value written from now on.
+pub(crate) fn bind_widget(handle: i64, widget: i64, emit: fn(i64, f64)) {
+    with_registry_mut(|ui| {
+        if let Some(state) = ui.states.get_mut(&handle) {
+            state.widgets.push((widget, emit));
+        }
+    });
+}
+
+fn render_widget(handle: i64, index: usize) {
+    let Some(((widget, emit), current)) = with_registry(|ui| {
+        let state = ui.states.get(&handle)?;
+        Some((*state.widgets.get(index)?, state.value))
+    }) else {
+        return;
+    };
+    emit(widget, current);
 }
 
 #[derive(Clone, Copy)]

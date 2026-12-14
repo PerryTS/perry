@@ -48,8 +48,18 @@ web-runtime also builds these, following the [shared semantics](semantics.md):
 
 - `SecureField` and `TextArea`, which report their whole text like `TextField`
   and accept `stateBindTextfield`.
-- `Picker` and `pickerAddItem`. The callback receives the selected index.
-- `ProgressView`, which is indeterminate.
+- `Picker`, `WheelPicker` and `RadioGroup`, each a drop-down list as on macOS,
+  with their add, get-selected and set-selected calls. The callback receives the
+  selected index.
+- `DatePicker`, a date input that reports `yyyy-MM-dd`, with
+  `datePickerSetDate` and `datePickerGetSelectedDate`.
+- `textareaSetString`, `textareaGetString`, `Label`, `Image(url, alt)`,
+  `Disclosure` (a titled section) and `BloomView` (a sized canvas).
+  `textfieldSetInputType` does nothing, as on the native backends.
+- `ProgressView`, indeterminate until `progressviewSetValue`, and
+  `toggleSetState`.
+- `stateBindSlider` and `stateBindToggle`, which move the widget on each later
+  write to the state.
 - `Section`, `ZStack`, and `ScrollView` with `scrollviewSetChild`, which
   replaces the previous content.
 - `ImageSymbol`, which draws `symbols/<name>.svg` from beside the page in the

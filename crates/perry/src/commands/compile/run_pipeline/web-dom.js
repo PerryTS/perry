@@ -566,7 +566,10 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     },
     perry_dom_set_property(node, name, length, value) {
       const element = uiGet(node);
-      if (element) element[readSlice(name, length)] = value;
+      if (!element) return;
+      const key = readSlice(name, length);
+      // A Toggle's checkbox holds its state; layout properties belong to the wrapper.
+      ((key === "checked" && element._inp) || element)[key] = value;
     },
     perry_dom_get_property(node, name, length) {
       return Number(uiGet(node)?.[readSlice(name, length)] ?? 0);
