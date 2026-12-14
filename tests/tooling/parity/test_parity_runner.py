@@ -720,6 +720,36 @@ class Lanes(unittest.TestCase):
         self.assertFalse(parity.runs_serially("test_gap_x", zlib, "auto"))
         self.assertFalse(parity.runs_serially("node-suite/zlib/a", zlib, "fast"))
 
+    def test_only_an_auto_optimize_compile_waits_for_the_serial_lane(self):
+        zlib = 'import zlib from "node:zlib";'
+        self.assertTrue(parity.compiles_ahead("node-suite/timers/a", "", "fast"))
+        self.assertTrue(parity.compiles_ahead("test_gap_x", 'import net from "node:net";', "auto"))
+        self.assertFalse(parity.compiles_ahead("test_gap_x", zlib, "fast"))
+
+
+class SerialLane(Repo):
+    def test_serial_cases_compile_before_any_of_them_runs(self):
+        for name in ("test_a", "test_b", "test_c"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
+        write(self.root / "tests/fixtures/programs/test_z.ts",
+              'import "node:zlib";\n// node-out: hi\n// perry-out: hi\n')
+        steps, real = [], parity.run
+
+        def logged(cmd, timeout, cwd, env, out_path):
+            steps.append(out_path.name)
+            return real(cmd, timeout, cwd, env, out_path)
+
+        with mock.patch.object(parity, "run", logged):
+            code, data = self.run_cli("--unpinned-oracle")
+        self.assertEqual(code, 0)
+        self.assertEqual(set(self.statuses(data).values()), {"pass"})
+        # Three compiles ahead, then node and the binary per case; the
+        # auto-optimize case keeps its compile between its own two runs.
+        self.assertEqual(steps[:3], ["compile"] * 3)
+        self.assertEqual(steps[3:9], ["node", "perry"] * 3)
+        self.assertEqual(steps[9:], ["node", "compile", "perry"])
+
 
 class Companions(unittest.TestCase):
     """A case that names a companion server's port gets that server, once per run."""
