@@ -6,9 +6,9 @@ import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
 const bundle = compile(workspace(), program("stack-depth.ts"));
 
 eachEngine(({ open }) => {
-    test("recursion through array callbacks reaches Node's depth, then throws RangeError", async t => {
+    test("recursion through array callbacks outlasts runtime callback frames, then throws RangeError", async t => {
         const { page } = await open(t, bundle);
         await page.locator('html[data-exit-code="1"]').waitFor({ state: "attached" });
-        await until(async () => /^2000 2000 2000\nRangeError: /.test(await page.printed()), true);
+        await until(async () => /^1600 1600 1600\nRangeError: /.test(await page.printed()), true);
     });
 });

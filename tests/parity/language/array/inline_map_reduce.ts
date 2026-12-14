@@ -42,3 +42,21 @@ try {
     console.log(e.message);
 }
 console.log([3, 4].map(x => x * 2).reduce((acc, x) => acc + x, 0));
+
+// A capturing `reduce` arrow.
+let step = 100;
+console.log([1, 2, 3].reduce((acc, x) => (step++, acc + x + step), 0), step);
+
+// Receivers the call site does not admit take the checked `reduce` entry.
+const sub: any = Tagged.from([1, 2, 3]);
+console.log(sub.reduce((acc: number, x: number, i: number) => acc + x * i + step, 0));
+const named: any = [1, 2, 3];
+named.extra = true;
+console.log(named.reduce((acc: string, x: number) => acc + x + step, ""));
+
+// A sparse array: the result is as long as the source and keeps its holes.
+const sparse: number[] = [];
+sparse[3000000] = 7;
+const doubled = sparse.map(x => x * 2);
+console.log(sparse.length, doubled.length, doubled[3000000], 0 in doubled, Object.keys(doubled).join());
+console.log(sparse.reduce((acc, x) => acc + x, 1));
