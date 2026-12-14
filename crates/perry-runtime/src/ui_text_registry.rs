@@ -583,9 +583,7 @@ pub extern "C" fn js_foreach_keyed_register(
     let synth_id = decode_jsvalue_string(synth_id_handle);
     register_thread_exit_release();
     {
-        let mut guard = FOREACH_KEYED_REGISTRY
-            .lock()
-            .expect("FOREACH_KEYED_REGISTRY poisoned");
+        let mut guard = crate::gc::lock_gc_root_registry(&FOREACH_KEYED_REGISTRY);
         guard
             .get_or_insert_with(std::collections::HashMap::new)
             .entry(synth_id.clone())

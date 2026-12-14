@@ -286,11 +286,14 @@ pub(super) fn reconcile(container: i64, value: f64) {
             let host = core.keyed.get_mut(&container)?;
             host.busy = false;
             let again = std::mem::take(&mut host.dirty);
+            // Drop the pass's roots so an idle list keeps no array alive.
             host.new_keys.clear();
+            host.items.clear();
+            let retry = std::mem::replace(&mut host.retry, f64::from_bits(UNDEFINED_BITS));
             if threw {
                 return None;
             }
-            again.then_some(host.retry)
+            again.then_some(retry)
         });
         if threw {
             let error = unsafe { js_get_exception() };
@@ -356,6 +359,10 @@ fn pass(work: &mut Work) {
     }
     let (plan, old_rows) = with_core(|core| {
         let host = core.keyed.get_mut(&container)?;
+        // Fewer keys than items: the host went away during a key call.
+        if host.new_keys.len() != count {
+            return None;
+        }
         let old_keys: Vec<Key> = host.rows.iter().map(|r| r.key.clone()).collect();
         Some((
             plan(&old_keys, &host.new_keys),
