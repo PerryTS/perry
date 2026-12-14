@@ -5,6 +5,7 @@ use super::*;
 use crate::types::{LocalId, Type};
 use anyhow::{anyhow, Result};
 use swc_ecma_ast as ast;
+use swc_ecma_visit::{Visit, VisitWith};
 
 /// If `call` matches `Text(\`...${state.value}...\`)` with at least one State
 /// interpolation, desugar into an auto-reactive binding. Returns `Ok(None)`
@@ -63,32 +64,17 @@ pub(crate) fn try_desugar_reactive_text(
         return Ok(None);
     };
 
-    // Collect unique `<ident>.value` interpolations where `<ident>` is a
-    // State binding. De-dup by name so two references to the same state
-    // only register one subscriber.
-    let mut state_names: Vec<String> = Vec::new();
+    // Collect every `<ident>.value` read on a State binding anywhere inside an
+    // interpolation (`${todo.value.title}`, `${index.value + 1}`), once per
+    // name. Nested functions are skipped: their params may shadow the name.
+    let mut reads = StateReads {
+        ctx,
+        names: Vec::new(),
+    };
     for expr in tpl.exprs.iter() {
-        let ast::Expr::Member(member) = expr.as_ref() else {
-            continue;
-        };
-        let ast::MemberProp::Ident(prop) = &member.prop else {
-            continue;
-        };
-        if prop.sym.as_ref() != "value" {
-            continue;
-        }
-        let ast::Expr::Ident(obj_ident) = member.obj.as_ref() else {
-            continue;
-        };
-        let name = obj_ident.sym.to_string();
-        let is_state = matches!(
-            ctx.lookup_native_instance(&name),
-            Some(("perry/ui", "State"))
-        );
-        if is_state && !state_names.contains(&name) {
-            state_names.push(name);
-        }
+        expr.visit_with(&mut reads);
     }
+    let state_names = reads.names;
     if state_names.is_empty() {
         return Ok(None);
     }
@@ -253,4 +239,33 @@ pub(crate) fn try_desugar_reactive_text(
         byte_offset: crate::lower::call_token(call),
         callee_text: None,
     }))
+}
+
+struct StateReads<'a> {
+    ctx: &'a LoweringContext,
+    names: Vec<String>,
+}
+
+impl Visit for StateReads<'_> {
+    fn visit_member_expr(&mut self, member: &ast::MemberExpr) {
+        if let (ast::MemberProp::Ident(prop), ast::Expr::Ident(obj)) =
+            (&member.prop, member.obj.as_ref())
+        {
+            let name = obj.sym.to_string();
+            if prop.sym.as_ref() == "value"
+                && matches!(
+                    self.ctx.lookup_native_instance(&name),
+                    Some(("perry/ui", "State"))
+                )
+                && !self.names.contains(&name)
+            {
+                self.names.push(name);
+            }
+        }
+        member.visit_children_with(self);
+    }
+
+    fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+
+    fn visit_function(&mut self, _: &ast::Function) {}
 }

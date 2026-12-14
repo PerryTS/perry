@@ -220,7 +220,11 @@ pub fn lower_fn_decl(ctx: &mut LoweringContext, fn_decl: &ast::FnDecl) -> Result
     // Resolution requires an actual perry/ui import, so a user class that
     // happens to be named `Canvas`/`Table`/`Picker` is not mis-tagged.
     for param in &params {
-        if let Type::Named(type_name) = &param.ty {
+        if let Type::Named(type_name)
+        | Type::Generic {
+            base: type_name, ..
+        } = &param.ty
+        {
             if let Some(widget) = ctx.resolve_perry_ui_widget_type(type_name) {
                 ctx.register_native_instance(param.name.clone(), "perry/ui".to_string(), widget);
             }
