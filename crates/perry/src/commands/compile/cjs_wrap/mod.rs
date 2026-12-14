@@ -47,7 +47,7 @@ mod extract_requires;
 pub(super) mod family_syntax;
 mod hoist_classes;
 mod package_patches;
-mod run_once_syntax;
+pub(super) mod run_once_syntax;
 mod strictness;
 pub(super) mod support;
 mod wrap;
@@ -95,6 +95,8 @@ use hoist_classes::{
 // Public API consumed by `compile.rs` / `collect_modules.rs`.
 pub(super) use detect::{declared_module_format_is_esm, is_commonjs_file};
 pub(super) use wrap::static_edge_target;
+#[cfg(test)]
+pub(super) use wrap::wrap_commonjs;
 #[cfg(test)]
 use wrap::wrap_commonjs_for_target;
 pub(super) use wrap::wrap_commonjs_with_addon_paths;

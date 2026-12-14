@@ -58,6 +58,7 @@ pub mod type_alias_resolve;
 pub mod types;
 pub mod walker;
 
+pub use analysis::is_builtin_function;
 pub use analysis::{
     collect_local_refs_expr, collect_local_refs_stmt, expr_is_shape_barrier, infer_expr_type,
     infer_refinable_expr_type, HirTypeEnv, HirTypeFacts,

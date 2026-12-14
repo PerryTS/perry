@@ -278,6 +278,7 @@ fn compile_target(
         &i18n_config,
         &i18n_translations,
         trace_hir,
+        verbose,
     );
 
     let mut obj_paths = Vec::new();

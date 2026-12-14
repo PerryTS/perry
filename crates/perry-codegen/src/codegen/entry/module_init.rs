@@ -50,6 +50,7 @@ pub(super) fn compile_module_init(
     // re-running the body, leaving the namespace populator's work
     // partially observable. The wrapper sets `done = 1` BEFORE
     // calling the body so the re-entry path returns immediately.
+    let folded_owners = super::folded_owners::define(llmod, module_prefix, cross_module);
     if cross_module.program_has_tla {
         super::async_module::emit_record(llmod, hir, module_prefix, cross_module);
     } else {
@@ -66,11 +67,10 @@ pub(super) fn compile_module_init(
         // belong to the runtime, which numbers the module record there on first
         // evaluation (`js_run_module_init_guarded`), so the record is named by its
         // evaluation order and not by where the linker put the global.
-        if llmod.program_has_worker {
-            llmod.add_internal_thread_local_global(&done_global, I64, "0");
-        } else {
-            llmod.add_internal_global(&done_global, I64, "0");
-        }
+        //
+        // It has external linkage because a module that folded a `const` of
+        // this one reads it (`folded_owners`).
+        llmod.add_module_state_global(&done_global, I64, "0");
         if super::ns_populate::standalone(hir, cross_module) {
             super::ns_populate::declare_guard(llmod, module_prefix);
         }
@@ -121,6 +121,9 @@ pub(super) fn compile_module_init(
             }
             {
                 let blk = wrap_fn.block_mut(2).unwrap();
+                if let Some(check) = &folded_owners {
+                    blk.call_void(check, &[]);
+                }
                 blk.store(I8, "1", &format!("@{}", done_global));
                 if browser_eval {
                     // Browser V2 evaluation returns the script completion value
@@ -276,6 +279,9 @@ pub(super) fn compile_module_init(
         // strings init), so by the time user code in any module
         // executes, every module's strings are alive.
         blk.call_void(&strings_init_name, &[]);
+        if let Some(check) = folded_owners.filter(|_| cross_module.program_has_tla) {
+            blk.call_void(&check, &[]);
+        }
     }
     // Same boundary as the entry-module main: hoisted post-init
     // setup must run AFTER the strings init populates module

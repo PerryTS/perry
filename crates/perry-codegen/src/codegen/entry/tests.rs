@@ -984,3 +984,53 @@ fn native_worker_image_is_a_browser_script_with_agent_local_state() {
         "{error:#}"
     );
 }
+
+/// A module that folded reads of imported `const`s asks, before it is marked
+/// as running, whether their modules have finished. Any other module gets no
+/// check.
+#[test]
+fn the_start_of_a_module_with_folded_imports_checks_their_modules() {
+    let ir_of = |has_tla: bool, has_worker: bool, owners: &[(&str, &str)]| {
+        let mut opts = entry_opts("executable");
+        opts.is_entry_module = false;
+        opts.program_has_tla = has_tla;
+        opts.program_has_worker = has_worker;
+        opts.app_metadata.imported_const_owners = owners
+            .iter()
+            .map(|(owner, name)| (owner.to_string(), name.to_string()))
+            .collect();
+        String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap()
+    };
+    let body_of = |ir: &str, name: &str| -> String {
+        let start = ir
+            .match_indices(name)
+            .map(|(at, _)| ir[..at].rfind('\n').unwrap() + 1)
+            .find(|line| ir[*line..].starts_with("define"))
+            .unwrap_or_else(|| panic!("no definition of {name}\n{ir}"));
+        ir[start..start + ir[start..].find("\n}").unwrap()].to_string()
+    };
+    assert!(!ir_of(false, false, &[]).contains("__import_const_owners"));
+
+    let owners = [("keys_ts", "KEY"), ("more_ts", "MORE")];
+    let ir = ir_of(false, false, &owners);
+    assert!(ir.contains("@__perry_init_done_keys_ts = external global i64"));
+    let check = body_of(&ir, "__import_const_owners()");
+    for owner in ["keys_ts", "more_ts"] {
+        assert!(check.contains(&format!("load i8, ptr @__perry_init_done_{owner}")));
+    }
+    assert_eq!(check.matches("@js_throw_reference_error_tdz").count(), 2);
+    let start = body_of(&ir, "__init()");
+    let call = start.find("__import_const_owners()").unwrap();
+    assert!(call < start.find("store i8 1").unwrap(), "{start}");
+
+    let ir = ir_of(false, true, &owners[..1]);
+    assert!(ir.contains("@__perry_init_done_keys_ts = external thread_local(localexec) global i64"));
+
+    let ir = ir_of(true, false, &owners[..1]);
+    let check = body_of(&ir, "__import_const_owners()");
+    assert!(
+        check.contains("call i64 @keys_ts__async_record()"),
+        "{check}"
+    );
+    assert!(body_of(&ir, "__init_body()").contains("__import_const_owners()"));
+}

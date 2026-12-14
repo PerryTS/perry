@@ -1095,6 +1095,12 @@ pub fn gather_cross_module_methods(module: &Module) -> HashMap<(String, String),
     out
 }
 
+/// Rename the import reads of a method body that has no closures (the harvest
+/// refuses them), `renames` being old name -> new name.
+pub(super) fn rename_externs(body: &mut [Stmt], renames: &HashMap<String, String>) {
+    rewrite_candidate_stmts(body, &HashMap::new(), renames, &mut HashMap::new(), &mut 0);
+}
+
 /// Like `gather_cross_module_methods`, but additionally permits methods that
 /// invoke `Expr::ExternFuncRef` — recording each referenced name in
 /// `required_extern_imports` so the inline-time safety check can verify the
@@ -1125,7 +1131,11 @@ pub fn gather_cross_module_methods_with_extern_imports(
             continue;
         };
         for spec in &imp.specifiers {
-            if let perry_hir::ImportSpecifier::Named { local, .. } = spec {
+            // The destination imports the name as it stands in the body, so an
+            // aliased import (`import { x as K }`) has no name to carry over.
+            if let perry_hir::ImportSpecifier::Named { imported, local } = spec
+                && imported == local
+            {
                 import_name_to_path.insert(local.clone(), path.clone());
             }
         }

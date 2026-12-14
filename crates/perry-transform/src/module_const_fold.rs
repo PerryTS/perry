@@ -39,6 +39,9 @@ use perry_hir::{Expr, Function, Module, Stmt};
 
 use crate::closure_local_inline::{for_each_expr_in_stmt_mut, nested_stmt_lists};
 
+mod imports;
+pub use imports::{fold_imported_consts, importable_bindings, literal_exports};
+
 pub fn run(module: &mut Module) {
     fold_module_consts(module);
     crate::immutable_numeric_arrays::run(module);
