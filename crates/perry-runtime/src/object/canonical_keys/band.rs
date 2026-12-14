@@ -17,11 +17,23 @@
 use super::*;
 use perry_abi::{PerryBandEdgeV1, PerryBandNodeV1, PerryStaticBandV1};
 
-// The runtime's node row IS the band's row (64-bit targets, the only ones
-// that adopt a band).
+// The runtime's node and node-shape rows ARE the band's rows (64-bit
+// targets, the only ones that adopt a band).
 #[cfg(target_pointer_width = "64")]
 const _: () = {
+    use perry_abi::PerryBandNodeShapesV1;
     use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<NodeShapes>() == size_of::<PerryBandNodeShapesV1>());
+    assert!(align_of::<NodeShapes>() == align_of::<PerryBandNodeShapesV1>());
+    assert!(
+        offset_of!(NodeShapes, backing_owner) == offset_of!(PerryBandNodeShapesV1, backing_owner)
+    );
+    assert!(offset_of!(NodeShapes, list) == offset_of!(PerryBandNodeShapesV1, family));
+    assert!(crate::object::shapes::LIST_SHAPES_FAMILY_OFFSET == 0);
+    assert!(
+        offset_of!(PerryBandNodeShapesV1, index) - offset_of!(PerryBandNodeShapesV1, family)
+            == crate::object::shapes::LIST_SHAPES_INDEX_OFFSET
+    );
     assert!(size_of::<Node>() == size_of::<PerryBandNodeV1>());
     assert!(align_of::<Node>() == align_of::<PerryBandNodeV1>());
     assert!(offset_of!(Node, addr) == offset_of!(PerryBandNodeV1, addr));
@@ -36,8 +48,9 @@ const _: () = {
     assert!(offset_of!(Node, image_plain) == offset_of!(PerryBandNodeV1, image_plain));
 };
 
-/// One table's storage: the band array an agent adopted (image), or a heap
-/// allocation. Plain-data rows only.
+/// An open-addressed table's slot storage: the band array an agent adopted
+/// (image), or a heap allocation; a rehash replaces it whole. Plain-data
+/// rows only.
 pub(super) struct BandVec<T: Copy> {
     ptr: std::ptr::NonNull<T>,
     len: usize,
@@ -73,50 +86,6 @@ impl<T: Copy> BandVec<T> {
     pub(super) fn is_image(&self) -> bool {
         !self.heap
     }
-
-    pub(super) fn capacity(&self) -> usize {
-        self.cap
-    }
-
-    #[inline]
-    pub(super) fn push(&mut self, value: T) {
-        if self.len == self.cap {
-            self.grow(self.len + 1);
-        }
-        // SAFETY: below capacity.
-        unsafe { self.ptr.as_ptr().add(self.len).write(value) };
-        self.len += 1;
-    }
-
-    pub(super) fn reserve(&mut self, extra: usize) {
-        if self.cap - self.len < extra {
-            self.grow(self.len + extra);
-        }
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.len = 0;
-    }
-
-    /// Room for `need` rows: a heap table grows as a Vec does; an image
-    /// table moves to the heap (one copy) and abandons the band array.
-    #[cold]
-    #[inline(never)]
-    fn grow(&mut self, need: usize) {
-        let mut v = if self.heap {
-            // SAFETY: a heap table is a Vec's raw parts.
-            unsafe { Vec::from_raw_parts(self.ptr.as_ptr(), self.len, self.cap) }
-        } else {
-            let mut v = Vec::with_capacity(need.max(self.cap * 2).max(4));
-            v.extend_from_slice(self);
-            v
-        };
-        v.reserve(need.saturating_sub(v.len()));
-        let moved = Self::from_vec(v);
-        // SAFETY: the old heap parts moved into `moved`; an image array is
-        // never freed. Overwrite without dropping.
-        unsafe { std::ptr::write(self, moved) };
-    }
 }
 
 impl<T: Copy> std::ops::Deref for BandVec<T> {
@@ -145,6 +114,148 @@ impl<T: Copy> Drop for BandVec<T> {
     }
 }
 
+/// The node column: an adopted band's rows are ids `0..band_len`, in place
+/// in the band array (the first chunk); ids above them live in a heap chunk
+/// appended behind it (id `band_len + k` is heap row `k`). Growth past the
+/// band array appends to the heap chunk and copies no band row; holders keep
+/// node ids, never row addresses. A trie born without a band has an empty
+/// first chunk. The band array is never freed and never moves.
+pub(super) struct BandColumn<T: Copy> {
+    band: *mut T,
+    /// Rows of the band chunk in use (`<= band_cap`; below it only after a
+    /// `clear`, when the heap chunk is empty).
+    band_len: usize,
+    band_cap: usize,
+    heap: Vec<T>,
+}
+
+impl<T: Copy> BandColumn<T> {
+    pub(super) fn from_vec(v: Vec<T>) -> Self {
+        BandColumn {
+            band: std::ptr::null_mut(),
+            band_len: 0,
+            band_cap: 0,
+            heap: v,
+        }
+    }
+
+    /// # Safety
+    /// `ptr` names `len` initialized rows this column owns from now on (the
+    /// program's band array, claimed once).
+    unsafe fn adopt(ptr: *mut T, len: usize) -> Self {
+        assert!(!ptr.is_null(), "a band array");
+        BandColumn {
+            band: ptr,
+            band_len: len,
+            band_cap: len,
+            heap: Vec::new(),
+        }
+    }
+
+    /// Does the column's first chunk hold the adopted band array?
+    pub(super) fn is_image(&self) -> bool {
+        self.band_cap != 0
+    }
+
+    /// Rows the column holds without allocating (band array + heap chunk).
+    pub(super) fn capacity(&self) -> usize {
+        self.band_cap + self.heap.capacity()
+    }
+
+    /// Rows in the heap chunk.
+    pub(super) fn heap_rows(&self) -> usize {
+        self.heap.len()
+    }
+
+    #[inline(always)]
+    pub(super) fn len(&self) -> usize {
+        self.band_len + self.heap.len()
+    }
+
+    #[inline(always)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline(always)]
+    pub(super) fn get(&self, id: usize) -> Option<&T> {
+        if id < self.band_len {
+            // SAFETY: an initialized band row.
+            Some(unsafe { &*self.band.add(id) })
+        } else {
+            self.heap.get(id.wrapping_sub(self.band_cap))
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn get_mut(&mut self, id: usize) -> Option<&mut T> {
+        if id < self.band_len {
+            // SAFETY: an initialized band row this column owns.
+            Some(unsafe { &mut *self.band.add(id) })
+        } else {
+            self.heap.get_mut(id.wrapping_sub(self.band_cap))
+        }
+    }
+
+    #[inline]
+    pub(super) fn push(&mut self, value: T) {
+        if self.band_len < self.band_cap {
+            // SAFETY: below the band array's length; the heap chunk is empty.
+            unsafe { self.band.add(self.band_len).write(value) };
+            self.band_len += 1;
+        } else {
+            self.heap.push(value);
+        }
+    }
+
+    pub(super) fn reserve(&mut self, extra: usize) {
+        let room = self.band_cap - self.band_len;
+        if extra > room {
+            self.heap.reserve(extra - room);
+        }
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.band_len = 0;
+        self.heap.clear();
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &T> + '_ {
+        // SAFETY: the band chunk's initialized rows (empty when null).
+        let band: &[T] = if self.band.is_null() {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(self.band, self.band_len) }
+        };
+        band.iter().chain(self.heap.iter())
+    }
+}
+
+impl<T: Copy> std::ops::Index<usize> for BandColumn<T> {
+    type Output = T;
+    #[inline(always)]
+    fn index(&self, id: usize) -> &T {
+        if id < self.band_len {
+            // SAFETY: an initialized band row.
+            unsafe { &*self.band.add(id) }
+        } else {
+            &self.heap[id.wrapping_sub(self.band_cap)]
+        }
+    }
+}
+
+impl<T: Copy> std::ops::IndexMut<usize> for BandColumn<T> {
+    #[inline(always)]
+    fn index_mut(&mut self, id: usize) -> &mut T {
+        if id < self.band_len {
+            // SAFETY: an initialized band row this column owns.
+            unsafe { &mut *self.band.add(id) }
+        } else {
+            &mut self.heap[id.wrapping_sub(self.band_cap)]
+        }
+    }
+}
+
 /// The trie's `(parent node, appended-slot hash)` -> first-candidate index:
 /// open addressing, home slot `perry_abi::facts::edge_slot_hash` masked by
 /// the power-of-two capacity, linear probe, at most half full. An empty
@@ -155,6 +266,13 @@ pub(super) struct EdgeIndex {
 }
 
 const EDGE_MIN_CAP: usize = 16;
+
+/// More than the band load (`perry_abi::BAND_LOAD_NUM / BAND_LOAD_DEN`) of
+/// `cap` slots?
+#[inline(always)]
+fn over_load(len: usize, cap: usize) -> bool {
+    len * perry_abi::BAND_LOAD_DEN > cap * perry_abi::BAND_LOAD_NUM
+}
 
 impl EdgeIndex {
     pub(super) fn new() -> Self {
@@ -205,7 +323,7 @@ impl EdgeIndex {
         if let Some(i) = self.find(key) {
             return &mut self.slots[i].head;
         }
-        if (self.len + 1) * 2 > self.slots.len() {
+        if over_load(self.len + 1, self.slots.len()) {
             self.grow(self.len + 1);
         }
         let i = self.vacant_for(key);
@@ -235,7 +353,7 @@ impl EdgeIndex {
     }
 
     pub(super) fn reserve(&mut self, extra: usize) {
-        if (self.len + extra) * 2 > self.slots.len() {
+        if over_load(self.len + extra, self.slots.len()) {
             self.grow(self.len + extra);
         }
     }
@@ -246,7 +364,7 @@ impl EdgeIndex {
     #[inline(never)]
     fn grow(&mut self, need: usize) {
         let mut cap = self.slots.len().max(EDGE_MIN_CAP);
-        while need * 2 > cap {
+        while over_load(need, cap) {
             cap *= 2;
         }
         let old = std::mem::replace(
@@ -341,12 +459,21 @@ impl CanonicalTable {
             || band.nodes.is_null()
             || band.edges.is_null()
             || !(band.edge_cap as usize).is_power_of_two()
-            || band.edge_len as usize * 2 > band.edge_cap as usize
+            || over_load(band.edge_len as usize, band.edge_cap as usize)
         {
             return false;
         }
         let nodes = band.nodes.cast::<Node>();
-        if !(*nodes).same_row(&self.nodes[ROOT_NODE as usize]) {
+        if !(*nodes).same_row(&self.nodes[ROOT_NODE as usize]) || band.node_shapes.is_null() {
+            return false;
+        }
+        let shapes = band.node_shapes.cast::<NodeShapes>();
+        if self.shapes.len != 1
+            || self.shapes.has_band()
+            || !self.shapes[ROOT_NODE as usize].list.is_empty()
+            || (*shapes).backing_owner != self.shapes[ROOT_NODE as usize].backing_owner
+            || !(*shapes).list.is_empty()
+        {
             return false;
         }
         // GC review C4: every pointer word of the adopted node rows is an
@@ -359,14 +486,21 @@ impl CanonicalTable {
                 "band node {id}'s list {addr:#x} is not an image cell"
             );
         }
-        self.nodes = BandVec::image(nodes, n);
+        // GC review C4 / band rule: a band node-shape row owns no heap memory
+        // (inline family, no slot index).
+        #[cfg(debug_assertions)]
+        for id in 0..n {
+            debug_assert!(
+                !(*shapes.add(id)).owns_heap(),
+                "band node {id}'s shape row owns heap memory"
+            );
+        }
+        self.nodes = BandColumn::adopt(nodes, n);
         self.edges = EdgeIndex {
             slots: BandVec::image(band.edges, band.edge_cap as usize),
             len: band.edge_len as usize,
         };
-        for _ in 1..n {
-            self.shapes.push(NodeShapes::vacant());
-        }
+        self.shapes.adopt_band(shapes, n);
         self.band_nodes = (n - 1) as u32;
         let m = (n - 1) as u64;
         self.minted += m;
@@ -484,9 +618,36 @@ pub(crate) fn band_nodes() -> u32 {
     with_table_or(0, |t| t.band_nodes)
 }
 
-/// Is the node column (`.0`) / edge index (`.1`) still the band array?
+/// Is the node column's first chunk the band array (`.0`) / is the edge
+/// index still the band array (`.1`)?
 pub(crate) fn band_storage_is_image() -> (bool, bool) {
     with_table_or((false, false), |t| (t.nodes.is_image(), t.edges.is_image()))
+}
+
+/// Node rows in the heap chunk behind the band array.
+#[cfg(test)]
+pub(crate) fn band_node_heap_rows() -> usize {
+    with_table_or(0, |t| t.nodes.heap_rows())
+}
+
+/// The edge index: (buckets, slots, total probe distance).
+pub(crate) fn edge_index_stats() -> (usize, usize, usize) {
+    with_table_or((0, 0, 0), |t| {
+        let e = &t.edges;
+        let mask = e.capacity().wrapping_sub(1);
+        let dist = e
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.head != NO_NODE)
+            .map(|(i, slot)| {
+                i.wrapping_sub(
+                    perry_abi::facts::edge_slot_hash(slot.parent, slot.edge_hash) as usize,
+                ) & mask
+            })
+            .sum();
+        (e.len(), e.capacity(), dist)
+    })
 }
 
 /// The list addresses of the node column by id (tests).
