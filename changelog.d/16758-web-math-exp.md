@@ -1,1 +1,1 @@
-`Math.exp` on `--target web-runtime` now matches Node on the CPU the program runs on: on an arm64 host (reported by Node, or by Chromium) it rounds like arm64 Node, at about 6-7 times the cost per call; other hosts keep the x86-64 result.
+`Math.exp` on `--target web-runtime` now matches Node on the CPU the program runs on: on an arm64 host (reported by Node, or by Chromium) it rounds like arm64 Node, which costs more per call than the plain multiply and add; other hosts keep the x86-64 result.
