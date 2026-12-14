@@ -113,8 +113,10 @@ pub(crate) fn namespace_callee(
     // CLOSED-WORLD PREMISE: unknown code that holds the realm is the
     // runtime's natives, which replace no namespace member (R-GLOBAL step 3);
     // an unseen module may.
-    // Interpreted code that may run can (`console.log = f`): no solve sees it.
-    if m.interp_reachable() {
+    // Interpreted code that may run replaces no member (R-INTERP-NS, owner
+    // 2026-12-13: the runtime refuses it) but `console`'s (`console.log = f`,
+    // CWN Q2): no solve sees that write.
+    if m.interp_reachable() && interp_patchable_host(ns, &member) {
         return no("interpreted code may replace the member");
     }
     if m.realm_held && m.unseen_module_runs {
@@ -286,4 +288,14 @@ pub(super) fn body_name(m: &Model, f: FnIdx) -> String {
     } else {
         format!("{}#{}", fi.name, fi.func_id)
     }
+}
+
+/// R-INTERP-NS: the host objects interpreted code may still patch (`console`,
+/// CWN Q2; the stdio streams, no namespace holder): a member call there keeps
+/// the generic arm beside interpreted code.
+pub(crate) fn interp_patchable_host(ns: BuiltinNs, member: &str) -> bool {
+    matches!(
+        ns,
+        BuiltinNs::Console | BuiltinNs::Stdout | BuiltinNs::Stderr | BuiltinNs::Stdin
+    ) || crate::builtins::host_of(ns, member, true).is_some()
 }

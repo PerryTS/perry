@@ -229,8 +229,24 @@ pub(crate) fn get_index(base: f64, key: f64) -> f64 {
 }
 
 /// `base[key] = value` (also used for `base.name = value` with a string key).
+///
+/// R-INTERP-NS: a write of a protected holder (`interp_protected_holder`)
+/// runs as the interpreted write of that holder.
 pub(crate) fn set_index(base: f64, key: f64, value: f64, strict: bool) {
-    crate::proxy::js_put_value_set(base, key, value, base, strict as i32);
+    // SAFETY: a live operand.
+    let holder = unsafe { crate::object::builtin_proto::interp_protected_holder(base) };
+    crate::dyn_eval_hooks::interp_write_scope(holder, || {
+        crate::proxy::js_put_value_set(base, key, value, base, strict as i32)
+    });
+}
+
+/// `delete base[key]`, as [`set_index`] for R-INTERP-NS.
+pub(crate) fn delete_index(base: f64, key: f64) -> bool {
+    // SAFETY: a live operand.
+    let holder = unsafe { crate::object::builtin_proto::interp_protected_holder(base) };
+    crate::dyn_eval_hooks::interp_write_scope(holder, || {
+        crate::object::js_object_delete_dynamic_value(base, key) != 0
+    })
 }
 
 pub(crate) fn set_member(base: f64, name: &str, value: f64) {
@@ -247,15 +263,18 @@ pub(crate) fn set_member(base: f64, name: &str, value: f64) {
 /// calls). Mirrors the runtime's own `Function.prototype.call` plumbing:
 /// pass the receiver explicitly and dispatch through the arity-aware
 /// value-call tower.
+///
+/// R-INTERP-NS: the callee word names `callee` for the call, so a
+/// write-acting built-in knows the interpreter called it directly.
 pub(crate) fn call_function(callee: f64, this: f64, args: &[f64]) -> f64 {
-    unsafe {
+    crate::dyn_eval_hooks::with_interp_callee(callee, || unsafe {
         crate::closure::native_call_value_this(
             callee,
             crate::closure::JsThis::from_f64(this),
             args.as_ptr(),
             args.len(),
         )
-    }
+    })
 }
 
 /// Method call `base.name(args…)` — the generic dispatch tower compiled code

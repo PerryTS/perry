@@ -1,61 +1,131 @@
-//! Existing interpreter prototype-write validity guard, unchanged.
-/// Decision 150: interpreted code wrote a prototype the whole-program facts
-/// cannot see it write. Set-only, process-wide, `0` until then.
-///
-/// The facts (perry-wpfacts) model interpreted code as the ⊤ summary node:
-/// every value it can receive already escapes. What that model cannot see is
-/// interpreted code writing a PROTOTYPE that program objects inherit from
-/// (`Object.prototype`, `Array.prototype` …, or any object marked as a
-/// prototype): an accessor or method it installs there runs with the
-/// receiver of every lookup that reaches it, and a setter there keeps a
-/// constructor's `this.f = v` from defining the birth field `f`. So when the
-/// program can run interpreted code, every elided field access whose proof
-/// rests on the facts tests this word (one load) and takes its complete
-/// generic operation once it is set (`perry-codegen` `wpfacts_access.rs`).
-/// Writes by compiled code are the facts' own (E5/E6/E20/E23) and do not set
-/// it.
-///
-/// Lives here (always compiled), not in `crate::dyn_eval`: the funnels and
-/// generated code reference it in every build.
-///
-/// Set from every prototype mutation funnel: [`note_proto_write`] is called
-/// by the sealed-intrinsic write funnel (`builtin_proto::note_family_write`:
-/// slot and spill stores, key adds, deletes, descriptor and attribute
-/// changes, relinks of a family prototype) and by the marked-prototype
-/// funnels (`proto_validity::note_object_shape_stamped` /
-/// `note_object_own_keys_changed`, `builtin_proto::note_prototype_value_store`).
-#[unsafe(no_mangle)]
-pub static PERRY_INTERP_PROTO_WRITTEN: std::sync::atomic::AtomicU32 =
-    std::sync::atomic::AtomicU32::new(0);
-
-/// A prototype is being written: set [`PERRY_INTERP_PROTO_WRITTEN`] when
-/// interpreted code is on this thread's stack.
-#[inline]
-pub(crate) fn note_proto_write() {
-    use std::sync::atomic::Ordering;
-    if PERRY_INTERP_PROTO_WRITTEN.load(Ordering::Relaxed) != 0 {
-        return;
-    }
-    if INTERP_ACTIVE.with(|c| c.get()) != 0 {
-        PERRY_INTERP_PROTO_WRITTEN.store(1, Ordering::Relaxed);
-    }
-}
+//! R-INTERP-NS (owner 2026-12-13): interpreted code (`eval`, `new Function`,
+//! `vm`) replaces, deletes, redefines and relinks no built-in member of a
+//! namespace holder (`Math`, `JSON`, `Reflect`, `Atomics`, `Intl`, a
+//! constructor's statics), of the realm global, or of a built-in node module
+//! namespace; it may add new members. The whole-program facts assume it.
+//!
+//! Two thread-local words say who writes, and neither spans a call into code
+//! that is not the write itself, so compiled code is never taken for
+//! interpreted code (a compiled callback a native runs for interpreted code
+//! writes as compiled code):
+//!
+//! * [`INTERP_CALLEE`]: the function object the interpreter is calling right
+//!   now (`dyn_eval::bridge::call_function`). A write-acting built-in
+//!   (`Object.defineProperty`, `Reflect.set`, ...) takes it at its entry
+//!   ([`take_interp_callee`]): equal to its own function object, the
+//!   interpreter called it directly. Any other function sees a word that is
+//!   not its own.
+//! * [`INTERP_WRITE_TARGET`]: the holder an interpreted write is writing
+//!   ([`interp_write_scope`]), set only around that write. The write funnels
+//!   (`builtin_proto::note_sealed_write`, the native-module override store)
+//!   refuse a protected member of exactly that holder. An accessor the write
+//!   runs ([`suspend_write_target`]) writes as itself.
+//!
+//! Interpreted code entered from compiled code starts with both words clear
+//! (`dyn_eval::interp_entry`), and a throw the interpreter catches clears
+//! them (`dyn_eval::interp_restore`): at an interpreted statement no write or
+//! call is in progress.
 
 crate::perry_thread_local! {
-    /// Entries into interpreted code now on this thread's stack
-    /// (`dyn_eval::interp_entry`): non-zero while interpreted code, or
-    /// anything it called, runs.
-    static INTERP_ACTIVE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Bits of the function value the interpreter is calling (0: none).
+    static INTERP_CALLEE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Address of the holder an interpreted write is writing (0: none).
+    static INTERP_WRITE_TARGET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// `dyn_eval::interp_entry` entered interpreted code.
-#[cfg(feature = "dyn-eval")]
-pub(crate) fn interp_active_enter() {
-    INTERP_ACTIVE.with(|c| c.set(c.get() + 1));
+/// Did the interpreter call the function object `closure` directly? Clears
+/// the word either way: what this function calls is not that call.
+#[inline]
+pub(crate) fn take_interp_callee(closure: *const crate::closure::ClosureHeader) -> bool {
+    let word = INTERP_CALLEE.with(|c| c.replace(0));
+    word != 0 && (word & crate::value::POINTER_MASK) as usize == closure as usize
 }
 
-/// `dyn_eval::interp_entry` left it (returned or threw).
+/// The interpreter calls `callee`: set the callee word for the call and put
+/// the previous one back after it. A throw skips the restore; the
+/// interpreter's catch clears both words ([`interp_words_clear`]).
 #[cfg(feature = "dyn-eval")]
-pub(crate) fn interp_active_leave() {
-    INTERP_ACTIVE.with(|c| c.set(c.get().saturating_sub(1)));
+#[inline]
+pub(crate) fn with_interp_callee<R>(callee: f64, f: impl FnOnce() -> R) -> R {
+    let bits = callee.to_bits();
+    let word = if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG {
+        bits
+    } else {
+        0
+    };
+    let prev = INTERP_CALLEE.with(|c| c.replace(word));
+    let r = f();
+    INTERP_CALLEE.with(|c| c.set(prev));
+    r
+}
+
+/// Run the interpreted write `f` of holder `holder` (an object address; 0
+/// writes nothing protected and leaves the word alone).
+#[inline]
+pub(crate) fn interp_write_scope<R>(holder: usize, f: impl FnOnce() -> R) -> R {
+    if holder == 0 {
+        return f();
+    }
+    let prev = INTERP_WRITE_TARGET.with(|c| c.replace(holder));
+    let r = f();
+    INTERP_WRITE_TARGET.with(|c| c.set(prev));
+    r
+}
+
+/// Is `holder` the object an interpreted write is writing now?
+#[inline]
+pub(crate) fn interp_writes(holder: usize) -> bool {
+    holder != 0 && INTERP_WRITE_TARGET.with(|c| c.get()) == holder
+}
+
+/// The accessor `closure` (a getter or setter body) is about to run inside
+/// a write. A program accessor is its own code, compiled or interpreted, not
+/// the interpreted write: the word is taken off for it. A built-in accessor
+/// (the `__proto__` setter, a realm global's setter) acts for the write and
+/// keeps it. Returns the word to give back with [`resume_write_target`].
+#[inline(always)]
+pub(crate) fn suspend_write_target(closure: *const crate::closure::ClosureHeader) -> usize {
+    INTERP_WRITE_TARGET.with(|c| {
+        let w = c.get();
+        if w == 0
+            || crate::closure::closure_info(closure)
+                .is_some_and(|info| info.flags & crate::closure::FN_BUILTIN != 0)
+        {
+            return 0;
+        }
+        c.set(0);
+        w
+    })
+}
+
+/// Give back what [`suspend_write_target`] took.
+#[inline(always)]
+pub(crate) fn resume_write_target(word: usize) {
+    if word != 0 {
+        INTERP_WRITE_TARGET.with(|c| c.set(word));
+    }
+}
+
+/// Both words, for an entry into interpreted code to save.
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn interp_words_take() -> (u64, usize) {
+    (
+        INTERP_CALLEE.with(|c| c.replace(0)),
+        INTERP_WRITE_TARGET.with(|c| c.replace(0)),
+    )
+}
+
+/// Give back what [`interp_words_take`] saved.
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn interp_words_restore(words: (u64, usize)) {
+    INTERP_CALLEE.with(|c| c.set(words.0));
+    INTERP_WRITE_TARGET.with(|c| c.set(words.1));
+}
+
+/// The interpreter caught a throw: no write or call of its own is in
+/// progress.
+#[cfg(feature = "dyn-eval")]
+pub(crate) fn interp_words_clear() {
+    INTERP_CALLEE.with(|c| c.set(0));
+    INTERP_WRITE_TARGET.with(|c| c.set(0));
 }

@@ -1438,6 +1438,12 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                         if module_name == "buffer.Buffer" && prop == "poolSize" {
                             crate::object::set_buffer_pool_size(value);
                         } else {
+                            crate::object::nm_namespace_hooks::interp_refuse_nm_member(
+                                obj as usize,
+                                &module_name,
+                                &prop,
+                                false,
+                            );
                             crate::object::native_namespace_prop_override_store(
                                 &module_name,
                                 &prop,
