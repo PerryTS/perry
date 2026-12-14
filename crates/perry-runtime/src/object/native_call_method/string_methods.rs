@@ -19,7 +19,9 @@ pub(super) type Dispatch = unsafe fn(
 static DISPATCH: Hook<Dispatch> = Hook::empty();
 
 pub(crate) fn install() {
-    DISPATCH.set(dispatch_installed);
+    crate::perry_install_once!({
+        DISPATCH.set(dispatch_installed);
+    });
 }
 
 pub(super) unsafe fn dispatch_string(

@@ -217,8 +217,10 @@ static MAP_NEXT: crate::feature_hooks::Hook<Emit> = crate::feature_hooks::Hook::
 static SET_NEXT: crate::feature_hooks::Hook<Emit> = crate::feature_hooks::Hook::empty();
 
 pub(crate) fn install() {
-    MAP_NEXT.set(dispatch_map_iterator_method_installed);
-    SET_NEXT.set(dispatch_set_iterator_method_installed);
+    crate::perry_install_once!({
+        MAP_NEXT.set(dispatch_map_iterator_method_installed);
+        SET_NEXT.set(dispatch_set_iterator_method_installed);
+    });
 }
 
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Map iterator object.

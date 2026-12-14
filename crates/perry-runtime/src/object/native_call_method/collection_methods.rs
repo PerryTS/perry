@@ -74,7 +74,9 @@ pub(super) unsafe fn call_inherited_user_method(
 static DISPATCH: Hook<Dispatch> = Hook::empty();
 
 pub(crate) fn install() {
-    DISPATCH.set(dispatch_map_set_installed);
+    crate::perry_install_once!({
+        DISPATCH.set(dispatch_map_set_installed);
+    });
 }
 
 pub(super) unsafe fn dispatch_map_set(

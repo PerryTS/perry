@@ -585,7 +585,7 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/string-dispatch".to_string());
     }
-    if ctx.uses_collections || values_from_outside(ctx) {
+    if ctx.uses_collections || ctx.uses_computed_member_keys || values_from_outside(ctx) {
         cross_features.push("perry-runtime/collection-dispatch".to_string());
     }
     // Only the closed-DOM proof rules out every read of a global.

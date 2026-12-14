@@ -502,7 +502,14 @@ fn a_prebuilt_link_keeps_the_value_groups() {
     else {
         panic!("a prebuilt link selects its runtime installs");
     };
-    for group in ["byte-dispatch", "promise-api", "native-globals"] {
+    for group in [
+        "byte-dispatch",
+        "promise-api",
+        "iterator-helpers",
+        "string-dispatch",
+        "collection-dispatch",
+        "native-globals",
+    ] {
         assert!(installs.contains(group), "{group}: {installs:?}");
     }
 }
@@ -1735,5 +1742,9 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     assert!(selects("perry-runtime/collection-dispatch", |ctx| {
         ctx.uses_collections = true
+    }));
+    // `globalThis[k]` can name `Map`.
+    assert!(selects("perry-runtime/collection-dispatch", |ctx| {
+        ctx.uses_computed_member_keys = true
     }));
 }

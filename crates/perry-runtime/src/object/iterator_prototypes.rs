@@ -430,7 +430,9 @@ fn build_iterator_prototypes() {
         shared,
     );
     let wrap_proto = js_object_alloc(0, 0);
-    // `peek`, not `get`: the towers are built while the realm initializes.
+    // `peek`, not `get`: the towers are built while the realm initializes. Only
+    // running JS builds one, and `js_gc_init`, main's first call, has run the
+    // installers by then.
     #[cfg(test)]
     crate::iterator_helpers::hooks::install();
     if let Some(install) = crate::iterator_helpers::hooks::PROTOTYPES.peek() {
