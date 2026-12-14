@@ -91,6 +91,24 @@ describe("camera", () => {
             assert.equal(await sample(), "sample none");
         });
 
+        test("delivers RGB frames until unregistered", async t => {
+            const { page } = await open(t, dir, { init: fakeCamera });
+            const frames = () => page.printed().split("\n").filter(line => line.startsWith("frame "));
+            await button(page, "frames").click();
+            await button(page, "start").click();
+            const orange = "frame 64x64 12288 110 true";
+            await until(frames, [orange]);
+            await page.evaluate(() => paint("#0000ff"));
+            const blue = "frame 64x64 12288 001 true";
+            await until(frames, [orange, blue]);
+            await button(page, "no frames").click();
+            await page.evaluate(() => paint("#ff8000"));
+            await page.waitForTimeout(300);
+            assert.deepEqual(frames(), [orange, blue]);
+            await button(page, "frames").click();
+            await until(frames, [orange, blue, orange]);
+        });
+
         test("stops the stream it could not play", async t => {
             const { page } = await open(t, dir, { init: fakeCamera });
             await button(page, "start").waitFor();

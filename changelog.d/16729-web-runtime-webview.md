@@ -1,0 +1,1 @@
+`--target web-runtime` supports `perry/ui` `WebView` (a sandboxed iframe) and `cameraRegisterFrameCallback`. `onShouldNavigate`, `allowedDomains`, `webviewEvaluateJs` and `webviewClearCookies` work on same-origin pages and throw `not supported on the web for cross-origin pages` on others.

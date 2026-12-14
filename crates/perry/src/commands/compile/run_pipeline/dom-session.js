@@ -19,6 +19,26 @@ const env = createWebDomImports({
         };
         callback.id = id;
         callback.pending = () => events.some(event => event.id === id);
+        // For an answer the DOM needs before it returns. False while the guest
+        // is running or suspended, which a second call would reenter.
+        callback.now = value => {
+            if (disposed || busy || !ready) return false;
+            const guest = getGuest(), bytes = encoder.encode(value);
+            const at = guest.perry_web_input_reserve(bytes.length) >>> 0;
+            if (!at) return false;
+            new Uint8Array(guest.memory.buffer, at, bytes.length).set(bytes);
+            busy = true;
+            try {
+                guest.perry_web_text_invoke(id);
+                return true;
+            } catch (error) {
+                console.error(error);
+                return false;
+            } finally {
+                busy = false;
+                schedule(0);
+            }
+        };
         return callback;
     },
     reserveInput(length) { return getGuest().perry_web_input_reserve(length); },

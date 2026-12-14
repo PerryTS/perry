@@ -83,7 +83,7 @@ maps this to its native equivalent at construction time:
 | **Windows** | per-handle temp `userDataFolder` under `%TEMP%\PerryWebView\<pid>-<tag>` | `%LOCALAPPDATA%\PerryWebView\persistent` |
 | **Linux / GTK4** | `WebKitNetworkSession::new_ephemeral()` | `~/.local/share/perry-webview` + `~/.cache/perry-webview` (XDG-aware) |
 | **Android** | best-effort `CookieManager.removeAllCookies(null)` + `WebStorage.deleteAllData()` at create | shared process-wide storage |
-| **Web** | iframe shares parent storage (no true isolation) | same |
+| **Web** | no isolation: the iframe shares the page's storage | same |
 
 To opt out:
 
@@ -164,8 +164,46 @@ show a new prompt. Perry does not expose a custom media-permission callback.
 | **Windows** | `WebView2` via `webview2-com` (pinned to `windows = "0.58"`) | A STATIC host HWND becomes the widget handle; `ICoreWebView2Controller` binds to it. WebView2's two-stage async init is wrapped synchronously by pumping the message queue with a 10s timeout — `WebView({...})` blocks until the widget is live, so the first navigation isn't racing init. `WM_SIZE` is subclassed on the host HWND and forwards bounds to `SetBounds` so the surface tracks layout-engine resizes. Requires the WebView2 runtime, which ships preinstalled on Windows 10+ and Windows Server 2019+. |
 | **Linux / GTK4** | `WebKitGTK 6.0` via `webkit6 = "=0.4"` | Real implementation. `decide-policy::navigation-action` is the sync intercept. Build dep: `libwebkitgtk-6.0-dev` (Ubuntu 22.10+ / Debian 12+). |
 | **Android** | `android.webkit.WebView` via JNI | `PerryWebViewClient.kt` (deployed alongside the runtime APK) bridges `shouldOverrideUrlLoading` / `onPageFinished` / `onReceivedError` back to native Rust. Full callback parity with the Apple / Windows / GTK4 backends. Ephemeral isolation is best-effort — Android WebView shares storage process-wide; `CookieManager.removeAllCookies(null)` + `WebStorage.deleteAllData()` runs at create when requested. |
-| **Web** | sandboxed `<iframe>` | `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`. `onShouldNavigate` is best-effort (cross-origin URLs the iframe navigates to are unreachable from JS for security reasons); `onLoaded` fires from the iframe's `load` event; `onError` from `error` (same-origin only). `webviewEvaluateJs` only works on same-origin frames. UA is browser-controlled. See "Cross-origin messaging" below. |
+| **Web** (`--target web-runtime`) | sandboxed `<iframe>` | Scripting and navigation guards need a same-origin page. See [Web Runtime](#web-runtime) below. |
 | **tvOS / watchOS** | stub | All 14 FFIs link as no-ops returning `0`. The widget is invisible; cross-platform code compiles unchanged. |
+
+## Web Runtime
+
+With `--target web-runtime` a `WebView` is an
+`<iframe sandbox="allow-scripts allow-same-origin allow-forms">`: no popups and
+no top-level navigation.
+
+**Sites that send `X-Frame-Options` or a `frame-ancestors` policy show blank.**
+The browser refuses to frame them and reports nothing to the program, so
+`onError` does not fire. Most sign-in providers do this; use a redirect of the
+whole page for OAuth on the web.
+
+The browser only lets a program inspect pages of its own origin:
+
+| Feature | Same-origin page | Cross-origin page |
+|---------|------------------|-------------------|
+| Loading, `webviewReload`, `onLoaded` | yes | yes (`onLoaded` gets the requested URL) |
+| `onShouldNavigate`, `allowedDomains` | yes | throws |
+| `webviewEvaluateJs`, `webviewClearCookies` | yes | throws |
+| `webviewGoBack`, `webviewGoForward`, `webviewCanGoBack` | yes | nothing happens; `0` |
+
+The error is `not supported on the web for cross-origin pages`. `WebView({...})`
+throws it when the `url` is cross-origin and a guard is set, and
+`webviewLoadUrl` when a guarded view is given such a URL. A guarded page that
+navigates itself to another origin is stopped and reported to `onError` with
+code `-1`.
+
+- Guards use the browser's Navigation API and throw where it is missing. They
+  see links, forms, `location` changes and `webviewGoBack`/`GoForward`. They do
+  not see a navigation the page starts before it finishes loading, or its own
+  `history.back()`: after such a load `allowedDomains` is checked again and
+  `onShouldNavigate` is not asked. A link clicked while the program is
+  suspended in a browser prompt is refused.
+- The sandbox does not contain a same-origin page: it can reach the app that
+  embeds it. Frame only pages you trust.
+- `webviewClearCookies` expires the cookies the page can read. It leaves
+  `localStorage` and IndexedDB, which the app itself shares with the frame.
+- `userAgent` and `ephemeral` have no effect.
 
 ## Cross-Origin Messaging (Web Target)
 

@@ -180,6 +180,8 @@ listed below the table, and `perry_dom_get_property`, `perry_dom_load_image` and
 | `perry_dom_on_pick(node, listener)` | Passes clicks in `data-perry-pick` elements and up and down arrow keys as text. |
 | `perry_dom_camera(node, action)`, `perry_dom_camera_sample(node, x, y)` | Stops, starts, pauses or resumes a `getUserMedia` stream; reads one pixel of it. |
 | `perry_dom_on_tap(node, listener)` | Passes the normalized position of each click as text. |
+| `perry_dom_camera_frames(node, listener)`, `perry_dom_camera_frame(node, rgb, width, height)` | Reports each new video frame, one at a time (listener 0 stops); copies it as RGB. |
+| `perry_dom_webview_create(node, listener)`, `perry_dom_webview(node, op, text)` | Binds a sandboxed iframe to its callbacks; loads, guards, scripts and clears it. |
 | `perry_dom_mount(node, top)` | Attaches a node above the app's root, or at the end of the page. |
 | `perry_dom_modal(node, state)` | Closes (0), opens (1) or removes (2) a `<dialog>`. |
 | `perry_dom_popup(anchor, popover, mode)` | Opens a popover from a click or a context menu. |

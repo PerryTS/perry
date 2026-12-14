@@ -17,6 +17,7 @@ pub(crate) mod events;
 mod table;
 #[cfg(test)]
 mod tests;
+mod webview;
 
 type Web = dom::Dom;
 
@@ -105,10 +106,10 @@ fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
     unsafe { text.with_string_bytes(write) };
 }
 
-/// A table or camera reports what was picked inside it as text.
+/// A table, camera or WebView reports what happened inside it as text.
 pub(crate) fn on_widget_event(widget: i64, event: &str) {
-    if !table::on_event(widget, event) {
-        camera::on_tap(widget, event);
+    if !table::on_event(widget, event) && !webview::on_event(widget, event) {
+        camera::on_event(widget, event);
     }
 }
 

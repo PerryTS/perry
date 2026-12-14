@@ -18,6 +18,11 @@ unsafe extern "C" {
     fn perry_dom_camera_sample(node: i32, x: f64, y: f64) -> f64;
     /// Reports a click on the node as `"<x> <y>"`, normalized to its box.
     fn perry_dom_on_tap(node: i32, listener: i32);
+    /// Reports each new video frame as `"f <width> <height>"` to `listener`,
+    /// one at a time. Listener 0 stops.
+    fn perry_dom_camera_frames(node: i32, listener: i32);
+    /// Writes the current frame as packed RGB. 0 when there is none that size.
+    fn perry_dom_camera_frame(node: i32, rgb: *mut u8, width: u32, height: u32) -> i32;
 }
 
 #[derive(Default)]
@@ -26,6 +31,10 @@ struct Cameras {
     taps: BTreeMap<i64, Option<Callback>>,
     /// Cameras the host already reports taps for.
     listening: BTreeSet<i64>,
+    /// Frame handlers by camera.
+    frames: BTreeMap<i64, Callback>,
+    /// The frame listener of each camera that has had a handler.
+    frame_listeners: BTreeMap<i64, i32>,
     /// Started and not stopped, in order. `cameraSampleColor` reads the last,
     /// so stopping a second camera returns it to the first.
     live: Vec<i64>,
@@ -114,7 +123,66 @@ pub extern "C" fn perry_ui_camera_set_on_tap(node: i64, callback: f64) {
     }
 }
 
-pub(super) fn on_tap(node: i64, event: &str) {
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_camera_register_frame_callback(node: i64, callback: f64) {
+    if !cameras(|c| c.taps.contains_key(&node)) {
+        return;
+    }
+    let Some(slot) = web_state::slot(callback) else {
+        return;
+    };
+    cameras(|c| c.frames.insert(node, slot));
+    let listener = cameras(|c| c.frame_listeners.get(&node).copied()).unwrap_or_else(|| {
+        let listener = web_state::listener(Control::Widget { widget: node });
+        cameras(|c| c.frame_listeners.insert(node, listener));
+        listener
+    });
+    unsafe { perry_dom_camera_frames(node as i32, listener) }
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_camera_unregister_frame_callback(node: i64) {
+    if cameras(|c| c.frames.remove(&node)).is_some() {
+        unsafe { perry_dom_camera_frames(node as i32, 0) }
+    }
+}
+
+/// Hands the handler the frame as `width * height * 3` RGB bytes.
+fn on_frame(node: i64, width: u32, height: u32) {
+    let Some(callback) = cameras(|c| c.frames.get(&node).cloned()) else {
+        return;
+    };
+    let Some(length) = width.checked_mul(height).and_then(|n| n.checked_mul(3)) else {
+        return;
+    };
+    let scope = gc::RuntimeHandleScope::new();
+    let active = scope.root_nanbox_f64(callback.get());
+    let frame = crate::buffer::js_uint8array_alloc(length.min(i32::MAX as u32) as i32);
+    let rgb = crate::buffer::buffer_data_mut(frame);
+    if unsafe { perry_dom_camera_frame(node as i32, rgb, width, height) } == 0 {
+        return;
+    }
+    let ptr =
+        value::js_nanbox_get_pointer(active.get_nanbox_f64()) as *const closure::ClosureHeader;
+    closure::js_closure_call3(
+        ptr,
+        closure::plain_call_receiver(),
+        value::js_nanbox_pointer(frame as i64),
+        f64::from(width),
+        f64::from(height),
+    );
+}
+
+pub(super) fn on_event(node: i64, event: &str) {
+    if let Some(size) = event.strip_prefix("f ") {
+        if let Some((Ok(width), Ok(height))) = size
+            .split_once(' ')
+            .map(|(w, h)| (w.parse::<u32>(), h.parse::<u32>()))
+        {
+            on_frame(node, width, height);
+        }
+        return;
+    }
     let Some((Ok(x), Ok(y))) = event
         .split_once(' ')
         .map(|(x, y)| (x.parse::<f64>(), y.parse::<f64>()))
@@ -138,4 +206,8 @@ mod sink {
         -1.0
     }
     pub(super) unsafe fn perry_dom_on_tap(_: i32, _: i32) {}
+    pub(super) unsafe fn perry_dom_camera_frames(_: i32, _: i32) {}
+    pub(super) unsafe fn perry_dom_camera_frame(_: i32, _: *mut u8, _: u32, _: u32) -> i32 {
+        0
+    }
 }

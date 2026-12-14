@@ -20,8 +20,9 @@ sampling capabilities.
 > rear camera. `cameraStart` makes the browser ask for permission, and the
 > page must be served over HTTPS or from localhost. `cameraSampleColor`
 > returns `-1` until a frame arrives, or if access is refused.
-> `cameraRegisterFrameCallback` is not available there: a program that uses
-> it does not link.
+> `cameraRegisterFrameCallback` passes each new video frame as
+> `width * height * 3` RGB bytes. A handler slower than the video skips frames,
+> and a paused or hidden page delivers none.
 
 ## Quick Example
 

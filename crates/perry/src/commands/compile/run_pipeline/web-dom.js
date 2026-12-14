@@ -102,6 +102,204 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     return bytes.length;
   }
 
+  // Frames go out one at a time: a slow handler skips frames instead of queueing them.
+  const frameStreams = new WeakMap();
+  function cameraFrames(video, send) {
+    const stream = frameStreams.get(video) ?? {};
+    frameStreams.set(video, stream);
+    stream.send = send;
+    if (stream.running || !send) return;
+    stream.running = true;
+    let shown = -1;
+    const tick = () => {
+      if (!stream.send) return void (stream.running = false);
+      const { videoWidth: width, videoHeight: height, currentTime } = video;
+      if (video.srcObject && currentTime !== shown && video.readyState >= video.HAVE_CURRENT_DATA
+          && width && height && !stream.send.pending()) {
+        shown = currentTime;
+        stream.send(`f ${width} ${height}`);
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function cameraFrame(video, pointer, width, height) {
+    const stream = frameStreams.get(video);
+    if (!video.srcObject || video.videoWidth !== width || video.videoHeight !== height) return 0;
+    stream.canvas ??= document.createElement("canvas");
+    stream.canvas.width = width;
+    stream.canvas.height = height;
+    const context = stream.canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(video, 0, 0);
+    const rgba = context.getImageData(0, 0, width, height).data;
+    const rgb = new Uint8Array(getMemory().buffer, pointer >>> 0, width * height * 3);
+    for (let from = 0, to = 0; to < rgb.length; from += 4, to += 3) {
+      rgb[to] = rgba[from];
+      rgb[to + 1] = rgba[from + 1];
+      rgb[to + 2] = rgba[from + 2];
+    }
+    return 1;
+  }
+
+  // WebView. Its page is scriptable and guardable only while it is same-origin.
+  const webviews = new WeakMap();
+  const absolute = url => { try { return new URL(url, document.baseURI).href; } catch { return url; } };
+  const crossOrigin = url => { try { return new URL(url, document.baseURI).origin !== location.origin; } catch { return true; } };
+  const framePage = frame => {
+    try {
+      const page = frame.contentWindow;
+      page.location.href;
+      return page;
+    } catch { return null; }
+  };
+  // A host name as URL parsing spells it, or null for an entry that is not one.
+  const domainName = entry => {
+    try {
+      const url = new URL(`http://${entry}`);
+      return url.href === `http://${url.hostname}/` ? url.hostname : null;
+    } catch { return null; }
+  };
+  // Exact host, or a subdomain of a named one. A blob: URL counts as its origin.
+  function allowedByDomains(view, address) {
+    if (!view.domains) return true;
+    let url;
+    try {
+      url = new URL(address, document.baseURI);
+      if (url.protocol === "blob:") {
+        url = new URL(url.pathname);
+        if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+      }
+    } catch { return false; }
+    const host = url.hostname, numeric = /^[\d.]+$|^\[/.test(host);
+    return host !== "" && view.domains.some(domain =>
+      domain !== null && (host === domain || (!numeric && host.endsWith(`.${domain}`))));
+  }
+  const UNSUPPORTED = "not supported on the web for cross-origin pages";
+
+  // Asks the guest while it waits. A page that may not load is not asked for.
+  function approve(view, url) {
+    view.verdict = false;
+    if (allowedByDomains(view, url)) view.send.now(`? ${url}`);
+    return view.verdict;
+  }
+
+  // Links, forms and scripts. A history step cannot be cancelled here, so
+  // `goBack` and `goForward` ask before they take it.
+  function watchPage(view, page) {
+    view.watch?.abort();
+    view.watch = new AbortController();
+    page.navigation.addEventListener("navigate", event => {
+      if (!event.cancelable || event.destination.sameDocument || event.navigationType === "traverse") return;
+      const url = event.destination.url;
+      if (!approve(view, url)) return event.preventDefault();
+      if (crossOrigin(url)) {
+        event.preventDefault();
+        view.send(`! ${UNSUPPORTED}`);
+      }
+    }, { signal: view.watch.signal });
+  }
+
+  function loadFrame(frame, view, url) {
+    view.watch?.abort();
+    view.target = url;
+    view.loaded = false;
+    frame.src = url;
+  }
+
+  function frameLoaded(frame, view) {
+    if (!view.target) return;
+    const page = framePage(frame);
+    // The empty document a frame starts with, or one it was blanked to.
+    if (page?.location.href === "about:blank" && view.target !== "about:blank") return;
+    view.loaded = true;
+    if (view.guarded && (!page || !allowedByDomains(view, page.location.href))) {
+      frame.src = "about:blank";
+      if (!page) view.send(`! ${UNSUPPORTED}`);
+      return;
+    }
+    if (view.guarded) watchPage(view, page);
+    view.send(`+ ${page ? page.location.href : view.target}`);
+  }
+
+  function clearCookies(page) {
+    const paths = ["/"];
+    let path = "";
+    for (const part of page.location.pathname.split("/").filter(Boolean)) {
+      path += `/${part}`;
+      paths.push(path, `${path}/`);
+    }
+    for (const pair of page.document.cookie.split(";")) {
+      const name = pair.split("=")[0].trim();
+      for (const at of paths) page.document.cookie = `${name}=; Max-Age=0; path=${at}`;
+    }
+  }
+
+  // The op codes of `web_ui/webview.rs`. -1: cross-origin. -2: no Navigation API.
+  function webview(frame, op, text) {
+    const view = webviews.get(frame);
+    if (!view) return 0;
+    // Before the first load there is only the address the program asked for.
+    const cross = () => view.loaded ? !framePage(frame) : Boolean(view.target) && crossOrigin(view.target);
+    const page = () => view.loaded ? framePage(frame) : null;
+    const guard = () => {
+      if (!("navigation" in window)) return -2;
+      if (view.target && crossOrigin(view.target)) return -1;
+      view.guarded = true;
+      return 0;
+    };
+    const travel = direction => {
+      const navigation = page()?.navigation;
+      if (!navigation?.[direction === "back" ? "canGoBack" : "canGoForward"]) return;
+      // Not inside the guest call: the guest is asked about the step.
+      setTimeout(() => {
+        const step = direction === "back" ? -1 : 1;
+        const entry = navigation.entries()[navigation.currentEntry.index + step];
+        if (view.guarded && !approve(view, entry.url)) return;
+        // WebKit rejects `navigation.back()` in a frame.
+        page().history[direction]();
+      });
+    };
+    switch (op) {
+      case 0: {
+        const url = absolute(text);
+        if (view.guarded && crossOrigin(url)) return -1;
+        view.target ??= url;
+        view.send(`> ${url}`);
+        return 0;
+      }
+      case 1: loadFrame(frame, view, text); return 0;
+      case 2: return allowedByDomains(view, text) ? 1 : 0;
+      case 3: view.verdict = true; return 0;
+      case 4: view.domains = text.split("\n").map(domainName); return guard();
+      case 5: return guard();
+      case 6:
+        if (page()) setTimeout(() => page()?.location.reload());
+        else if (view.target) loadFrame(frame, view, view.target);
+        return 0;
+      case 7: travel("back"); return 0;
+      case 8: travel("forward"); return 0;
+      case 9: return page()?.navigation?.canGoBack ? 1 : 0;
+      case 10:
+        if (cross()) return -1;
+        // Later, so that a page it navigates can ask the guest.
+        setTimeout(() => {
+          let result = "";
+          try {
+            const value = framePage(frame)?.eval(text);
+            if (value !== undefined && value !== null) result = String(value);
+          } catch {}
+          view.send(`= ${result}`);
+        });
+        return 0;
+      case 11:
+        if (cross()) return -1;
+        clearCookies(framePage(frame) ?? window);
+        return 0;
+      default: throw new Error(`Unknown WebView operation ${op}`);
+    }
+  }
+
   // A browser asks the user before a page reads the clipboard, so a read with
   // neither a gesture nor a grant would hold the program on that prompt.
   async function readClipboard() {
@@ -651,6 +849,25 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
         const box = element.getBoundingClientRect();
         invoke(`${(event.clientX - box.left) / box.width} ${(event.clientY - box.top) / box.height}`);
       });
+    },
+    perry_dom_camera_frames(node, listener) {
+      const video = uiGet(node);
+      if (video) cameraFrames(video, listener ? listen(listener, "Camera") : null);
+    },
+    perry_dom_camera_frame(node, pointer, width, height) {
+      const video = uiGet(node);
+      return video ? cameraFrame(video, pointer, width, height) : 0;
+    },
+    perry_dom_webview_create(node, listener) {
+      const frame = uiGet(node);
+      if (!frame) return;
+      const view = { send: listen(listener, "WebView"), target: null, loaded: false, domains: null, guarded: false };
+      webviews.set(frame, view);
+      frame.addEventListener("load", () => frameLoaded(frame, view));
+    },
+    perry_dom_webview(node, op, pointer, length) {
+      const frame = uiGet(node);
+      return frame ? webview(frame, op, readSlice(pointer, length)) : 0;
     },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_dom_listen(node, kind, listener) {
