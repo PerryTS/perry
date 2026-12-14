@@ -338,6 +338,38 @@ pub extern "C-unwind" fn js_global_accessor_get(
     if crate::object::host_global::current().is_some() {
         return declined;
     }
+    match accessor_global_slot(pos, key_bits, memo) {
+        AccessorGlobal::Untouched(value) => value,
+        AccessorGlobal::Pair(obj, pair) => unsafe {
+            match crate::object::accessor_pair::pair_of_value(pair) {
+                Some(acc) => {
+                    crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined)
+                }
+                None => declined,
+            }
+        },
+        AccessorGlobal::Declined => declined,
+    }
+}
+
+/// Where [`js_global_accessor_get`] finds a declared accessor global.
+enum AccessorGlobal {
+    /// The realm global is not materialized and the key is one whose value
+    /// the runtime answers untouched ([`untouched_accessor_global_value`]).
+    Untouched(f64),
+    /// The global object and the pair word its slot holds now.
+    Pair(*const crate::object::ObjectHeader, u64),
+    /// No accessor under the key (the ordinary read answers).
+    Declined,
+}
+
+/// The accessor slot of the declared accessor global `key_bits` (at its
+/// declared position `pos`), validated through the site's memo word.
+fn accessor_global_slot(
+    pos: u32,
+    key_bits: u64,
+    memo: *const std::sync::atomic::AtomicU64,
+) -> AccessorGlobal {
     // The realm global as the agent names it once phase A (or the one-pass
     // population) has bound it; the core entry on this thread's first touch.
     let mut obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_CORE);
@@ -347,7 +379,7 @@ pub extern "C-unwind" fn js_global_accessor_get(
     let obj = if obj.is_null() {
         if !crate::object::global_this_is_materialized() {
             if let Some(value) = untouched_accessor_global_value(key_bits) {
-                return value;
+                return AccessorGlobal::Untouched(value);
             }
         }
         let global = crate::object::global_this::js_get_global_core();
@@ -356,7 +388,7 @@ pub extern "C-unwind" fn js_global_accessor_get(
         obj as *const crate::object::ObjectHeader
     };
     if obj.is_null() || memo.is_null() {
-        return declined;
+        return AccessorGlobal::Declined;
     }
     unsafe {
         let stamp = crate::object::shapes::object_shape_stamp(obj).0 as u64;
@@ -378,14 +410,71 @@ pub extern "C-unwind" fn js_global_accessor_get(
                     }
                     pair
                 }
-                None => return declined,
+                None => return AccessorGlobal::Declined,
             }
         };
-        match crate::object::accessor_pair::pair_of_value(pair) {
-            Some(acc) => crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined),
-            None => declined,
-        }
+        AccessorGlobal::Pair(obj, pair)
     }
+}
+
+/// R-PERF-NOW-UNBORN: a compiled `performance.now()` whose `performance` is
+/// the unshadowed declared accessor global (the site [`js_global_accessor_get`]
+/// reads; owner 12-11 accessor-global read rule). The value of
+/// `performance.now()` without reading `performance` or its `now` when both
+/// reads are proven from structure, else `TAG_HOLE` (a decline: the caller
+/// takes the ordinary read and call).
+///
+/// - `performance`: the global's slot still holds the declared pair, whose
+///   getter is the realm's `get performance` that no `set performance` has
+///   redirected (or the global is untouched): `[[Get]]` answers the
+///   performance object.
+/// - `now`: that object's `[[Get]](now)` is the builtin
+///   (`perf_hooks::performance_now_is_builtin`: unborn and nothing wrote its
+///   prototype, or born and its chain's shapes answer the builtin).
+///
+/// The builtin `now` on the performance object is `performance_now_ms`; the
+/// call births nothing, allocates nothing and runs no code.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_performance_now_site(
+    pos: u32,
+    key_bits: u64,
+    memo: *const std::sync::atomic::AtomicU64,
+) -> f64 {
+    let declined = f64::from_bits(crate::value::TAG_HOLE);
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::host_global::current().is_some() {
+        return declined;
+    }
+    let declared = match accessor_global_slot_untouched_free(pos, key_bits, memo) {
+        AccessorGlobal::Untouched(_) => true,
+        AccessorGlobal::Pair(_, pair) => unsafe {
+            crate::object::global_this::performance_getter_is_declared(pair)
+        },
+        AccessorGlobal::Declined => false,
+    };
+    if !declared || !crate::perf_hook_slots::performance_now_is_builtin() {
+        return declined;
+    }
+    crate::date::js_performance_now()
+}
+
+/// [`accessor_global_slot`] that answers an unmaterialized global's untouched
+/// key without its value (a read of `performance` there would birth it).
+fn accessor_global_slot_untouched_free(
+    pos: u32,
+    key_bits: u64,
+    memo: *const std::sync::atomic::AtomicU64,
+) -> AccessorGlobal {
+    let core = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_CORE);
+    let whole = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_WHOLE);
+    if core.is_null()
+        && whole.is_null()
+        && !crate::object::global_this_is_materialized()
+        && untouched_accessor_global_key(key_bits)
+    {
+        return AccessorGlobal::Untouched(f64::from_bits(crate::value::TAG_UNDEFINED));
+    }
+    accessor_global_slot(pos, key_bits, memo)
 }
 
 /// A compiled static read of the declared core data global at position
@@ -441,6 +530,19 @@ pub extern "C-unwind" fn js_global_unbuilt_get(pos: u32) -> f64 {
 /// `get crypto`: the `crypto.webcrypto` namespace; `get localStorage` and
 /// `get sessionStorage`: the thread's storage object), so the later read
 /// through the born global's pair answers the same object.
+/// Is `key_bits` a key [`untouched_accessor_global_value`] answers?
+fn untouched_accessor_global_key(key_bits: u64) -> bool {
+    let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // SAFETY: the key word is a compiled property-key constant.
+    let key = unsafe {
+        crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)
+    };
+    matches!(
+        key,
+        Some(b"performance" | b"crypto" | b"localStorage" | b"sessionStorage")
+    )
+}
+
 fn untouched_accessor_global_value(key_bits: u64) -> Option<f64> {
     let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
     // SAFETY: the key word is a compiled property-key constant.

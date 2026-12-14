@@ -286,6 +286,12 @@ pub(crate) fn perf_supported_entry_types_value() -> f64 {
         .get()
         .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |run| run())
 }
+static PERFORMANCE_NOW_IS_BUILTIN: Hook<fn() -> bool> = Hook::empty();
+/// R-PERF-NOW-UNBORN ([`crate::perf_hooks::performance_now_is_builtin`]);
+/// `false` while the performance subsystem is not installed.
+pub(crate) fn performance_now_is_builtin() -> bool {
+    PERFORMANCE_NOW_IS_BUILTIN.get().is_some_and(|run| run())
+}
 static PERFORMANCE_NAMESPACE: Hook<fn() -> f64> = Hook::empty();
 pub(crate) fn performance_namespace() -> f64 {
     PERFORMANCE_NAMESPACE
@@ -324,6 +330,7 @@ pub(crate) fn install() {
             .set(crate::perf_histogram::js_perf_monitor_event_loop_delay);
         JS_PERF_CREATE_HISTOGRAM.set(crate::perf_histogram::js_perf_create_histogram);
         ATTACH_PERF_HOOKS_CONSTRUCTOR.set(crate::perf_hooks::attach_perf_hooks_constructor);
+        PERFORMANCE_NOW_IS_BUILTIN.set(crate::perf_hooks::performance_now_is_builtin);
         CONSTRUCT_PERF_HOOKS_CLASS.set(crate::perf_hooks::construct_perf_hooks_class);
         CURRENT_LIST_GET_BY_NAME.set(crate::perf_hooks::current_list_get_by_name);
         CURRENT_LIST_GET_BY_TYPE.set(crate::perf_hooks::current_list_get_by_type);

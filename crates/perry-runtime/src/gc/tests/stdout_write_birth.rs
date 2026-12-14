@@ -1,0 +1,120 @@
+//! `process.stdout.write(...)` whose callee is not the builtin births the
+//! stream inside `js_process_stdout_write_call` (R-STDOUT-WRITE-UNBORN: the
+//! only birth of the direct entry). The callee and the arguments are young
+//! values the caller holds only as raw words; the birth allocates, so a
+//! forced evacuating minor inside it moves them. The call roots them in a
+//! `RuntimeHandleScope` first and re-reads them after the birth.
+//!
+//! The twin drops that rooting (`SABOTAGE_UNROOTED`) and must go red.
+
+use super::super::*;
+use super::support::*;
+
+thread_local! {
+    static SEEN: std::cell::RefCell<Vec<(usize, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+const TEXT: &[u8] = b"first chunk written through the unborn site";
+
+fn moving_minor() {
+    let _ = collect_minor_trace(GcTriggerKind::Direct);
+}
+
+/// The user `write`: records the chunk's address and bytes.
+extern "C" fn recording_write(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    chunk: f64,
+) -> f64 {
+    let addr = (chunk.to_bits() & POINTER_MASK) as usize;
+    let header = addr as *const crate::StringHeader;
+    // A stale word names a forwarded (moved-from) cell: nothing to read.
+    let forwarded = unsafe {
+        (*((addr - crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader)).gc_flags
+            & crate::gc::GC_FLAG_FORWARDED
+            != 0
+    };
+    let bytes = if forwarded {
+        Vec::new()
+    } else {
+        let len = unsafe { (*header).byte_len } as usize;
+        unsafe { std::slice::from_raw_parts(crate::string::string_data(header), len).to_vec() }
+    };
+    SEEN.with(|s| s.borrow_mut().push((addr, bytes)));
+    f64::from_bits(crate::value::TAG_TRUE)
+}
+
+/// (address before, address the callee saw, bytes the callee saw, minors that
+/// ran inside the call).
+fn first_write(sabotaged: bool) -> (usize, usize, Vec<u8>, u64) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(move || unsafe {
+            let _copying = CopyingNurseryTestGuard::new(0);
+            let _force = ForcedEvacuationTestGuard::on();
+            let triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+            register_runtime_handle_root_scanner_for_tests();
+            crate::gc::ensure_gc_initialized();
+            SEEN.with(|s| s.borrow_mut().clear());
+            let stdout_born = crate::os::process_streams::unborn::stdout_is_born;
+            assert!(!stdout_born(), "premise: the stream is unborn");
+            // The raw words the compiled call holds: no handle roots them.
+            let callee = crate::closure::js_closure_alloc(crate::fn_info!(recording_write, 1), 0);
+            let callee = f64::from_bits(ptr_bits(callee as usize));
+            let chunk = crate::string::js_string_from_bytes(TEXT.as_ptr(), TEXT.len() as u32);
+            let chunk = f64::from_bits(string_bits(chunk as usize));
+            let before = (chunk.to_bits() & POINTER_MASK) as usize;
+            assert!(
+                crate::arena::pointer_in_nursery(before),
+                "premise: the argument is young"
+            );
+            // A minor with forced evacuation at the start of the birth moves
+            // every unrooted young cell.
+            let _ = &triggers;
+            crate::os::process_streams::BIRTH_TEST_HOOK.with(|h| h.set(Some(moving_minor)));
+            let collections = gc_total_collection_count();
+            crate::os::process_streams::unborn::SABOTAGE_UNROOTED.with(|s| s.set(sabotaged));
+            let args = [chunk];
+            crate::os::process_streams::unborn::js_process_stdout_write_call(
+                callee,
+                args.as_ptr(),
+                1,
+                std::ptr::null(),
+            );
+            crate::os::process_streams::unborn::SABOTAGE_UNROOTED.with(|s| s.set(false));
+            assert!(stdout_born(), "the non-builtin callee births the stream");
+            let ran = gc_total_collection_count() - collections;
+            let (seen, bytes) = SEEN
+                .with(|s| s.borrow().last().cloned())
+                .expect("the callee ran");
+            (before, seen, bytes, ran)
+        })
+        .unwrap()
+        .join()
+        .unwrap_or_else(|_| (0, 0, Vec::new(), 0))
+}
+
+#[test]
+fn the_first_stdout_write_survives_the_collection_inside_its_birth() {
+    let (before, seen, bytes, ran) = first_write(false);
+    assert!(
+        ran > 0,
+        "a minor ran inside the birth (else the check is vacuous)"
+    );
+    assert_ne!(before, seen, "the argument moved during the birth");
+    assert_eq!(bytes, TEXT);
+}
+
+#[test]
+fn the_unrooted_twin_of_the_first_stdout_write_goes_red() {
+    let (before, seen, bytes, ran) = first_write(true);
+    assert!(
+        ran > 0,
+        "a minor ran inside the birth (else the twin is vacuous)"
+    );
+    let intact = seen != 0 && seen != before && bytes == TEXT;
+    assert!(
+        !intact,
+        "SABOTAGE NOT DETECTED: without the rooting the call still delivered the moved argument"
+    );
+}

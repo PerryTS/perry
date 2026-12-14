@@ -32,7 +32,12 @@ use super::{local_wall_clock_to_utc, make_utc_ms, time_clip};
 ///     "2026/9/1", "09/01/2026", with an optional trailing clock and zone.
 ///     These are LOCAL time, not UTC (see `parse_slash_date`).
 pub(super) fn parse_date_string(s: &str) -> f64 {
-    let s = s.trim();
+    // Padding takes a date out of the ISO grammar in V8, which then reads it as
+    // local time with two-digit year values windowed. JavaScript's white space
+    // includes the byte order mark; Rust's does not.
+    let trimmed = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let padded = trimmed.len() != s.len();
+    let s = trimmed;
     if s.is_empty() {
         return f64::NAN;
     }
@@ -40,7 +45,7 @@ pub(super) fn parse_date_string(s: &str) -> f64 {
     // Date.parse always TimeClips: a parsed instant outside ±8.64e15 ms (the
     // supported Date range) is Invalid (`Date.parse("-271821-04-19T23:59:59.999Z")`
     // → NaN, one ms below the minimum; test262 Date/parse/time-value-maximum-range).
-    if let Some(ts) = parse_iso8601(s) {
+    if let Some(ts) = parse_iso8601(s, padded) {
         return time_clip(ts);
     }
     if let Some(ts) = parse_rfc_or_named(s) {
@@ -293,7 +298,7 @@ fn parse_legacy_iso_tail(tail: &str) -> Option<(Option<ParsedClock>, Option<i64>
 }
 
 /// ISO 8601 / MySQL branch. Returns `Some(ms)` on success.
-fn parse_iso8601(s: &str) -> Option<f64> {
+fn parse_iso8601(s: &str, padded: bool) -> Option<f64> {
     let b = s.as_bytes();
     // Year: either a 4-digit "YYYY" or an expanded "±YYYYYY" (mandatory sign,
     // exactly 6 digits) per the ECMAScript Date Time String Format. "-000000"
@@ -383,14 +388,19 @@ fn parse_iso8601(s: &str) -> Option<f64> {
             tz_minutes_east = parsed_tz;
         }
     }
+    let year = match year {
+        0..=49 if padded => year + 2000,
+        50..=99 if padded => year + 1900,
+        _ => year,
+    };
     let base = make_utc_ms(year, month1 as i64 - 1, day, hour, minute, second, millis);
     let adjusted = match tz_minutes_east {
         // An explicit `Z` / `±HH:MM` always wins: a clock with offset +HH:MM
         // is `offset` ahead of UTC, so UTC = clock - offset.
         Some(off) => base - (off * 60_000) as f64,
         // #9449: no designator and a TIME present => local wall clock.
-        None if has_time => local_wall_clock_to_utc(base),
-        // No designator and no time (a date-only form) => UTC, per the spec's
+        None if has_time || padded => local_wall_clock_to_utc(base),
+        // No designator and no time (a strict date-only form) => UTC, per the spec's
         // deliberate asymmetry. This half was already right; it must stay.
         None => base,
     };

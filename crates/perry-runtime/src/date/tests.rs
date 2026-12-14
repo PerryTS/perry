@@ -50,6 +50,10 @@ fn utc_getters_ignore_process_timezone() {
         assert_eq!(js_date_get_utc_full_year(timestamp), 2025.0);
         assert_eq!(js_date_get_utc_month(timestamp), 5.0);
         assert_eq!(js_date_get_utc_date(timestamp), 20.0);
+        // Padding takes a date out of the ISO grammar: local time, as in Node.
+        assert_eq!(parse_date_string("2025-06-20"), timestamp);
+        assert_eq!(parse_date_string(" 2025-06-20"), timestamp + 25_200_000.0);
+        assert_eq!(parse_date_string("2025-06-20 "), timestamp + 25_200_000.0);
         return;
     }
 
@@ -71,6 +75,78 @@ fn utc_getters_ignore_process_timezone() {
         .status()
         .expect("spawn timezone-isolated date getter test");
     assert!(status.success(), "timezone-isolated child failed");
+}
+
+/// Runs `body` in a child of this binary with `TZ` set: the zone is read once
+/// per process.
+#[cfg(unix)]
+fn in_zone(test: &str, tz: &str, body: impl FnOnce()) {
+    const CHILD_MARKER: &str = "PERRY_DATE_ZONE_CHILD";
+    if std::env::var_os(CHILD_MARKER).is_some() {
+        return body();
+    }
+    let child = std::process::Command::new(std::env::current_exe().expect("current test exe"))
+        .args([&format!("date::tests::{test}"), "--exact"])
+        .env("TZ", tz)
+        .env(CHILD_MARKER, "1")
+        .output()
+        .expect("spawn timezone-isolated date test");
+    let out = String::from_utf8_lossy(&child.stdout);
+    assert!(child.status.success() && out.contains("1 passed"), "{out}");
+}
+
+#[cfg(unix)]
+#[test]
+fn byte_order_mark_pads_a_date() {
+    in_zone("byte_order_mark_pads_a_date", "America/Los_Angeles", || {
+        // 2025-06-20T00:00 in Los Angeles.
+        assert_eq!(parse_date_string("\u{feff}2025-06-20"), 1_750_402_800_000.0);
+        assert_eq!(parse_date_string("2025-06-20\u{feff}"), 1_750_402_800_000.0);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn padded_dates_window_two_digit_year_values() {
+    in_zone("padded_dates_window_two_digit_year_values", "UTC", || {
+        for (padded, plain) in [
+            (" 0000", "2000"),
+            (" 0049", "2049"),
+            (" 0050", "1950"),
+            (" 0099-03-05", "1999-03-05"),
+            (" +000099-01-01", "1999"),
+            (" 0100", "0100"),
+        ] {
+            assert_eq!(
+                parse_date_string(padded),
+                parse_date_string(plain),
+                "{padded:?}"
+            );
+        }
+        assert_eq!(parse_date_string("0099-01-01"), -59_042_995_200_000.0);
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn local_wall_clock_uses_the_offset_of_its_own_side() {
+    in_zone(
+        "local_wall_clock_uses_the_offset_of_its_own_side",
+        "Europe/Berlin",
+        || {
+            // Before the spring change, in the gap, in the overlap, before it.
+            for (wall, expected) in [
+                ("2024-03-31T01:30", 1_711_845_000_000.0),
+                ("2024-03-31T02:30", 1_711_848_600_000.0),
+                ("2024-03-31T03:30", 1_711_848_600_000.0),
+                ("2024-10-27T02:30", 1_729_989_000_000.0),
+                ("2024-10-27T01:30", 1_729_985_400_000.0),
+                ("2024-10-27T03:30", 1_729_996_200_000.0),
+            ] {
+                assert_eq!(parse_date_string(wall), expected, "{wall}");
+            }
+        },
+    );
 }
 
 // Helpers for the setter API: a plain f64 is already its own NaN-boxed

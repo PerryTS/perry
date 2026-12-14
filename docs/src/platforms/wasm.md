@@ -81,8 +81,10 @@ The other notification and audio functions, `getLocale`, `getDeviceModel` and
 `navigator.userAgentData`, say when it is arm64; any other host gets the x86-64
 result.
 
-Under Node and Wasmtime none of the page features apply: output goes to stdio, local time is
-UTC, `localStorage` is in memory, `fetch` rejects and `perry/system` sees no page.
+Under Node and Wasmtime there is no page: output goes to stdio, `localStorage` is
+in memory, `fetch` rejects and `perry/system` sees no page. Under Node local time
+follows Node's time zone, and `process.env` holds `TZ` only when the host set it;
+under Wasmtime local time is UTC.
 
 ## Filesystem on `--target web-runtime`
 

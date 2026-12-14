@@ -29,6 +29,7 @@ pub const DEVICE_MODEL: u8 = 16;
 pub const HOST_ARCH: u8 = 18;
 pub const AUDIO: u8 = 17;
 pub const AUDIO_DATA: u8 = 18;
+pub const TIME_ZONE_NAME: u8 = 19;
 
 pub fn call(op: u8, payload: &[u8]) -> Option<Vec<u8>> {
     let mut request = Vec::with_capacity(payload.len() + 1);

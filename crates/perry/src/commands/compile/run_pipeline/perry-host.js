@@ -137,7 +137,7 @@ async function run() {
     await page?.ready;
     // What answers the program's requests: the page, or Node.
     const answers = page ?? createNodeHost();
-    const environment = (page?.environment() ?? []).map(entry => new TextEncoder().encode(entry + "\0"));
+    const environment = answers.environment().map(entry => new TextEncoder().encode(entry + "\0"));
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.
     function log(fd, text, end) {
