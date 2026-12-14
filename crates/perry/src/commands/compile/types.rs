@@ -804,6 +804,9 @@ pub struct CompilationContext {
     /// The source can obtain an iterator object: a generator, or a member or
     /// global that returns one.
     pub(crate) uses_iterators: bool,
+    /// The source names a `String.prototype` method that a dynamic receiver
+    /// can reach, or reflects on a prototype.
+    pub(crate) uses_string_methods: bool,
     /// `new URL("<script>", import.meta.url)` targets not yet accepted.
     pub(crate) worker_url_candidates: Vec<super::collect_modules::worker_url::WorkerUrlCandidate>,
     /// Accepted URL-literal targets, linked once collection ends.
@@ -1627,6 +1630,7 @@ impl CompilationContext {
             has_opaque_imports: false,
             uses_promises: false,
             uses_iterators: false,
+            uses_string_methods: false,
             worker_url_candidates: Vec::new(),
             worker_url_accepted: Vec::new(),
             worker_url_entries: Vec::new(),

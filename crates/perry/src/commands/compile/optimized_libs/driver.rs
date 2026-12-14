@@ -365,6 +365,7 @@ fn prebuilt_installs(
                 "byte-dispatch",
                 "promise-api",
                 "iterator-helpers",
+                "string-dispatch",
                 "native-globals",
             ])
             .map(str::to_string)

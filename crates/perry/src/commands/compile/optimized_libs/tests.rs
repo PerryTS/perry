@@ -1694,6 +1694,7 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
         "perry-runtime/byte-dispatch",
         "perry-runtime/promise-api",
         "perry-runtime/iterator-helpers",
+        "perry-runtime/string-dispatch",
     ] {
         assert!(!selects(feature, |_| {}), "{feature}");
         assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
@@ -1719,6 +1720,12 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     // `array[k]` can name `values`.
     assert!(selects("perry-runtime/iterator-helpers", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/string-dispatch", |ctx| {
+        ctx.uses_string_methods = true
+    }));
+    assert!(selects("perry-runtime/string-dispatch", |ctx| {
         ctx.uses_computed_member_keys = true
     }));
 }
