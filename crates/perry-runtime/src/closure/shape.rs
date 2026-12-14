@@ -127,7 +127,7 @@ pub(crate) const fn family_lists_prototype(index: u32) -> bool {
 /// resolved bound layouts, and 8 the sticky class-constructor layout.
 pub(crate) fn intrinsic_shapes() -> impl Iterator<Item = (u32, ShapeObjectKind, u64, u8)> {
     use ShapeObjectKind::*;
-    [
+    let rows: [(ShapeObjectKind, u64); crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize] = [
         (Function, INTRINSIC_SERIAL_FUNCTION),
         (Function, INTRINSIC_SERIAL_ASYNC_FUNCTION),
         (Function, INTRINSIC_SERIAL_GENERATOR_FUNCTION),
@@ -142,10 +142,10 @@ pub(crate) fn intrinsic_shapes() -> impl Iterator<Item = (u32, ShapeObjectKind, 
         ),
         // 9: plain bodies that cannot construct (no `prototype`).
         (Function, INTRINSIC_SERIAL_FUNCTION),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (kind, proto))| (base_slot(index), kind, proto, function_shape_summary(kind)))
+    ];
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, (kind, proto))| (base_slot(index), kind, proto, function_shape_summary(kind)))
 }
 
 #[inline(always)]
