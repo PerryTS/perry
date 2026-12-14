@@ -27,7 +27,6 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::network::scan_network_gc_roots(visitor);
     crate::notifications::scan_notifications_gc_roots(visitor);
     crate::pointer::scan_pointer_gc_roots(visitor);
-    crate::state::scan_state_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_button_gc_roots(visitor);
     crate::widgets::calendar::scan_calendar_gc_roots(visitor);

@@ -6,6 +6,7 @@ pub mod key_dispatch;
 pub mod keys;
 pub mod link;
 pub mod sound_level;
+pub mod reactive;
 pub mod state;
 pub mod styling_matrix;
 pub mod test_mode;
@@ -34,4 +35,5 @@ pub fn ensure_gc_scanner_registered() {
 
 fn scan_gc_roots(visitor: &mut GcRootVisitor<'_>) {
     key_dispatch::scan_key_dispatch_gc_roots(visitor);
+    reactive::scan_gc_roots(visitor);
 }

@@ -1,0 +1,232 @@
+//! The core against a recording fake backend. Each test runs on its own
+//! thread, so the thread-local core and ops start empty.
+
+use super::*;
+use perry_ffi::{alloc_string, ClosureHeader, JsThis};
+use std::cell::RefCell;
+
+thread_local! {
+    static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static MODAL: Cell<bool> = const { Cell::new(false) };
+}
+
+fn log(entry: String) {
+    LOG.with(|l| l.borrow_mut().push(entry));
+}
+
+fn take_log() -> Vec<String> {
+    LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
+}
+
+const fn fake(textfield: TextfieldSync, defer_foreach: Option<fn() -> bool>) -> NativeOps {
+    NativeOps {
+        set_text: |h, t| log(format!("text {h} {t}")),
+        set_slider_value: |h, v| log(format!("slider {h} {v}")),
+        set_toggle: |h, on| log(format!("toggle {h} {on}")),
+        set_textfield_text: |h, t| log(format!("field {h} {t}")),
+        set_hidden: |h, hidden| log(format!("hidden {h} {hidden}")),
+        clear_children: |h| log(format!("clear {h}")),
+        add_child: |p, c| log(format!("add {p} {c}")),
+        closure_ptr: nanboxed_closure_ptr,
+        child_handle: nanboxed_child_handle,
+        defer_foreach,
+        textfield,
+    }
+}
+
+static PLAIN: NativeOps = fake(
+    TextfieldSync {
+        suppress: false,
+        after_callbacks: false,
+    },
+    None,
+);
+static SUPPRESSING: NativeOps = fake(
+    TextfieldSync {
+        suppress: true,
+        after_callbacks: false,
+    },
+    None,
+);
+static LATE_FIELD: NativeOps = fake(
+    TextfieldSync {
+        suppress: false,
+        after_callbacks: true,
+    },
+    None,
+);
+static DEFERRING: NativeOps = fake(
+    TextfieldSync {
+        suppress: false,
+        after_callbacks: false,
+    },
+    Some(|| MODAL.with(Cell::get)),
+);
+
+const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
+
+fn boxed(ptr: *const ClosureHeader) -> f64 {
+    f64::from_bits(POINTER_TAG | ptr as u64)
+}
+
+/// A render closure returning widget handle `100 + i`.
+fn render_closure() -> f64 {
+    unsafe extern "C" fn body(_: *const ClosureHeader, _: JsThis, i: f64) -> f64 {
+        f64::from_bits(POINTER_TAG | (100 + i as u64))
+    }
+    boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(body, 1), 0))
+}
+
+fn string_ptr(text: &str) -> *const u8 {
+    alloc_string(text).as_raw() as *const u8
+}
+
+fn setup(ops: &'static NativeOps) {
+    register_ops(ops);
+    take_log();
+}
+
+#[test]
+fn state_set_updates_each_binding_kind() {
+    setup(&PLAIN);
+    let s = state_create(1.0);
+    unsafe { bind_text_numeric(s, 10, string_ptr("n="), string_ptr("!")) };
+    bind_slider(s, 11);
+    bind_toggle(s, 12);
+    bind_textfield(s, 13);
+    take_log();
+    state_set(s, 7.0);
+    assert_eq!(
+        take_log(),
+        ["text 10 n=7!", "slider 11 7", "toggle 12 true", "field 13 7"]
+    );
+    assert_eq!(state_get(s), 7.0);
+    assert_eq!(state_get(99).to_bits(), UNDEFINED_BITS);
+}
+
+#[test]
+fn text_template_reads_every_state() {
+    setup(&PLAIN);
+    let (a, b) = (state_create(1.0), state_create(2.0));
+    let types = [0, 1, 0, 1];
+    let values = [string_ptr("a=") as i64, a, string_ptr(" b=") as i64, b];
+    unsafe { bind_text_template(20, 4, types.as_ptr(), values.as_ptr()) };
+    state_set(a, 5.0);
+    assert_eq!(take_log(), ["text 20 a=5 b=2"]);
+    state_set(b, 6.0);
+    assert_eq!(take_log(), ["text 20 a=5 b=6"]);
+}
+
+#[test]
+fn visibility_shows_and_hides() {
+    setup(&PLAIN);
+    let s = state_create(1.0);
+    bind_visibility(s, 30, 31);
+    assert_eq!(take_log(), ["hidden 30 false", "hidden 31 true"]);
+    state_set(s, 0.0);
+    assert_eq!(take_log(), ["hidden 30 true", "hidden 31 false"]);
+    let only_show = state_create(0.0);
+    bind_visibility(only_show, 32, 0);
+    assert_eq!(take_log(), ["hidden 32 true"]);
+}
+
+#[test]
+fn for_each_clears_then_renders_in_order() {
+    setup(&PLAIN);
+    let s = state_create(2.0);
+    for_each_init(40, s, render_closure());
+    assert_eq!(take_log(), ["add 40 100", "add 40 101"]);
+    state_set(s, 3.0);
+    assert_eq!(take_log(), ["clear 40", "add 40 100", "add 40 101", "add 40 102"]);
+    state_set(s, f64::NAN);
+    assert_eq!(take_log(), ["clear 40"]);
+    state_set(s, -4.0);
+    assert_eq!(take_log(), ["clear 40"]);
+}
+
+#[test]
+fn render_handler_coerces_count_and_skips_null() {
+    setup(&PLAIN);
+    foreach_render_handler(41, render_closure(), 2.0);
+    assert_eq!(take_log(), ["clear 41", "add 41 100", "add 41 101"]);
+    foreach_render_handler(41, render_closure(), f64::NAN);
+    foreach_render_handler(41, render_closure(), -1.0);
+    assert_eq!(take_log(), ["clear 41", "clear 41"]);
+    foreach_render_handler(41, f64::from_bits(POINTER_TAG), 3.0);
+    assert_eq!(take_log(), ["clear 41"]);
+}
+
+#[test]
+fn on_change_callback_may_register_another() {
+    unsafe extern "C" fn first(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
+        log("first".into());
+        unsafe extern "C" fn second(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
+            log("second".into());
+            0.0
+        }
+        let closure = perry_ffi::alloc_closure(perry_ffi::js_function_info!(second, 1), 0);
+        state_on_change(1, boxed(closure));
+        0.0
+    }
+    setup(&PLAIN);
+    let s = state_create(0.0);
+    assert_eq!(s, 1);
+    state_on_change(s, boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(first, 1), 0)));
+    state_set(s, 1.0);
+    assert_eq!(take_log(), ["first"]);
+    state_set(s, 2.0);
+    assert_eq!(take_log(), ["first", "second"]);
+}
+
+#[test]
+fn suppressed_textfield_is_not_written_back() {
+    setup(&SUPPRESSING);
+    let s = state_create(0.0);
+    let binding = bind_textfield(s, 50);
+    assert!(textfield_binding(50).is_some_and(|b| Rc::ptr_eq(&b, &binding)));
+    binding.suppress.set(true);
+    state_set(s, 1.0);
+    assert!(take_log().is_empty());
+    binding.suppress.set(false);
+    state_set(s, 2.0);
+    assert_eq!(take_log(), ["field 50 2"]);
+    assert!(!binding.suppress.get());
+}
+
+#[test]
+fn textfield_write_follows_the_backend_phase() {
+    unsafe extern "C" fn callback(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
+        log("callback".into());
+        0.0
+    }
+    for (ops, expected) in [
+        (&PLAIN, ["field 60 1", "hidden 61 false", "callback"]),
+        (&LATE_FIELD, ["hidden 61 false", "callback", "field 60 1"]),
+    ] {
+        setup(ops);
+        let s = state_create(0.0);
+        bind_textfield(s, 60);
+        bind_visibility(s, 61, 0);
+        state_on_change(s, boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(callback, 1), 0)));
+        take_log();
+        state_set(s, 1.0);
+        assert_eq!(take_log(), expected);
+    }
+}
+
+#[test]
+fn modal_defers_for_each_rebuild_until_replayed() {
+    setup(&DEFERRING);
+    let s = state_create(1.0);
+    for_each_init(70, s, render_closure());
+    take_log();
+    MODAL.with(|m| m.set(true));
+    state_set(s, 2.0);
+    state_set(s, 3.0);
+    assert!(take_log().is_empty());
+    assert!(has_deferred_rebuilds());
+    MODAL.with(|m| m.set(false));
+    replay_deferred_rebuilds();
+    assert_eq!(take_log(), ["clear 70", "add 70 100", "add 70 101", "add 70 102"]);
+    assert!(!has_deferred_rebuilds());
+}
