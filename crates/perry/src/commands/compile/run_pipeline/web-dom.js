@@ -570,6 +570,11 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       const key = readSlice(name, length);
       // A Toggle's checkbox holds its state; layout properties belong to the wrapper.
       ((key === "checked" && element._inp) || element)[key] = value;
+      // A date the input cannot hold empties it, so the date before stays.
+      if (key === "valueAsNumber") {
+        if (element.value === "") element.value = element._perryDate ?? "";
+        else element._perryDate = element.value;
+      }
     },
     perry_dom_get_property(node, name, length) {
       return Number(uiGet(node)?.[readSlice(name, length)] ?? 0);
@@ -883,6 +888,14 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       if (!element) throw new Error(`Unknown DOM node ${node}`);
       element._perryCallback = invoke;
       element.addEventListener(event, () => {
+        // A native date picker cannot be cleared: an emptied input takes its date back.
+        if (element.type === "date") {
+          if (element.value === "") {
+            element.value = element._perryDate ?? "";
+            return;
+          }
+          element._perryDate = element.value;
+        }
         if (element._perryCallback !== undefined) callWasmClosure(element._perryCallback, ...payload(element));
       });
     },
