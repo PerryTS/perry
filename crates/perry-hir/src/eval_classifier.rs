@@ -281,7 +281,7 @@ pub fn classify(
     source_file_path: &str,
     byte_offset: u32,
 ) -> EvalClassification {
-    let package = crate::ir::package_name_for_source_path(source_file_path).map(|s| s.to_string());
+    let package = crate::ir::package_name_for_source_path(source_file_path);
 
     // Bucket 1: const-foldable. A missing body argument is an empty
     // (hence constant) function body, so it folds too.

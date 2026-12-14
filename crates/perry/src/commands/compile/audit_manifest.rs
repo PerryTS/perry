@@ -1,9 +1,7 @@
-//! #495 / #497 / #499 supply-chain bookkeeping helpers.
+//! #495 / #497 supply-chain bookkeeping helpers.
 //!
-//! Three small concerns lifted out of the `compile.rs` orchestrator:
+//! Two small concerns lifted out of the `compile.rs` orchestrator:
 //!
-//! - `package_name_for_path` — used by the perry-jsruntime refusal diagnostic
-//!   (#499) to attribute a JS-runtime importer back to its owning npm package.
 //! - `write_audit_manifest` / `write_audit_manifest_logging_failures` — emit
 //!   `<cache_dir>/audit.json` (#495 behavioral SBOM).
 //! - `allowlist_matches` — the host-allowlist pattern matcher for
@@ -14,33 +12,6 @@ use std::fs;
 use crate::OutputFormat;
 
 use super::CompilationContext;
-
-/// #499: extract the owning npm package name from a source-file path
-/// by locating the rightmost `node_modules/` segment. Scope-aware:
-/// `node_modules/@scope/pkg/...` returns `@scope/pkg`. Returns `None`
-/// for user-source files outside `node_modules/`.
-pub(super) fn package_name_for_path(source_path: &str) -> Option<String> {
-    let normalized = source_path.replace('\\', "/");
-    let idx = normalized.rfind("node_modules/")?;
-    let after = &normalized[idx + "node_modules/".len()..];
-    if let Some(stripped) = after.strip_prefix('@') {
-        let mut parts = stripped.splitn(3, '/');
-        let scope = parts.next().unwrap_or("");
-        let pkg = parts.next().unwrap_or("");
-        if scope.is_empty() || pkg.is_empty() {
-            None
-        } else {
-            Some(format!("@{}/{}", scope, pkg))
-        }
-    } else {
-        let pkg = after.split('/').next()?;
-        if pkg.is_empty() {
-            None
-        } else {
-            Some(pkg.to_string())
-        }
-    }
-}
 
 /// #495: serialize the per-module behavioral SBOM to
 /// `<cache_dir>/audit.json` (default
@@ -112,75 +83,6 @@ pub(super) fn write_audit_manifest_logging_failures(
             }
             OutputFormat::Json => {}
         }
-    }
-}
-
-#[cfg(test)]
-mod js_runtime_gate_tests {
-    //! #499 — coverage for the helper that names the offending
-    //! package in the perry-jsruntime refusal diagnostic.
-    //!
-    //! The end-to-end gate fires deep inside `compile_command` after
-    //! `collect_modules` runs and exits via `anyhow::bail!`; building
-    //! a unit test that drives it requires a full project on disk
-    //! (tested via the smoke test in the PR description). Here we
-    //! pin the importer-attribution helper that the diagnostic uses
-    //! — the part that historically rotted in #467's
-    //! `sanitize_app_name` because no test covered it.
-
-    use super::package_name_for_path;
-
-    #[test]
-    fn unscoped_package_under_node_modules() {
-        assert_eq!(
-            package_name_for_path("/repo/node_modules/lodash/lib/index.js"),
-            Some("lodash".to_string())
-        );
-    }
-
-    #[test]
-    fn scoped_package_under_node_modules() {
-        assert_eq!(
-            package_name_for_path("/repo/node_modules/@scope/pkg/src/index.js"),
-            Some("@scope/pkg".to_string())
-        );
-    }
-
-    #[test]
-    fn nested_node_modules_returns_innermost() {
-        // Bun/pnpm-style nested node_modules: the rightmost segment
-        // is the one that actually resolved.
-        assert_eq!(
-            package_name_for_path("/repo/node_modules/outer/node_modules/inner/lib/index.js"),
-            Some("inner".to_string())
-        );
-    }
-
-    #[test]
-    fn windows_path_under_node_modules() {
-        assert_eq!(
-            package_name_for_path(r"C:\repo\node_modules\connected-domain\index.js"),
-            Some("connected-domain".to_string())
-        );
-    }
-
-    #[test]
-    fn user_source_returns_none() {
-        assert_eq!(package_name_for_path("/repo/src/main.ts"), None);
-    }
-
-    #[test]
-    fn malformed_scope_returns_none() {
-        // `@/foo` is malformed (empty scope) — don't claim a package
-        // name we can't actually quote back to the user.
-        assert_eq!(
-            package_name_for_path("/repo/node_modules/@/foo/index.js"),
-            None
-        );
-        // Empty segment immediately after `node_modules/` — defensive
-        // coverage; the diagnostic falls through to printing only the
-        // raw path.
-        assert_eq!(package_name_for_path("/repo/node_modules/"), None);
     }
 }
 

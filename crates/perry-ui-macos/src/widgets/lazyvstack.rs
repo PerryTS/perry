@@ -4,6 +4,7 @@ use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{define_class, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
+use perry_ui::reactive::owner::{self, OwnerId};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -20,6 +21,10 @@ struct LazyVStackEntry {
     row_count: i64,
     row_height: f64,
     render_closure: f64,
+    /// Owner the rows are created under: the one current at `create`.
+    parent_owner: Option<OwnerId>,
+    /// Realized row view to the owner of everything its render created.
+    rows: HashMap<usize, OwnerId>,
 }
 
 thread_local! {
@@ -62,19 +67,44 @@ define_class!(
             row: i64,
         ) -> *mut NSView {
             let idx = self.ivars().entry_idx.get();
-            let render_closure = LAZY_VSTACKS.with(|l| {
-                l.borrow().get(idx).map(|e| e.render_closure).unwrap_or(0.0)
-            });
+            let Some((render_closure, parent)) = LAZY_VSTACKS.with(|l| {
+                l.borrow().get(idx).map(|e| (e.render_closure, e.parent_owner))
+            }) else {
+                return std::ptr::null_mut();
+            };
             if render_closure == 0.0 {
                 return std::ptr::null_mut();
             }
+            let row_owner = owner::create(parent);
             let render_ptr = unsafe { js_nanbox_get_pointer(render_closure) } as *const u8;
-            let child_f64 = unsafe { js_closure_call1(render_ptr, perry_ffi::JsThis::UNDEFINED, row as f64) };
+            let child_f64 = owner::with_owner(row_owner, || unsafe {
+                js_closure_call1(render_ptr, perry_ffi::JsThis::UNDEFINED, row as f64)
+            });
             let child_handle = unsafe { js_nanbox_get_pointer(child_f64) };
-            if let Some(view) = super::get_widget(child_handle) {
-                Retained::as_ptr(&view) as *mut NSView
-            } else {
-                std::ptr::null_mut()
+            let Some(view) = super::get_widget(child_handle) else {
+                owner::dispose(row_owner);
+                return std::ptr::null_mut();
+            };
+            let view = Retained::as_ptr(&view) as *mut NSView;
+            let replaced = LAZY_VSTACKS.with(|l| {
+                l.borrow_mut().get_mut(idx)?.rows.insert(view as usize, row_owner)
+            });
+            if let Some(replaced) = replaced.filter(|r| *r != row_owner) {
+                owner::dispose(replaced);
+            }
+            view
+        }
+
+        /// A row scrolled out or reloaded: release what its render created.
+        #[unsafe(method(tableView:didRemoveRowView:forRow:))]
+        fn did_remove_row_view(&self, _table_view: &AnyObject, row_view: &AnyObject, _row: i64) {
+            let cell: *const AnyObject = unsafe { msg_send![row_view, viewAtColumn: 0i64] };
+            let idx = self.ivars().entry_idx.get();
+            let row_owner = LAZY_VSTACKS.with(|l| {
+                l.borrow_mut().get_mut(idx)?.rows.remove(&(cell as usize))
+            });
+            if let Some(row_owner) = row_owner {
+                owner::dispose(row_owner);
             }
         }
 
@@ -154,6 +184,8 @@ pub fn create(count: i64, render_closure: f64) -> i64 {
                 row_count: count,
                 row_height: 44.0,
                 render_closure,
+                parent_owner: owner::current(),
+                rows: HashMap::new(),
             });
         });
 

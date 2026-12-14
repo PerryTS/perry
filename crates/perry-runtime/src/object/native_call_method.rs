@@ -27,6 +27,8 @@ mod patched_proto;
 mod primitive_methods;
 mod proto_dispatch;
 mod string_methods;
+pub(crate) use collection_methods::install as install_collection_dispatch;
+pub(crate) use string_methods::install as install_string_dispatch;
 
 #[cfg(test)]
 mod closure_override_tests;
@@ -1144,6 +1146,11 @@ pub(crate) unsafe fn test_gc_pointer_and_type_from_value(value: f64) -> Option<(
 
 #[inline]
 pub(crate) unsafe fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
+    if !crate::value::addr_class::is_above_handle_band(
+        (value.to_bits() & crate::value::POINTER_MASK) as usize,
+    ) {
+        return None;
+    }
     let (ptr, gc_type) = gc_pointer_and_type_from_value(value)?;
     if crate::gc_type_is_object!(gc_type) {
         Some(ptr as *mut ObjectHeader)

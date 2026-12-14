@@ -1,0 +1,1 @@
+`--target web-runtime`: `perry/system` returns what the native hosts return. `getLocale` and `getDeviceModel` answer from the browser, `preferencesGet` and `keychainGet` give `undefined` for a missing key, numeric preferences stay numbers, and the audio meters read silence instead of `undefined`.

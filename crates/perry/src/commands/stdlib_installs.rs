@@ -263,6 +263,12 @@ pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
     ("js_runtime_install_typedarray", &["typedarray"]),
     ("js_runtime_install_byte_dispatch", &["byte-dispatch"]),
     ("js_runtime_install_promise_api", &["promise-api"]),
+    ("js_runtime_install_iterator_helpers", &["iterator-helpers"]),
+    ("js_runtime_install_string_dispatch", &["string-dispatch"]),
+    (
+        "js_runtime_install_collection_dispatch",
+        &["collection-dispatch"],
+    ),
     ("js_runtime_install_native_globals", &["native-globals"]),
     ("js_runtime_install_global_reflect", &["global-reflect"]),
     ("js_runtime_install_global_atomics", &["global-atomics"]),

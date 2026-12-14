@@ -1,0 +1,1 @@
+- Staticlib outputs carry the static shape seed image, and external-gc runtimes take it (Feather) (#16740).

@@ -116,6 +116,10 @@ function createPageHost() {
         else Notification.requestPermission().then(permission => permission === "granted" && show());
     }
 
+    // Only Android browsers name a model, and only asynchronously: ask up front.
+    let model = "";
+    const ready = navigator.userAgentData?.getHighEntropyValues?.(["model"])
+        .then(values => { model = values.model; }, () => {});
     const audio = createPageAudio({ emit: (listener, event) => host.emit?.(listener, event) });
 
     const operations = {
@@ -142,11 +146,14 @@ function createPageHost() {
         12: data => { navigator.vibrate?.(vibrations[reader(data).text()] ?? 10); },
         13: share,
         14: notify,
+        15: () => encoder.encode(navigator.language),
+        16: () => encoder.encode(model || navigator.userAgentData?.platform || navigator.platform),
         17: data => encoder.encode(audio.ask(decoder.decode(data))),
         18: () => audio.recorded(),
     };
 
     const host = {
+        ready,
         onEvent: null,
         environment: () => [
             "TZ=" + Intl.DateTimeFormat().resolvedOptions().timeZone,

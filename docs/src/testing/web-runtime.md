@@ -63,6 +63,7 @@ fetch nothing but its own bundle.
 | `controls.test.mjs`, `textfield.test.mjs`, `visibility.test.mjs` | event order, bursts, detach, bindings and disposal |
 | `ffi.test.mjs` | `declare function` imports from the page's `__ffiImports` and the values that cross |
 | `unicode.test.mjs` | which engines the link installs, and that those programs behave |
+| `runtime-collections.test.mjs` | methods and iterators of `Map`s and `Set`s the runtime builds |
 
 In CI the `web-runtime-browser` job runs the suite against the compiler and
 archive that `wasi-execution-p1` builds. It reports on pull requests but is not

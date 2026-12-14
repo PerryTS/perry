@@ -12,7 +12,7 @@ links it on every PR.
 ```
 
 The free-function API is `keychainSave(key, value)`, `keychainGet(key)` (returns
-the stored string, or an empty string if the key isn't present), and
+the stored string, or `undefined` if the key isn't present), and
 `keychainDelete(key)`.
 
 ## Platform Storage
@@ -26,8 +26,10 @@ the stored string, or an empty string if the key isn't present), and
 | Linux | libsecret |
 | Web | localStorage (not truly secure) |
 
-> **Web**: The web platform uses `localStorage`, which is not encrypted. For
-> web apps handling sensitive data, consider server-side storage instead.
+> **The keychain is not encrypted on the web.** Values are plain text in
+> `localStorage`, readable by any script on the same origin and by anyone with
+> access to the browser profile. Do not keep secrets there; keep them on a
+> server.
 
 ## Next Steps
 

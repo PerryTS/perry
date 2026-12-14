@@ -1,0 +1,1 @@
+- A property miss no longer births Object.prototype just to answer absent; it reads the declared key set (Freehand --version -12.8%) (#16736).

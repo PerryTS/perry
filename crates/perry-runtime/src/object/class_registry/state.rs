@@ -1,7 +1,7 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 use crate::object::class_image::{
-    string_member_order, ImageTable, StaticAccessorTable, StaticMethodTable, StringMemberOrderTable,
+    ImageTable, StaticAccessorTable, StaticMethodTable, StringMemberOrderTable,
 };
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -130,16 +130,16 @@ pub(crate) fn proto_member_has_no_string_key_bytes(class_id: u32, name: &[u8]) -
     if name.starts_with(b"#") {
         return true;
     }
-    internal_symbol_dispatch_alias(name)
-        && !CLASS_STRING_MEMBER_ORDERS
-            .read()
-            .ok()
-            .and_then(|guard| {
-                guard
-                    .as_ref()
-                    .map(|map| string_member_order(map, class_id, false, name).is_some())
-            })
-            .unwrap_or(false)
+    internal_symbol_dispatch_alias(name) && {
+        let orders = CLASS_STRING_MEMBER_ORDERS.read().ok();
+        super::registration::class_string_member_order(
+            orders.as_ref().and_then(|guard| guard.as_ref()),
+            class_id,
+            false,
+            name,
+        )
+        .is_none()
+    }
 }
 
 /// Has `delete` removed class `class_id`'s own static member `name` (a
@@ -1197,10 +1197,12 @@ fn order_class_string_members<T>(
 ) -> Vec<T> {
     let orders = CLASS_STRING_MEMBER_ORDERS.read().ok();
     let order_for = |name: &[u8]| {
-        orders
-            .as_ref()
-            .and_then(|guard| guard.as_ref())
-            .and_then(|map| string_member_order(map, class_id, is_static, name))
+        super::registration::class_string_member_order(
+            orders.as_ref().and_then(|guard| guard.as_ref()),
+            class_id,
+            is_static,
+            name,
+        )
     };
     let mut ranked: Vec<((u8, u32), T)> = Vec::with_capacity(items.len());
     for item in items {

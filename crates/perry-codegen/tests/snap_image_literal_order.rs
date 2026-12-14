@@ -94,18 +94,22 @@ fn image_begin_follows_every_eager_literal_pool_and_precedes_every_body() {
     assert!(!on.contains("ptr @__perry_prepare_literals_lazy_ts to i64"));
     assert!(begin < on.find("call void @js_snap_image_cut(").expect("cut call"));
     // A literal-shape class is registered by the literal pool; a declared
-    // class stays with the late class chunks.
+    // class stays with the late class chunks. The declaration is each class's
+    // static record (R-CLASS-RECORD-STATIC): it carries the id and the
+    // length, so neither is registered on its own.
+    let call = "js_register_class_declaration";
+    let anon = holder(&on, &format!("call void @{call}(i32 7"));
+    assert!(anon.contains("_literal_chunk"), "{call}: {anon}");
+    let declared = holder(&on, &format!("call void @{call}(i32 8"));
+    assert!(!declared.contains("_literal_chunk"), "{call}: {declared}");
     for call in ["js_register_class_id", "js_register_class_length"] {
-        let anon = holder(&on, &format!("call void @{call}(i32 7"));
-        assert!(anon.contains("_literal_chunk"), "{call}: {anon}");
-        let declared = holder(&on, &format!("call void @{call}(i32 8"));
-        assert!(!declared.contains("_literal_chunk"), "{call}: {declared}");
+        assert!(!on.contains(&format!("@{call}(i32 7")), "{call}: recorded");
+        assert!(!on.contains(&format!("@{call}(i32 8")), "{call}: recorded");
     }
-    // Knob off: no image calls at all, and the registrations stay late.
+    // Knob off: no image calls at all, and still no id or length registration.
     let off = ir(false);
     for call in ["js_register_class_id", "js_register_class_length"] {
-        let anon = holder(&off, &format!("call void @{call}(i32 7"));
-        assert!(!anon.contains("_literal_chunk"), "{call}: {anon}");
+        assert!(!off.contains(&format!("@{call}(i32 7")), "{call}: recorded");
     }
     assert!(!off.contains("js_snap_image_begin") && !off.contains("js_snap_image_cut"));
 }

@@ -24,6 +24,8 @@ pub const DEVICE_IDIOM: u8 = 11;
 pub const HAPTIC: u8 = 12;
 pub const SHARE_URL: u8 = 13;
 pub const NOTIFY: u8 = 14;
+pub const LOCALE: u8 = 15;
+pub const DEVICE_MODEL: u8 = 16;
 pub const AUDIO: u8 = 17;
 pub const AUDIO_DATA: u8 = 18;
 

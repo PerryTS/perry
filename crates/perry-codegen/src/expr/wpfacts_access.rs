@@ -57,10 +57,12 @@ pub(crate) const WPF_MAYBE_ABSENT: u32 = 8;
 
 /// Kind-mask bits (`perry_wpfacts::KindFact::mask`).
 const K_NUM: u16 = 1;
+/// The contract section's one Boolean bit (`KindFact::mask` folds `false`
+/// into it).
+const K_TRUE: u16 = 4;
+const K_NULL: u16 = 8;
+const K_UNDEF: u16 = 16;
 const K_OBJ: u16 = 128;
-/// Kinds whose values can carry a heap pointer: string, bigint, symbol,
-/// object.
-const K_POINTER: u16 = 2 | 32 | 64 | 128;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Access {
@@ -142,8 +144,32 @@ impl FieldProof {
         self.checked || self.maybe_absent
     }
 
-    pub(crate) fn may_hold_pointer(&self) -> bool {
-        self.kind_mask & K_POINTER != 0
+    /// BARRIER1 (a): no write anywhere puts a heap pointer in the slot. F2 is
+    /// a fact about the SLOT, not the stored value: the union over every
+    /// write of every unit to the field of every object of the class (birth
+    /// stores, later stores, computed-key stores that may name the key), and
+    /// ⊤ (`0xffff`) when an object escapes to code the solver does not see
+    /// (interpreted code, reflection it does not model). A non-definite
+    /// field adds `undefined` (the slot's birth word). The kinds admitted
+    /// are the ones no encoding makes a heap reference: Number (an inline
+    /// double or int32), Boolean, null, undefined. String, BigInt, Symbol
+    /// and object can be heap words; an unknown bit (or 0, no claim
+    /// recorded) is taken as "may".
+    pub(crate) fn slot_pointer_free(&self) -> bool {
+        self.kind_mask != 0 && self.kind_mask & !(K_NUM | K_TRUE | K_NULL | K_UNDEF) == 0
+    }
+
+    /// BARRIER1 (b): the value test a store into the slot needs in front of
+    /// the barrier (see [`super::StoredValue`]).
+    pub(crate) fn stored_value(&self) -> super::StoredValue {
+        let m = self.kind_mask;
+        if m == K_OBJ {
+            super::StoredValue::HeapPointer
+        } else if m & K_OBJ != 0 && m & !(K_OBJ | K_TRUE | K_NULL | K_UNDEF) == 0 {
+            super::StoredValue::ObjectOrPrimitive
+        } else {
+            super::StoredValue::Any
+        }
     }
 
     pub(crate) fn fact_ids(&self, property: &str) -> String {

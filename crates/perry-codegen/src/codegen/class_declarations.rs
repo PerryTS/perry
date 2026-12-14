@@ -25,6 +25,48 @@ const FLAG_SYNTHETIC_ARGUMENTS: u8 = 1;
 const FLAG_REST: u8 = 2;
 const FLAG_NAME_UTF8: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_UTF8;
 const FLAG_NAME_SYMBOL: u8 = perry_abi::layouts::CLASS_MEMBER_NAME_SYMBOL;
+/// Runtime `CLASS_DECL_RECORD`: the declaration is the class's static record
+/// (R-CLASS-RECORD-STATIC). Its class id counts as registered, its `length`
+/// field is the class `.length`, a named method's definition order is its
+/// string member order and its `set_length` slot its spec `.length`; module
+/// init emits none of those registrations (`string_pool`).
+const DECL_RECORD: u32 = 64;
+
+/// The class `.length`: the constructor's formal parameters before the first
+/// rest or default one (compiler cap fields are not parameters). The one
+/// formula for the record and for a registration.
+pub(crate) fn class_spec_length(class: &perry_hir::Class) -> u32 {
+    class
+        .constructor
+        .as_ref()
+        .map(|ctor| {
+            ctor.params
+                .iter()
+                .take_while(|p| {
+                    !p.is_rest
+                        && p.default.is_none()
+                        && !perry_hir::cap_fields::is_cap_field_name(&p.name)
+                })
+                .count() as u32
+        })
+        .unwrap_or(0)
+}
+
+/// A method's spec `.length`: the parameters before the first rest, default
+/// or synthesized `arguments` one. The one formula for the record and for a
+/// registration.
+pub(crate) fn method_spec_length(params: &[perry_hir::Param]) -> u32 {
+    params
+        .iter()
+        .take_while(|p| p.arguments_object.is_none() && !p.is_rest && p.default.is_none())
+        .count() as u32
+}
+
+/// The record slot of a method's spec `.length`, when it fits (`i16`); a
+/// method whose length does not fit keeps its registration.
+pub(crate) fn record_method_length(length: u32) -> Option<i16> {
+    i16::try_from(length).ok()
+}
 
 /// One class's declaration constant: the global definitions to add to the
 /// module and the symbol to register for `cid`.
@@ -32,6 +74,8 @@ pub(super) struct ClassDeclarationGlobal {
     pub(super) cid: u32,
     pub(super) symbol: String,
     pub(super) globals: [String; 2],
+    /// The `.length` the record carries.
+    pub(super) length: u32,
 }
 
 struct Member {
@@ -123,7 +167,8 @@ pub(super) fn class_declaration_globals(
                 } else {
                     0
                 } | if rest { FLAG_REST } else { 0 },
-                set_length: -1,
+                set_length: record_method_length(method_spec_length(&method.params))
+                    .map_or(-1, i32::from),
             });
         }
         for (prop, getter) in &class.getters {
@@ -272,6 +317,7 @@ pub(super) fn class_declaration_globals(
         } else {
             16
         } | 32
+            | DECL_RECORD
             | if default_derived { 4 } else { 0 }
             | u32::from(members.iter().any(|m| m.kind != KIND_METHOD))
             | if members
@@ -291,14 +337,16 @@ pub(super) fn class_declaration_globals(
             crate::layout_desc::prototype_key_list(module_prefix, cid)
         }
         .unwrap_or_else(|| ("null".to_owned(), "null".to_owned()));
+        let length = class_spec_length(class);
         let decl_global = format!(
-            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list} }}",
+            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32 }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 0 }}",
             members.len()
         );
         out.push(ClassDeclarationGlobal {
             cid,
             symbol,
             globals: [members_global, decl_global],
+            length,
         });
     }
     out

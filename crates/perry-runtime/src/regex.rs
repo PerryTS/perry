@@ -448,10 +448,7 @@ pub(crate) fn is_valid_ptr<T>(p: *const T) -> bool {
     !p.is_null() && (p as usize) >= 0x1000
 }
 
-/// Internal helper: Get string data from StringHeader
-pub(crate) fn string_as_str<'a>(s: *const StringHeader) -> &'a str {
-    unsafe { std::str::from_utf8_unchecked(string_as_bytes(s)) }
-}
+pub(crate) use crate::string::string_as_str;
 
 /// Internal helper: get the byte payload without assuming it is Unicode
 /// scalar UTF-8. JavaScript strings containing lone surrogates use WTF-8.

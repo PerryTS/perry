@@ -1,6 +1,56 @@
 use super::*;
+use crate::feature_hooks::Hook;
+
+pub(super) type Dispatch = unsafe fn(
+    &crate::gc::RuntimeHandleScope,
+    &crate::gc::RuntimeHandle,
+    &[crate::gc::RuntimeHandle],
+    f64,
+    &str,
+    *const i8,
+    usize,
+    *const f64,
+    usize,
+) -> Option<f64>;
+
+/// perry installs string dispatch unless no dynamic receiver can name a string
+/// method (`optimized_libs::features`); without it a `String.prototype`
+/// function reached anyway throws a `TypeError`.
+static DISPATCH: Hook<Dispatch> = Hook::empty();
+
+pub(crate) fn install() {
+    crate::perry_install_once!({
+        DISPATCH.set(dispatch_installed);
+    });
+}
 
 pub(super) unsafe fn dispatch_string(
+    root_scope: &crate::gc::RuntimeHandleScope,
+    object_handle: &crate::gc::RuntimeHandle,
+    arg_handles: &[crate::gc::RuntimeHandle],
+    object: f64,
+    method_name: &str,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    DISPATCH.get().and_then(|dispatch| {
+        dispatch(
+            root_scope,
+            object_handle,
+            arg_handles,
+            object,
+            method_name,
+            method_name_ptr,
+            method_name_len,
+            args_ptr,
+            args_len,
+        )
+    })
+}
+
+unsafe fn dispatch_installed(
     root_scope: &crate::gc::RuntimeHandleScope,
     object_handle: &crate::gc::RuntimeHandle,
     arg_handles: &[crate::gc::RuntimeHandle],

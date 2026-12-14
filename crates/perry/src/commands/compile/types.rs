@@ -72,7 +72,7 @@ pub struct BuildCacheStats {
 // - `target_bundle_section`, `toml_string`, `toml_build_number`,
 //   `package_bundle_id_from_input`, `read_app_metadata`,
 //   `rust_target_triple` → `app_metadata.rs`
-// - `package_name_for_path`, `write_audit_manifest`,
+// - `write_audit_manifest`,
 //   `allowlist_matches`, `write_audit_manifest_logging_failures`
 //   → `audit_manifest.rs`
 
@@ -801,6 +801,14 @@ pub struct CompilationContext {
     pub(crate) has_opaque_imports: bool,
     /// The source names `Promise` or has an `async` form, `await` or `import()`.
     pub(crate) uses_promises: bool,
+    /// The source can obtain an iterator object: a generator, or a member or
+    /// global that returns one.
+    pub(crate) uses_iterators: bool,
+    /// The source names a `String.prototype` method that a dynamic receiver
+    /// can reach, or reflects on a prototype.
+    pub(crate) uses_string_methods: bool,
+    /// The source names a `Map`, `Set` or weak collection.
+    pub(crate) uses_collections: bool,
     /// `new URL("<script>", import.meta.url)` targets not yet accepted.
     pub(crate) worker_url_candidates: Vec<super::collect_modules::worker_url::WorkerUrlCandidate>,
     /// Accepted URL-literal targets, linked once collection ends.
@@ -1623,6 +1631,9 @@ impl CompilationContext {
             uses_typedarray: false,
             has_opaque_imports: false,
             uses_promises: false,
+            uses_iterators: false,
+            uses_string_methods: false,
+            uses_collections: false,
             worker_url_candidates: Vec::new(),
             worker_url_accepted: Vec::new(),
             worker_url_entries: Vec::new(),

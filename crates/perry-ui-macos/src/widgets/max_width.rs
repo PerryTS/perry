@@ -182,7 +182,11 @@ pub fn set_max_width(handle: i64, max_width: f64) {
         constraint.setActive(true);
     }
     let slot: Retained<NSView> = slot.into_super();
-    super::WIDGETS.with(|widgets| widgets.borrow_mut()[handle as usize - 1] = slot.clone());
+    super::WIDGETS.with(|widgets| {
+        if let Some(registered) = widgets.borrow_mut().get_mut(handle) {
+            *registered = slot.clone();
+        }
+    });
     if let Some(window) = window {
         window.setContentView(Some(&slot));
     } else if let Some(parent) = parent {

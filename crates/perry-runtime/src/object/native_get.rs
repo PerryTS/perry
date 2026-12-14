@@ -461,6 +461,16 @@ unsafe fn try_data_lookup_key(
             let prototype =
                 crate::object::prototype_chain::realm_default_prototype_addr(object as usize);
             if prototype == 0 {
+                // R-UNBORN-PROTO-MISS: the thread realm's `%Object.prototype%`
+                // is unborn, hence unwritten: a key its static layout does not
+                // list is absent on it and past it (null [[Prototype]]).
+                // Under a host the default is the creation realm's: declined.
+                #[cfg(not(feature = "native-host-objects"))]
+                if crate::object::unborn_object_prototype_lacks_hash(
+                    super::key_bytes_hash(key.as_ptr(), key.len()),
+                ) {
+                    return Some(None);
+                }
                 return None;
             }
             if prototype == object as usize {

@@ -257,7 +257,15 @@ pub extern "C" fn js_register_class_length(class_id: u32, length: u32) {
 }
 
 pub fn class_length_for_id(class_id: u32) -> Option<u32> {
-    CLASS_LENGTHS.read().ok()?.as_ref()?.get(&class_id).copied()
+    let changed = CLASS_LENGTHS
+        .read()
+        .ok()
+        .and_then(|guard| guard.as_ref()?.get(&class_id).copied());
+    changed.or_else(|| {
+        super::declarations::class_declaration(class_id)
+            .filter(|decl| decl.is_record())
+            .map(|decl| decl.length)
+    })
 }
 
 /// Whether dynamic-dispatch miss diagnostics are enabled (`PERRY_DISPATCH_DIAG`,

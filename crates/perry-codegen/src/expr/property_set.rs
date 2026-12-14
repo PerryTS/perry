@@ -38,10 +38,9 @@ use crate::type_analysis::{
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 
 use super::{
-    emit_jsvalue_slot_store_pointer_tested_known, emit_typed_feedback_register_site,
-    expr_produces_non_pointer_bits_by_construction, lower_expr, lower_expr_native,
-    raw_f64_layout_fact, try_lower_pod_field_set, typed_feedback_emission_enabled, unbox_to_i64,
-    FnCtx, TypedFeedbackContract, TypedFeedbackKind,
+    emit_typed_feedback_register_site, expr_produces_non_pointer_bits_by_construction, lower_expr,
+    lower_expr_native, raw_f64_layout_fact, try_lower_pod_field_set,
+    typed_feedback_emission_enabled, unbox_to_i64, FnCtx, TypedFeedbackContract, TypedFeedbackKind,
 };
 
 /// Metadata-only class candidate for the runtime-guarded plain-field store.
@@ -1234,10 +1233,18 @@ fn emit_proven_class_field_store(
             crate::target_layout::class_instance_form(class_name),
         )
         .to_string();
-        // wpfacts F2: a field that never holds a pointer-bearing kind needs
-        // no barrier (the contract build checks every stored kind).
-        let field_set_barrier_needed = !expr_produces_non_pointer_bits_by_construction(ctx, value)
-            && wpf.is_none_or(|w| w.proof.may_hold_pointer());
+        // BARRIER1, from the field's kind fact (wpfacts F2, a fact about the
+        // slot: every write of every unit, `FieldProof::slot_pointer_free`):
+        // (a) a slot no write ever gives a heap pointer drops nothing the
+        //     collector traces and gains nothing it must remember: no
+        //     barrier at all, the store is one instruction;
+        // (b) otherwise the field's kind picks the value test in front of the
+        //     barrier (`FieldProof::stored_value`: none for an object-only
+        //     field, the primitive tag for object|boolean|null|undefined).
+        let value_non_pointer = expr_produces_non_pointer_bits_by_construction(ctx, value);
+        let slot_pointer_free = wpf.is_some_and(|w| w.proof.slot_pointer_free());
+        let field_set_barrier_needed = !value_non_pointer && !slot_pointer_free;
+        let field_set_stored = wpf.map_or(super::StoredValue::Any, |w| w.proof.stored_value());
         // Case 2 (§3.7): the proven classes disagree on the slot, so the
         // receiver's class id selects it.
         let case2 = wpf.filter(|w| !w.proof.agrees());
@@ -1365,7 +1372,7 @@ fn emit_proven_class_field_store(
             // be proved away statically is decided by ONE
             // live test of the stored bits — see
             // `emit_jsvalue_slot_store_pointer_tested`.
-            emit_jsvalue_slot_store_pointer_tested_known(
+            super::emit_jsvalue_slot_store_value_tested(
                 ctx,
                 &field_ptr,
                 &val_double,
@@ -1374,7 +1381,11 @@ fn emit_proven_class_field_store(
                 &field_addr,
                 field_set_barrier_needed,
                 "class_field_set",
-                super::helpers::expr_is_pool_atom_literal(value),
+                if super::helpers::expr_is_pool_atom_literal(value) {
+                    super::StoredValue::HeapPointer
+                } else {
+                    field_set_stored
+                },
             );
         }
         let (semantic, rep) = if requires_raw_f64 {
