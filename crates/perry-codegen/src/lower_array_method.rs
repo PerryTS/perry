@@ -1054,32 +1054,25 @@ pub(crate) fn lower_array_method(
                     ],
                 ))
             }
-            // #3148: TypedArray.prototype.subarray(begin?, end?) — returns a new
-            // same-kind TypedArray over the selected range.
+            // #3148: TypedArray.prototype.subarray(begin?, end?). The runtime
+            // builds the view when `Get(recv, "subarray")` is the builtin (a
+            // typed array on its intrinsic chain) and otherwise calls whatever
+            // `subarray` the receiver has (an own one, one on a relinked
+            // chain), with this site's argument count.
             "subarray" => {
-                let (has_begin, begin_box) = match arg_vals.first() {
-                    Some(v) => ("1".to_string(), v.clone()),
-                    None => ("0".to_string(), double_literal(0.0)),
-                };
-                let (has_end, end_box) = if args.len() >= 2 {
-                    ("1".to_string(), arg_vals[1].clone())
-                } else {
-                    ("0".to_string(), double_literal(0.0))
-                };
-                let blk = ctx.block();
-                let recv_handle = unbox_to_i64(blk, recv_box);
-                let result = blk.call(
-                    I64,
-                    "js_typed_array_subarray",
+                let begin_box = arg_or_undefined(arg_vals, 0);
+                let end_box = arg_or_undefined(arg_vals, 1);
+                let argc = args.len().min(2).to_string();
+                Ok(ctx.block().call(
+                    DOUBLE,
+                    "js_typed_array_subarray_call",
                     &[
-                        (I64, &recv_handle),
-                        (I32, &has_begin),
+                        (DOUBLE, recv_box),
                         (DOUBLE, &begin_box),
-                        (I32, &has_end),
                         (DOUBLE, &end_box),
+                        (I32, &argc),
                     ],
-                );
-                Ok(nanbox_pointer_inline(blk, &result))
+                ))
             }
             // Unknown method on an (statically-typed) array receiver. This is NOT
             // a built-in array method, so it is a user-stored own property

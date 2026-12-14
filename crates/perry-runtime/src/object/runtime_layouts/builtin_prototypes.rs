@@ -23,6 +23,11 @@ const BUILTIN_ACCESSOR: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE
     | crate::object::key_attrs::ENTRY_ACCESSOR
     | crate::object::key_attrs::ENTRY_HAS_GET
     | crate::object::key_attrs::ENTRY_HAS_SET;
+/// `Function.prototype[@@hasInstance]` (ECMA-262 20.2.3.6): not writable,
+/// not enumerable, not configurable.
+const BUILTIN_FROZEN: u8 = crate::object::key_attrs::ENTRY_NON_WRITABLE
+    | crate::object::key_attrs::ENTRY_NON_ENUMERABLE
+    | crate::object::key_attrs::ENTRY_NON_CONFIGURABLE;
 
 /// `ShapeObjectKind::OrdinaryUnmarked` / `CallableOrdinary` codes: a store is
 /// never admitted on a builtin prototype by its layout alone, so every write
@@ -136,6 +141,27 @@ mod builtin_prototype_atoms {
     runtime_atom!(BP_ATOM_CONCAT, "concat", "636f6e636174");
 }
 pub(crate) use builtin_prototype_atoms::*;
+
+/// The keys `%Map.prototype%` and `%Set.prototype%` add (CHAINIMG P2); a key
+/// another layout already declares is reused.
+mod collection_prototype_atoms {
+    use super::*;
+    runtime_atom!(reuse CP_ATOM_SIZE, "size", "73697a65");
+    runtime_atom!(reuse CP_ATOM_GET, "get", "676574");
+    runtime_atom!(reuse CP_ATOM_HAS, "has", "686173");
+    runtime_atom!(reuse CP_ATOM_SET, "set", "736574");
+    runtime_atom!(CP_ATOM_CLEAR, "clear", "636c656172");
+    runtime_atom!(CP_ATOM_DELETE, "delete", "64656c657465");
+    runtime_atom!(CP_ATOM_ADD, "add", "616464");
+    runtime_atom!(CP_ATOM_UNION, "union", "756e696f6e");
+    runtime_atom!(CP_ATOM_INTERSECTION, "intersection", "696e74657273656374696f6e");
+    runtime_atom!(CP_ATOM_DIFFERENCE, "difference", "646966666572656e6365");
+    runtime_atom!(CP_ATOM_SYMMETRIC_DIFFERENCE, "symmetricDifference", "73796d6d6574726963446966666572656e6365");
+    runtime_atom!(CP_ATOM_IS_SUBSET_OF, "isSubsetOf", "69735375627365744f66");
+    runtime_atom!(CP_ATOM_IS_SUPERSET_OF, "isSupersetOf", "697353757065727365744f66");
+    runtime_atom!(CP_ATOM_IS_DISJOINT_FROM, "isDisjointFrom", "69734469736a6f696e7446726f6d");
+}
+use collection_prototype_atoms::*;
 pub(crate) use native_constructor_atoms::NC_ATOM_PROTOTYPE as BP_ATOM_PROTOTYPE;
 
 /// `Symbol.hasInstance` as a layout key (a well-known symbol atom).
@@ -157,6 +183,36 @@ static ATOM_SYMBOL_HAS_INSTANCE: StaticAtom = StaticAtom {
 };
 wasm_atom!(ATOM_SYMBOL_HAS_INSTANCE);
 const WELL_KNOWN_SYMBOL_HAS_INSTANCE: u32 = 2;
+
+/// `Symbol.toStringTag` as a layout key (a well-known symbol atom).
+#[used(linker)]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_atoms"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryatm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
+    unsafe(link_section = "perry_atoms")
+)]
+#[linkage = "weak_odr"]
+#[unsafe(export_name = "perry_atom_well_known_toStringTag")]
+static ATOM_SYMBOL_TO_STRING_TAG: StaticAtom = StaticAtom {
+    hash: crate::codegen_abi::well_known_symbol_atom_hash(WELL_KNOWN_SYMBOL_TO_STRING_TAG),
+    string: std::ptr::null(),
+    kind: crate::codegen_abi::ATOM_KIND_WELL_KNOWN_SYMBOL,
+    _pad: [0; 3],
+    index: WELL_KNOWN_SYMBOL_TO_STRING_TAG,
+};
+wasm_atom!(ATOM_SYMBOL_TO_STRING_TAG);
+const WELL_KNOWN_SYMBOL_TO_STRING_TAG: u32 = 4;
+const _: () = assert!(
+    crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_TO_STRING_TAG as usize].len() == 11,
+    "`toStringTag` is well-known symbol 4"
+);
+
+/// A getter-only accessor (`Map.prototype.size`): not enumerable,
+/// configurable.
+const BUILTIN_GETTER: u8 = crate::object::key_attrs::ENTRY_NON_ENUMERABLE
+    | crate::object::key_attrs::ENTRY_ACCESSOR
+    | crate::object::key_attrs::ENTRY_HAS_GET;
 const _: () = assert!(
     crate::codegen_abi::WELL_KNOWN_SYMBOLS[WELL_KNOWN_SYMBOL_HAS_INSTANCE as usize].len() == 11,
     "`hasInstance` is well-known symbol 2"
@@ -178,7 +234,7 @@ runtime_layout!(OBJECT_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0
     BP_ATOM_VALUE_OF => BUILTIN_METHOD,
     BP_ATOM_PROTO => BUILTIN_ACCESSOR,
     BP_ATOM_TO_LOCALE_STRING => BUILTIN_METHOD,
-], realm = ["Object.prototype"]);
+], realm = ["Object.prototype"], chain_image = OBJECT_PROTOTYPE);
 
 // `%Function.prototype%` (a callable ordinary object): ECMA-262 §20.2.3 and
 // the restricted `caller` / `arguments` accessors of §10.2.4
@@ -198,8 +254,8 @@ runtime_layout!(FUNCTION_PROTOTYPE, untyped, kind = LAYOUT_KIND_CALLABLE, 0x5254
     BP_ATOM_TO_STRING @ 8 => BUILTIN_METHOD,
     BP_ATOM_ARGUMENTS @ 2 => BUILTIN_ACCESSOR,
     BP_ATOM_CALLER @ 3 => BUILTIN_ACCESSOR,
-    ATOM_SYMBOL_HAS_INSTANCE,
-], realm = ["Function.prototype"]);
+    ATOM_SYMBOL_HAS_INSTANCE => BUILTIN_FROZEN,
+], realm = ["Function.prototype"], chain_image = FUNCTION_PROTOTYPE);
 
 // `%Array.prototype%`'s named layout (`ArrayHeader.named`, object model step
 // 7): `Symbol.iterator` is its fixed slot 0, so array iteration reads one
@@ -246,24 +302,243 @@ runtime_layout!(ARRAY_PROTOTYPE_NAMED, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5
     BP_ATOM_AT => BUILTIN_METHOD,
     BP_ATOM_JOIN => BUILTIN_METHOD,
     BP_ATOM_CONCAT => BUILTIN_METHOD,
-], realm = ["Array.prototype"]);
+], realm = ["Array.prototype"], chain_image = ARRAY_PROTOTYPE_NAMED);
+// `%Map.prototype%` (ECMA-262 §24.1.3), in the realm's own-key order (the
+// order its population defines them). `@@iterator` is `entries` itself.
+runtime_layout!(MAP_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0013, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    CP_ATOM_SIZE => BUILTIN_GETTER,
+    CP_ATOM_CLEAR => BUILTIN_METHOD,
+    CP_ATOM_DELETE => BUILTIN_METHOD,
+    BP_ATOM_ENTRIES => BUILTIN_METHOD,
+    BP_ATOM_FOR_EACH => BUILTIN_METHOD,
+    CP_ATOM_GET => BUILTIN_METHOD,
+    CP_ATOM_HAS => BUILTIN_METHOD,
+    BP_ATOM_KEYS => BUILTIN_METHOD,
+    CP_ATOM_SET => BUILTIN_METHOD,
+    BP_ATOM_VALUES => BUILTIN_METHOD,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
+    ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+], realm = ["Map.prototype"], chain_image = MAP_PROTOTYPE);
+
+// `%Set.prototype%` (ECMA-262 §24.2.4 and the set-methods proposal), in the
+// realm's own-key order. `values` and `@@iterator` are `keys` itself.
+runtime_layout!(SET_PROTOTYPE, untyped, kind = LAYOUT_KIND_UNMARKED, 0x5254_0014, 0,
+    crate::object::layout_desc::LAYOUT_PROTO_OBJECT, [
+    BP_ATOM_CONSTRUCTOR => BUILTIN_METHOD,
+    CP_ATOM_SIZE => BUILTIN_GETTER,
+    CP_ATOM_UNION => BUILTIN_METHOD,
+    CP_ATOM_INTERSECTION => BUILTIN_METHOD,
+    CP_ATOM_DIFFERENCE => BUILTIN_METHOD,
+    CP_ATOM_SYMMETRIC_DIFFERENCE => BUILTIN_METHOD,
+    CP_ATOM_IS_SUBSET_OF => BUILTIN_METHOD,
+    CP_ATOM_IS_SUPERSET_OF => BUILTIN_METHOD,
+    CP_ATOM_IS_DISJOINT_FROM => BUILTIN_METHOD,
+    CP_ATOM_ADD => BUILTIN_METHOD,
+    CP_ATOM_CLEAR => BUILTIN_METHOD,
+    CP_ATOM_DELETE => BUILTIN_METHOD,
+    BP_ATOM_ENTRIES => BUILTIN_METHOD,
+    BP_ATOM_FOR_EACH => BUILTIN_METHOD,
+    CP_ATOM_HAS => BUILTIN_METHOD,
+    BP_ATOM_KEYS => BUILTIN_METHOD,
+    BP_ATOM_VALUES => BUILTIN_METHOD,
+    ATOM_SYMBOL_ITERATOR => BUILTIN_METHOD,
+    ATOM_SYMBOL_TO_STRING_TAG => BUILTIN_READ_ONLY,
+], realm = ["Set.prototype"], chain_image = SET_PROTOTYPE);
+
 /// The fixed slot of `Symbol.iterator` in [`ARRAY_PROTOTYPE_NAMED`].
 pub(crate) const ARRAY_PROTOTYPE_ITERATOR_SLOT: u32 = 0;
 
 /// Is `obj` on a builtin prototype's declared layout? Such a
 /// prototype's layout is its authority for life (only a program write moves
 /// it, and sets its shadow bit): nothing the runtime learns about it is
-/// stamped as another layout id. A compare against a fixed set of layouts.
+/// stamped as another layout id. A compare against the layouts' fixed words,
+/// which are constants whether or not the program defines the layout: a
+/// program whose realm does not reach `Set.prototype` carries no
+/// `SET_PROTOTYPE` descriptor, and asking about another prototype must not
+/// read it (`desc()` aborts there).
 ///
 /// # Safety
 /// `obj` is a live `ObjectHeader`.
 pub(crate) unsafe fn on_declared_prototype_layout(obj: *const crate::object::ObjectHeader) -> bool {
     let id = crate::object::layout_desc::layout_id_of_word((*obj).parent_class_id);
     [
-        OBJECT_PROTOTYPE::desc(),
-        FUNCTION_PROTOTYPE::desc(),
-        ARRAY_PROTOTYPE_NAMED::desc(),
+        OBJECT_PROTOTYPE::WORD,
+        FUNCTION_PROTOTYPE::WORD,
+        ARRAY_PROTOTYPE_NAMED::WORD,
+        MAP_PROTOTYPE::WORD,
+        SET_PROTOTYPE::WORD,
+        REGEXP_PROTOTYPE::WORD,
+        TEXT_DECODER_PROTOTYPE::WORD,
+        EVENT_TARGET_PROTOTYPE::WORD,
+        ERROR_PROTOTYPE::WORD,
     ]
-    .iter()
-    .any(|d| (**d).layout_id == id)
+    .contains(&id)
+}
+
+/// Is layout `id` one the runtime fills slot by slot (R-DECL-FILL,
+/// `layout_desc::DeclFill`)? Its prototype's chain node is established after
+/// the last fill, not at birth. A compare against the fixed words.
+#[inline]
+pub(crate) fn declared_fill_layout(id: u32) -> bool {
+    id == MAP_PROTOTYPE::WORD || id == SET_PROTOTYPE::WORD || id == REGEXP_PROTOTYPE::WORD
+        || id == TEXT_DECODER_PROTOTYPE::WORD
+        || id == EVENT_TARGET_PROTOTYPE::WORD
+        || id == ERROR_PROTOTYPE::WORD
+}
+
+/// The fill of `obj` when it is a prototype newborn on a layout the runtime
+/// fills ([`declared_fill_layout`]), else None.
+///
+/// # Safety
+/// `obj` is null or a live `ObjectHeader`.
+pub(crate) unsafe fn decl_fill_of(
+    obj: *mut crate::object::ObjectHeader,
+) -> Option<crate::object::layout_desc::DeclFill> {
+    if obj.is_null() {
+        return None;
+    }
+    let word = (*obj).parent_class_id;
+    let desc = match word {
+        w if w == MAP_PROTOTYPE::WORD => MAP_PROTOTYPE::desc(),
+        w if w == SET_PROTOTYPE::WORD => SET_PROTOTYPE::desc(),
+        w if w == REGEXP_PROTOTYPE::WORD => REGEXP_PROTOTYPE::desc(),
+        w if w == TEXT_DECODER_PROTOTYPE::WORD => TEXT_DECODER_PROTOTYPE::desc(),
+        w if w == EVENT_TARGET_PROTOTYPE::WORD => EVENT_TARGET_PROTOTYPE::desc(),
+        w if w == ERROR_PROTOTYPE::WORD => ERROR_PROTOTYPE::desc(),
+        _ => return None,
+    };
+    Some(crate::object::layout_desc::DeclFill::of(obj, desc, word))
+}
+
+/// The fill position of `@@toStringTag` in `obj`'s declared layout, when the
+/// layout is filled and declares one: the WebIDL tag installer fills it.
+///
+/// # Safety
+/// `obj` is null or a live `ObjectHeader`.
+pub(crate) unsafe fn decl_fill_tag_position(obj: *const crate::object::ObjectHeader) -> Option<u32> {
+    if obj.is_null() {
+        return None;
+    }
+    match (*obj).parent_class_id {
+        w if w == MAP_PROTOTYPE::WORD => Some(map_proto_pos::TO_STRING_TAG),
+        w if w == SET_PROTOTYPE::WORD => Some(set_proto_pos::TO_STRING_TAG),
+        w if w == TEXT_DECODER_PROTOTYPE::WORD => Some(text_decoder_proto_pos::TO_STRING_TAG),
+        w if w == EVENT_TARGET_PROTOTYPE::WORD => Some(event_target_proto_pos::TO_STRING_TAG),
+        _ => None,
+    }
+}
+
+/// `constructor`'s position in every filled layout: its first key.
+pub(crate) const DECL_FILL_CONSTRUCTOR: u32 = 0;
+const _: () = assert!(map_proto_pos::CONSTRUCTOR == DECL_FILL_CONSTRUCTOR);
+const _: () = assert!(set_proto_pos::CONSTRUCTOR == DECL_FILL_CONSTRUCTOR);
+
+/// R-DECL-FILL: the key positions of [`MAP_PROTOTYPE`] (its key order).
+pub(crate) mod map_proto_pos {
+    pub(crate) const CONSTRUCTOR: u32 = 0;
+    pub(crate) const SIZE: u32 = 1;
+    pub(crate) const CLEAR: u32 = 2;
+    pub(crate) const DELETE: u32 = 3;
+    pub(crate) const ENTRIES: u32 = 4;
+    pub(crate) const FOR_EACH: u32 = 5;
+    pub(crate) const GET: u32 = 6;
+    pub(crate) const HAS: u32 = 7;
+    pub(crate) const KEYS: u32 = 8;
+    pub(crate) const SET: u32 = 9;
+    pub(crate) const VALUES: u32 = 10;
+    pub(crate) const ITERATOR: u32 = 11;
+    pub(crate) const TO_STRING_TAG: u32 = 12;
+}
+
+/// R-DECL-FILL: the key positions of [`SET_PROTOTYPE`] (its key order). The
+/// seven set-methods members take `UNION..UNION + 7` in
+/// `set_methods::methods()` order.
+pub(crate) mod set_proto_pos {
+    pub(crate) const CONSTRUCTOR: u32 = 0;
+    pub(crate) const SIZE: u32 = 1;
+    pub(crate) const UNION: u32 = 2;
+    pub(crate) const ADD: u32 = 9;
+    pub(crate) const CLEAR: u32 = 10;
+    pub(crate) const DELETE: u32 = 11;
+    pub(crate) const ENTRIES: u32 = 12;
+    pub(crate) const FOR_EACH: u32 = 13;
+    pub(crate) const HAS: u32 = 14;
+    pub(crate) const KEYS: u32 = 15;
+    pub(crate) const VALUES: u32 = 16;
+    pub(crate) const ITERATOR: u32 = 17;
+    pub(crate) const TO_STRING_TAG: u32 = 18;
+}
+
+#[cfg(test)]
+mod decl_fill_positions {
+    use super::*;
+
+    /// Every named fill position is the layout key of that member.
+    #[test]
+    fn map_and_set_fill_positions_name_their_layout_keys() {
+        crate::object::layout_desc::register_static_layouts();
+        unsafe fn at(d: *const PerryLayoutDesc, pos: u32) -> *const StaticAtom {
+            (*(*d).keys.add(pos as usize)).atom
+        }
+        let m = MAP_PROTOTYPE::desc();
+        let s = SET_PROTOTYPE::desc();
+        use map_proto_pos as mp;
+        use set_proto_pos as sp;
+        let map_rows: [(u32, &StaticAtom); 13] = [
+            (mp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (mp::SIZE, &CP_ATOM_SIZE),
+            (mp::CLEAR, &CP_ATOM_CLEAR),
+            (mp::DELETE, &CP_ATOM_DELETE),
+            (mp::ENTRIES, &BP_ATOM_ENTRIES),
+            (mp::FOR_EACH, &BP_ATOM_FOR_EACH),
+            (mp::GET, &CP_ATOM_GET),
+            (mp::HAS, &CP_ATOM_HAS),
+            (mp::KEYS, &BP_ATOM_KEYS),
+            (mp::SET, &CP_ATOM_SET),
+            (mp::VALUES, &BP_ATOM_VALUES),
+            (mp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
+            (mp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+        ];
+        let set_rows: [(u32, &StaticAtom); 19] = [
+            (sp::CONSTRUCTOR, &BP_ATOM_CONSTRUCTOR),
+            (sp::SIZE, &CP_ATOM_SIZE),
+            (sp::UNION, &CP_ATOM_UNION),
+            (sp::UNION + 1, &CP_ATOM_INTERSECTION),
+            (sp::UNION + 2, &CP_ATOM_DIFFERENCE),
+            (sp::UNION + 3, &CP_ATOM_SYMMETRIC_DIFFERENCE),
+            (sp::UNION + 4, &CP_ATOM_IS_SUBSET_OF),
+            (sp::UNION + 5, &CP_ATOM_IS_SUPERSET_OF),
+            (sp::UNION + 6, &CP_ATOM_IS_DISJOINT_FROM),
+            (sp::ADD, &CP_ATOM_ADD),
+            (sp::CLEAR, &CP_ATOM_CLEAR),
+            (sp::DELETE, &CP_ATOM_DELETE),
+            (sp::ENTRIES, &BP_ATOM_ENTRIES),
+            (sp::FOR_EACH, &BP_ATOM_FOR_EACH),
+            (sp::HAS, &CP_ATOM_HAS),
+            (sp::KEYS, &BP_ATOM_KEYS),
+            (sp::VALUES, &BP_ATOM_VALUES),
+            (sp::ITERATOR, &ATOM_SYMBOL_ITERATOR),
+            (sp::TO_STRING_TAG, &ATOM_SYMBOL_TO_STRING_TAG),
+        ];
+        unsafe {
+            assert_eq!((*m).key_count as usize, map_rows.len());
+            assert_eq!((*s).key_count as usize, set_rows.len());
+            for (pos, atom) in map_rows {
+                assert!(std::ptr::eq(at(m, pos), atom), "Map.prototype position {pos}");
+            }
+            for (pos, atom) in set_rows {
+                assert!(std::ptr::eq(at(s, pos), atom), "Set.prototype position {pos}");
+            }
+        }
+        let names: Vec<&str> = crate::object::collection_proto_thunks::set_methods::methods()
+            .iter()
+            .map(|(n, _, _)| *n)
+            .collect();
+        assert_eq!(
+            names,
+            ["union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"]
+        );
+    }
 }

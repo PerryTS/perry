@@ -11,7 +11,7 @@ fn name(m: &ast::MemberExpr) -> Option<String> {
 /// addons load, and their reach is a program fact (an addon reaches what its
 /// Node-API imports reach; an open one is a dynamic-code site,
 /// `bootstrap::admit_open_native_addons`).
-pub(super) fn native_capability(source: &str) -> bool {
+pub(in crate::commands::compile) fn native_capability(source: &str) -> bool {
     source.starts_with("data:")
         || matches!(
             source,

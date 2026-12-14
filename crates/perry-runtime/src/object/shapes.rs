@@ -113,6 +113,13 @@ pub(crate) use shapes_evaluation_brand::{
 };
 #[path = "shapes_worker_seed.rs"]
 mod shapes_worker_seed;
+#[path = "shapes_seed_records.rs"]
+mod shapes_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
+pub(crate) use shapes_seed_records::birth_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::born_seed_record_differs;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
 #[cfg(any(test, debug_assertions))]
@@ -435,6 +442,23 @@ impl ShapeDescriptor {
 pub(crate) struct ShapeRecordRef(std::ptr::NonNull<ShapeRecord>);
 
 impl ShapeRecordRef {
+    /// See [`ShapeRecord::holds_no_minor_edge`] (R-LEAF-NO-SCAN).
+    #[inline(always)]
+    pub(crate) fn holds_no_minor_edge(self, copy_young: bool) -> bool {
+        // SAFETY: a live slab record (type docs).
+        unsafe { (*self.0.as_ptr()).holds_no_minor_edge(copy_young) }
+    }
+
+    /// Does a minor's shape-table root visit this record's keys word
+    /// (`family_has_root_carrier`'s gate: an old carrier or a cache or
+    /// external owner)?
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn keys_rooted_by_minor_table(self) -> bool {
+        // SAFETY: a live slab record (type docs).
+        let record = unsafe { &*self.0.as_ptr() };
+        record.has(RECORD_FLAG_OLD_CARRIER) || record.cache_carrier()
+    }
+
     /// See [`ShapeRecord::proves_no_function_method_keys`].
     #[inline(always)]
     pub(crate) fn proves_no_function_method_keys(self) -> bool {
@@ -3130,6 +3154,9 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
         if let Some(record) = record {
             note_shape_carrier_candidate(record.keys());
         }
+        // A program image cell is a root of a full trace only while
+        // remembered: one on a record that needs a carrier is remembered.
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     }
     // Charter step 3 (R6): every publication is checked in debug builds and
     // under `shape-fact-audit`; compiled out otherwise.
@@ -3708,6 +3735,7 @@ pub const REGION_LOOP_WORD_VALUE_TEST: u64 = 1 << 63;
 /// so F is entered only through the full guard.
 pub const REGION_LOOP_WORD_PRESENCE_TEST: u64 = 1 << 62;
 
+crate::cteval!(pure);
 /// Compute a loop region's word ([`js_region_loop_pack`]) and publish it; the
 /// loop-region publisher, with a single atomic word for the id and slots.
 /// `last` is non-zero on the site's final bounded attempt: a refusal then
@@ -4014,6 +4042,9 @@ unsafe fn install_cached_object_shape_version_impl(
         if marked {
             crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
         }
+        // The cache roots the record, but a program image cell still owes
+        // the full trace its visit (`gc::image_cells::root_cells`).
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     } else if let Some(key) = added_key {
         stamp_key_add_shape_id_with_carrier_note(obj, target_shape_id, key);
     } else {
@@ -5165,7 +5196,7 @@ pub(crate) unsafe fn restamp_object_proto_id(obj: *mut crate::object::ObjectHead
 // ---------------------------------------------------------------------------
 
 /// The default prototype identity: the realm's `Object.prototype`.
-pub(crate) const PROTO_ID_DEFAULT: u64 = 0;
+pub(crate) const PROTO_ID_DEFAULT: u64 = perry_abi::facts::PROTO_ID_DEFAULT;
 /// A null [[Prototype]].
 pub(crate) const PROTO_ID_NULL: u64 = u64::MAX;
 const PROTO_ID_TAG_SHIFT: u32 = 62;
@@ -5809,6 +5840,8 @@ pub(crate) unsafe fn object_shape_descriptor(
 pub(crate) unsafe fn object_shape_record(
     obj: *const crate::object::ObjectHeader,
 ) -> Option<ShapeRecordRef> {
+    #[cfg(debug_assertions)]
+    super::static_shapes::debug_assert_static_row_born((object_shape_stamp(obj)).0);
     shape_record_of_receiver((object_shape_stamp(obj)).0)
 }
 

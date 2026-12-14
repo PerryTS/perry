@@ -207,6 +207,7 @@ pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: 
     spread_general(prefix, source, tail)
 }
 
+crate::cteval!(pure);
 /// One shared leading-spread entry. Its ignored prefix is the compiler
 /// accumulator (undefined). `tail` is the number of literal keys after the spread.
 #[unsafe(no_mangle)]
@@ -466,7 +467,7 @@ unsafe fn structural(source: f64, tail: u32) -> Option<f64> {
             // slots past the layout's own bound: copy every slot they reach.
             inline.max(overflow::plain_enumerable_strings(table)?)
         };
-        return Some(same_layout(src, id, copied, table, tail));
+        return Some(same_layout(src, id, copied, count, table, tail));
     }
     if record.spread_plain_slots() && table.is_null() && count <= inline {
         return Some(table_born(src, record, count, tail));
@@ -481,15 +482,25 @@ unsafe fn structural(source: f64, tail: u32) -> Option<f64> {
 /// learning object had room for it. So the `tail` room reserved for the
 /// literal's later keys is part of the result's inline bound, and the result
 /// carries the word with that bound, as a keyless birth of that width does.
+/// Room the source already reserves past its `count` keys counts toward that
+/// tail: the bound is `max(inline, count + tail)`, so a self-spread loop
+/// (`st = {...st, k: v}`) mints its word once and then reuses it instead of
+/// growing the bound by `tail` on every step.
 #[inline]
 unsafe fn same_layout(
     src: *const ObjectHeader,
     id: u32,
     inline: u32,
+    count: u32,
     table: *const overflow::Table,
     tail: u32,
 ) -> f64 {
-    let width = birth_width(inline, tail);
+    let bound = if table.is_null() {
+        inline.max(count.saturating_add(tail))
+    } else {
+        inline.saturating_add(tail)
+    };
+    let width = birth_width(bound, 0);
     let size = meta_form_alloc_bytes(width);
     let _suppress;
     let mut raw = if table.is_null() {
@@ -509,10 +520,10 @@ unsafe fn same_layout(
     initialize_slack(object, inline as usize, width);
     if !table.is_null() {
         overflow::clone_plain_into(object, table);
-    } else if tail != 0 {
+    } else if bound != inline {
         // The unpublished result has no root: the bound's mint must not collect.
         let _suppress = crate::gc::GcSuppressScope::new();
-        shapes::publish_object_live_slot_count(object, inline.saturating_add(tail));
+        shapes::publish_object_live_slot_count(object, bound);
     }
     crate::value::js_nanbox_pointer(object as i64)
 }

@@ -160,6 +160,16 @@ pub extern "C" fn js_put_value_set(
     let property_key_handle =
         scope.root_nanbox_f64(unsafe { crate::object::js_to_property_key(key) });
     let property_key = property_key_handle.get_nanbox_f64();
+    // DECISIONS 217: a key that was not a string (an object whose
+    // ToPropertyKey ran program code) is never the source literal: its
+    // converted key `"__proto__"` stops a program compiled under the
+    // assumption. A string key is checked by codegen at a computed site.
+    if key.to_bits() & crate::value::TAG_MASK != crate::value::STRING_TAG {
+        crate::proto_key_guard::armed_check(
+            property_key,
+            "a computed property key converted to \"__proto__\" in an assignment",
+        );
+    }
     // #8495: read the operands AFTER `js_to_property_key`, never before it.
     // ToPropertyKey runs user code (`toString`/`Symbol.toPrimitive`), which
     // allocates and can evacuate. The handles above keep these values ALIVE,

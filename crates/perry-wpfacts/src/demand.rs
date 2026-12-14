@@ -231,8 +231,8 @@ pub(crate) fn solve(m: &mut Model) {
     drop(fill);
     let mut work: Vec<NodeId> = Vec::new();
     for (i, node) in m.nodes.iter_mut().enumerate() {
-        if node.int_use {
-            node.int_demand = true;
+        if node.int_use() {
+            node.set_int_demand(true);
             work.push(i as NodeId);
         }
     }
@@ -240,8 +240,8 @@ pub(crate) fn solve(m: &mut Model) {
         let (a, b) = (start[d as usize] as usize, start[d as usize + 1] as usize);
         for &s in &preds[a..b] {
             let node = &mut m.nodes[s as usize];
-            if !node.int_demand {
-                node.int_demand = true;
+            if !node.int_demand() {
+                node.set_int_demand(true);
                 work.push(s);
             }
         }

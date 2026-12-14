@@ -12,10 +12,9 @@ where
     })
 }
 
-fn walk_expr_children_mut_level<F>(expr: &mut Expr, f: &mut F)
-where
-    F: FnMut(&mut Expr),
-{
+// `dyn` keeps one copy of this match: a generic `F` stamped out a ~10k-line
+// IR body per caller closure (207 in perry-codegen alone).
+fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     match expr {
         Expr::ScopedTemp { value, body, .. } => {
             f(value);

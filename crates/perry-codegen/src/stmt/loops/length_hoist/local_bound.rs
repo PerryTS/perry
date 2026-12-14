@@ -105,7 +105,15 @@ pub(crate) fn classify_for_local_bound_dynamic(
     // then range-checks its runtime value as well as the bound's, so the copy
     // is exact whenever the fast loop runs, and the f64 slot stays the value
     // everywhere else.
-    if !ctx.integer_locals.contains(&counter_id)
+    // Inside a nopoll fast copy (`stmt/loops/nopoll_clone.rs`) a canonical
+    // i32 counter (its i32 slot is its only storage) is admitted too: the
+    // guard reads that shared slot, and a bound that is not an exact int32
+    // at entry keeps the generic compare.
+    let canonical_in_nopoll_copy = ctx.nopoll_clone_depth > 0
+        && ctx.local_slot_reps.get(&counter_id) == Some(&crate::expr::SlotRep::I32)
+        && ctx.i32_counter_slots.contains_key(&counter_id);
+    if !canonical_in_nopoll_copy
+        && !ctx.integer_locals.contains(&counter_id)
         && !dynamic_bound_private_counter_is_safe(ctx, counter_id, update, body)
     {
         return None;

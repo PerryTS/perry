@@ -382,13 +382,15 @@ pub(super) fn parse(ts: &[Token<'_>]) -> Result<Facts, String> {
 
 /// The one primitive type a runtime value is declared to have
 /// (`runtime(process.execPath, string)`): the provider returns only values of
-/// that type (ECMA-262 6.1: String, Number, Boolean).
+/// that type (ECMA-262 6.1: String, Number, Boolean). `any` declares that the
+/// provider's value has no one type (`process.permission`: an object under
+/// `--permission`, else `undefined`): a read of it is a named unknown value.
 pub(super) fn runtime_type(ts: &[Token<'_>]) -> Option<&'static str> {
     let n = ts.len();
     if n < 7 || !matches!(ts[0].text, "runtime" | "target") || ts[n - 3].text != "," {
         return None;
     }
-    ["string", "number", "boolean"]
+    ["string", "number", "boolean", "any"]
         .into_iter()
         .find(|&k| ts[n - 2].text == k)
 }
@@ -495,11 +497,11 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
     }
 }
 
-/// The modules js_create_native_module_namespace seals after the birth:
+/// The modules `installed_namespace` seals after the birth:
 /// `if module_name == "m" { crate::object::js_object_seal(value); }`.
 fn sealed_native_namespaces(source: &str) -> Result<Vec<&str>, String> {
     let body = source
-        .split_once("pub extern \"C\" fn js_create_native_module_namespace(")
+        .split_once("fn installed_namespace(")
         .ok_or("missing native namespace birth")?
         .1;
     let body = body.split_once("\n}\n").map_or(body, |(b, _)| b);
@@ -512,6 +514,10 @@ fn sealed_native_namespaces(source: &str) -> Result<Vec<&str>, String> {
             .1;
         let module = cond.split_once('"').ok_or("malformed seal condition")?.0;
         sealed.push(module);
+    }
+    // An empty list is the body having moved away, not a fact.
+    if sealed.is_empty() {
+        return Err("native namespace birth seals nothing".into());
     }
     Ok(sealed)
 }

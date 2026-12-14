@@ -27,6 +27,9 @@
 //! Installed onto each per-kind typed-array `.prototype` by
 //! `global_this::populate_builtin_prototype_methods`.
 
+// CTEVAL: filling the receiver view is a value of its operands.
+crate::cteval!(pure: %TypedArray%.prototype.fill);
+
 use super::*;
 
 enum TypedArrayProtoReceiver {
@@ -82,7 +85,7 @@ enum TypedArrayProtoReceiver {
 /// these are not the shared no-op thunk, a `.call`/`.apply` on the value flows
 /// through the normal closure-dispatch path straight into the thunk, where the
 /// brand check runs.
-pub(super) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
+pub(crate) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
     // `TYPED_ARRAY_PROTO_METHODS` is in node's own-key order (`Reflect.ownKeys`).
     use super::global_this::install_proto_method as ipm;
     for &(name, arity) in TYPED_ARRAY_PROTO_METHODS {
@@ -467,20 +470,17 @@ fn string_value(value: *mut crate::string::StringHeader) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(value).bits())
 }
 
-unsafe fn uint8_materialize_array(addr: usize) -> *mut crate::array::ArrayHeader {
-    crate::buffer::buffer_to_array(addr as *const crate::buffer::BufferHeader)
-}
-
+/// `values` / `keys` / `entries` of a `Uint8Array` byte cell: an Array
+/// Iterator over the cell itself, read live at each step
+/// (`array::typed_view_iter`), not over a copy of its bytes.
 unsafe fn uint8_iterator(addr: usize, method: &str) -> f64 {
-    let arr = uint8_materialize_array(addr);
-    let iter = match method {
-        "keys" => crate::array::js_array_keys_iter_obj(arr as *const crate::array::ArrayHeader),
-        "entries" => {
-            crate::array::js_array_entries_iter_obj(arr as *const crate::array::ArrayHeader)
-        }
-        _ => crate::array::js_array_values_iter_obj(arr as *const crate::array::ArrayHeader),
+    let cell = crate::value::js_nanbox_pointer(addr as i64);
+    let which = match method {
+        "keys" => 1,
+        "entries" => 2,
+        _ => 0,
     };
-    pointer_value(iter as usize)
+    crate::array::typed_view_iter(cell, which)
 }
 
 fn uint8_at_index(args: &[f64], len: usize) -> Option<usize> {
@@ -924,6 +924,15 @@ unsafe fn uint8_slice_body(
 }
 
 pub(crate) unsafe fn dispatch_uint8_buffer_method(
+    addr: usize,
+    method: &str,
+    args: &[f64],
+) -> Option<f64> {
+    crate::typedarray_hook_slots::uint8_dispatch()(addr, method, args)
+}
+
+/// The body of [`dispatch_uint8_buffer_method`], reached through its install.
+pub(crate) unsafe fn dispatch_installed_uint8_method(
     addr: usize,
     method: &str,
     args: &[f64],

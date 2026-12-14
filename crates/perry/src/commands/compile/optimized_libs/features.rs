@@ -28,6 +28,17 @@ fn ipc_channel_possible(ctx: &CompilationContext) -> bool {
         || (ctx.global_object_escapes && !ctx.dynamic_code_exclude.contains(&DynamicGroup::Ipc))
 }
 
+/// The perf_hooks family (the `performance` object, marks, measures,
+/// observers, histograms, timerify) is installed. When it is not, the only
+/// `performance` use in the program is `performance.now()`, which codegen
+/// lowers to the clock (`CompileOptions::performance_now_is_clock`).
+pub(crate) fn links_perf_hooks(ctx: &CompilationContext) -> bool {
+    ctx.uses_perf_hooks
+        || super::resolves_builtins_at_run_time(ctx)
+        || ctx.native_addons_reach(NodeApiReach::World)
+        || ctx.native_module_imports.contains("perf_hooks")
+}
+
 fn needs_http2_constants(ctx: &CompilationContext) -> bool {
     ctx.native_module_imports.contains("http2") || reaches_at_run_time(ctx, DynamicGroup::Http2)
 }
@@ -255,6 +266,32 @@ fn module_never_compiles_patterns(module: &str) -> bool {
     )
 }
 
+/// Whether the program can receive a value whose kind its source never names.
+/// Runtime groups chosen by the names a source mentions are sound only when
+/// this is false.
+fn values_from_outside(ctx: &CompilationContext) -> bool {
+    ctx.has_opaque_imports
+        || !ctx.native_module_imports.is_empty()
+        || !ctx.js_modules.is_empty()
+        || !ctx.native_libraries.is_empty()
+        || !ctx.native_addons.is_empty()
+        || (ctx.needs_ui && !ctx.web_dom_is_closed)
+        || ctx.needs_plugins
+        || ctx.needs_wasm_runtime
+        || ctx.uses_worker_threads
+        || ctx.uses_thread_codec
+        || ctx.uses_dynamic_import_options
+        || ctx.has_build_time_execution
+        || ctx.bun_platform
+        || ctx.uses_fetch
+        || ctx.uses_global_webfetch
+        || ctx.uses_global_webcrypto
+        || ctx.uses_global_websocket
+        || ctx.global_object_escapes
+        || ipc_channel_possible(ctx)
+        || super::resolves_builtins_at_run_time(ctx)
+}
+
 pub(crate) fn auto_optimized_cross_features(
     ctx: &CompilationContext,
     features: &BTreeSet<&'static str>,
@@ -313,7 +350,7 @@ pub(crate) fn auto_optimized_cross_features(
         || ipc_channel_possible(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ctx.uses_worker_threads
-        || ctx.needs_ui
+        || (ctx.needs_ui && !ctx.web_dom_is_closed)
         || ctx.needs_plugins
         || !ctx.native_addons.is_empty()
         || ctx
@@ -435,11 +472,7 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/date".to_string());
     }
-    if ctx.uses_perf_hooks
-        || super::resolves_builtins_at_run_time(ctx)
-        || addon_world
-        || ctx.native_module_imports.contains("perf_hooks")
-    {
+    if links_perf_hooks(ctx) {
         cross_features.push("perry-runtime/perf-hooks".to_string());
     }
     if ctx.uses_os
@@ -528,6 +561,22 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/typedarray".to_string());
     }
+    if ctx.uses_typedarray || values_from_outside(ctx) {
+        cross_features.push("perry-runtime/byte-dispatch".to_string());
+    }
+    // `Atomics.waitAsync` returns a promise.
+    if ctx.uses_promises
+        || ctx.uses_global_atomics
+        // `Array[k]` can name `fromAsync`.
+        || ctx.uses_computed_member_keys
+        || values_from_outside(ctx)
+    {
+        cross_features.push("perry-runtime/promise-api".to_string());
+    }
+    // Only the closed-DOM proof rules out every read of a global.
+    if !ctx.web_dom_is_closed {
+        cross_features.push("perry-runtime/native-globals".to_string());
+    }
     // Clone-producing APIs and worker completions share the thread codec.
     if ctx.uses_thread_codec
         || ctx.uses_worker_threads
@@ -575,9 +624,11 @@ pub(crate) fn auto_optimized_cross_features(
     // Native return adapters, worker messages and data imports can parse JSON
     // without a JsonParse HIR node. Without a producer proof across those
     // boundaries, retain parsing even when the JS only serializes the result.
+    // A closed DOM program is such a proof for UI: an unlisted producer would
+    // find the parser hooks empty and silently get `undefined`.
     let json_engine = ctx.uses_json_engine
         || !ctx.native_module_imports.is_empty()
-        || ctx.needs_ui
+        || (ctx.needs_ui && !ctx.web_dom_is_closed)
         || ctx.needs_plugins
         || ctx.uses_worker_threads
         || ctx.uses_dynamic_import_options

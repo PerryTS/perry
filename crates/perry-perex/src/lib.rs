@@ -239,6 +239,40 @@ impl Regex {
         result
     }
 
+    /// [`Regex::find`] over a subject bound once by [`Subject::bind`]. Every
+    /// answer, error and budget charge is the one [`Regex::find`] gives for the
+    /// same bytes; only the decode of the whole subject is not repeated, so a
+    /// loop of searches over one text (an iterator over its matches) costs
+    /// its matching work instead of the text's length per match.
+    pub fn find_in(
+        &self,
+        subject: &Subject<'_>,
+        start: usize,
+        captures: Option<&mut [Option<Span>]>,
+        limits: Limits,
+        budget: &mut Budget,
+        stats: &mut SearchStats,
+    ) -> Result<bool, Error> {
+        *stats = SearchStats::default();
+        let before = budget.remaining();
+        let memory = Memory::new(limits.scratch_bytes);
+        let result = input_budget(subject.bytes, limits, budget).and_then(|()| {
+            self.find_bound(
+                &subject.bound,
+                start,
+                captures,
+                budget,
+                &memory,
+                &mut stats.growths,
+            )
+        });
+        stats.scratch_peak_bytes = memory.peak();
+        stats.scratch_final_bytes = memory.live();
+        stats.work_used = before - budget.remaining();
+        debug_assert_eq!(stats.scratch_final_bytes, 0);
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn find_inner(
         &self,
@@ -251,14 +285,22 @@ impl Regex {
         growths: &mut usize,
     ) -> Result<bool, Error> {
         input_budget(subject, limits, budget)?;
-        let subject = BoundSubject::new(subject).map_err(|e| match e.error {
-            SubjectError::Encoding(e) => Error::Encoding(e),
-            SubjectError::ChangedLayout => Error::Execution(ExecError::ChangedResources),
-            SubjectError::Resource(e) => match e {},
-        })?;
+        let subject = bind_subject(subject)?;
+        self.find_bound(&subject, start, captures, budget, memory, growths)
+    }
+
+    fn find_bound(
+        &self,
+        subject: &BoundSubject<&[u8]>,
+        start: usize,
+        captures: Option<&mut [Option<Span>]>,
+        budget: &mut Budget,
+        memory: &Memory,
+        growths: &mut usize,
+    ) -> Result<bool, Error> {
         let resources = BoundResources {
             program: &self.program,
-            subject: &subject,
+            subject,
         };
         let mut sizes = ScratchRequirements {
             registers: self.registers,
@@ -295,6 +337,31 @@ impl Regex {
         }
     }
 }
+/// A subject decoded and counted once ([`BoundSubject::new`]), for any number
+/// of [`Regex::find_in`] searches over it.
+pub struct Subject<'s> {
+    bytes: &'s [u8],
+    bound: BoundSubject<&'s [u8]>,
+}
+
+impl<'s> Subject<'s> {
+    /// Fails exactly when a [`Regex::find`] over `bytes` fails to bind them.
+    pub fn bind(bytes: &'s [u8]) -> Result<Self, Error> {
+        Ok(Self {
+            bytes,
+            bound: bind_subject(bytes)?,
+        })
+    }
+}
+
+fn bind_subject(subject: &[u8]) -> Result<BoundSubject<&[u8]>, Error> {
+    BoundSubject::new(subject).map_err(|e| match e.error {
+        SubjectError::Encoding(e) => Error::Encoding(e),
+        SubjectError::ChangedLayout => Error::Execution(ExecError::ChangedResources),
+        SubjectError::Resource(e) => match e {},
+    })
+}
+
 fn grow(current: usize, required: usize) -> Result<usize, Error> {
     if required <= current {
         return Ok(current);

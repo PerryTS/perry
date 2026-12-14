@@ -26,6 +26,10 @@ use super::*;
 pub(super) enum CopiedMinorAttempt {
     Done(Option<CopiedMinorFastPathOutcome>),
     RolledBack,
+    /// R-PROBE-BOUNDED: the bounded probe reached its cap and rolled back like
+    /// `RolledBack`; nothing was measured, so the retry, which cannot
+    /// speculate, promotes untraced on the reading that admitted the probe.
+    ProbeCapped,
 }
 
 pub(super) fn gc_collect_minor_copying_fast_path_with_eligibility<const DIAGNOSTICS: bool>(
@@ -51,7 +55,7 @@ pub(super) fn gc_collect_minor_copying_fast_path_with_eligibility<const DIAGNOST
         // `CopiedMinorEligibility` owns the pointer classifier the first
         // attempt consumed; the cost is one more preflight, on a cycle that by
         // construction did not meet its current-survival criterion.
-        CopiedMinorAttempt::RolledBack => {
+        CopiedMinorAttempt::RolledBack | CopiedMinorAttempt::ProbeCapped => {
             let eligibility = CopiedMinorEligibility::evaluate::<DIAGNOSTICS>(trigger_kind);
             match run_copied_minor_attempt::<DIAGNOSTICS>(
                 trace,
@@ -62,7 +66,7 @@ pub(super) fn gc_collect_minor_copying_fast_path_with_eligibility<const DIAGNOST
                 opens_full,
             ) {
                 CopiedMinorAttempt::Done(outcome) => outcome,
-                CopiedMinorAttempt::RolledBack => {
+                CopiedMinorAttempt::RolledBack | CopiedMinorAttempt::ProbeCapped => {
                     unreachable!("a non-speculative copied-minor attempt cannot roll back")
                 }
             }

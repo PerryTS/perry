@@ -170,6 +170,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         I64,
         &[I64, I32, DOUBLE, I32, DOUBLE],
     );
+    module.declare_function(
+        "js_typed_array_subarray_call",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
     // Object introspection / mutation (Agent A's accessor-descriptor work).
     module.declare_function("js_object_has_own", DOUBLE, &[DOUBLE, DOUBLE]);
     // #11915: `Object.prototype.<m>.call(x, …)` under the builtin-prototype
@@ -1155,6 +1160,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Normalize a Request/Response subclass object (for example NextResponse)
     // to its native Fetch registry handle; bare handles pass through.
     module.declare_function("js_fetch_unwrap_handle", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_fetch_is_userland_object", crate::types::I32, &[DOUBLE]);
     // Response BodyInit metadata is reset before argument evaluation so a
     // throwing init expression cannot leak it into a later construction.
     module.declare_function("js_response_body_init_reset", DOUBLE, &[]);

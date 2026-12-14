@@ -1,0 +1,153 @@
+// What the page, not WASI, provides to a program: fetch, time zone and locale, devtools
+// and localStorage, and perry/system.
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import { join } from "node:path";
+import { compile, eachEngine, program, repo, until, workspace } from "./harness.mjs";
+
+const exited = page => page.locator("html[data-exit-code]").getAttribute("data-exit-code", { timeout: 30000 });
+
+describe("fetch", () => {
+    const root = workspace();
+    const local = compile(root, program("page-fetch.ts"));
+    const docs = compile(root, join(repo, "docs/examples/getting-started/async_fetch.ts"));
+
+    eachEngine(({ open }) => {
+        test("goes through the page without stopping timers", async t => {
+            let sent;
+            const { page } = await open(t, local, { routes: {
+                "**/data.json": route => {
+                    const request = route.request();
+                    sent = [request.method(), request.headers()["x-perry"], request.postData()];
+                    return new Promise(resolve => setTimeout(resolve, 300))
+                        .then(() => route.fulfill({ contentType: "application/json", body: '{"name":"perry"}' }));
+                },
+                "**/never": () => {},
+                "**/offline": route => route.abort(),
+            } });
+            await until(page.printed,
+                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed\n");
+            assert.deepEqual(sent, ["POST", "yes", "ping"]);
+            assert.equal(await exited(page), "0");
+        });
+
+        test("runs the documented async_fetch example", async t => {
+            const { page } = await open(t, docs, { routes: {
+                "https://httpbin.org/get": route => route.fulfill({
+                    headers: { "access-control-allow-origin": "*" }, body: '{"origin":"203.0.113.7"}',
+                }),
+            } });
+            await until(page.printed, "Your IP: 203.0.113.7\n");
+        });
+    });
+});
+
+describe("time zone and locale", () => {
+    const dir = compile(workspace(), program("page-zone.ts"));
+
+    eachEngine(({ open }) => {
+        test("are the browser's", async t => {
+            const { page } = await open(t, dir, { context: { timezoneId: "Asia/Kolkata", locale: "fr-FR" } });
+            await until(page.printed,
+                "17 30 -330\n2026-07-15T06:30:00.000Z\nAsia/Kolkata\nfr-FR fr-FR\n5:30:00 PM\n05:30 PM\nThu Jan 15 2026 17:30:00 GMT+0530\n");
+        });
+    });
+});
+
+describe("console", () => {
+    const dir = compile(workspace(), program("page-console.ts"));
+
+    eachEngine(({ open }) => {
+        test("writes to devtools, not the page", async t => {
+            const messages = [];
+            const { page } = await open(t, dir);
+            assert.equal(await exited(page), "0");
+            page.on("console", message => messages.push([message.type(), message.text()]));
+            await page.reload();
+            await until(() => JSON.stringify(messages.sort()), JSON.stringify([
+                ["error", "to the error log"], ["log", "no newline"], ["log", "to the log"],
+            ]));
+            assert.equal(await exited(page), "0");
+            assert.equal(await page.locator("body").innerText(), "");
+        });
+    });
+});
+
+describe("localStorage", () => {
+    const dir = compile(workspace(), program("page-storage.ts"));
+
+    eachEngine(({ open }) => {
+        test("persists across a reload, in the page's own storage", async t => {
+            const { page } = await open(t, dir);
+            await until(page.printed, "1 3 gone,kept,visits\nünï 🙂\n");
+            await page.reload();
+            await until(page.printed, "1 3 gone,kept,visits\nünï 🙂\n2 2 kept,visits\nünï 🙂\n");
+            assert.deepEqual(await page.evaluate(() => [{ ...localStorage }, sessionStorage.length]),
+                [{ visits: "2", kept: "ünï 🙂" }, 0]);
+        });
+    });
+});
+
+describe("perry/system", () => {
+    const root = workspace();
+    const local = compile(root, program("page-system.ts"));
+    const quota = compile(root, program("page-quota.ts"));
+    const docs = ["system/snippets.ts", "platforms/macos_system.ts"]
+        .map(name => compile(root, join(repo, "docs/examples", name)));
+
+    // Records what would leave the page.
+    const record = () => {
+        const calls = window.calls = [];
+        window.open = (...args) => void calls.push(["open", ...args]);
+        navigator.share = data => (calls.push(["share", data]), Promise.resolve());
+        navigator.vibrate = pattern => (calls.push(["vibrate", pattern]), true);
+        window.Notification = class {
+            static permission = "default";
+            static requestPermission() { return Promise.resolve("granted"); }
+            constructor(title, options) { calls.push(["notify", title, options.body]); }
+        };
+    };
+
+    eachEngine(({ open }) => {
+        test("is answered by the page", async t => {
+            const { page } = await open(t, local, { init: record, context: { colorScheme: "dark" } });
+            const after = 'theme=[dark] size=string gone=[]\ndark=true idiom=desktop\n';
+            await until(page.printed, "theme=[] size=[] token=[]\n" + after);
+            assert.equal(await exited(page), "0");
+            assert.deepEqual(await page.evaluate(() => window.calls), [
+                ["open", "https://example.com/a", "_blank"],
+                ["share", { url: "https://example.com/b", title: "Title" }],
+                ["share", { url: "https://example.com/c" }],
+                ["vibrate", [50, 80, 50]],
+                ["vibrate", 10],
+                ["notify", "Done", "All built"],
+            ]);
+            await page.reload();
+            await until(page.printed,
+                "theme=[] size=[] token=[]\n" + after + "theme=[dark] size=[14] token=[s3cr3t 🙂]\n" + after);
+            assert.deepEqual(await page.evaluate(() => ({ ...localStorage })),
+                { theme: "dark", size: "14", __pk_token: "s3cr3t 🙂" });
+        });
+
+        test("reports a narrow touch screen as a phone", async t => {
+            const { page } = await open(t, local, {
+                init: record, context: { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } },
+            });
+            await until(() => page.printed().includes("dark=false idiom=phone\n"), true);
+        });
+
+        test("keeps storage usable after a full quota, and only the keychain is silent", async t => {
+            const { page } = await open(t, quota);
+            await until(page.printed,
+                "keychain threw=[] stored=[]\nQuotaExceededError\nQuotaExceededError\nafter=1 length=1\n");
+            assert.equal(await exited(page), "0");
+        });
+
+        test("runs the documented examples", async t => {
+            for (const [dir, line] of [[docs[0], "saved theme: dark\n"], [docs[1], "darkMode=false val=value\n"]]) {
+                const { page } = await open(t, dir, { init: record });
+                await until(() => page.printed().includes(line), true);
+            }
+        });
+    });
+});

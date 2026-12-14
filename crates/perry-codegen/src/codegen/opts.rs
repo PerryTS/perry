@@ -64,6 +64,10 @@ pub struct AppMetadata {
     /// `createRequire` — already reach the provider's export dispatcher.
     /// (#10428, #10429)
     pub native_provider_installs: Vec<String>,
+    /// The modules whose `const`s this module reads as literals
+    /// (R-IMPORT-CONST), each as its symbol prefix and the name of one such
+    /// binding. The module's start checks that they have finished.
+    pub imported_const_owners: Vec<(String, String)>,
 }
 
 impl Default for AppMetadata {
@@ -78,6 +82,7 @@ impl Default for AppMetadata {
             module_source_path: None,
             entry_declared_esm: None,
             native_provider_installs: Vec::new(),
+            imported_const_owners: Vec::new(),
         }
     }
 }
@@ -571,6 +576,12 @@ pub struct CompileOptions {
     /// dynamic `import()` of a string literal that resolved to a compiled
     /// module has no run-time builtin fallback in its no-match arm.
     pub program_may_register_loader_hooks: bool,
+    /// No module reads `performance` except as `performance.now()` with no
+    /// arguments, and the perf_hooks family is not linked
+    /// (`optimized_libs::links_perf_hooks`): nothing can observe or replace
+    /// the object's members, so each such call is the clock
+    /// (`js_performance_now`). False keeps the property read.
+    pub performance_now_is_clock: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
 
@@ -1504,6 +1515,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// dynamic `import()` of a string literal that resolved to a compiled
     /// module has no run-time builtin fallback in its no-match arm.
     pub program_may_register_loader_hooks: bool,
+    pub performance_now_is_clock: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
     /// Issue #842: true iff this module is the target of at least one

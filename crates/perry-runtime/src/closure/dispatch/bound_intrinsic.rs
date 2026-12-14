@@ -193,6 +193,7 @@ unsafe fn call_resolved_body(
     this: JsThis,
     args: &[f64],
 ) -> f64 {
+    cteval_callee!("bound_call_resolved_body", info);
     if info.flags & crate::codegen_abi::FN_REST_NATIVE_ARGS != 0 {
         return crate::closure::registry::call_native_args_body(closure, info.code, this, args);
     }

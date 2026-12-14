@@ -8,6 +8,7 @@ use crate::string::js_string_from_bytes;
 use crate::value::{js_nanbox_pointer, JSValue};
 use crate::StringHeader;
 
+#[derive(Clone)]
 pub(crate) struct NfResolved {
     pub(crate) locale: String,
     pub(crate) numbering_system: String,
@@ -759,8 +760,11 @@ fn number_parts_core(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> 
 /// The built-in (English-centric) rendering for builds without `intl-full-data`.
 #[cfg_attr(feature = "intl-full-data", allow(dead_code))]
 fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String)> {
-    // Currency keeps its existing locale-specific symbol rendering.
     if r.style == "currency" {
+        #[cfg(feature = "intl-display-names")]
+        if let Some(parts) = cldr_currency_parts(r, value) {
+            return parts;
+        }
         return currency_instance_parts(r, value);
     }
 
@@ -950,6 +954,51 @@ fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String
     out.append(&mut parts);
     push_style_suffix(&mut out, r, decimal_sep);
     out
+}
+
+/// A standard-notation currency format on the locale's CLDR currency pattern
+/// and symbol, around the decimal rendering of the same digits options.
+/// `None` keeps [`currency_instance_parts`]: `name`, compact and scientific
+/// forms.
+#[cfg(feature = "intl-display-names")]
+fn cldr_currency_parts(r: &NfResolved, value: f64) -> Option<Vec<(&'static str, String)>> {
+    let code = r.currency.as_deref()?;
+    if r.notation != "standard"
+        || !matches!(
+            r.currency_display.as_str(),
+            "symbol" | "narrowSymbol" | "code"
+        )
+    {
+        return None;
+    }
+    let decimal = NfResolved {
+        style: "decimal".to_string(),
+        ..r.clone()
+    };
+    let mut number = number_parts_builtin(&decimal, value);
+    if let Some((group, decimal)) = super::currency_data::monetary_separators(&r.locale, code) {
+        for (kind, text) in &mut number {
+            match *kind {
+                "group" => *text = group.to_string(),
+                "decimal" => *text = decimal.to_string(),
+                _ => {}
+            }
+        }
+    }
+    // The sign prefix includes its bidi marks (`fa`: LRM, minus, LRM).
+    let signs = number
+        .iter()
+        .take_while(|(kind, _)| matches!(*kind, "minusSign" | "plusSign" | "literal"))
+        .count();
+    let sign: Vec<_> = number.drain(..signs).collect();
+    super::currency_data::pattern_parts(
+        &r.locale,
+        code,
+        &r.currency_display,
+        r.currency_sign == "accounting",
+        sign,
+        number,
+    )
 }
 
 /// Round `(int, frac)` for compact notation. The default compact path resolves

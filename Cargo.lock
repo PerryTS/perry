@@ -4940,6 +4940,7 @@ name = "perry"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
+ "cc",
  "clap",
  "console",
  "dialoguer",
@@ -4950,6 +4951,7 @@ dependencies = [
  "fslock",
  "libc",
  "log",
+ "mimalloc",
  "notify",
  "object 0.41.0",
  "p256",
@@ -5615,6 +5617,7 @@ dependencies = [
  "brotli",
  "bytes",
  "cbc 0.2.1",
+ "chacha20",
  "chacha20poly1305",
  "ctr",
  "dashmap",
@@ -5650,6 +5653,7 @@ dependencies = [
  "perry-updater",
  "pkcs1",
  "pkcs8",
+ "poly1305",
  "proptest",
  "rand 0.10.4",
  "rsa",
@@ -5984,6 +5988,7 @@ name = "perry-wpfacts"
 version = "0.5.1663"
 dependencies = [
  "perry-abi",
+ "perry-dispatch",
  "perry-hir",
  "perry-parser",
  "perry-realm-table",

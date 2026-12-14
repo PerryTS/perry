@@ -620,6 +620,143 @@ fn a_minor_inside_an_open_full_leaves_weak_names_to_the_shading_lookup() {
     .expect("the fixture thread")
 }
 
+/// SEEDLINK S1, gc condition 3: the shading rule for a lookup while the full
+/// marks (`AtomTable::lookup_hidden`) applies to image storage unchanged: a
+/// name only the image-stored table holds, looked up after the snapshot, is
+/// shaded and survives the sweep. Returns whether it survived.
+fn weak_name_in_image_storage_looked_up_while_marking(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> bool {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let (_, _, len) = crate::string::test_atom_storage();
+        crate::string::test_move_atoms_to_image_storage(crate::codegen_abi::atom_slot_capacity(
+            len + 64,
+        ));
+        let text = b"zz_image_weak_while_marking";
+        let name = crate::string::property_atom_from_bytes(text) as usize;
+        open_budgeted_full_past_snapshot();
+        assert!(!is_marked(name), "premise: only the index holds the name");
+        assert!(crate::string::test_atom_storage().0, "premise: image storage");
+        crate::string::sabotage_image_storage(sabotage);
+        assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
+        crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        heap_objects().contains(&name)
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
+#[test]
+fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
+    assert!(
+        weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::None
+        ),
+        "the sweep freed a name looked up while the full marked"
+    );
+}
+
+/// Twin: a lookup that does not shade lets the sweep free the name it returned.
+#[test]
+fn sabotaged_unshaded_lookup_in_image_storage_loses_the_name() {
+    assert!(
+        !weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::HiddenLookupSkipsShade
+        ),
+        "the twin must go red: an unshaded name is swept"
+    );
+}
+
+/// SEEDLINK S1, gc condition 4: program run-time atoms past the image's
+/// capacity (the archive bound) move the table from image to heap storage,
+/// here while a sliced full is open: every name, the ones in the image before
+/// the growth and the ones after, is found during and after the cycle, and
+/// survives it. Returns (moved to the heap, names found while marking, names
+/// found and live after the cycle).
+fn image_storage_grows_inside_an_open_full(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> (bool, bool, bool) {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let (_, _, len) = crate::string::test_atom_storage();
+        let capacity = crate::codegen_abi::atom_slot_capacity(len + 8);
+        crate::string::test_move_atoms_to_image_storage(capacity);
+        let texts: Vec<Vec<u8>> = (0..capacity / 2 + 64)
+            .map(|i| format!("zz_grow_{i}").into_bytes())
+            .collect();
+        // Interned into the image before the full opens: weak, then looked up.
+        let early: Vec<usize> = texts[..4]
+            .iter()
+            .map(|t| crate::string::property_atom_from_bytes(t) as usize)
+            .collect();
+        open_budgeted_full_past_snapshot();
+        crate::string::sabotage_image_storage(sabotage);
+        let mut names = early.clone();
+        for t in &texts[4..] {
+            names.push(crate::string::property_atom_from_bytes(t) as usize);
+        }
+        crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+        let (image, grown, _) = crate::string::test_atom_storage();
+        let moved = !image && grown > capacity;
+        let found_marking = texts
+            .iter()
+            .zip(&names)
+            .all(|(t, &n)| crate::string::property_atom_from_bytes(t) as usize == n);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let found_after = texts.iter().zip(&names).all(|(t, &n)| {
+            let hash = crate::object::key_bytes_hash(t.as_ptr(), t.len());
+            live.contains(&n) && crate::string::atom_lookup(t, hash) == Some(n as *const _)
+        });
+        (moved, found_marking, found_after)
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
+#[test]
+fn image_atom_storage_grows_to_the_heap_inside_an_open_full() {
+    let (moved, found_marking, found_after) =
+        image_storage_grows_inside_an_open_full(crate::string::ImageStorageSabotage::None);
+    assert!(moved, "past its capacity the table moves from image to heap storage");
+    assert!(found_marking, "every name is found while the full marks");
+    assert!(found_after, "every name is found and live after the cycle");
+}
+
+/// Twin: growth that drops the image's entries loses the names it held.
+#[test]
+fn sabotaged_growth_dropping_image_entries_loses_names() {
+    let (moved, found_marking, _) = image_storage_grows_inside_an_open_full(
+        crate::string::ImageStorageSabotage::GrowthDropsImageEntries,
+    );
+    assert!(moved, "premise: the table grew");
+    assert!(!found_marking, "the twin must go red: names held in the image are lost");
+}
+
 #[test]
 fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
     let r = minor_inside_open_full(InCycleSabotage { born_in_cycle: true, ..Default::default() });
@@ -2592,4 +2729,266 @@ fn sabotaged_sweep_counted_once_built_steps_up_and_leaves_the_full_to_the_limit_
     );
     assert!(!r.completed, "the mark was paced on too little work: {r:?}");
     assert!(r.drains >= 1, "R* reaches the goal and the safepoint drains it: {r:?}");
+}
+
+/// R-PROBE-BOUNDED inside an open budgeted full (R-MINOR-IN-CYCLE).
+#[derive(Debug)]
+struct ProbeInFull {
+    /// The full had finished marking and was sweeping when the minor ran.
+    in_sweep: bool,
+    /// The untraced path's instrument veto at the minor (none past the mark).
+    veto: Option<&'static str>,
+    ran_in_cycle: bool,
+    not_drained: bool,
+    finished: u64,
+    capped: u64,
+    marked_bytes: usize,
+    y_bytes: usize,
+    /// The old `q` the full marked reads the same mark after the minor.
+    q_mark_unchanged: bool,
+    /// The live young `y` was evacuated (moved) and is intact.
+    y_moved_intact: bool,
+    /// After the full ends: `p`, `q` and the evacuated `y` are kept.
+    kept_after_full: bool,
+}
+
+/// A rooted old `p` names an old `q` (traced by the full) and, through its
+/// remembered slot, a young `y`; beside `y` the nursery is churn. With the full
+/// sweeping, a minor on a 1000 permille reading runs the bounded probe inside
+/// it: the probe judges the young space by the minor's own marks (the young
+/// space is lifted into the minor), finishes under its cap having marked `y`,
+/// and the cycle evacuates. The full's marks are untouched: the probe's
+/// rollback clears only the minor's marks.
+fn bounded_probe_inside_open_full(lift_sabotaged: bool) -> ProbeInFull {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+
+        let (q, _) = alloc_old_test_object(0);
+        let (p, p_fields) = alloc_old_test_object(2);
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, ptr_bits(q as usize));
+        p_fields.write(ptr_bits(q as usize));
+        p_fields.add(1).write(crate::value::TAG_UNDEFINED);
+        // Old garbage, so the full's sweep takes more than one step.
+        for _ in 0..CHAIN {
+            let _ = alloc_old_test_object(0);
+        }
+        let p_root = Box::into_raw(Box::new(ptr_bits(p as usize)));
+        js_gc_register_global_root(p_root as i64);
+
+        open_budgeted_full_past_snapshot();
+        for _ in 0..1_000_000 {
+            if !satb_marking() {
+                break;
+            }
+            budgeted_step();
+        }
+        let in_sweep = gc_budgeted_cycle_active() && !satb_marking();
+
+        let (y, y_fields) = alloc_nursery_test_object(1);
+        y_fields.write(NUMBER);
+        let y_bytes = (*header_from_user_ptr(y as *const u8)).size as usize;
+        js_write_barrier_slot(ptr_bits(p as usize), p_fields.add(1) as u64, ptr_bits(y as usize));
+        p_fields.add(1).write(ptr_bits(y as usize));
+        for _ in 0..4000 {
+            let _ = young_leaf();
+        }
+        let q_marked = is_marked(q as usize);
+
+        let _promote = super::super::InPlacePromotionTestGuard::untraced();
+        let veto = crate::gc::copying::test_untraced_promotion_instrument_veto();
+        let probes = crate::gc::promote_in_place::bounded_probes();
+        let capped = crate::gc::promote_in_place::bounded_probes_capped();
+        let before = minors_in_cycle();
+        super::super::minor_in_cycle::YOUNG_LIFT_SABOTAGED.with(|s| s.set(lift_sabotaged));
+        let _ = gc_collect_minor();
+        super::super::minor_in_cycle::YOUNG_LIFT_SABOTAGED.with(|s| s.set(false));
+        let ran_in_cycle = minors_in_cycle() == before + 1;
+        let not_drained = gc_budgeted_cycle_active();
+        let capped = crate::gc::promote_in_place::bounded_probes_capped() - capped;
+        let finished = crate::gc::promote_in_place::bounded_probes() - probes - capped;
+        let marked_bytes = crate::gc::promote_in_place::last_bounded_probe_marked_bytes();
+        let q_mark_unchanged = is_marked(q as usize) == q_marked;
+        let y2 = (p_fields.add(1).read() & crate::value::POINTER_MASK) as usize;
+        let y_moved_intact = y2 != y as usize && object_holds_number(y2);
+        if !y_moved_intact {
+            p_fields.add(1).write(NUMBER);
+        }
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let kept_after_full = live.contains(&(p as usize))
+            && live.contains(&(q as usize))
+            && y_moved_intact
+            && object_holds_number(y2);
+        ProbeInFull {
+            in_sweep,
+            veto,
+            ran_in_cycle,
+            not_drained,
+            finished,
+            capped,
+            marked_bytes,
+            y_bytes,
+            q_mark_unchanged,
+            y_moved_intact,
+            kept_after_full,
+        }
+    })
+    .join()
+    .expect("R-PROBE-BOUNDED open-full fixture thread must not panic")
+}
+
+#[test]
+fn a_bounded_probe_inside_an_open_full_uses_the_minors_marks_and_keeps_the_fulls() {
+    let r = bounded_probe_inside_open_full(false);
+    assert!(r.in_sweep && r.veto.is_none(), "premise: the full sweeps, nothing vetoes: {r:?}");
+    assert!(r.ran_in_cycle && r.not_drained, "the minor runs inside the open full: {r:?}");
+    assert_eq!((r.finished, r.capped), (1, 0), "the probe ran and finished under its cap: {r:?}");
+    assert!(
+        r.marked_bytes >= r.y_bytes,
+        "the probe measured the live young object by the minor's own marks: {r:?}"
+    );
+    assert!(r.q_mark_unchanged, "the full's mark on `q` is untouched: {r:?}");
+    assert!(r.y_moved_intact, "the measured cohort was evacuated with `y` in it: {r:?}");
+    assert!(r.kept_after_full, "the full keeps `p`, `q` and the evacuated `y`: {r:?}");
+}
+
+#[test]
+fn sabotaged_probe_judging_young_by_the_fulls_marks_measures_nothing() {
+    let r = bounded_probe_inside_open_full(true);
+    assert!(r.in_sweep && r.ran_in_cycle, "premise: {r:?}");
+    assert!(
+        r.marked_bytes < r.y_bytes,
+        "judged through the full's young TAMS, the live young object reads marked and \
+         the probe does not count it: the fixture must bite: {r:?}"
+    );
+}
+
+/// R-PROBE-DISCARDS test 5: a bounded probe with young large present, inside
+/// an open full.
+#[derive(Debug)]
+struct ProbeColouredLarge {
+    birth_bit: bool,
+    in_sweep: bool,
+    ran_in_cycle: bool,
+    probes: u64,
+    /// The container's colour is the same after the minor as before it.
+    colour_unchanged: bool,
+    /// The old `q` the full marked reads the same mark after the minor.
+    q_mark_unchanged: bool,
+    /// The young child the container holds survives the minor, intact.
+    child_intact: bool,
+    /// After the full: the container and its child are kept.
+    kept_after_full: bool,
+}
+
+/// A young-large container `c` is born coloured while an open full marks
+/// (R-LARGE-BIRTH-LIVE) and stays rooted; with the full sweeping, `c` takes a
+/// young child, the nursery fills with churn, and a minor on a 1000 permille
+/// reading runs the bounded probe inside the full with `c` in use. The probe
+/// finds `c` already marked and does not take it into its own marks, so its
+/// rollback leaves the full's colour on `c` and on the old `q`; the young child
+/// survives the retry.
+fn probe_beside_a_coloured_young_large_birth(sabotage: u8) -> ProbeColouredLarge {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+
+        let (q, _) = alloc_old_test_object(0);
+        let q_root = Box::into_raw(Box::new(ptr_bits(q as usize)));
+        js_gc_register_global_root(q_root as i64);
+        for _ in 0..CHAIN {
+            let _ = alloc_old_test_object(0);
+        }
+        open_budgeted_full_past_snapshot();
+        let c = young_large_array();
+        let c_header = header_from_user_ptr(c as *const u8) as usize;
+        let birth_bit = crate::arena::MarkBits::of(c_header).test(c_header);
+        let c_root = Box::into_raw(Box::new(ptr_bits(c as usize)));
+        js_gc_register_global_root(c_root as i64);
+        for _ in 0..1_000_000 {
+            if !satb_marking() {
+                break;
+            }
+            budgeted_step();
+        }
+        let in_sweep = gc_budgeted_cycle_active() && !satb_marking();
+
+        let (child, child_fields) = alloc_nursery_test_object(1);
+        child_fields.write(NUMBER);
+        crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(child as usize)));
+        for _ in 0..4000 {
+            let _ = young_leaf();
+        }
+        let colour_before = is_marked(c as usize);
+        let q_marked = is_marked(q as usize);
+
+        let _promote = super::super::InPlacePromotionTestGuard::untraced();
+        let _sabotage = super::super::copying::bounded_probe_sabotage::Guard::arm(sabotage);
+        let probes = crate::gc::promote_in_place::bounded_probes();
+        let before = minors_in_cycle();
+        let _ = gc_collect_minor();
+        let ran_in_cycle = minors_in_cycle() == before + 1;
+        let probes = crate::gc::promote_in_place::bounded_probes() - probes;
+        let colour_unchanged = is_marked(c as usize) == colour_before;
+        let q_mark_unchanged = is_marked(q as usize) == q_marked;
+        let c2 = ((*c_root) & crate::value::POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+        let child2 = (crate::array::js_array_get_f64(c2, 0).to_bits() & crate::value::POINTER_MASK)
+            as usize;
+        let child_intact = object_holds_number(child2);
+        if !child_intact {
+            crate::array::js_array_set_f64_extend(c2, 0, f64::from_bits(NUMBER));
+        }
+        drop(_sabotage);
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let c3 = ((*c_root) & crate::value::POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+        let child3 = (crate::array::js_array_get_f64(c3, 0).to_bits() & crate::value::POINTER_MASK)
+            as usize;
+        let kept_after_full = live.contains(&(c3 as usize)) && child_intact && object_holds_number(child3);
+        ProbeColouredLarge {
+            birth_bit,
+            in_sweep,
+            ran_in_cycle,
+            probes,
+            colour_unchanged,
+            q_mark_unchanged,
+            child_intact,
+            kept_after_full,
+        }
+    })
+    .join()
+    .expect("R-PROBE-DISCARDS open-full fixture thread must not panic")
+}
+
+#[test]
+fn a_probe_beside_a_coloured_young_large_birth_keeps_the_fulls_colours() {
+    let r = probe_beside_a_coloured_young_large_birth(0);
+    assert!(r.birth_bit && r.in_sweep && r.ran_in_cycle, "premise: {r:?}");
+    assert_eq!(r.probes, 1, "the probe runs inside the full with young large present: {r:?}");
+    assert!(r.colour_unchanged && r.q_mark_unchanged, "the full's colours are untouched: {r:?}");
+    assert!(r.child_intact, "the container's young child survives the minor: {r:?}");
+    assert!(r.kept_after_full, "the full keeps the container and its child: {r:?}");
 }

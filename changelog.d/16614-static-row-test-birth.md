@@ -1,0 +1,1 @@
+- tests: agents that touch a program static row run the real runtime birth first, so the debug runtime lib suite passes with the static-row-born assert (#16614).

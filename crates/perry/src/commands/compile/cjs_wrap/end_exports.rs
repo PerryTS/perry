@@ -257,11 +257,12 @@ impl Visit for Reach {
 
 /// Rule CJS-END on a module's source (`None`: the module keeps its initial
 /// exports object).
-pub(super) fn end_exports(source: &str) -> Option<EndExports> {
+pub(super) fn end_exports(source: &str, path: &std::path::Path) -> Option<EndExports> {
     if !enabled() {
         return None;
     }
-    let module = perry_parser::parse_typescript(source, "end.cjs").ok()?;
+    let module =
+        perry_parser::parse_typescript(source, &super::analysis_filename(path, "end")).ok()?;
     let mut reach = Reach::default();
     module.visit_with(&mut reach);
     if reach.found {
@@ -313,7 +314,7 @@ mod tests {
     #[test]
     fn a_symbols_module_is_born_with_its_literal() {
         let src = "'use strict'\nconst a = Symbol('a')\nconst b = Symbol.for('b')\nconst n = 1\nmodule.exports = { a, b, [a]: n, k: [n, 'x'] }\n";
-        let e = end_exports(src).expect("inert window");
+        let e = end_exports(src, std::path::Path::new("m.cjs")).expect("inert window");
         assert_eq!(text(src, e.value), "{ a, b, [a]: n, k: [n, 'x'] }");
         assert!(text(src, e.window).starts_with("const a = Symbol('a')"));
         assert!(text(src, e.stmt).starts_with("module.exports ="));
@@ -334,7 +335,11 @@ mod tests {
             "const a = 1\nmodule.exports = { ...a }\n",
             "const a = 1\nmodule.exports = { get a() { return 1 } }\n",
         ] {
-            assert_eq!(end_exports(src), None, "{src}");
+            assert_eq!(
+                end_exports(src, std::path::Path::new("m.cjs")),
+                None,
+                "{src}"
+            );
         }
     }
 
@@ -379,9 +384,9 @@ mod tests {
     #[test]
     fn this_inside_a_function_is_not_the_module_s() {
         let src = "const a = 1\nmodule.exports = { a }\nfunction f() { return this }\n";
-        assert!(end_exports(src).is_some());
+        assert!(end_exports(src, std::path::Path::new("m.cjs")).is_some());
         let alone = "module.exports = { a: 1 }\n";
-        let e = end_exports(alone).expect("no window");
+        let e = end_exports(alone, std::path::Path::new("m.cjs")).expect("no window");
         assert_eq!(e.window, (0, 0));
     }
 }

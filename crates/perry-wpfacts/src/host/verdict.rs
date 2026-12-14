@@ -56,7 +56,7 @@ fn own_free(m: &Model, t: Tok, a: Atom) -> bool {
     let empty = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     empty(m.fields.get(&(t, a)))

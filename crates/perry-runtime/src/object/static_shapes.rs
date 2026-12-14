@@ -617,20 +617,69 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 /// not image is minted from its names.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_shape_run_static_seed() {
-    // Canonical image atoms must precede the seeds: an image list is linked
-    // under its atoms, and a by-names mint stores the atoms the pools find.
-    // Descriptors still follow the seeds and share their ids.
-    super::layout_desc::seed_static_atoms();
-    // The function family records take their info keys before any closure is observed.
-    crate::state::state().shapes.key_function_families();
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
-    // SAFETY: the program's table: `count` seeds follow its header.
-    reserve_for_seeds(unsafe { program.seeds() });
-    install_image_seeds(program);
+    {
+        // SEEDLINK S3 order (GC review): trace and evacuation decode an
+        // object's slots from its record, so no collection runs in this agent
+        // until its static-band records are born. A collection owed while
+        // the atoms, the born records and the seeds that still publish go in
+        // runs when this scope closes, after them.
+        let _no_gc = crate::gc::GcSuppressScope::new();
+        // Canonical image atoms must precede the seeds: an image list is
+        // linked under its atoms, and a by-names mint stores the atoms the
+        // pools find. Descriptors still follow the seeds and share their ids.
+        super::layout_desc::seed_static_atoms();
+        // R-STATIC-BAND S1: the primary agent adopts the program's band
+        // (its trie's node column and edge index) in place; every other
+        // agent births from the read-only seed image.
+        let band = claim_static_band();
+        // SAFETY: the program's table: `count` seeds follow its header.
+        reserve_for_seeds(unsafe { program.seeds() }, band.is_none());
+        // SEEDLINK S2: the seeds' lists are the agent's first trie nodes
+        // (birth copies them from the image), so they go in before any other
+        // list.
+        install_image_seeds(program, band);
+        #[cfg(debug_assertions)]
+        STATIC_RECORDS_BORN.with(|born| born.set(true));
+    }
+    // The function family records take their info keys before any closure is
+    // observed; no closure exists before the seeds are in.
+    crate::state::state().shapes.key_function_families();
     // Object model step 0: atoms and compiler-owned layouts, after the
     // hash-band seeds (a by-facts hit keeps their ids).
     super::layout_desc::register_static_layouts_in(program);
+}
+
+#[cfg(debug_assertions)]
+crate::perry_thread_local! {
+    /// This agent's static-band seed records are born
+    /// ([`js_shape_run_static_seed`] has installed its seeds).
+    static STATIC_RECORDS_BORN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// SEEDLINK S3 order (GC review): an object stamped with a program static
+/// row (a link-time row above the native rows: the seeds' and every other
+/// compiler-assigned layout) is decoded from its record, so none is read,
+/// traced or copied in an agent before that agent's static-band records are
+/// born. Called where the decoder takes an object's record and where a
+/// worker's realm copy reads a cell's word.
+#[cfg(debug_assertions)]
+pub(crate) fn debug_assert_static_row_born(word: u32) {
+    use crate::codegen_abi::{LayoutWord, LAYOUT_TAG, NATIVE_LAYOUT_ROWS};
+    let word = LayoutWord(word);
+    if word.0 & LAYOUT_TAG == 0 || word.band() != 0 {
+        return;
+    }
+    let row = word.row().0;
+    if row < NATIVE_LAYOUT_ROWS || row >= super::class_image::layout_image().static_rows {
+        return;
+    }
+    assert!(
+        STATIC_RECORDS_BORN.with(|born| born.get()),
+        "an object of static layout word {:#x} is decoded before this agent's static-band records are born",
+        word.0
+    );
 }
 
 /// R-SEED-IMAGE P1: the agent's layout state is sized from the program
@@ -638,17 +687,23 @@ pub extern "C" fn js_shape_run_static_seed() {
 /// seed, and at most one trie node (and edge) per key of an image list (a
 /// list shares the nodes of its prefixes, so this bounds what the links add).
 /// The atom table is already born at its full size (`AtomTable::born`).
-pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1]) {
-    let nodes: usize = seeds
-        .iter()
-        .filter(|seed| !seed.list.is_null())
-        .map(|seed| seed.key_count as usize)
-        .sum();
-    super::canonical_keys::reserve_nodes(nodes);
+pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1], nodes: bool) {
+    // An adopted band brings its node column and edge index at their size.
+    if nodes {
+        let nodes: usize = seeds
+            .iter()
+            .filter(|seed| !seed.list.is_null())
+            .map(|seed| seed.key_count as usize)
+            .sum();
+        super::canonical_keys::reserve_nodes(nodes);
+    }
     crate::state::state().shapes.reserve_facts(seeds.len());
 }
 
-fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
+fn install_image_seeds(
+    program: &crate::codegen_abi::PerryProgramTableV1,
+    band: Option<&'static crate::codegen_abi::PerryStaticBandV1>,
+) {
     // SAFETY: the program's table: `count` seeds follow its header.
     let seeds = unsafe { program.seeds() };
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
@@ -661,16 +716,64 @@ fn install_image_seeds(program: &crate::codegen_abi::PerryProgramTableV1) {
             }
             // SAFETY: the program's seed image: its entries and nodes.
             let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
-            let mut link = super::canonical_keys::SeedImageLink::new(nodes);
-            for (seed, entry) in seeds.iter().zip(entries) {
-                install_seed(seed, Some((&mut link, *entry)));
+            // Birth copies the image's nodes into the agent's trie; the seeds
+            // then publish their lists on them. A trie that already holds a
+            // list links each seed from its keys instead.
+            // SEEDLINK S3: then the plain seeds' records are born from
+            // their rows; the other seeds publish as before.
+            let mut born_rows = vec![0u64; seeds.len().div_ceil(64)];
+            let (born, records) = {
+                let _no_gc = crate::gc::GcSuppressScope::new();
+                // SAFETY: the program's seed image's nodes and rows; GC is
+                // suppressed.
+                unsafe {
+                    // GC review C1: only the primary's claimed band is adopted;
+                    // a worker (or a refused adoption) births its own trie
+                    // from the read-only image rows `nodes`.
+                    let adopted = band.is_some_and(|band| {
+                        super::canonical_keys::band::adopt_static_band(band, nodes.len())
+                    });
+                    if adopted && verify {
+                        if let Some(what) =
+                            super::canonical_keys::band::adopted_band_differs(nodes, entries, seeds)
+                        {
+                            super::canonical_keys::broken_seed_image(&format!(
+                                "the adopted static band differs from the computed trie: {what}"
+                            ));
+                        }
+                        eprintln!(
+                            "perry-static-band: verified ({} nodes, {} edges, image storage)",
+                            nodes.len(),
+                            band.map_or(0, |band| band.edge_len)
+                        );
+                    }
+                    let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
+                    let records = if born {
+                        shapes::birth_seed_records(seeds, entries, &mut born_rows)
+                    } else {
+                        0
+                    };
+                    (born, records)
+                }
+            };
+            for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
+                if born_rows[i / 64] >> (i % 64) & 1 != 0 {
+                    // SAFETY: a born row's request, read for the census.
+                    census_layout_request("seed", seed.request, unsafe {
+                        (*seed.request).layout_word
+                    });
+                    continue;
+                }
+                install_seed(seed, born.then_some(*entry));
             }
             if verify {
                 eprintln!(
-                    "perry-seed-image: seeds verified ({} seeds, {} nodes, {} plain lists)",
+                    "perry-seed-image: seeds verified ({} seeds, {} nodes, born={}, {} plain lists, records born={})",
                     seeds.len(),
                     nodes.len(),
-                    super::canonical_keys::plain_lists_verified()
+                    born,
+                    super::canonical_keys::plain_lists_verified(),
+                    records
                 );
             }
         }
@@ -732,6 +835,51 @@ fn seed_list_not_canonical() -> ! {
 static PROGRAM_SEED_IMAGE: crate::codegen_abi::PerrySeedImageV1 =
     crate::codegen_abi::PerrySeedImageV1::EMPTY;
 
+/// R-STATIC-BAND: the program's static band: the driver's seed unit defines
+/// it (writable arrays, immutable header); a runtime without one has this
+/// empty one.
+#[cfg(not(target_family = "wasm"))]
+#[used(linker)]
+#[linkage = "weak"]
+#[unsafe(export_name = "perry_program_static_band")]
+static PROGRAM_STATIC_BAND: crate::codegen_abi::PerryStaticBandV1 =
+    crate::codegen_abi::PerryStaticBandV1::EMPTY;
+
+/// The band has been claimed (by the primary agent, once).
+static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// R-STATIC-BAND S1: the program's static band for THIS agent to adopt, or
+/// `None`: off under external-gc (gc review Q-G1) and on wasm; only the
+/// primary agent claims it, once (gc review C1: a worker, or any second
+/// agent, never reads the adopted tables); the band's row layout must be the
+/// runtime's (`perry_abi::static_band_fingerprint`), and the program must
+/// have its seed image (the band is laid out from it).
+fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if cfg!(feature = "external-gc")
+            || crate::agent::current_agent() != crate::agent::PRIMARY_AGENT
+        {
+            return None;
+        }
+        let image = program_seed_image()?;
+        let band = std::hint::black_box(std::ptr::addr_of!(PROGRAM_STATIC_BAND));
+        // SAFETY: the linker's definition of the symbol: an immutable header.
+        let band = unsafe { &*band };
+        if band.fingerprint != perry_abi::static_band_fingerprint()
+            || band.node_count != image.node_count + 1
+        {
+            return None;
+        }
+        if BAND_CLAIMED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return None;
+        }
+        Some(band)
+    }
+}
+
 /// The seed image birth links from, if the program has one. Read through the
 /// address (the definition is weak: the program's replaces it at link time).
 fn program_seed_image() -> Option<&'static crate::codegen_abi::PerrySeedImageV1> {
@@ -789,10 +937,7 @@ unsafe fn verify_seed_link(
 
 fn install_seed(
     seed: &crate::codegen_abi::PerryStaticSeedV1,
-    image: Option<(
-        &mut super::canonical_keys::SeedImageLink<'_>,
-        crate::codegen_abi::PerrySeedImageEntryV1,
-    )>,
+    image: Option<crate::codegen_abi::PerrySeedImageEntryV2>,
 ) {
     let count = seed.key_count;
     if count == 0 || seed.packed.is_null() || seed.packed_len == 0 {
@@ -812,12 +957,12 @@ fn install_seed(
     } else {
         // Linking allocates nothing from the heap, as layout registration.
         let _no_gc = crate::gc::GcSuppressScope::new();
-        match image.filter(|(_, entry)| entry.node != crate::codegen_abi::SEED_IMAGE_NO_NODE) {
-            // SAFETY: the program's seed image names this seed's list.
-            Some((link, entry)) => unsafe {
-                let keys = super::canonical_keys::link_seed_image_list(
+        match image.filter(|entry| entry.node != crate::codegen_abi::SEED_IMAGE_NO_NODE) {
+            // SAFETY: the agent's trie was born from the program's seed
+            // image, which names this seed's list and node.
+            Some(entry) => unsafe {
+                let keys = super::canonical_keys::seed_image_node_keys(
                     &super::canonical_keys::SharedLayout::shape_cache_entry(),
-                    link,
                     entry.node,
                     seed.list as *mut ArrayHeader,
                     count,
@@ -1099,6 +1244,7 @@ fn publish_layout_facts(
     census_layout_request(path, static_request, (word).0)
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_layout_for_class_keys_static(
     keys: u64,

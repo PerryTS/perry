@@ -1155,14 +1155,17 @@ pub(crate) struct SurvivorArenaReclaimDeadBlocksState {
 }
 
 impl SurvivorArenaReclaimDeadBlocksState {
-    pub(crate) fn new(block_has_live: &[bool], snapshots: &[ArenaBlockSnapshot]) -> Self {
-        let general_n = ARENA.with(|a| unsafe { (*a.get()).blocks.len() });
-        let survivor0_n = SURVIVOR_ARENA_0.with(|a| unsafe { (*a.get()).blocks.len() });
+    /// `bases`: the region bases `snapshots` was taken with (R-SNAPSHOT-INDEX).
+    pub(crate) fn new(
+        block_has_live: &[bool],
+        snapshots: &[ArenaBlockSnapshot],
+        bases: super::ArenaIndexBases,
+    ) -> Self {
         Self {
-            state0: SurvivorArenaReclaimState::new(0, general_n, block_has_live, snapshots),
+            state0: SurvivorArenaReclaimState::new(0, bases.survivor0, block_has_live, snapshots),
             state1: SurvivorArenaReclaimState::new(
                 1,
-                general_n + survivor0_n,
+                bases.survivor1,
                 block_has_live,
                 snapshots,
             ),
@@ -1258,6 +1261,8 @@ struct OldReclaimDiag {
 pub(crate) struct OldArenaReclaimDeadBlocksState {
     block_has_live: Vec<bool>,
     snapshots: Vec<ArenaBlockSnapshot>,
+    /// R-SNAPSHOT-INDEX: the old arena's base in `snapshots`.
+    old_block_start: usize,
     selected_old_blocks: Option<crate::fast_hash::PtrHashSet<usize>>,
     cursor: usize,
     subphase: RegionReclaimSubphase,
@@ -1268,26 +1273,38 @@ pub(crate) struct OldArenaReclaimDeadBlocksState {
 }
 
 impl OldArenaReclaimDeadBlocksState {
-    pub(crate) fn new_full(block_has_live: &[bool], snapshots: &[ArenaBlockSnapshot]) -> Self {
-        Self::new(block_has_live, snapshots, None)
+    pub(crate) fn new_full(
+        block_has_live: &[bool],
+        snapshots: &[ArenaBlockSnapshot],
+        old_block_start: usize,
+    ) -> Self {
+        Self::new(block_has_live, snapshots, None, old_block_start)
     }
 
     pub(crate) fn new_selected(
         block_has_live: &[bool],
         snapshots: &[ArenaBlockSnapshot],
         selected_old_blocks: &crate::fast_hash::PtrHashSet<usize>,
+        old_block_start: usize,
     ) -> Self {
-        Self::new(block_has_live, snapshots, Some(selected_old_blocks.clone()))
+        Self::new(
+            block_has_live,
+            snapshots,
+            Some(selected_old_blocks.clone()),
+            old_block_start,
+        )
     }
 
     fn new(
         block_has_live: &[bool],
         snapshots: &[ArenaBlockSnapshot],
         selected_old_blocks: Option<crate::fast_hash::PtrHashSet<usize>>,
+        old_block_start: usize,
     ) -> Self {
         Self {
             block_has_live: block_has_live.to_vec(),
             snapshots: snapshots.to_vec(),
+            old_block_start,
             targeted_mode: selected_old_blocks.is_some(),
             selected_old_blocks,
             cursor: 0,
@@ -1351,8 +1368,7 @@ impl OldArenaReclaimDeadBlocksState {
 
     fn process_block(&mut self, local_idx: usize) {
         crate::gc::heap_generation::debug_assert_heap_change_open();
-        let old_block_start = longlived_end();
-        let block_idx = old_block_start + local_idx;
+        let block_idx = self.old_block_start + local_idx;
         if self
             .selected_old_blocks
             .as_ref()

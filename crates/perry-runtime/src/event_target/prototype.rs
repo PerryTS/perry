@@ -458,6 +458,26 @@ pub(super) fn install(name: &str, proto: *mut ObjectHeader) {
                 Some(crate::fn_info!(#[realm("MessagePort.prototype.onmessageerror.<set>", effects = { stores(arg(0) -> islot(this, onmessageerror)); returns(prim(undefined)) })] export crate::event_target::prototype::set_port_onmessageerror, 1; with_name("set onmessageerror"))), true);
         }
         "EventTarget" => {
+            // R-DECL-FILL: on its declared layout each operation fills the
+            // next position, in this order; elsewhere the defining `method`
+            // above installs it. SAFETY: a live prototype.
+            let fill = unsafe { crate::object::runtime_layouts::decl_fill_of(proto) };
+            let mut pos = crate::object::runtime_layouts::event_target_proto_pos::ADD_EVENT_LISTENER;
+            let mut method = |name: &str,
+                              func: *const crate::closure::JsFunctionInfo,
+                              arity: u32,
+                              length: u32,
+                              enumerable: bool| {
+                let Some(f) = fill else {
+                    return method(name, func, arity, length, enumerable);
+                };
+                let value = crate::object::decl_fill_members::method(f, pos, name, func, arity);
+                crate::object::native_module::set_builtin_closure_length(
+                    crate::value::js_nanbox_get_pointer(value) as usize,
+                    length,
+                );
+                pos += 1;
+            };
             method(
                 "addEventListener",
                 crate::fn_info!(#[realm(EventTarget.prototype.addEventListener, effects = { reads(field(this, constructor)); reads(field(field(this, constructor), "nodejs.event_target")); coerce(arg(0), ToPrimitive); reads(field(arg(2), capture), field(arg(2), once), field(arg(2), signal)); stores(arg(1) -> islot(this, listeners)); returns(prim(undefined)) }, spec = {length = 2}, emit = metadata(realm_eventtarget_prototype_addeventlistener_metadata))] export crate::event_target::event_target_add_event_listener_thunk, 3; with_flags(crate::closure::FN_BUILTIN)),

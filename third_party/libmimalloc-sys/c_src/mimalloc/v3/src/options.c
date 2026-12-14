@@ -183,6 +183,10 @@ static mi_option_desc_t mi_options[_mi_option_last] =
 
 static void mi_option_init(mi_option_desc_t* desc);
 
+// Set only while `_mi_options_init` reads every option: the environment holds no `mimalloc_*` variable, so the
+// per-option lookups (each a scan of the whole environment) cannot find anything and are skipped.
+static bool mi_env_without_options = false;
+
 static bool mi_option_has_size_in_kib(mi_option_t option) {
   return (option == mi_option_reserve_os_memory || option == mi_option_arena_reserve || 
           option == mi_option_minimal_purge_size || option == mi_option_arena_max_object_size);
@@ -190,10 +194,12 @@ static bool mi_option_has_size_in_kib(mi_option_t option) {
 
 void _mi_options_init(void) {
   // called on process load
+  mi_env_without_options = !_mi_prim_env_may_have_options();
   for(int i = 0; i < _mi_option_last; i++ ) {
     mi_option_t option = (mi_option_t)i;
     long l = mi_option_get(option); MI_UNUSED(l); // initialize
   }
+  mi_env_without_options = false;
   mi_max_error_count = mi_option_get(mi_option_max_errors);
   mi_max_warning_count = mi_option_get(mi_option_max_warnings);
   #if MI_GUARDED
@@ -634,10 +640,13 @@ static void mi_option_init(mi_option_desc_t* desc) {
   // Read option value from the environment
   char s[64 + 1];
   char buf[64+1];
-  _mi_strlcpy(buf, "mimalloc_", sizeof(buf));
-  _mi_strlcat(buf, desc->name, sizeof(buf));
-  bool found = _mi_getenv(buf, s, sizeof(s));
-  if (!found && desc->legacy_name != NULL) {
+  bool found = false;
+  if (!mi_env_without_options) {
+    _mi_strlcpy(buf, "mimalloc_", sizeof(buf));
+    _mi_strlcat(buf, desc->name, sizeof(buf));
+    found = _mi_getenv(buf, s, sizeof(s));
+  }
+  if (!found && !mi_env_without_options && desc->legacy_name != NULL) {
     _mi_strlcpy(buf, "mimalloc_", sizeof(buf));
     _mi_strlcat(buf, desc->legacy_name, sizeof(buf));
     found = _mi_getenv(buf, s, sizeof(s));

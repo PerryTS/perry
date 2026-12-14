@@ -14,6 +14,23 @@ pub(super) struct AtomEntry {
     pub(super) native_program_root: bool,
 }
 
+/// SEEDEXT1: the entry's size and alignment. The runtime archive exports
+/// them (`codegen_abi::ATOM_ENTRY_LAYOUT_SYMBOL`): the driver lays the
+/// program's atom slot array out in this layout, whatever the build adds to
+/// the entry, and birth claims that array only when its rows have it
+/// (`intern_birth.rs` `claim_image_slots`).
+pub(super) const ATOM_ENTRY_LAYOUT: [u32; 2] = [
+    std::mem::size_of::<AtomEntry>() as u32,
+    std::mem::align_of::<AtomEntry>() as u32,
+];
+
+/// [`ATOM_ENTRY_LAYOUT`] under its exported name, read by the driver from
+/// the archive (never by the runtime).
+#[cfg(not(target_family = "wasm"))]
+#[used]
+#[unsafe(export_name = "perry_atom_entry_layout")]
+static EXPORTED_ATOM_ENTRY_LAYOUT: [u32; 2] = ATOM_ENTRY_LAYOUT;
+
 impl AtomEntry {
     #[inline]
     pub(super) fn new(hash: u64, atom: *const StringHeader) -> Self {

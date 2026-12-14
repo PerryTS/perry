@@ -130,8 +130,10 @@ pub(super) fn generate(runtime_src: &Path, out: &Path) -> Result<(), String> {
     let mut declarations = BTreeMap::new();
     let mut uses = BTreeSet::new();
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(crates).map_err(|e| e.to_string())? {
-        let src = entry.map_err(|e| e.to_string())?.path().join("src");
+    // The same crates the manifest reader watches: any other source would
+    // make the output depend on files whose edits never rerun the script.
+    for name in super::linked_crates::linked_crates(crates)? {
+        let src = crates.join(name).join("src");
         if src.is_dir() {
             source_files(&src, &mut files).map_err(|e| e.to_string())?;
         }

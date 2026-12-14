@@ -1,0 +1,2 @@
+- wasi: `fs.watch` and `fs/promises` `watch` poll from a runtime timer on `--target web-runtime`, `wasi` and `wasip1`; with no threads there, a referenced watcher used to hang the program.
+- web-runtime: a `PERRY_WEB_PREOPEN` entry that cannot be used is named, a failed initial `chdir` is reported, and a granted directory can no longer be removed or renamed through a grant around it.

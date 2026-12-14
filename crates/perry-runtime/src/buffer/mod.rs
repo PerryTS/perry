@@ -373,10 +373,12 @@ mod tests {
             unsafe { crate::symbol::js_object_get_symbol_property(buf_value, iter_sym_value) };
         assert_ne!(method.to_bits(), crate::value::TAG_UNDEFINED);
 
+        // `buf[Symbol.iterator]` is %TypedArray%.prototype.values itself (an
+        // unbound method, 23.2.3.37): invoke it on the buffer, as for-of does.
         let iterator = unsafe {
             crate::closure::js_native_call_value(
                 method,
-                crate::closure::plain_call_receiver(),
+                crate::closure::JsThis::from_f64(buf_value),
                 std::ptr::null(),
                 0,
             )

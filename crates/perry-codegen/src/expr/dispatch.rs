@@ -44,6 +44,7 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     crate::verify_facts::life::birth_lowered(ctx, expr, &value);
     crate::verify_facts::life_measure::birth(ctx, expr, &value);
     crate::expr::layout_read::run_exit(ctx, &run);
+    super::proto_key_guard::after_lower(ctx, expr, &value);
     if let Some(desc) = crate::layout_desc::array_families::birth_layout(expr) {
         Ok(ctx.block().call(
             DOUBLE,

@@ -460,6 +460,7 @@ pub unsafe extern "C-unwind" fn js_typed_feedback_native_call_method_by_id(
     )
 }
 
+crate::cteval!(dispatch);
 /// [`js_typed_feedback_native_call_method_by_id`] for a call site that names
 /// its callee (`n.toFixd`): `callee_text` is null or a static NUL-terminated
 /// string the not-a-function TypeError prints.

@@ -184,14 +184,16 @@ mod root_guard_tls {
             crate::messaging_hook_slots::resolve_root_guard(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::GC_SCANNER_REGISTERED@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::GC_SCANNER_REGISTERED@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use root_guard_tls::KEY as GC_SCANNER_REGISTERED;
 pub(crate) fn install_root_tls_resolver() {

@@ -1443,6 +1443,7 @@ fn truncate_to_10_utf16_units(s: &str) -> String {
 
 // ─── Full JSON.stringify(value, replacer, spacer) ───────────────────────────
 
+crate::cteval!(pure);
 /// JSON.stringify(value, replacer, spacer) — the full 3-arg form.
 ///
 /// - `value`: NaN-boxed JSValue to stringify

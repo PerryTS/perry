@@ -163,6 +163,7 @@ pub(crate) mod nanbox_inline;
 mod native_memory;
 mod native_record;
 pub(crate) mod numeric_order;
+pub(crate) mod accessor_literal;
 mod object_literal;
 mod pod_layout_constants;
 mod pod_record;
@@ -488,6 +489,8 @@ pub(crate) struct FnCtx<'a> {
     pub program_has_tla: bool,
     /// See `CompileOptions::program_may_register_loader_hooks`.
     pub program_may_register_loader_hooks: bool,
+    /// See `CompileOptions::performance_now_is_clock`.
+    pub performance_now_is_clock: bool,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,
@@ -605,7 +608,9 @@ pub(crate) struct FnCtx<'a> {
     /// truthiness result directly. Guarded user-method dispatch uses this to
     /// keep the statically-resolved arm's constructively-Boolean result native
     /// while applying full `js_is_truthy` semantics to the dynamic override
-    /// arm. The ordinary JSValue result remains available for every other use.
+    /// arm. A relational compare's dynamic diamond publishes its arms' `i1`
+    /// the same way (R-COND-I1). The ordinary JSValue result remains
+    /// available for every other use.
     pub truthy_call_result_requested: bool,
     /// `(canonical boxed result, native truthiness)` published by the
     /// outermost call lowering that honored `truthy_call_result_requested`.
@@ -1422,6 +1427,34 @@ pub(crate) struct FnCtx<'a> {
     /// the poll contract's tolerance. Holds the counter's i32 slot; set and
     /// cleared by the packed fast-clone lowering.
     pub poll_stride_counter_slot: Option<String>,
+    /// Depth of R-LOOP-NOPOLL-CLONE fast copies being lowered
+    /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
+    /// call blocks are cut afterwards.
+    pub nopoll_clone_depth: u32,
+    /// Typed receivers a nopoll fast copy loaded once at its entry
+    /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
+    /// Set only while that copy is lowered.
+    pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
+    /// path, so that lowering does not take the rule again and recurse.
+    pub ta_int_cmp_off: bool,
+    /// Array bindings a nopoll fast copy found live (not forwarded) at its
+    /// entry, after healing them there (`heal_holder::heal_at_entry`): the
+    /// copy's reads of them skip the forwarded test. Set only while that
+    /// copy is lowered.
+    pub nopoll_live: std::collections::HashSet<u32>,
+    /// R-NOPOLL-IC: the learned region words (word, tries globals) the
+    /// generic copies of the enclosing nopoll splits created, by what the
+    /// word encodes (keys, stored/boxed/R masks). A fast copy primes no word
+    /// (the prime is a call, cut to the generic copy), so its guards share
+    /// the generic copy's: one word per (keys, masks) means the same thing
+    /// at every site, and each guard still tests the object's shape id.
+    pub nopoll_region_sites: std::collections::HashMap<(Vec<String>, u32, u32, u32), (String, String)>,
+    /// Loops lowered so far inside a call-free clone TIER (element-shape,
+    /// stable-packed, packed-f64, callback-deopt indexed): their poll was
+    /// elided by the tier, not by a nopoll fast copy. A loop whose generic
+    /// lowering took such a tier gets no second fast copy.
+    pub call_free_tier_loops: u32,
     /// Update-only INTEGER accumulators (`c++` count loops) inside a packed
     /// fast clone: while a local id is in this set, `Expr::Update` touches
     /// ONLY its parallel i32 slot (a promotable alloca — the loop-carried
@@ -3452,6 +3485,7 @@ pub(crate) use masked_window::masked_window_fact_for_index;
 #[cfg(test)]
 mod computed_store_rooting_tests;
 mod index_set;
+pub(crate) mod proto_key_guard;
 mod index_set_guarded;
 mod index_set_packed_loop;
 mod index_set_rep;
@@ -4077,14 +4111,13 @@ fn lower_numeric_binary_value(
     let Some(left) = lower_numeric_operand_value(ctx, left)? else {
         return Ok(None);
     };
-    let Some(right) = lower_numeric_operand_value(ctx, right)? else {
-        return Ok(None);
-    };
-    let Some(left_value) = native_number_to_f64(ctx, &left) else {
-        return Ok(None);
-    };
-    let Some(right_value) = native_number_to_f64(ctx, &right) else {
-        return Ok(None);
+    // The left operand is emitted: finish here (an `Ok(None)` would make the
+    // generic lowering evaluate it again). Both operands are proven Numbers
+    // (not declared-only, checked above), so a JS value of either is its f64.
+    let left_value = proven_number_f64(ctx, left);
+    let right_value = match lower_numeric_operand_value(ctx, right)? {
+        Some(right) => proven_number_f64(ctx, right),
+        None => lower_expr(ctx, right)?,
     };
 
     let value = match op {
@@ -4139,6 +4172,37 @@ fn lower_numeric_operand_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
         return Ok(Some(lowered));
     }
     lower_expr_value(ctx, expr)
+}
+
+/// The f64 of an operand proven a Number whose native value is already
+/// emitted: the native conversion, else its JS value (a Number's JS value is
+/// its f64).
+fn proven_number_f64(ctx: &mut FnCtx<'_>, lowered: LoweredValue) -> String {
+    match native_number_to_f64(ctx, &lowered) {
+        Some(value) => value,
+        None => materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi),
+    }
+}
+
+/// `rep` is a native scalar [`native_number_to_f64`] converts.
+fn native_number_rep(rep: &NativeRep) -> bool {
+    matches!(
+        rep,
+        NativeRep::F64
+            | NativeRep::F32
+            | NativeRep::I8
+            | NativeRep::I16
+            | NativeRep::I32
+            | NativeRep::U8
+            | NativeRep::U16
+            | NativeRep::U32
+            | NativeRep::BufferLen
+            | NativeRep::I64
+            | NativeRep::ISize
+            | NativeRep::U64
+            | NativeRep::USize
+            | NativeRep::HandleId
+    )
 }
 
 fn native_number_to_f64(ctx: &mut FnCtx<'_>, lowered: &LoweredValue) -> Option<String> {
@@ -4332,8 +4396,27 @@ fn lower_bitwise_binary_value(
     let Some(left_i32) = lower_bitwise_operand_i32(ctx, left)? else {
         return Ok(None);
     };
+    // The left operand is emitted, and its effects with it: from here this
+    // lowering finishes the operator. An `Ok(None)` now sends the caller to
+    // the generic lowering, which evaluates `left` a second time
+    // (`b | (s[p++] << k)` read two bytes and advanced `p` by 2).
     let Some(right_i32) = lower_bitwise_operand_i32(ctx, right)? else {
-        return Ok(None);
+        let right_value = lower_expr(ctx, right)?;
+        let value = binary::lower_bitwise_i32_left(ctx, op, &left_i32, &right_value);
+        let lowered = LoweredValue::f64(value);
+        ctx.record_lowered_value(
+            "Binary",
+            None,
+            "ordinary_expr_value.bitwise_i32_left_value_right",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            vec![format!("op={op:?}")],
+        );
+        return Ok(Some(lowered));
     };
 
     let value = match op {
@@ -4378,6 +4461,56 @@ fn lower_bitwise_binary_value(
         vec![format!("op={op:?}")],
     );
     Ok(Some(lowered))
+}
+
+/// `left <op> right` once both operands are evaluated: `left` as its native
+/// value, `right` as a JS value. Nothing is evaluated again; the comparison
+/// is the generic one on the two JS values (two plain Numbers compare
+/// inline, everything else through the runtime helper).
+fn compare_emitted_operands(
+    ctx: &mut FnCtx<'_>,
+    op: CompareOp,
+    left: LoweredValue,
+    right: String,
+) -> LoweredValue {
+    let l = materialize_js_value(ctx, left, MaterializationReason::RuntimeApi);
+    let boxed = compare::lower_js_values(ctx, op, &l, &right);
+    let lowered = LoweredValue::js_value(boxed);
+    ctx.record_lowered_value(
+        "Compare",
+        None,
+        "ordinary_expr_value.compare_emitted_operands",
+        &lowered,
+        None,
+        None,
+        None,
+        false,
+        false,
+        vec![format!("op={op:?}")],
+    );
+    lowered
+}
+
+/// `left <op> right` when `left` is emitted and `right` has no native
+/// value: `right`'s generic value, then [`compare_emitted_operands`]. A left
+/// held as a JS value (it may be a reference) is rooted across `right`,
+/// which can collect; a native scalar needs no root.
+fn compare_emitted_left(
+    ctx: &mut FnCtx<'_>,
+    op: CompareOp,
+    left: LoweredValue,
+    right: &Expr,
+) -> Result<LoweredValue> {
+    if native_number_rep(&left.rep) || matches!(left.rep, NativeRep::I1) {
+        let r = lower_expr(ctx, right)?;
+        return Ok(compare_emitted_operands(ctx, op, left, r));
+    }
+    let l = materialize_js_value(ctx, left, MaterializationReason::RuntimeApi);
+    crate::rooting::with_scoped_values(ctx, &[(l.as_str(), None)], |ctx, reads| {
+        let r = lower_expr(ctx, right)?;
+        let l = lower_expr(ctx, &reads[0])?;
+        Ok(compare_emitted_operands(ctx, op, LoweredValue::js_value(l), r))
+    })
 }
 
 fn lower_compare_value(
@@ -4487,8 +4620,10 @@ fn lower_compare_value(
         let Some(left) = lower_expr_value(ctx, left)? else {
             return Ok(None);
         };
-        let Some(right) = lower_expr_value(ctx, right)? else {
-            return Ok(None);
+        // The left operand is emitted: finish here (see the numeric arm).
+        let right = match lower_expr_value(ctx, right)? {
+            Some(right) => right,
+            None => return compare_emitted_left(ctx, op, left, right).map(Some),
         };
         if matches!(left.rep, NativeRep::I1) && matches!(right.rep, NativeRep::I1) {
             let value = if matches!(op, CompareOp::Ne) {
@@ -4511,7 +4646,8 @@ fn lower_compare_value(
             );
             return Ok(Some(lowered));
         }
-        return Ok(None);
+        let r = materialize_js_value(ctx, right, MaterializationReason::RuntimeApi);
+        return Ok(Some(compare_emitted_operands(ctx, op, left, r)));
     }
 
     if !is_numeric_expr(ctx, left) || !is_numeric_expr(ctx, right) {
@@ -4520,11 +4656,16 @@ fn lower_compare_value(
     let Some(left) = lower_expr_value(ctx, left)? else {
         return Ok(None);
     };
-    let Some(right) = lower_expr_value(ctx, right)? else {
-        return Ok(None);
+    // The left operand is emitted: from here this lowering finishes the
+    // comparison. An `Ok(None)` would make the generic lowering evaluate the
+    // left operand again (`s[p++] < k` advanced `p` by 2).
+    let right = match lower_expr_value(ctx, right)? {
+        Some(right) => right,
+        None => return compare_emitted_left(ctx, op, left, right).map(Some),
     };
     if !matches!(left.rep, NativeRep::F64) || !matches!(right.rep, NativeRep::F64) {
-        return Ok(None);
+        let r = materialize_js_value(ctx, right, MaterializationReason::RuntimeApi);
+        return Ok(Some(compare_emitted_operands(ctx, op, left, r)));
     }
     let predicate = match op {
         CompareOp::Eq | CompareOp::LooseEq => "oeq",
@@ -4889,12 +5030,20 @@ pub(crate) fn lower_expr_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
         } => binary::lower_boolean_logical_value(ctx, expr),
         Expr::Compare {
             op, left, right, ..
-        } => match literals_vars::compare_operand_read(ctx, left, right) {
-            Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                lower_compare_value(ctx, *op, left, right)
-            }),
-            None => lower_compare_value(ctx, *op, left, right),
-        },
+        } => {
+            // R-TA-INT-CMP: integer element reads compare as integers.
+            if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
+                compare::lower_unfused(ctx, expr)
+            })? {
+                return Ok(Some(LoweredValue::i1(bit)));
+            }
+            match literals_vars::compare_operand_read(ctx, left, right) {
+                Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
+                    lower_compare_value(ctx, *op, left, right)
+                }),
+                None => lower_compare_value(ctx, *op, left, right),
+            }
+        }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,

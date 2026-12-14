@@ -536,7 +536,7 @@ fn report_and_abort(report: &FromSpaceScanReport) -> ! {
     // and it is free on a path that is about to abort.
     eprintln!(
         "[gc-fromspace-scan abort] collector backtrace:\n{}",
-        std::backtrace::Backtrace::force_capture()
+        crate::diagnostic_backtrace()
     );
     panic!(
         "gc from-space scan: {} missing rewrite(s), {} dangling reference(s) survived the rewrite pass",

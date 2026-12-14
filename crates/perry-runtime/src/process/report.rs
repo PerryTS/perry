@@ -101,6 +101,11 @@ pub(crate) fn scan_report_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVi
     });
 }
 
+/// Out of line: the gc-effects seed names it as the delegate of
+/// `diagnostic_report_roots::report_value` (scripts/gc_call_effects/seeds.txt),
+/// so a codegen-unit split that inlines it into its one caller must not
+/// remove the function.
+#[inline(never)]
 pub(crate) fn process_report_value() -> f64 {
     let cached = CACHED_REPORT.with(|c| c.get());
     if cached != 0.0 {

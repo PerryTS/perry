@@ -1,0 +1,1 @@
+- tls: `checkServerIdentity` refuses the peer on any truthy result (an Error subclass, a string, an object), as node does, before any data is sent; `node:process` namespace, default and named imports no longer abort the compiler with facts on; `process.emitWarning` hands its warning to the `warning` listeners and accepts every `instanceof Error` value.

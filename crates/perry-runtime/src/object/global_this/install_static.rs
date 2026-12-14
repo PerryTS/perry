@@ -873,7 +873,7 @@ pub(crate) fn install_proto_method(
 /// Allocate the same builtin function for individual installs and bulk births.
 /// Keep the individual installer's allocation/boxing order and inlined body.
 #[inline(always)]
-pub(super) fn create_builtin_method(
+pub(crate) fn create_builtin_method(
     method_name: &str,
     info: *const crate::closure::JsFunctionInfo,
     arity: u32,
@@ -979,19 +979,9 @@ pub(crate) fn install_proto_method_rest_with_captures(
     spec_length: u32,
     captures: u32,
 ) -> f64 {
-    let closure = crate::closure::js_closure_alloc(info, captures);
+    let closure = create_builtin_rest_method(method_name, info, spec_length, captures);
     if closure.is_null() {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
-    }
-    super::super::native_module::set_bound_native_closure_metadata(
-        closure,
-        method_name,
-        spec_length,
-    );
-    // The allocation's body record already owns this immutable capability.
-    // Shared bodies without the bit still need an instance-specific entry.
-    if info.is_null() || unsafe { (*info).flags & crate::closure::FN_NON_CONSTRUCTOR == 0 } {
-        super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
     }
     let key = crate::string::js_string_from_bytes(method_name.as_ptr(), method_name.len() as u32);
     let value = crate::value::js_nanbox_pointer(closure as i64);
@@ -1003,6 +993,31 @@ pub(crate) fn install_proto_method_rest_with_captures(
         super::super::PropertyAttrs::new(true, false, true),
     );
     value
+}
+
+/// The builtin function [`install_proto_method_rest_with_captures`] installs,
+/// not yet stored anywhere (a declared fill stores it, `layout_desc::DeclFill`).
+pub(crate) fn create_builtin_rest_method(
+    method_name: &str,
+    info: *const crate::closure::JsFunctionInfo,
+    spec_length: u32,
+    captures: u32,
+) -> *mut crate::closure::ClosureHeader {
+    let closure = crate::closure::js_closure_alloc(info, captures);
+    if closure.is_null() {
+        return closure;
+    }
+    super::super::native_module::set_bound_native_closure_metadata(
+        closure,
+        method_name,
+        spec_length,
+    );
+    // The allocation's body record already owns this immutable capability.
+    // Shared bodies without the bit still need an instance-specific entry.
+    if info.is_null() || unsafe { (*info).flags & crate::closure::FN_NON_CONSTRUCTOR == 0 } {
+        super::super::native_module::set_builtin_closure_non_constructable(closure as usize);
+    }
+    closure
 }
 
 pub(crate) fn install_atomics_namespace_members(ns_obj: *mut ObjectHeader) {

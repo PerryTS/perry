@@ -13,4 +13,4 @@ mod operators;
 mod properties;
 mod regions;
 
-pub(crate) use nodes::UNMODELED_OPERAND;
+pub(crate) use nodes::{UNMODELED_OPERAND, WASM_OPERAND};

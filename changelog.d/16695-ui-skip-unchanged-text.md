@@ -1,0 +1,1 @@
+perry/ui: setting a Text widget to the text it already shows no longer rewrites the native view, so a state binding that re-renders identical text skips the relayout (macOS) and the window repaint and relayout (Windows).

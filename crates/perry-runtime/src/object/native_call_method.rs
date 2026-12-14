@@ -561,6 +561,7 @@ unsafe fn method_key_of_string_ref<'a>(
     }
 }
 
+crate::cteval!(dispatch);
 /// Static-name compiled callsites pass an immutable AOT descriptor rather than
 /// a thread-local heap pointer. The runtime resolves it to its read-only byte
 /// slice while preserving the existing dispatch tower.
@@ -1203,6 +1204,31 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
                 return (*ptr).utf16_len as f64;
             }
         }
+        // The same member READ of a typed array, Uint8Array or Buffer: its
+        // `length` is the inherited accessor, which the by-name dispatcher
+        // (rightly) refuses to call, so read it as the property it is.
+        // (The legacy raw-pointer form of a typed array, #654, too.)
+        if name == b"length" {
+            let bits = object.to_bits();
+            let addr = if v.is_pointer() {
+                v.as_pointer::<u8>() as usize
+            } else if bits >> 48 == 0
+                && bits >= 0x10000
+                && crate::buffer::header_is_owned(bits as usize)
+            {
+                bits as usize
+            } else {
+                0
+            };
+            if addr != 0
+                && (crate::buffer::is_byte_indexed_buffer(addr)
+                    || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some())
+            {
+                let key = crate::string::canonical_key(b"length");
+                let view = crate::value::js_nanbox_pointer(addr as i64);
+                return crate::object::field_get_set::get_field_by_name_of_value(view, key);
+            }
+        }
     }
     // Native handle properties use this same member-read fallback when the
     // static receiver class is wider than the runtime value.  Ask the handle
@@ -1224,6 +1250,41 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
         }
     }
     js_native_call_method(object, method_name_ptr, method_name_len, args_ptr, args_len)
+}
+
+/// `Call(Get(recv, name), recv, args)` for a byte view (typed array,
+/// Uint8Array, Buffer, ArrayBuffer, DataView) whose [[Prototype]] is its own:
+/// recorded in its property bag (`prototype_chain::object_static_prototype`),
+/// so a view without a bag, or whose bag holds no link, is on its kind's
+/// default chain and answers `None` from one load. A `Get` that selects the
+/// runtime's builtin answers `None` too (`builtin_proto::redirect_call`): the
+/// by-name natives are that builtin's body.
+///
+/// # Safety
+/// `recv` is a NaN-boxed value; `args` reads the call's arguments from their
+/// roots (only when the view is relinked).
+unsafe fn relinked_byte_view_call(
+    recv: f64,
+    name: &str,
+    args: impl FnOnce() -> Vec<f64>,
+) -> Option<f64> {
+    let v = crate::value::JSValue::from_bits(recv.to_bits());
+    if !v.is_pointer() {
+        return None;
+    }
+    let addr = v.as_pointer::<u8>() as usize;
+    if !crate::buffer::header::is_owned_byte_cell(addr) {
+        return None;
+    }
+    let bag = crate::buffer::store::bag(addr);
+    if bag.is_null()
+        || crate::buffer::store::bag_lacks_each(bag, [crate::buffer::store::PROTOTYPE_KEY.as_bytes()])
+        || !crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes())
+    {
+        return None;
+    }
+    let args = args();
+    crate::object::builtin_proto::redirect_call(recv, name.as_bytes(), args.as_ptr(), args.len())
 }
 
 /// A `String.prototype` method's native body, by name, on a string receiver
@@ -1250,6 +1311,7 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
     )
 }
 
+crate::cteval!(dispatch);
 #[unsafe(no_mangle)]
 // Dynamic native calls may synchronously throw from the selected module
 // implementation. Keep this bridge unwind-capable so a generated caller's JS
@@ -2190,6 +2252,15 @@ unsafe fn native_call_method_tower_keyed(
         unsafe { key.callee_text() },
         refreshed_args,
     ) {
+        return result;
+    }
+
+    // A typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
+    // subclass instance, `Reflect.construct(Uint16Array, args, F)`'s
+    // `F.prototype` (OrdinaryCreateFromConstructor), a relinked view) does
+    // not read its kind's builtins, and the kind dispatchers below answer by
+    // NAME: the call is `Call(Get(recv, name), recv, args)`.
+    if let Some(result) = relinked_byte_view_call(object(), method_name, refreshed_args) {
         return result;
     }
 

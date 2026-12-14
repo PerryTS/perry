@@ -626,18 +626,10 @@ fn inline_functions_inner(
             }
         }
     }
-    // `(local name, resolved_path)` pairs the destination already imports.
-    // A candidate requirement already satisfied here needs no new import.
-    let mut dest_named_imports: HashSet<(String, String)> = HashSet::new();
-    for imp in &module.imports {
-        if let Some(p) = &imp.resolved_path {
-            for spec in &imp.specifiers {
-                if let perry_hir::ImportSpecifier::Named { local, .. } = spec {
-                    dest_named_imports.insert((local.clone(), p.clone()));
-                }
-            }
-        }
-    }
+    // An inlined body reads its imports by name alone, so a name that means
+    // another binding here is renamed. A requirement the destination already
+    // imports needs no new import.
+    let names = extern_imports::DestinationNames::new(module, extra_methods);
     // Admitting a candidate only makes it AVAILABLE to call sites; most
     // admitted candidates are never inlined here. So a missing requirement is
     // only queued now, and `pending_extern_imports.apply` adds the import
@@ -653,12 +645,21 @@ fn inline_functions_inner(
         // A path that names a module not in `ctx.native_modules` would still
         // fail at codegen, but the harvester never populates
         // `required_extern_imports` from such a path.
+        let mut candidate = v.clone();
+        let mut renames = HashMap::new();
         for (name, path) in &v.required_extern_imports {
-            if !dest_named_imports.contains(&(name.clone(), path.clone())) {
-                pending_extern_imports.queue(name, path);
+            let (local, missing) = names.local_for(name, path);
+            if missing {
+                pending_extern_imports.queue(&local, name, path);
+            }
+            if local != *name {
+                renames.insert(name.clone(), local);
             }
         }
-        Some((k.clone(), v.clone()))
+        if !renames.is_empty() {
+            cross_module::rename_externs(&mut candidate.func.body, &renames);
+        }
+        Some((k.clone(), candidate))
     }));
     for class in &module.classes {
         class_names.insert(class.name.clone(), class.name.clone());
@@ -1036,6 +1037,52 @@ mod tests {
             param_types: Vec::new(),
             return_type: Type::Any,
         }
+    }
+
+    /// A method body's `KEY` is its own module's import. In a module whose
+    /// `KEY` is another import it goes by another name, and each name keeps the
+    /// one binding it had.
+    #[test]
+    fn an_inlined_body_keeps_the_meaning_of_its_import_names() {
+        let import = |path: &str, imported: &str, local: &str| perry_hir::Import {
+            source: path.into(),
+            specifiers: vec![perry_hir::ImportSpecifier::Named {
+                imported: imported.into(),
+                local: local.into(),
+            }],
+            is_native: false,
+            module_kind: perry_hir::ModuleKind::NativeCompiled,
+            resolved_path: Some(path.into()),
+            type_only: false,
+            runtime_erased: false,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        };
+        let mut dest = Module::new("dest");
+        dest.imports = vec![
+            import("/b.ts", "KEY", "KEY"),
+            import("/c.ts", "SAME", "SAME"),
+        ];
+        let needs = |name: &str, path: &str| {
+            candidate(1, Vec::new(), vec![(name.to_string(), path.to_string())])
+        };
+        let candidates = HashMap::from([
+            (("A".to_string(), "m".to_string()), needs("KEY", "/a.ts")),
+            (("C".to_string(), "m".to_string()), needs("SAME", "/c.ts")),
+            (("D".to_string(), "m".to_string()), needs("FREE", "/d.ts")),
+        ]);
+        let names = extern_imports::DestinationNames::new(&dest, &candidates);
+        assert_eq!(
+            names.local_for("SAME", "/c.ts"),
+            ("SAME".to_string(), false)
+        );
+        assert_eq!(names.local_for("FREE", "/d.ts"), ("FREE".to_string(), true));
+        let (renamed, missing) = names.local_for("KEY", "/a.ts");
+        assert!(missing && renamed != "KEY", "{renamed}");
+        assert_eq!(names.local_for("KEY", "/b.ts"), ("KEY".to_string(), false));
     }
 
     #[test]
@@ -1921,6 +1968,103 @@ mod tests {
                     if imported == "Predicate" && local == "Predicate"
             )));
         assert!(predicate_imports.iter().any(|import| !import.type_only
+            && import.specifiers.iter().any(|specifier| {
+                matches!(specifier, ImportSpecifier::Named { imported, .. } if imported == "predicate")
+            })));
+    }
+
+    #[test]
+    fn cross_module_runtime_import_does_not_reuse_runtime_erased_import() {
+        let mut root = function(
+            1,
+            vec![Stmt::Return(
+                Some(Expr::Call {
+                    byte_end: 0,
+                    callee: Box::new(Expr::ExternFuncRef {
+                        name: "sourcePredicate".to_string(),
+                        param_types: Vec::new(),
+                        return_type: Type::Any,
+                    }),
+                    args: Vec::new(),
+                    type_args: Vec::new(),
+                    byte_offset: 0,
+                    callee_text: None,
+                }),
+                0,
+            )],
+        );
+        root.name = "operation".to_string();
+        let candidate = FunctionCandidate {
+            source_module: "source".into(),
+            native_function_kinds: HashMap::new(),
+            native_function_sources: HashMap::new(),
+            source_texts: HashMap::new(),
+            root_id: 1,
+            functions: vec![root],
+            required_extern_imports: vec![RequiredExternImport {
+                local: "sourcePredicate".to_string(),
+                imported: "predicate".to_string(),
+                resolved_path: "/src/predicate.ts".to_string(),
+            }],
+        };
+
+        let mut destination = Module::new("/src/main.ts");
+        destination.imports.push(perry_hir::Import {
+            source: "./ops".to_string(),
+            specifiers: vec![ImportSpecifier::Named {
+                imported: "operation".to_string(),
+                local: "runOperation".to_string(),
+            }],
+            is_native: false,
+            module_kind: ModuleKind::NativeCompiled,
+            resolved_path: Some("/src/ops.ts".to_string()),
+            type_only: false,
+            runtime_erased: false,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+        destination.imports.push(perry_hir::Import {
+            source: "./predicate".to_string(),
+            specifiers: vec![ImportSpecifier::Named {
+                imported: "Predicate".to_string(),
+                local: "Predicate".to_string(),
+            }],
+            is_native: false,
+            module_kind: ModuleKind::NativeCompiled,
+            resolved_path: Some("/src/predicate.ts".to_string()),
+            type_only: false,
+            runtime_erased: true,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+        let mut candidates = HashMap::new();
+        candidates.insert(
+            ("/src/ops.ts".to_string(), "operation".to_string()),
+            candidate,
+        );
+
+        cross_module::localize_cross_module_functions(&mut destination, &candidates);
+
+        let predicate_imports: Vec<_> = destination
+            .imports
+            .iter()
+            .filter(|import| import.resolved_path.as_deref() == Some("/src/predicate.ts"))
+            .collect();
+        assert_eq!(predicate_imports.len(), 2);
+        assert!(predicate_imports.iter().any(|import| import.runtime_erased
+            && import.specifiers.len() == 1
+            && matches!(
+                &import.specifiers[0],
+                ImportSpecifier::Named { imported, local }
+                    if imported == "Predicate" && local == "Predicate"
+            )));
+        assert!(predicate_imports.iter().any(|import| !import.runtime_erased
             && import.specifiers.iter().any(|specifier| {
                 matches!(specifier, ImportSpecifier::Named { imported, .. } if imported == "predicate")
             })));

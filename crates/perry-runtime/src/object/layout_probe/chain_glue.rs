@@ -141,6 +141,19 @@ unsafe fn publish(n: *mut ChainNode, d: *const ChainDesc) {
 /// have nodes). An object whose establishment found no slot stays a
 /// boundary: a later mark does not retry it (exact; the reads walk).
 pub(crate) unsafe fn establish(obj: usize) {
+    establish_with(obj, std::ptr::null());
+}
+
+/// [`establish`] for a prototype born on layout `desc`
+/// (`layout_desc::alloc_layout_prototype`; a filled layout's after its last
+/// fill): its node takes the chain image row the layout carries
+/// (`PerryLayoutDesc::chain_image`). The row is reached through the born
+/// layout only, so a program links the rows of the layouts it births.
+pub(crate) unsafe fn establish_born(obj: usize, desc: *const crate::object::layout_desc::PerryLayoutDesc) {
+    establish_with(obj, (*desc).chain_image.cast::<cd::ChainImage>());
+}
+
+unsafe fn establish_with(obj: usize, born_image: *const cd::ChainImage) {
     let o = obj as *const ObjectHeader;
     // A marked exotic holder (an Array subclass prototype chain reaches
     // Array.prototype, an array) gets no node: it stays a boundary.
@@ -160,6 +173,7 @@ pub(crate) unsafe fn establish(obj: usize) {
         return;
     }
     let n = cd::new_node(PTR_TAG | obj as u64, false);
+    (*n).born_image = born_image;
     let head = ALL.with(|a| a.get());
     (*n).all_next = head;
     if !head.is_null() {
@@ -204,13 +218,155 @@ unsafe fn realm_default_first(o: *const ObjectHeader) {
     }
 }
 
-/// Rebuild `n`'s subtree, publishing each fresh desc.
+/// Rebuild `n`'s subtree, publishing each fresh desc. A node born on a
+/// layout that carries a chain image, with a pristine chain, copies the
+/// image instead of listing its keys ([`image_desc`]).
 unsafe fn rebuild(n: *mut ChainNode) {
-    cd::rebuild_subtree_publishing(
+    cd::rebuild_subtree_imaging(
         n,
+        |n| unsafe { image_desc(n) },
         |n, out| unsafe { own_keys(n, out) },
         |n, d| unsafe { publish(n, d) },
     );
+}
+
+/// `n`'s fresh desc as a copy of its chain image, or null (build it). The
+/// image is the row of the layout the node's object was born on
+/// ([`ChainNode::born_image`](cd::ChainNode)), never looked up by word. The
+/// pristine rule (DYNP D2): the node's object is still on that layout's word
+/// exactly (no shadow bit: no program write), passes the same
+/// own-key gate the lister applies ([`own_keys_gate`]), is not frozen, links
+/// where the image says (its parent is image-born from the image's parent,
+/// or its [[Prototype]] is null), and so every ancestor desc is its own
+/// image. Clears the node's `image` first, so a build leaves it null.
+unsafe fn image_desc(n: *mut ChainNode) -> *const ChainDesc {
+    (*n).image = std::ptr::null();
+    #[cfg(test)]
+    if image_verify::BUILD_ONLY.with(std::cell::Cell::get) {
+        return std::ptr::null();
+    }
+    let o = obj_of(n);
+    let img = (*n).born_image;
+    if img.is_null() || (*img).word != (*o).parent_class_id {
+        return std::ptr::null();
+    }
+    let img = &*img;
+    if (*n).open_above {
+        return std::ptr::null();
+    }
+    let parent = (*n).parent;
+    let pristine_link = match img.parent {
+        None => parent.is_null() && matches!(link(n), Next::End),
+        Some(p) => !parent.is_null() && std::ptr::eq((*parent).image, p),
+    };
+    if !pristine_link {
+        return std::ptr::null();
+    }
+    let r = match own_keys_gate(n) {
+        Ok(r) => r,
+        Err(_) => return std::ptr::null(),
+    };
+    let frozen = (*crate::gc::header_from_trusted_user_ptr(o.cast()))._reserved
+        & crate::gc::OBJ_FLAG_FROZEN
+        != 0;
+    if frozen || (*r).logical_key_count != img.own || img.own == 0 {
+        return std::ptr::null();
+    }
+    let list = crate::array::array_elements_ptr((*r).keys as usize as *const _) as *const u64;
+    let pd = if parent.is_null() {
+        std::ptr::null()
+    } else {
+        (*parent).desc
+    };
+    let d = cd::from_image(n, img, list, pd);
+    (*n).exotic = false;
+    (*n).image = img;
+    #[cfg(any(test, perry_diagnostics))]
+    image_verify::check(n, d);
+    d
+}
+
+/// DYNP D1: the image copy equals `build` byte for byte. Compiled only into
+/// test builds and the instrumented runtime (`perry_diagnostics`: debug
+/// profile and the `_instr` archives); a release runtime has no verifier and
+/// reads no knob. Always on under test; in an instrumented build with
+/// `PERRY_CHAIN_IMAGE_VERIFY=1`: each copy is rebuilt the ordinary way and
+/// compared field by field (abort on any difference); the exit summary
+/// counts copies and builds (the census of image-born nodes).
+#[cfg(any(test, perry_diagnostics))]
+pub(crate) mod image_verify {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, AtomicU8, Ordering::Relaxed};
+
+    static STATE: AtomicU8 = AtomicU8::new(0);
+    #[cfg(test)]
+    thread_local! {
+        /// Set on the image generator's thread: every desc is built (no
+        /// copy), so a stale image is regenerated from `build` instead of
+        /// aborting the realm setup that births the rows' nodes.
+        pub(crate) static BUILD_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    static CHECKED: AtomicU64 = AtomicU64::new(0);
+
+    extern "C" fn summary() {
+        eprintln!(
+            "CHAIN_IMAGE_VERIFY copies={} checked={} mismatches=0",
+            COPIES.load(Relaxed),
+            CHECKED.load(Relaxed)
+        );
+    }
+
+    #[inline]
+    pub(crate) fn on() -> bool {
+        match STATE.load(Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let on = cfg!(test)
+                    || std::env::var("PERRY_CHAIN_IMAGE_VERIFY").as_deref() == Ok("1");
+                if STATE.swap(if on { 2 } else { 1 }, Relaxed) == 0 && on && !cfg!(test) {
+                    // SAFETY: registering a plain extern "C" function.
+                    unsafe { libc::atexit(summary) };
+                }
+                on
+            }
+        }
+    }
+
+    /// The difference between image copy `d` of node `n` and the desc
+    /// `build` makes for `n` now, or None. `n`'s published desc and flags
+    /// are left as they were.
+    pub(crate) unsafe fn difference(n: *mut ChainNode, d: *const ChainDesc) -> Option<String> {
+        let (ex, img) = ((*n).exotic, (*n).image);
+        let mut keys = Vec::new();
+        let why = own_keys_why(n, &mut keys);
+        let built = cd::build(n, &keys);
+        let diff = if why != 0 {
+            Some(format!("the lister gave up on the node (check {why})"))
+        } else {
+            cd::desc_difference(d, built)
+        };
+        cd::free_unpublished(built);
+        (*n).exotic = ex;
+        (*n).image = img;
+        diff
+    }
+
+    pub(super) unsafe fn check(n: *mut ChainNode, d: *const ChainDesc) {
+        if !on() {
+            return;
+        }
+        COPIES.fetch_add(1, Relaxed);
+        if let Some(diff) = difference(n, d) {
+            eprintln!(
+                "Perry internal error: chain image copy differs from build (layout word {:#x}): {diff}",
+                (*obj_of(n)).parent_class_id
+            );
+            std::process::abort();
+        }
+        CHECKED.fetch_add(1, Relaxed);
+    }
 }
 
 /// A structural mutation of `obj` (key add/delete, attributes, overflow,
@@ -316,27 +472,11 @@ unsafe fn own_keys(n: *mut ChainNode, out: &mut Vec<OwnKey>) {
 /// exactly its list, else the number of the check that gave up.
 unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
     (*n).exotic = true;
-    let dir = super::super::ordinary_dir_addr();
     let o = obj_of(n);
-    if (*o).class_id == crate::object::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID {
-        return 1;
-    }
-    let w = (*o).parent_class_id;
-    if w & crate::object::overflow::SHADOW_BIT != 0 {
-        return 2;
-    }
-    let r = record_of(dir, LayoutWord(w));
-    if r.is_null() {
-        return 3;
-    }
-    match (*r).object_kind() {
-        super::super::ShapeObjectKind::Ordinary => {}
-        kind if inherited::listed(o, kind) => {}
-        _ => return 8,
-    }
-    if crate::object::proto_validity::object_is_exotic_read_receiver(o as usize) {
-        return 4;
-    }
+    let r = match own_keys_gate(n) {
+        Ok(r) => r,
+        Err(why) => return why,
+    };
     let pw = probe_word(r);
     if pw & (PROBE_READY | PROBE_DECLINE | PROBE_ATOMS) != PROBE_READY | PROBE_ATOMS {
         return 5;
@@ -408,6 +548,36 @@ unsafe fn own_keys_why(n: *mut ChainNode, out: &mut Vec<OwnKey>) -> u8 {
     }
     (*n).exotic = false;
     0
+}
+
+/// The checks of [`own_keys_why`] that come before its probe word: the
+/// node's layout record, or the number of the check that gave up (1 a
+/// deferred namespace, 2 the overflow shadow bit, 3 no record, 8 a kind whose
+/// own keys are not its list, 4 an exotic read receiver). The chain image
+/// test applies the same gate ([`image_desc`]).
+unsafe fn own_keys_gate(n: *mut ChainNode) -> Result<*mut ShapeRecord, u8> {
+    let dir = super::super::ordinary_dir_addr();
+    let o = obj_of(n);
+    if (*o).class_id == crate::object::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID {
+        return Err(1);
+    }
+    let w = (*o).parent_class_id;
+    if w & crate::object::overflow::SHADOW_BIT != 0 {
+        return Err(2);
+    }
+    let r = record_of(dir, LayoutWord(w));
+    if r.is_null() {
+        return Err(3);
+    }
+    match (*r).object_kind() {
+        super::super::ShapeObjectKind::Ordinary => {}
+        kind if inherited::listed(o, kind) => {}
+        _ => return Err(8),
+    }
+    if crate::object::proto_validity::object_is_exotic_read_receiver(o as usize) {
+        return Err(4);
+    }
+    Ok(r)
 }
 
 /// The store answer (`chain_desc::store`) of an own key whose entry is
@@ -1034,6 +1204,10 @@ mod tests {
 #[cfg(test)]
 #[path = "store_desc_tests.rs"]
 mod store_desc_tests;
+
+#[cfg(test)]
+#[path = "chain_image_tests.rs"]
+mod chain_image_tests;
 
 #[cfg(test)]
 #[path = "store_clear_tests.rs"]

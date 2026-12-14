@@ -74,11 +74,44 @@ import os
 import re
 import sys
 import tempfile
+import tomllib
 from pathlib import Path, PurePath, PureWindowsPath
 
 REPO = Path(__file__).resolve().parent.parent
 ALLOWLIST = REPO / "scripts" / "thread_local_cold_allowlist.json"
-CRATES = ["crates/perry-runtime/src"]
+RUNTIME = "perry-runtime"
+
+
+def runtime_linked_crates(root: Path) -> list[str]:
+    """`src` dirs of the runtime and every workspace member that reaches it by normal deps.
+
+    Those crates are linked into the user's program, so their thread-locals sit
+    on its paths; dev- and build-only edges do not link anything. Read from the
+    manifests, not `cargo metadata`: the pinned nightly would be installed just
+    to answer this, and the checker job has only Python.
+    """
+    workspace = tomllib.loads(read_source(root / "Cargo.toml"))["workspace"]
+    members = [p for m in workspace["members"] for p in sorted(root.glob(m))]
+    deps: dict[str, set[str]] = {}
+    dirs: dict[str, str] = {}
+    for member in members:
+        manifest = tomllib.loads(read_source(member / "Cargo.toml"))
+        tables = [manifest.get("dependencies", {})]
+        tables += [t.get("dependencies", {}) for t in manifest.get("target", {}).values()]
+        name = manifest["package"]["name"]
+        dirs[name] = repo_relative(member / "src", root)
+        deps[name] = {
+            spec.get("package", key) if isinstance(spec, dict) else key
+            for table in tables
+            for key, spec in table.items()
+        }
+    linked = {RUNTIME}
+    grew = True
+    while grew:
+        grown = {n for n, d in deps.items() if d & linked} - linked
+        linked |= grown
+        grew = bool(grown)
+    return sorted(dirs[n] for n in linked if n in dirs)
 
 # A raw declaration: `thread_local!` or `std::thread_local!` at the start of a
 # statement. `crate::perry_thread_local! {` does not match, and neither does the
@@ -466,7 +499,8 @@ def verify(root: Path, crates: list[str], allowlist_path: Path) -> list[str]:
         if rel not in recorded:
             problems.append(
                 f"{rel}: {count} raw `thread_local!` declaration(s), none allowed.\n"
-                f"    Use `crate::perry_thread_local!` — same syntax, same "
+                f"    Use `crate::perry_thread_local!` (`perry_runtime::perry_thread_local!` "
+                f"outside perry-runtime) — same syntax, same "
                 f"`.with()` at every call site, and the address lands in this "
                 f"thread's hot cache instead of costing a `_tlv_get_addr` call "
                 f"(#7469). If the declaration really is cold, record it:\n"
@@ -523,6 +557,9 @@ def write_allowlist(root: Path, crates: list[str], allowlist_path: Path) -> None
     )
 
 
+SELF_TEST_CRATES = ["crates/perry-runtime/src"]
+
+
 def self_test() -> int:
     """Prove the checker can say no, in both directions."""
     failures = []
@@ -543,7 +580,7 @@ def self_test() -> int:
         )
         allowlist = root / "allow.json"
 
-        write_allowlist(root, CRATES, allowlist)
+        write_allowlist(root, SELF_TEST_CRATES, allowlist)
         recorded = json.loads(read_source(allowlist))
         if "crates/perry-runtime/src/tls_hot.rs" in recorded["files"]:
             failures.append("tls_hot.rs must be excluded from the allowlist")
@@ -551,12 +588,12 @@ def self_test() -> int:
             failures.append(
                 f"expected 1 hot declaration, counted {recorded['_hot_declarations']}"
             )
-        if verify(root, CRATES, allowlist):
+        if verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("a freshly written allowlist must verify clean")
 
         # 1. A new raw declaration in an unlisted file must fail.
         write_source(src_dir / "new.rs", "thread_local! { static C: u8 = const { 0 }; }\n")
-        if not verify(root, CRATES, allowlist):
+        if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("a new raw `thread_local!` in an unlisted file passed")
         (src_dir / "new.rs").unlink()
 
@@ -566,7 +603,7 @@ def self_test() -> int:
             "thread_local! { static A: u8 = const { 0 }; }\n"
             "thread_local! { static D: u8 = const { 0 }; }\n"
         )
-        if not verify(root, CRATES, allowlist):
+        if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("a raw `thread_local!` block added to a listed file passed")
 
         # 2b. …and, the half a block-denominated ratchet could not see, inside
@@ -580,7 +617,7 @@ def self_test() -> int:
             "    static D: u8 = const { 0 };\n"
             "}\n"
         )
-        if not verify(root, CRATES, allowlist):
+        if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append(
                 "a raw `static` added to a listed file's EXISTING block passed"
             )
@@ -589,17 +626,17 @@ def self_test() -> int:
         write_source(src_dir / "cold.rs", 
             "crate::perry_thread_local! { static A: u8 = const { 0 }; }\n"
         )
-        if not verify(root, CRATES, allowlist):
+        if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("a stale allowlist entry passed")
 
         # 4. Blowing the slot ceiling must fail.
-        write_allowlist(root, CRATES, allowlist)
+        write_allowlist(root, SELF_TEST_CRATES, allowlist)
         write_source(src_dir / "hot.rs", 
             "crate::perry_thread_local! {\n"
             + "".join(f"    static H{i}: u8 = const {{ 0 }};\n" for i in range(800))
             + "}\n"
         )
-        if not any("HOT_SLOT_CAPACITY" in p for p in verify(root, CRATES, allowlist)):
+        if not any("HOT_SLOT_CAPACITY" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
             failures.append("exceeding HOT_SLOT_CAPACITY passed")
         write_source(src_dir / "hot.rs", 
             "crate::perry_thread_local! { static B: u8 = const { 0 }; }\n"
@@ -608,7 +645,7 @@ def self_test() -> int:
         # 5. The three `#[cfg(test)]` shapes are out of scope — and, the half
         #    that can go wrong quietly, REMOVING the gate puts them back in it.
         write_source(src_dir / "cold.rs", "thread_local! { static A: u8 = const { 0 }; }\n")
-        write_allowlist(root, CRATES, allowlist)
+        write_allowlist(root, SELF_TEST_CRATES, allowlist)
         gated = {
             "attribute": "#[cfg(test)]\nthread_local! { static G: u8 = const { 0 }; }\n",
             "compound all": (
@@ -630,10 +667,10 @@ def self_test() -> int:
         }
         for shape, body in gated.items():
             write_source(src_dir / "gated.rs", body)
-            if any("gated.rs" in p for p in verify(root, CRATES, allowlist)):
+            if any("gated.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
                 failures.append(f"a `#[cfg(test)]` {shape} declaration was counted")
             write_source(src_dir / "gated.rs", re.sub(r"#\[cfg\([^\n]*\)\]\n", "", body, count=1))
-            if not verify(root, CRATES, allowlist):
+            if not verify(root, SELF_TEST_CRATES, allowlist):
                 failures.append(f"an UNGATED {shape} declaration passed")
         (src_dir / "gated.rs").unlink()
 
@@ -656,7 +693,7 @@ def self_test() -> int:
         }
         for shape, attr in negative.items():
             write_source(src_dir / "gated.rs", attr + "thread_local! { static G: u8 = const { 0 }; }\n")
-            if not any("gated.rs" in p for p in verify(root, CRATES, allowlist)):
+            if not any("gated.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
                 failures.append(f"a fail-closed `{shape}` cfg passed")
         (src_dir / "gated.rs").unlink()
 
@@ -672,7 +709,7 @@ def self_test() -> int:
         }
         for expr, skipped in truth_cases.items():
             write_source(src_dir / "gated.rs", f"#[cfg({expr})]\nthread_local! {{ static G: u8 = const {{ 0 }}; }}\n")
-            problems = verify(root, CRATES, allowlist)
+            problems = verify(root, SELF_TEST_CRATES, allowlist)
             counted = any("gated.rs" in p for p in problems)
             if counted == skipped:
                 failures.append(f"cfg({expr}) produced the wrong shipping classification")
@@ -684,10 +721,10 @@ def self_test() -> int:
             "thread_local! { static G: u8 = const { 0 }; }\n"
         )
         write_source(src_dir / "lib.rs", "#[cfg(test)]\nmod probes;\n")
-        if verify(root, CRATES, allowlist):
+        if verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("a `#[cfg(test)] mod <stem>;` file was counted")
         write_source(src_dir / "lib.rs", "mod probes;\n")
-        if not verify(root, CRATES, allowlist):
+        if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("an ungated `mod <stem>;` file passed")
 
         # 7. `#[cfg(test)]` need not be ADJACENT to its `mod`. `#[path = ...]`
@@ -706,13 +743,13 @@ def self_test() -> int:
         }
         for shape, decl in separated.items():
             write_source(src_dir / "lib.rs", decl)
-            if verify(root, CRATES, allowlist):
+            if verify(root, SELF_TEST_CRATES, allowlist):
                 failures.append(
                     f"a `#[cfg(test)]` file declared `{shape}` was counted"
                 )
             write_source(src_dir / "lib.rs",
                          decl.replace("#[cfg(test)]\n", ""))
-            if not verify(root, CRATES, allowlist):
+            if not verify(root, SELF_TEST_CRATES, allowlist):
                 failures.append(f"an UNGATED `{shape}` file passed")
 
         # 8. `#[path]` may name a file that differs from the module's stem,
@@ -725,28 +762,53 @@ def self_test() -> int:
         )
         renamed = '#[cfg(test)]\n#[path = "streams_gc_tests.rs"]\nmod gc_tests;\n'
         write_source(src_dir / "streams.rs", renamed)
-        if verify(root, CRATES, allowlist):
+        if verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("a `#[cfg(test)]` file named by `#[path]` was counted")
         write_source(src_dir / "streams.rs", renamed.replace("#[cfg(test)]\n", ""))
-        if not verify(root, CRATES, allowlist):
+        if not verify(root, SELF_TEST_CRATES, allowlist):
             failures.append("an UNGATED file named by `#[path]` passed")
 
         # Compound external-module predicates remain in shipping scope in this
         # narrow repair. Preserve the legacy literal-cfg(test) behavior.
         write_source(src_dir / "probes.rs", "thread_local! { static G: u8 = const { 0 }; }\n")
         write_source(src_dir / "lib.rs", '#[cfg(all(test, target_os = "wasi"))]\nmod probes;\n')
-        if not any("probes.rs" in p for p in verify(root, CRATES, allowlist)):
+        if not any("probes.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
             failures.append("a compound external-module cfg was treated as test-only")
         write_source(src_dir / "lib.rs", "// #[cfg(test)]\nmod probes;\n")
-        if not any("probes.rs" in p for p in verify(root, CRATES, allowlist)):
+        if not any("probes.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
             failures.append("a commented cfg attribute hid a shipping module file")
         write_source(src_dir / "lib.rs", "mod probes;\n")
 
         # A cfg-looking comment immediately before a macro is not an attribute.
         write_source(src_dir / "gated.rs", "// #[cfg(test)]\nthread_local! { static G: u8 = const { 0 }; }\n")
-        if not any("gated.rs" in p for p in verify(root, CRATES, allowlist)):
+        if not any("gated.rs" in p for p in verify(root, SELF_TEST_CRATES, allowlist)):
             failures.append("a commented cfg attribute hid a shipping declaration")
         (src_dir / "gated.rs").unlink()
+
+    # Scope: normal and target deps reach the runtime, transitively; dev-deps do not.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        crates = {
+            "perry-runtime": "",
+            "direct": 'perry-runtime = { workspace = true }\n',
+            "renamed": 'rt = { package = "perry-runtime", path = "../perry-runtime" }\n',
+            "transitive": 'direct = { path = "../direct" }\n',
+            "dev-only": "",
+        }
+        for name, dep in crates.items():
+            (root / "crates" / name).mkdir(parents=True)
+            extra = '[dev-dependencies]\nperry-runtime = "1"\n' if name == "dev-only" else ""
+            write_source(root / "crates" / name / "Cargo.toml",
+                f'[package]\nname = "{name}"\n[dependencies]\n{dep}{extra}')
+        (root / "crates/target").mkdir()
+        write_source(root / "crates/target/Cargo.toml",
+            "[package]\nname = \"target\"\n"
+            "[target.'cfg(unix)'.dependencies]\nperry-runtime = \"1\"\n")
+        write_source(root / "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
+        got = runtime_linked_crates(root)
+        want = [f"crates/{n}/src" for n in ("direct", "perry-runtime", "renamed", "target", "transitive")]
+        if got != want:
+            failures.append(f"runtime-linked scope: expected {want}, got {got}")
 
     for f in failures:
         print(f"SELF-TEST FAILED: {f}", file=sys.stderr)
@@ -764,22 +826,23 @@ def main() -> int:
 
     if args.self_test:
         return self_test()
+    crates = runtime_linked_crates(REPO)
     if args.update:
-        write_allowlist(REPO, CRATES, ALLOWLIST)
+        write_allowlist(REPO, crates, ALLOWLIST)
         print(f"wrote {ALLOWLIST.relative_to(REPO).as_posix()}")
         return 0
 
-    problems = verify(REPO, CRATES, ALLOWLIST)
+    problems = verify(REPO, crates, ALLOWLIST)
     if problems:
         print("thread-local policy check FAILED:\n", file=sys.stderr)
         for p in problems:
             print(f"  {p}\n", file=sys.stderr)
         return 1
-    raw, hot_declarations = scan(REPO, CRATES)
+    raw, hot_declarations = scan(REPO, crates)
     print(
         f"thread-local policy OK: {hot_declarations} hot declarations, "
         f"{sum(raw.values())} cold declarations in {len(raw)} recorded files, "
-        f"capacity {hot_slot_capacity(REPO)}"
+        f"capacity {hot_slot_capacity(REPO)}, {len(crates)} runtime-linked crates"
     )
     return 0
 

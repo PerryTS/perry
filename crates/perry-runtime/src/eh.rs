@@ -320,7 +320,8 @@ pub(crate) fn try_fast_transport() {
 /// output does.
 fn eh_trace_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || std::env::var_os("PERRY_EH_TRACE").is_some())
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ON, || std::env::var_os("PERRY_EH_TRACE").is_some())
 }
 
 /// # Safety

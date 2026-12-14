@@ -45,6 +45,7 @@ mod assign_pairs;
 mod assign_source_kinds;
 mod assign_to_object;
 mod async_resource_effects;
+mod freeze_objproto;
 mod async_resume_sentinel;
 mod at_rest;
 mod atomics_rw_decl;
@@ -86,6 +87,7 @@ mod called_param_runs;
 mod captured;
 mod chw2_date_statics;
 mod chw4_has_instance;
+mod cjs_edge_loader;
 mod cjs_require;
 mod cjs_require_switch;
 mod class_call_throws;
@@ -174,6 +176,7 @@ mod fill_births;
 mod finreg1;
 mod first_store_order;
 mod fn_birth;
+mod forin_recursion_fold;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
 mod fn_ohop;
@@ -362,6 +365,7 @@ mod proxy_late_site;
 mod proxy_new_value;
 mod proxy_receiver;
 mod psym_absent;
+mod pts_radix_sort;
 mod pure_reads;
 mod px1;
 mod pxtrap;
@@ -391,6 +395,7 @@ mod regex_track_build;
 mod regexp_chain_methods;
 mod regexp_exec;
 mod registry_prefix_runs;
+mod req_names;
 mod require_literal_runs;
 mod respget1;
 mod respjson1;
@@ -474,13 +479,13 @@ mod url_fresh;
 mod usound2;
 mod uuid_infix_keys;
 mod value_run_context;
+mod wasm_construct_writes_no_intrinsic;
 mod weakref1;
 mod weakref_deref;
 mod weakref_new;
 mod weakref_ownless;
 mod webs;
 mod webs_solver;
-mod work_bound_widen;
 mod work_charge;
 mod worker_value;
 mod wrapper_proto_of;
@@ -513,6 +518,18 @@ pub(crate) fn fixture_source_path(name: &str) -> String {
 
 fn facts(src: &str) -> ProgramFacts {
     facts_with(src, FactsConfig::default())
+}
+
+/// `facts` with `--allow-computed-proto-writes` (DECISIONS 217): a computed or
+/// copied key may run the `__proto__` setter, as in Node.
+fn facts_allow_proto(src: &str) -> ProgramFacts {
+    facts_with(
+        src,
+        FactsConfig {
+            computed_proto_writes: true,
+            ..FactsConfig::default()
+        },
+    )
 }
 
 fn facts_with(src: &str, mut cfg: FactsConfig) -> ProgramFacts {
@@ -901,9 +918,9 @@ fn bounds_hold_during_generation() {
     }
     let full = facts(&src);
     assert!(!full.stats.aborted);
-    // A node bound (max_pts / 8) far below what generation creates: the
-    // precise generation stops at it and the finite fallback (no size bound)
-    // solves the program instead; it does not abort.
+    // An explicit node limit (max_pts / 8) far below what generation
+    // creates: the analysis stops at it, claims nothing and names the limit
+    // (the compile fails; there is no fallback).
     let bounded = facts_with(
         &src,
         FactsConfig {
@@ -911,8 +928,12 @@ fn bounds_hold_during_generation() {
             ..Default::default()
         },
     );
-    assert!(!bounded.stats.aborted && bounded.stats.widened);
-    assert!(!bounded.templates.is_empty() && !bounded.sites.is_empty());
+    assert!(bounded.stats.aborted && !bounded.stats.widened);
+    let e = bounded.bound_error.as_deref().unwrap_or_default();
+    assert!(
+        e.contains("max_nodes") && e.contains("PERRY_FACTS_MAX_PTS"),
+        "{e}"
+    );
 }
 
 /// Re-binding a bound function (`f = f.bind(x)` in a loop) and calling or
@@ -1940,7 +1961,6 @@ mod evteff;
 mod f3native;
 mod f4native;
 mod f5fpcall;
-pub(crate) mod fb_rules;
 mod fetch_body_readers;
 mod fn_number_key;
 mod forin1;
@@ -1971,6 +1991,7 @@ mod hostchain;
 mod hostval3;
 mod in1;
 mod key2;
+mod substr1;
 mod key_inherit;
 mod key_sym_ns;
 mod key_sym_read;
@@ -1990,7 +2011,6 @@ mod native_dispatch;
 mod native_dispatch_builtin;
 #[cfg(feature = "native-frontend-host")]
 mod native_language_apply;
-mod native_site;
 mod native_stdin_handle;
 mod navigator_decl;
 mod navigator_store;
@@ -2018,6 +2038,8 @@ mod prim_call;
 mod prim_recv;
 mod proto_recv;
 mod proto_set_own;
+mod spread_proto_define;
+mod computed_proto_writes;
 mod r6next;
 mod r9birth1;
 mod r9birth2;
@@ -2092,6 +2114,7 @@ mod super_ctor;
 mod sym_id;
 mod symfor_call;
 mod symkey1;
+mod symglob1;
 mod synth1;
 mod thisbind1;
 mod throw_extent;
@@ -2109,7 +2132,6 @@ mod w3k;
 mod w3l;
 mod wbound;
 mod whyhold1;
-mod widened_births;
 mod widened_finite_keys;
 mod worker_msg;
 mod worker_then;

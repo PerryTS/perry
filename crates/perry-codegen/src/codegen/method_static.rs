@@ -262,6 +262,7 @@ pub(in crate::codegen) fn compile_static_method(
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
+        performance_now_is_clock: cross_module.performance_now_is_clock,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -463,6 +464,12 @@ pub(in crate::codegen) fn compile_static_method(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        nopoll_clone_depth: 0,
+        nopoll_typed: Default::default(),
+        ta_int_cmp_off: false,
+        nopoll_live: Default::default(),
+        nopoll_region_sites: Default::default(),
+        call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
         local_slot_reps: HashMap::new(),
         repsel_context_allows_canonical_i32: repsel_allows,
@@ -531,7 +538,7 @@ pub(in crate::codegen) fn compile_static_method(
         fusible_uppercase_locals: native_facts.fusible_uppercase_locals().clone(),
         suffix_cursor_locals: native_facts.suffix_cursor_locals().clone(),
         suffix_cursors: std::collections::HashMap::new(),
-        utf16_cursors: crate::collectors::unrebound_params(&f.params, &f.body)
+        utf16_cursors: crate::collectors::utf16_cursor_bindings(&f.params, &f.body)
             .into_iter()
             .map(|id| (id, None))
             .collect(),

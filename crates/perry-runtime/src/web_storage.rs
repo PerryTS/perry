@@ -198,11 +198,20 @@ fn storage_get_item_impl(kind: StorageKind, key: f64) -> f64 {
 fn storage_set_item_impl(kind: StorageKind, key: f64, value: f64) -> f64 {
     let key = js_string(key);
     let value = js_string(value);
+    if !store_item(kind, &key, &value) {
+        return throw_quota_exceeded();
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// `false`: over quota, nothing stored. Callers throw outside this borrow,
+/// because a wasm exception would leave the store borrowed.
+fn store_item(kind: StorageKind, key: &str, value: &str) -> bool {
     with_store_mut(kind, |store| {
-        let old_value_len = store.get(&key).map(|v| v.len()).unwrap_or(0);
+        let old_value_len = store.get(key).map(|v| v.len()).unwrap_or(0);
         let current_size = storage_size(store);
         let new_size = current_size
-            .saturating_sub(if old_value_len == 0 && !store.contains_key(&key) {
+            .saturating_sub(if old_value_len == 0 && !store.contains_key(key) {
                 0
             } else {
                 key.len() + old_value_len
@@ -210,12 +219,16 @@ fn storage_set_item_impl(kind: StorageKind, key: f64, value: f64) -> f64 {
             .saturating_add(key.len())
             .saturating_add(value.len());
         if new_size > STORAGE_QUOTA_BYTES {
-            return throw_quota_exceeded();
+            return false;
         }
-        store.insert(key.clone(), value.clone());
-        sync_named_property(kind, &key, Some(&value));
+        store.insert(key.to_owned(), value.to_owned());
+        #[cfg(target_os = "wasi")]
+        if kind == StorageKind::Local {
+            write_page_storage(crate::web_host::STORAGE_SET, &[key, value]);
+        }
+        sync_named_property(kind, key, Some(value));
         update_length(kind, store.len());
-        f64::from_bits(TAG_UNDEFINED)
+        true
     })
 }
 
@@ -223,6 +236,10 @@ fn storage_remove_item_impl(kind: StorageKind, key: f64) -> f64 {
     let key = js_string(key);
     with_store_mut(kind, |store| {
         if store.remove(&key).is_some() {
+            #[cfg(target_os = "wasi")]
+            if kind == StorageKind::Local {
+                write_page_storage(crate::web_host::STORAGE_REMOVE, &[&key]);
+            }
             sync_named_property(kind, &key, None);
             update_length(kind, store.len());
         }
@@ -247,6 +264,17 @@ fn storage_key_impl(kind: StorageKind, index: f64) -> f64 {
 /// first read. The instance is born here (its prototype is the family's, born
 /// by the same ask), not at realm setup, so a program that never reads either
 /// global never births `Storage`.
+/// `get localStorage`'s answer (the thread's storage object), for a read of
+/// the global key before the realm global exists (`js_global_accessor_get`).
+pub(crate) fn local_storage_global_value() -> f64 {
+    storage_global_value(StorageKind::Local)
+}
+
+/// `get sessionStorage`'s answer, as [`local_storage_global_value`].
+pub(crate) fn session_storage_global_value() -> f64 {
+    storage_global_value(StorageKind::Session)
+}
+
 fn storage_global_value(kind: StorageKind) -> f64 {
     let mut obj = storage_object(kind);
     if obj.is_null() {
@@ -265,9 +293,48 @@ fn storage_global_value(kind: StorageKind) -> f64 {
             slot_ptr.with_slot(|slot| {
                 crate::gc::runtime_store_root_atomic_raw_i64(slot, obj as i64, Ordering::Release);
             });
+            #[cfg(target_os = "wasi")]
+            if kind == StorageKind::Local {
+                load_page_storage();
+                obj = storage_object(kind);
+            }
         }
     }
     crate::value::js_nanbox_pointer(obj as i64)
+}
+
+/// `localStorage` for runtime callers. Reading the global first loads the page's entries.
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_get(key: &str) -> Option<String> {
+    local_storage_global_value();
+    with_store(StorageKind::Local, |store| store.get(key).cloned())
+}
+
+/// `localStorage.setItem(key, value)`; `value` must survive a collection.
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_set(key: &str, value: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    local_storage_global_value();
+    let key = scope.root_nanbox_f64(boxed_str(key));
+    storage_set_item_impl(
+        StorageKind::Local,
+        key.get_nanbox_f64(),
+        value.get_nanbox_f64(),
+    );
+}
+
+/// [`local_set`] for a caller that drops a refused write instead of throwing.
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_try_set(key: &str, value: &str) {
+    local_storage_global_value();
+    store_item(StorageKind::Local, key, value);
+}
+
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_remove(key: &str) {
+    local_storage_global_value();
+    storage_remove_item_impl(StorageKind::Local, boxed_str(key));
 }
 
 #[cfg(test)]
@@ -280,6 +347,10 @@ fn storage_clear_impl(kind: StorageKind) -> f64 {
     with_store_mut(kind, |store| {
         let keys: Vec<String> = store.keys().cloned().collect();
         store.clear();
+        #[cfg(target_os = "wasi")]
+        if kind == StorageKind::Local {
+            write_page_storage(crate::web_host::STORAGE_CLEAR, &[]);
+        }
         for key in keys {
             sync_named_property(kind, &key, None);
         }
@@ -486,6 +557,33 @@ fn with_store_mut<R>(kind: StorageKind, f: impl FnOnce(&mut BTreeMap<String, Str
     }
 }
 
+/// Mirror a `localStorage` change into the page, which keeps it across loads.
+#[cfg(target_os = "wasi")]
+fn write_page_storage(op: u8, strings: &[&str]) {
+    let mut request = Vec::new();
+    for value in strings {
+        crate::web_host::put(&mut request, value.as_bytes());
+    }
+    crate::web_host::call(op, &request);
+}
+
+#[cfg(target_os = "wasi")]
+fn load_page_storage() {
+    use crate::web_host::{call, take_string, STORAGE_LOAD};
+    let Some(reply) = call(STORAGE_LOAD, &[]) else {
+        return;
+    };
+    let mut input = reply.as_slice();
+    while let (Some(key), Some(value)) = (take_string(&mut input), take_string(&mut input)) {
+        let len = with_store_mut(StorageKind::Local, |store| {
+            store.insert(key.clone(), value.clone());
+            store.len()
+        });
+        sync_named_property(StorageKind::Local, &key, Some(&value));
+        update_length(StorageKind::Local, len);
+    }
+}
+
 fn storage_size(store: &BTreeMap<String, String>) -> usize {
     store.iter().map(|(k, v)| k.len() + v.len()).sum()
 }
@@ -534,7 +632,7 @@ fn reserved_storage_name(key: &str) -> bool {
     )
 }
 
-fn js_string(value: f64) -> String {
+pub(crate) fn js_string(value: f64) -> String {
     let hdr = crate::builtins::js_string_coerce(value);
     if hdr.is_null() {
         return String::new();

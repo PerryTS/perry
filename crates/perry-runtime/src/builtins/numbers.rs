@@ -460,6 +460,7 @@ pub extern "C" fn js_to_integer_or_infinity(value: f64) -> f64 {
     }
 }
 
+crate::cteval!(pure);
 /// ECMA-262 ToNumber (§7.1.4): a BigInt or Symbol throws a TypeError, as does
 /// a BigInt that ToPrimitive returns for an object operand.
 #[unsafe(no_mangle)]
@@ -816,6 +817,7 @@ pub extern "C" fn js_string_coerce_box(value: f64) -> f64 {
     box_heap_string(js_string_coerce(value))
 }
 
+crate::cteval!(pure);
 /// NaN-box-returning twin of [`js_template_string_coerce`] — the
 /// `` `${x}` `` substitution lowering (#10762). Same two short-circuits as
 /// [`js_string_coerce_box`]; neither admits a Symbol, which is a `POINTER_TAG`

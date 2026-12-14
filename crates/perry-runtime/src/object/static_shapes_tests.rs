@@ -891,6 +891,7 @@ extern "C" fn seeded_constfn_capture_body(
 #[test]
 fn declared_class_final_mint_keeps_birth_ordinary_and_uses_each_current_closure() {
     let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
     let scope = crate::gc::RuntimeHandleScope::new();
     let cid = 0x16cfa011;
     unsafe {
@@ -1151,6 +1152,7 @@ fn constfn_finalizer_refuses_equal_names_in_a_different_keys_array() {
 #[test]
 fn nscall_structural_seed_keeps_the_inline_bound_of_a_spill_builder() {
     let _lock = crate::gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
     let names: Vec<String> = (0..40).map(|i| format!("nscall_seed_slot_{i}")).collect();
     let packed: Vec<u8> = names
         .iter()

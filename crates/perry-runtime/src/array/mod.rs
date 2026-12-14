@@ -259,6 +259,7 @@ pub(crate) use self::indexing::{
     js_array_set_f64_extend_sloppy, js_array_set_index_or_string_with_strictness,
     perry_array_read_cold_shared,
 };
+pub(crate) use self::indexing::cteval_read_runs_no_code;
 #[cfg(test)]
 pub(crate) use self::indexing_support::test_keys_array_slot_fallbacks;
 #[cfg(test)]
@@ -279,6 +280,7 @@ pub use self::iter_methods::{
 };
 pub(crate) use self::iter_methods::{throw_reduce_of_empty, throw_value_not_a_function};
 pub(crate) use self::iter_object::dispatch_array_iterator_method_builtin;
+pub(crate) use self::iter_object::typed_view_iter;
 pub use self::iter_object::{
     arguments_values_iter, array_entries_iter, array_keys_iter, array_values_iter,
     dispatch_array_iterator_method, js_array_entries_iter_obj, js_array_keys_iter_obj,

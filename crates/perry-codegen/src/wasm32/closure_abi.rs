@@ -130,6 +130,8 @@ fn adapt_indirect_call(line: &str, next: &mut usize) -> Option<(String, String)>
 /// another module defines (every such definition takes `i64 %this_closure`).
 /// `declare <ret> @…__eclo(i64, i64, …)` (or `__clo`): a public class-method
 /// entry another module defines, retyped there by [`closure_define`].
+/// `declare <ret> @perry_closure_…(i64, i64, …)`: another module's closure
+/// body, called directly (a member of an imported namespace object).
 fn imported_body_declare(line: &str) -> Option<(String, String, Vec<String>)> {
     let rest = line.strip_prefix("declare ")?;
     let at = rest.find(" @")?;
@@ -137,6 +139,7 @@ fn imported_body_declare(line: &str) -> Option<(String, String, Vec<String>)> {
     let paren = after.find('(')?;
     let name = &after[..paren];
     if !(name.starts_with("__perry_wrap_perry_fn_")
+        || name.starts_with("perry_closure_")
         || name.ends_with("__eclo")
         || name.ends_with("__clo"))
     {
@@ -222,6 +225,7 @@ mod tests {
     fn imported_class_method_entries_take_the_pointer_abi() {
         let ir = "declare double @other__C__m__eclo(i64, i64, double)\n\
                   declare double @__perry_wrap_perry_fn_f(i64, i64)\n\
+                  declare double @perry_closure_other__2(i64, i64)\n\
                   declare double @js_plain(i64, i64)\n";
         let (out, retyped) = retype_closure_bodies(ir);
         assert_eq!(out, ir);
@@ -230,6 +234,7 @@ mod tests {
             ["ptr", "i64", "double"]
         );
         assert_eq!(retyped["__perry_wrap_perry_fn_f"].params, ["ptr", "i64"]);
+        assert_eq!(retyped["perry_closure_other__2"].params, ["ptr", "i64"]);
         assert!(!retyped.contains_key("js_plain"));
     }
 

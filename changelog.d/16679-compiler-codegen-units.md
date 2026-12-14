@@ -1,0 +1,1 @@
+Release builds of the compiler are faster: the compiler-only crates (`perry`, `perry-codegen`, `perry-hir`, `perry-transform`, `perry-wpfacts`) build with 16 codegen units instead of one, with no measurable change in compile speed. The runtime and stdlib are unchanged.

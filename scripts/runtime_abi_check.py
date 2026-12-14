@@ -894,7 +894,7 @@ def check(codegen_files: dict[str, str], rust_files: dict[str, str]) -> Report:
 # ---------------------------------------------------------------------------
 WASM_ABI_TABLE = ROOT / "crates/perry-codegen/src/wasm32/runtime_abi.tsv"
 # Crates linked into a WASI program. UI/host-only crates never are.
-WASM_ABI_CRATES = ("perry-runtime/", "perry-stdlib/", "perry-ext-")
+WASM_ABI_CRATES = ("perry-runtime/", "perry-stdlib/", "perry-updater/", "perry-ext-")
 
 SIGNED_BASES = {"i64", "i32", "i16", "i8", "isize", "c_int", "c_long", "c_longlong",
                 "c_short", "c_schar", "ssize_t", "intptr_t", "c_char"}

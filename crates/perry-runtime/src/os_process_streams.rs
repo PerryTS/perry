@@ -1868,9 +1868,11 @@ pub extern "C" fn js_process_stdin() -> f64 {
 /// caller.
 #[cfg(not(feature = "ohos-napi"))]
 pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> String) -> bool {
-    let (slot, stream): (_, extern "C" fn() -> f64) = match fd {
-        1 => (&STDOUT_STREAM_SINGLETON, js_process_stdout),
-        _ => (&STDERR_STREAM_SINGLETON, js_process_stderr),
+    // Console never builds a stream: only an already born one can carry a
+    // replaced , so the slot is the whole input.
+    let slot = match fd {
+        1 => &STDOUT_STREAM_SINGLETON,
+        _ => &STDERR_STREAM_SINGLETON,
     };
     let obj = slot.with(|slot| *slot.borrow());
     if obj == 0 {
@@ -1925,7 +1927,10 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
     let called = crate::exception::catch_thrown(|| unsafe {
         crate::closure::call_value(
             write.get_nanbox_f64(),
-            crate::closure::JsThis::from_f64(stream()),
+            // The born stream, read again after the allocations above.
+            crate::closure::JsThis::from_f64(f64::from_bits(
+                crate::value::JSValue::pointer(slot.with(|slot| *slot.borrow()) as *const u8).bits(),
+            )),
             &[chunk.get_nanbox_f64(), on_error.get_nanbox_f64()],
         )
     });

@@ -514,3 +514,110 @@ fn sabotaged_parent_check_feeds_a_parse_loop_cohort_into_an_evacuation() {
          ~95 ms per cohort full"
     );
 }
+
+/// R-PROBE-BOUNDED (d): the gchostile `async` shape. A dying young cohort is
+/// promoted on a 1000 permille reading while an unrooted old parent still
+/// names a few of its strings through the remembered set. Promoted untraced,
+/// the cohort full measures it dead but with `MinorView::DeadParent`, so it
+/// feeds nothing and the next minor promotes on faith again. With the rule the
+/// minor's bounded probe measures the cohort itself (the dead parent's strings
+/// count as live, as they do to any minor, and stay far under the cap): the
+/// predictor is fed by the minor and the cohort is evacuated, never promoted.
+#[derive(Debug)]
+struct DeadParentProbe {
+    probe_finished: u64,
+    in_place: bool,
+    untraced: bool,
+    predictor_after_minor: Option<u64>,
+    /// The view of the cohort full that follows, when a cohort was promoted.
+    full_view: Option<survival::MinorView>,
+    predictor_after_full: Option<u64>,
+}
+
+fn dying_cohort_beside_a_dead_parent(no_probe: bool) -> DeadParentProbe {
+    use super::super::copying::bounded_probe_sabotage;
+    use super::super::mark::promotion_record;
+    use super::super::promote_in_place::{bounded_probes, bounded_probes_capped};
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _promote = super::super::InPlacePromotionTestGuard::untraced();
+    let _sabotage =
+        bounded_probe_sabotage::Guard::arm(if no_probe { bounded_probe_sabotage::NO_PROBE } else { 0 });
+    cohort::seed_for_tests(0, 0, 0);
+
+    const COUNT: usize = 6000;
+    let leaf = rooted_young_strings(0, COUNT);
+    assert!(crate::arena::pointer_in_nursery(leaf), "premise: young population");
+    old_parent_of_young_strings(64);
+    assert!(
+        remembered_coverage_page_count() > 0,
+        "premise: the dead old parent's page is remembered"
+    );
+    // The cohort dies before the minor: only the dead parent names any of it.
+    js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
+
+    let (probes, capped, untraced) =
+        (bounded_probes(), bounded_probes_capped(), untraced_promotion_cycles());
+    promotion_record::begin_recording();
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    promotion_record::finish_recording();
+    let probe_finished = (bounded_probes() - probes) - (bounded_probes_capped() - capped);
+    let in_place = trace.copying_nursery.in_place_promotion;
+    let untraced = untraced_promotion_cycles() - untraced == 1;
+    let predictor_after_minor = super::super::last_young_survival_permille();
+
+    cohort::seed_for_tests(cohort::bound_bytes(), 0, 0);
+    let ran = run_promoted_cohort_full_if_due();
+    promotion_record::discard();
+    let full_view = ran
+        .then(survival::last_survival_for_tests)
+        .flatten()
+        .map(|(_, _, _, view)| view);
+    let predictor_after_full = super::super::last_young_survival_permille();
+    for slot in 0..3 {
+        js_shadow_slot_set(slot, crate::value::TAG_UNDEFINED);
+    }
+    cohort::seed_for_tests(0, 0, 0);
+    DeadParentProbe {
+        probe_finished,
+        in_place,
+        untraced,
+        predictor_after_minor,
+        full_view,
+        predictor_after_full,
+    }
+}
+
+#[test]
+fn a_dying_cohort_beside_a_dead_parent_feeds_the_predictor_through_the_probe() {
+    let r = dying_cohort_beside_a_dead_parent(false);
+    assert_eq!(r.probe_finished, 1, "the probe finished under its cap: {r:?}");
+    assert!(!r.in_place && !r.untraced, "the measured cohort is evacuated: {r:?}");
+    assert!(
+        r.predictor_after_minor
+            .is_some_and(|p| p < super::super::PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
+        "the minor itself fed the predictor, no cohort full needed: {r:?}"
+    );
+    assert!(
+        r.predictor_after_full
+            .is_some_and(|p| p < super::super::PROMOTE_SURVIVAL_THRESHOLD_PERMILLE),
+        "and nothing restores the stale reading: {r:?}"
+    );
+}
+
+#[test]
+fn sabotaged_no_probe_leaves_the_dead_parent_cohort_unfed() {
+    let r = dying_cohort_beside_a_dead_parent(true);
+    assert!(r.in_place && r.untraced, "premise: promoted untraced: {r:?}");
+    assert_eq!(
+        r.full_view,
+        Some(survival::MinorView::DeadParent),
+        "premise: the cohort full sees the dead parent: {r:?}"
+    );
+    assert_eq!(
+        r.predictor_after_full,
+        Some(1000),
+        "without the probe the predictor stays at the stale reading (gchostile async): \
+         the fixture must bite: {r:?}"
+    );
+}

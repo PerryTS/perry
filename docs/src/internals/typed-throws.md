@@ -90,7 +90,11 @@ of its value. `AbortSignal.reason` and Promise rejection storage are mixed
 channels; their transport cannot claim a particular program argument.
 
 The generated `realm-v1.json` contains the declarations and their source
-provenance. The archive analyzer uses the same source reader. Every path
+provenance. The archive analyzer uses the same source reader. It reads only
+the crates linked together with `perry-runtime`: the crates that depend on it
+and everything they link, taken from their `Cargo.toml`. A declaration in a
+compiler crate is never read, and editing a compiler crate leaves the runtime
+build script fresh. Every path
 from an exported runtime entry to `throw_program_value` must cross a declared
 producer or an explicit program-body cut; otherwise sidecar generation fails and names the entry.
 A declaration whose emitted body reaches no program-value leaf also fails.

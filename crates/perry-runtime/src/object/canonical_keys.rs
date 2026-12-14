@@ -102,7 +102,6 @@
 //! keys: a second shape for one layout, and a static ShapeId (which names the
 //! one canonical list of its keys) refused by the mint of its own facts.
 
-use crate::fast_hash::{new_fast_key_hash_map, FastKeyHashMap};
 use std::cell::RefCell;
 
 use crate::array::ArrayHeader;
@@ -110,12 +109,16 @@ use crate::JSValue;
 use crate::StringHeader;
 
 pub(crate) mod static_seed;
+/// R-STATIC-BAND S1: the node column and edge index adopted from the band.
+pub(crate) mod band;
 pub(crate) use static_seed::from_static_layout;
 pub(crate) use static_seed::link_image_list;
 pub(crate) use static_seed::{
-    broken_seed_image, link_seed_image_list, note_plain_list_verified, plain_lists_verified, seed_image_verifies,
-    set_seed_image_verifies, trie_minted, SeedImageLink,
+    birth_seed_nodes, broken_seed_image, note_plain_list_verified, plain_lists_verified, seed_image_node_keys,
+    seed_image_verifies, set_seed_image_verifies, trie_minted,
 };
+#[cfg(test)]
+pub(crate) use static_seed::{with_node_row_sabotage, NodeRowSabotage};
 
 /// Retain the image spelling of a confirmed equal key in its existing owner.
 /// This changes only a string's representation, never its value, position,
@@ -155,7 +158,7 @@ pub(crate) use records::{CanonicalKeys, LiveObject, SharedLayout};
 
 /// No trie node: an owned (dictionary) list, or a list whose holder never
 /// learned one. Shared with `ObjectKeys` and the shape record's packed field.
-pub(crate) const NO_NODE: u32 = u32::MAX;
+pub(crate) const NO_NODE: u32 = perry_abi::facts::NO_NODE;
 /// Node ids are below this: the shape record carries a node in 24 bits
 /// (`ShapeRecord::keys_node`), beside the element kind's byte. An encoding
 /// capacity, like the ShapeId space: ids of pruned nodes are reused, so it
@@ -163,21 +166,35 @@ pub(crate) const NO_NODE: u32 = u32::MAX;
 /// ShapeId exhaustion does.
 pub(crate) const NODE_ID_LIMIT: u32 = (1 << 24) - 1;
 /// The permanent empty node. Its optional backing follows the weak prune.
-pub(crate) const ROOT_NODE: u32 = 0;
+pub(crate) const ROOT_NODE: u32 = perry_abi::facts::ROOT_NODE;
 
+/// R-STATIC-BAND S1: `repr(C)`, the band's node row
+/// (`perry_abi::PerryBandNodeV1`, asserted in `band`).
+#[repr(C)]
+#[derive(Clone, Copy)]
 struct Node {
     /// Weak backing array. A published node's list is its first `len`
     /// entries; an unpublished prefix borrows a descendant's backing only for
     /// edge validation and never exposes it as its keys. 0 denotes an
     /// unbacked root or a free slot.
     addr: usize,
-    published: bool,
-    parent: u32,
     edge_hash: u64,
+    parent: u32,
     /// Next node in this node's `(parent, edge_hash)` bucket, or the free-list
     /// link when the slot is free.
     next: u32,
     len: u32,
+    /// Element capacity of the backing this node ALLOCATED, or 0. Exactly one
+    /// node per backing owns it (the list it was allocated for), so the live
+    /// backing census is a sum over nodes and needs no per-backing table.
+    backing_slots: u32,
+    /// Keys this lineage has grown by, one receiver's append at a time, since
+    /// a node on it was last REACHED by another arrival (a probe hit, a
+    /// declared whole list, or a receiver that latched away from it). 0 means
+    /// reached. The dictionary trigger reads it: a list no other receiver has
+    /// reached is unique to the object growing it. See [`take_unique_run`].
+    run: u32,
+    published: bool,
     /// Every slot of this list is a heap string POINTER.
     ///
     /// Carried because it decides which allocator the child uses, and
@@ -189,16 +206,6 @@ struct Node {
     /// measured at 3% (`alloc.rs`'s #7510 note). A child's answer is its
     /// parent's AND the appended slot's, so it costs one bit and no walk.
     all_ptr: bool,
-    /// Element capacity of the backing this node ALLOCATED, or 0. Exactly one
-    /// node per backing owns it (the list it was allocated for), so the live
-    /// backing census is a sum over nodes and needs no per-backing table.
-    backing_slots: u32,
-    /// Keys this lineage has grown by, one receiver's append at a time, since
-    /// a node on it was last REACHED by another arrival (a probe hit, a
-    /// declared whole list, or a receiver that latched away from it). 0 means
-    /// reached. The dictionary trigger reads it: a list no other receiver has
-    /// reached is unique to the object growing it. See [`take_unique_run`].
-    run: u32,
     /// R-SEED-IMAGE P3: this published list is a seed image cell whose keys
     /// the program's seed image proved plain (`perry_abi::SEED_KEYS_PLAIN`),
     /// so a record without attributes on it takes `ListFacts::PLAIN`
@@ -363,12 +370,15 @@ impl ShapeColumnEntry for NodeShapes {
 
 /// The canonical trie for one agent.
 pub(crate) struct CanonicalTable {
-    nodes: Vec<Node>,
+    nodes: band::BandVec<Node>,
     /// The nodes' shape-table column, indexed by the same node id.
     shapes: PagedColumn<NodeShapes>,
     free: u32,
     /// `(parent node, appended-slot hash)` -> first candidate node.
-    edges: FastKeyHashMap<(u32, u64), u32>,
+    edges: band::EdgeIndex,
+    /// R-STATIC-BAND S1: node ids `1..=band_nodes` are the adopted band's
+    /// (never retired, never on the free list); 0 when the trie was born.
+    band_nodes: u32,
     /// `(backing, count, node)` of the list the last append CREATED, for the
     /// publish that immediately follows it ([`take_unique_run`]).
     last_created: (usize, u32, u32),
@@ -383,7 +393,7 @@ pub(crate) struct CanonicalTable {
 impl CanonicalTable {
     fn new() -> Self {
         Self {
-            nodes: vec![Node {
+            nodes: band::BandVec::from_vec(vec![Node {
                 addr: 0,
                 published: false,
                 parent: NO_NODE,
@@ -396,7 +406,7 @@ impl CanonicalTable {
                 backing_slots: 0,
                 run: 0,
                 image_plain: false,
-            }],
+            }]),
             shapes: PagedColumn::with_root(NodeShapes {
                 backing_owner: ROOT_NODE,
                 list: crate::object::shapes::ListShapes::default(),
@@ -405,7 +415,8 @@ impl CanonicalTable {
             // The key is `(node id, slot hash)`: a deterministic ordinal and
             // a content (or symbol-serial) hash, so occupancy and probe
             // lengths are independent of where the image or heap is laid out.
-            edges: new_fast_key_hash_map(),
+            edges: band::EdgeIndex::new(),
+            band_nodes: 0,
             last_created: (0, 0, NO_NODE),
             minted: 0,
             reaped: 0,
@@ -449,6 +460,8 @@ impl CanonicalTable {
         };
         let id = if self.free != NO_NODE {
             let id = self.free;
+            // GC review C5: the free list never holds a band node.
+            debug_assert!(id > self.band_nodes, "band node {id} on the free list");
             self.free = self.nodes[id as usize].next;
             self.nodes[id as usize] = fresh;
             // `free_nodes` left this column entry vacant.
@@ -470,7 +483,9 @@ impl CanonicalTable {
             CANON_PUBLISHED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if parent != NO_NODE {
-            let head = self.edges.entry((parent, edge_hash)).or_insert(NO_NODE);
+            // GC review C5: a node minted at run time never takes a band id.
+            debug_assert!(id > self.band_nodes, "a run-time node took band id {id}");
+            let head = self.edges.head_mut((parent, edge_hash));
             self.nodes[id as usize].next = *head;
             *head = id;
         }
@@ -707,6 +722,9 @@ impl CanonicalTable {
                 image_plain: false,
             };
             self.shapes[id as usize].clear();
+            // GC review C5: an image list is never dead, so a band node is
+            // never retired.
+            debug_assert!(id > self.band_nodes, "band node {id} retired");
             self.free = id;
         }
     }
@@ -1036,6 +1054,52 @@ fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
     }
 }
 
+/// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
+/// hands a caller a list the table holds (`probe`, `probe_born_layout`,
+/// `find_canonical`, `canonical_prefix`, `publish_canonical`'s hit,
+/// `empty_backing`, the static seed links) builds its handle here.
+///
+/// The trie holds its lists weakly, so a list no object still carries is
+/// white while a cycle marks. Handing it out makes a strong reference that
+/// neither the store barrier nor allocate-black observes: the birth that
+/// takes it is black and never traced, and after the final remark no root
+/// scan finds it either. So, while a cycle is open (the incremental barrier
+/// is active from its first slice to sweep entry), the list is marked and
+/// pushed as a mark seed, the same read barrier the atom table's
+/// `lookup_hidden` and `WeakRef.deref` use. The pre-sweep drains trace its
+/// keys and attributes; the sweep-entry prune then sees it marked and keeps
+/// its node. Outside a cycle this is one predictable branch.
+#[inline(always)]
+fn weak_hit(addr: usize, len: u32, node: u32) -> CanonicalKeys {
+    if !crate::gc::incremental_mark_barrier_globally_idle() {
+        shade_weak_hit(addr);
+    }
+    CanonicalKeys::new(addr as *mut ArrayHeader, len, node)
+}
+
+/// [`weak_hit`]'s barrier once a cycle may be marking. An image list is not
+/// a heap object and is never swept.
+#[cold]
+#[inline(never)]
+fn shade_weak_hit(addr: usize) {
+    #[cfg(test)]
+    if SKIP_WEAK_HIT_SHADE.with(std::cell::Cell::get) {
+        return;
+    }
+    if addr == 0 || crate::value::addr_class::realm::is_image_object(addr) {
+        return;
+    }
+    crate::gc::gc_weak_read_shade(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only sabotage: [`weak_hit`] hands its list out without the read
+    /// barrier (`gc/tests/weak_canonical_keys_read_barrier.rs` twin).
+    pub(crate) static SKIP_WEAK_HIT_SHADE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// The node a holder carries, validated: `Some` exactly when that node still
 /// publishes this `(backing, count)`. One read of the node and three
 /// compares, the same condition under which the address index this replaced
@@ -1131,11 +1195,7 @@ unsafe fn probe(
     with_table_or(None, |t| {
         let id = probe_node(t, node_of(t, parent)?, parent_len, appended, entry, h)?;
         let node = &t.nodes[id as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            id,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, id));
         if hit.is_some() {
             t.note_reached(id);
         }
@@ -1171,11 +1231,7 @@ pub(crate) unsafe fn probe_born_layout(
             })?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            parent,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
         if hit.is_some() {
             t.note_reached(parent);
         }
@@ -1341,6 +1397,7 @@ unsafe fn extend_token(
         // after the last write is the precondition it documents.
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
+    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
@@ -1638,7 +1695,7 @@ pub(crate) unsafe fn canonical_prefix(
             if addr != keys.arr() as usize {
                 t.note_reached(id);
             }
-            Some(CanonicalKeys::new(addr as *mut ArrayHeader, len, id))
+            Some(weak_hit(addr, len, id))
         });
         if let Some(hit) = hit {
             return hit;
@@ -1733,11 +1790,7 @@ unsafe fn find_canonical(
             parent = probe_node(t, parent, i, slot, entry, slot.edge_hash(entry))?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then_some(CanonicalKeys::new(
-            node.addr as *mut ArrayHeader,
-            node.len,
-            parent,
-        ));
+        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
         // A declared whole list is not one receiver's growth. The list this
         // very array already spells at this count is the holder's own: it
         // arrives nowhere new.
@@ -1771,6 +1824,7 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
     if !all_ptr {
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
+    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
@@ -1797,7 +1851,7 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
         }
         if t.nodes[parent as usize].published {
             let node = &t.nodes[parent as usize];
-            CanonicalKeys::new(node.addr as *mut ArrayHeader, node.len, parent)
+            weak_hit(node.addr, node.len, parent)
         } else {
             t.publish(parent, fresh as usize, all_ptr);
             t.own_backing(parent, len);
@@ -1815,7 +1869,7 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
         let root = &t.nodes[ROOT_NODE as usize];
         root.published.then_some(root.addr)
     }) {
-        return CanonicalKeys::new(addr as *mut ArrayHeader, 0, ROOT_NODE);
+        return weak_hit(addr, 0, ROOT_NODE);
     }
     let fresh = crate::array::js_array_alloc_canonical_keys(0, true, false);
     stamp_shared(fresh);
@@ -1825,11 +1879,7 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
             t.publish(ROOT_NODE, fresh as usize, true);
             t.own_backing(ROOT_NODE, 0);
         }
-        CanonicalKeys::new(
-            t.nodes[ROOT_NODE as usize].addr as *mut ArrayHeader,
-            0,
-            ROOT_NODE,
-        )
+        weak_hit(t.nodes[ROOT_NODE as usize].addr, 0, ROOT_NODE)
     })
 }
 

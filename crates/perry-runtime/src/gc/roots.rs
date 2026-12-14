@@ -547,6 +547,7 @@ pub extern "C" fn perry_ffi_gc_register_mutable_root_scanner_named(
     });
 }
 
+crate::cteval!(static);
 /// Register a writable, process-lifetime JSValue slot as a GC root.
 /// Called by codegen in module init functions. The producer initializes the
 /// word before registration and preserves its JSValue encoding on every write;
