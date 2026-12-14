@@ -53,9 +53,5 @@ pub(crate) fn ensure_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::app::scan_winui_app_gc_roots(visitor);
-    // `state.rs` is compiled INTO this crate via `#[path]`, so this crate has
-    // its own instance of `STATES` / `FOR_EACH_BINDINGS` / `ON_CHANGE_BINDINGS`
-    // that `perry-ui-windows`' scanner cannot reach.
-    crate::state::scan_windows_state_gc_roots(visitor);
     crate::widgets::scan_winui_widgets_gc_roots(visitor);
 }
