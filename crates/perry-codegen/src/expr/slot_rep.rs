@@ -180,7 +180,7 @@ pub(crate) enum SlotRep {
 /// `*mut ObjectHeader` locals held across its own ~1.15 MB of allocations, so
 /// under an 8 MB heap limit minor #0 landed in the middle of it. The closing
 /// comment re-verified `test_gap_repsel_ptr_shape_locals` at 10/10 on the
-/// evacuating arm and 3/3 under `PERRY_GC_ZEAL=1`, at 3.4x the movement level
+/// evacuating arm and 3/3 under GC stress, at 3.4x the movement level
 /// the crash was observed at. The entry arm now derives `allows_ptr_shape` from
 /// its knob like every other body (`expr/repsel_gates.rs`).
 ///

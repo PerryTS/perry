@@ -319,7 +319,7 @@ pub struct CompileOptions {
     pub namespace_member_origin_names: std::collections::HashMap<(String, String), String>,
     /// When true, `compile_module` returns the textual LLVM IR (`.ll`)
     /// as bytes instead of invoking `clang -c` to produce an object file.
-    /// Used by the bitcode-link path (`PERRY_LLVM_BITCODE_LINK=1`).
+    /// Used by whole-program LLVM bitcode linking.
     pub emit_ir_only: bool,
     /// Run the native-representation verifier after lowering. This is
     /// intentionally explicit because it checks compiler invariants and must

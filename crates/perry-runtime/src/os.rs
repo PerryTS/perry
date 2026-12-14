@@ -1530,7 +1530,6 @@ pub use os_network::js_os_network_interfaces;
 
 /// Get information about the current user
 /// Returns an object with username, uid, gid, shell, homedir
-/// TODO: Implement properly when dynamic object properties are supported
 #[unsafe(no_mangle)]
 pub extern "C" fn js_os_user_info() -> *mut ObjectHeader {
     js_os_user_info_impl(false)

@@ -1,5 +1,4 @@
-// Shared data types for the perry-codegen-arkts crate. Mechanically
-// split out of lib.rs (issue #1100). Pure code move.
+// Shared data types for the perry-codegen-arkts crate.
 use perry_hir::ir::Expr;
 
 // LocalId is `u32` upstream; re-import directly so we don't carry a

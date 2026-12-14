@@ -565,8 +565,7 @@ fn pool_atom_of(name: &[u8]) -> Option<*mut crate::StringHeader> {
 /// allocation path — for benchmarks like `object_create` (1M
 /// `new Point(...)` calls) the SHAPE_CACHE lookup was ~30ns/alloc.
 ///
-/// `#[inline]` lets the bitcode-link path
-/// (`PERRY_LLVM_BITCODE_LINK=1`) inline the entire body — including
+/// `#[inline]` lets whole-program LLVM bitcode linking inline the entire body — including
 /// the `arena_alloc_gc` call — into the user's `new ClassName()`
 /// site, eliminating function-call overhead from the hot loop.
 #[inline]
@@ -811,8 +810,7 @@ pub extern "C" fn js_build_class_keys_array(
 /// This allows dynamic property access (obj.field1) to work on class instances,
 /// not just object literals. Uses class_id as the shape_id for caching.
 ///
-/// Marked `#[inline]` so the LLVM bitcode-link path
-/// (`PERRY_LLVM_BITCODE_LINK=1`) can inline the body into hot
+/// Marked `#[inline]` so whole-program LLVM bitcode linking can inline the body into hot
 /// allocation loops, eliminating the function-call overhead and
 /// letting LLVM constant-fold the SHAPE_INLINE_CACHE slot index when
 /// `class_id` is a compile-time constant (which it always is at the

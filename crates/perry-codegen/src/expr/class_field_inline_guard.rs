@@ -519,8 +519,7 @@ pub(crate) fn emit_proven_shape_recheck(
 /// `@perry_class_guard_shape_*`, which `disable_class_field_inline_guard`
 /// overwrote with `u32::MAX` — a process switch saying "do not trust the
 /// shape". Its triggers were a prototype-level accessor on a declared field
-/// name, typed-feedback tracing, `PERRY_VERIFY_TYPED_INTACT` and the
-/// `PERRY_DISABLE_CLASS_FIELD_INLINE` knob. None of them changes the answer
+/// name, typed-feedback tracing and two environment knobs. None of them changes the answer
 /// this read gives: a class instance carries every declared field as an OWN
 /// data property from birth (the canonical keys array), and an own data
 /// property shadows any prototype accessor (scenario 3 of

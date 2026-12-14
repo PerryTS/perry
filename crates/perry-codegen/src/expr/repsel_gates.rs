@@ -199,7 +199,7 @@ impl RepselContextFlags {
             // `*mut ObjectHeader` locals across its own ~1.15 MB of
             // allocations. Its closing comment re-verified
             // `test_gap_repsel_ptr_shape_locals` at 10/10 on the evacuating arm
-            // and 3/3 under `PERRY_GC_ZEAL=1`, at 3.4x the movement level the
+            // and 3/3 under GC stress, at 3.4x the movement level the
             // crash was observed at.
             //
             // A gate whose stated reason is a closed bug reads as a live

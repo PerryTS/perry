@@ -483,13 +483,9 @@ fn main_inner() -> Result<()> {
     // overrides can disable this channel further.
     compat_reports::install_sink();
 
-    // Resolve the update policy ONCE, here, and use it at both hook sites.
-    //
-    // These used to ask `should_skip_check()` separately, and the notice site
-    // had its own cached-status fallback. Wiring a policy into only one of them
-    // leaves the other honouring the old rules — so a user who set
-    // `mode = "off"` would still get notices from the warm-cache path. One
-    // value, read once, is what makes "off" mean off.
+    // Resolve the update policy ONCE, here, and use it at both hook sites: two
+    // independent reads could disagree, and a user who set `mode = "off"` would
+    // still get notices from the warm-cache path.
     let is_update_cmd = matches!(cli.command, Some(Commands::Update(_)));
     let update_policy = update_policy::UpdatePolicy::resolve();
     let update_surface_active = !cli.quiet && !is_update_cmd && update_policy.is_active();

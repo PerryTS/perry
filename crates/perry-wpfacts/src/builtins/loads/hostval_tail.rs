@@ -280,7 +280,7 @@ pub(super) fn require_coercion_member(m: &mut Model, t: Tok, key: Key, dst: Node
     true
 }
 
-/// HOSTVAL what-if (env PERRY_HOSTVAL=1): a member of a host object the
+/// HOSTVAL what-if: a member of a host object the
 /// runtime makes reads the value the runtime's realm declaration gives it
 /// (realm-v1.json, generated from the `realm_decl!` sites of the runtime
 /// source: `process` at perry-runtime object/native_module.rs:860). A data

@@ -307,10 +307,10 @@ pub extern "C" fn js_perry_tui_exit() -> f64 {
 /// any state changed in the dispatch).
 ///
 /// Special-cases:
-/// - `\x09` (TAB) → calls `focus_next()` from the hooks module, then
+/// - `\x09` (TAB) → calls `js_perry_tui_focus_next()`, then
 ///   re-dispatches the byte to the user handler too. Matches ink: Tab
 ///   cycles focus AND the active widget can still observe it.
-/// - `ESC-[Z` (Shift-Tab) → calls `focus_previous()`, then dispatches.
+/// - `ESC-[Z` (Shift-Tab) → calls `js_perry_tui_focus_previous()`, then dispatches.
 pub fn drain_input() -> i32 {
     let bytes: Vec<u8> = {
         let mut q = match PENDING_BYTES.lock() {

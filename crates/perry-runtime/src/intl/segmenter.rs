@@ -160,8 +160,7 @@ crate::perry_thread_local! {
     /// -cache miss on every `.segment` / `.index` / `.input` read and one more
     /// descriptor in the shape table per segment. On the claude-code TUI,
     /// whose text measurement segments every string it renders, that was
-    /// 175,797 misses on `.segment` alone in one 400-character reply
-    /// (`PERRY_IC_DIAG`). One shared array per shape means one ShapeId for
+    /// 175,797 misses on `.segment` alone in one 400-character reply. One shared array per shape means one ShapeId for
     /// every segment record in the program.
     ///
     /// Per-thread and not process-global for the same reason the intern table

@@ -45,11 +45,8 @@ pub struct SecurityProfile {
 
 impl SecurityProfile {
     /// Parse a `security_opt: Vec<String>` from `ComposeService` into
-    /// the structured `SecurityProfile`. Pre-fix the engine had a
-    /// `// Could be parsed from security_opt` TODO and silently
-    /// dropped these fields — a security regression where users
-    /// thought they were hardening containers but the flags never
-    /// reached the runtime.
+    /// the structured `SecurityProfile`, so hardening flags reach the runtime
+    /// instead of being silently dropped.
     ///
     /// Recognised entries (compose-spec §service.security_opt):
     /// - `"seccomp=<path>"` / `"seccomp:<path>"` → `seccomp`

@@ -1414,7 +1414,7 @@ pub(super) fn visit_stack_map_root_slots(
         WalkerMode::Fast => visit_fast(index, visit),
         // `PERRY_STACKMAP_WALKER=verify` is a diagnostic setting: only the slot
         // the diagnostics installer fills can honour it. Uninstalled, it is
-        // ignored like `PERRY_GC_VERIFY` and the ordinary walk runs.
+        // ignored and the ordinary walk runs.
         WalkerMode::Verify => match VERIFY_WALK.get() {
             Some(verify_walk) => verify_walk(index, visit),
             None => visit_fast(index, visit),
