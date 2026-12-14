@@ -772,6 +772,22 @@ class SerialLane(Repo):
         self.assertEqual(code, 2)
         self.assertEqual(list(scratch.iterdir()), [])
 
+    def test_an_interrupted_batch_leaves_no_work_directory(self):
+        for name in ("test_a", "test_b"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
+        scratch = self.tmp / "scratch"
+        scratch.mkdir()
+
+        def interrupted(futures):
+            raise KeyboardInterrupt
+
+        with mock.patch.object(parity, "wait", interrupted), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_cli("--unpinned-oracle")
+        self.assertEqual(list(scratch.iterdir()), [])
+
 
 class Companions(unittest.TestCase):
     """A case that names a companion server's port gets that server, once per run."""

@@ -662,19 +662,23 @@ def cmd_run(args, root: Path) -> int:
                 chunk = serial[start:start + batch]
                 ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk
                          if compiles_ahead(cid, texts[cid], args.mode)}
-                # Every ahead compile settles first, so a failed one strands no work directory.
-                wait(ahead.values())
-                built = {cid: future.result() for cid, future in ahead.items()
-                         if future.exception() is None}
+                consumed = set()
                 try:
+                    # The whole batch settles before any case runs, and a
+                    # failed or interrupted batch still removes every build.
+                    wait(ahead.values())
                     for future in ahead.values():
                         future.result()
                     for cid, path in chunk:
-                        record(cid, *run_case(ctx, cid, path, built.pop(cid, None)))
+                        consumed.add(cid)
+                        record(cid, *run_case(ctx, cid, path, ahead[cid].result() if cid in ahead else None))
                 finally:
-                    for leftover in built.values():
-                        if leftover:
-                            shutil.rmtree(leftover[0], ignore_errors=True)
+                    for cid, future in ahead.items():
+                        future.cancel()
+                        if cid in consumed or future.cancelled() or future.exception() is not None:
+                            continue
+                        if future.result():
+                            shutil.rmtree(future.result()[0], ignore_errors=True)
     finally:
         for proc in companions:
             proc.kill()
