@@ -95,7 +95,8 @@ changed:
   content. A key that appears twice makes its later occurrence a new row, so
   keep keys unique. Any other key type compares by identity.
 - `render(item, index)` runs once per new key. `item` and `index` are
-  `State` values: when a key stays but its item (`!==`) or position changes,
+  `State` values: when a key stays but its item (`!==`, with `NaN` equal to
+  `NaN`) or position changes,
   the row's states are set and the bindings inside the row update; `render`
   does not run again.
   Annotate both parameters as `State<...>`: an unannotated parameter is read

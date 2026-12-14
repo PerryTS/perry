@@ -706,6 +706,15 @@ mod keyed_rows {
         );
     }
 
+    /// Items compare like `!==` except NaN: `-0` for `0` sets nothing.
+    #[test]
+    fn an_equal_item_sets_nothing() {
+        let (s, _) = start(&[0.0, f64::NAN]);
+        take_log();
+        state_set(s, array(&[-0.0, f64::NAN]));
+        assert_eq!(take_log(), Vec::<String>::new());
+    }
+
     #[test]
     fn appending_renders_only_the_new_row() {
         let (s, _) = start(&[10.0]);
@@ -837,5 +846,131 @@ mod keyed_rows {
         unsafe { js_state_set(string_value("keyed_items"), array(&[20.0])) };
         assert_eq!(take_log(), ["remove 92 101", "text 402 #0"]);
         assert_eq!(RENDERS.with(Cell::get), 2);
+    }
+
+    /// Replays the fake backend's insert/remove log onto `model`.
+    fn children_from(log: &[String], model: &mut Vec<i64>) {
+        for l in log {
+            let p: Vec<&str> = l.split(' ').collect();
+            match p[0] {
+                "insert" => {
+                    let w: i64 = p[2].parse().unwrap();
+                    let i: usize = p[3].parse().unwrap();
+                    model.retain(|x| *x != w);
+                    assert!(i <= model.len(), "insert index {i} > len {}", model.len());
+                    model.insert(i, w);
+                }
+                "remove" => {
+                    let w: i64 = p[2].parse().unwrap();
+                    model.retain(|x| *x != w);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// 400 random subset/permutation transitions: the backend order matches
+    /// the items and only new keys render.
+    #[test]
+    fn random_transitions_keep_backend_order_and_render_only_new_keys() {
+        let mut seed: u64 = 0x1234_5678_9abc_def1;
+        let mut rnd = move |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let (s, _) = start(&[]);
+        let mut model: Vec<i64> = Vec::new();
+        let mut prev_keys: Vec<u64> = Vec::new();
+        for _ in 0..400 {
+            let mut pool: Vec<u64> = (0..9).collect();
+            let n = rnd(10) as usize;
+            let mut keys = Vec::new();
+            while keys.len() < n.min(9) {
+                let i = rnd(pool.len() as u64) as usize;
+                keys.push(pool.swap_remove(i));
+            }
+            let items: Vec<f64> = keys.iter().map(|k| (k * 10 + rnd(10)) as f64).collect();
+            let fresh = keys.iter().filter(|k| !prev_keys.contains(k)).count() as u32;
+            RENDERS.with(|r| r.set(0));
+            take_log();
+            state_set(s, array(&items));
+            children_from(&take_log(), &mut model);
+            let want: Vec<i64> = keys.iter().map(|k| 100 + *k as i64).collect();
+            assert_eq!(model, want, "from {prev_keys:?} to {keys:?}");
+            assert_eq!(RENDERS.with(Cell::get), fresh);
+            prev_keys = keys;
+        }
+    }
+
+    thread_local! {
+        static NEXT: Cell<f64> = const { Cell::new(0.0) };
+        static TARGET: Cell<i64> = const { Cell::new(0) };
+        static FIRED: Cell<u32> = const { Cell::new(0) };
+        static MODE: Cell<u32> = const { Cell::new(0) };
+    }
+    /// onChange of a kept row's item: mode 1 re-enters `state_set` on the list,
+    /// mode 2 throws.
+    unsafe extern "C" fn chg(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
+        if FIRED.with(|f| {
+            f.set(f.get() + 1);
+            f.get()
+        }) == 1
+        {
+            match MODE.with(Cell::get) {
+                1 => state_set(TARGET.with(Cell::get), NEXT.with(Cell::get)),
+                2 => unsafe { js_throw_program_value(9.0) },
+                _ => {}
+            }
+        }
+        0.0
+    }
+
+    /// A `set` of the list from inside its own reconcile applies afterwards.
+    #[test]
+    fn reentrant_set_from_a_row_on_change_applies_after_the_pass() {
+        let (s, _) = start(&[10.0, 20.0, 30.0]);
+        // State 1 is the list; each row then creates its item and index (2, 3 for the first).
+        let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(chg, 1), 0);
+        state_on_change(2, boxed(change));
+        MODE.with(|m| m.set(1));
+        TARGET.with(|t| t.set(s));
+        NEXT.with(|n| n.set(array(&[30.0, 15.0, 40.0])));
+        FIRED.with(|f| f.set(0));
+        let mut model = vec![101, 102, 103];
+        take_log();
+        state_set(s, array(&[10.0 + 1.0, 30.0, 20.0]));
+        children_from(&take_log(), &mut model);
+        assert_eq!(model, vec![103, 101, 104], "{model:?}");
+    }
+
+    /// A throw from a kept row's onChange during the pass removes the rows,
+    /// and the next `set` renders them afresh.
+    #[test]
+    fn throwing_row_on_change_removes_rows_and_the_next_set_recovers() {
+        let (s, _) = start(&[10.0, 20.0, 30.0]);
+        let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(chg, 1), 0);
+        state_on_change(2, boxed(change));
+        MODE.with(|m| m.set(2));
+        FIRED.with(|f| f.set(0));
+        take_log();
+        struct Set(i64, f64);
+        unsafe extern "C-unwind" fn body(raw: *mut std::ffi::c_void) {
+            let set = unsafe { &*raw.cast::<Set>() };
+            state_set(set.0, set.1);
+        }
+        let mut set = Set(s, array(&[11.0, 30.0, 20.0]));
+        let threw = unsafe { js_trap_call(body, (&raw mut set).cast()) };
+        assert_eq!(threw, 1);
+        unsafe { js_clear_exception() };
+        let mut model = vec![101, 102, 103];
+        children_from(&take_log(), &mut model);
+        assert!(model.is_empty(), "rows left after throw: {model:?}");
+        RENDERS.with(|r| r.set(0));
+        state_set(s, array(&[10.0, 20.0, 30.0]));
+        children_from(&take_log(), &mut model);
+        assert_eq!(model, vec![101, 102, 103]);
+        assert_eq!(RENDERS.with(Cell::get), 3);
     }
 }

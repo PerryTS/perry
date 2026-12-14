@@ -20,6 +20,7 @@ unsafe extern "C" {
     fn js_array_is_array(value: f64) -> f64;
     fn js_trap_call(body: unsafe extern "C-unwind" fn(*mut c_void), ctx: *mut c_void) -> i32;
     fn js_get_exception() -> f64;
+    fn js_jsvalue_same_value_zero(a: f64, b: f64) -> i32;
     fn js_clear_exception();
 }
 
@@ -403,7 +404,7 @@ fn pass(work: &mut Work) {
                 work.new_rows.push(row);
                 let row = &work.new_rows[work.new_rows.len() - 1];
                 let (item_state, index_state, widget) = (row.item, row.index, row.widget);
-                if state_get(item_state).to_bits() != item.to_bits() {
+                if unsafe { js_jsvalue_same_value_zero(state_get(item_state), item) } == 0 {
                     state_set(item_state, item);
                 }
                 if state_get(index_state) != pos as f64 {
