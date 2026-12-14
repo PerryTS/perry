@@ -37,9 +37,9 @@ pub(crate) fn switch(handle: i64) -> Option<GlobalRef> {
     TOGGLE_SWITCHES.with(|switches| switches.borrow().get(&handle).cloned())
 }
 
-/// Drop the switches of the handles after `handle`, which later widgets reuse.
-pub(crate) fn forget_after(handle: i64) {
-    TOGGLE_SWITCHES.with(|switches| switches.borrow_mut().retain(|h, _| *h <= handle));
+/// Drop the switch of a released Toggle.
+pub(crate) fn forget(handle: i64) {
+    TOGGLE_SWITCHES.with(|switches| switches.borrow_mut().remove(&handle));
 }
 
 /// Create a Switch with a label and onChange callback.
