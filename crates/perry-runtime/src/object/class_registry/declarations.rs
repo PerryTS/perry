@@ -65,7 +65,8 @@ pub struct ClassMemberDecl {
     pub param_count: u32,
     pub kind: u8,
     pub flags: u8,
-    /// A setter's spec `.length`, or -1 when none was recorded.
+    /// A setter's spec `.length`; in a record ([`CLASS_DECL_RECORD`]) also a
+    /// method's. -1 when none was recorded.
     pub set_length: i16,
 }
 
@@ -85,12 +86,20 @@ pub const CLASS_DECL_DECLARED: u32 = 16;
 /// have equal names exactly when their `name` pointers are equal. Without it
 /// (a native or hand-built declaration) names compare by bytes.
 pub const CLASS_DECL_NAMES_POOLED: u32 = 32;
+/// R-CLASS-RECORD-STATIC: the declaration is the class's static record, as
+/// only codegen emits it. The class id is registered by the declaration
+/// itself, [`ClassDeclaration::length`] is the class `.length`, each named
+/// method member's `definition_order` is its string member order and its
+/// `set_length` slot its spec `.length` (when that fits the slot). Module init
+/// makes none of those registrations; the run-time tables hold only what the
+/// program changes later, and their entries win over the record.
+pub const CLASS_DECL_RECORD: u32 = 64;
 const CLASS_DECL_ROLE_MASK: u32 = CLASS_DECL_ANONYMOUS | CLASS_DECL_DECLARED;
 
 /// A class's instance members, in definition order, the compiler's candidate
 /// shape for its prototype birth (0 for none) and summary flags. Layout
 /// shared with codegen
-/// (`{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr }`).
+/// (`{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32 }`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ClassDeclaration {
@@ -116,6 +125,9 @@ pub struct ClassDeclaration {
     /// (its length is the record count), or null. The prototype's birth
     /// links it instead of growing a list key by key.
     pub prototype_image_keys: *mut crate::array::ArrayHeader,
+    /// The class `.length` when [`CLASS_DECL_RECORD`] is set, else 0 and unread.
+    pub length: u32,
+    pub reserved: u32,
 }
 
 // SAFETY: image constants (or leaked test copies): never written after
@@ -146,6 +158,8 @@ impl ClassDeclaration {
             default_derived_initializer: std::ptr::null(),
             prototype_keys: std::ptr::null(),
             prototype_image_keys: std::ptr::null_mut(),
+            length: 0,
+            reserved: 0,
         }
     }
 
@@ -155,6 +169,51 @@ impl ClassDeclaration {
             flags: CLASS_DECL_ANONYMOUS,
             ..Self::native(&[])
         }
+    }
+
+    /// The compiler's static class record ([`CLASS_DECL_RECORD`]).
+    #[inline]
+    pub(crate) fn is_record(&self) -> bool {
+        self.flags & CLASS_DECL_RECORD != 0
+    }
+
+    /// The record's string member order of instance member `name`: the least
+    /// definition order of the named method members (a later duplicate
+    /// redefines the property without moving it). `None` when this is no
+    /// record or no named method is called `name`.
+    pub(crate) fn record_method_order(&self, name: &[u8]) -> Option<u32> {
+        if !self.is_record() {
+            return None;
+        }
+        let members = self.members();
+        let mut order: Option<u32> = None;
+        for i in 0..members.len() {
+            let m = &members[i];
+            if m.is_method() && m.name_bytes() == Some(name) {
+                order = Some(order.map_or(m.definition_order, |o| o.min(m.definition_order)));
+            }
+        }
+        order
+    }
+
+    /// The record's spec `.length` of instance method `name`: the installed
+    /// one (the latest definition), when the record carries it.
+    pub(crate) fn record_method_bind_length(&self, name: &[u8]) -> Option<u32> {
+        if !self.is_record() {
+            return None;
+        }
+        let members = self.members();
+        let mut best: Option<(u32, Option<u32>)> = None;
+        for i in 0..members.len() {
+            let m = &members[i];
+            if m.is_method()
+                && m.name_bytes() == Some(name)
+                && best.is_none_or(|(order, _)| m.definition_order >= order)
+            {
+                best = Some((m.definition_order, m.set_length()));
+            }
+        }
+        best.and_then(|(_, length)| length)
     }
 
     pub(crate) fn is_anonymous(&self) -> bool {
@@ -1390,6 +1449,8 @@ fn test_declare_member_with(
         default_derived_initializer: std::ptr::null(),
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
+        length: 0,
+        reserved: 0,
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1466,6 +1527,8 @@ pub(crate) fn test_declare_computed_member(
         default_derived_initializer: std::ptr::null(),
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
+        length: 0,
+        reserved: 0,
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1509,6 +1572,8 @@ pub(crate) fn test_declare_birth_layout(class_id: u32, identity: u32, word: u32)
         default_derived_initializer: std::ptr::null(),
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
+        length: 0,
+        reserved: 0,
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1546,6 +1611,8 @@ pub(crate) fn test_set_method_entry(class_id: u32, name: &str, entry: usize) {
         default_derived_initializer: std::ptr::null(),
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
+        length: 0,
+        reserved: 0,
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index

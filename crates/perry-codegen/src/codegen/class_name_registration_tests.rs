@@ -198,3 +198,72 @@ fn local_subclass_resolves_its_imported_parent_alias() {
     assert_eq!(registrations.len(), 1, "{registrations:?}");
     assert!(registrations[0].contains("i32 43, i32 42"));
 }
+
+/// R-CLASS-RECORD-STATIC: a local class's declaration constant is its static
+/// record. It carries the record flag, the class `.length` and each method's
+/// spec length; module init registers neither the id, the length, the
+/// method's string member order nor its bind length.
+#[test]
+fn a_local_class_declaration_is_its_static_record() {
+    let mut module = Module::new("record.ts");
+    let mut class = local_class(42, "Rec");
+    let mut next_local = 0;
+    let mut param = |name: &str, default: bool| {
+        next_local += 1;
+        perry_hir::Param {
+            id: next_local,
+            name: name.to_string(),
+            ty: perry_hir::types::Type::Any,
+            default: default.then(|| perry_hir::Expr::Number(1.0)),
+            decorators: Vec::new(),
+            is_rest: false,
+            arguments_object: None,
+            byte_offset: 0,
+        }
+    };
+    let function = |id: u32, name: &str, params: Vec<perry_hir::Param>| perry_hir::Function {
+        id,
+        byte_offset: 0,
+        name: name.to_string(),
+        type_params: Vec::new(),
+        params,
+        return_type: perry_hir::types::Type::Any,
+        body: Vec::new(),
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        construct_only: false,
+        is_exported: false,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+        was_plain_async: false,
+        was_unrolled: false,
+    };
+    let ctor_params = vec![param("a", false), param("b", false), param("c", true)];
+    let method_params = vec![param("x", false), param("y", true)];
+    class.constructor = Some(function(899, "constructor", ctor_params));
+    class.methods.push(function(900, "m", method_params));
+    module.classes.push(class);
+    let ir = ir(&module, Vec::new());
+    for call in [
+        "js_register_class_id(i32 42",
+        "js_register_class_length(i32 42",
+        "js_register_class_string_member_order(i64 42",
+        "js_register_class_method_bind_length(i64 42",
+    ] {
+        assert!(!ir.contains(call), "recorded, not registered: {call}");
+    }
+    let decl = ir
+        .lines()
+        .find(|l| l.starts_with("@__perry_class_decl_42 = "))
+        .expect("declaration constant");
+    assert!(decl.ends_with("i32 2, i32 0 }"), "length 2 in the record: {decl}");
+    let values = decl.split(" } { ").nth(1).expect("constant value");
+    let flags: u32 = values.split(", ").nth(3).unwrap().trim_start_matches("i32 ").parse().unwrap();
+    assert_ne!(flags & 64, 0, "record flag: {decl}");
+    let members = ir
+        .lines()
+        .find(|l| l.starts_with("@__perry_class_decl_members_42 = "))
+        .expect("member records");
+    assert!(members.contains("i32 900, i32 2, i8 0, i8 4, i16 1 }"), "spec length 1: {members}");
+}

@@ -1193,21 +1193,27 @@ pub(crate) fn lookup_static_method_owner_bytes(
 pub(crate) fn class_method_bind_length_bytes(class_id: u32, name: &[u8]) -> Option<u32> {
     // Exact spec length (default-aware) when codegen recorded it; walk the
     // parent chain so an inherited method's `.length` resolves too.
+    // R-CLASS-RECORD-STATIC: the table holds run-time registrations; a
+    // class's static record carries its declared methods' lengths.
     if let Ok(guard) = CLASS_METHOD_BIND_LENGTHS.read() {
-        if let Some(map) = guard.as_ref() {
-            let mut cid = class_id;
-            let mut depth = 0usize;
-            while cid != 0 && depth < 32 {
-                if let Some(&len) = map.get(&(cid, name.to_vec())) {
-                    return Some(len);
+        let map = guard.as_ref();
+        let mut cid = class_id;
+        let mut depth = 0usize;
+        while cid != 0 && depth < 32 {
+            if let Some(&len) = map.and_then(|map| map.get(&(cid, name.to_vec()))) {
+                return Some(len);
+            }
+            if let Some(len) = super::declarations::class_declaration(cid)
+                .and_then(|decl| decl.record_method_bind_length(name))
+            {
+                return Some(len);
+            }
+            match get_parent_class_id(cid) {
+                Some(p) if p != 0 && p != cid => {
+                    cid = p;
+                    depth += 1;
                 }
-                match get_parent_class_id(cid) {
-                    Some(p) if p != 0 && p != cid => {
-                        cid = p;
-                        depth += 1;
-                    }
-                    _ => break,
-                }
+                _ => break,
             }
         }
     }
