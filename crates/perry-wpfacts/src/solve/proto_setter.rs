@@ -9,7 +9,8 @@
 //! definition: `defineProperty`, `JSON.parse`'s CreateDataProperty), a
 //! chain ending at `null` before `%Object.prototype%`, an inherited data
 //! `"__proto__"`, or a removed or redefined accessor makes the store write
-//! an own (enumerable) data property.
+//! an own (enumerable) data property. Under DEC 250 the last two never
+//! happen on a locked built-in prototype (`perry_abi::lock`).
 
 use crate::model::*;
 
@@ -22,13 +23,16 @@ impl Model {
     /// `%Object.prototype%`, a built-in prototype, a literal shape's own
     /// prototype (no member, no parent: OrdinaryObjectCreate with
     /// `%Object.prototype%`, 13.2.5.4), or such a literal in turn, none of
-    /// them `null`; nothing deleted or redefined `__proto__` on a built-in
-    /// prototype (`reshaped_keys`). Filed by `realm_set_skip`;
+    /// them `null`. A built-in prototype (`TokKind::ObjectProto`) ends the
+    /// lookup at the accessor whatever the program reshaped: DEC 250 refuses
+    /// every delete or redefine of `%Object.prototype%`'s `__proto__` and
+    /// every add of an own `"__proto__"` to a locked built-in prototype
+    /// (`perry_abi::lock::LockKey::Proto`), so no write reaches either. A
+    /// runtime prototype (`TokKind::NativeProto`) is not locked: through one,
+    /// a deleted or redefined key (`reshaped_any`, `reshaped_keys`) may be an
+    /// own `"__proto__"` there. Filed by `realm_set_skip`;
     /// `settle_realm_set` re-checks it as the solve grows.
     pub(crate) fn proto_setter_sure(&self, t: Tok, a: Atom) -> bool {
-        if self.reshaped_any || self.reshaped_keys.contains(&a) {
-            return false;
-        }
         let mut seen: Vec<Tok> = Vec::new();
         let mut work = vec![t];
         while let Some(o) = work.pop() {
@@ -39,7 +43,11 @@ impl Model {
             match self.toks[o as usize] {
                 // The accessor is its own: the lookup stops here.
                 TokKind::ObjectProto => continue,
-                TokKind::NativeProto(..) => {}
+                TokKind::NativeProto(..) => {
+                    if self.reshaped_any || self.reshaped_keys.contains(&a) {
+                        return false;
+                    }
+                }
                 TokKind::Obj(tm, _) => {
                     if !self.literal_tmpl(tm)
                         || self.is_escaped(o)

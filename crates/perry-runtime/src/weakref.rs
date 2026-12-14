@@ -392,7 +392,7 @@ pub(crate) fn weak_target_is_immortal(ptr: usize) -> bool {
         // The old predicate: only a well-known symbol was kept.
         return crate::symbol::is_well_known_symbol(ptr);
     }
-    crate::value::addr_class::realm::is_image_object(ptr) || crate::symbol::in_symbol_space(ptr)
+    crate::gc::image_cells::is_image_cell(ptr) || crate::symbol::in_symbol_space(ptr)
 }
 
 pub(crate) fn weak_target_should_clear(

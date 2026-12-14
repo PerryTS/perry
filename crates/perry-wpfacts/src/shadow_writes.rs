@@ -10,6 +10,11 @@
 //! that may write any key, ⊤ stores into escaped objects, relinks); a class
 //! the solver does not own (another unit's, an unsettled parent) gets no
 //! entry, which is no proof.
+//!
+//! Two name lists are program-wide, not per class: the keys a write
+//! through ⊤ may give an escaped object, and the numeric prototype keys a
+//! number-only key may name (`ShadowLists`, held once in `ProgramFacts`). A
+//! class side that receives one holds a bit (`*_top`, `*_num`), not a copy.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,18 +26,74 @@ use crate::pts::FxHashMap;
 pub struct ShadowWrites {
     /// Keys some write may give an instance (an object whose class id this is).
     pub inst_names: BTreeSet<String>,
+    /// An instance may be escaped: every key of `ShadowLists::top` may be
+    /// written on it too.
+    pub inst_top: bool,
+    /// A number-only key store may write an instance: every key of
+    /// `ShadowLists::num` may be written on it too.
+    pub inst_num: bool,
     /// Why an instance may gain any key or a new [[Prototype]].
     pub inst_any: Option<String>,
     /// Keys some write may give, change or delete on the class prototype
     /// after the class definition.
     pub proto_names: BTreeSet<String>,
+    /// The prototype may be escaped: every key of `ShadowLists::top` too.
+    pub proto_top: bool,
+    /// A number-only key store may write the prototype: every key of
+    /// `ShadowLists::num` too.
+    pub proto_num: bool,
     /// Why the prototype may gain, change or lose any key.
     pub proto_any: Option<String>,
     /// Why the prototype's [[Prototype]] may change.
     pub proto_relinked: Option<String>,
 }
 
+/// The program-wide name lists of `ShadowWrites` (`ProgramFacts::shadow_lists`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ShadowLists {
+    /// The keys a store or delete through ⊤ may write on an escaped object
+    /// (`Model::top_stored` names and `Model::top_reshaped_keys`).
+    pub top: BTreeSet<String>,
+    /// The prototype keys a store under a number-only key may name (the
+    /// numeric ones, `Model::numeric_atom`).
+    pub num: BTreeSet<String>,
+}
+
 impl ShadowWrites {
+    /// Some write may give an instance the key `m` by name.
+    pub fn inst_named(&self, lists: &ShadowLists, m: &str) -> bool {
+        self.inst_names.contains(m)
+            || (self.inst_top && lists.top.contains(m))
+            || (self.inst_num && lists.num.contains(m))
+    }
+
+    /// Some write may give, change or delete the key `m` on the prototype by
+    /// name.
+    pub fn proto_named(&self, lists: &ShadowLists, m: &str) -> bool {
+        self.proto_names.contains(m)
+            || (self.proto_top && lists.top.contains(m))
+            || (self.proto_num && lists.num.contains(m))
+    }
+
+    /// The record with the program-wide lists written out into its names
+    /// (unit tests read the fields).
+    #[cfg(test)]
+    pub(crate) fn with_lists(&self, lists: &ShadowLists) -> ShadowWrites {
+        let mut w = self.clone();
+        for (on, list) in [(w.inst_top, &lists.top), (w.inst_num, &lists.num)] {
+            if on {
+                w.inst_names.extend(list.iter().cloned());
+            }
+        }
+        for (on, list) in [(w.proto_top, &lists.top), (w.proto_num, &lists.num)] {
+            if on {
+                w.proto_names.extend(list.iter().cloned());
+            }
+        }
+        (w.inst_top, w.inst_num, w.proto_top, w.proto_num) = (false, false, false, false);
+        w
+    }
+
     fn any(slot: &mut Option<String>, why: impl FnOnce() -> String) {
         if slot.is_none() {
             *slot = Some(why());
@@ -40,10 +101,10 @@ impl ShadowWrites {
     }
 }
 
-pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
+pub(crate) fn shadow_writes(m: &Model) -> (BTreeMap<u32, ShadowWrites>, ShadowLists) {
     let mut out: BTreeMap<u32, ShadowWrites> = BTreeMap::new();
     if m.unit_mode {
-        return out;
+        return (out, ShadowLists::default());
     }
     // The names a computed key may stand for that matter here: the keys of
     // the class prototypes.
@@ -73,7 +134,7 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
     let atom = |a: crate::model::Atom| m.atoms[a as usize].clone();
     // The prototype keys a store under a number-only key may name: the
     // numeric ones (`Model::numeric_atom`: a Number's ToString form).
-    let num_names: Vec<String> = proto_keys
+    let num_names: BTreeSet<String> = proto_keys
         .iter()
         .filter(|&&a| m.numeric_atom(a))
         .map(|&a| atom(a))
@@ -92,15 +153,23 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
             _ => None,
         }
     };
-    // What a write into ⊤ may do to an escaped object.
-    let top_names: Vec<String> = m.top_stored.iter().flatten().map(|&a| atom(a)).collect();
+    // What a write into ⊤ may do to an escaped object: its named keys
+    // (stored or deleted) are one program list.
+    let top_names: BTreeSet<String> = m
+        .top_stored
+        .iter()
+        .flatten()
+        .chain(m.top_reshaped_keys.iter())
+        .map(|&a| atom(a))
+        .collect();
     let top_any = m.top_stored.contains(&None);
-    let top_deleted: Vec<String> = m.top_reshaped_keys.iter().map(|&a| atom(a)).collect();
     let top_given = m.native_given.iter().any(|&(t, _)| t == TOP);
-    // One object's blockers (`names`, `any`); `relinked` its [[Prototype]].
+    // One object's blockers (`names`, `top`: the ⊤ list, `any`); `relinked`
+    // its [[Prototype]].
     let object = |t: u32,
                   escaped_class: bool,
                   names: &mut BTreeSet<String>,
+                  top: &mut bool,
                   any: &mut Option<String>,
                   relinked: &mut Option<String>| {
         if let Some(keys) = m.accessor_keys.get(&t) {
@@ -127,8 +196,7 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
             ShadowWrites::any(relinked, || "relink".to_string());
         }
         if escaped_class || m.is_escaped(t) {
-            names.extend(top_names.iter().cloned());
-            names.extend(top_deleted.iter().cloned());
+            *top = true;
             if top_any {
                 ShadowWrites::any(any, || "top store under a computed key".to_string());
             }
@@ -189,12 +257,12 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
                 let (inst, proto) = (objs & 1 != 0, objs & 4 != 0);
                 // A number-only key (every application on the template, or
                 // the site's own key) writes the numeric names only.
-                let names = if numeric_key(s) || objs & 8 == 0 {
-                    Some(num_names.clone())
-                } else {
-                    named_by(k)
-                };
-                match names {
+                if numeric_key(s) || objs & 8 == 0 {
+                    w.inst_num |= inst;
+                    w.proto_num |= proto;
+                    continue;
+                }
+                match named_by(k) {
                     Some(ns) => {
                         if inst {
                             w.inst_names.extend(ns.iter().cloned());
@@ -223,11 +291,19 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
                 }
             }
         }
-        let (mut names, mut any, mut relinked) = (BTreeSet::new(), None, None);
+        let (mut names, mut top, mut any, mut relinked) = (BTreeSet::new(), false, None, None);
         for &t in insts.get(&tm).map(|v| v.as_slice()).unwrap_or(&[]) {
-            object(t, escaped_class, &mut names, &mut any, &mut relinked);
+            object(
+                t,
+                escaped_class,
+                &mut names,
+                &mut top,
+                &mut any,
+                &mut relinked,
+            );
         }
         w.inst_names.extend(names);
+        w.inst_top |= top;
         if let Some(r) = relinked {
             ShadowWrites::any(&mut w.inst_any, || format!("instance {r}"));
         }
@@ -235,9 +311,17 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
             ShadowWrites::any(&mut w.inst_any, || a);
         }
         if let Some(&p) = m.tok_index.get(&TokKind::Proto(tm)) {
-            let (mut names, mut any, mut relinked) = (BTreeSet::new(), None, None);
-            object(p, escaped_class, &mut names, &mut any, &mut relinked);
+            let (mut names, mut top, mut any, mut relinked) = (BTreeSet::new(), false, None, None);
+            object(
+                p,
+                escaped_class,
+                &mut names,
+                &mut top,
+                &mut any,
+                &mut relinked,
+            );
             w.proto_names.extend(names);
+            w.proto_top |= top;
             if let Some(a) = any {
                 ShadowWrites::any(&mut w.proto_any, || a);
             }
@@ -268,6 +352,10 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
             let w = out.get_mut(&id).expect("present");
             w.inst_names.extend(other.inst_names);
             w.proto_names.extend(other.proto_names);
+            w.inst_top |= other.inst_top;
+            w.inst_num |= other.inst_num;
+            w.proto_top |= other.proto_top;
+            w.proto_num |= other.proto_num;
             for (slot, why) in [
                 (&mut w.inst_any, other.inst_any),
                 (&mut w.proto_any, other.proto_any),
@@ -287,5 +375,9 @@ pub(crate) fn shadow_writes(m: &Model) -> BTreeMap<u32, ShadowWrites> {
             }
         }
     }
-    out
+    let lists = ShadowLists {
+        top: top_names,
+        num: num_names,
+    };
+    (out, lists)
 }

@@ -173,7 +173,7 @@ pub(crate) unsafe fn object_alloc_null_proto_with_key_attrs_room<const ROOM: u32
     entries: &[(&str, f64)],
     attrs: &[u8],
 ) -> *mut ObjectHeader {
-    object_alloc_null_proto_with_key_attrs_sized::<ROOM>(entries, attrs, entries.len() as u32)
+    object_alloc_with_key_attrs_sized::<ROOM>(entries, attrs, entries.len() as u32, true)
 }
 
 /// The same canonical birth with a bounded inline prefix. Remaining fixed
@@ -187,16 +187,18 @@ pub(crate) unsafe fn object_alloc_null_proto_with_key_attrs_and_inline(
     attrs: &[u8],
     inline: u32,
 ) -> *mut ObjectHeader {
-    object_alloc_null_proto_with_key_attrs_sized::<0>(entries, attrs, inline)
+    object_alloc_with_key_attrs_sized::<0>(entries, attrs, inline, true)
 }
 
 /// The canonical birth with `inline` live inline keys in storage of
-/// `inline + ROOM` inline slots.
+/// `inline + ROOM` inline slots. `born_null` names a null [[Prototype]];
+/// otherwise the object is an ordinary `%Object.prototype%` record.
 #[inline(always)]
-unsafe fn object_alloc_null_proto_with_key_attrs_sized<const ROOM: u32>(
+unsafe fn object_alloc_with_key_attrs_sized<const ROOM: u32>(
     entries: &[(&str, f64)],
     attrs: &[u8],
     inline: u32,
+    born_null: bool,
 ) -> *mut ObjectHeader {
     debug_assert!(inline <= entries.len() as u32);
     debug_assert!(attrs.is_empty() || attrs.len() == entries.len());
@@ -204,7 +206,11 @@ unsafe fn object_alloc_null_proto_with_key_attrs_sized<const ROOM: u32>(
     let count = entries.len() as u32;
     if count == 0 {
         // The same ordinary birth the keyed path below marks.
-        return js_object_alloc_null_proto_ordinary(0);
+        return if born_null {
+            js_object_alloc_null_proto_ordinary(0)
+        } else {
+            js_object_alloc_plain(0)
+        };
     }
     // Under suppression the unpublished bag cannot move or be traced before
     // its final keys and live bound are stamped. Publish no empty predecessor.
@@ -244,7 +250,11 @@ unsafe fn object_alloc_null_proto_with_key_attrs_sized<const ROOM: u32>(
         }
         canonical_keys::canonicalize(&proof, list, count)
     };
-    super::set_object_keys_with_live_born_null(obj, canonical.view(), inline);
+    if born_null {
+        super::set_object_keys_with_live_born_null(obj, canonical.view(), inline);
+    } else {
+        super::set_object_keys_with_live(obj, canonical.view(), inline);
+    }
     // The shape's keys are an external child edge. A previously traced
     // newborn bag can acquire this edge while incremental marking is active.
     crate::gc::runtime_shade_external_edge(
@@ -271,6 +281,118 @@ unsafe fn object_alloc_null_proto_with_key_attrs_sized<const ROOM: u32>(
         }
     }
     obj
+}
+
+/// R-LIT-ACCESSOR: a fresh object literal whose keys are all static and
+/// some of which are accessors (`{ a, get x() {}, b }`), born with its final
+/// key list in source order, accessor attributes included, instead of one
+/// key-add and one attribute transition per key. `packed_keys` is the
+/// NUL-separated key list; `kinds` holds one byte per key: `d` a data key,
+/// `g`/`s`/`b` an accessor with a getter, a setter, or both. Accessors are
+/// enumerable and configurable, as a literal defines them. Every slot is
+/// `undefined` (an accessor slot without a pair reads as neither half) until
+/// the caller fills it: data slots by index (`js_object_set_field`), accessor
+/// slots by [`js_object_literal_store_accessor`]. The object is unobservable
+/// until the caller has filled every slot.
+///
+/// # Safety
+/// `packed_keys` holds `count` distinct ASCII keys, none an array index or
+/// `__proto__`; `kinds` holds `count` bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_object_alloc_literal_key_attrs(
+    packed_keys: *const u8,
+    packed_keys_len: u32,
+    kinds: *const u8,
+    count: u32,
+) -> *mut ObjectHeader {
+    let _birth = crate::gc::GcSuppressScope::new();
+    let bytes = std::slice::from_raw_parts(packed_keys, packed_keys_len as usize);
+    let names = crate::object::packed_key_names(bytes);
+    debug_assert_eq!(names.len(), count as usize);
+    let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
+    let entries: Vec<(&str, f64)> = names
+        .iter()
+        .map(|name| (std::str::from_utf8_unchecked(name), undefined))
+        .collect();
+    let attrs: Vec<u8> = std::slice::from_raw_parts(kinds, count as usize)
+        .iter()
+        .map(|kind| {
+            use super::key_attrs::{ENTRY_ACCESSOR, ENTRY_HAS_GET, ENTRY_HAS_SET};
+            match kind {
+                b'g' => ENTRY_ACCESSOR | ENTRY_HAS_GET,
+                b's' => ENTRY_ACCESSOR | ENTRY_HAS_SET,
+                b'b' => ENTRY_ACCESSOR | ENTRY_HAS_GET | ENTRY_HAS_SET,
+                _ => 0,
+            }
+        })
+        .collect();
+    object_alloc_with_key_attrs_sized::<0>(&entries, &attrs, count, false)
+}
+
+/// Install one half (or both) of a literal accessor in the slot of its key
+/// at position `pos` of a [`js_object_alloc_literal_key_attrs`] newborn.
+/// An `undefined` half keeps the half already in the slot (`{ get x() {},
+/// set x(v) {} }` defines the two halves one after the other). Each closure
+/// is bound to the object as its `this`, as `js_object_define_accessor` does.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_object_literal_store_accessor(
+    obj: *mut ObjectHeader,
+    pos: u32,
+    getter: f64,
+    setter: f64,
+) {
+    unsafe {
+        let undef = crate::value::TAG_UNDEFINED;
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let obj_handle = scope.root_raw_mut_ptr(obj);
+        let getter = scope.root_nanbox_f64(getter);
+        let setter = scope.root_nanbox_f64(setter);
+        let existing = {
+            let obj = obj_handle.get_raw_mut_ptr::<ObjectHeader>();
+            let (keys, live) = object_keys_and_live_slot_count(obj);
+            let slot = super::key_attrs::key_storage_slot(keys.arr(), pos);
+            super::accessor_pair::pair_of_value(
+                super::field_get_set::object_field_at_with_live(obj, slot, live).bits(),
+            )
+            .unwrap_or_default()
+        };
+        let existing_get = scope.root_nanbox_u64(existing.get);
+        let existing_set = scope.root_nanbox_u64(existing.set);
+        let get_bits = if getter.get_nanbox_u64() == undef {
+            existing_get.get_nanbox_u64()
+        } else {
+            crate::closure::clone_closure_rebind_this(
+                getter.get_nanbox_u64(),
+                crate::value::js_nanbox_pointer(obj_handle.get_raw_mut_ptr::<ObjectHeader>() as i64),
+            )
+        };
+        let get_bits = scope.root_nanbox_u64(get_bits);
+        let set_bits = if setter.get_nanbox_u64() == undef {
+            existing_set.get_nanbox_u64()
+        } else {
+            crate::closure::clone_closure_rebind_this(
+                setter.get_nanbox_u64(),
+                crate::value::js_nanbox_pointer(obj_handle.get_raw_mut_ptr::<ObjectHeader>() as i64),
+            )
+        };
+        let set_bits = scope.root_nanbox_u64(set_bits);
+        let pair = super::accessor_pair::pair_new(super::accessor_pair::Accessor {
+            get: get_bits.get_nanbox_u64(),
+            set: set_bits.get_nanbox_u64(),
+            ..Default::default()
+        });
+        let obj = obj_handle.get_raw_mut_ptr::<ObjectHeader>();
+        let (keys, _) = object_keys_and_live_slot_count(obj);
+        let slot = super::key_attrs::key_storage_slot(keys.arr(), pos);
+        let slot_addr =
+            crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj)).add(slot as usize) as usize;
+        crate::gc::runtime_store_object_jsvalue_slot(
+            obj as usize,
+            slot_addr,
+            slot as usize,
+            crate::value::js_nanbox_pointer(pair as i64).to_bits(),
+        );
+    }
 }
 
 /// Allocate a class instance's storage while the caller holds `keys` — a keys
@@ -612,6 +734,7 @@ pub extern "C" fn js_object_alloc_class_inline_keys_stamped(
     )
 }
 
+crate::cteval!(static);
 /// Build (or fetch from SHAPE_CACHE) the keys_array for a class.
 /// Called ONCE per class at module init time; the resulting pointer
 /// is cached in a per-class global by the codegen and then passed

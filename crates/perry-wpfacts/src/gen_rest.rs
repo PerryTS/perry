@@ -875,8 +875,7 @@ impl<'a> Gen<'a> {
             | Expr::BufferEquals { .. }
             | Expr::MapSize(..)
             | Expr::ProxyRevoke(..)
-            | Expr::WebAssemblyValidate(..)
-            | Expr::ProcessEmitWarning(..) => {
+            | Expr::WebAssemblyValidate(..) => {
                 // The runtime reads named keys or elements of these operands
                 // (`raw`, a path object's parts, a file URL, an Error, a
                 // spread's elements) or takes a buffer; each is its own model.
@@ -908,6 +907,13 @@ impl<'a> Gen<'a> {
             Expr::CryptoRandomBytes(size) => self
                 .declared_member_call(fx, "node:crypto.randomBytes", &[size])
                 .expect("crypto.randomBytes is declared at its runtime body"),
+            // `process.emitWarning(w, ..)` the HIR names directly: a call of
+            // that member, whose effects the runtime declares at its body.
+            Expr::ProcessEmitWarning(args) => {
+                let args: Vec<&Expr> = args.iter().collect();
+                self.declared_member_call(fx, "node:process.emitWarning", &args)
+                    .expect("process.emitWarning is declared at its runtime body")
+            }
             Expr::MapClear(map) => {
                 let recv = self.expr(fx, map);
                 let name = self.m.atom("clear");

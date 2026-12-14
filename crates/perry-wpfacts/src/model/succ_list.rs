@@ -1,0 +1,88 @@
+//! A node's successors in insertion order. Most nodes have at most three:
+//! those are held in place, so the common node allocates nothing for its
+//! successors; a longer list is a `Vec`. Either way the list reads as one
+//! slice in insertion order.
+use super::NodeId;
+use std::ops::Deref;
+
+const INLINE: usize = 3;
+
+#[derive(Clone, Debug)]
+pub enum SuccList {
+    Inline(u8, [NodeId; INLINE]),
+    Heap(Vec<NodeId>),
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<SuccList>() == std::mem::size_of::<Vec<NodeId>>());
+
+impl Default for SuccList {
+    fn default() -> Self {
+        SuccList::Inline(0, [0; INLINE])
+    }
+}
+
+impl Deref for SuccList {
+    type Target = [NodeId];
+
+    fn deref(&self) -> &[NodeId] {
+        match self {
+            SuccList::Inline(len, items) => &items[..*len as usize],
+            SuccList::Heap(v) => v,
+        }
+    }
+}
+
+impl SuccList {
+    /// Appends `b` at the end.
+    pub fn push(&mut self, b: NodeId) {
+        match self {
+            SuccList::Inline(len, items) if (*len as usize) < INLINE => {
+                items[*len as usize] = b;
+                *len += 1;
+            }
+            SuccList::Inline(_, items) => {
+                let mut v = Vec::with_capacity(2 * INLINE);
+                v.extend_from_slice(&items[..]);
+                v.push(b);
+                *self = SuccList::Heap(v);
+            }
+            SuccList::Heap(v) => v.push(b),
+        }
+    }
+
+    /// Keeps the successors `keep` accepts, in order (`Vec::retain`).
+    pub fn retain(&mut self, mut keep: impl FnMut(&NodeId) -> bool) {
+        match self {
+            SuccList::Inline(len, items) => {
+                let mut kept = 0;
+                for i in 0..*len as usize {
+                    let b = items[i];
+                    if keep(&b) {
+                        items[kept] = b;
+                        kept += 1;
+                    }
+                }
+                *len = kept as u8;
+            }
+            SuccList::Heap(v) => v.retain(keep),
+        }
+    }
+
+    /// Room for successors without growing (statistics).
+    pub fn capacity(&self) -> usize {
+        match self {
+            SuccList::Inline(..) => INLINE,
+            SuccList::Heap(v) => v.capacity(),
+        }
+    }
+}
+
+impl<'a> IntoIterator for &'a SuccList {
+    type Item = &'a NodeId;
+    type IntoIter = std::slice::Iter<'a, NodeId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}

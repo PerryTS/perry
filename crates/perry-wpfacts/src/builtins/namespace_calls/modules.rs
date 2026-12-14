@@ -138,9 +138,7 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // for a value no constant spells, every one. A member read then
     // resolves per key.
     let names: Vec<&'static str> = match name.as_deref() {
-        Some(s) => builtin_module_names()
-            .filter(|n| same_builtin(n, s))
-            .collect(),
+        Some(s) => builtin_module_names_of(s),
         None => builtin_module_names().collect(),
     };
     // A constant that names a builtin resolves to it before any path
@@ -148,6 +146,13 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     let builtin_only = name.is_some() && !names.is_empty();
     let mods = m.node_l("require: builtin module objects");
     for n in names {
+        // A specifier no constant spells may also be one whose module the
+        // runtime returns as its CommonJS default namespace (`os.default`).
+        if name.is_none() {
+            if let Some(t) = cjs_default_module_tok(m, n) {
+                m.add_tok(mods, t);
+            }
+        }
         if builtin_resolver_result(m, n, mods) {
             continue;
         }
@@ -343,12 +348,17 @@ pub(crate) fn import_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>, lo
         m.add_tok(ret, ns);
     }
     let names: Vec<&'static str> = match s {
-        Some(s) => builtin_module_names()
-            .filter(|n| same_builtin(n, s))
-            .collect(),
+        Some(s) => builtin_module_names_of(s),
         None => builtin_module_names().collect(),
     };
     for n in names {
+        // `import()` resolves a builtin with `require_builtin_value`, as
+        // `require` does.
+        if s.is_none() {
+            if let Some(t) = cjs_default_module_tok(m, n) {
+                m.add_tok(ret, t);
+            }
+        }
         if let Some(t) = builtin_module_tok(m, n) {
             m.add_tok(ret, t);
         }

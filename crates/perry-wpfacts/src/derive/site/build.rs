@@ -74,7 +74,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             judge(m, &by_id, &runtime, s, &key, toks, prim, top_recv);
         // Dead needs every value of the sources: a node that left one out
         // (`dropped`) is not empty in the program.
-        if verdict == Verdict::Dead && all.iter().any(|&r| m.nodes[r as usize].dropped) {
+        if verdict == Verdict::Dead && all.iter().any(|&r| m.nodes[r as usize].dropped()) {
             verdict = Verdict::No("dead site (no receiver flows)".into());
         }
         // Throws, a claim naming the TypeError arm of a nullish receiver
@@ -95,7 +95,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
                     verdict,
                     Verdict::T0Mono | Verdict::T0Set | Verdict::KnownObjectStore | Verdict::PerKind
                 )))
-            && all.iter().any(|&r| m.nodes[r as usize].dropped)
+            && all.iter().any(|&r| m.nodes[r as usize].dropped())
         {
             verdict = Verdict::No("primitive receiver (a source left a value out)".into());
         }
@@ -220,7 +220,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         let intrinsic_callee = if s.is_call && !matches!(s.access, Access::Set { .. }) {
             let all = element::with_copies(&copies, recvs);
             let set = receiver_set(m, &all);
-            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped);
+            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped());
             namespace_callee(m, s, &set.toks, set.prims, dropped)
         } else {
             None
@@ -228,14 +228,14 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         let pure_read = !s.is_call && s.access == Access::Read && {
             let all = element::with_copies(&copies, recvs);
             let set = receiver_set(m, &all);
-            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped);
+            let dropped = all.iter().any(|&r| m.nodes[r as usize].dropped());
             pure_read(m, s.key, &set.toks, set.prims, dropped)
         };
         // MAPMIXED: the Map arm of a call over Maps and ordinary objects.
         let map_arm = s.is_call && !s.value_call && s.access == Access::Read && {
             let all = element::with_copies(&copies, recvs);
             let set = receiver_set(m, &all);
-            !all.iter().any(|&r| m.nodes[r as usize].dropped)
+            !all.iter().any(|&r| m.nodes[r as usize].dropped())
                 && super::map_arm::map_arm(m, &by_id, &runtime, s, &key, &set.toks, set.top_recv)
         };
         // Observational only (the facts dump): the verdict of each function

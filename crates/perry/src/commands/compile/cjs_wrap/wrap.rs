@@ -1600,9 +1600,9 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // the module, not closures of the factory, and the module scope holds no
     // mutable binding for them (a module binding written from a function
     // costs every per-unit solve). A reload (cold: after a cache deletion)
-    // is this module's own loader, `createRequire(filename)`, called with
-    // the literal path, so the new record's parent is this module and the
-    // facts keep the path.
+    // is the program's one loader (`perry:cjs` `loader()`) called by the
+    // edge with its literal path, this module pending as the parent, so the
+    // new record's parent is this module and the facts keep the path.
     let mut cjs_link_decls = format!(
         r#"export var {record};
 "#,
@@ -1669,12 +1669,16 @@ function __perry_require_static_{i}() {{
             {warn_cached}return cached.exports;
         }}
         // Evaluated before (its record binding is set) and its entry is gone:
-        // Node re-runs it with this module as its parent (the support
-        // module's one loader) and this edge links the new record. A `var`,
-        // so the read before evaluation is `undefined`, with no lookup in the
-        // path registry.
+        // Node re-runs it with this module as its parent (the pending
+        // record its wrapper takes, set and cleared around the call) through
+        // the program's one loader, called here with this edge's literal
+        // path, and this edge links the new record. A `var`, so the read
+        // before evaluation is `undefined`, with no lookup in the path
+        // registry.
         if (__perry_cjs_rec_{i} !== undefined) {{
-            const required = __perry_cjs_reload({path}, __perry_cjs_record);
+            __perry_cjs_set_pending(__perry_cjs_record);
+            let required;
+            try {{ required = __perry_cjs_loader()({path}); }} finally {{ __perry_cjs_set_pending(undefined); }}
             const fresh = __perry_cjs_cache[{path}];
             if (fresh !== undefined) {{ __perry_cjs_lk_{i} = true; __perry_cjs_link(__perry_cjs_record, fresh); }}
             return required;

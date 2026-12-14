@@ -476,14 +476,16 @@ mod env_storage {
             crate::native_finalizer_hook::resolve_env_storage(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::NODE_API_ENV@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::NODE_API_ENV@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use env_storage::KEY as NODE_API_ENV;
 

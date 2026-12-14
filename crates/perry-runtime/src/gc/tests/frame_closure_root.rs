@@ -95,7 +95,10 @@ fn asked_from_a_callee(addr: usize) -> bool {
 #[inline(never)]
 fn full_over_a_rooted_frame_closure(full: Full) -> (usize, bool, u64, usize) {
     let child = crate::arena::arena_alloc_gc(40, 8, GC_TYPE_OBJECT) as usize;
-    assert!(crate::arena::pointer_in_nursery(child), "premise: a young capture");
+    assert!(
+        crate::arena::pointer_in_nursery(child),
+        "premise: a young capture"
+    );
     let mut image = [0u64; FRAME_WORDS];
     let user = unsafe { plant_frame_closure(&mut image, ptr_bits(child)) };
     let header = image.as_ptr() as usize;

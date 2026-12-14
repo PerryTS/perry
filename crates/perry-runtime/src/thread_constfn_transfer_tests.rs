@@ -126,9 +126,11 @@ unsafe fn wire() -> SerializedValue {
     SerializedValue::Array(objects)
 }
 fn replay(seed_first: bool, production_seed: bool) {
+    crate::gc::initialize_runtime_fixture();
     let payload = unsafe { wire() };
     let seed = shapes::worker_shape_seed();
     std::thread::spawn(move || unsafe {
+        crate::gc::initialize_runtime_fixture();
         if seed_first {
             seed_final();
         }
@@ -209,6 +211,7 @@ fn constfn_transfer_production_worker_seed_preserves_body_metadata() {
 #[test]
 fn constfn_transfer_refuses_rebuilt_numeric_contradiction() {
     let _lock = gc::global_side_table_test_lock();
+    crate::gc::initialize_runtime_fixture();
     let mut payload = unsafe { wire() };
     let SerializedValue::Array(objects) = &mut payload else {
         unreachable!()
@@ -218,6 +221,7 @@ fn constfn_transfer_refuses_rebuilt_numeric_contradiction() {
     };
     fields[1] = SerializedValue::Inline(TAG_TRUE);
     std::thread::spawn(move || unsafe {
+        crate::gc::initialize_runtime_fixture();
         seed_final();
         let bits = deserialize_nanbox_on_current_thread(&payload);
         let array = JSValue::from_bits(bits).as_pointer::<crate::array::ArrayHeader>();
@@ -236,6 +240,7 @@ fn constfn_transfer_refuses_rebuilt_numeric_contradiction() {
 
 #[test]
 fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
+    crate::gc::initialize_runtime_fixture();
     let _guard = gc::CopyingNurseryTestGuard::new(0);
     let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
     let _forced = gc::knob_overrides::ForcedEvacuationTestGuard::on();
@@ -302,6 +307,7 @@ fn constfn_transfer_final_slots_rewrite_the_actual_closures_on_moving_gc() {
 fn constfn_transfer_does_not_resurrect_a_deprecated_final_body_fact() {
     let _lock = gc::global_side_table_test_lock();
     std::thread::spawn(move || unsafe {
+        crate::gc::initialize_runtime_fixture();
         let payload = wire();
         let scope = gc::RuntimeHandleScope::new();
         let bits = deserialize_nanbox_on_current_thread(&payload);
@@ -350,6 +356,7 @@ fn constfn_transfer_does_not_resurrect_a_deprecated_final_body_fact() {
 /// the worker seed's ownership contract, not movement of immortal startup keys.
 #[test]
 fn constfn_worker_seed_owns_names_across_source_key_relocation() {
+    crate::gc::initialize_runtime_fixture();
     const LONG: &[u8] = b"cfseed_lifetime_method";
     const SHORT: &[u8] = b"n";
     const NAMES: &[u8] = b"cfseed_lifetime_method\0n\0";
@@ -619,6 +626,7 @@ fn constfn_transfer_compiled_anon_header_preserves_actual_worker_wire() {
     let _lock = gc::global_side_table_test_lock();
     std::thread::spawn(move || unsafe {
         crate::object::class_image::enter_current_thread_image();
+        crate::gc::initialize_runtime_fixture();
         crate::object::declarations::test_declare_anonymous(ANON);
         assert!(crate::object::declarations::class_is_anonymous(ANON));
         assert_eq!(shapes::class_proto_id(ANON), shapes::class_proto_id(0));

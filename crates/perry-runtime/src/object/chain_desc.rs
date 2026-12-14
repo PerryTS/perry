@@ -151,6 +151,18 @@ pub(crate) struct ChainNode {
     pub(crate) waiting: bool,
     pub(crate) wait_next: *mut ChainNode,
     pub(crate) wait_prev: *mut ChainNode,
+    /// The build-time chain image this node's current desc was copied from
+    /// ([`ChainImage`]), or null when `build` made it. Set and cleared at
+    /// every (re)build: a node is image-born only while its own layout word
+    /// is the image's declared one and its parent is image-born from the
+    /// image's parent (the pristine rule), so any structural write on the
+    /// node or an ancestor (which rebuilds the subtree) clears it.
+    pub(crate) image: *const ChainImage,
+    /// The chain image row of the layout this node's object was born on
+    /// (`PerryLayoutDesc::chain_image`, handed over at its birth's
+    /// establishment), or null. Fixed for the node's life; the pristine rule
+    /// decides at each (re)build whether the desc is a copy of it.
+    pub(crate) born_image: *const ChainImage,
 }
 
 /// One own key of a node, listed by the object-model glue.
@@ -419,6 +431,8 @@ pub(crate) unsafe fn new_node(obj: u64, exotic: bool) -> *mut ChainNode {
         waiting: false,
         wait_next: ptr::null_mut(),
         wait_prev: ptr::null_mut(),
+        image: ptr::null(),
+        born_image: ptr::null(),
     }))
 }
 
@@ -478,13 +492,18 @@ pub(crate) unsafe fn rebuild_subtree(
     root: *mut ChainNode,
     own_keys: impl FnMut(*mut ChainNode, &mut Vec<OwnKey>),
 ) -> (usize, usize) {
-    rebuild_subtree_publishing(root, own_keys, |_, _| {})
+    rebuild_subtree_imaging(root, |_| ptr::null(), own_keys, |_, _| {})
 }
 
 /// [`rebuild_subtree`], handing each node's fresh desc to `publish` before
-/// the old one is freed (the glue rewrites the word that names it).
-pub(crate) unsafe fn rebuild_subtree_publishing(
+/// the old one is freed (the glue rewrites the word that names it), where
+/// `image` may answer a node's fresh desc as a copy of its build-time chain
+/// image ([`from_image`]); null makes it the ordinary way (`own_keys` +
+/// [`build`]). Ancestor before descendant, so a node's image test sees its
+/// parent's fresh desc and image.
+pub(crate) unsafe fn rebuild_subtree_imaging(
     root: *mut ChainNode,
+    mut image: impl FnMut(*mut ChainNode) -> *const ChainDesc,
     mut own_keys: impl FnMut(*mut ChainNode, &mut Vec<OwnKey>),
     mut publish: impl FnMut(*mut ChainNode, *const ChainDesc),
 ) -> (usize, usize) {
@@ -493,9 +512,12 @@ pub(crate) unsafe fn rebuild_subtree_publishing(
     let mut nodes = 0;
     let mut bytes = 0;
     while !n.is_null() {
-        keys.clear();
-        own_keys(n, &mut keys);
-        let fresh = build(n, &keys);
+        let mut fresh = image(n);
+        if fresh.is_null() {
+            keys.clear();
+            own_keys(n, &mut keys);
+            fresh = build(n, &keys);
+        }
         let old = (*n).desc;
         (*n).desc = fresh;
         publish(n, fresh);
@@ -505,6 +527,146 @@ pub(crate) unsafe fn rebuild_subtree_publishing(
         n = next_pre_order(n, root);
     }
     (nodes, bytes)
+}
+
+/// The own-entry marker of [`ImageEntry::from`].
+pub(crate) const IMAGE_OWN: u16 = u16::MAX;
+
+/// A build-time chain image (CHAINIMG, design /root/FHTUI/chainimg1/DESIGN.md
+/// §3 C2): the desc `build` makes for a node born on one declared builtin
+/// prototype layout whose chain is pristine, as data. Generated from `build`
+/// itself (`chain_image_tests::generate`, file
+/// `runtime_layouts/builtin_chain_image.rs`) and read-only. It holds no
+/// pointer of any kind but the static `parent` image: an own entry's key
+/// word comes from the node's own key list at copy time and its holder is
+/// the node; an inherited entry is the parent desc's entry, copied whole.
+#[derive(Debug)]
+pub(crate) struct ChainImage {
+    /// The declared layout word (`runtime_layout!` `WORD`) of the node.
+    pub(crate) word: u32,
+    /// The image the parent node's desc must be a copy of; None = the
+    /// node's [[Prototype]] is null.
+    pub(crate) parent: Option<&'static ChainImage>,
+    /// The node's own key count (its layout's key count).
+    pub(crate) own: u32,
+    pub(crate) mask: u32,
+    pub(crate) count: u32,
+    pub(crate) enum_count: u32,
+    pub(crate) store_clear: bool,
+    /// The occupied buckets, ascending.
+    pub(crate) entries: &'static [ImageEntry],
+}
+
+/// One occupied bucket of a [`ChainImage`]. No pointer: by construction no
+/// image cell can name a GC object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ImageEntry {
+    pub(crate) bucket: u16,
+    /// [`IMAGE_OWN`]: the node's own key at list position `loc`; else the
+    /// bucket of the parent desc whose entry this is (the other fields 0).
+    pub(crate) from: u16,
+    pub(crate) loc: u32,
+    pub(crate) load: u32,
+    pub(crate) hash32: u32,
+    pub(crate) act: u8,
+    pub(crate) enumerable: bool,
+    pub(crate) store: u8,
+}
+
+/// The desc of `node` copied from `img`: `own_list` is the node's own key
+/// list (its record's keys, `img.own` of them) and `parent` its parent's
+/// desc, itself a copy of `img.parent` (the caller proved both: the pristine
+/// rule). Complete to the null prototype (boundary null). The result is an
+/// ordinary desc, freed like any other.
+pub(crate) unsafe fn from_image(
+    node: *mut ChainNode,
+    img: &ChainImage,
+    own_list: *const u64,
+    parent: *const ChainDesc,
+) -> *const ChainDesc {
+    let buckets = img.mask as usize + 1;
+    let layout = desc_layout(buckets);
+    let d = alloc_zeroed(layout) as *mut ChainDesc;
+    assert!(!d.is_null(), "chain desc allocation");
+    (*d).mask = img.mask;
+    (*d).count = img.count;
+    (*d).enum_count = img.enum_count;
+    (*d).store_clear = img.store_clear;
+    (*d).boundary = ptr::null_mut();
+    (*d).node = node;
+    let es = ChainDesc::entries(d) as *mut ChainEntry;
+    let pes = if parent.is_null() {
+        ptr::null()
+    } else {
+        ChainDesc::entries(parent)
+    };
+    for e in img.entries {
+        let entry = if e.from == IMAGE_OWN {
+            ChainEntry {
+                key_bits: *own_list.add(e.loc as usize),
+                holder: node,
+                loc: e.loc,
+                hash32: e.hash32,
+                load: e.load,
+                act: e.act,
+                enumerable: e.enumerable,
+                store: e.store,
+            }
+        } else {
+            *pes.add(e.from as usize)
+        };
+        es.add(e.bucket as usize).write(entry);
+    }
+    d
+}
+
+/// The first difference between two descs of the same node, field by field
+/// (header, then every bucket), or None when they are identical: the D1
+/// check of an image copy against `build`.
+#[cfg(any(test, perry_diagnostics))]
+pub(crate) unsafe fn desc_difference(a: *const ChainDesc, b: *const ChainDesc) -> Option<String> {
+    let head = |d: *const ChainDesc| {
+        (
+            (*d).mask,
+            (*d).count,
+            (*d).enum_count,
+            (*d).store_clear,
+            (*d).boundary as usize,
+            (*d).node as usize,
+        )
+    };
+    if head(a) != head(b) {
+        return Some(format!(
+            "header (mask, count, enum_count, store_clear, boundary, node) {:?} != {:?}",
+            head(a),
+            head(b)
+        ));
+    }
+    let (ea, eb) = (ChainDesc::entries(a), ChainDesc::entries(b));
+    for i in 0..=(*a).mask as usize {
+        let f = |e: *const ChainEntry| {
+            (
+                (*e).key_bits,
+                (*e).holder as usize,
+                (*e).loc,
+                (*e).hash32,
+                (*e).load,
+                (*e).act,
+                (*e).enumerable,
+                (*e).store,
+            )
+        };
+        if f(ea.add(i)) != f(eb.add(i)) {
+            return Some(format!("bucket {i}: {:?} != {:?}", f(ea.add(i)), f(eb.add(i))));
+        }
+    }
+    None
+}
+
+/// Free a desc that was never published (the D1 check's scratch build).
+#[cfg(any(test, perry_diagnostics))]
+pub(crate) unsafe fn free_unpublished(d: *const ChainDesc) {
+    ChainDesc::free(d);
 }
 
 /// A prototype died: free its node and desc. Its descendants are dead too

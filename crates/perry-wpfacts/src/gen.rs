@@ -527,6 +527,10 @@ pub struct Gen<'a> {
     /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
     /// is held by nothing after the operator. Taken by `expr`.
     pub conv_operand: bool,
+    /// DECISIONS 217: the expression being generated is a [[Set]] whose key
+    /// the program checks (`Gen::expr`); its store sites get
+    /// `StoreSite::proto_checked`.
+    pub(crate) set_checked: bool,
     /// R-B1-CONV: the expression being walked is such an operand and an
     /// element read (`IndexGet` & co.): set by `expr` from `conv_operand`,
     /// taken by the element read's own arm (`Cons::IdxLoad::conv`).
@@ -863,7 +867,9 @@ impl<'a> Gen<'a> {
         let host = m.node_l("HOSTREPORT");
         crate::builtins::host_report_readers(&mut m, host);
         m.host_report = host;
-        m.process_event = m.node_l("PROCEVENT");
+        let process = m.tok(TokKind::Builtin(BuiltinNs::Process));
+        let event = crate::builtins::internal_atom(&mut m, "ProcessEvent");
+        m.process_event = m.field_r(process, event);
         m.host_promises = m.node_l("HOSTPROMISES");
         let acc = m.node_l("ESCACCESSORS");
         let r = m.reason("accessor function of a value unknown code holds");
@@ -1028,6 +1034,7 @@ impl<'a> Gen<'a> {
             leaving_writes: true,
             zs_ok: false,
             conv_operand: false,
+            set_checked: false,
             conv_here: false,
             conv_wrap: false,
             typeof_operand: None,
@@ -1824,6 +1831,7 @@ impl<'a> Gen<'a> {
             let ft = self.m.funcs[f as usize].token;
             self.m.accessors.entry((holder, a)).or_default().0.push(ft);
             push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+            self.m.declared_accessor(holder, a, ft, false);
         }
         for (name, s) in &c.setters {
             let fname = format!("{}::set {name}", c.name);
@@ -1851,6 +1859,7 @@ impl<'a> Gen<'a> {
             let ft = self.m.funcs[f as usize].token;
             self.m.accessors.entry((holder, a)).or_default().1.push(ft);
             push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+            self.m.declared_accessor(holder, a, ft, true);
         }
         for ((cm, named), method_key) in c.computed_members.iter().zip(named).zip(method_named) {
             let f = self.register_fn(
@@ -1898,6 +1907,7 @@ impl<'a> Gen<'a> {
                 let e = self.m.accessors.entry((holder, a)).or_default();
                 if setter { &mut e.1 } else { &mut e.0 }.push(ft);
                 push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+                self.m.declared_accessor(holder, a, ft, setter);
                 continue;
             }
             let holder = if cm.is_static { cobj } else { proto };

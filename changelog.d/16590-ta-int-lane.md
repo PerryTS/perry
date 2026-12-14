@@ -1,0 +1,1 @@
+- Integer typed-array element reads and compares take the int lane; a call-free counted copy tests its range once (#16590).

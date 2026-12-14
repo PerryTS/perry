@@ -245,6 +245,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         // `perry.cacheDir`.
         cache_dir: None,
         fast_math: false,
+        allow_computed_proto_writes: false,
         fp_contract: None,
         verify_native_regions: false,
         disable_buffer_fast_path: false,

@@ -26,6 +26,32 @@ def shell(script, *args, cwd=ROOT, env=None):
 
 
 class ReleasePipeline(unittest.TestCase):
+    def test_wasip1_release_does_not_find_a_host_linker(self):
+        script = step('build', 'Qualify the release compiler with its packaged wasip1 runtime')
+        script = script.replace('${{ matrix.target }}', 'fixture')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for tool in ('wasm-ld', 'node', 'wasmtime'):
+                (root / tool).symlink_to('/bin/bash')
+            python = root / 'python'
+            python.write_text("""#!/bin/bash
+if [[ $1 == scripts/wasi_release_check.py ]]; then
+    command -v wasm-ld && exit 42
+    [[ ! -d "$WASI_SDK_PATH" ]] || exit 43
+    command -v node || exit 44
+    [[ -x "$WASMTIME" ]] || exit 45
+    echo CHECKED
+fi
+""")
+            python.chmod(0o755)
+            result = shell(script, cwd=root, env={
+                'RUNNER_OS': 'Linux', 'RUNNER_TEMP': tmp, 'EXPECTED_SHA': SHA,
+                'WASMTIME': str(root / 'wasmtime'), 'WASI_SDK_PATH': tmp,
+                'PATH': tmp + os.pathsep + os.environ['PATH'],
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('CHECKED', result.stdout)
+
     def test_manifest_version_is_separate_from_download_tag(self):
         source = step('preflight', 'Resolve run mode')
         cases = [
@@ -279,7 +305,8 @@ npm() { printf '%s\n' "$*" >> "$CALLS"; }
                     cache.mkdir()
                     if cached and warm:
                         for pkg in ('llvm-22-dev', 'llvm-22-tools',
-                                    'libpolly-22-dev', 'clang-22'):
+                                    'libpolly-22-dev', 'clang-22',
+                                    'liblld-22', 'liblld-22-dev'):
                             (cache / f'{pkg}_fixture.deb').touch()
                     stub = r'''
 sudo() {

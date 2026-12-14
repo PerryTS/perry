@@ -813,9 +813,10 @@ fn gc_verify_array_holes_enabled() -> bool {
         return true;
     }
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        super::env_flag_enabled("PERRY_GC_VERIFY_ARRAY_HOLES")
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ENABLED, || {
+            super::env_flag_enabled("PERRY_GC_VERIFY_ARRAY_HOLES")
+        })
 }
 
 /// [`verify_array_hole_tails`] at a collection entry (every entry that builds
@@ -890,7 +891,9 @@ unsafe fn verify_image_cell_child_marks(
     header: *mut GcHeader,
 ) {
     stats.checked_marked_objects = stats.checked_marked_objects.saturating_add(1);
-    visit_gc_rewrite_slots::<true>(header, |slot| {
+    // The image visitor, so a forwarded cell's forwarding word (its one slot)
+    // is checked like any image slot.
+    super::image_cells::visit_cell_slots(header, &mut |slot| {
         if !slot.is_parent_owned() {
             return;
         }
@@ -1222,8 +1225,20 @@ pub(super) fn verify_heap_objects(verifier: EvacuationVerifier<'_>) -> Evacuatio
         verify_one(header);
     }
     // WRT: every realm image cell, remembered or not, is live and must name
-    // no forwarded object.
-    super::image_cells::for_each_image_cell(|header| verify_one(header));
+    // no forwarded object. A forwarded image cell is a live stub, not a dead
+    // original: its forwarding word must name the head's current address.
+    let mut forwarded_cells = 0usize;
+    super::image_cells::for_each_image_cell(|header| unsafe {
+        match super::image_cells::forwarded_cell_slot(header) {
+            Some(slot) => {
+                forwarded_cells += 1;
+                verify_mutable_slot(slot, verifier.with_parent(header), "image forwarding word");
+            }
+            None => verify_one(header),
+        }
+    });
+    stats.parents = stats.parents.saturating_add(forwarded_cells);
+    stats.slots = stats.slots.saturating_add(forwarded_cells);
     stats
 }
 

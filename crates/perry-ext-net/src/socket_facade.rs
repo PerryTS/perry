@@ -12,6 +12,20 @@ fn tls_field(handle: i64, key: &str) -> f64 {
     crate::payload_transport::own_get(state.get(), key)
 }
 
+/// An HTTPS request with `rejectUnauthorized: false` whose
+/// `checkServerIdentity` returned the truthy `refusal`: the handshake reports
+/// the socket unauthorized with it instead of running the callback again.
+pub fn record_identity_refusal(handle: i64, refusal: f64) {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let refusal = scope.root_nanbox(refusal);
+    let owner = scope.root_nanbox(owner(handle));
+    if crate::payload_transport::socket_link(owner.get()).is_err() {
+        return;
+    }
+    let state = crate::payload_socket::state(owner.get());
+    crate::payload_transport::record_set(state, "identityRefusal", refusal.get());
+}
+
 /// TLS compatibility facts are ordinary Socket JS state, never an id record.
 /// # Safety
 /// Call on the owning runtime thread. Heap-address carriers must name live,

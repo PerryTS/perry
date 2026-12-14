@@ -177,8 +177,24 @@ impl<const GB: u32> ShapeSlab<GB> {
         ptr: *mut ShapeRecord,
         id: u32,
         word: LayoutWord,
-        mut record: ShapeRecord,
+        record: ShapeRecord,
     ) {
+        let record = self.written(id, word, record);
+        unsafe {
+            *ptr = record;
+        }
+    }
+
+    /// `record` as [`Self::write_record`] stores it under `id` and `word`:
+    /// its prototype cell, presence, identity, and every fact derived from
+    /// its key list.
+    #[inline(always)]
+    pub(in super::super) fn written(
+        &mut self,
+        id: u32,
+        word: LayoutWord,
+        mut record: ShapeRecord,
+    ) -> ShapeRecord {
         record.proto_cell = self
             .protos
             .identity_slot_ensure(record.proto_id)
@@ -195,9 +211,37 @@ impl<const GB: u32> ShapeSlab<GB> {
         unsafe {
             crate::object::layout_probe::mint_colour_masks(&mut record);
         }
+        record
+    }
+
+    /// SEEDLINK S3: place a plain seed's record, written whole by its birth
+    /// (`ShapeRecord::with_seed_row`), at its static `word` under `identity`:
+    /// [`Self::publish_static`]'s checks and placement without
+    /// [`Self::write_record`]'s derivations. An identity or row already
+    /// present is refused (the seed then publishes as before).
+    pub(in super::super) fn birth_static(
+        &mut self,
+        identity: ShapeId,
+        word: LayoutWord,
+        record: ShapeRecord,
+    ) -> Result<PublishedShape, PublishError> {
+        let row = Self::row_of(word);
+        if row >= self.static_rows || Self::word_for(identity, row, 0, &record)? != word {
+            return Err(PublishError::InvalidWord);
+        }
+        if self.record_ptr(identity).is_some() {
+            return Err(PublishError::IdentityConflict);
+        }
+        let row = row as usize;
+        let ptr = self.region.prepare(row)?;
+        if unsafe { (*ptr).present() } {
+            return Err(PublishError::RowConflict);
+        }
         unsafe {
             *ptr = record;
         }
+        self.place(row, identity, ptr);
+        Ok(PublishedShape { identity, word })
     }
 
     pub(in super::super) fn publish_static(
@@ -350,6 +394,14 @@ impl<const GB: u32> ShapeSlab<GB> {
             return Err(PublishError::RowConflict);
         }
         self.write_record(ptr, identity.0, word, record);
+        self.place(row, identity, ptr);
+        Ok(PublishedShape { identity, word })
+    }
+
+    /// Enter the record just written at `row` (`ptr`) under `identity`: the
+    /// region's commit view and the id directory.
+    #[inline(always)]
+    fn place(&mut self, row: usize, identity: ShapeId, ptr: *mut ShapeRecord) {
         // Leaves are boxed in place: the commit view moves only with the top
         // vector.
         if self.region.published(row) {
@@ -367,7 +419,6 @@ impl<const GB: u32> ShapeSlab<GB> {
         if resized {
             self.publish_dir();
         }
-        Ok(PublishedShape { identity, word })
     }
 
     /// Requires a live carrier; bounds alone do not authorize a Region read.

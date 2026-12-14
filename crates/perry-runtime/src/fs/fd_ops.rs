@@ -205,8 +205,21 @@ fn register_opened_file(file: impl Into<FdEntry>, path_str: &str, append_mode: b
 /// `fs.WriteStream` open. Path validation (the throwing kind) already ran on
 /// the constructing turn, so this takes the decoded Rust path and never
 /// throws; the caller turns an `Err` into the stream's `'error'` event.
-pub(crate) fn fs_open_path_str_result(path_str: &str, flags: &str) -> Result<i32, std::io::Error> {
-    let (opts, append_mode) = open_options_from_flag_str(flags);
+/// `mode` is node's `{ mode }`, the `open(2)` mode argument: it applies only
+/// when the open creates the file.
+pub(crate) fn fs_open_path_str_mode_result(
+    path_str: &str,
+    flags: &str,
+    mode: Option<u32>,
+) -> Result<i32, std::io::Error> {
+    let (mut opts, append_mode) = open_options_from_flag_str(flags);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode & 0o7777);
+    }
+    #[cfg(not(unix))]
+    let _ = (&mut opts, mode);
     let file = opts.open(crate::agent_state::os_path_str(path_str))?;
     Ok(register_opened_file(file, path_str, append_mode))
 }

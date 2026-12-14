@@ -720,9 +720,15 @@ fn perform(
     let count = unsafe { (*elements).length };
 
     // Shared state: remaining-count (init 1, spec's remainingElementsCount).
-    // The intrinsic Promise.all state uses slot 1 as its rejection latch.
+    // The intrinsic Promise.all state uses slot 1 as its rejection latch and
+    // slot 2 for the values array, so an element reaction held in the
+    // element's slot names the whole call through this one array (`all_slot`).
     // Other combinators retain the single spec remaining-count slot.
-    let state_slots = if kind == CombinatorKind::All { 2 } else { 1 };
+    let state_slots = if kind == CombinatorKind::All {
+        super::all_slot::STATE_LEN
+    } else {
+        1
+    };
     let state = js_array_alloc(state_slots);
     unsafe {
         (*state).length = state_slots;
@@ -745,6 +751,13 @@ fn perform(
         let v_h = scope.root_nanbox_f64(boxed_ptr(v));
         for i in 0..count {
             js_array_set_f64(unboxed_ptr(v_h.get_nanbox_f64()), i, undef());
+        }
+        if kind == CombinatorKind::All {
+            js_array_set_f64(
+                unboxed_ptr(state_h.get_nanbox_f64()),
+                super::all_slot::STATE_VALUES,
+                v_h.get_nanbox_f64(),
+            );
         }
         v_h
     };

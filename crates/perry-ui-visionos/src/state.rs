@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::widgets;
+use perry_ui::binding::{is_truthy, label_text};
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
@@ -83,28 +84,6 @@ pub(crate) fn scan_state_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-/// Check if a f64 value is a NaN-boxed string (STRING_TAG = 0x7FFF).
-fn is_nanboxed_string(value: f64) -> bool {
-    let bits = value.to_bits();
-    (bits >> 48) == 0x7FFF
-}
-
-/// Extract the string content from a NaN-boxed string value.
-fn extract_nanboxed_string(value: f64) -> String {
-    let ptr = unsafe { js_nanbox_get_pointer(value) } as *const u8;
-    unsafe { str_from_header(ptr) }.to_string()
-}
-
-fn format_value(value: f64) -> String {
-    if is_nanboxed_string(value) {
-        extract_nanboxed_string(value)
-    } else if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        format!("{}", value)
-    }
-}
-
 pub fn state_create(initial: f64) -> i64 {
     STATES.with(|s| {
         let mut states = s.borrow_mut();
@@ -134,7 +113,7 @@ pub fn state_set(handle: i64, value: f64) {
         }
     });
 
-    let formatted = format_value(value);
+    let formatted = label_text(value);
 
     TEXT_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
@@ -171,11 +150,7 @@ pub fn state_set(handle: i64, value: f64) {
     TOGGLE_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
             for binding in bindings {
-                let on = if value != 0.0 && !value.is_nan() {
-                    1
-                } else {
-                    0
-                };
+                let on = is_truthy(value).into();
                 widgets::toggle::set_state(binding.toggle_handle, on);
             }
         }
@@ -192,7 +167,7 @@ pub fn state_set(handle: i64, value: f64) {
 
     VISIBILITY_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
-            let truthy = is_truthy_f64(value);
+            let truthy = is_truthy(value);
             for binding in bindings {
                 widgets::set_hidden(binding.show_handle, !truthy);
                 if binding.hide_handle != 0 {
@@ -241,21 +216,6 @@ pub fn state_set(handle: i64, value: f64) {
     }
 }
 
-fn is_truthy_f64(value: f64) -> bool {
-    let bits = value.to_bits();
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-
-    if bits == TAG_FALSE || bits == TAG_UNDEFINED || bits == TAG_NULL {
-        return false;
-    }
-    if value == 0.0 || value.is_nan() {
-        return false;
-    }
-    true
-}
-
 fn rebuild_multi_text(parts: &[TextPart]) -> String {
     let mut result = String::new();
     for part in parts {
@@ -263,7 +223,7 @@ fn rebuild_multi_text(parts: &[TextPart]) -> String {
             TextPart::Literal(s) => result.push_str(s),
             TextPart::StateRef(state_handle) => {
                 let val = state_get(*state_handle);
-                result.push_str(&format_value(val));
+                result.push_str(&label_text(val));
             }
         }
     }
@@ -366,7 +326,7 @@ pub fn bind_visibility(state_handle: i64, show_handle: i64, hide_handle: i64) {
             });
     });
     let value = state_get(state_handle);
-    let truthy = is_truthy_f64(value);
+    let truthy = is_truthy(value);
     widgets::set_hidden(show_handle, !truthy);
     if hide_handle != 0 {
         widgets::set_hidden(hide_handle, truthy);

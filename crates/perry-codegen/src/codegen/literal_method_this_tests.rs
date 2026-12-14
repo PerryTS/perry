@@ -427,6 +427,7 @@ fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classe
         module_deferred_readiness: vec!["consumer_ts".into()],
         program_has_tla: false,
         program_may_register_loader_hooks: false,
+        performance_now_is_clock: false,
         module_graph_has_tla: false,
         // R-CLASS-KEYS-IMAGE: a permanent image links the literal's keys
         // global to the seed list cell, so no chunk names it; the literal

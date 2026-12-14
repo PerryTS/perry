@@ -550,6 +550,7 @@ pub extern "C" fn js_array_includes_f64(arr: *const ArrayHeader, value: f64) -> 
     }
 }
 
+crate::cteval!(pure);
 /// Check if an array includes a value using deep equality comparison.
 /// This handles NaN-boxed strings by comparing string contents.
 /// `from_index` / `has_from` implement the optional ECMA-262 `fromIndex`

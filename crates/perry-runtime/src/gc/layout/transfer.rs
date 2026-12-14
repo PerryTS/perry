@@ -61,6 +61,32 @@ pub(crate) unsafe fn layout_transfer(old_user: *mut u8, new_user: *mut u8) {
     }
 }
 
+/// Does relocating an object with this header word move a record keyed by
+/// its address? Exactly the funnel's last gate: an array whose element-shape
+/// proof is set. A copier that already holds the header word asks this first
+/// and calls [`layout_transfer`] only for those (R-COPY-BUMP b).
+#[inline(always)]
+pub(crate) fn layout_transfer_moves_a_record(obj_type: u8, reserved: u16) -> bool {
+    crate::gc_type_is_array!(obj_type) && reserved & GC_ARRAY_ELEMENT_SHAPE != 0
+}
+
+/// A relocation [`layout_transfer_moves_a_record`] answered `false` for: the
+/// funnel would have moved nothing. Asserts the funnel's precondition (the
+/// destination header is the source's copy) and that the source carries no
+/// element-shape proof bit, the authority of the only address-keyed record.
+#[cfg(any(test, debug_assertions))]
+pub(crate) unsafe fn assert_no_record_to_move(old_user: *mut u8, new_user: *mut u8) {
+    let Some(old_header) = layout_header_for_user(old_user as usize) else {
+        return;
+    };
+    assert_relocation_copied_the_header(old_header, new_user);
+    assert!(
+        !(crate::gc_type_is_array!((*old_header).obj_type)
+            && (*old_header)._reserved & GC_ARRAY_ELEMENT_SHAPE != 0),
+        "layout_transfer skipped for an array that carries an element-shape proof"
+    );
+}
+
 /// The funnel's precondition: the destination header is the source's copy.
 ///
 /// Checked in test and debug builds — including `cargo test --release`, which

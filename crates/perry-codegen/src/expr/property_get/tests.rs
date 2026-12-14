@@ -91,6 +91,7 @@ fn ir_opts(debug_locations: bool, module_source: Option<&str>) -> CompileOptions
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
         program_may_register_loader_hooks: false,
+        performance_now_is_clock: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,

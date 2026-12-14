@@ -91,6 +91,7 @@ fn realmval_every_global_member_has_a_value() {
 fn realmval_every_host_member_has_a_value() {
     let mut reads: Vec<String> = own_keys("process")
         .iter()
+        .filter(|k| !crate::builtins::declared_any("process", k))
         .map(|k| format!("(process as any)[{k:?}]"))
         .collect();
     reads.push("(process as any)[k]".into());
@@ -116,11 +117,25 @@ fn realmval_every_host_member_has_a_value() {
     assert!(mods.len() > 20, "{mods:?}");
     for (i, md) in mods.iter().enumerate() {
         prelude += &format!("import * as M{i} from {md:?};\n");
-        for key in own_keys(md) {
+        for (j, key) in own_keys(md).into_iter().enumerate() {
+            // A member declared `any` (`process.permission`) is unknown by
+            // declaration.
+            if crate::builtins::declared_any(md, key) {
+                continue;
+            }
             reads.push(format!("(M{i} as any)[{key:?}]"));
+            // The same member through the module's export cell: `M.key`, and
+            // a named import.
+            if key != "default" {
+                prelude += &format!("import {{ {key} as m{i}_{j} }} from {md:?};\n");
+                reads.push(format!("(M{i}.{key} as any)"));
+                reads.push(format!("(m{i}_{j} as any)"));
+            }
         }
         reads.push(format!("(M{i} as any)[k]"));
     }
+    assert!(crate::builtins::declared_any("process", "permission"));
+    assert!(crate::builtins::declared_any("node:process", "permission"));
     let tops = top_reads(&prelude, reads);
     assert!(tops.is_empty(), "{} ⊤ reads: {tops:?}", tops.len());
 }
@@ -190,4 +205,40 @@ fn stop5_host_object_call_runs_the_stored_callee() {
         ),
         Vec::<String>::new()
     );
+}
+
+/// Every form that names `node:process` reads the members the one process
+/// object declares: a member the runtime gives by a runtime value (`argv`,
+/// `title`), a native function (`umask`), and the module's `default`.
+#[test]
+fn process_module_members_read_as_the_global_process() {
+    let prelude = "import * as ns from \"node:process\";\n\
+                   import { argv, title, umask } from \"node:process\";\n";
+    let reads = [
+        "process.title",
+        "ns.title",
+        "(title as any)",
+        "(process as any).argv",
+        "(ns as any).argv",
+        "(argv as any)",
+        "(process as any).umask",
+        "ns.umask",
+        "(umask as any)",
+    ]
+    .map(String::from);
+    let ks = kinds(prelude, &reads);
+    for (r, k) in reads.chunks(3).zip(ks.chunks(3)) {
+        assert!(!k[0].top, "{r:?}: {k:?}");
+        assert_eq!(format!("{:?}", k[0]), format!("{:?}", k[1]), "{r:?}");
+        assert_eq!(format!("{:?}", k[0]), format!("{:?}", k[2]), "{r:?}");
+    }
+    // `title` reads as `execPath` does: the String the runtime declares
+    // (`runtime(process.title, string)`).
+    let control = kinds(prelude, &["process.execPath".to_string()]);
+    assert_eq!(ks[0].prims, control[0].prims, "{:?}", ks[0]);
+    assert!(ks[0].prims & prim::STR != 0, "{:?}", ks[0]);
+    // `umask` is the declared function, not `undefined`.
+    assert!(ks[6].funcs > 0 || !ks[6].objs.is_empty(), "{:?}", ks[6]);
+    let d = kinds(prelude, &["(ns as any).default.title".to_string()]);
+    assert!(!d[0].top && d[0].prims & prim::STR != 0, "{:?}", d[0]);
 }

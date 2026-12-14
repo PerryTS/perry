@@ -200,7 +200,10 @@ bun-cli-utils = [
 # `js_runtime_install_diagnostics` for a program that references one of them
 # (also named `diagnostics` among the install triggers); those are always
 # compiled, in every archive. This feature does NOT gate `hot_diag`, which is
-# `hot-diag`'s.
+# `hot-diag`'s. The same cfg holds the print/trace/verify-only run-time knobs
+# (PERRY_REJECTION_DIAG, PERRY_MT_PROFILE, PERRY_FAMILY_DIAG, PERRY_EH_TRACE,
+# ...; list in docs/src/cli/debugging.md): a release archive never reads them,
+# so their reports, strings and std's backtrace printer are not linked.
 diagnostics = []
 # Perex is the single compiler and matcher for user regular expressions.
 # A program that never evaluates a regex literal, `RegExp`,

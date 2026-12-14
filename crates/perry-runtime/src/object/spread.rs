@@ -207,6 +207,7 @@ pub unsafe extern "C" fn js_object_spread_fresh(prefix: f64, source: f64, tail: 
     spread_general(prefix, source, tail)
 }
 
+crate::cteval!(pure);
 /// One shared leading-spread entry. Its ignored prefix is the compiler
 /// accumulator (undefined). `tail` is the number of literal keys after the spread.
 #[unsafe(no_mangle)]

@@ -17,6 +17,7 @@ use crate::async_context::{
     capture_context, restore_context, scan_snapshot_roots_mut, AsyncContextSnapshot,
 };
 
+mod all_slot;
 pub mod assimilate;
 pub mod async_step;
 mod await_reaction;
@@ -152,7 +153,7 @@ pub(crate) static MT_PROFILE_ENABLED: AtomicBool = AtomicBool::new(false);
 
 #[inline(always)]
 pub(crate) fn mt_profile_enabled() -> bool {
-    MT_PROFILE_ENABLED.load(Ordering::Relaxed)
+    cfg!(perry_diagnostics) && MT_PROFILE_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Bump an instrumentation counter only when profiling is enabled.
@@ -332,7 +333,7 @@ pub(crate) fn mt_profile_register() {
         // entirely. The atexit hook is only registered when profiling
         // is enabled — otherwise the printer would emit a zero report
         // at every process exit.
-        let enabled = std::env::var_os("PERRY_MT_PROFILE").is_some();
+        let enabled = cfg!(perry_diagnostics) && std::env::var_os("PERRY_MT_PROFILE").is_some();
         MT_PROFILE_ENABLED.store(enabled, Ordering::Relaxed);
         if enabled {
             unsafe {
