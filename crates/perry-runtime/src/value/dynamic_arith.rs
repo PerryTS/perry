@@ -71,7 +71,7 @@ unsafe fn throw_mix_bigint(a: f64, b: f64) -> ! {
         let a_desc = describe_mix_operand(a_handle.get_nanbox_f64());
         let b_desc = describe_mix_operand(b_handle.get_nanbox_f64());
         eprintln!("[bigint-mix-diag] a={a_desc} b={b_desc}");
-        eprintln!("{}", std::backtrace::Backtrace::force_capture());
+        eprintln!("{}", crate::diagnostic_backtrace());
     }
     let msg = b"Cannot mix BigInt and other types, use explicit conversions";
     let s = crate::string::js_string_from_bytes(msg.as_ptr(), msg.len() as u32);

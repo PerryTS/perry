@@ -570,7 +570,7 @@ pub(super) fn pinned_young_move_report(
     out.push_str("  --- mutator backtrace at the latch ---\n");
     out.push_str(&format!(
         "{}\n  --- end mutator backtrace ---\n",
-        std::backtrace::Backtrace::force_capture()
+        crate::diagnostic_backtrace()
     ));
     if flags & super::types::GC_FLAG_TENURED != 0 {
         out.push_str(
