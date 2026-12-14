@@ -72,3 +72,47 @@ pub fn stmt_any_expr<'a>(stmt: &'a Stmt, predicate: &mut impl FnMut(&'a Expr) ->
         | Stmt::ReleaseBoxes(_) => false,
     }
 }
+
+/// Visit a statement's direct child statements, in source order. Expressions
+/// and closure bodies are not entered. New statement variants must declare
+/// their children here, so a collector built on this cannot skip them.
+pub fn stmt_for_each_child<'a>(stmt: &'a Stmt, f: &mut impl FnMut(&'a Stmt)) {
+    match stmt {
+        Stmt::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            then_branch.iter().for_each(&mut *f);
+            else_branch.iter().flatten().for_each(f);
+        }
+        Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => body.iter().for_each(f),
+        Stmt::For { init, body, .. } => {
+            init.iter().for_each(|s| f(s));
+            body.iter().for_each(f);
+        }
+        Stmt::Labeled { body, .. } => f(body),
+        Stmt::Try {
+            body,
+            catch,
+            finally,
+            ..
+        } => {
+            body.iter().for_each(&mut *f);
+            catch.iter().flat_map(|c| &c.body).for_each(&mut *f);
+            finally.iter().flatten().for_each(f);
+        }
+        Stmt::Switch { cases, .. } => cases.iter().flat_map(|c| &c.body).for_each(f),
+        Stmt::Let { .. }
+        | Stmt::Expr(_)
+        | Stmt::Return(..)
+        | Stmt::Throw(_)
+        | Stmt::Break
+        | Stmt::Continue
+        | Stmt::LabeledBreak(_)
+        | Stmt::LabeledContinue(_)
+        | Stmt::PreallocateBoxes(_)
+        | Stmt::PreallocateTdzBoxes(_)
+        | Stmt::ReleaseBoxes(_) => {}
+    }
+}
