@@ -6,6 +6,8 @@
 # Bypass one push:      git push --no-verify
 # Skip only Clippy:     PERRY_PRE_PUSH_CLIPPY=0 git push
 #
+# Also runs scripts/check_thread_locals.py when the push touches crates/.
+#
 # The full lint job stays `BASE_SHA=origin/main scripts/run_lint_gates.sh`.
 
 set -u
@@ -44,6 +46,12 @@ for entry in "${files[@]}"; do
     [[ "$path" == crates/*/* ]] && crates+=("$(cut -d/ -f2 <<<"$path")")
 done
 [[ $failed -eq 1 ]] && echo "  fix with: cargo fmt --all"
+
+# Reads the working tree, not the pushed blobs; a full scan takes a few seconds.
+if [[ ${#crates[@]} -gt 0 ]]; then
+    echo "pre-push: thread-local policy"
+    python3 scripts/check_thread_locals.py || failed=1
+fi
 
 if [[ "${PERRY_PRE_PUSH_CLIPPY:-1}" != "0" && ${#crates[@]} -gt 0 ]]; then
     args=()
