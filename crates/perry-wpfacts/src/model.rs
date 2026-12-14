@@ -298,6 +298,15 @@ pub enum ProtoOwn {
 }
 
 impl ProtoOwn {
+    /// Its key on `Object.prototype` (the inverse of `of_name`).
+    pub fn key(self) -> &'static str {
+        match self {
+            ProtoOwn::HasOwnProperty => "hasOwnProperty",
+            ProtoOwn::PropertyIsEnumerable => "propertyIsEnumerable",
+            ProtoOwn::IsPrototypeOf => "isPrototypeOf",
+        }
+    }
+
     pub fn of_name(name: &str) -> Option<ProtoOwn> {
         Some(match name {
             "hasOwnProperty" => ProtoOwn::HasOwnProperty,

@@ -637,7 +637,16 @@ impl Model {
             let p = self.funcs[f].params[i];
             match caps[i] {
                 Some(env) => self.edge(env, p),
-                None => self.add_prim(p, prim::UNDEF),
+                None => {
+                    self.add_prim(p, prim::UNDEF);
+                    // R-UNSTATED: a call a builtin model makes itself
+                    // (`chain_root`) states no runtime arity: a parameter
+                    // past its arguments holds what the runtime may pass.
+                    if self.chain_root.contains_key(&call) {
+                        self.add_top(p, |_| "parameter past a model-made call".into());
+                        self.add_prim(p, prim::ALL);
+                    }
+                }
             }
         }
         let nspread = self.calls[c].spread.len();
