@@ -133,10 +133,7 @@ pub(crate) unsafe fn closure_shape_key_added(
                 // A raw ShapeId write, outside the stamp funnel
                 // (`stamp_object_shape_id_with_carrier_note` stamps an
                 // ObjectHeader's layout word; a closure carries its own
-                // `shape_id`). It publishes no keys list the cycle's snapshot
-                // did not hold: `target`'s list is the bag's current list,
-                // which the bag already carries (its own stamp, through the
-                // funnel, SATB-logged it while marking). Kept that way here.
+                // `shape_id`): `target`'s list is the bag's current list.
                 debug_assert_eq!(
                     super::shapes::shape_record_of_receiver(target.0).map(|r| r.keys()),
                     crate::closure::props::shape_record(c as usize).map(|r| r.keys()),
@@ -144,6 +141,7 @@ pub(crate) unsafe fn closure_shape_key_added(
                 );
                 // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
                 (*c).shape_id = target;
+                super::shapes::log_stamped_shape_keys(target.0);
                 return;
             }
         }

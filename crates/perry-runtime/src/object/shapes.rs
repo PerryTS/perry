@@ -3073,6 +3073,46 @@ pub(crate) unsafe fn stamp_key_add_shape_id_with_carrier_note(
     stamp_object_shape_id_with_carrier_note_impl(obj, id, Publish::KeyAdd(key))
 }
 
+/// Every store of a nonzero ShapeId into a receiver's header word calls this
+/// right after the store, the funnel included (`stamp_object_shape_id_with_
+/// carrier_note_impl`); a raw stamp that does not names its reason where it
+/// stores (keyless record, static external record, the receiver's own word).
+///
+/// During an incremental full's mark the table holds the stamped shape's keys
+/// array only weakly, and a receiver emits its keys edge only when it is
+/// traced. One traced before this stamp, or born marked (every birth during
+/// the mark), is never traced again, so the keys array could be swept while
+/// the receiver still names it. The stamp logs the keys slot like a dropped
+/// word, so this cycle shades the array. One relaxed load when no cycle marks.
+// Out of line: 23 call sites, several inside inlined funnels. Inlining the
+// test cost ~23 KB of .text over the AWFY binaries (register spills around
+// the cold call); the call costs a few instructions per stamp (measured
+// within +-0.1% Ir).
+#[inline(never)]
+pub(crate) unsafe fn log_stamped_shape_keys(id: u32) {
+    if crate::gc::satb_marking() {
+        log_stamped_shape_keys_marking(id);
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn log_stamped_shape_keys_marking(id: u32) {
+    if let Some(record) = shape_record_of_receiver(id) {
+        crate::gc::satb_pre_store(record.keys_slot());
+    }
+}
+
+/// A raw birth stamp that logs nothing because its record has no keys array:
+/// the site's own keyless predicate decided it, checked here in debug builds.
+#[inline(always)]
+pub(crate) fn debug_assert_keyless_stamp(id: u32) {
+    debug_assert!(
+        shape_record_of_receiver(id).is_none_or(|record| record.keys() == 0),
+        "a raw stamp that does not log names a keyed record: {id:#x}"
+    );
+}
+
 /// How a stamp publishes the layout word's shadow bit.
 #[derive(Clone, Copy)]
 enum Publish {
@@ -3133,16 +3173,7 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     if marked {
         crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
     }
-    // An incremental full's mark: the table holds the new shape's keys array
-    // only weakly, and a young receiver emits the edge only when it is traced.
-    // One traced before this stamp, or born marked, never is again, so the
-    // keys array could be swept while the receiver still names it. Log it
-    // like a dropped word so this cycle shades it.
-    if crate::gc::satb_marking()
-        && let Some(record) = shape_record_of_receiver(id.0)
-    {
-        crate::gc::satb_pre_store(record.keys_slot());
-    }
+    log_stamped_shape_keys(id.0);
     if !crate::arena::pointer_in_nursery(obj as usize) {
         // The header store above made `obj` the carrier of `id`.
         let record = shape_record_of_receiver((id).0);
@@ -4039,6 +4070,9 @@ unsafe fn install_cached_object_shape_version_impl(
             Some(key) => super::shadow::publish_key_add_word(obj, previous, target_shape_id, key).0,
             None => super::shadow::publish_word(obj, previous, target_shape_id).0,
         };
+        // The cache carrier roots the record from the next trace on, not in a
+        // mark already past its root scans.
+        log_stamped_shape_keys(target_shape_id.0);
         if marked {
             crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
         }

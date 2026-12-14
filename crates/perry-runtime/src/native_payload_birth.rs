@@ -159,11 +159,7 @@ unsafe fn stamp(obj: *mut ObjectHeader, id: LayoutWord) {
         // names `id` without carrying it, so the table may hold its keys
         // array only weakly, and a newborn born marked is never traced. Log
         // the keys slot so this cycle shades the keys array the newborn names.
-        if crate::gc::satb_marking()
-            && let Some(record) = crate::object::shapes::shape_record_of_receiver(id.0)
-        {
-            crate::gc::satb_pre_store(record.keys_slot());
-        }
+        crate::object::shapes::log_stamped_shape_keys(id.0);
     } else {
         crate::object::shapes::stamp_object_shape_id_with_carrier_note(obj, id);
     }

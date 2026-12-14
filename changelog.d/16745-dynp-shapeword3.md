@@ -1,0 +1,1 @@
+- fix(gc): every raw shape-word stamp of a weakly held record logs its keys slot during marking, through one helper (`shapes::log_stamped_shape_keys`); keyless and static stamps say why they need not.

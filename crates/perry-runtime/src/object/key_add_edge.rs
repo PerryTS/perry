@@ -299,12 +299,8 @@ unsafe fn stamp(
         )
     }
     .0;
-    // As the funnel's stamp: during an incremental full's mark, log the
-    // target's keys slot so this cycle shades the keys array a receiver
-    // traced before this stamp now names (the table holds it only weakly).
-    if crate::gc::satb_marking() {
-        crate::gc::satb_pre_store(std::ptr::addr_of!((*t).keys));
-    }
+    // As the funnel's stamp.
+    crate::object::shapes::log_stamped_shape_keys(target.0);
     if !crate::arena::pointer_in_nursery(obj as usize) {
         note_old_carrier(target, (*t).keys);
         // As the funnel: a program image cell on this record is remembered.

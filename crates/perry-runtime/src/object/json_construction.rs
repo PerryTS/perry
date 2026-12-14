@@ -94,6 +94,7 @@ pub(crate) unsafe fn try_object_from_prevalidated_one_field(
     let object = raw.cast::<ObjectHeader>();
     (*object).class_id = 0;
     (*object).parent_class_id = shape_id.0;
+    shapes::log_stamped_shape_keys(shape_id.0);
     *crate::meta_slot_of!(crate::meta_obj_runtime_born!(object)) = ptr::null_mut();
     // Charter step 3: the cached id is an `Ordinary` (marked) record's.
     shapes::store_kind::premark_plain_ordinary(object);
@@ -126,6 +127,8 @@ pub(crate) unsafe fn try_empty_json_object_preinstalled(
     }
     let object = raw.cast::<ObjectHeader>();
     (*object).class_id = 0;
+    // `parse_empty` is keyless: no keys array to log.
+    shapes::debug_assert_keyless_stamp(shape_id.0);
     (*object).parent_class_id = shape_id.0;
     *crate::meta_slot_of!(crate::meta_obj_runtime_born!(object)) = ptr::null_mut();
     // Charter step 3: a keyless JSON object is born marked plain-ordinary,
