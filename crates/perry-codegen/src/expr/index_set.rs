@@ -596,6 +596,7 @@ fn lower_unguarded(
 ) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     match expr {
         Expr::IndexSet {
             object,
