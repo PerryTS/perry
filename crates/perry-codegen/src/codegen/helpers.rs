@@ -596,6 +596,9 @@ pub(crate) fn decide_full_outline_ic(callable_count: usize) -> bool {
 /// Decide how many codegen units to split a module's object compilation into
 /// (#5391). A single huge translation unit makes `clang -c` OOM (~15GB on the
 /// 13MB bundle); splitting bounds peak compiler memory to roughly whole/N.
+/// Splitting is also the only LLVM parallelism a one-module program has (one
+/// unit is one worker), so the gate is set by compile time as well as by
+/// memory (see `MIN_IR_BYTES_TO_SPLIT`).
 ///
 /// `PERRY_CODEGEN_UNITS=N` forces exactly N units (1 disables splitting).
 /// Otherwise auto: choose the larger of the callable-count estimate and the
@@ -621,7 +624,18 @@ pub(crate) fn decide_codegen_units(callable_count: usize, estimated_ir_bytes: us
     // than 1 GiB free. Start splitting at 16 MiB of estimated function IR and
     // require at least two units once the gate is crossed; the 20 MiB target
     // remains the balancing goal for larger modules.
-    const MIN_IR_BYTES_TO_SPLIT: usize = 16 * 1024 * 1024;
+    //
+    // A memory gate alone leaves a one-module program serial in LLVM: the
+    // AWFY bundle at ~14 MiB estimated IR spent 31-62 s in one unit (opt +
+    // emit, ~2.5 s per MiB) beside idle cores, while at 22.6 MiB it had split
+    // into two ~9.5 MiB units compiled side by side. A split costs no run
+    // time (direct callees LLVM may inline are copied into the caller's unit,
+    // `module/inline_copies.rs`), only a per-unit declaration table, so the
+    // gate is where one unit's LLVM time first dominates a compile: 8 MiB,
+    // two units of at least 4 MiB (~10 s of LLVM each). The count depends on
+    // the module alone, never on the worker count, so the object is the same
+    // on every machine.
+    const MIN_IR_BYTES_TO_SPLIT: usize = 8 * 1024 * 1024;
     const DEFAULT_IR_BYTES_PER_UNIT: usize = 20 * 1024 * 1024;
     const MAX_UNITS: usize = 128;
     let target_callables = std::env::var("PERRY_CODEGEN_UNIT_SIZE")
@@ -653,9 +667,19 @@ mod codegen_unit_tests {
 
     #[test]
     fn splits_medium_generated_modules_before_the_llvm_memory_cliff() {
-        assert_eq!(decide_codegen_units(800, 15 * 1024 * 1024), 1);
         assert_eq!(decide_codegen_units(800, 16 * 1024 * 1024), 2);
         assert_eq!(decide_codegen_units(800, 45 * 1024 * 1024), 3);
+    }
+
+    /// A one-module program below the memory gate still gets two LLVM
+    /// workers: the AWFY bundle (~14 MiB estimated IR, one module) compiled
+    /// in one serial unit once its proven facts shrank the IR.
+    #[test]
+    fn splits_a_single_large_module_for_parallel_llvm() {
+        assert_eq!(decide_codegen_units(414, 7 * 1024 * 1024), 1);
+        assert_eq!(decide_codegen_units(414, 8 * 1024 * 1024), 2);
+        assert_eq!(decide_codegen_units(414, 14 * 1024 * 1024), 2);
+        assert_eq!(decide_codegen_units(414, 22 * 1024 * 1024), 2);
     }
 }
 
