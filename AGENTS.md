@@ -36,14 +36,16 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 ## Building and testing
 
 ```bash
-cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static
-scripts/gc_call_effects/sidecars.sh target/release   # perry refuses to link without them
+cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static
+scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
 RUST_TEST_THREADS=1 cargo test --release -p perry-runtime
+export PERRY_BIN=target/perry-dev/perry   # parity.py defaults to target/release/perry
 python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
-cargo run --release -- file.ts --trace hir --focus fnName   # one function's HIR
-cargo run --release -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
+cargo run --profile perry-dev -- file.ts --trace hir --focus fnName   # one function's HIR
+cargo run --profile perry-dev -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
 ```
 
+- Iterate with `perry-dev`: after a runtime edit it rebuilds the archives in about 30 s, where `--release` takes about 95 s because it is not incremental and re-runs thin LTO. Programs print the same output. Measure performance with `--release` or `prod`; `perry-dev` builds the runtime at `opt-level = 1`.
 - `perry-runtime` and `perry-stdlib` are rlib-only. The `.a` archives that `perry compile` links come only from the `*-static` wrapper crates.
 - `perry-runtime` tests share process-global state. Run them single-threaded; a fixture-precondition failure under parallel threads is interference, not a regression.
 - `crates/*/tests/*.rs` suites run on a PR only when the diff names them. Put acceptance coverage in unit tests.
@@ -65,7 +67,7 @@ The duplication worth deleting is a Rust test whose only assertion is output a p
 
 ## Program cases
 
-`scripts/parity.py` is the one runner: it compiles each case, runs it, and compares merged stdout+stderr and the exit status with `node --experimental-strip-types`. The oracle is Node `26.12.1`, pinned in `.node-version`; the runner refuses any other, because Node's output is the expected output. Select by subject or path: `python3 scripts/parity.py run node-suite/<module> --mode auto`. The builtin-module matrix (`node scripts/node_compat_matrix.mjs --module <name>`) uses its own pin, `tools.node.version` — currently **26.12.1**, in `external-tools.json`.
+`scripts/parity.py` is the one runner: it compiles each case, runs it, and compares merged stdout+stderr and the exit status with `node --experimental-strip-types`. The oracle is Node `26.12.1`, pinned in `.node-version`; the runner refuses any other, because Node's output is the expected output. Select by subject or path: `python3 scripts/parity.py run node-suite/<module> --mode auto`, with `PERRY_BIN` pointing at the build you just made, or it runs `target/release/perry`. The builtin-module matrix (`node scripts/node_compat_matrix.mjs --module <name>`) uses its own pin, `tools.node.version` — currently **26.12.1**, in `external-tools.json`.
 
 - `--suite test-files` is a logical compatibility selector for `tests/fixtures/programs/`; its bare IDs and `test-files` snapshot subject are retained. New program cases go to their parity subject.
 - Each subject has a snapshot in `tests/parity/snapshots/`, at `<platform>-<mode>/<subject>.json`, listing the cases that do not pass. It is checked both ways: a new failure is red, and so is a listed case that starts passing. Re-baseline with `--update`; never hand-edit a status. A crash is never accepted into a snapshot.
