@@ -282,6 +282,14 @@
       "reason": "The annotation selects a checked element emitter. B4 admission validates the live receiver and the generic boxed property fallback handles every miss."
     },
     {
+      "path": "crates/perry-codegen/src/lower_call/dataview_intrinsic.rs",
+      "function": "declared_data_view",
+      "access": "local_type_hint",
+      "count": 1,
+      "classification": "runtime-validated",
+      "reason": "A DataView (or DataView | null | undefined) annotation selects the checked inline accessor. Every access admits the live value by its cell header (DataView brand, plain attached owner), its bag and the %DataView.prototype% shadow bit; every miss calls the complete runtime accessor."
+    },
+    {
       "path": "crates/perry-codegen/src/expr/ta_param_f64_read.rs",
       "function": "declared_typed_array_class_f64",
       "access": "local_type_hint",

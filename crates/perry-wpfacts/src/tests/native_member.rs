@@ -817,3 +817,56 @@ fn import_only_preserves_the_map_until_a_foreign_call_receives_it() {
         }
     }
 }
+
+/// DVINLINE1: a DataView accessor call (`getUint32`, `setFloat64`) whose
+/// receivers are all DataView births is a NativeMember until a write may
+/// reach the key: onto `DataView.prototype` by name or under any key,
+/// through the prototype read off a view, `Object.prototype` under any key,
+/// or an own property of the receiver. Whole-program solve only; another
+/// family beside the view and a method no accessor names are none.
+#[test]
+fn a_dataview_accessor_is_a_native_member_until_its_key_may_be_written() {
+    for (key, call) in [("getUint32", "v.getUint32(0, true)"), ("setFloat64", "v.setFloat64(0, 1.5)")] {
+        let src = |w: &str| {
+            format!(
+                "function main() {{ const v = new DataView(new ArrayBuffer(8)); {w} return {call}; }}\nconsole.log(main());"
+            )
+        };
+        for unit in [false, true] {
+            let cfg = FactsConfig {
+                unit,
+                ..FactsConfig::default()
+            };
+            let pf = facts_with(&src(""), cfg.clone());
+            let control = verdicts_in(&pf, 0, key, true);
+            if unit {
+                assert!(matches!(control.as_slice(), [Verdict::No(_)]), "{key}: {control:?}");
+            } else {
+                assert_eq!(control, [Verdict::NativeMember], "{key}\n{}", pf.dump_text());
+            }
+        }
+        for write in [
+            format!("(DataView.prototype as any).{key} = function () {{ return 7; }};"),
+            format!("Object.assign(DataView.prototype, {{ {key}() {{ return 7; }} }});"),
+            "(DataView.prototype as any)[process.argv[2]] = () => 7;".to_string(),
+            "(Object.getPrototypeOf(new DataView(new ArrayBuffer(1))) as any)[process.argv[2]] = () => 7;"
+                .to_string(),
+            format!("Object.defineProperty(DataView.prototype, \"{key}\", {{ value: () => 7 }});"),
+            "(Object.prototype as any)[process.argv[2]] = () => 7;".to_string(),
+            format!("(v as any).{key} = () => 7;"),
+            "(v as any)[process.argv[2]] = () => 7;".to_string(),
+        ] {
+            let pf = facts_with(&src(&write), FactsConfig::default());
+            let v = verdicts_in(&pf, 0, key, true);
+            assert!(matches!(v.as_slice(), [Verdict::No(_)]), "{write}: {v:?}");
+        }
+    }
+    // A receiver that may be another family is none.
+    let mixed = "function main(i: number) { const v: any = i > 0 ? new DataView(new ArrayBuffer(8)) : new Uint8Array(8); return v.getUint32(0); }\nconsole.log(main(process.argv.length));";
+    let v = verdicts_in(&facts_with(mixed, FactsConfig::default()), 0, "getUint32", true);
+    assert!(matches!(v.as_slice(), [Verdict::No(_)]), "mixed: {v:?}");
+    // A DataView member that is no accessor keeps its other reason.
+    let other = "function main() { const v: any = new DataView(new ArrayBuffer(8)); return v.toString(); }\nconsole.log(main());";
+    let v = verdicts_in(&facts_with(other, FactsConfig::default()), 0, "toString", true);
+    assert!(!v.contains(&Verdict::NativeMember), "toString: {v:?}");
+}
