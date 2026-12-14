@@ -64,42 +64,49 @@ fn call(callee: Expr, args: &[Expr]) -> Expr {
     }
 }
 
-/// For a Response member on a local, or a Headers method on that local's
-/// `.headers`: the local and the generic form of the whole access.
+/// A Response value reached from a local through `.clone()` or `.headers`:
+/// the local, which decides the path of the whole chain, and the chain's
+/// generic form.
+fn generic_receiver(recv: &Expr) -> Option<(&Expr, Expr)> {
+    match recv {
+        Expr::LocalGet(_) => Some((recv, recv.clone())),
+        Expr::NativeMethodCall {
+            module,
+            method,
+            object: Some(inner),
+            args,
+            ..
+        } if module == "fetch" && (method == "clone" || method == "headers") => {
+            let (base, inner) = generic_receiver(inner)?;
+            let member = property(inner, method);
+            Some((base, if method == "clone" { call(member, args) } else { member }))
+        }
+        _ => None,
+    }
+}
+
+/// For a Response member, or a Headers method on `.headers`, of a value
+/// [`generic_receiver`] accepts: the local and the generic form of the whole
+/// access.
 pub(super) fn userland_fallback<'a>(
     module: &str,
     method: &str,
     recv: &'a Expr,
     args: &[Expr],
 ) -> Option<(&'a Expr, Expr)> {
-    match (module, recv) {
-        ("fetch", Expr::LocalGet(_)) => {
-            if RESPONSE_GETTERS.contains(&method) {
-                Some((recv, property(recv.clone(), method)))
-            } else if RESPONSE_METHODS.contains(&method) {
-                Some((recv, call(property(recv.clone(), method), args)))
-            } else {
-                None
-            }
-        }
-        (
-            "Headers",
-            Expr::NativeMethodCall {
-                module: inner_module,
-                method: inner_method,
-                object: Some(base),
-                ..
-            },
-        ) if inner_module == "fetch"
-            && inner_method == "headers"
-            && matches!(base.as_ref(), Expr::LocalGet(_))
-            && HEADERS_METHODS.contains(&method) =>
+    let is_call = match (module, recv) {
+        ("fetch", _) if RESPONSE_GETTERS.contains(&method) => false,
+        ("fetch", _) if RESPONSE_METHODS.contains(&method) => true,
+        ("Headers", Expr::NativeMethodCall { method: inner, .. })
+            if inner == "headers" && HEADERS_METHODS.contains(&method) =>
         {
-            let headers = property(base.as_ref().clone(), "headers");
-            Some((base.as_ref(), call(property(headers, method), args)))
+            true
         }
-        _ => None,
-    }
+        _ => return None,
+    };
+    let (base, generic) = generic_receiver(recv)?;
+    let member = property(generic, method);
+    Some((base, if is_call { call(member, args) } else { member }))
 }
 
 /// `js_fetch_is_userland_object(base) ? <generic> : <native>`.

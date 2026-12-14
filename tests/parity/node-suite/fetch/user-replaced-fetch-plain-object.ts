@@ -11,6 +11,7 @@
         headers: { get: (k: string) => "h:" + k },
         json: async () => ({ id: "abc" }),
         text: async () => "body",
+        clone: () => ({ json: async () => 42, headers: { get: () => "cloned" } }),
       };
 
 async function main() {
@@ -18,7 +19,8 @@ async function main() {
   console.log(typeof r.json, r.ok, r.status, r.statusText, r.headers.get("x"));
   console.log(JSON.stringify(await r.json()));
   console.log(await r.text());
+  console.log(await r.clone().json(), r.clone().headers.get("y"));
   const n = await fetch("/native");
-  console.log(n.status, n.ok, JSON.stringify(await n.json()));
+  console.log(n.clone().status, n.ok, JSON.stringify(await n.clone().json()));
 }
 main().catch((e) => console.log("ERR " + (e as Error).message));

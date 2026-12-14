@@ -124,6 +124,7 @@ fn function_body<'a>(ir: &'a str, name: &str) -> &'a str {
 #[test]
 fn response_members_on_a_local_test_for_a_userland_object() {
     let headers = native("fetch", Expr::LocalGet(10), "headers", Vec::new());
+    let clone = native("fetch", Expr::LocalGet(10), "clone", Vec::new());
     let ir = String::from_utf8(
         compile_module(
             &module_with(vec![
@@ -142,6 +143,7 @@ fn response_members_on_a_local_test_for_a_userland_object() {
                     "header",
                     native("Headers", headers, "get", vec![Expr::String("x".into())]),
                 ),
+                response_member_fn(4, "clone_json", native("fetch", clone, "json", Vec::new())),
             ]),
             ir_opts(),
         )
@@ -152,6 +154,7 @@ fn response_members_on_a_local_test_for_a_userland_object() {
         ("json", "js_fetch_response_json"),
         ("ok", "js_fetch_response_ok"),
         ("header", "js_headers_get"),
+        ("clone_json", "js_fetch_response_json"),
     ] {
         let body = function_body(&ir, &format!("perry_fn_fetch_userland_ts__{name}"));
         assert!(
