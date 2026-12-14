@@ -89,19 +89,19 @@ pub fn state_set(handle: i64, value: f64) {
         }
     }
 
-    let for_each: Vec<(u64, i64, f64)> = with_core(|core| {
+    let for_each: Vec<(u64, i64, f64, bool)> = with_core(|core| {
         core.for_each
             .get(&handle)
             .map(|v| {
                 v.iter()
-                    .map(|(id, b)| (*id, b.container_handle, b.render_closure))
+                    .map(|(id, b)| (*id, b.container_handle, b.render_closure, b.keyed))
                     .collect()
             })
             .unwrap_or_default()
     });
     if !for_each.is_empty() {
         let deferred = ops.defer_foreach.is_some_and(|defer| defer());
-        for (id, container, closure) in for_each {
+        for (id, container, closure, keyed) in for_each {
             // An earlier rebuild may have disposed this host's owner.
             if !with_core(|core| {
                 core.for_each
@@ -112,6 +112,9 @@ pub fn state_set(handle: i64, value: f64) {
             }
             if deferred {
                 defer_rebuild(container, closure, handle);
+            } else if keyed {
+                // Re-read: an earlier host's render may have let a GC move the array.
+                super::keyed::reconcile(container, super::state_get(handle));
             } else {
                 (ops.clear_children)(container);
                 render_children(ops, container, closure, value, false);
@@ -178,8 +181,9 @@ fn dispose_rows(container: i64) {
 }
 
 /// Drop everything the core and the runtime keep for a discarded host.
-fn forget_container(container: i64, runtime_registered: bool) {
+pub(super) fn forget_container(container: i64, runtime_registered: bool) {
     dispose_rows(container);
+    super::keyed::forget(container);
     with_core(|core| {
         core.rows.remove(&container);
         core.deferred.retain(|d| d.container_handle != container);
@@ -237,6 +241,7 @@ pub fn for_each_init(container_handle: i64, state_handle: i64, render_closure: f
         ForEachBinding {
             container_handle,
             render_closure,
+            keyed: false,
         },
     );
     owner::on_cleanup(move || forget_container(container_handle, false));
@@ -286,15 +291,18 @@ pub fn replay_deferred_rebuilds() {
     for item in pending {
         // An earlier replay may have disposed this host with its row.
         let live = with_core(|core| {
-            core.for_each.get(&item.state_handle).is_some_and(|m| {
-                m.values()
-                    .any(|b| b.container_handle == item.container_handle)
-            })
+            core.for_each
+                .get(&item.state_handle)?
+                .values()
+                .find(|b| b.container_handle == item.container_handle)
+                .map(|b| b.keyed)
         });
-        if !live {
+        let Some(keyed) = live else { continue };
+        let value = with_core(|core| state_value(core, item.state_handle));
+        if keyed {
+            super::keyed::reconcile(item.container_handle, value);
             continue;
         }
-        let value = with_core(|core| state_value(core, item.state_handle));
         (ops.clear_children)(item.container_handle);
         render_children(
             ops,

@@ -339,6 +339,17 @@ pub(crate) const ROWS: &[Feature] = &[
         web: S,
         web_name: Some("perry_ui_state_bind_foreach"),
     },
+    Feature {
+        name: "perry_ui_for_each_keyed_init",
+        category: ForEach,
+        macos: S,
+        ios: S,
+        android: S,
+        gtk4: S,
+        windows: S,
+        web: U,
+        web_name: None,
+    },
     // ── Picker ───────────────────────────────────────────────────────────
     Feature {
         name: "perry_ui_picker_create",

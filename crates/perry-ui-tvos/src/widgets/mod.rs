@@ -142,6 +142,21 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
     }
 }
 
+/// Put a child at a final index of its parent, moving it when it is already
+/// an arranged subview; a move keeps the child's layout metadata.
+pub fn insert_child(parent_handle: i64, child_handle: i64, index: usize) {
+    if let (Some(parent), Some(child)) = (get_widget(parent_handle), get_widget(child_handle)) {
+        if let Some(cls) = AnyClass::get(c"UIStackView") {
+            if parent.isKindOfClass(cls) {
+                unsafe {
+                    let _: () = objc2::msg_send![&*parent, removeArrangedSubview: &*child];
+                }
+            }
+        }
+    }
+    add_child_at(parent_handle, child_handle, index as i64);
+}
+
 /// Add a child view to a parent view.
 /// If the parent is a UIStackView, uses addArrangedSubview for proper layout.
 pub fn add_child(parent_handle: i64, child_handle: i64) {

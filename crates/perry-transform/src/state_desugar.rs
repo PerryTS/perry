@@ -602,26 +602,32 @@ fn try_rewrite_foreach(
         return None;
     };
     let call_offset = *call_offset;
-    let (state_id, render_closure) = match e {
+    let (state_id, key_closure, render_closure) = match e {
         Expr::NativeMethodCall {
             module,
             method,
             object: None,
             args,
             ..
-        } if module == "perry/ui" && method == "ForEach" && args.len() == 2 => {
+        } if module == "perry/ui" && method == "ForEach" && matches!(args.len(), 2 | 3) => {
             let state_id = match &args[0] {
                 Expr::LocalGet(id) => *id,
                 _ => return None,
             };
-            // Render arg can be a Closure literal or a LocalGet of a
-            // closure-typed local. Anything else (a stored function ref
+            // Key and render args can be a Closure literal or a LocalGet of
+            // a closure-typed local. Anything else (a stored function ref
             // through some other shape) bails to existing codegen.
-            let render = match perry_hir::tdz_check::without_checks(&args[1]) {
-                Expr::Closure { .. } | Expr::LocalGet(_) => args[1].clone(),
-                _ => return None,
+            let closure_arg = |arg: &Expr| match perry_hir::tdz_check::without_checks(arg) {
+                Expr::Closure { .. } | Expr::LocalGet(_) => Some(arg.clone()),
+                _ => None,
             };
-            (state_id, render)
+            let render = closure_arg(args.last()?)?;
+            let key = if args.len() == 3 {
+                Some(closure_arg(&args[1])?)
+            } else {
+                None
+            };
+            (state_id, key, render)
         }
         _ => return None,
     };
@@ -630,7 +636,7 @@ fn try_rewrite_foreach(
 
     let host_id = fresh.fresh_local();
     let render_id = fresh.fresh_local();
-    let mut body_stmts: Vec<Stmt> = Vec::with_capacity(4);
+    let mut body_stmts: Vec<Stmt> = Vec::with_capacity(5);
 
     // let __fe_host = VStack(0);
     body_stmts.push(Stmt::Let {
@@ -661,18 +667,33 @@ fn try_rewrite_foreach(
         mutable: false,
         init: Some(render_closure),
     });
-    // __foreach_register("synth_id", __fe_host, __fe_render);
+    // __foreach_register("synth_id", __fe_host, __fe_render), or for the
+    // keyed form __foreach_keyed_register("synth_id", __fe_host, __fe_key,
+    // __fe_render).
+    let mut register_args = vec![Expr::String(synth_id), Expr::LocalGet(host_id)];
+    let mut method = "__foreach_register";
+    if let Some(key_closure) = key_closure {
+        let key_id = fresh.fresh_local();
+        body_stmts.push(Stmt::Let {
+            lexical: false,
+            byte_offset: 0, /*HPOS*/
+            id: key_id,
+            name: format!("__fe_key_{}", key_id),
+            ty: Type::Any,
+            mutable: false,
+            init: Some(key_closure),
+        });
+        register_args.push(Expr::LocalGet(key_id));
+        method = "__foreach_keyed_register";
+    }
+    register_args.push(Expr::LocalGet(render_id));
     body_stmts.push(Stmt::Expr(Expr::NativeMethodCall {
         byte_offset: call_offset,
         module: "perry/ui".to_string(),
         class_name: None,
         object: None,
-        method: "__foreach_register".to_string(),
-        args: vec![
-            Expr::String(synth_id),
-            Expr::LocalGet(host_id),
-            Expr::LocalGet(render_id),
-        ],
+        method: method.to_string(),
+        args: register_args,
     }));
     body_stmts.push(Stmt::Return(Some(Expr::LocalGet(host_id)), call_offset));
 
@@ -1263,6 +1284,45 @@ mod tests {
 
         assert!(first_let_init_is_state_call(&module));
         assert!(!has_state_init_call(&module));
+    }
+
+    fn foreach_call(args: Vec<Expr>) -> Stmt {
+        Stmt::Expr(Expr::NativeMethodCall {
+            byte_offset: 0,
+            module: "perry/ui".to_string(),
+            class_name: None,
+            object: None,
+            method: "ForEach".to_string(),
+            args,
+        })
+    }
+
+    #[test]
+    fn foreach_with_a_key_registers_the_keyed_form_and_without_one_the_count_form() {
+        for (args, expected, absent) in [
+            (
+                vec![Expr::LocalGet(0), Expr::LocalGet(1), Expr::LocalGet(2)],
+                "__foreach_keyed_register",
+                "\"__foreach_register\"",
+            ),
+            (
+                vec![Expr::LocalGet(0), Expr::LocalGet(2)],
+                "\"__foreach_register\"",
+                "__foreach_keyed_register",
+            ),
+        ] {
+            let mut module = Module::new("test");
+            module.init.push(state_let(0, "state", Expr::Number(1.0)));
+            module.init.push(foreach_call(args));
+            run(&mut module);
+            let dump = format!("{:?}", module.init);
+            assert!(dump.contains(expected), "{expected} missing: {dump}");
+            assert!(!dump.contains(absent), "{absent} present: {dump}");
+            assert!(
+                !dump.contains("\"ForEach\""),
+                "ForEach not rewritten: {dump}"
+            );
+        }
     }
 
     #[test]

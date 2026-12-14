@@ -994,6 +994,31 @@ fn test_ui_text_foreach_unregister_container_drops_the_root() {
 }
 
 #[test]
+fn test_ui_text_keyed_foreach_registry_roots_both_closures_and_unregister_drops_them() {
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _callback_guard = RuntimeCallbackRootGuard::new();
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc_register_mutable_root_scanner(crate::ui_text_registry::scan_ui_text_registry_roots_mut);
+
+    let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
+    let original = closure as usize;
+    let value = f64::from_bits(ptr_bits(original));
+    crate::ui_text_registry::test_seed_keyed_foreach_roots(value, value);
+
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let (key_bits, render_bits) = crate::ui_text_registry::test_keyed_foreach_roots_snapshot();
+    assert_moved_callable_closure(key_bits, original);
+    assert_moved_callable_closure(render_bits, original);
+
+    crate::ui_text_registry::js_foreach_unregister_container(1);
+    assert_eq!(
+        crate::ui_text_registry::test_keyed_foreach_roots_snapshot(),
+        (0, 0)
+    );
+}
+
+#[test]
 fn test_promise_iter_result_mutable_scanner_rewrites_slot() {
     let nursery_user = crate::arena::arena_alloc_gc(64, 8, GC_TYPE_OBJECT);
     let valid_ptrs = build_valid_pointer_set();

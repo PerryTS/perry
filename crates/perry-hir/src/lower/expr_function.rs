@@ -388,7 +388,11 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
     // Canvas(...)`. Mirrors the fn-decl registration; resolution requires a
     // real perry/ui import so user classes sharing a widget name aren't tagged.
     for param in &params {
-        if let Type::Named(type_name) = &param.ty {
+        if let Type::Named(type_name)
+        | Type::Generic {
+            base: type_name, ..
+        } = &param.ty
+        {
             if let Some(widget) = ctx.resolve_perry_ui_widget_type(type_name) {
                 ctx.register_native_instance(param.name.clone(), "perry/ui".to_string(), widget);
             }
@@ -1953,3 +1957,6 @@ pub(crate) fn insert_class_capture_refresh_after_assignments(
 #[cfg(test)]
 #[path = "closure_type_params_tests.rs"]
 pub(crate) mod closure_type_params_tests;
+#[cfg(test)]
+#[path = "state_param_tests.rs"]
+mod state_param_tests;

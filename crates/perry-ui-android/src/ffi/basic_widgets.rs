@@ -246,6 +246,17 @@ pub extern "C" fn perry_ui_for_each_init(
     state::for_each_init(container_handle, state_handle, render_closure);
 }
 
+/// Initialize a keyed ForEach list binding over a `State<T[]>`.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_for_each_keyed_init(
+    container_handle: i64,
+    state_handle: i64,
+    key_closure: f64,
+    render_closure: f64,
+) {
+    state::for_each_keyed_init(container_handle, state_handle, key_closure, render_closure);
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
     widgets::clear_children(handle);
