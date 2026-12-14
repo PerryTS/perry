@@ -305,12 +305,13 @@ incremental = true
 strip = false
 opt-level = 1
 
-# The release profile raises the large runtime crate back to opt-level 3 and
-# one codegen unit. Restore the fast developer settings for local compiler
-# iteration; `prod`, `dist`, and `release` retain shipping optimizations.
+# The release profile raises the large runtime crate back to opt-level 3.
+# Restore the fast developer settings for local iteration; `prod`, `dist`, and
+# `release` retain shipping optimizations. With 256 units an incremental edit
+# re-codegens a small slice of the crate instead of a sixteenth of it.
 [profile.perry-dev.package.perry-runtime]
 opt-level = 1
-codegen-units = 16
+codegen-units = 256
 
 # Optimized production build. It inherits release/distribution settings and
 # package overrides except for its parallel codegen-unit count, while writing
