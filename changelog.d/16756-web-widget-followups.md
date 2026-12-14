@@ -1,0 +1,1 @@
+- `--target web-runtime`: `Image` keeps an empty `alt`, and `DatePicker` / `datePickerSetDate` keep years below 100 instead of reading them as 19xx.

@@ -22,6 +22,10 @@ picked();
 
 const date = DatePicker(2025, 3, iso => console.log("date", iso));
 console.log("start", datePickerGetSelectedDate(date));
+const early = DatePicker(25, 3, () => {});
+console.log("early", datePickerGetSelectedDate(early));
+datePickerSetDate(early, 99, 13, 1);
+console.log("rolled", datePickerGetSelectedDate(early));
 
 const disclosure = Disclosure("More");
 widgetAddChild(disclosure, Text("inside"));
@@ -41,7 +45,7 @@ stateBindToggle(on, toggle);
 
 App({ title: "forms", width: 400, height: 600, body: VStack(4, [
     picker, wheel, radio, date, disclosure, Label("Your name", field), field, area, progress, toggle, slider,
-    Image("pixel.png", "A dot"), BloomView(120, 80),
+    Image("pixel.png", "A dot"), Image("pixel.png", ""), BloomView(120, 80),
     Button("select", () => {
         pickerSetSelected(picker, 2);
         wheelPickerSetSelected(wheel, 1);
