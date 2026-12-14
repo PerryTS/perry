@@ -29,6 +29,8 @@ pub(crate) enum Control {
     },
     /// Back, forward and link navigation; no callback of its own.
     Route,
+    /// Every `perry/audio` and `perry/media` event; no callback of its own.
+    Audio,
     /// A file dialog's answer; `data` adds the file's contents.
     File {
         data: bool,
@@ -255,6 +257,11 @@ pub(crate) fn slot(callback: f64) -> Option<Callback> {
     Some(with_registry_mut(|ui| ui.retain(callback)))
 }
 
+/// Unroots the closures whose last [`slot`] was dropped.
+pub(crate) fn prune() {
+    with_registry_mut(Registry::prune);
+}
+
 pub(crate) fn callback(id: i32) -> Option<f64> {
     lookup(id).map(|(_, callback)| callback)
 }
@@ -348,6 +355,11 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
         }
         Control::Route => {
             crate::web_ui::app::on_route();
+            return 1;
+        }
+        #[cfg(all(target_os = "wasi", target_env = "p1"))]
+        Control::Audio => {
+            crate::web_audio::on_event(typed);
             return 1;
         }
         Control::File { data } => {

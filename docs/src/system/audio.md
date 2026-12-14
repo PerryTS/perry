@@ -99,6 +99,11 @@ then start the file writer.
 | Windows | WASAPI (shared mode) | None |
 | Web (`--target web-runtime`) | not implemented | — |
 
+On `--target web-runtime`, `audioStart()` waits for the permission answer and
+returns `0` if it is refused. The meters update while the program is idle, at the
+browser's sample rate, and recordings are captured with `MediaRecorder` and
+written as 16-bit mono WAV to the program's (in-browser) filesystem.
+
 All platforms capture at 48 kHz mono and apply the same A-weighting filter
 (IEC 61672 standard, 3 cascaded biquad sections).
 

@@ -409,6 +409,8 @@ pub mod wasi;
 pub(crate) mod wasm_discard;
 mod wasm_instance_state;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
+mod web_audio;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
 mod web_button;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 mod web_ffi;

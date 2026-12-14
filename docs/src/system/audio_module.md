@@ -135,6 +135,9 @@ for music** (good compression, universal).
 | Web (WASM)                    | Web Audio API (`AudioContext` + `AudioBufferSourceNode` + `GainNode`) |
 | Linux / Windows / Android     | miniaudio v0.11.22 (`perry-audio-miniaudio` crate). PulseAudio / PipeWire / ALSA on Linux, WASAPI / DirectSound / WinMM on Windows, AAudio (API 26+) / OpenSL ES on Android — chosen at runtime. |
 
+On `--target web-runtime`, `loadSound` fetches the path relative to the page and
+returns once the file is decoded (`0` if it cannot be), as on native.
+
 ## Web autoplay policy
 
 Browsers don't allow audio playback before a user gesture. The
