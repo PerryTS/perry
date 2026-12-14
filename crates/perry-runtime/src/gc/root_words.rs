@@ -6,9 +6,11 @@
 //!
 //! Precise roots keep their producer-declared encoding. Before touching a
 //! header, admission asks the arena region descriptor who owns the address
-//! (one descriptor read). Outside every arena region the object's own header
-//! is the authority: an ARENA header there is not this heap's object, and any
-//! other header is a malloc or process-lifetime cell of this heap. Admission
+//! (one descriptor read). Outside every arena region, an address in this
+//! thread's live native stack is a frame-born closure and no heap object;
+//! anywhere else the object's own header is the authority: an ARENA header
+//! there is not this heap's object, and any other header is a malloc or
+//! process-lifetime cell of this heap. Admission
 //! never infers a word's type, consults a census snapshot or walks a registry.
 
 use super::*;
@@ -220,7 +222,9 @@ fn invalid_precise_root(addr: usize, why: &str) -> Option<*mut GcHeader> {
 ///
 /// O(1). The arena region descriptor answers first. A live region of another
 /// thread is that thread's heap (a Worker's, or a zero-copy transferred cell),
-/// so its root is dropped silently and its header is never read. Outside every arena region the header decides: an ARENA
+/// so its root is dropped silently and its header is never read. An address
+/// in this thread's live native stack is a frame-born closure, not a heap
+/// cell: dropped too, its header never read. Outside every arena region the header decides: an ARENA
 /// header there is a producer bug; any other header is a malloc or
 /// process-lifetime cell of this heap. Verification also checks the header's
 /// structure, and that an unmarked header outside the arena is one of this
@@ -239,6 +243,26 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
         crate::arena::RegionOwnership::OtherHeap => return None,
         crate::arena::RegionOwnership::Outside => true,
     };
+    // A frame-born closure's header reads as a malloc cell (the heap image,
+    // arena flag clear), but it is no heap object: traced as a malloc parent,
+    // its young captures would be remembered under a stack owner that outlives
+    // the frame. Its frame is a caller of this collection, in this thread's
+    // live stack, where no heap cell is. Its captures are roots of that
+    // frame's own record, so leaving it loses no edge.
+    #[cfg(any(test, debug_assertions))]
+    assert!(
+        crate::stack_guard::runs_on_published_stack(),
+        "precise-root admission off the stack its thread published"
+    );
+    #[cfg(not(test))]
+    let frame = outside && crate::stack_guard::on_live_native_stack(addr);
+    #[cfg(test)]
+    let frame = outside
+        && crate::stack_guard::on_live_native_stack(addr)
+        && !frame_root_sabotage::admitting_frames();
+    if frame {
+        return None;
+    }
     unsafe {
         let header = header_from_user_ptr(addr as *const u8);
         // Before any mark read: an arena header's mark is in-band in its
@@ -263,6 +287,37 @@ pub(super) fn admit_precise_root_addr(addr: usize) -> Option<*mut GcHeader> {
             }
         }
         Some(header)
+    }
+}
+
+/// Sabotage switch for the frame-closure admission test: a root in this
+/// thread's live stack is admitted as before the frame test existed. Test
+/// builds only.
+#[cfg(test)]
+pub(crate) mod frame_root_sabotage {
+    use std::cell::Cell;
+
+    thread_local! {
+        static ADMIT_FRAMES: Cell<bool> = const { Cell::new(false) };
+    }
+
+    #[inline]
+    pub(crate) fn admitting_frames() -> bool {
+        ADMIT_FRAMES.with(Cell::get)
+    }
+
+    pub(crate) struct Guard(bool);
+
+    impl Guard {
+        pub(crate) fn arm() -> Self {
+            Self(ADMIT_FRAMES.with(|s| s.replace(true)))
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            ADMIT_FRAMES.with(|s| s.set(self.0));
+        }
     }
 }
 

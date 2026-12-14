@@ -1,5 +1,5 @@
 use super::transform::{
-    decode_utf8_lossy_prefix, run_web_compression_codec, split_utf8_prefix, transform_write,
+    decode_utf8_lossy_prefix, split_utf8_prefix, transform_write, web_compression_codec,
 };
 use super::*;
 
@@ -313,9 +313,9 @@ fn web_compression_formats_round_trip() {
     #[cfg(feature = "streams-brotli")]
     formats.push(WebCompressionFormat::Brotli);
     for format in formats {
-        let compressed = run_web_compression_codec(format, false, input).unwrap();
+        let compressed = web_compression_codec(format, false)(input).unwrap();
         assert!(!compressed.is_empty());
-        let decompressed = run_web_compression_codec(format, true, &compressed).unwrap();
+        let decompressed = web_compression_codec(format, true)(&compressed).unwrap();
         assert_eq!(decompressed, input);
     }
 }

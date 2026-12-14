@@ -73,6 +73,7 @@ mod extern_func;
 mod extern_timers;
 mod field_init;
 mod func_ref;
+pub(crate) mod imported_call;
 pub(crate) mod index_split;
 #[cfg(test)]
 mod pipeline_call_tests;
@@ -144,6 +145,7 @@ mod typed_shape_bake_tests;
 pub(crate) mod typed_shape_init;
 mod ui_styling;
 mod ui_tables;
+mod web_ffi;
 mod web_storage;
 
 use buffer_intrinsic::{try_emit_buffer_equals_intrinsic, try_emit_buffer_read_intrinsic};
@@ -388,6 +390,42 @@ pub(crate) fn emit_closure_handle_call(
     )
 }
 
+/// [`emit_closure_handle_call`] for a call site that names its callee:
+/// `callee_text` is the operand `pending_callee_text_operand` returns. A
+/// callee that is not callable throws `<callee> is not a function`; calls
+/// wider than [`MAX_FIXED_CLOSURE_CALL_ARGS`] and sites without text take
+/// the unnamed entries.
+pub(crate) fn emit_closure_handle_call_named(
+    ctx: &mut FnCtx<'_>,
+    closure_handle: &str,
+    args: &[String],
+    callee_text: &str,
+) -> String {
+    use crate::types::{DOUBLE, I64, PTR};
+    if callee_text == "null" {
+        return emit_closure_handle_call(ctx, closure_handle, args);
+    }
+    if args.len() > MAX_FIXED_CLOSURE_CALL_ARGS {
+        return emit_wide_closure_call(
+            ctx,
+            closure_handle,
+            crate::expr::body_call::JS_THIS_UNDEFINED,
+            args,
+            Some(callee_text),
+        );
+    }
+    let runtime_fn = format!(
+        "{}_text",
+        crate::runtime_abi::JS_CLOSURE_CALL_ENTRIES[args.len()]
+    );
+    let mut call_args: Vec<(crate::types::LlvmType, &str)> = Vec::with_capacity(args.len() + 3);
+    call_args.push((I64, closure_handle));
+    call_args.push((I64, crate::expr::body_call::JS_THIS_UNDEFINED));
+    call_args.extend(args.iter().map(|value| (DOUBLE, value.as_str())));
+    call_args.push((PTR, callee_text));
+    ctx.block().call(DOUBLE, &runtime_fn, &call_args)
+}
+
 /// Dispatch an unboxed closure handle with receiver `this_bits` (the
 /// receiver's NaN-boxed bits, `i64`, already re-read from its root by the
 /// caller — nothing between here and the dispatch collects).
@@ -409,7 +447,7 @@ pub(crate) fn emit_closure_handle_call_this(
     this_bits: &str,
     args: &[String],
 ) -> String {
-    use crate::types::{DOUBLE, I64, PTR};
+    use crate::types::{DOUBLE, I64};
     if args.len() <= MAX_FIXED_CLOSURE_CALL_ARGS {
         let runtime_fn = crate::runtime_abi::JS_CLOSURE_CALL_ENTRIES[args.len()];
         let mut call_args: Vec<(crate::types::LlvmType, &str)> = Vec::with_capacity(args.len() + 2);
@@ -418,6 +456,20 @@ pub(crate) fn emit_closure_handle_call_this(
         call_args.extend(args.iter().map(|value| (DOUBLE, value.as_str())));
         return ctx.block().call(DOUBLE, runtime_fn, &call_args);
     }
+    emit_wide_closure_call(ctx, closure_handle, this_bits, args, None)
+}
+
+/// The over-wide arm of [`emit_closure_handle_call_this`]: the arguments go
+/// through an entry-block buffer to `js_closure_call_array`, or to its `_text`
+/// twin when the site names its callee (`callee_text`, a pool operand).
+fn emit_wide_closure_call(
+    ctx: &mut FnCtx<'_>,
+    closure_handle: &str,
+    this_bits: &str,
+    args: &[String],
+    callee_text: Option<&str>,
+) -> String {
+    use crate::types::{DOUBLE, I64, PTR};
     let n = args.len();
     let buf = ctx.func.alloca_entry_array(DOUBLE, n);
     let blk = ctx.block();
@@ -426,16 +478,19 @@ pub(crate) fn emit_closure_handle_call_this(
         blk.store(DOUBLE, value, &slot);
     }
     let argc = n.to_string();
-    blk.call(
-        DOUBLE,
-        "js_closure_call_array",
-        &[
-            (I64, closure_handle),
-            (I64, this_bits),
-            (PTR, &buf),
-            (I64, &argc),
-        ],
-    )
+    let mut call_args = vec![
+        (I64, closure_handle),
+        (I64, this_bits),
+        (PTR, buf.as_str()),
+        (I64, argc.as_str()),
+    ];
+    match callee_text {
+        Some(text) => {
+            call_args.push((PTR, text));
+            blk.call(DOUBLE, "js_closure_call_array_text", &call_args)
+        }
+        None => blk.call(DOUBLE, "js_closure_call_array", &call_args),
+    }
 }
 
 /// One array a rest/`arguments` call has to materialize from its argument
@@ -626,6 +681,21 @@ pub(crate) fn lower_rest_call_args_rooted<'a>(
 /// 2. `console.log(expr)` where `expr` lowers to a double — emits a
 ///    `js_console_log_number` call and returns `0.0` as the statement value.
 pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Result<String> {
+    // R-LIT-ACCESSOR: the source-ordered builder of a static-key literal
+    // with accessors is the literal, born with its final keys.
+    if let Some(value) = crate::expr::accessor_literal::try_lower(ctx, callee, args)? {
+        return Ok(value);
+    }
+    // `performance.now()` in a program that reads `performance` no other way
+    // and links no perf_hooks family is the clock
+    // (`CompileOptions::performance_now_is_clock`).
+    if ctx.performance_now_is_clock
+        && perry_hir::folded_call::global_performance_now(callee, args)
+    {
+        return Ok(ctx
+            .block()
+            .call(crate::types::DOUBLE, "js_performance_now", &[]));
+    }
     if let Expr::PropertyGet {
         object,
         property,
@@ -915,3 +985,7 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
         args.len()
     )
 }
+
+#[cfg(test)]
+#[path = "performance_now_tests.rs"]
+mod performance_now_tests;

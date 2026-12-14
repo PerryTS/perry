@@ -432,6 +432,94 @@ fn a_refused_write_to_the_realm_array_prototype_keeps_the_fast_path_exact() {
     );
 }
 
+crate::perry_thread_local! {
+    static HOST_GLOBAL: std::cell::Cell<u64> = const { std::cell::Cell::new(TAG_UNDEFINED) };
+}
+
+/// The host global's getter: it has no property.
+extern "C" fn host_get_undefined(_: u64, _: u64, _: u64) -> HostObjectResult {
+    HostObjectResult {
+        status: 0,
+        reserved: 0,
+        bits: TAG_UNDEFINED,
+    }
+}
+
+/// The host's `globalThis` provider (`perry_host_global_install_v1`).
+extern "C" fn host_global() -> HostObjectResult {
+    HostObjectResult {
+        status: 0,
+        reserved: 0,
+        bits: HOST_GLOBAL.with(std::cell::Cell::get),
+    }
+}
+
+/// A `for…of` over a fresh literal under a reachable `@@iterator` write
+/// (`js_array_record_literal_needs_iterator`, facts 1) answers from the
+/// prototype an array born now inherits: the published realm's row when it
+/// is bound, else the creation realm's chain, which only the iterator
+/// protocol follows. The runtime realm's lazy `%Array%` is never asked: on a
+/// host it is not the realm's, and asking it read a null prototype (M12
+/// PerryCode workbench module init, SIGSEGV at 0xfffffffffffffffa).
+#[test]
+fn a_fresh_literal_answers_from_the_prototype_it_is_born_with() {
+    on_host(
+        "a_fresh_literal_answers_from_the_prototype_it_is_born_with",
+        |scope| {
+            let needs = |facts| unsafe { super::js_array_record_literal_needs_iterator(facts) };
+            assert_eq!(needs(0), 0, "no reachable write: the builtin walk");
+            let realm = build_realm(1, scope);
+            // The host's global is `globalThis`, as in Feather: the runtime
+            // realm is never populated, so its lazy %Array% has no constructor
+            // to be born from and names no prototype.
+            assert!(
+                crate::object::host_objects::perry_host_object_install_get_v2(Some(
+                    host_get_undefined
+                ))
+            );
+            let global =
+                scope.root_nanbox_u64(crate::object::host_objects::perry_host_object_new_v1());
+            HOST_GLOBAL.with(|g| g.set(global.get_nanbox_u64()));
+            assert!(crate::object::host_global::perry_host_global_install_v1(
+                Some(host_global)
+            ));
+            assert_eq!(
+                needs(1),
+                1,
+                "realm under construction: creation realm chain"
+            );
+            publish(realm, true);
+            let fresh = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), Some(2.0)]))
+                .get_nanbox_u64();
+            assert!(on_default_paths(fresh));
+            assert_eq!(needs(1), 0, "the published row's intrinsic @@iterator");
+        },
+    );
+}
+
+/// Feather's realm publishes no `%Array.prototype%` word: a fresh literal is
+/// born with the creation-realm bit, so the literal takes the protocol.
+#[test]
+fn a_fresh_literal_without_a_published_array_word_takes_the_protocol() {
+    on_host(
+        "a_fresh_literal_without_a_published_array_word_takes_the_protocol",
+        |scope| {
+            let realm = build_realm(1, scope);
+            publish(realm, false);
+            let fresh = scope
+                .root_nanbox_u64(array_of(&[Some(1.0), Some(2.0)]))
+                .get_nanbox_u64();
+            assert!(custom_proto_bit(fresh));
+            assert_eq!(iterator_class(fresh), Iter::Generic);
+            assert_eq!(
+                unsafe { super::js_array_record_literal_needs_iterator(1) },
+                1
+            );
+        },
+    );
+}
+
 /// An index the lock admits on the realm's `%Array.prototype%` (its own
 /// definition) reaches the same funnel as off host: every default-chain array
 /// leaves the raw loops, and a hole reads the inherited element.

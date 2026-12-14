@@ -606,6 +606,22 @@ pub(crate) extern "C" fn thunk_streamP_pipeline(
     }
 
     let Some(rest) = array_ptr_from_value(options_or_rest) else {
+        // An `fs.WriteStream` opens its file after this call returns, so its
+        // open error (`flags: "wx"` on an existing file) arrives later as an
+        // `error` event: only the classic pipeline waits for it.
+        if crate::fs_hook_slots::is_fs_stream_instance_value(destination, "WriteStream")
+            && !is_pipeline_options(options_or_rest)
+        {
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let source = scope.root_nanbox_f64(source);
+            let destination = scope.root_nanbox_f64(destination);
+            let rest = crate::array::js_array_alloc(0);
+            return stream_list_pipeline(
+                source.get_nanbox_f64(),
+                destination.get_nanbox_f64(),
+                rest,
+            );
+        }
         return direct_stream_promises_pipeline(source, destination, options_or_rest);
     };
     // Node's `pipeline(...streams, options)`: a trailing plain object that is

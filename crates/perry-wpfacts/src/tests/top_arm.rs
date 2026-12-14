@@ -61,7 +61,9 @@ fn m_verdict(body: &str, off: bool) -> String {
 }
 
 fn dynamic(pf: &ProgramFacts) -> bool {
-    pf.interp.as_deref().is_some_and(|g| g.contains("Function(...)"))
+    pf.interp
+        .as_deref()
+        .is_some_and(|g| g.contains("Function(...)"))
 }
 
 /// The `q.m` read with nothing written onto `Object.prototype`.
@@ -72,7 +74,9 @@ fn base_m() -> String {
 /// The solved model, for node and work counts.
 fn solved(body: &str, off: bool) -> Model {
     let src = format!("{HEAD}{body}");
-    let ast = Box::leak(Box::new(perry_parser::parse_typescript(&src, "t.ts").unwrap()));
+    let ast = Box::leak(Box::new(
+        perry_parser::parse_typescript(&src, "t.ts").unwrap(),
+    ));
     let hir = Box::leak(Box::new(perry_hir::lower_module(ast, "t", "t.ts").unwrap()));
     let mut g = crate::r#gen::Gen::new(vec![("t.ts", &*hir)], false, false);
     g.m.max_work = 50_000_000;
@@ -96,11 +100,24 @@ fn call_builtin_beside_top_writes_no_builtin_prototype() {
         "const f: any = k ? get() : Object.defineProperty;\nf(Object.prototype, \"m\", {DESC});\n"
     );
     let base = base_m();
-    assert_eq!(m_verdict(&body, false), base, "the ⊤ arm writes no builtin prototype");
-    assert_ne!(m_verdict(&body, true), base, "off: the native defineProperty writes Object.prototype.m");
+    assert_eq!(
+        m_verdict(&body, false),
+        base,
+        "the ⊤ arm writes no builtin prototype"
+    );
+    assert_ne!(
+        m_verdict(&body, true),
+        base,
+        "off: the native defineProperty writes Object.prototype.m"
+    );
     // Without ⊤ beside it the native runs, rule on.
-    let alone = format!("const f: any = Object.defineProperty;\nf(Object.prototype, \"m\", {DESC});\n");
-    assert_ne!(m_verdict(&alone, false), base, "no ⊤: the native write stays");
+    let alone =
+        format!("const f: any = Object.defineProperty;\nf(Object.prototype, \"m\", {DESC});\n");
+    assert_ne!(
+        m_verdict(&alone, false),
+        base,
+        "no ⊤: the native write stays"
+    );
 }
 
 /// Path CallThis (`Cons::CallThis`, a Proxy's `p.m(...)`: [[Get]] then
@@ -111,8 +128,16 @@ fn call_this_builtin_beside_top_writes_no_builtin_prototype() {
         "const p: any = new Proxy({{ def: k ? get() : Object.defineProperty }} as any, {{}});\np.def(Object.prototype, \"m\", {DESC});\n"
     );
     let base = base_m();
-    assert_eq!(m_verdict(&body, false), base, "the ⊤ arm writes no builtin prototype");
-    assert_ne!(m_verdict(&body, true), base, "off: the native defineProperty writes Object.prototype.m");
+    assert_eq!(
+        m_verdict(&body, false),
+        base,
+        "the ⊤ arm writes no builtin prototype"
+    );
+    assert_ne!(
+        m_verdict(&body, true),
+        base,
+        "off: the native defineProperty writes Object.prototype.m"
+    );
 }
 
 /// Path New (`Cons::New` -> `construct`): a builtin constructor beside ⊤
@@ -121,7 +146,12 @@ fn call_this_builtin_beside_top_writes_no_builtin_prototype() {
 #[test]
 fn new_builtin_beside_top_makes_no_native_instance() {
     let mut body = String::from("const out: any[] = [];\n");
-    for (i, c) in ["Map", "Set", "WeakMap", "Promise", "Date", "RegExp", "Error", "URL"].iter().enumerate() {
+    for (i, c) in [
+        "Map", "Set", "WeakMap", "Promise", "Date", "RegExp", "Error", "URL",
+    ]
+    .iter()
+    .enumerate()
+    {
         body.push_str(&format!(
             "const C{i}: any = k ? get() : {c};\nout.push(new C{i}(out));\n"
         ));
@@ -131,7 +161,10 @@ fn new_builtin_beside_top_makes_no_native_instance() {
     let off = solved(&body, true).nodes.len();
     eprintln!("TOPARM new: nodes on {on} off {off}");
     // Measured: 234 nodes on, 642 off.
-    assert!(2 * on < off, "off: native instances are made ({on} vs {off})");
+    assert!(
+        2 * on < off,
+        "off: native instances are made ({on} vs {off})"
+    );
 }
 
 /// Path MCall (`Cons::MCall` marks the call when its receiver holds ⊤;
@@ -144,8 +177,16 @@ fn mcall_receiver_top_runs_no_builtin_member() {
         "const r: any = k ? get() : Object;\nr.defineProperty(Object.prototype, \"m\", {DESC});\n"
     );
     let base = base_m();
-    assert_eq!(m_verdict(&body, false), base, "the ⊤ arm writes no builtin prototype");
-    assert_ne!(m_verdict(&body, true), base, "off: the member's native model writes Object.prototype.m");
+    assert_eq!(
+        m_verdict(&body, false),
+        base,
+        "the ⊤ arm writes no builtin prototype"
+    );
+    assert_ne!(
+        m_verdict(&body, true),
+        base,
+        "off: the member's native model writes Object.prototype.m"
+    );
 }
 
 /// MCall with a ⊤ receiver: a program function stored on the builtin is
@@ -156,7 +197,10 @@ fn mcall_receiver_top_keeps_a_program_member() {
     let body = "class P { v = 1; }\nlet got: any = 0;\n(Math as any).mine = function (x: any) { got = x; };\nconst r: any = k ? get() : Math;\nr.mine(new P());\nconsole.log(/*A*/ got.v);\n";
     let (src, on) = run(body, false);
     let (_, off) = run(body, true);
-    assert_eq!(verdict(&src, &on, "/*A*/", "v"), verdict(&src, &off, "/*A*/", "v"));
+    assert_eq!(
+        verdict(&src, &on, "/*A*/", "v"),
+        verdict(&src, &off, "/*A*/", "v")
+    );
 }
 
 /// Path BuiltinCallee apply + `bind_via` new-site replay
@@ -170,8 +214,16 @@ fn bind_via_new_site_at_a_top_callee_runs_no_native() {
         "const o: any = {{ def: k ? get() : Object.defineProperty }};\no.def(Map.prototype, \"m\", {DESC});\no.def(Object.prototype, \"m\", {DESC});\n"
     );
     let base = base_m();
-    assert_eq!(m_verdict(&body, false), base, "the second site runs no native model");
-    assert_ne!(m_verdict(&body, true), base, "off: the replay runs defineProperty");
+    assert_eq!(
+        m_verdict(&body, false),
+        base,
+        "the second site runs no native model"
+    );
+    assert_ne!(
+        m_verdict(&body, true),
+        base,
+        "off: the replay runs defineProperty"
+    );
 }
 
 /// Monotone: a builtin dispatched before ⊤ reached the callee keeps its
@@ -182,7 +234,11 @@ fn a_model_made_before_top_arrived_stays() {
     let body = format!(
         "let f: any = Object.defineProperty;\nfunction later() {{ f = get(); }}\nf(Object.prototype, \"m\", {DESC});\nlater();\n"
     );
-    assert_ne!(m_verdict(&body, false), base_m(), "the earlier native write stays");
+    assert_ne!(
+        m_verdict(&body, false),
+        base_m(),
+        "the earlier native write stays"
+    );
 }
 
 /// A call whose callee holds ⊤ still makes its arguments escape as
@@ -201,12 +257,21 @@ fn a_top_callee_still_escapes_its_arguments() {
 #[test]
 fn function_beside_top_starts_no_interpreted_code() {
     let beside = "const F: any = k ? get() : Function;\nF(String(process.argv[3]))();\n";
-    assert!(!dynamic(&run(beside, false).1), "the ⊤ arm starts no interpreted code");
-    assert!(dynamic(&run(beside, true).1), "off: the Function model runs");
+    assert!(
+        !dynamic(&run(beside, false).1),
+        "the ⊤ arm starts no interpreted code"
+    );
+    assert!(
+        dynamic(&run(beside, true).1),
+        "off: the Function model runs"
+    );
     let alone = "const F: any = Function;\nF(String(process.argv[3]))();\n";
     assert!(dynamic(&run(alone, false).1), "no ⊤ beside: E14 as before");
     let named = "function g() {}\nconst x: any = k ? get() : g;\nx.constructor(String(process.argv[3]))();\n";
-    assert!(dynamic(&run(named, false).1), "x.constructor(..) names the constructor: E14 stays");
+    assert!(
+        dynamic(&run(named, false).1),
+        "x.constructor(..) names the constructor: E14 stays"
+    );
 }
 
 /// Without ⊤ at any callee the rule changes nothing: the dump is the same
@@ -239,8 +304,26 @@ fn skelpo_shape_top_receiver_beside_namespaces_is_one_arm() {
     let mut body = String::from(
         "const rs: any[] = [Math, JSON, Object, Reflect, Number, String, Array, Promise, Date, get()];\nconst xs: any[] = [];\nfor (const r of rs) {\n",
     );
-    for key in ["keys", "from", "max", "parse", "assign", "resolve", "now", "isArray", "entries", "all", "stringify", "freeze", "apply", "of", "race"] {
-        body.push_str(&format!("  xs.push(r.{key}(xs, r, (y: any) => xs.push(y)));\n"));
+    for key in [
+        "keys",
+        "from",
+        "max",
+        "parse",
+        "assign",
+        "resolve",
+        "now",
+        "isArray",
+        "entries",
+        "all",
+        "stringify",
+        "freeze",
+        "apply",
+        "of",
+        "race",
+    ] {
+        body.push_str(&format!(
+            "  xs.push(r.{key}(xs, r, (y: any) => xs.push(y)));\n"
+        ));
     }
     body.push_str("}\nconsole.log(xs.length);\n");
     let on = solved(&body, false);

@@ -24,73 +24,6 @@ use icu_datetime::NoCalendarFormatter;
 use icu_time::zone::{UtcOffset, ZoneNameTimestamp};
 use icu_time::{TimeZone, TimeZoneInfo};
 
-/// The locale's preferred hour cycle (`h11`/`h12`/`h23`/`h24`) from its CLDR
-/// time pattern. Unicode `hc` keywords are ignored here; the caller applies
-/// extension and option overrides.
-pub(crate) fn default_hour_cycle(locale: &str) -> Option<&'static str> {
-    let loc: Locale = locale.parse().ok()?;
-    let mut prefs: DateTimeFormatterPreferences = (&loc).into();
-    prefs.hour_cycle = None;
-    let formatter = NoCalendarFormatter::try_new(prefs, fieldsets::T::hm()).ok()?;
-    let time = Time::try_new(13, 0, 0, 0).ok()?;
-    let pattern = formatter.format(&time).pattern().to_string();
-    let mut quoted = false;
-    for ch in pattern.chars() {
-        match ch {
-            '\'' => quoted = !quoted,
-            'h' if !quoted => return Some("h12"),
-            'H' if !quoted => return Some("h23"),
-            'K' if !quoted => return Some("h11"),
-            'k' if !quoted => return Some("h24"),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn language_of(locale: &str) -> &str {
-    locale.split(['-', '_']).next().unwrap_or(locale)
-}
-
-/// ECMA-402 / V8 hour-cycle resolution for a format with an hour field.
-/// `hour_cycle` is the effective `hourCycle` option or `-u-hc` keyword
-/// (already dropped by ResolveLocale when `hour12` is present).
-pub(crate) fn resolve_hour_cycle(
-    locale: &str,
-    hour12: Option<bool>,
-    hour_cycle: Option<&str>,
-) -> &'static str {
-    let default = default_hour_cycle(locale).unwrap_or("h12");
-    match hour12 {
-        Some(true) => match default {
-            "h11" | "h12" => default,
-            _ if language_of(locale) == "ja" => "h11",
-            _ => "h12",
-        },
-        Some(false) => match default {
-            "h23" | "h24" => default,
-            _ => "h23",
-        },
-        None => match hour_cycle {
-            Some("h11") => "h11",
-            Some("h12") => "h12",
-            Some("h23") => "h23",
-            Some("h24") => "h24",
-            _ => default,
-        },
-    }
-}
-
-fn icu_hour_cycle(hc: &str) -> HourCycle {
-    match hc {
-        "h11" => HourCycle::H11,
-        "h12" => HourCycle::H12,
-        // ICU4X has no 24:00 clock; `h24` renders as h23 and the midnight
-        // hour is rewritten to 24 afterwards.
-        _ => HourCycle::H23,
-    }
-}
-
 fn is_utc_zone(id: &str) -> bool {
     matches!(
         id,
@@ -214,29 +147,8 @@ pub(crate) struct FullReq<'a> {
     pub hour_cycle: &'a str,
 }
 
-fn is_date_part(kind: &str) -> bool {
-    matches!(
-        kind,
-        "year" | "relatedYear" | "month" | "day" | "weekday" | "era"
-    )
-}
-
 fn is_time_part(kind: &str) -> bool {
     matches!(kind, "hour" | "minute" | "second" | "dayPeriod")
-}
-
-fn set_hour_width(value: &str, width: usize) -> String {
-    let digits = value.chars().count();
-    if !value.chars().all(|c| c.is_ascii_digit()) {
-        return value.to_string();
-    }
-    if width == 1 && digits == 2 && value.starts_with('0') {
-        value[1..].to_string()
-    } else if width == 2 && digits == 1 {
-        format!("0{value}")
-    } else {
-        value.to_string()
-    }
 }
 
 /// Format `req` as ECMA-402 typed parts, or `None` when the combination is not
@@ -488,7 +400,7 @@ pub(crate) fn format_parts(req: &FullReq) -> Option<Vec<(&'static str, String)>>
                 *value = set_hour_width(value, width);
             }
             if req.hour_cycle == "h24" && req.hour == 0 {
-                *value = "24".to_string();
+                *value = midnight_24(value);
             }
         }
         *value = normalize(value);

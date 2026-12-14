@@ -53,8 +53,12 @@ impl Model {
                 shape,
                 enumerable,
                 kept,
+                conv,
                 ..
             } => {
+                if conv {
+                    self.conv_reads.insert(dst);
+                }
                 for &t in toks {
                     self.idx_load_tok(idx, t, dst, shape, enumerable, kept);
                 }

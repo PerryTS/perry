@@ -179,8 +179,11 @@ pub(crate) extern "C" fn cp_method_child_spawn(
     this: crate::closure::JsThis,
     options: f64,
 ) -> f64 {
+    // The checks read the options through getters, which can collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let child = scope.root_nanbox_f64(cp_this(this, closure));
     crate::child_process::validate::cp_validate_child_process_spawn(options);
-    cp_this(this, closure)
+    child.get_nanbox_f64()
 }
 /// `child.stdout.setEncoding(encoding)` switches emitted chunks from Buffers
 /// to decoded strings. The reactor reads this field when it delivers data.

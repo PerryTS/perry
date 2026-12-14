@@ -212,7 +212,10 @@ impl Model {
                         || self
                             .str_atoms(x.strs)
                             .iter()
-                            .any(|&a| self.atom_is_mark(a) || self.atoms[a as usize].is_empty());
+                            .any(|&a| match self.atom_span(a) {
+                                Some(sp) => sp.may_empty(),
+                                None => self.atom_is_mark(a) || self.atoms[a as usize].is_empty(),
+                            });
                     if may_empty {
                         let e = self.atom("");
                         let s = self.str_set(&[e]);
@@ -239,7 +242,7 @@ impl Model {
                 let strs = self.nodes[n as usize].strs;
                 let any_str = prim & prim::STR != 0 && self.strs_any(strs);
                 if prim & prim::STR != 0 && !any_str {
-                    let atoms = self.str_atoms(strs).to_vec();
+                    let atoms = self.flat_atoms(strs);
                     for a in atoms {
                         if self.require_spec_done.insert((call, Some(a))) {
                             self.with_b(|m| builtins::require_by_spec(m, call, Some(a)));
@@ -258,7 +261,7 @@ impl Model {
                 let strs = self.nodes[n as usize].strs;
                 let any_str = prim & prim::STR != 0 && self.strs_any(strs);
                 if prim & prim::STR != 0 && !any_str {
-                    let atoms = self.str_atoms(strs).to_vec();
+                    let atoms = self.flat_atoms(strs);
                     for a in atoms {
                         if self.require_spec_done.insert((call, Some(a))) {
                             self.with_b(|m| builtins::import_by_spec(m, call, Some(a), loaders));
@@ -271,7 +274,10 @@ impl Model {
             }
             Cons::TopIfTop { dst, reason } => {
                 if toks.contains(&TOP) {
-                    self.add_top(dst, |m| m.reasons[reason as usize].clone());
+                    // An accessor unknown code installed: a value it holds.
+                    self.add_top_bounded(dst, Some(crate::family_reach::TopBound::Propagated), |m| {
+                        m.reasons[reason as usize].clone()
+                    });
                     self.add_prim(dst, prim::ALL);
                 }
             }

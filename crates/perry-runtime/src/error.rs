@@ -340,10 +340,10 @@ pub(crate) unsafe fn error_set_cause(error: *mut ErrorHeader, cause: f64) {
 
 /// Set the `stack` text, as when a cloned Error arrives from another thread.
 pub(crate) unsafe fn error_set_stack(error: *mut ErrorHeader, stack: *mut StringHeader) {
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         error as usize,
         &(*error).stack as *const _ as usize,
-        stack as u64,
+        stack as usize,
     );
 }
 
@@ -365,10 +365,10 @@ pub(crate) unsafe fn error_set_errors(
     error: *mut ErrorHeader,
     errors: *mut crate::array::ArrayHeader,
 ) {
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         error as usize,
         &(*error).errors as *const _ as usize,
-        errors as u64,
+        errors as usize,
     );
     (*error).flags |= ERROR_FLAG_HAS_ERRORS;
 }
@@ -882,8 +882,6 @@ pub extern "C" fn js_aggregateerror_new(
     }
 }
 
-const TAG_UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
-
 /// ECMA-262 InstallErrorCause: Get(options, "cause") runs only after
 /// HasProperty says it is present, and a present cause is installed even when
 /// it is `undefined`.
@@ -917,32 +915,50 @@ unsafe fn apply_cause_from_options(error: *mut ErrorHeader, options: f64) {
 /// instance when its constructor forwards `super(message, options)`. Such an
 /// instance is a generic heap object (not an `ErrorHeader`) — the super-call
 /// codegen sets `message`/`name` as object properties — so the cause must be
-/// installed as a (non-enumerable) own `cause` property on the object too,
-/// matching Node's `InstallErrorCause`. Mirrors `apply_cause_from_options`:
-/// reads `options.cause` via the generic getter (works for object literals
-/// and runtime-held options alike) and is a no-op for non-object options.
+/// installed as a (non-enumerable) own `cause` property on the object too.
+/// This is ECMA-262 InstallErrorCause (20.5.8.1): when `options` is an
+/// object, HasProperty(options, "cause") runs first and Get runs only when
+/// it is true; a present cause is installed whatever its value, `undefined`
+/// and inherited ones included (#16248). Non-object options are ignored.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_apply_cause_to_object(
     obj: *mut crate::object::ObjectHeader,
     options: f64,
 ) {
-    let opts = crate::value::JSValue::from_bits(options.to_bits());
-    if !opts.is_pointer() {
+    if !unsafe { crate::object::value_is_object_like(options) } {
         return;
     }
+    // The `has`/`get` traps and the key allocation can collect: root the
+    // instance, the options and the key across them.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let obj_h = scope.root_raw_mut_ptr(obj);
+    let obj_h = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(obj as i64));
     let options_h = scope.root_nanbox_f64(options);
-    let key_h = scope.root_string_ptr(js_string_from_bytes(b"cause".as_ptr(), 5));
-    let key_f64 =
-        key_h.with_const_ptr(|key: *const StringHeader| crate::value::js_nanbox_string(key as i64));
-    let cause = crate::value::js_dyn_index_get(options_h.get_nanbox_f64(), key_f64);
-    if cause.to_bits() != TAG_UNDEFINED_BITS {
-        obj_h.with_mut_ptr(|obj| {
-            key_h.with_const_ptr(|key| {
-                crate::object::js_object_set_field_by_name_nonenum(obj, key, cause);
-            })
-        });
+    let key_h = scope
+        .root_nanbox_f64(crate::value::js_nanbox_string(
+            js_string_from_bytes(b"cause".as_ptr(), 5) as i64,
+        ));
+    if crate::proxy::js_reflect_has(options_h.get_nanbox_f64(), key_h.get_nanbox_f64()).to_bits()
+        != crate::value::TAG_TRUE
+    {
+        return;
+    }
+    let cause = crate::proxy::js_reflect_get(
+        options_h.get_nanbox_f64(),
+        key_h.get_nanbox_f64(),
+        options_h.get_nanbox_f64(),
+    );
+    // CreateNonEnumerableDataPropertyOrThrow: a definition, so an inherited
+    // `cause` setter never runs.
+    let descriptor = crate::object::object_ops::DescView::data(&scope, cause, true, false, true);
+    unsafe {
+        if !crate::object::object_ops::define_own_property_decoded(
+            &scope,
+            &obj_h,
+            &key_h,
+            &descriptor,
+        ) {
+            crate::object::object_ops::throw_definition_rejected(&scope, &obj_h, &key_h);
+        }
     }
 }
 
@@ -1007,6 +1023,7 @@ fn coerce_error_message_value(value: f64) -> Option<*mut StringHeader> {
     Some(crate::builtins::js_string_coerce(value))
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_new_from_value(value: f64) -> *mut ErrorHeader {
     js_error_new_kind_from_value(ERROR_KIND_ERROR, value)
@@ -1095,28 +1112,55 @@ pub extern "C" fn js_aggregateerror_new_full(
     err_h.with_mut_ptr(|err| err)
 }
 
-/// #2904: `Error.isError(value)` — V8/Node duck-check that returns `true`
-/// only for genuine Error instances (any kind: base Error, TypeError, …,
-/// AggregateError, and AssertionError-style objects registered as extending
-/// Error). Plain objects, primitives, and null/undefined return `false`.
+/// `Error.isError(value)` (ECMA-262 20.5.2.1) and node's
+/// `util.types.isNativeError`: the value has [[ErrorData]]. That is an
+/// `ErrorHeader` cell, a DOMException, or an instance of a program class that
+/// extends a builtin Error: the latter is an ordinary object cell, so a caller
+/// that reads `ErrorHeader` fields asks [`ptr_is_native_error`] instead.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_is_error(value: f64) -> f64 {
+    f64::from_bits(if has_error_data(value) {
+        crate::value::TAG_TRUE
+    } else {
+        crate::value::TAG_FALSE
+    })
+}
+
+fn has_error_data(value: f64) -> bool {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());
     if !jsval.is_pointer() {
-        return f64::from_bits(crate::value::TAG_FALSE);
+        return false;
+    }
+    let ptr = jsval.as_pointer::<u8>();
+    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr) {
+        return false;
     }
     unsafe {
-        let ptr = crate::value::js_nanbox_get_pointer(value) as *const u8;
-        if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr) {
-            return f64::from_bits(crate::value::TAG_FALSE);
-        }
         if ptr_is_native_error(ptr as usize)
             || crate::event_target_hook_slots::is_dom_exception_object(ptr.cast())
         {
-            return f64::from_bits(crate::value::TAG_TRUE);
+            return true;
         }
+        let header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
+        if crate::gc_type_is_not_object!((*header).obj_type) {
+            return false;
+        }
+        let class_id = (*ptr.cast::<crate::object::ObjectHeader>()).class_id;
+        class_id != 0 && crate::object::extends_builtin_error(class_id)
     }
-    f64::from_bits(crate::value::TAG_FALSE)
+}
+
+/// `value instanceof Error`, the test node's own sources make on an error
+/// argument (`process.emitWarning`, the unhandled `error` event): the realm's
+/// %Error.prototype% is on the value's chain, whatever made the value.
+pub(crate) fn is_error_instance(value: f64) -> bool {
+    crate::object::js_instanceof(value, CLASS_ID_ERROR).to_bits() == crate::value::TAG_TRUE
+}
+
+/// node's `isError` (lib/internal/util.js): [[ErrorData]] of any realm, or
+/// %Error.prototype% on the chain.
+pub(crate) fn is_error_like(value: f64) -> bool {
+    has_error_data(value) || is_error_instance(value)
 }
 
 /// Get the message property of an Error
@@ -1183,9 +1227,9 @@ pub(crate) unsafe fn forget_builtin_payload(error: *mut ErrorHeader, key: &str) 
         }
         _ => return,
     };
-    crate::gc::runtime_store_gc_heap_word_slot(error as usize, pointer_slot, 0);
+    crate::gc::runtime_store_gc_ptr_slot(error as usize, pointer_slot, 0);
     if key == "stack" {
-        crate::gc::runtime_store_gc_heap_word_slot(
+        crate::gc::runtime_store_gc_ptr_slot(
             error as usize,
             std::ptr::addr_of_mut!((*error).frames) as usize,
             0,
@@ -1355,6 +1399,7 @@ fn throw_reference_error_message(message: &'static [u8]) -> ! {
     crate::exception::throw_core(crate::error::CoreError::reference_error(msg))
 }
 
+crate::cteval!(pure);
 /// Temporal Dead Zone ReferenceError. Thrown when a lexical `let`/`const`/
 /// `class` binding is read, `typeof`-d, or compound-assigned before its
 /// declaration has been evaluated — i.e. while its box still holds the
@@ -1408,6 +1453,7 @@ pub extern "C" fn js_throw_reference_error_super_delete() -> f64 {
     throw_reference_error_message(b"Unsupported reference to 'super'")
 }
 
+crate::cteval!(pure);
 /// A derived constructor whose body never calls `super()` leaves `this`
 /// uninitialized; the implicit `return this` (or any `this` access) throws a
 /// ReferenceError per ECMAScript. Refs class/subclass/builtin-objects/*/

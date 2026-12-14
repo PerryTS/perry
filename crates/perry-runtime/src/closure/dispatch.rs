@@ -20,6 +20,7 @@ mod bind_creation_tests;
 pub(super) mod bound;
 pub(super) mod bound_intrinsic;
 mod calln;
+mod calln_text;
 mod direct;
 mod errors;
 mod explicit_this;
@@ -40,7 +41,8 @@ pub(crate) use explicit_this::{
 };
 
 pub use validate::{
-    clean_closure_ptr, dispatch_proxy_callee_or_throw, get_valid_func_ptr, get_valid_info,
+    clean_closure_ptr, dispatch_proxy_callee_or_throw, dispatch_proxy_callee_or_throw_named,
+    get_valid_func_ptr, get_valid_info, throw_unless_callable_named,
 };
 
 pub use calln::{

@@ -139,6 +139,7 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
         let arg_names: Vec<String> = (0..arity).map(|i| format!("%a{}", i)).collect();
         let wrap_params = crate::expr::body_call::js_body_params(arg_names.iter().cloned());
         let wrap_name = format!("__perry_wrap_{}", original_name);
+        note_wrapper_abi(llmod, &wrap_name, f);
         let wf = llmod.define_function(&wrap_name, DOUBLE, wrap_params);
         let _ = wf.create_block("entry");
         let blk = wf.block_mut(0).unwrap();
@@ -180,6 +181,7 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
             let arity = f.params.len();
             let params =
                 crate::expr::body_call::js_body_params((0..arity).map(|i| format!("%a{}", i)));
+            note_wrapper_abi(llmod, &alias_wrap, f);
             let alias = llmod.define_function(&alias_wrap, DOUBLE, params.clone());
             let _ = alias.create_block("entry");
             let blk = alias.block_mut(0).unwrap();
@@ -251,9 +253,10 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
             // Determine the local target. Prefer a real HIR function;
             // fall back to a no-op (variable/class/type rename).
             if let Some(f) = func_by_local_name.get(local.as_str()) {
-                let arity = f.params.len().min(32);
+                let arity = f.params.len();
                 let wrap_params =
                     crate::expr::body_call::js_body_params((0..arity).map(|i| format!("%a{}", i)));
+                note_wrapper_abi(llmod, &exported_wrap, f);
                 let wf = llmod.define_function(&exported_wrap, DOUBLE, wrap_params);
                 let _ = wf.create_block("entry");
                 let blk = wf.block_mut(0).unwrap();
@@ -356,10 +359,11 @@ pub(super) fn emit_export_value_wrappers(c: ExportValueWrapperCtx<'_>) {
                         .find(|(n, _)| n == exported)
                         .and_then(|(_, fid)| hir.functions.iter().find(|f| f.id == *fid));
                     if let Some(f) = aliased_func {
-                        let arity = f.params.len().min(32);
+                        let arity = f.params.len();
                         let wrap_params = crate::expr::body_call::js_body_params(
                             (0..arity).map(|i| format!("%a{}", i)),
                         );
+                        note_wrapper_abi(llmod, &exported_wrap, f);
                         let wf = llmod.define_function(&exported_wrap, DOUBLE, wrap_params);
                         let _ = wf.create_block("entry");
                         let blk = wf.block_mut(0).unwrap();
@@ -406,9 +410,20 @@ fn call_function_body(
         call_args.push((I64, crate::expr::body_call::JS_BODY_THIS));
         receiver_body = crate::expr::body_call::receiver_body_name(target);
         receiver_body.as_str()
+    } else if super::arguments::reads_only_argument_count(&f.params, &f.body) {
+        receiver_body = super::arguments::arguments_length_method_name(target);
+        receiver_body.as_str()
     } else {
         target
     };
     call_args.extend(arg_names.iter().map(|n| (DOUBLE, n.as_str())));
     blk.call(DOUBLE, callee, &call_args)
+}
+
+/// R-ARGC: a value wrapper forwards its slots as they are, so it takes the
+/// count exactly when its function's body does; its generic entry passes it.
+fn note_wrapper_abi(llmod: &crate::module::LlModule, wrapper: &str, f: &perry_hir::Function) {
+    if super::arguments::reads_only_argument_count(&f.params, &f.body) {
+        llmod.note_fn_info(wrapper, |info| info.argument_count = true);
+    }
 }

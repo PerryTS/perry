@@ -40,8 +40,10 @@ pub(super) unsafe fn try_define(receiver: f64, key: f64, value: f64) -> bool {
     let Some((obj, from)) = receiver_record(receiver) else {
         return false;
     };
+    // The record's weak edge, not a receiver's word: a pruned target may
+    // have had its row reused, so the generation is checked.
     let target = from.field_define_target();
-    let Some(to) = shapes::shape_record_of_receiver((target).0) else {
+    let Some(to) = shapes::shape_record_for_word(target) else {
         return false;
     };
     let slot = from.logical_key_count();
@@ -106,8 +108,10 @@ pub(super) unsafe fn predecessor(receiver: f64) -> LayoutWord {
 }
 
 /// Only a completed generic append may teach an edge. Immutable prefixes
-/// prevent stable-ID mutable lists from changing its meaning later. IDs are
-/// never reused; a pruned target simply misses on the next construction.
+/// prevent stable-ID mutable lists from changing its meaning later. A ShapeId
+/// is never reused, and a dense row is reused only with a new generation in
+/// its word, so a pruned target reads absent through the checked reader and
+/// simply misses on the next construction.
 #[cold]
 #[inline(never)]
 pub(super) unsafe fn learn(predecessor: LayoutWord, receiver: f64, key: f64) {
@@ -118,8 +122,11 @@ pub(super) unsafe fn learn(predecessor: LayoutWord, receiver: f64, key: f64) {
     if target == predecessor {
         return;
     }
+    // `target` is the receiver's header word. `predecessor` was read before
+    // the append, which may have collected, and nothing carries it since: a
+    // held word, checked.
     let (Some(from), Some(to)) = (
-        shapes::shape_descriptor_of_receiver((predecessor).0),
+        shapes::shape_descriptor_for_word(predecessor),
         shapes::shape_descriptor_of_receiver((target).0),
     ) else {
         return;
@@ -188,7 +195,7 @@ pub(super) unsafe fn learn(predecessor: LayoutWord, receiver: f64, key: f64) {
             }
         }
     }
-    if let Some(record) = shapes::shape_record_of_receiver((predecessor).0) {
+    if let Some(record) = shapes::shape_record_for_word(predecessor) {
         record.note_field_define_target(target);
     }
 }

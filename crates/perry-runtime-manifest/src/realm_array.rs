@@ -58,10 +58,16 @@ pub(super) fn empty(expression: &str, entry: &[Token<'_>]) -> Result<Value, Stri
 /// field in this manifest version. The owning runtime expression retains FLAGS.
 pub(super) fn set(entry: &[Token<'_>]) -> Result<Value, String> {
     let clauses = info::split(entry, ",");
-    if clauses.len() != 1 {
-        return Err("Set birth shape is derived from its factory".into());
-    }
-    let name = facts::path(clauses[0])?;
+    // `prototype = <path>`: a Set born with its own prototype object (declared
+    // elsewhere, extending `Set.prototype`), such as `NodeEnvironmentFlagsSet`.
+    let (name, prototype) = match clauses.as_slice() {
+        [name] => (facts::path(name)?, "Set.prototype".to_owned()),
+        [name, proto] if proto.first().is_some_and(|t| t.text == "prototype") => (
+            facts::path(name)?,
+            facts::path(proto.get(2..).ok_or("Set prototype clause needs a path")?)?,
+        ),
+        _ => return Err("Set birth shape is derived from its factory".into()),
+    };
     let gc = info::gc_constants()?;
     Ok(object([
         ("name", string(name)),
@@ -69,8 +75,8 @@ pub(super) fn set(entry: &[Token<'_>]) -> Result<Value, String> {
         ("properties", Value::Array(Vec::new())),
         ("own_key_order", Value::Array(Vec::new())),
         ("own_symbol_order", Value::Array(Vec::new())),
-        ("prototype", string("Set.prototype")),
-        ("births", Value::Array(vec![string("Set.prototype")])),
+        ("prototype", string(prototype.clone())),
+        ("births", Value::Array(vec![string(prototype)])),
         (
             "header",
             object([

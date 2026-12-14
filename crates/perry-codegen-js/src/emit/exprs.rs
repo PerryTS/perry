@@ -670,10 +670,17 @@ impl JsEmitter {
                 self.output.push_str("(typeof process !== 'undefined' ? process.ppid : 0)");
             }
             Expr::ProcessVersion => {
-                self.output.push_str("(typeof process !== 'undefined' ? process.version : 'v22.0.0')");
+                self.output.push_str(&format!(
+                    "(typeof process !== 'undefined' ? process.version : '{}')",
+                    perry_abi::node_release::NODE_VERSION
+                ));
             }
             Expr::ProcessVersions => {
-                self.output.push_str("(typeof process !== 'undefined' ? process.versions : {node:'22.0.0', v8:'12.4.254.21'})");
+                self.output.push_str(&format!(
+                    "(typeof process !== 'undefined' ? process.versions : {{node:'{}', v8:'{}'}})",
+                    perry_abi::node_release::NODE_SEMVER,
+                    perry_abi::node_release::V8_VERSION
+                ));
             }
             Expr::ProcessHrtimeBigint => {
                 self.output.push_str("(typeof process !== 'undefined' ? process.hrtime.bigint() : BigInt(Date.now()) * 1000000n)");

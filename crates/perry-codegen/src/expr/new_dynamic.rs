@@ -41,6 +41,21 @@ fn new_callee_is_primitive_literal(callee: &Expr) -> bool {
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    // A dynamic `new` names its callee in the not-a-constructor TypeError; the
+    // text is pending only for this construct's own runtime call.
+    let callee_text = match expr {
+        Expr::NewDynamic { callee_text, .. } | Expr::NewDynamicSpread { callee_text, .. } => {
+            callee_text.clone()
+        }
+        _ => None,
+    };
+    let enclosing = ctx.strings.replace_pending_callee_text(callee_text);
+    let value = lower_construct(ctx, expr);
+    ctx.strings.replace_pending_callee_text(enclosing);
+    value
+}
+
+fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::New {
             class_name,
@@ -127,8 +142,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // Below every collection point in the bundling: the slot is
                     // a mutable root an evacuating cycle rewrites in place.
                     let func_double = callee_group.reread(ctx, callee_root)?;
-                    Ok(ctx.block().call(
-                        DOUBLE,
+                    Ok(crate::lower_call::call_naming_callee(
+                        ctx,
                         "js_new_function_construct_apply",
                         &[(DOUBLE, &func_double), (DOUBLE, &args_box)],
                     ))
@@ -594,12 +609,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     callee: then_expr.clone(),
                     args: args.clone(),
                     byte_offset: new_byte_offset,
+                    callee_text: ctx.strings.pending_callee_text(),
                 };
                 let else_synth = Expr::NewDynamic {
                     byte_end: *byte_end,
                     callee: else_expr.clone(),
                     args: args.clone(),
                     byte_offset: new_byte_offset,
+                    callee_text: ctx.strings.pending_callee_text(),
                 };
                 return lower_conditional(ctx, condition, &then_synth, &else_synth);
             }
@@ -740,8 +757,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     // Below `lower_js_args_array`, which allocates.
                     let func_double = g.reread(ctx, callee_root)?;
                     let site = construct_site(ctx);
-                    Ok(ctx.block().call(
-                        DOUBLE,
+                    Ok(crate::lower_call::call_naming_callee(
+                        ctx,
                         "js_new_function_construct_site",
                         &[
                             (DOUBLE, &func_double),
@@ -794,8 +811,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 crate::expr::calls::emit_call_location_at(ctx, new_byte_offset);
                 let func_double = g.reread(ctx, callee_root)?;
                 let site = construct_site(ctx);
-                Ok(ctx.block().call(
-                    DOUBLE,
+                Ok(crate::lower_call::call_naming_callee(
+                    ctx,
                     "js_new_function_construct_site",
                     &[
                         (DOUBLE, &func_double),
@@ -852,6 +869,7 @@ mod tests {
             callee: Box::new(Expr::GlobalGet(100)),
             args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let ir = String::from_utf8(
             crate::compile_module(
@@ -922,6 +940,7 @@ mod tests {
             callee: Box::new(Expr::GlobalGet(100)),
             args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         let ir = String::from_utf8(
             crate::compile_module(
@@ -968,6 +987,7 @@ mod tests {
                 }),
                 args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }));
             let ir = String::from_utf8(
                 crate::compile_module(

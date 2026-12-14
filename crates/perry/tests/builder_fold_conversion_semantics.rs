@@ -3,54 +3,15 @@
 //! `perry-hir/tests/builder_fold_conversion.rs` pin which shapes fold, this
 //! file pins that the program behaves like node either way.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(source: &str) -> String {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.ts");
-    let output = dir.path().join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir.path())
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir.path())
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_in_tempdir;
 
 #[test]
 fn a_value_of_that_reads_the_builder_sees_the_allocated_object() {
     // The #10357 repro: node prints `string:str`; the fold used to move
     // `weird.valueOf()` into `o`'s TDZ.
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function run(): string {
   const weird = { valueOf(): any { return o; } };
@@ -66,7 +27,7 @@ try { console.log(run()); } catch (e: any) { console.log("threw " + e.name); }
 
 #[test]
 fn every_converting_form_sees_the_allocated_object() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function probe(kind: string): string {
   const seen: string[] = [];
@@ -91,7 +52,7 @@ for (const kind of ["plus", "neg", "lt", "tpl"]) {
 
 #[test]
 fn a_conversion_in_a_gap_statement_sees_the_allocated_object() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function run(): string {
   const w = { toString(): string { return typeof o; } };
@@ -108,7 +69,7 @@ try { console.log(run()); } catch (e: any) { console.log("threw " + e.name); }
 
 #[test]
 fn unobserved_conversions_still_build_the_same_object() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function build(r: number, i: number): any {
   const o: any = {};
@@ -130,7 +91,7 @@ fn loop_passes_see_the_right_binding() {
     // unfolded pass 1 has already pointed at a fresh object. `let`: each pass
     // has its own binding, so pass 0's closure reads pass 0's object either
     // way.
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function viaVar(): string {
   const fns: Array<() => any> = [];
@@ -163,7 +124,7 @@ try { console.log("let=" + viaLet()); } catch (e: any) { console.log("let threw 
 
 #[test]
 fn a_closure_created_after_the_builder_still_reads_the_built_object() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function build(r: number, i: number): any {
   const o: any = {};
@@ -179,7 +140,7 @@ console.log(JSON.stringify(build(2, 5)));
 
 #[test]
 fn a_global_getter_that_reads_the_builder_sees_the_allocated_object() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 // @ts-nocheck
 function run() {

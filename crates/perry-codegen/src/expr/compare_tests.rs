@@ -1003,3 +1003,146 @@ fn number_relation_uses_shared_sign_closed_guard_and_contiguous_singleton_range(
     assert!(ir.contains("icmp ult i64") && ir.contains(", 4"), "{ir}");
     assert!(ir.contains("call double @js_rel_lt("), "{ir}");
 }
+
+/// `let x: any; let y: any; let r: any; if (x <op> y) { r = 1; }`
+fn branch_cmp_ir(name: &str, op: CompareOp) -> String {
+    let local = |id: u32, name: &str| Stmt::Let {
+        lexical: false,
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty: Type::Any,
+        mutable: true,
+        init: Some(Expr::Undefined),
+    };
+    ir_for(
+        name,
+        vec![
+            local(X, "x"),
+            local(Y, "y"),
+            local(R, "r"),
+            Stmt::If {
+                condition: Expr::Compare {
+                    byte_offset: 0,
+                    op,
+                    left: Box::new(Expr::LocalGet(X)),
+                    right: Box::new(Expr::LocalGet(Y)),
+                },
+                then_branch: vec![Stmt::Expr(Expr::LocalSet(R, Box::new(Expr::Integer(1))))],
+                else_branch: None,
+            },
+        ],
+    )
+}
+
+#[test]
+fn a_tested_dynamic_relation_merges_its_arms_bits() {
+    // R-COND-I1: the branch takes the `i1` each arm computed (fast fcmp,
+    // heap-string order, helper result == true), not the merged boxed Boolean
+    // compared with TRUE again.
+    for op in [CompareOp::Lt, CompareOp::Le, CompareOp::Gt, CompareOp::Ge] {
+        let tested = branch_cmp_ir("tested_relation", op);
+        let bit_phis = tested
+            .lines()
+            .filter(|l| l.contains(" = phi i1 [") && l.matches('[').count() == 3)
+            .count();
+        assert!(bit_phis >= 1, "the three-arm i1 merge is absent:\n{tested}");
+        // A relation whose value is kept publishes nothing.
+        let kept = cmp_ir("kept_relation", op, Expr::LocalGet(X), Expr::LocalGet(Y));
+        assert!(
+            !kept
+                .lines()
+                .any(|l| l.contains(" = phi i1 [") && l.matches('[').count() == 3),
+            "a kept relation must not build the branch bit:\n{kept}"
+        );
+    }
+}
+
+/// The text of the first basic block whose label starts with `prefix`,
+/// label line included, up to the next label.
+fn block_text<'a>(ir: &'a str, prefix: &str) -> Vec<&'a str> {
+    let lines: Vec<&str> = ir.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| l.starts_with(prefix) && l.trim_end().ends_with(':'))
+        .unwrap_or_else(|| panic!("no block {prefix}:\n{ir}"));
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| !l.starts_with(' ') && l.trim_end().ends_with(':'))
+        .map_or(lines.len(), |n| start + 1 + n);
+    lines[start..end]
+        .iter()
+        .copied()
+        .filter(|l| !l.trim().is_empty())
+        .collect()
+}
+
+/// EQFAST1: identical bits never call `js_eq`; only a numeric NaN is unequal.
+#[test]
+fn strict_eq_between_any_locals_decides_identical_bits_without_a_call() {
+    let ir = cmp_ir(
+        "streq_any_same",
+        CompareOp::Eq,
+        Expr::LocalGet(X),
+        Expr::LocalGet(Y),
+    );
+    let same = block_text(&ir, "anyeq.same");
+    let term = same.last().unwrap();
+    assert!(
+        term.contains("anyeq.false") && term.contains("anyeq.true") && !term.contains("anyeq.slow"),
+        "identical bits must branch straight to true/false:\n{}",
+        same.join("\n")
+    );
+}
+
+/// EQFAST1: different bits reach `js_eq` only for a same-tag POINTER, BIGINT
+/// or STRING pair or an SSO/heap string pair; null, undefined, booleans and
+/// every mixed-type pair are decided false inline (`x !== null` with `null`
+/// held in a variable, Richards `NO_TASK !== this.currentTask`).
+#[test]
+fn strict_eq_between_any_locals_calls_js_eq_only_for_content_or_forwarding_pairs() {
+    let ir = cmp_ir(
+        "streq_any_tag",
+        CompareOp::Ne,
+        Expr::LocalGet(X),
+        Expr::LocalGet(Y),
+    );
+    let tag = block_text(&ir, "anyeq.tag").join("\n");
+    for top16 in [
+        crate::nanbox::POINTER_TAG_TOP16_I64,
+        crate::nanbox::BIGINT_TAG_TOP16_I64,
+        crate::nanbox::STRING_TAG_TOP16_I64,
+        crate::nanbox::SHORT_STRING_TAG_TOP16_I64,
+    ] {
+        assert!(
+            tag.contains(&format!(", {top16}")),
+            "tag {top16} untested:\n{tag}"
+        );
+    }
+    let term = tag.lines().last().unwrap();
+    assert!(
+        term.contains("anyeq.slow") && term.contains("anyeq.false"),
+        "the tag test must split helper pairs from inline-false pairs:\n{tag}"
+    );
+    assert_eq!(ir.matches(JS_EQ_CALL).count(), 1, "{ir}");
+}
+
+/// EQFAST1: `a == b` on unknown operands settles numbers, identical bits and
+/// any null/undefined operand inline; the rest keeps `js_loose_eq`.
+#[test]
+fn loose_eq_between_any_locals_settles_nullish_operands_inline() {
+    let ir = cmp_ir(
+        "looseeq_any",
+        CompareOp::LooseNe,
+        Expr::LocalGet(X),
+        Expr::LocalGet(Y),
+    );
+    let nullish = block_text(&ir, "looseeq.nullish").join("\n");
+    assert!(
+        nullish.contains("sub i64 ") && nullish.contains(crate::nanbox::TAG_UNDEFINED_I64),
+        "nullish test missing:\n{nullish}"
+    );
+    let num = block_text(&ir, "looseeq.num").join("\n");
+    assert!(num.contains("fcmp oeq"), "{num}");
+    assert_eq!(ir.matches(JS_LOOSE_EQ_CALL).count(), 1, "{ir}");
+}

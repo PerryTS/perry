@@ -870,6 +870,10 @@ pub enum Cons {
         /// read is what the program wrote there, never a built-in member.
         enumerable: bool,
         kept: bool,
+        /// Rule R-B1-CONV: the read's value meets only a numeric operator
+        /// (`Gen::conv_operand`): what it reads is held by nothing after
+        /// the operator's ToPrimitive / ToNumeric (`Model::conv_reads`).
+        conv: bool,
         /// The throw region of the access (ECMA-262 10.1.8.1 step 7: a getter
         /// the read runs completes the access; ACCREGION).
         region: NodeId,
@@ -1267,6 +1271,18 @@ pub enum Cons {
     /// The node holds the source of a typed array `ta`: a buffer or view
     /// there means `ta` shares (and so exposes) that buffer (B1).
     ShareBuffer { ta: Tok },
+    /// Rule R-B1-CONV's watch on view `ta`, whose viewed buffer a converted
+    /// read (`IdxLoad::conv`) took: the buffer meets ToPrimitive only
+    /// (7.1.1, OrdinaryToPrimitive 7.1.1.1), so it is observed exactly when
+    /// that protocol runs other code than the realm's
+    /// `Object.prototype.valueOf` / `toString`. `look` = `NO_NODE`: the node
+    /// holds what the protocol finds under `valueOf`, `toString` and
+    /// `@@toPrimitive`; anything but those two natives or a primitive marks
+    /// `ta` B1. Otherwise the node holds the viewed buffer: each of its
+    /// objects has the getters under those keys and `@@toStringTag` (read
+    /// by `Object.prototype.toString`, 20.1.3.6) looked up into `look`,
+    /// and ⊤, a marker or a Proxy marks `ta` B1.
+    ConvBufferWatch { ta: Tok, look: NodeId },
     /// The node holds the source of view `view`'s [[ViewedArrayBuffer]]
     /// (`VIEWED_BUFFER`). `share`: a view of the same memory (`subarray`,
     /// Buffer `slice`): the source view's buffer. Otherwise a constructor
@@ -1693,6 +1709,7 @@ impl Cons {
             Cons::StoreIndexed { .. } => "storeindexed",
             Cons::AccessorKeyed { .. } => "accessorkeyed",
             Cons::ShareBuffer { .. } => "sharebuffer",
+            Cons::ConvBufferWatch { .. } => "convbufwatch",
             Cons::Captures { .. } => "captures",
             Cons::ObjTagProbe { .. } => "objtagprobe",
             Cons::StrReplace { .. } => "strreplace",
@@ -1829,6 +1846,8 @@ impl Cons {
             // Rule PX-VIEW: the same argument, tested for typed storage (B1): a Proxy
             // is none, as above.
             Cons::ShareBuffer { .. } => ProxyOperand::Value,
+            // R-B1-CONV's watch: a Proxy there is no native, and marks.
+            Cons::ConvBufferWatch { .. } => ProxyOperand::Value,
             // A failed `x instanceof ArrayBuffer`: perry-runtime answers it by the
             // buffer brand of the Proxy's target (`instanceof_dispatch` unwraps a Proxy
             // to its target, no trap), never by OrdinaryHasInstance; the ordinary rule

@@ -1,0 +1,1 @@
+- perry-compiled programs report Node 24 (`process.version` v24.22.1); `process.versions`, `process.release`, `process.report`, `navigator.userAgent` and `napi_get_node_version` agree, from one release declaration (#16365).

@@ -405,6 +405,49 @@ class Verdicts(Repo):
 
 
 class WebMode(Repo):
+    def test_web_runtime_runs_the_generated_host_and_gates_without_a_baseline(self):
+        # Adapt the replay fixtures at the executable boundary: unlike legacy
+        # web, the compiler supplies the host and Node runs it directly.
+        compiler = write(self.root / "compiler", f"""#!{sys.executable}
+import subprocess, sys
+from pathlib import Path
+source, target, mode, output, directory = sys.argv[-5:]
+if (target, mode, output) != ("--target", "web-runtime", "-o"):
+    sys.exit(1)
+page = Path(directory)
+page.mkdir()
+Path(source + ".output").write_text(str(page))
+host = page / "perry-host.js"
+subprocess.run([sys.executable, {str(FIXTURES / 'fake_perry.py')!r},
+                source, "-o", host], check=True)
+host.chmod(0o644)
+""")
+        node = write(self.root / "node", f"""#!{sys.executable}
+import os, sys
+from pathlib import Path
+if Path(sys.argv[1]).name == "perry-host.js":
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *sys.argv[1:]])
+""")
+        compiler.chmod(0o755)
+        node.chmod(0o755)
+        cases = self.root / "tests/fixtures/programs"
+        oracle = "// node-out: hi\n// node-exit: 7\n"
+        write(cases / "test_pass.ts", oracle + "// perry-out: hi\n// perry-exit: 7\n")
+        write(cases / "test_exit.ts", oracle + "// perry-out: hi\n")
+        write(cases / "test_text.ts", oracle + "// perry-out: ho\n// perry-exit: 7\n")
+        with mock.patch.dict(os.environ, PERRY_BIN=str(compiler), NODE_BIN=str(node)):
+            code, data = self.run_cli("--mode", "web-runtime")
+        self.assertEqual(code, 1)
+        self.assertEqual(data["mode"], "web-runtime")
+        self.assertEqual(self.statuses(data), {
+            "test_pass": "pass", "test_exit": "parity_fail", "test_text": "parity_fail",
+        })
+        outputs = {Path(p.read_text()) for p in cases.glob("*.output")}
+        self.assertEqual(len(outputs), 3)
+        self.assertFalse(any(page.exists() for page in outputs))
+        self.assertFalse((self.root / "tests/parity/snapshots").exists())
+
     def test_web_mode_runs_the_page_and_gates_its_own_snapshot(self):
         write(self.root / "tests/fixtures/programs/test_pass.ts", "// node-out: hi\n// perry-out: hi\n")
         write(self.root / "tests/fixtures/programs/test_mismatch.ts", "// node-out: hi\n// perry-out: ho\n")
@@ -487,6 +530,25 @@ class Accept(Repo):
                          "parity_fail")
         self.assertEqual(json.loads((base / "node-suite/fs.json").read_text())["tests"]
                          ["node-suite/fs/x"]["status"], "node_fail")
+
+    def test_accept_keeps_a_subject_cjs_case(self):
+        write(self.root / "tests/parity/node-suite/fs/x.ts")
+        write(self.root / "tests/parity/node-suite/fs/test_y.cjs")
+        write(self.root / "tests/parity/node-suite/fs/z.mts")
+        one = self.report("one.json", {"node-suite/fs/x": "parity_fail",
+                                       "node-suite/fs/test_y.cjs": "parity_fail",
+                                       "node-suite/fs/z": "parity_fail"})
+        self.assertEqual(self.accept(one, "--mode", "fast"), 0)
+        tests = json.loads((self.root / "tests/parity/snapshots/linux-fast/node-suite/fs.json")
+                           .read_text())["tests"]
+        self.assertEqual(sorted(tests), ["node-suite/fs/test_y.cjs", "node-suite/fs/x", "node-suite/fs/z"])
+
+    def test_accept_drops_a_case_whose_only_match_is_not_runnable(self):
+        write(self.root / "tests/parity/node-suite/fs/gone")
+        one = self.report("one.json", {"node-suite/fs/gone": "parity_fail"})
+        self.assertEqual(self.accept(one, "--mode", "fast"), 0)
+        path = self.root / "tests/parity/snapshots/linux-fast/node-suite/fs.json"
+        self.assertNotIn("node-suite/fs/gone", json.loads(path.read_text())["tests"] if path.exists() else {})
 
     def test_accept_rejects_conflicting_duplicates(self):
         one = self.report("one.json", {"test_a": "parity_fail"})

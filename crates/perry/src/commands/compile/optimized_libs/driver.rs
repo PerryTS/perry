@@ -332,6 +332,12 @@ pub(crate) fn build_optimized_libs(
     if matches!(format, OutputFormat::Text) && verbose > 0 {
         eprintln!("  libraries: prebuilt runtime/stdlib archives with selected installs");
     }
+    if matches!(format, OutputFormat::Text) && verbose > 0 && !ctx.dynamic_code_exclude.is_empty() {
+        // Name the excluded groups something else still selects (a static
+        // use, a native addon, a GC diagnostics variable).
+        let selected = auto_optimized_cross_features(ctx, &features, cli_features);
+        super::super::dynamic_code::report_still_linked(&ctx.dynamic_code_exclude, &selected);
+    }
     let well_known_libs =
         super::wrapper_libs::resolve_prebuilt_ext_libs(&routed_set, target, format);
     let libs = OptimizedLibs {
@@ -358,6 +364,8 @@ fn prebuilt_installs(
         auto_optimized_cross_features(ctx, features, cli_features)
             .iter()
             .filter_map(|f| f.strip_prefix("perry-runtime/"))
+            // Only the wasm link leaves these out; a native binary keeps them.
+            .chain(["byte-dispatch", "promise-api", "native-globals"])
             .map(str::to_string)
             .collect(),
     );

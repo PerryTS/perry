@@ -11,7 +11,7 @@
 //! `al_has`), so Proxy traps fire in the order the specification gives.
 #![allow(non_snake_case)]
 
-use super::generic::{al_get, al_has, al_length, nanbox_arr, to_object};
+use super::generic::{al_get, al_has, al_length, nanbox_arr, relative_index, to_object};
 use super::*;
 
 /// Append `value` to the rooted result array, keeping the root current.
@@ -97,18 +97,6 @@ pub extern "C" fn js_arraylike_with(recv: f64, index: f64, value: f64) -> f64 {
         push_rooted(&result, v);
     }
     result.with_mut_ptr::<ArrayHeader, _>(nanbox_arr)
-}
-
-/// `ToIntegerOrInfinity(value)` relative to `len`, clamped to `[0, len]`: the
-/// `relativeStart` step of `toSpliced` / `splice`.
-fn relative_index(value: f64, len: i64) -> i64 {
-    let rel = crate::builtins::js_number_coerce(value);
-    let rel = if rel.is_nan() { 0.0 } else { rel.trunc() };
-    if rel < 0.0 {
-        (len as f64 + rel).max(0.0) as i64
-    } else {
-        rel.min(len as f64) as i64
-    }
 }
 
 /// `Array.prototype.toSpliced(start, skipCount, ...items)` over an array-like

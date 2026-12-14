@@ -42,11 +42,16 @@ pub(crate) fn apply(llmod: &mut LlModule) {
             closed.extend(std::mem::take(&mut f.closed_callees));
         }
     }
-    // A closed body is inlined only when no call in it can record the frame
-    // chain: an error thrown in it or below it lists its frame
-    // (`gc_call_effects::frame_silent_functions`). A body that may throw
-    // stays a call.
-    let silent: std::collections::HashSet<String> = if closed.is_empty() {
+    // An inlined body loses its physical frame, so an error thrown in it or
+    // below it would no longer list that frame
+    // (`gc_call_effects::frame_silent_functions`). A closed body is inlined
+    // only when no call in it can record the frame chain, and a size-admitted
+    // specialized clone (`frame_gated_preinline`) keeps its admission on the
+    // same condition. A body that may throw stays a call.
+    let gated = llmod
+        .diagnostic_functions()
+        .any(|f| (f.frame_gated_preinline && f.pre_statepoint_inline) || f.frame_gated_inline);
+    let silent: std::collections::HashSet<String> = if closed.is_empty() && !gated {
         Default::default()
     } else {
         let funcs: Vec<&crate::function::LlFunction> = llmod.diagnostic_functions().collect();
@@ -56,6 +61,15 @@ pub(crate) fn apply(llmod: &mut LlModule) {
         let Some(f) = llmod.function_mut(i) else {
             continue;
         };
+        if f.frame_gated_preinline && f.pre_statepoint_inline && !silent.contains(&f.name) {
+            f.pre_statepoint_inline = false;
+            f.guarded_preinline = false;
+        }
+        if f.frame_gated_inline && !silent.contains(&f.name) {
+            f.force_inline = false;
+            f.inline_hint = false;
+            f.no_inline = true;
+        }
         if f.closed_target_preinline
             && !f.no_inline
             && closed.contains(&f.name)
@@ -95,6 +109,59 @@ mod tests {
 
     fn inlined(m: &LlModule, name: &str) -> bool {
         m.function_named(name).unwrap().pre_statepoint_inline
+    }
+
+    fn gated(m: &mut LlModule, name: &str, callee: Option<&str>) {
+        let f = m.define_function(name, DOUBLE, vec![(DOUBLE, "%x".into())]);
+        f.pre_statepoint_inline = true;
+        f.frame_gated_preinline = true;
+        let b = f.create_block("entry");
+        let v = match callee {
+            Some(c) => b.call(DOUBLE, c, &[(DOUBLE, "%x")]),
+            None => "%x".to_string(),
+        };
+        b.ret(DOUBLE, &v);
+    }
+
+    #[test]
+    fn a_size_admitted_clone_keeps_its_frame_unless_it_is_frame_silent() {
+        let mut m = LlModule::new("x86_64-unknown-linux-gnu");
+        gated(&mut m, "silent_clone", None);
+        gated(
+            &mut m,
+            "reentering_clone",
+            Some("user_function_not_in_any_archive"),
+        );
+        apply(&mut m);
+        assert!(inlined(&m, "silent_clone"));
+        assert!(!inlined(&m, "reentering_clone"), "its frame is observable");
+    }
+
+    #[test]
+    fn a_counting_body_is_inlinable_only_when_it_is_frame_silent() {
+        let mut m = LlModule::new("x86_64-unknown-linux-gnu");
+        for (name, callee) in [
+            ("silent_counted", None),
+            ("throwing_counted", Some("user_function_not_in_any_archive")),
+        ] {
+            let f = m.define_function(name, DOUBLE, vec![(DOUBLE, "%x".into())]);
+            f.frame_gated_inline = true;
+            f.inline_hint = true;
+            let b = f.create_block("entry");
+            let v = match callee {
+                Some(c) => b.call(DOUBLE, c, &[(DOUBLE, "%x")]),
+                None => "%x".to_string(),
+            };
+            b.ret(DOUBLE, &v);
+        }
+        apply(&mut m);
+        let silent = m.function_named("silent_counted").unwrap();
+        assert!(!silent.no_inline && silent.inline_hint, "no frame to lose");
+        let throwing = m.function_named("throwing_counted").unwrap();
+        assert!(
+            throwing.no_inline && !throwing.inline_hint,
+            "keeps its frame"
+        );
     }
 
     #[test]

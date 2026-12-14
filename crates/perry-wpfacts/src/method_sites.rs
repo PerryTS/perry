@@ -117,7 +117,7 @@ fn not_typed_arrays(m: &Model, n: NodeId) -> Option<&'static str> {
 /// objects and nothing else).
 fn not_bobjs(m: &Model, n: NodeId, what: &str) -> Option<&'static str> {
     let node = &m.nodes[n as usize];
-    if node.dropped {
+    if node.dropped() {
         return Some("receiver:dropped");
     }
     if node.prim != 0 {
@@ -161,7 +161,7 @@ fn not_array_member(
     nullish: u16,
 ) -> Option<String> {
     let why = |s: &str| Some(s.to_string());
-    if recvs.iter().any(|&r| m.nodes[r as usize].dropped) {
+    if recvs.iter().any(|&r| m.nodes[r as usize].dropped()) {
         return why("receiver:dropped");
     }
     let set = crate::derive::receiver_set(m, recvs);

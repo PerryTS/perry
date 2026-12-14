@@ -1,0 +1,1 @@
+- Startup: the main agent adopts the program's static trie band (nodes + edge index) in place from the image (--version -137K Ir, TUI -88K) (#16714).

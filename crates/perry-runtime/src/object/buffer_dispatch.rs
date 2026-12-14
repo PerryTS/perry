@@ -738,8 +738,21 @@ fn call_buffer_member(member: JSValue, buf_f64: f64, args: &[f64]) -> f64 {
 /// # Safety
 /// `addr` is a live Buffer or buffer view; `args_ptr` names `args_len` values
 /// (or is null).
-#[inline(never)]
 pub unsafe fn dispatch_buffer_method(
+    addr: usize,
+    method_name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> f64 {
+    crate::typedarray_hook_slots::buffer_dispatch()(addr, method_name, args_ptr, args_len)
+}
+
+/// The body of [`dispatch_buffer_method`], reached through its install.
+///
+/// # Safety
+/// As [`dispatch_buffer_method`].
+#[inline(never)]
+pub(crate) unsafe fn dispatch_installed_buffer_method(
     addr: usize,
     method_name: &str,
     args_ptr: *const f64,
@@ -964,7 +977,17 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
     }
 
     match method_name {
-        "length" => crate::buffer::js_buffer_length(buf_ptr) as f64,
+        // `length` is the inherited `%TypedArray%.prototype` accessor of a
+        // Buffer or Uint8Array, never a method: `buf.length()` calls the
+        // Number it returns, a TypeError (ECMA-262 7.3.14 Call). A member
+        // READ that reaches the by-name dispatcher answers in
+        // `js_native_call_method_nullsafe`.
+        "length" => crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            method_name.as_ptr(),
+            method_name.len(),
+        ),
         "toString" if crate::buffer::is_secret_key(addr) => {
             let s = crate::string::js_string_from_bytes(b"[object KeyObject]".as_ptr(), 18);
             f64::from_bits(JSValue::string_ptr(s).bits())

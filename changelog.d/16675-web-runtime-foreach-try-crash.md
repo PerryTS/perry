@@ -1,0 +1,1 @@
+- **`--target web-runtime`:** `ForEach` from `perry/ui` renders its rows (it painted nothing, with no error), and the compiler no longer crashes with SIGSEGV on a `try`/`finally` over boolean flags, the shape Babel emits for array destructuring (hit by `validator`'s `isURL`).

@@ -137,6 +137,13 @@ pub(super) fn resolve_locale(requested: &[String], kind: &str) -> String {
             format!("{found}-u-{}", kept.join("-"))
         };
     }
+    // A browser host reports its language in LANG.
+    #[cfg(target_os = "wasi")]
+    if let Ok(language) = std::env::var("LANG") {
+        if let Some(found) = best_available(letter, &language) {
+            return found.to_string();
+        }
+    }
     DEFAULT_LOCALE.to_string()
 }
 

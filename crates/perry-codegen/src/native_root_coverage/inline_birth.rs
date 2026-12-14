@@ -135,6 +135,10 @@ pub(super) fn comes_from_call(body: &str, value: &str, callee: &str, depth: usiz
         let value = operand.split(')').next().unwrap();
         return comes_from_call(body, value, callee, depth - 1);
     }
+    // The root box is the same identity in the other direction.
+    if let Some(bits) = crate::function::root_box_operand(rhs) {
+        return comes_from_call(body, bits, callee, depth - 1);
+    }
     if rhs.contains("@llvm.experimental.gc.result.") {
         let token = rhs.split_once("(token ").unwrap().1.trim_end_matches(')');
         return defs
@@ -191,6 +195,9 @@ fn comes_from_root_reread(body: &str, value: &str, depth: usize) -> bool {
     };
     if rhs.starts_with("call i64 asm \"\", \"=r,0\"(ptr addrspace(1) ") {
         return true;
+    }
+    if let Some(bits) = crate::function::root_box_operand(rhs) {
+        return comes_from_root_reread(body, bits, depth - 1);
     }
     // `reload_reuse.rs` names an earlier re-read of the same root when nothing
     // between them can collect; that earlier re-read must itself qualify.

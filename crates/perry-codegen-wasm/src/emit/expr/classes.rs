@@ -283,6 +283,7 @@ impl<'a> FuncEmitCtx<'a> {
                                 args: args.clone(),
                                 byte_offset: 0,
                                 byte_end: 0,
+                                callee_text: None,
                             },
                         );
                         return true;

@@ -506,12 +506,6 @@ fn domain_has_forbidden_char(input: &str) -> bool {
     input.contains('@')
 }
 
-fn json_to_value(json: serde_json::Value) -> f64 {
-    let s = json.to_string();
-    let ptr = js_string_from_bytes(s.as_ptr(), s.len() as u32);
-    unsafe { f64::from_bits(crate::json::js_json_parse(ptr).bits()) }
-}
-
 fn null_f64() -> f64 {
     f64::from_bits(crate::value::TAG_NULL)
 }
@@ -792,6 +786,52 @@ pub extern "C" fn js_url_legacy_url_new() -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
+/// The `query` of `url.parse(s, true)`: node lib/url.js `Url.prototype.parse`
+/// calls `querystring.parse(this.query)` (lib/querystring.js), whose result
+/// is made with `{ __proto__: null }`. A key seen once holds its decoded
+/// String; a repeated key holds an Array of its Strings in order. No query
+/// gives the empty object.
+fn legacy_query_object(raw: Option<&str>) -> f64 {
+    let mut pairs: Vec<(String, Vec<String>)> = Vec::new();
+    for part in raw.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (k, v) = part.split_once('=').unwrap_or((part, ""));
+        let (k, v) = (url_decode(k), url_decode(v));
+        match pairs.iter_mut().find(|(key, _)| *key == k) {
+            Some((_, values)) => values.push(v),
+            None => pairs.push((k, vec![v])),
+        }
+    }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let mut handles = Vec::with_capacity(pairs.len());
+    for (_, values) in &pairs {
+        let value = if let [one] = &values[..] {
+            create_string_f64(one)
+        } else {
+            let array = scope.root_raw_mut_ptr(js_array_alloc(values.len() as u32));
+            for v in values {
+                let s = create_string_f64(v);
+                let a = array.get_raw_mut_ptr::<crate::array::ArrayHeader>();
+                array.set_raw_mut_ptr(js_array_push_f64(a, s));
+            }
+            crate::value::js_nanbox_pointer(array.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64)
+        };
+        handles.push(scope.root_nanbox_f64(value));
+    }
+    let keys: Vec<_> = pairs.iter().map(|(k, _)| k.as_ptr()).collect();
+    let lengths: Vec<_> = pairs.iter().map(|(k, _)| k.len()).collect();
+    let values: Vec<f64> = handles.iter().map(|h| h.get_nanbox_f64()).collect();
+    // SAFETY: one entry per distinct key; the values are rooted above.
+    let obj = unsafe {
+        crate::object::js_object_alloc_null_proto_entries(
+            keys.as_ptr(),
+            lengths.as_ptr(),
+            values.as_ptr(),
+            pairs.len() as u32,
+        )
+    };
+    crate::value::js_nanbox_pointer(obj as i64)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_url_legacy_parse(
     input: f64,
@@ -809,15 +849,10 @@ pub extern "C" fn js_url_legacy_parse(
     // `query` is the raw string by default; with `parseQueryString` it is ALWAYS
     // an object (an empty one when there is no search), and `search` is nulled.
     let (search_value, query_value) = if parse_qs {
-        let mut map = serde_json::Map::new();
-        if let Some(raw) = u.query.as_deref() {
-            for part in raw.split('&').filter(|p| !p.is_empty()) {
-                let (k, v) = part.split_once('=').unwrap_or((part, ""));
-                map.insert(url_decode(k), serde_json::Value::String(url_decode(v)));
-            }
-        }
-        let q = json_to_value(serde_json::Value::Object(map));
-        (opt_string_f64(u.search.clone()), q)
+        (
+            opt_string_f64(u.search.clone()),
+            legacy_query_object(u.query.as_deref()),
+        )
     } else {
         (
             opt_string_f64(u.search.clone()),

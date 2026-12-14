@@ -94,11 +94,12 @@ pub(super) fn report_exception(callback: super::ClosurePtr, reason: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_raw_const_ptr(callback);
     let reason = scope.root_nanbox_f64(reason);
-    reporter(
-        crate::value::POINTER_TAG
-            | callback.get_raw_const_ptr::<crate::closure::ClosureHeader>() as u64,
-        reason.get_nanbox_u64(),
-    );
+    callback.with_const_ptr(|p: *const crate::closure::ClosureHeader| {
+        reporter(
+            crate::value::POINTER_TAG | p as u64,
+            reason.get_nanbox_u64(),
+        )
+    });
 }
 
 /// Cancel this owning thread's pending FIFO before native heap shutdown.

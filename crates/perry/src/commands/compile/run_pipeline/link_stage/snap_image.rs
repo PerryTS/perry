@@ -10,7 +10,7 @@ use super::super::*;
 pub(super) struct ExtraLinkArgs(Option<String>);
 
 impl ExtraLinkArgs {
-    fn append(extra: &str) -> Self {
+    pub(super) fn append(extra: &str) -> Self {
         let old = std::env::var("PERRY_EXTRA_LINK_ARGS").ok();
         let new = format!("{} {extra}", old.as_deref().unwrap_or(""));
         unsafe { std::env::set_var("PERRY_EXTRA_LINK_ARGS", new) };

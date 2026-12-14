@@ -1273,6 +1273,7 @@ fn try_indirect_eval_factory_call(
             callee: Box::new(lowered),
             args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }))
     } else {
         Ok(Some(lowered))

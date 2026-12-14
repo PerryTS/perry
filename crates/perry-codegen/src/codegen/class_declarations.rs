@@ -282,8 +282,17 @@ pub(super) fn class_declaration_globals(
             } else {
                 0
             };
+        // R-CLASS-PROTO-IMAGE: the prototype's key records and their image
+        // list cell, when this module emitted them for its static content
+        // (`layout_desc::emit_prototype_key_lists`).
+        let (proto_keys, proto_list) = if birth_shape == 0 {
+            None
+        } else {
+            crate::layout_desc::prototype_key_list(module_prefix, cid)
+        }
+        .unwrap_or_else(|| ("null".to_owned(), "null".to_owned()));
         let decl_global = format!(
-            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer} }}",
+            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list} }}",
             members.len()
         );
         out.push(ClassDeclarationGlobal {

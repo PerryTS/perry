@@ -10,6 +10,7 @@ pub(super) fn run(
     i18n_config: &Option<perry_transform::i18n::I18nConfig>,
     i18n_translations: &BTreeMap<String, BTreeMap<String, String>>,
     trace_hir: bool,
+    verbose: u8,
 ) -> Option<perry_transform::i18n::I18nStringTable> {
     run_native_instance_fixups(ctx);
     #[cfg(feature = "backend-arkts")]
@@ -24,6 +25,28 @@ pub(super) fn run(
     // comparing against an `export const` earns its typed clone). This runs
     // before the HIR trace and before the object-cache fingerprint, so both
     // describe exactly what codegen consumes.
+    // An imported literal `const` folds first (R-IMPORT-CONST), so a local
+    // initializer or key built from it folds with the module's own. The facts
+    // solve this folded HIR.
+    let entry_path = args
+        .input
+        .canonicalize()
+        .unwrap_or_else(|_| args.input.clone());
+    let imported = super::super::import_consts::fold(ctx, &entry_path);
+    if verbose > 0 && matches!(format, OutputFormat::Text) {
+        eprintln!(
+            "Imported const reads folded: {} in {} modules; importers refused: {}; modules with a loader: {}",
+            imported.reads,
+            imported.modules,
+            imported.refused,
+            imported.loaders.len()
+        );
+        if verbose > 1 {
+            for (path, loader) in &imported.loaders {
+                eprintln!("  loader: {}: {loader}", path.display());
+            }
+        }
+    }
     for hir_module in ctx.native_modules.values_mut() {
         perry_transform::module_const_fold::run(hir_module);
     }

@@ -47,8 +47,10 @@ impl<'a> Gen<'a> {
                 let shift = matches!(op, perry_hir::BinaryOp::UShr);
                 let out = self.tmp("binary");
                 let r = self.m.reason("ToPrimitive operand");
-                let l = self.expr_zs(fx, left);
-                let rv = self.expr_zs(fx, right);
+                // R-B1-CONV: both operands meet ToPrimitive / ToNumeric
+                // only (13.15.3), `+` included.
+                let l = self.expr_conv(fx, left);
+                let rv = self.expr_conv(fx, right);
                 {
                     use crate::model::RangeOp as R;
                     use perry_hir::BinaryOp as B;
@@ -142,10 +144,12 @@ impl<'a> Gen<'a> {
                     self.not_value(v)
                 }
                 UnaryOp::Pos => {
+                    // R-B1-CONV: `prim_op` walks its one operand first.
+                    self.conv_operand = true;
                     self.prim_op(fx, &[operand], prim::NUM, "ToNumber", Protocol::ToPrimitive)
                 }
                 _ => {
-                    let v = self.expr_zs(fx, operand);
+                    let v = self.expr_conv(fx, operand);
                     let r = self.m.reason("ToNumeric");
                     let ext = self.sync_region();
                     self.m.cons(

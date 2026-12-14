@@ -198,7 +198,7 @@ impl Model {
         let site_run = lay & !LAY_MASK == LAY_SITE && !self.runimage_off;
         for (i, &(slot, tm)) in s.births.iter().enumerate() {
             let image = site_run
-                && !self.call_filled(tm)
+                && !self.born_per_run(tm)
                 && match free[i] {
                     RUN_FREE => true,
                     RUN_FREE_OUTER => ctx == NO_CTX,
@@ -207,13 +207,13 @@ impl Model {
             let ctx = self.made_ctx(BORN, if image { LAY_NONE } else { lay }, vc);
             let tt = self.tok_index.get(&TokKind::Obj(tm, NO_CTX)).copied();
             let t = match tt {
-                Some(_) if ctx == BORN && self.call_filled(tm) && !self.argsrun_off => {
+                Some(_) if ctx == BORN && self.born_per_run(tm) && !self.argsrun_off => {
                     let ft = self.sum.insts[inst as usize].tok;
                     let c = self.made_at(BORN, Maker::Run(ft), vc);
                     self.site_tok(tm, c)
                 }
                 // Negative control (`argsrun_off`): the template again.
-                Some(tt) if ctx == BORN && self.call_filled(tm) => tt,
+                Some(tt) if ctx == BORN && self.born_per_run(tm) => tt,
                 _ => self.site_tok(tm, ctx),
             };
             self.add_tok(base[slot as usize], t);

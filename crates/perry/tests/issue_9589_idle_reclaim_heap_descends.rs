@@ -125,7 +125,7 @@ fn idle_reclaim_completions(stderr: &str) -> Option<u64> {
 #[test]
 fn completions_parser_reads_the_exit_line() {
     let stderr = "[gc-idle-reclaim] start attempt=1 external_collections=4 backoff_shift=0 old_in_use=1\n\
-                  [gc-idle-reclaim] enabled=true attempts=1 completions=1 productive=1 freed_bytes=9 old_reclaimed_bytes=9 slices=3 yields=0 start_blocked=0 work_capped=0 post_purges=1 backoff_shift=0\n";
+                  [gc-idle-reclaim] enabled=true attempts=1 completions=1 productive=1 freed_bytes=9 old_reclaimed_bytes=9 slices=3 yields=0 start_blocked=0 post_purges=1 backoff_shift=0\n";
     assert_eq!(idle_reclaim_completions(stderr), Some(1));
     assert_eq!(idle_reclaim_completions("[gc-time] wall_us=1\n"), None);
 }

@@ -82,6 +82,12 @@ pub const MK_NATIVE_NEW: u8 = 12;
 /// (`builtins::reflect_statics`).
 pub const MK_REFLECT_APPLY: u8 = 13;
 pub const MK_REFLECT_CONSTRUCT: u8 = 14;
+/// Implicit or forwarded `super(...)` in a derived class with instance fields
+/// (`Model::run_ctor_chain`).
+pub const MK_SUPER_DERIVED: u8 = 15;
+/// `NewPromiseCapability(C)` when a Promise static runs with a non-`%Promise%`
+/// constructor as `this` (`builtins::namespace_calls::statics`).
+pub const MK_PROMISE_CAP: u8 = 16;
 /// A closure context key for a closure whose captured cells are its
 /// creator's context's (`CAP_OUTER`): the creator's context id with this
 /// bit. Lexical contexts never set it (kinds stop at 7 << 28).
@@ -358,6 +364,10 @@ pub struct SumState {
     /// Instances that are some caller's own context (a site, an object, a
     /// birth, a for-in key): not the shared run of every other caller.
     pub site_run: FxHashSet<u32>,
+    /// (site, function) for every kind-0 run: the functions that run at a
+    /// site. A closure run stands at its maker's site (`Inst::lay`), so the
+    /// chain NESTED-SITE-RUN walks holds these functions too.
+    pub site_fns: FxHashSet<(u32, FnIdx)>,
     /// Calls that belong to a summary: the shared body never runs them.
     pub templates: FxHashSet<CallId>,
     pub stats: String,
@@ -728,7 +738,7 @@ impl Model {
             let ret = self.funcs[f as usize].ret;
             if ret != NO_NODE {
                 self.nodes[ret as usize].frame = run;
-                self.nodes[ret as usize].result = true;
+                self.nodes[ret as usize].set_result(true);
             }
             for i in 0..self.funcs[f as usize].params.len() {
                 let p = self.funcs[f as usize].params[i];
@@ -738,7 +748,7 @@ impl Model {
                 let b = self.node_l("param-bind");
                 self.set_owner(b, f);
                 self.nodes[b as usize].frame = run;
-                self.nodes[b as usize].rel = true;
+                self.nodes[b as usize].set_rel(true);
                 self.nodes[p as usize].frame = run;
                 // The binding stands at the parameter's declaration (the
                 // position generation recorded for the parameter's node).
@@ -809,7 +819,8 @@ impl Model {
                         Some(a) => self.edge(a, d),
                         None => {
                             if !contract_only {
-                                self.add_top(d, why);
+                                let bound = crate::family_reach::param_bound(self, reason);
+                                self.add_top_bounded(d, bound, why);
                                 self.add_prim(d, prim::ALL);
                             }
                         }
@@ -833,7 +844,8 @@ impl Model {
         let rest = self.sum.insts[inst as usize].rest;
         if rest != NO_NODE && !contract_only {
             let fa = self.field_any_node_of_node(rest);
-            self.add_top(fa, why);
+            let bound = crate::family_reach::param_bound(self, reason);
+            self.add_top_bounded(fa, bound, why);
             self.add_prim(fa, prim::ALL);
         }
         let r = self.sum.insts[inst as usize].ret;

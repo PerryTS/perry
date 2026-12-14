@@ -1,0 +1,4 @@
+TypeError true
+TypeError true
+TypeError true
+3 2 function

@@ -96,12 +96,13 @@ const MAX_FUNCTION_SPAN: usize = 64 * 1024;
 /// repeat that.
 pub(crate) fn diag_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
-        matches!(
-            std::env::var("PERRY_ERROR_STACK_DIAG").ok().as_deref(),
-            Some("1") | Some("on") | Some("true")
-        )
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ON, || {
+            matches!(
+                std::env::var("PERRY_ERROR_STACK_DIAG").ok().as_deref(),
+                Some("1") | Some("on") | Some("true")
+            )
+        })
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";
@@ -1087,14 +1088,14 @@ pub(crate) unsafe fn materialize_error_stack(error: *mut ErrorHeader) -> *mut St
     let stack_handle = scope.root_string_ptr(stack_ptr);
     let error = current();
     stack_handle.with_mut_ptr::<StringHeader, _>(|stack_ptr| {
-        crate::gc::runtime_store_gc_heap_word_slot(
+        crate::gc::runtime_store_gc_ptr_slot(
             error as usize,
             &(*error).stack as *const _ as usize,
-            stack_ptr as u64,
+            stack_ptr as usize,
         );
         // The capture has served its purpose; releasing it keeps a long-lived
         // error from pinning 128 bytes of encoded addresses forever.
-        crate::gc::runtime_store_gc_heap_word_slot(
+        crate::gc::runtime_store_gc_ptr_slot(
             error as usize,
             &(*error).frames as *const _ as usize,
             0,

@@ -258,6 +258,7 @@ pub(crate) unsafe fn finalize_set_side_allocation_for_gc(set: *mut SetHeader) {
     (*set).size = 0;
     (*set).capacity = 0;
     (*set).used = 0;
+    (*set).first_live = 0;
 }
 #[cfg(test)]
 pub(crate) fn test_set_index_contains(set: *const SetHeader, value: f64) -> bool {
@@ -315,6 +316,13 @@ pub struct SetHeader {
     pub compaction_epoch: u32,
     /// Strong edge to the young-born, movable element store (same former native word).
     pub(crate) store: *mut SetStore,
+    /// Every raw element index below `first_live` is a tombstone
+    /// (R-ITER-FIRST-LIVE, same rule as `MapHeader::first_live`): deleting the
+    /// element AT this index advances it over the holes behind it; a squeeze
+    /// or an extent discard resets it to 0. Raw-index walks start at
+    /// `max(cursor, first_live)`, so delete-oldest churn does not rescan the
+    /// leading tombstones each step. Appended last; offsets unchanged.
+    pub first_live: u32,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -325,7 +333,8 @@ const _: () = {
     assert!(std::mem::offset_of!(SetHeader, meta) == 16);
     assert!(std::mem::offset_of!(SetHeader, used) == 24);
     assert!(std::mem::offset_of!(SetHeader, compaction_epoch) == 28);
-    assert!(std::mem::size_of::<SetHeader>() == 40);
+    assert!(std::mem::offset_of!(SetHeader, first_live) == 40);
+    assert!(std::mem::size_of::<SetHeader>() == 48);
 };
 
 // ILP32 (wasm32, arm64_32): the two pointer fields are 4 bytes.
@@ -337,7 +346,8 @@ const _: () = {
     assert!(std::mem::offset_of!(SetHeader, meta) == 12);
     assert!(std::mem::offset_of!(SetHeader, used) == 16);
     assert!(std::mem::offset_of!(SetHeader, compaction_epoch) == 20);
-    assert!(std::mem::size_of::<SetHeader>() == 28);
+    assert!(std::mem::offset_of!(SetHeader, first_live) == 28);
+    assert!(std::mem::size_of::<SetHeader>() == 32);
 };
 
 /// The tombstone a deleted element's slot takes — same reserved marker as the
@@ -760,7 +770,8 @@ pub(crate) unsafe fn set_cursor_next_raw(
     cursor: u32,
     loop_epoch: u32,
 ) -> Option<u32> {
-    let mut idx = rebase_set_cursor(set, cursor, loop_epoch);
+    // R-ITER-FIRST-LIVE: everything below `first_live` is a hole.
+    let mut idx = rebase_set_cursor(set, cursor, loop_epoch).max((*set).first_live);
     let used = (*set).used;
     let elements = elements_ptr(set);
     while idx < used && ptr::read(elements.add(idx as usize)).to_bits() == SET_HOLE_VALUE_BITS {
@@ -831,6 +842,7 @@ unsafe fn compact_set_elements(set: *mut SetHeader) {
     }
     debug_assert_eq!(out as u32, (*set).size);
     (*set).used = out as u32;
+    (*set).first_live = 0;
     if !(*set).store.is_null() {
         (*(*set).store).used = (*set).used as usize;
     }
@@ -925,8 +937,15 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     // A full raw extent can still contain holes. Reclaim them before growing,
     // except while `forEach` has a cursor into this layout: moving survivors
     // then would skip entries. The active walk instead grows the buffer and
-    // compacts once its outermost frame finishes.
-    if size < used && !set_foreach_is_active(set) {
+    // compacts once its outermost frame finishes. Holes are reclaimed only
+    // when they are at least a fixed fraction of the buffer, so each squeeze
+    // frees O(capacity) slots and its O(capacity) cost amortizes to O(1) per
+    // add (R-MAP-COMPACT-FRACTION); fewer holes double the buffer instead.
+    let holes = used - size;
+    if holes > 0
+        && holes >= capacity / crate::map::MAP_COMPACT_TOMBSTONE_FRACTION
+        && !set_foreach_is_active(set)
+    {
         compact_set_elements(set);
         if (*set).used < capacity {
             return false;
@@ -949,10 +968,10 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     // GC_STORE_AUDIT(BARRIERED): publish the owned store and copied young slots.
     (*set).elements = (*next).elements;
     (*set).capacity = new_capacity;
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         set as usize,
         std::ptr::addr_of_mut!((*set).store) as usize,
-        next as u64,
+        next as usize,
     );
     crate::gc::replay_old_parent_slot_range_barriers(
         next as usize,
@@ -966,6 +985,7 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     true
 }
 
+crate::cteval!(pure);
 /// Allocate a new empty set with the given initial capacity
 #[unsafe(no_mangle)]
 pub extern "C" fn js_set_alloc(capacity: u32) -> *mut SetHeader {
@@ -991,6 +1011,7 @@ pub extern "C" fn js_set_alloc(capacity: u32) -> *mut SetHeader {
         *crate::object::cell_meta::set_cell_meta_slot(ptr) = ptr::null_mut();
         (*ptr).used = 0;
         (*ptr).compaction_epoch = 0;
+        (*ptr).first_live = 0;
         (*ptr).store = store;
         crate::gc::runtime_write_barrier_gc_slot(
             ptr as usize,
@@ -1104,6 +1125,7 @@ crate::entry_contracts::kind_entry! {
     }
 }
 
+crate::cteval!(pure);
 /// Add a value to the set
 /// Returns the set pointer (always the same, stable address)
 #[unsafe(no_mangle)]
@@ -1280,12 +1302,15 @@ pub unsafe extern "C-unwind" fn js_readonly_set_has(receiver: f64, value: f64) -
     let receiver_value = crate::value::JSValue::from_bits(receiver.to_bits());
     if receiver_value.is_pointer() {
         let raw = receiver_value.as_pointer::<SetHeader>();
-        // Metadata carries subclass brands, custom prototypes and own
-        // properties. Only an unmodified native receiver proves the builtin.
+        // An own key or an own `[[Prototype]]` (a subclass instance, a
+        // relinked receiver) withdraws the builtin; private metadata does not.
         if matches!(
             crate::value::addr_class::try_read_gc_header(raw as usize),
             Some(header) if header.obj_type == crate::gc::GC_TYPE_SET
-        ) && (*raw).meta.is_null()
+        ) && !crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+            raw as usize,
+            crate::gc::GC_TYPE_SET,
+        )
             && crate::object::builtin_proto::pristine(
                 crate::object::builtin_proto::BuiltinProto::Set,
             )
@@ -1427,6 +1452,20 @@ pub extern "C" fn js_set_delete(set: *mut SetHeader, value: f64) -> i32 {
 
         (*set).size = size - 1;
         index::remove_value(set, deleted_value, idx as u32);
+        if idx as u32 == (*set).first_live {
+            // R-ITER-FIRST-LIVE: the first live element died; step over it
+            // and the holes behind it (each raw index at most once between
+            // squeezes: O(1) amortized per delete).
+            let used = (*set).used;
+            let elements = elements_ptr(set);
+            let mut first = idx as u32 + 1;
+            while first < used
+                && ptr::read(elements.add(first as usize)).to_bits() == SET_HOLE_VALUE_BITS
+            {
+                first += 1;
+            }
+            (*set).first_live = first;
+        }
 
         let used = (*set).used;
         if used >= 16 && (*set).size < used / 2 && !set_foreach_is_active(set) {
@@ -1576,6 +1615,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
         if (*set).size == 0 {
             if !active_foreach && extent > 0 {
                 (*set).used = 0;
+                (*set).first_live = 0;
                 if !(*set).store.is_null() {
                     (*(*set).store).used = (*set).used as usize;
                 }
@@ -1608,6 +1648,7 @@ pub extern "C" fn js_set_clear(set: *mut SetHeader) {
             // GCCONC slice 3 (SATB): the whole extent leaves the set.
             crate::gc::satb_log_range(elements_ptr_mut(set) as *const u64, extent as usize);
             (*set).used = 0;
+            (*set).first_live = 0;
             if !(*set).store.is_null() {
                 (*(*set).store).used = (*set).used as usize;
             }
@@ -1664,7 +1705,7 @@ unsafe fn live_index_to_raw_set(set: *const SetHeader, idx: u32) -> Option<u32> 
     let used = (*set).used;
     let elements = elements_ptr(set);
     let mut live = 0u32;
-    let mut raw = 0u32;
+    let mut raw = (*set).first_live;
     while raw < used {
         if ptr::read(elements.add(raw as usize)).to_bits() != SET_HOLE_VALUE_BITS {
             if live == idx {
@@ -1782,6 +1823,7 @@ pub extern "C" fn js_set_from_array(arr: *const crate::array::ArrayHeader) -> *m
     set_handle.get_raw_mut_ptr::<SetHeader>()
 }
 
+crate::cteval!(pure);
 /// Create a Set from any iterable JS value (for `new Set(iter)`).
 ///
 /// Takes a NaN-boxed value and dispatches by tag:
@@ -1817,15 +1859,26 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     let set_handle = scope.root_raw_mut_ptr(set);
-    let adder = crate::collection_iter::require_callable(
-        set_handle.with_mut_ptr::<SetHeader, _>(|set| {
-            crate::collection_iter::constructor_adder(
-                "add",
-                crate::value::js_nanbox_pointer(set as i64),
-            )
-        }),
-        "Set.prototype.add",
+    // R-UNBORN-CALL: an unborn `%Set.prototype%` holds its declared `add`,
+    // which runs natively below; no `Get`, so no birth.
+    let declared = crate::collection_iter::constructor_adder_declared(
+        crate::object::BuiltinConstructorIdentity::Set,
+        set_handle.get_raw_mut_ptr::<SetHeader>() as usize,
+        b"add",
     );
+    let adder = if declared {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        crate::collection_iter::require_callable(
+            set_handle.with_mut_ptr::<SetHeader, _>(|set| {
+                crate::collection_iter::constructor_adder(
+                    "add",
+                    crate::value::js_nanbox_pointer(set as i64),
+                )
+            }),
+            "Set.prototype.add",
+        )
+    };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
@@ -1833,7 +1886,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
         let args = [element];
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_raw_mut_ptr::<SetHeader>();
-        let result = if crate::object::is_builtin_set_add_value(adder) {
+        let result = if declared || crate::object::is_builtin_set_add_value(adder) {
             crate::set::js_set_add(set, element);
             Ok(f64::from_bits(crate::value::TAG_UNDEFINED))
         } else {
@@ -1962,7 +2015,8 @@ fn js_set_foreach_impl(
         // extent, skipping holes, and re-read it each step so values appended
         // during the callback are visited too. Bounding this by the live count
         // surfaced holes and stopped before later live values (#9072).
-        let mut i = 0usize;
+        // Raw indices below `first_live` are holes (R-ITER-FIRST-LIVE).
+        let mut i = set_handle.with_const_ptr::<SetHeader, _>(|h| (*h).first_live) as usize;
         loop {
             let set = set_handle.get_raw_const_ptr::<SetHeader>();
             if i >= (*set).used as usize {
@@ -2667,6 +2721,7 @@ mod tests {
             used: 1,
             compaction_epoch: 0,
             store: std::ptr::null_mut(),
+            first_live: 0,
         };
 
         let cases: &[(&str, *mut f64)] = &[

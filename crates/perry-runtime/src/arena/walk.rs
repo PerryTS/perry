@@ -366,19 +366,148 @@ impl ArenaObjectCursor {
 /// GCCONC slice 3: drop every block's TAMS when a cycle ends. Only blocks the
 /// inline bump entered while the cycle marked hold one; the read of word 0 of
 /// every other block writes nothing.
-pub(crate) fn clear_cycle_tams() {
-    let clear = |arena: &Arena| {
+///
+/// R-YOUNG-CLEAN-END (TRIGFULL1): when the cycle held the young space outside
+/// (`young_out`, a budgeted full), a young block also drops its mark bits: that
+/// full's sweep never walked it, so no bit set in it during the cycle was
+/// consumed, and a stale one would read "already traced" to the next full.
+pub(crate) fn clear_cycle_tams(young_out: bool) {
+    #[cfg(test)]
+    let young_out = young_out && !YOUNG_CLEAN_END_SABOTAGED.with(std::cell::Cell::get);
+    let clear = |arena: &Arena, young: bool| {
         for block in &arena.blocks {
-            if !block.data.is_null() {
+            if block.data.is_null() {
+                continue;
+            }
+            let bits = super::MarkBits::of(block.data as usize);
+            if young && block_is_young(block) {
+                unsafe { bits.clear_young_cycle() };
+            } else {
+                unsafe { bits.clear_tams() };
+            }
+        }
+    };
+    let _ = ARENA.try_with(|arena| unsafe { clear(&*arena.get(), young_out) });
+    let _ = SURVIVOR_ARENA_0.try_with(|arena| unsafe { clear(&*arena.get(), young_out) });
+    let _ = SURVIVOR_ARENA_1.try_with(|arena| unsafe { clear(&*arena.get(), young_out) });
+    let _ = LONGLIVED_ARENA.try_with(|arena| unsafe { clear(&*arena.get(), false) });
+    let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get(), false) });
+}
+
+/// R-BASELINE-MARKED (TRIGFULL1): the bytes at or above TAMS in every block
+/// that is not young: what was bumped into an old block, or turned old as a
+/// whole (an Eden block promoted in place, a retagged young-large extent),
+/// after the open full's snapshot. Read at the full's publish, before
+/// `clear_cycle_tams`. Young blocks hold their TAMS for R-YOUNG-OUT and are
+/// not old bytes.
+pub(crate) fn old_bytes_above_tams() -> usize {
+    sync_inline_arena_state();
+    let mut born = 0usize;
+    let mut walk = |arena: &Arena| {
+        for block in &arena.blocks {
+            if block.data.is_null() || block_is_young(block) {
+                continue;
+            }
+            let tams = unsafe { super::MarkBits::of(block.data as usize).tams() };
+            let top = block.data as usize + block.offset;
+            if tams != 0 && tams < top {
+                born += top - tams;
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { walk(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { walk(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { walk(&*arena.get()) });
+    LONGLIVED_ARENA.with(|arena| unsafe { walk(&*arena.get()) });
+    OLD_ARENA.with(|arena| unsafe { walk(&*arena.get()) });
+    born
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage for the R-YOUNG-CLEAN-END fixture: a young-out cycle ends
+    /// without dropping its young blocks' mark bits.
+    pub(crate) static YOUNG_CLEAN_END_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Sabotage arm of the R-YOUNG-OUT fixtures: the young blocks drop the TAMS
+/// `young_out_of_cycle` gave them, so the rest of the cycle judges young
+/// objects by their mark bits.
+#[cfg(test)]
+pub(crate) fn young_judged_for_tests() {
+    let judged = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() && block_is_young(block) {
                 unsafe { super::MarkBits::of(block.data as usize).clear_tams() };
             }
         }
     };
-    let _ = ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = SURVIVOR_ARENA_0.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = SURVIVOR_ARENA_1.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = LONGLIVED_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
-    let _ = OLD_ARENA.try_with(|arena| unsafe { clear(&*arena.get()) });
+    ARENA.with(|arena| unsafe { judged(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { judged(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { judged(&*arena.get()) });
+}
+
+/// A block a copying minor judges: Eden, a survivor space or a young-large
+/// extent (generation `Nursery` in the page metadata).
+#[inline]
+fn block_is_young(block: &ArenaBlock) -> bool {
+    super::classify_heap_generation(block.data as usize) == HeapGeneration::Nursery
+}
+
+/// R-YOUNG-OUT (TRIGFULL1): in the snapshot pause of a budgeted full, every
+/// young block (Eden, both survivor spaces, young-large extents) takes its
+/// first object as its TAMS, so the young space reads live to the whole cycle
+/// and the full neither marks, traces nor sweeps it. Old blocks and the
+/// longlived arena stay inside the full. One word per young block.
+pub(crate) fn young_out_of_cycle() {
+    sync_inline_arena_state();
+    let out = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() && block_is_young(block) {
+                unsafe { super::MarkBits::of(block.data as usize).young_out(block.data as usize) };
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { out(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { out(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { out(&*arena.get()) });
+}
+
+/// R-MINOR-IN-CYCLE (TRIGFULL1): a minor runs inside the open budgeted full.
+/// Every young block drops the TAMS `young_out_of_cycle` gave it and every
+/// mark bit (a birth below TAMS: a young-large extent, a survivor copy born
+/// while the full marked), so the minor judges young objects by its own marks.
+/// Returns the young blocks' bases: the minor may turn some of them old
+/// ([`young_turned_old_live`]).
+pub(crate) fn young_into_minor() -> Vec<usize> {
+    sync_inline_arena_state();
+    let mut bases = Vec::new();
+    let mut lift = |arena: &Arena| {
+        for block in &arena.blocks {
+            if !block.data.is_null() && block_is_young(block) {
+                unsafe { super::MarkBits::of(block.data as usize).clear_young_cycle() };
+                bases.push(block.data as usize);
+            }
+        }
+    };
+    ARENA.with(|arena| unsafe { lift(&*arena.get()) });
+    SURVIVOR_ARENA_0.with(|arena| unsafe { lift(&*arena.get()) });
+    SURVIVOR_ARENA_1.with(|arena| unsafe { lift(&*arena.get()) });
+    bases
+}
+
+/// R-ENTER-OLD-LIVE (TRIGFULL1): a block that was young when the minor began
+/// and is old now (an Eden block promoted in place, a young-large extent
+/// retagged old) is born after the open full's snapshot as a whole: TAMS at
+/// its start, one word, no per-object work. Blocks the minor released are not
+/// touched (their pages no longer classify as old).
+pub(crate) fn young_turned_old_live(young_bases: &[usize]) {
+    for &base in young_bases {
+        if super::classify_heap_generation(base) == HeapGeneration::Old {
+            unsafe { super::MarkBits::of(base).young_out(base) };
+        }
+    }
 }
 
 /// The arena extents allocated after `snapshots` were taken (a sweep's block
@@ -1126,12 +1255,57 @@ pub fn longlived_end() -> usize {
     g + s0 + s1 + l
 }
 
+/// The global block index at which each arena after the general one starts.
+///
+/// FEVACMAC3, R-SNAPSHOT-INDEX: a sweep's `block_has_live` and block
+/// snapshots are indexed by these bases as they were when it took its
+/// snapshot (`arena_block_snapshots`), and every consumer of them names a
+/// block the same way. The arenas before the old one only grow, and a
+/// budgeted sweep spans mutator windows that grow them (an Eden block, a
+/// young-large extent, a survivor block), so bases read again after the walk
+/// name another block: old block `i` was judged by block `i + k`'s verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArenaIndexBases {
+    pub(crate) survivor0: usize,
+    pub(crate) survivor1: usize,
+    pub(crate) old: usize,
+}
+
+pub(crate) fn arena_index_bases() -> ArenaIndexBases {
+    let g = ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let s0 = SURVIVOR_ARENA_0.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let s1 = SURVIVOR_ARENA_1.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    let l = LONGLIVED_ARENA.with(|arena| unsafe { (*arena.get()).blocks.len() });
+    ArenaIndexBases {
+        survivor0: g,
+        survivor1: g + s0,
+        old: g + s0 + s1 + l,
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sabotage: list the dead cell of a dedicated large extent as a hole
+    /// again (the FEVACMAC1 defect).
+    pub(crate) static LARGE_EXTENT_HOLES_SABOTAGED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn large_extent_lists_holes() -> bool {
+    #[cfg(test)]
+    return LARGE_EXTENT_HOLES_SABOTAGED.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    false
+}
+
 /// #7437: walk EVERY header in the selected old-gen blocks, including
 /// invalidated dead ones (`obj_type == 0`), which the walkable-gated
 /// walkers above deliberately skip. Stepping is by `GcHeader::size`, which
 /// `invalidate_dead_old_arena_header` preserves exactly so holes remain
-/// traversable. `block_filter` receives GLOBAL block indices (same base as
-/// `arena_walk_objects_filtered`'s old-gen region).
+/// traversable. `block_filter` receives GLOBAL block indices, old block `i`
+/// as `old_block_start + i`: the caller's base, which for a sweep is its
+/// snapshot's (R-SNAPSHOT-INDEX, [`ArenaIndexBases`]).
 ///
 /// #11505: this is the old-gen free-list rebuild's walk, and it keeps
 /// `ArenaBlock::old_free_holes` in step with the list it rebuilds. The
@@ -1142,18 +1316,30 @@ pub fn longlived_end() -> usize {
 /// A run of adjacent invalidated cells reaches the callback as ONE hole: the
 /// run's first header takes the run's size and the object starts recorded
 /// inside it are cleared. Only holes reach the callback.
+///
+/// FEVACMAC1: a dedicated large extent (`Kind::LargeObject`) lists no hole.
+/// Its one cell owns the whole extent, and the mark bitmap of an extent
+/// describes only its first `region::ALIGN` unit (`MarkBits`): a small object
+/// placed past that unit finds its "bitmap" in the first bytes of a later
+/// unit, which are object bytes. Its mark set/clear then flips bits in the
+/// objects there (macOS arm64: one bit per 64-byte promoted cell, a misaligned
+/// pointer read back). A dead cell's extent is released whole by the block
+/// cleanup instead of being handed out piecewise.
 pub(crate) fn old_arena_walk_all_headers_listing_holes(
+    old_block_start: usize,
     mut block_filter: impl FnMut(usize) -> bool,
     mut callback: impl FnMut(*mut u8, usize, bool) -> bool,
 ) {
     use crate::gc::GcHeader;
-    let old_block_start = longlived_end();
     OLD_ARENA.with(|arena| {
         let arena = unsafe { &mut *arena.get() };
         for (i, block) in arena.blocks.iter_mut().enumerate() {
             let block_idx = old_block_start + i;
             block.old_free_holes = false;
             if block.data.is_null() || !block_filter(block_idx) {
+                continue;
+            }
+            if block.extent_kind == super::region::Kind::LargeObject && !large_extent_lists_holes() {
                 continue;
             }
             let holder = matches!(block.extent_kind, super::region::Kind::CollectingHolder);

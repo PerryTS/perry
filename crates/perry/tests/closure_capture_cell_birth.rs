@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -212,10 +215,11 @@ function gcBirth(): number {
 }
 console.log("gc", gcBirth());
 
-// A closure whose body declares a function with cells of its own: the
-// closure's capture list names those cells, it has no storage for them, so its
-// birth mints them. They may share one scope allocation; separate cells hold
-// the first across the second's allocation.
+// A closure whose body declares a function with cells of its own. Those cells
+// are `inner`'s bindings, born per call of `inner`: the arrow's capture list
+// names only `o`, so its birth mints nothing. (Before capture lists were exact
+// the arrow named both cells and its birth minted them; a birth that still
+// mints keeps every word rooted across its mints, checked below.)
 function mintTwo(seed: number) {
   const o = { v: seed };
   const f = () => {
@@ -268,6 +272,7 @@ fn compile(dir: &Path) -> (PathBuf, String) {
     std::fs::write(&entry, FIXTURE).expect("write fixture");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
+        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -388,8 +393,16 @@ fn run(bin: &Path, dir: &Path, env: &[(&str, &str)]) -> String {
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // A run that asks for the verifier must show it ran.
+    let verified = env.contains(&gc_verify::COMPILE_ENV[0]);
+    if verified {
+        cmd.envs(gc_verify::RUN_ENV);
+    }
     let out = cmd.output().expect("run compiled fixture");
     assert_success(&format!("compiled fixture {env:?}"), &out);
+    if verified {
+        gc_verify::assert_output_verified(&out, &format!("{env:?}"));
+    }
     String::from_utf8(out.stdout).expect("utf-8")
 }
 
@@ -405,15 +418,30 @@ fn every_closure_birth_fills_every_cell_capture_slot() {
         asserts >= 12,
         "expected a birth check per installed cell, found {asserts}"
     );
-    // A birth that mints holds its words rooted across every mint.
+    // mintTwo's arrow captures `o` only: `inner`'s cells are not minted at
+    // its birth. A birth that mints holds its words rooted across every mint.
     // (Its ABI wrapper only forwards the call; the bodies are the births.)
-    let minting: Vec<_> = function_bodies(&ir, "__mintTwo")
+    let births: Vec<_> = function_bodies(&ir, "__mintTwo")
         .into_iter()
         .filter(|body| body.iter().any(|l| l.contains("@js_closure_alloc")))
         .collect();
-    assert!(!minting.is_empty(), "premise: mintTwo's births are emitted");
-    for body in &minting {
-        assert_minting_birth_words_are_rooted(body);
+    assert!(!births.is_empty(), "premise: mintTwo's births are emitted");
+    for body in &births {
+        let mints = body
+            .iter()
+            .filter(|l| l.contains("@js_box_alloc_bits(") || l.contains("@js_scope_alloc("))
+            .count();
+        if mints > 0 {
+            // Wherever a birth still mints, its words stay rooted across the
+            // mints; and mintTwo's arrow must not mint at all.
+            assert_minting_birth_words_are_rooted(body);
+        }
+        assert_eq!(
+            mints,
+            0,
+            "mintTwo's arrow names inner's cells again (capture list not exact):\n{}",
+            body.join("\n")
+        );
     }
     // Closure entry no longer asks the runtime whether a capture is a cell.
     for gone in ["js_scope_capture_base", "js_box_capture_cell_ptr"] {

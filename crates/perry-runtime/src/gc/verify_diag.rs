@@ -16,13 +16,15 @@ pub(super) struct EvacuationVerifyCycleContext<'a> {
     pub(super) dirty_snapshot: Option<&'a RememberedDirtySnapshot>,
 }
 
-// Keep diagnostic HotKey descriptors out of LLVM's merged collector globals.
-// Otherwise Mach-O retains their resolver functions without the installer.
 crate::perry_thread_local! {
-    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static VERIFY_MINOR_ORDINAL: Cell<u64> = const { Cell::new(0) };
-    #[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_gcdiag"))]
     static LAST_VERIFY_BUDGETED_COMPLETIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Tests: how many evacuation-verify cycles this thread ran.
+#[cfg(test)]
+pub(crate) fn evacuation_verify_cycles_for_test() -> u64 {
+    VERIFY_MINOR_ORDINAL.with(Cell::get)
 }
 
 pub(super) fn begin_evacuation_verify_cycle(

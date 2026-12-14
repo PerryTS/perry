@@ -1,0 +1,1 @@
+- - fix(runtime): on a native host a lazy builtin family is born once in the thread's realm, so arrays keep their methods after an in-process document reload (PerryCode S7)

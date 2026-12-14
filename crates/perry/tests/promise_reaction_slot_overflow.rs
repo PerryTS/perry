@@ -25,47 +25,9 @@
 //! All expected outputs are byte-for-byte what `node
 //! --experimental-strip-types` prints.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// A user `.then` attached BEFORE Promise.all on the same pending promise:
 /// both reactions must fire. Pre-fix the combinator's forwarder overwrote the
@@ -73,7 +35,7 @@ fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
 #[test]
 fn then_plus_promise_all_on_shared_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let resolveP: any;
@@ -96,7 +58,7 @@ resolveP(1);
 #[test]
 fn two_combinators_on_shared_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let resolveQ: any;
@@ -119,7 +81,7 @@ resolveQ(2);
 #[test]
 fn then_plus_finally_on_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let resolveR: any;
@@ -142,7 +104,7 @@ resolveR(3);
 #[test]
 fn two_finallys_on_pending_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let resolveS: any;
@@ -167,7 +129,7 @@ resolveS(4);
 #[test]
 fn catch_plus_finally_on_pending_rejection() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let rejectU: any;
@@ -189,7 +151,7 @@ rejectU("boom");
 #[test]
 fn two_finallys_on_settled_promise() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 const t = Promise.resolve(7);
@@ -213,7 +175,7 @@ t.then((v) => console.log("then:", v));
 #[test]
 fn degenerate_then_chain_survives_combinator() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let resolveP: any;
@@ -236,7 +198,7 @@ resolveP(9);
 #[test]
 fn promise_all_before_degenerate_then_keeps_registration_order() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 let resolveP: any;

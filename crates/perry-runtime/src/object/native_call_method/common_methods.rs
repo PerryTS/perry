@@ -338,14 +338,7 @@ pub(super) unsafe fn dispatch_common(
         "push" if jsval.is_pointer() => {
             let arr_ptr =
                 jsval.as_pointer::<crate::array::ArrayHeader>() as *mut crate::array::ArrayHeader;
-            // Spec §23.1.3.21: length is Set even with 0 args, so guards fire regardless
-            if crate::array::array_is_frozen(arr_ptr) {
-                // What fails is CreateDataProperty for the NEW index, not a
-                // write to an existing read-only one, so node words this the
-                // same for freeze / seal / preventExtensions.
-                crate::array::throw_non_extensible_array_push(arr_ptr);
-            }
-            crate::array::guard_writable_length(arr_ptr);
+            crate::array::push_guard(arr_ptr, args_len as u32);
             let mut arr = arr_ptr;
             if !args_ptr.is_null() {
                 for i in 0..args_len {

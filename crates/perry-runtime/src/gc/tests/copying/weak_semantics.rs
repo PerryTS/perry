@@ -303,3 +303,382 @@ fn test_finreg_unregister_token_held_weakly() {
          alive — the target must die and its cleanup job must be recorded"
     );
 }
+
+// ---------------------------------------------------------------------------
+// FR-CELL-STATE: a cell's membership in [[Cells]] is its record's state.
+// ---------------------------------------------------------------------------
+
+use crate::weakref::FinregCellState::{Live, Queued, Removed};
+
+thread_local! {
+    static CLEANUP_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn cleanup_calls() -> usize {
+    CLEANUP_CALLS.with(std::cell::Cell::get)
+}
+
+extern "C" fn counting_finreg_callback(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _held: f64,
+) -> f64 {
+    CLEANUP_CALLS.with(|calls| calls.set(calls.get() + 1));
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// Unregisters the tokens in shadow slots 1 and 2 from the registry in slot 0.
+extern "C" fn unregistering_finreg_callback(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    _held: f64,
+) -> f64 {
+    CLEANUP_CALLS.with(|calls| calls.set(calls.get() + 1));
+    let registry = f64::from_bits(js_shadow_slot_get(0));
+    for slot in [1, 2] {
+        crate::weakref::js_finreg_unregister(registry, f64::from_bits(js_shadow_slot_get(slot)));
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// A registry with `callback` rooted in shadow slot 0; resets the call count.
+fn make_rooted_finreg_calling(callback: *const crate::closure::JsFunctionInfo) {
+    CLEANUP_CALLS.with(|calls| calls.set(0));
+    let cb = crate::closure::js_closure_alloc(callback, 0);
+    let reg = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(cb as usize)));
+    js_shadow_slot_set(0, object_bits(reg));
+}
+
+fn rooted_registry() -> f64 {
+    f64::from_bits(js_shadow_slot_get(0))
+}
+
+/// A fresh object rooted in shadow slot `slot`.
+fn rooted_object(slot: u32) -> f64 {
+    js_shadow_slot_set(slot, object_bits(crate::object::js_object_alloc(0, 0)));
+    f64::from_bits(js_shadow_slot_get(slot))
+}
+
+/// Register a target reachable from nothing else, so the next minor collects it.
+fn register_dying(held: f64, token: f64) {
+    let target = crate::object::js_object_alloc(0, 0);
+    crate::weakref::js_finreg_register(
+        rooted_registry(),
+        f64::from_bits(object_bits(target)),
+        held,
+        token,
+    );
+}
+
+fn undefined() -> f64 {
+    f64::from_bits(crate::value::TAG_UNDEFINED)
+}
+
+/// Spec CleanupFinalizationRegistry takes one cell at a time: a cleanup
+/// callback that unregisters another cell whose job is already queued cancels
+/// that cell's callback (node: one call).
+#[test]
+fn test_finreg_callback_unregistering_a_queued_cell_cancels_it() {
+    let _guard = CopyingNurseryTestGuard::new(3);
+    make_rooted_finreg_calling(crate::fn_info!(unregistering_finreg_callback, 1));
+    let first = rooted_object(1);
+    let second = rooted_object(2);
+    register_dying(1.0, first);
+    register_dying(2.0, second);
+    let _ = gc_collect_minor();
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Queued, Queued]
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    crate::promise::js_promise_run_microtasks_event_loop();
+    assert_eq!(
+        cleanup_calls(),
+        1,
+        "the unregistered queued cell must not be delivered"
+    );
+    // The callback's unregister found both cells removed (half or more of the
+    // array), so it rebuilt the array without them.
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        Vec::new()
+    );
+}
+
+/// A delivered cell is no longer in [[Cells]]: `unregister` of its token is false.
+#[test]
+fn test_finreg_unregister_after_delivery_returns_false() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    make_rooted_finreg_calling(crate::fn_info!(counting_finreg_callback, 1));
+    let token = rooted_object(1);
+    register_dying(7.0, token);
+    let _ = gc_collect_minor();
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    crate::promise::js_promise_run_microtasks_event_loop();
+    assert_eq!(cleanup_calls(), 1);
+    let again = crate::weakref::js_finreg_unregister(
+        rooted_registry(),
+        f64::from_bits(js_shadow_slot_get(1)),
+    );
+    assert_eq!(again.to_bits(), crate::value::TAG_FALSE);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 0);
+    crate::promise::js_promise_run_microtasks_event_loop();
+    assert_eq!(cleanup_calls(), 1, "a delivered cell is delivered once");
+}
+
+/// `unregister` removes a cell by its state alone, keeping the array (and so
+/// every index a sliced weak cursor holds), and drops what the record held;
+/// the array is rebuilt once removed cells are half of it.
+#[test]
+fn test_finreg_unregister_removes_in_place_until_half_are_removed() {
+    let _guard = CopyingNurseryTestGuard::new(5);
+    make_rooted_finreg_calling(crate::fn_info!(counting_finreg_callback, 1));
+    for slot in 1..=4 {
+        let target = rooted_object(slot);
+        crate::weakref::js_finreg_register(rooted_registry(), target, slot as f64, target);
+    }
+    let token = |slot: u32| f64::from_bits(js_shadow_slot_get(slot));
+    let word = crate::weakref::test_support::finreg_cells_word(rooted_registry());
+    let unregister =
+        |slot: u32| crate::weakref::js_finreg_unregister(rooted_registry(), token(slot));
+
+    assert_eq!(unregister(1).to_bits(), crate::value::TAG_TRUE);
+    assert_eq!(
+        crate::weakref::test_support::finreg_cells_word(rooted_registry()),
+        word
+    );
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Removed, Live, Live, Live]
+    );
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_held_bits(rooted_registry(), 0),
+        crate::value::TAG_UNDEFINED,
+        "a removed cell keeps no held value alive"
+    );
+    assert_eq!(unregister(1).to_bits(), crate::value::TAG_FALSE);
+
+    assert_eq!(unregister(2).to_bits(), crate::value::TAG_TRUE);
+    assert_ne!(
+        crate::weakref::test_support::finreg_cells_word(rooted_registry()),
+        word
+    );
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live, Live]
+    );
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_held_bits(rooted_registry(), 0),
+        3.0f64.to_bits()
+    );
+}
+
+/// One token shared by many cells: one `unregister` removes all of them.
+#[test]
+fn test_finreg_unregister_shared_token_removes_every_cell() {
+    let _guard = CopyingNurseryTestGuard::new(6);
+    make_rooted_finreg_calling(crate::fn_info!(counting_finreg_callback, 1));
+    let _ = rooted_object(1);
+    for slot in 2..=4 {
+        let target = rooted_object(slot);
+        crate::weakref::js_finreg_register(
+            rooted_registry(),
+            target,
+            slot as f64,
+            f64::from_bits(js_shadow_slot_get(1)),
+        );
+    }
+    let other = rooted_object(5);
+    crate::weakref::js_finreg_register(rooted_registry(), other, 5.0, other);
+    let shared = || f64::from_bits(js_shadow_slot_get(1));
+    assert_eq!(
+        crate::weakref::js_finreg_unregister(rooted_registry(), shared()).to_bits(),
+        crate::value::TAG_TRUE
+    );
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live]
+    );
+    assert_eq!(
+        crate::weakref::js_finreg_unregister(rooted_registry(), shared()).to_bits(),
+        crate::value::TAG_FALSE
+    );
+}
+
+/// Delivered cells stay in the array as removed records until a later drain
+/// of the same registry finds them to be half of it and rebuilds it once.
+#[test]
+fn test_finreg_drain_rebuilds_a_registry_once_its_removed_cells_are_half() {
+    let _guard = CopyingNurseryTestGuard::new(3);
+    make_rooted_finreg_calling(crate::fn_info!(counting_finreg_callback, 1));
+    for slot in 1..=2 {
+        let target = rooted_object(slot);
+        crate::weakref::js_finreg_register(rooted_registry(), target, slot as f64, undefined());
+    }
+    for held in 0..8 {
+        register_dying(10.0 + held as f64, undefined());
+    }
+    let _ = gc_collect_minor();
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    crate::promise::js_promise_run_microtasks_event_loop();
+    assert_eq!(cleanup_calls(), 8);
+    // The job ends with one rebuild: its 8 removed cells are more than half.
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live, Live]
+    );
+
+    register_dying(20.0, undefined());
+    let _ = gc_collect_minor();
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live, Live, Queued]
+    );
+    crate::promise::js_promise_run_microtasks_event_loop();
+    assert_eq!(cleanup_calls(), 9);
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live, Live, Removed]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// R-REGISTRY-JOB: one cleanup job per registry (spec
+// HostEnqueueFinalizationRegistryCleanupJob), not one tick per cell.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static HELD_SEEN: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn held_seen() -> Vec<f64> {
+    HELD_SEEN.with(|seen| seen.borrow().clone())
+}
+
+extern "C" fn recording_finreg_callback(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    held: f64,
+) -> f64 {
+    CLEANUP_CALLS.with(|calls| calls.set(calls.get() + 1));
+    HELD_SEEN.with(|seen| seen.borrow_mut().push(held));
+    undefined()
+}
+
+/// The first callback drops the target rooted in shadow slot 2 and collects.
+extern "C" fn collecting_finreg_callback(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    held: f64,
+) -> f64 {
+    recording_finreg_callback(closure, this, held);
+    if cleanup_calls() == 1 {
+        js_shadow_slot_set(2, crate::value::TAG_UNDEFINED);
+        crate::gc::js_gc_collect();
+    }
+    undefined()
+}
+
+fn make_recording_finreg(callback: *const crate::closure::JsFunctionInfo) {
+    HELD_SEEN.with(|seen| seen.borrow_mut().clear());
+    make_rooted_finreg_calling(callback);
+}
+
+/// Register a dying target in the registry rooted in shadow slot `slot`.
+fn register_dying_in(slot: u32, held: f64) {
+    let target = crate::object::js_object_alloc(0, 0);
+    crate::weakref::js_finreg_register(
+        f64::from_bits(js_shadow_slot_get(slot)),
+        f64::from_bits(object_bits(target)),
+        held,
+        undefined(),
+    );
+}
+
+/// Three dead cells: one pending job, one tick, every cell delivered in that
+/// tick, newest first (V8's usual order), and the job leaves nothing behind.
+#[test]
+fn test_finreg_registry_job_delivers_every_recorded_cell_in_one_tick() {
+    let _guard = CopyingNurseryTestGuard::new(1);
+    make_recording_finreg(crate::fn_info!(recording_finreg_callback, 1));
+    for held in [1.0, 2.0, 3.0] {
+        register_dying(held, undefined());
+    }
+    let _ = gc_collect_minor();
+    assert_eq!(
+        crate::weakref::pending_finalization_jobs_count(),
+        1,
+        "one job for the registry, not one per cell"
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+    assert_eq!(
+        crate::builtins::drain_queued_microtasks_count(),
+        1,
+        "one tick"
+    );
+    assert_eq!(held_seen(), vec![3.0, 2.0, 1.0]);
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        Vec::new(),
+        "the job rebuilds the array once its removed cells are half of it"
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 0);
+}
+
+/// Two registries with dead cells: each drain delivers one registry's job, so
+/// the second one waits for the next drain (Node runs one task per registry,
+/// with the first one's ticks and microtasks in between).
+#[test]
+fn test_finreg_two_registries_take_one_drain_each() {
+    let _guard = CopyingNurseryTestGuard::new(2);
+    make_recording_finreg(crate::fn_info!(recording_finreg_callback, 1));
+    let cb = crate::closure::js_closure_alloc(crate::fn_info!(recording_finreg_callback, 1), 0);
+    let second = crate::weakref::js_finreg_new(f64::from_bits(ptr_bits(cb as usize)));
+    js_shadow_slot_set(1, object_bits(second));
+    register_dying_in(0, 1.0);
+    register_dying_in(1, 10.0);
+    register_dying_in(0, 2.0);
+    register_dying_in(1, 20.0);
+    let _ = gc_collect_minor();
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 2);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 1);
+    assert_eq!(crate::builtins::drain_queued_microtasks_count(), 1);
+    let first = held_seen();
+    assert!(
+        first == vec![2.0, 1.0] || first == vec![20.0, 10.0],
+        "one registry's cells, all of them: {first:?}"
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::builtins::drain_queued_microtasks_count(), 1);
+    assert_eq!(cleanup_calls(), 4);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+}
+
+/// A collection inside a cleanup callback that finds another cell of the same
+/// registry dead: that cell runs in the same job (Node: before the callback's
+/// microtasks), and no second job is left pending.
+#[test]
+fn test_finreg_cell_recorded_during_the_job_runs_in_that_job() {
+    let _guard = CopyingNurseryTestGuard::new(3);
+    make_recording_finreg(crate::fn_info!(collecting_finreg_callback, 1));
+    let kept = rooted_object(2);
+    crate::weakref::js_finreg_register(rooted_registry(), kept, 9.0, undefined());
+    register_dying(1.0, undefined());
+    register_dying(2.0, undefined());
+    let _ = gc_collect_minor();
+    assert_eq!(
+        crate::weakref::test_support::finreg_cell_states(rooted_registry()),
+        vec![Live, Queued, Queued]
+    );
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 1);
+    assert_eq!(crate::builtins::drain_queued_microtasks_count(), 1);
+    let mut seen = held_seen();
+    seen.sort_by(f64::total_cmp);
+    assert_eq!(seen, vec![1.0, 2.0, 9.0]);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), 0);
+    assert_eq!(crate::weakref::drain_pending_finalization_jobs(), 0);
+}

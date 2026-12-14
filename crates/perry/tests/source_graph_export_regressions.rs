@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 #[path = "source_graph_export_regressions/issue_10153.rs"]
 mod issue_10153;
 
@@ -196,6 +199,7 @@ fn compile_and_run_with_all_llvm_trace(dir: &Path, entry: &str) -> (String, Stri
     let output = dir.join("main_bin");
     let compile = Command::new(perry_bin())
         .current_dir(dir)
+        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(entry)
         .arg("--no-cache")
@@ -387,7 +391,7 @@ fn cross_module_arrow_callback_dispatch_is_resolved_once_and_fails_closed() {
         .env("PERRY_GC_SCAVENGE", "1")
         .env("PERRY_GC_SCAVENGE_NURSERY_MB", "1")
         .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
+        .envs(gc_verify::RUN_ENV)
         .env("PERRY_GC_INCREMENTAL", "0")
         .output()
         .expect("run compiled binary with forced evacuation");
@@ -398,6 +402,7 @@ fn cross_module_arrow_callback_dispatch_is_resolved_once_and_fails_closed() {
         String::from_utf8_lossy(&forced.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&forced.stdout), "1584\n32\n42\n");
+    gc_verify::assert_output_verified(&forced, "forced evacuation");
 }
 
 #[test]

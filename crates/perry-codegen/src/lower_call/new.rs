@@ -356,8 +356,8 @@ fn lower_new_impl_inner<'a>(
                 let (args_ptr, args_len) = lower_js_args_array(ctx, &lowered_args);
                 let func_double = group.reread_emitted(ctx, func_root);
                 let site = crate::expr::new_dynamic::construct_site(ctx);
-                return Ok(ctx.block().call(
-                    DOUBLE,
+                return Ok(crate::lower_call::call_naming_callee(
+                    ctx,
                     "js_new_function_construct_site",
                     &[
                         (DOUBLE, &func_double),

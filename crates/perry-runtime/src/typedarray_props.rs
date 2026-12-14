@@ -1,7 +1,7 @@
 use crate::array::ArrayHeader;
 use crate::closure::ClosureHeader;
 use crate::typedarray_hook_slots::{
-    js_typed_array_get, js_typed_array_set, lookup_typed_array_kind, TypedArrayHeader,
+    js_typed_array_get, lookup_typed_array_kind, TypedArrayCell, TypedArrayHeader,
 };
 
 #[derive(Clone)]
@@ -23,22 +23,38 @@ enum TypedArrayOwnerKind {
     Uint8ArrayBuffer,
 }
 
+/// An integer-indexed owner, admitted: a typed-array cell carries its
+/// ownership proof ([`TypedArrayCell`]), so the element helpers below it do
+/// not ask again.
+enum TypedArrayOwner {
+    TypedArray(TypedArrayCell),
+    Uint8ArrayBuffer(usize),
+}
+
 #[inline]
-fn typed_array_owner_kind(owner: usize) -> Option<TypedArrayOwnerKind> {
+fn typed_array_owner(owner: usize) -> Option<TypedArrayOwner> {
     // #10694: both owners are recognized by the type byte, so read it once;
     // the recognizers then run only for a header that already says yes.
     let obj_type = unsafe { crate::value::addr_class::try_read_gc_header(owner) }?.obj_type;
     if crate::gc::is_typed_array_type(obj_type) {
-        lookup_typed_array_kind(owner).map(|_| TypedArrayOwnerKind::TypedArray)
+        TypedArrayCell::admit(owner).map(TypedArrayOwner::TypedArray)
     } else if crate::gc::is_uint8array_buffer_type(obj_type)
         || obj_type & !0x20 == crate::gc::GC_TYPE_BUFFER
     {
         // A Node `Buffer` is a `Uint8Array`: an integer-indexed exotic object.
         crate::buffer::is_byte_indexed_buffer(owner)
-            .then_some(TypedArrayOwnerKind::Uint8ArrayBuffer)
+            .then_some(TypedArrayOwner::Uint8ArrayBuffer(owner))
     } else {
         None
     }
+}
+
+#[inline]
+fn typed_array_owner_kind(owner: usize) -> Option<TypedArrayOwnerKind> {
+    typed_array_owner(owner).map(|admitted| match admitted {
+        TypedArrayOwner::TypedArray(_) => TypedArrayOwnerKind::TypedArray,
+        TypedArrayOwner::Uint8ArrayBuffer(_) => TypedArrayOwnerKind::Uint8ArrayBuffer,
+    })
 }
 
 /// `[[ArrayLength]]` for an owner whose kind the CALLER already resolved.
@@ -127,11 +143,11 @@ unsafe fn typed_array_owner_get(owner: usize, index: u32) -> f64 {
 }
 
 unsafe fn typed_array_owner_set(owner: usize, index: u32, value: f64) {
-    match typed_array_owner_kind(owner) {
-        Some(TypedArrayOwnerKind::TypedArray) => {
-            js_typed_array_set(owner as *mut TypedArrayHeader, index as i32, value);
+    match typed_array_owner(owner) {
+        Some(TypedArrayOwner::TypedArray(cell)) => {
+            crate::typedarray_hook_slots::typed_array_set_element(cell, i64::from(index), value);
         }
-        Some(TypedArrayOwnerKind::Uint8ArrayBuffer) => {
+        Some(TypedArrayOwner::Uint8ArrayBuffer(owner)) => {
             crate::buffer::js_buffer_set_value(
                 owner as *mut crate::buffer::BufferHeader,
                 index as i32,
@@ -641,36 +657,55 @@ pub(crate) fn is_typed_array_owner(owner: usize) -> bool {
 /// that is not integer-indexed; every Number key on one is answered here.
 #[inline(never)]
 pub(crate) fn typed_array_set_number_key(owner: usize, key: f64, value: f64) -> bool {
-    if typed_array_owner_kind(owner).is_none() {
+    // The one ownership proof of this store (R-ONE-PROBE): the helpers below
+    // take the admitted owner.
+    let Some(admitted) = typed_array_owner(owner) else {
         return false;
-    }
+    };
     // A boxed int32 key decodes to its Number; a ClassRef that shares
     // INTERNAL_WORD_TAG, a string, a symbol or an object is not a Number key.
     let Some(index) = crate::array::value_bits_to_number(key.to_bits()) else {
         return false;
     };
     if value.to_bits() & crate::value::TAG_MASK == crate::value::POINTER_TAG {
-        return typed_array_set_number_key_rooted(owner, index, value);
+        return typed_array_set_number_key_rooted(admitted, owner, index, value);
     }
-    unsafe { typed_array_set_numeric_index(owner, index, value) }
+    unsafe { typed_array_set_numeric_index_admitted(admitted, index, value) }
 }
 
 /// An object value: ToNumber / ToBigInt runs user code (valueOf,
 /// Symbol.toPrimitive) that can allocate, so the receiver and the value stay
-/// rooted across it. Out of line: the primitive-value store pays nothing.
+/// rooted across it (a typed-array cell is rooted and admitted again by
+/// `typed_array_set_element`). Out of line: the primitive-value store pays
+/// nothing. Rooting itself neither runs code nor collects, so the admission
+/// is still valid when it is handed on.
 #[cold]
 #[inline(never)]
-fn typed_array_set_number_key_rooted(owner: usize, index: f64, value: f64) -> bool {
+fn typed_array_set_number_key_rooted(
+    admitted: TypedArrayOwner,
+    owner: usize,
+    index: f64,
+    value: f64,
+) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let _owner = scope.root_nanbox_f64(f64::from_bits(crate::value::POINTER_TAG | owner as u64));
     let value = scope.root_nanbox_f64(value);
-    unsafe { typed_array_set_numeric_index(owner, index, value.get_nanbox_f64()) }
+    unsafe { typed_array_set_numeric_index_admitted(admitted, index, value.get_nanbox_f64()) }
 }
 
 pub(crate) unsafe fn typed_array_set_numeric_index(owner: usize, index: f64, value: f64) -> bool {
-    if typed_array_owner_kind(owner).is_none() {
-        return false;
+    match typed_array_owner(owner) {
+        Some(admitted) => typed_array_set_numeric_index_admitted(admitted, index, value),
+        None => false,
     }
+}
+
+/// [`typed_array_set_numeric_index`] on an admitted owner.
+unsafe fn typed_array_set_numeric_index_admitted(
+    admitted: TypedArrayOwner,
+    index: f64,
+    value: f64,
+) -> bool {
     // A Symbol key is NOT a CanonicalNumericIndexString, so ECMA-262
     // §10.4.5.5 sends it to OrdinarySet — it is not an invalid index to be
     // dropped. The `is_finite` test below cannot tell the two apart: a Symbol
@@ -683,17 +718,42 @@ pub(crate) unsafe fn typed_array_set_numeric_index(owner: usize, index: f64, val
         return false;
     }
     if !index.is_finite() || index.fract() != 0.0 || index < 0.0 || index > u32::MAX as f64 {
-        // Canonical-invalid index: coerce the value for side effects, then drop.
-        typed_array_coerce_element_for_side_effects(owner, value);
+        // Canonical-invalid index: coerce the value for side effects, then
+        // drop. Nothing reads the cell after the coercion.
+        match admitted {
+            TypedArrayOwner::TypedArray(cell) => {
+                let _ = crate::typedarray_hook_slots::bigint::coerce_for_kind(cell.kind(), value);
+            }
+            TypedArrayOwner::Uint8ArrayBuffer(_) => {
+                let _ = crate::typedarray_hook_slots::species::to_number(value);
+            }
+        }
         return true;
     }
     let index = index as u32;
-    if index < typed_array_owner_length(owner) {
-        typed_array_owner_set(owner, index, value);
-    } else {
-        // In-range integer but past [[ArrayLength]] (out of bounds): still
-        // coerce for side effects before dropping the store.
-        typed_array_coerce_element_for_side_effects(owner, value);
+    match admitted {
+        // TypedArraySetElement: converts, then bounds-checks the cell as the
+        // conversion left it, then stores; an out-of-bounds index still
+        // converts for side effects.
+        TypedArrayOwner::TypedArray(cell) => {
+            crate::typedarray_hook_slots::typed_array_set_element(cell, i64::from(index), value)
+        }
+        TypedArrayOwner::Uint8ArrayBuffer(owner) => {
+            if index
+                < crate::buffer::js_buffer_length(owner as *const crate::buffer::BufferHeader)
+                    as u32
+            {
+                crate::buffer::js_buffer_set_value(
+                    owner as *mut crate::buffer::BufferHeader,
+                    index as i32,
+                    value,
+                );
+            } else {
+                // In-range integer but past [[ArrayLength]] (out of bounds):
+                // still coerce for side effects before dropping the store.
+                let _ = crate::typedarray_hook_slots::species::to_number(value);
+            }
+        }
     }
     true
 }
@@ -897,8 +957,8 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
                 // consistency, not a repair: it cannot regress a reachable
                 // read, and `element_read_receiver_tests.rs` pins it against a
                 // receiver built in exactly that state.
-                crate::typedarray_hook_slots::ElementReadReceiver::TypedArray(addr) => {
-                    (addr, TypedArrayOwnerKind::TypedArray)
+                crate::typedarray_hook_slots::ElementReadReceiver::TypedArray(cell) => {
+                    (cell.addr(), TypedArrayOwnerKind::TypedArray)
                 }
                 crate::typedarray_hook_slots::ElementReadReceiver::Absent => {
                     return f64::from_bits(crate::value::TAG_UNDEFINED)

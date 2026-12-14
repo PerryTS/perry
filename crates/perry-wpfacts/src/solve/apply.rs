@@ -188,7 +188,8 @@ impl Model {
             | Cons::ClassReplace { .. }
             | Cons::RegExpPattern { .. }
             | Cons::Captures { .. }
-            | Cons::ShareBuffer { .. } => self.apply_strings(n, c, toks, prim),
+            | Cons::ShareBuffer { .. }
+            | Cons::ConvBufferWatch { .. } => self.apply_strings(n, c, toks, prim),
             Cons::ThisTo { .. }
             | Cons::CallArgs { .. }
             | Cons::RetInto { .. }

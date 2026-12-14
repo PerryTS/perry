@@ -63,12 +63,19 @@ fn age_out_of_block_persist_window() {
     }
 }
 
+/// An old ordinary object. The weak targets, keys and values here are old:
+/// the young space is outside the budgeted full (R-YOUNG-OUT), so a young one
+/// would read live and never be the white subject these tests need.
+fn old_object() -> *mut crate::ObjectHeader {
+    unsafe { alloc_old_test_object(0).0 }
+}
+
 /// Allocate `count` WeakRefs over weak-only targets, rooting each WeakRef in
 /// shadow slot `i`. Returns nothing: the refs are read back out of the shadow
 /// stack so the test never holds a raw address across a collection.
 fn seed_weak_refs(count: u32) {
     for slot in 0..count {
-        let target = crate::object::js_object_alloc(0, 0);
+        let target = old_object();
         let weak_ref = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target as usize)));
         js_shadow_slot_set(slot, ptr_bits(weak_ref as usize));
     }
@@ -79,7 +86,9 @@ fn seed_weak_refs(count: u32) {
 /// `FinalRootRemark` — which makes it a witness that the remark really ran,
 /// rather than an assumption that `progress_kind.is_budgeted()` implies it.
 fn alloc_remark_witness() -> usize {
-    let (witness, _) = unsafe { alloc_nursery_test_object(1) };
+    // Old: the young space is outside the budgeted full (R-YOUNG-OUT), so a
+    // young witness would read marked whether or not the remark ran.
+    let (witness, _) = unsafe { alloc_old_test_object(1) };
     unsafe {
         let header = header_from_user_ptr(witness as *const u8);
         crate::gc::mark_state::clear_marked(header);
@@ -163,6 +172,7 @@ fn weak_read_after_final_remark_survives_full_budgeted_cycle() {
     crate::weakref::test_support::reset_weak_read_barrier_shades();
 
     seed_weak_refs(HOLDERS);
+    promote_young_space_for_tests();
     let witness = alloc_remark_witness();
     age_out_of_block_persist_window();
 
@@ -236,8 +246,8 @@ fn weak_map_read_after_remark(key_only: bool) {
     js_shadow_slot_set(MAP_SLOT, ptr_bits(map as usize));
     let map_bits = ptr_bits(map as usize);
     for slot in 0..ENTRIES {
-        let key = crate::object::js_object_alloc(0, 0);
-        let value = crate::object::js_object_alloc(0, 0);
+        let key = old_object();
+        let value = old_object();
         crate::weakref::js_weakmap_set(
             f64::from_bits(map_bits),
             f64::from_bits(ptr_bits(key as usize)),
@@ -249,6 +259,7 @@ fn weak_map_read_after_remark(key_only: bool) {
         let key_ref = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(key as usize)));
         js_shadow_slot_set(slot, ptr_bits(key_ref as usize));
     }
+    promote_young_space_for_tests();
     let witness = alloc_remark_witness();
     age_out_of_block_persist_window();
 
@@ -343,7 +354,7 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
     let map = crate::weakref::js_weakmap_new();
     js_shadow_slot_set(ENTRIES, ptr_bits(map as usize));
     for slot in 0..ENTRIES {
-        let key = crate::object::js_object_alloc(0, 0);
+        let key = old_object();
         let key_bits = ptr_bits(key as usize);
         crate::weakref::js_weakmap_set(
             f64::from_bits(js_shadow_slot_get(ENTRIES)),
@@ -353,6 +364,7 @@ fn weak_map_growth_after_remark_does_not_shade_copied_weak_keys() {
         let reference = crate::weakref::js_weakref_new(f64::from_bits(key_bits));
         js_shadow_slot_set(slot, ptr_bits(reference as usize));
     }
+    promote_young_space_for_tests();
     let witness = alloc_remark_witness();
     age_out_of_block_persist_window();
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));
@@ -437,17 +449,27 @@ fn late_weakmap_key_read_revives_a_previously_skipped_weakref_holder() {
     crate::weakref::test_support::clear_weak_holders();
     let map = crate::weakref::js_weakmap_new();
     js_shadow_slot_set(0, ptr_bits(map as usize));
-    let key = crate::object::js_object_alloc(0, 0);
-    let target = crate::object::js_object_alloc(0, 0);
+    let key = old_object();
+    let target = old_object();
     let value = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(target as usize)));
-    let value_addr = value as usize;
     crate::weakref::js_weakmap_set(
         f64::from_bits(js_shadow_slot_get(0)),
         f64::from_bits(ptr_bits(key as usize)),
-        f64::from_bits(ptr_bits(value_addr)),
+        f64::from_bits(ptr_bits(value as usize)),
     );
     let key_ref = crate::weakref::js_weakref_new(f64::from_bits(ptr_bits(key as usize)));
     js_shadow_slot_set(1, ptr_bits(key_ref as usize));
+    // The WeakRef holder `value` must be white when first considered: old.
+    promote_young_space_for_tests();
+    let key_ref = (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::ObjectHeader;
+    let value_addr = (crate::weakref::js_weakmap_get(
+        f64::from_bits(js_shadow_slot_get(0)),
+        f64::from_bits(ptr_bits(key as usize)),
+    )
+    .to_bits()
+        & POINTER_MASK) as usize;
+    assert!(!crate::arena::pointer_in_nursery(value_addr), "premise: the holder is old");
+    let value = value_addr as *mut crate::ObjectHeader;
     let witness = alloc_remark_witness();
     age_out_of_block_persist_window();
     let mut state = GcCycleState::new_full(trace_snapshot(GcTriggerKind::ArenaBytes));

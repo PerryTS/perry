@@ -96,12 +96,16 @@
 //! cannot do; the `reusable=` field on the `[gc-idle-reclaim] done` line
 //! reports how much is waiting for it.
 //!
-//! **Work cap.** While a cycle is open the hook never spends more than
-//! [`IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND`] of any wall-clock second stepping
-//! it; past that it lets the loop park for the rest of its budget. A healthy
-//! cycle finishes a little later; a cycle that could never finish (which would
-//! be a stepper bug, not a reducer one) costs at most half a core instead of
-//! keeping the process from ever sleeping.
+//! **R-PARK-DRIVES-OPEN-FULL.** A park drives an open cycle to its end: the
+//! program is idle, so there is no mutator for a work limit to protect, and a
+//! cycle left open across the sleep is paid by the next activity period's
+//! assists instead. The park stops early only for a pending wake (checked
+//! before every slice, so a wake waits at most one slice), the caller's timer
+//! deadline (the program's next wake), or a stepper that cannot proceed. Until
+//! TRIGFULL1 a per-second work cap (half a core) also stopped it; it guarded
+//! only against a cycle that never finishes, and a cycle's work is finite by
+//! construction (R-WORK-COUNTS-SWEEP) — every other completion path (assists,
+//! the limit drain's one unbounded step) relies on that already.
 //!
 //! # Kill switch
 //!
@@ -160,9 +164,10 @@ pub const IDLE_RECLAIM_MAX_BACKOFF_SHIFT: u32 = 5;
 /// confused for one another when reading a diag.
 pub const IDLE_RECLAIM_REARM_MS: u64 = 15_000;
 
-/// Most collector work the park hook will do in any one wall-clock second
-/// while a budgeted cycle is open; past this the loop parks instead.
-pub const IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND: u64 = 500;
+/// The work cap R-PARK-DRIVES-OPEN-FULL removed, kept as the twin's sabotage:
+/// at most this much collector work per wall-clock second of a park.
+#[cfg(test)]
+const SABOTAGE_PARK_WORK_MS_PER_SECOND: u64 = 500;
 
 /// What the park site should do after the hook returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,9 +228,11 @@ struct IdleReclaimState {
     /// Whether the first observation has been taken (so a fresh thread does
     /// not read its zeroed clock as "quiet since the epoch").
     observed: bool,
-    /// Start of the current one-second work-accounting window.
+    /// Sabotage only: start of the current one-second work window.
+    #[cfg(test)]
     work_window_start_ms: u64,
-    /// Collector work charged inside that window.
+    /// Sabotage only: collector work charged inside that window.
+    #[cfg(test)]
     work_in_window_ms: u64,
 }
 
@@ -241,10 +248,14 @@ crate::perry_thread_local! {
     static TEST_SLICE_US: Cell<Option<u64>> = const { Cell::new(None) };
     #[cfg(test)]
     static TEST_WORK_CHARGE_MS: Cell<Option<u64>> = const { Cell::new(None) };
+    #[cfg(test)]
+    static TEST_WAKE_AFTER_SLICES: Cell<Option<u32>> = const { Cell::new(None) };
 }
 
-/// Rotate the work window if a second has passed; when the cap is already
-/// spent for this one, the time left until it rotates.
+/// Sabotage only (the removed work cap): rotate the work window if a second
+/// has passed; when the cap is already spent for this one, the time left until
+/// it rotates.
+#[cfg(test)]
 fn work_capped(now: u64) -> Option<u64> {
     STATE.with(|s| {
         let mut st = s.borrow_mut();
@@ -252,14 +263,14 @@ fn work_capped(now: u64) -> Option<u64> {
             st.work_window_start_ms = now;
             st.work_in_window_ms = 0;
         }
-        (st.work_in_window_ms >= IDLE_RECLAIM_MAX_WORK_MS_PER_SECOND)
+        (st.work_in_window_ms >= SABOTAGE_PARK_WORK_MS_PER_SECOND)
             .then(|| (st.work_window_start_ms + 1_000).saturating_sub(now).max(1))
     })
 }
 
-/// Charge one slice's wall time to the current window.
+/// Sabotage only: charge one slice's wall time to the current window.
+#[cfg(test)]
 fn charge_work(elapsed_ms: u64) {
-    #[cfg(test)]
     let elapsed_ms = TEST_WORK_CHARGE_MS.with(Cell::get).unwrap_or(elapsed_ms);
     STATE.with(|s| {
         let mut st = s.borrow_mut();
@@ -286,7 +297,6 @@ static OLD_RECLAIMED_BYTES: AtomicU64 = AtomicU64::new(0);
 static SLICES: AtomicU64 = AtomicU64::new(0);
 static YIELDS: AtomicU64 = AtomicU64::new(0);
 static START_BLOCKED: AtomicU64 = AtomicU64::new(0);
-static WORK_CAPPED: AtomicU64 = AtomicU64::new(0);
 static POST_PURGES: AtomicU64 = AtomicU64::new(0);
 /// Fulls started because idle time elapsed rather than because the mutator
 /// collected. Counted so a test can assert WHICH arm started a full — the
@@ -341,13 +351,8 @@ pub fn idle_reclaim_start_blocked() -> u64 {
     START_BLOCKED.load(Ordering::Relaxed)
 }
 
-/// Times the park hook let the loop park because the per-second work cap was
-/// spent with a cycle still open.
-pub fn idle_reclaim_work_capped() -> u64 {
-    WORK_CAPPED.load(Ordering::Relaxed)
-}
-
-/// Allocator purges the park hook ran after a budgeted cycle completed in it.
+/// Trim + forced purges the park ran: after a cycle completed in it, after its
+/// synchronous full, or owed by a full completed elsewhere (R-COMPLETION-OWES-PURGE).
 pub fn idle_reclaim_post_purges() -> u64 {
     POST_PURGES.load(Ordering::Relaxed)
 }
@@ -558,12 +563,14 @@ pub(super) fn note_cycle_completed(freed_bytes: u64) {
 }
 
 /// Step the active budgeted cycle in wake-checked slices until it completes,
-/// a wake arrives, the caller's timer deadline passes, the per-second work cap
-/// is spent, or the stepper reports it cannot proceed.
+/// a wake arrives, the caller's timer deadline passes, or the stepper reports
+/// it cannot proceed (R-PARK-DRIVES-OPEN-FULL: no work cap while parked).
 fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
     let mut did_work = false;
     #[cfg(test)]
     let mut slices_left = TEST_MAX_SLICES.with(Cell::get);
+    #[cfg(test)]
+    let mut slices_run: u32 = 0;
     while policy::gc_budgeted_cycle_active() {
         if crate::event_pump::main_thread_wake_pending() {
             YIELDS.fetch_add(1, Ordering::Relaxed);
@@ -573,12 +580,12 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
         if before >= deadline_ms {
             return ParkVerdict::Resume;
         }
-        if let Some(window_left) = work_capped(before) {
-            // Park until the window rotates, not for the whole timer budget: a
-            // 2 s sleep then gets its half core of collector work in each of
-            // its seconds instead of only in the first (IDLEFULL1).
-            WORK_CAPPED.fetch_add(1, Ordering::Relaxed);
-            return ParkVerdict::Park((deadline_ms - before).min(window_left));
+        #[cfg(test)]
+        if TEST_WORK_CHARGE_MS.with(Cell::get).is_some() {
+            // Sabotage: the removed per-second work cap.
+            if let Some(window_left) = work_capped(before) {
+                return ParkVerdict::Park((deadline_ms - before).min(window_left));
+            }
         }
         #[cfg(test)]
         if let Some(left) = slices_left.as_mut() {
@@ -594,7 +601,15 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
         let result = policy::gc_idle_reclaim_step(slice_us());
         SLICES.fetch_add(1, Ordering::Relaxed);
         did_work = true;
-        charge_work(now_ms().saturating_sub(before));
+        #[cfg(test)]
+        {
+            charge_work(now_ms().saturating_sub(before));
+            slices_run += 1;
+            if TEST_WAKE_AFTER_SLICES.with(Cell::get) == Some(slices_run) {
+                // A wake arriving while this slice ran.
+                crate::event_pump::js_notify_main_thread();
+            }
+        }
         if result.status == JS_GC_STEP_STATUS_COMPLETED {
             // The cycle's reclaim tail already purged the allocator, but the
             // cycle's OWN bookkeeping (mark stacks, side-table snapshots) was
@@ -602,9 +617,7 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
             // so ask once more: measured on the idle-reclaim fixture this is
             // the difference between RSS falling by ~4 MB and by the ~22 MB
             // the sweep actually deallocated.
-            let _ = super::cycle_malloc_trim::run_malloc_trim(GcProgressKind::NormalIncremental);
-            let _ = super::cycle_malloc_trim::run_allocator_purge(true, true);
-            POST_PURGES.fetch_add(1, Ordering::Relaxed);
+            park_purge("park-complete");
             return ParkVerdict::Resume;
         }
         if result.status != JS_GC_STEP_STATUS_ACTIVE {
@@ -620,14 +633,36 @@ fn drive_active_cycle(deadline_ms: u64) -> ParkVerdict {
     }
 }
 
+/// The park's trim + forced purge after a full (completed in this park, by the
+/// park's synchronous full, or owed by one completed elsewhere): pays and
+/// clears R-COMPLETION-OWES-PURGE's flag.
+fn park_purge(after: &'static str) {
+    super::cycle_malloc_trim::park_trim_and_purge();
+    POST_PURGES.fetch_add(1, Ordering::Relaxed);
+    if super::telemetry::gc_log_enabled() {
+        eprintln!("[gc-log] kind=park-purge after={after}");
+    }
+}
+
 /// The park-site hook. `budget_ms` is how long the caller was about to park;
 /// the verdict says whether to park at all, and for how much of that budget.
 pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
     if !idle_reclaim_enabled() {
         return ParkVerdict::Park(budget_ms);
     }
+    let deadline = now_ms().saturating_add(budget_ms);
+    if !policy::gc_budgeted_cycle_active() && super::cycle_malloc_trim::park_purge_owed() {
+        // R-COMPLETION-OWES-PURGE: a full completed outside a park (assists, a
+        // safepoint step, a limit drain) left its pages to the allocator's
+        // delayed purge. Nobody is waiting now: the trim + purge a
+        // park-completed cycle gets, once; then the park goes on, within the
+        // same timer deadline.
+        park_purge("owed");
+        if crate::event_pump::main_thread_wake_pending() {
+            return ParkVerdict::Resume;
+        }
+    }
     let now = now_ms();
-    let deadline = now.saturating_add(budget_ms);
     if policy::gc_budgeted_cycle_active() {
         // A cycle is already open — the pacer's or ours. Idle time is the
         // cheapest time to finish it.
@@ -654,14 +689,22 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
                 old_gen_occupancy()
             );
         }
+        if !policy::gc_budgeted_cycle_active() {
+            // R-PARK-AT-THRESHOLD-IS-SYNC: the arm was at its threshold and
+            // the park ran its synchronous full; the timer budget is stale.
+            // Nobody is waiting: the same trim and purge a park-completed
+            // cycle gets.
+            park_purge("park-sync");
+            return ParkVerdict::Resume;
+        }
         return drive_active_cycle(deadline);
     }
     let Some(reason) = start_reason(now) else {
-        return ParkVerdict::Park(budget_ms);
+        return ParkVerdict::Park(deadline.saturating_sub(now));
     };
     if !policy::gc_idle_reclaim_try_start() {
         START_BLOCKED.fetch_add(1, Ordering::Relaxed);
-        return ParkVerdict::Park(budget_ms);
+        return ParkVerdict::Park(deadline.saturating_sub(now));
     }
     note_started(now, reason);
     drive_active_cycle(deadline)
@@ -671,7 +714,7 @@ pub(crate) fn park_hook(budget_ms: u64) -> ParkVerdict {
 pub(super) fn emit_diag() {
     eprintln!(
         "[gc-idle-reclaim] enabled={} attempts={} completions={} productive={} freed_bytes={} \
-         old_reclaimed_bytes={} slices={} yields={} start_blocked={} work_capped={} post_purges={} \
+         old_reclaimed_bytes={} slices={} yields={} start_blocked={} post_purges={} \
          backoff_shift={} park_owed_starts={}",
         idle_reclaim_enabled(),
         idle_reclaim_attempts(),
@@ -682,7 +725,6 @@ pub(super) fn emit_diag() {
         idle_reclaim_slices(),
         idle_reclaim_yields(),
         idle_reclaim_start_blocked(),
-        idle_reclaim_work_capped(),
         idle_reclaim_post_purges(),
         idle_reclaim_backoff_shift(),
         idle_reclaim_park_owed_starts(),
@@ -714,10 +756,17 @@ pub(super) mod test_support {
         TEST_SLICE_US.with(|c| c.set(us));
     }
 
-    /// Charge every slice this much wall time instead of its measured time,
-    /// so the per-second work cap can be exercised under a pinned clock.
-    pub(crate) fn set_test_work_charge_ms(ms: Option<u64>) {
-        TEST_WORK_CHARGE_MS.with(|c| c.set(ms));
+    /// Sabotage of R-PARK-DRIVES-OPEN-FULL: restore the removed per-second
+    /// work cap in the park, charging every slice this much wall time instead
+    /// of its measured time (`None` = no cap, the rule).
+    pub(crate) fn set_test_park_work_cap(charge_ms: Option<u64>) {
+        TEST_WORK_CHARGE_MS.with(|c| c.set(charge_ms));
+    }
+
+    /// Post a wake (`js_notify_main_thread`) right after the k-th slice of a
+    /// park: a wake that arrives while the park is stepping.
+    pub(crate) fn set_test_wake_after_slices(k: Option<u32>) {
+        TEST_WAKE_AFTER_SLICES.with(|c| c.set(k));
     }
 
     /// Forget this thread's reducer history.
@@ -745,6 +794,8 @@ pub(super) mod test_support {
             // at every slice and starve the cycle; production consumes it
             // before the hook runs.
             crate::event_pump::clear_main_thread_notified_for_test();
+            // A purge owed by an earlier test's full is not this test's park.
+            super::super::cycle_malloc_trim::clear_park_purge_owed_for_test();
             reset_state();
             super::super::arena_right_size::test_support::reset_state();
             super::super::arena_right_size::test_support::set_test_usage(Some(
@@ -758,7 +809,8 @@ pub(super) mod test_support {
             set_test_enabled(Some(true));
             set_test_max_slices(None);
             set_test_slice_us(None);
-            set_test_work_charge_ms(None);
+            set_test_park_work_cap(None);
+            set_test_wake_after_slices(None);
             Self
         }
     }
@@ -769,7 +821,8 @@ pub(super) mod test_support {
             set_test_enabled(None);
             set_test_max_slices(None);
             set_test_slice_us(None);
-            set_test_work_charge_ms(None);
+            set_test_park_work_cap(None);
+            set_test_wake_after_slices(None);
             reset_state();
             super::super::arena_right_size::test_support::set_test_usage(None);
             super::super::arena_right_size::test_support::reset_state();

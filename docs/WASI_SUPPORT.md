@@ -130,9 +130,14 @@ pinned-Node comparison suites. The same check runs for the wasip1 bundle with
 discovery path in addition to source-tree compilation. Republishing a tag
 that predates this release profile does not retroactively claim WASI support.
 
-WASI SDK 34 remains a host prerequisite: install its archive for your host and
-set `WASI_SDK_PATH` to its extracted directory. Running the emitted component
-also requires the WASI interfaces and exception-handling support stated above.
+WASI SDK 34 remains a host prerequisite for `--target wasi`: install its
+archive for your host and set `WASI_SDK_PATH` to its extracted directory.
+`--target wasip1` needs no wasi-sdk: the Linux x86_64 and macOS ARM64 release
+compilers carry lld, and the Windows one needs a `wasm-ld` (wasi-sdk's or
+LLVM's lld on `PATH`); its runtime bundle carries wasi-libc
+([WASI_P1_OUTPUT.md](WASI_P1_OUTPUT.md)). Node-API addons still need wasi-sdk.
+Running the emitted component also requires the WASI interfaces and
+exception-handling support stated above.
 
 For a package-manager layout that does not preserve the bundled cross-target
 directory, extract the **matching release's** runtime bundle into a dedicated
@@ -197,7 +202,7 @@ skips relocation compression and wasm-opt, which change debug offsets.
   allocator (`perry-runtime-static`'s `wasi-node-modules`): web streams,
   webcrypto, `node:crypto` and the http modules link under `--target wasi` as
   under `--target wasip1`. The linker keeps only what the program reaches.
-- `navigator.userAgent` is `"Node.js/22"` and `process.version` is `v22.0.0`
+- `navigator.userAgent` is `"Node.js/24"` and `process.version` is `v24.22.1`
   on every target, WASI included. These are compatibility values for code
   that feature-detects Node; no Node.js is embedded or required.
 - UTC date operations. Local-time operations use the existing UTC fallback.

@@ -66,7 +66,10 @@ pub(crate) fn native_namespace_or_create(module_name: &str, namespace_obj: f64) 
     js_create_native_module_namespace(module_name.as_ptr(), module_name.len())
 }
 
-pub(crate) fn create_cached_sub_namespace(name: &str, cache: &super::super::RealmAtomicU64) -> f64 {
+pub(crate) fn create_cached_sub_namespace(
+    name: &str,
+    cache: super::super::RealmAtomicU64Ref,
+) -> f64 {
     let cached = cache.load(Ordering::Relaxed);
     if cached != 0 {
         return f64::from_bits(cached);

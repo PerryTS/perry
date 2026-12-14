@@ -38,6 +38,10 @@ pub(crate) struct CopyingPointerSet {
     pub(super) malloc_registry_empty_at_start: bool,
     pub(super) malloc_validation_lookups: Cell<usize>,
     pub(super) malloc_registry_rebuild_count_start: u64,
+    /// This minor sweeps the malloc-tracked objects: one it leaves unmarked
+    /// is freed by it (`oldgen::malloc_sweep_frees`), so weak references to
+    /// it are cleared with it. Set once the cycle commits to copying.
+    pub(super) malloc_swept: Cell<bool>,
 }
 
 impl CopyingPointerSet {
@@ -65,7 +69,14 @@ impl CopyingPointerSet {
             malloc_registry_empty_at_start,
             malloc_validation_lookups: Cell::new(0),
             malloc_registry_rebuild_count_start,
+            malloc_swept: Cell::new(false),
         }
+    }
+
+    /// See [`Self::malloc_swept`].
+    #[inline]
+    pub(crate) fn sweeps_malloc(&self) -> bool {
+        self.malloc_swept.get()
     }
 
     #[inline]

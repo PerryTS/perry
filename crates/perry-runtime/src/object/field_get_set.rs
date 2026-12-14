@@ -146,6 +146,22 @@ pub extern "C" fn js_fetch_unwrap_handle(value: f64) -> f64 {
     }
 }
 
+/// 1 when `value` is an ordinary heap object that no native fetch handle
+/// backs: a value a user-replaced `fetch` returned, whose members are its
+/// own. Fetch handles and `Request`/`Response` subclass instances answer 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_fetch_is_userland_object(value: f64) -> i32 {
+    let js_value = crate::value::JSValue::from_bits(value.to_bits());
+    if !js_value.is_pointer() {
+        return 0;
+    }
+    let raw = crate::value::js_nanbox_get_pointer(value) as usize;
+    if !crate::value::addr_class::is_plausible_heap_addr(raw) {
+        return 0;
+    }
+    i32::from(unsafe { fetch_subclass_handle_id(raw) }.is_none())
+}
+
 /// Hidden own-field name under which a `class X extends Temporal.<Type>`
 /// instance stashes the NaN-boxed pointer to its underlying Temporal cell.
 /// Written by `js_fetch_or_value_super` (the runtime-value super dispatcher,
@@ -275,6 +291,10 @@ mod ic_miss_array_length_tests;
 mod map_set_receiver;
 #[cfg(test)]
 mod map_set_receiver_tests;
+#[cfg(test)]
+mod primitive_value_read_tests;
+#[cfg(all(test, feature = "native-host-objects"))]
+mod primitive_host_read_tests;
 mod probe_dispatch;
 /// #9131: per-instance `[[Prototype]]` override lookup, split out of
 /// `get_field_by_name_tail.rs` for the 2000-line cap.
@@ -360,6 +380,7 @@ pub use field_ops::{
 pub(crate) use get_field_by_name::class_value_get_field;
 pub use get_field_by_name::js_object_get_field_by_name;
 pub(crate) use get_field_by_name::primitive_number_get;
+pub(crate) use get_field_by_name::primitive_tagged_get;
 pub(crate) use get_field_by_name_tail::get_field_by_name_object_tail;
 pub(super) use has_property::native_module_own_field_by_key;
 pub(crate) use has_property::{

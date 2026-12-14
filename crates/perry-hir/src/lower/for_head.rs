@@ -222,6 +222,32 @@ pub(crate) fn for_head_binding_stmts(
     }
 }
 
+/// Phase B for a `for await` head. A declaration pattern goes straight to
+/// the for-of pattern binder, as synchronous `for (const [a] of …)` does: an
+/// array pattern takes only the steps it needs from the value's iterator and
+/// then closes it. The `ForOfToArray` wrap `for_head_binding_stmts` applies
+/// for for-in keys would drain that iterator before binding.
+pub(crate) fn for_await_head_binding_stmts(
+    ctx: &mut LoweringContext,
+    binding: &ForHeadBinding,
+    source: Expr,
+) -> Result<Vec<Stmt>> {
+    if let ForHeadBinding::DeclPattern { pat, var_ids } = binding {
+        let mut out = Vec::new();
+        let mut var_idx = 0usize;
+        crate::lower::emit_for_of_pattern_binding(
+            ctx,
+            pat,
+            source,
+            var_ids,
+            &mut var_idx,
+            &mut out,
+        )?;
+        return Ok(out);
+    }
+    for_head_binding_stmts(ctx, binding, source, Type::Any)
+}
+
 /// Wrap a desugared for-in loop body so a key that is deleted from the
 /// receiver *before it is visited* is skipped, per ECMAScript for-in deletion
 /// semantics (EnumerateObjectProperties: "If a property that has not yet been

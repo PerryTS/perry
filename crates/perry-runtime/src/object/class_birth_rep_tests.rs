@@ -356,6 +356,7 @@ fn a_class_birth_with_an_f64_lane_adopts_its_static_id() {
 /// the later definer's F64 birth keeps its distinct id and +0.0 birth fill.
 #[test]
 fn importer_first_birth_keeps_definer_rep_and_stub_slots_distinct() {
+    crate::gc::initialize_runtime_fixture();
     let k = keys(b"ifa\0ifb\0", 2);
     let any_id = crate::object::static_shapes::fixtures::fixture_word(0x3a71);
     let f64_id = crate::object::static_shapes::fixtures::fixture_word(0x3a72);

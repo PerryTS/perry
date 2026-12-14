@@ -23,6 +23,9 @@ crate::perry_thread_local! {
 
 #[inline]
 fn trace_async_enabled() -> bool {
+    if !cfg!(perry_diagnostics) {
+        return false;
+    }
     TRACE_ASYNC_ON.with(|c| {
         let v = c.get();
         if v >= 0 {
@@ -49,7 +52,7 @@ pub(crate) fn trace_async_suspend(inner: *const Promise) {
     TRACE_ASYNC_AWAITED.with(|s| s.borrow_mut().insert(inner as usize));
     eprintln!(
         "[ASYNC-SUSP #{id} P={inner:p}]\n{}",
-        std::backtrace::Backtrace::force_capture()
+        crate::diagnostic_backtrace()
     );
 }
 
@@ -138,7 +141,12 @@ fn suspend_on_awaited(
     let awaited_h = scope.root_nanbox_f64(boxed_promise_or_undef(awaited));
     // Await steps 3-9: the reaction names the activation itself (see
     // `await_reaction`); the closure pair below is for the cases it leaves out.
-    if super::await_reaction::can_attach(unboxed_promise(&awaited_h)) {
+    // A Promise.all element reaction in the slot yields it when that keeps
+    // registration order (`all_slot::yield_slot`); only then is it re-tested.
+    if super::await_reaction::can_attach(unboxed_promise(&awaited_h))
+        || (super::all_slot::yield_slot(unboxed_promise(&awaited_h))
+            && super::await_reaction::can_attach(unboxed_promise(&awaited_h)))
+    {
         return super::await_reaction::suspend(
             unboxed_closure(&step_h),
             unboxed_promise(&trap_h),

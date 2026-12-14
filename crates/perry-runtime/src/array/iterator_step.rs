@@ -244,6 +244,7 @@ pub unsafe extern "C-unwind" fn js_array_record_literal(values: *const f64, coun
     })
 }
 
+crate::cteval!(pure);
 /// Entry proof for the array representation of an IteratorRecord. Own array
 /// keys/reparenting are already described by the array's header shape word.
 /// The prototype shape describes the iteration member and its ConstFn body.
@@ -281,6 +282,7 @@ pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
     array_record_enter(value, out, iterator_writable, true, std::ptr::null_mut())
 }
 
+crate::cteval!(pure);
 /// Admission and protocol acquisition share the receiver/owner facts. The
 /// caller publishes all six words before entry; only a refused proof reenters.
 #[unsafe(no_mangle)]
@@ -496,14 +498,42 @@ pub(crate) unsafe fn array_iteration_is_intrinsic(array: *const crate::array::Ar
     array_iteration_is_intrinsic_under(array, super::array_iteration_facts())
 }
 
+/// Does a `for…of` over a fresh literal need the iterator protocol under the
+/// program's iteration `facts`? The literal has no hole, no own member and no
+/// observer, so the answer is its default `[[Prototype]]`'s: the thread
+/// realm's `%Array.prototype%` row ([`crate::array::array_prototype_addr`]),
+/// the one an array born now inherits from, off host or in a native host's
+/// published realm. A prototype that does not exist yet has no written
+/// member ([`super::iterator_method::prototype_iterator_method`]). An array
+/// born on a native host heap whose realm has not bound that row inherits
+/// through its creation realm (`GC_ARRAY_CUSTOM_PROTO`): no member of that
+/// chain is known here, so a reachable member write takes the protocol.
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_literal_needs_iterator(facts: u32) -> i32 {
     if facts == 0 {
         return 0;
     }
-    let proto = crate::object::builtin_prototype_value("Array");
-    let array = js_nanbox_get_pointer(proto) as *const crate::array::ArrayHeader;
-    i32::from(!array_iteration_is_intrinsic_under(array, facts))
+    i32::from(!fresh_array_iteration_is_intrinsic(facts))
+}
+
+/// [`js_array_record_literal_needs_iterator`]'s verdict, negated: iterating
+/// an array born now is the builtin element walk under `facts`.
+pub(crate) unsafe fn fresh_array_iteration_is_intrinsic(facts: u32) -> bool {
+    let member_intrinsic = || {
+        #[cfg(feature = "native-host-objects")]
+        if crate::gc::host_active()
+            && !crate::object::builtin_proto_host::host_array_default_is_the_cell()
+        {
+            return false;
+        }
+        matches!(
+            super::iterator_method::prototype_iterator_method(crate::array::array_prototype_addr()),
+            super::iterator_method::IteratorMethod::Intrinsic
+        )
+    };
+    (facts & super::ITERATION_MEMBER_WRITABLE == 0 || member_intrinsic())
+        && (facts & super::ITERATION_NEXT_REACHABLE == 0
+            || crate::object::iterator_prototypes::array_iterator_next_is_canonical())
 }
 
 #[unsafe(no_mangle)]

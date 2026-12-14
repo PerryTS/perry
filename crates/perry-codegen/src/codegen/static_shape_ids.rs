@@ -1070,6 +1070,23 @@ pub(crate) fn static_prototype_identity(cid: u32) -> Option<(u32, BirthShape)> {
     })
 }
 
+/// This module's static prototype contents (`BirthProto::Prototype`), by
+/// class id: the declaration holders whose keys the driver fixed.
+pub(crate) fn module_static_prototypes() -> Vec<(u32, BirthShape)> {
+    let mut out: Vec<(u32, BirthShape)> = MODULE_FINAL_IDS.with(|m| {
+        m.borrow()
+            .keys()
+            .filter_map(|shape| match shape.proto {
+                BirthProto::Prototype(cid, _) => Some((cid, shape.clone())),
+                _ => None,
+            })
+            .collect()
+    });
+    out.sort_by_key(|(cid, _)| *cid);
+    out.dedup_by_key(|(cid, _)| *cid);
+    out
+}
+
 pub(crate) fn static_prototype_layout(cid: u32) -> Option<(u32, BirthShape)> {
     static_prototype_identity(cid)
         .map(|(id, shape)| (crate::layout_ordinals::static_word(id), shape))

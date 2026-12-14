@@ -183,6 +183,13 @@ pub(super) fn emit_module_artifacts(
         closures,
         true,
         |llmod, strings, (func_id, closure_expr)| {
+            // The async and generator transforms mark the functions they make
+            // of a wrapper's body `generated continuation` (kind 16,
+            // `perry_hir::NativeFunctionSource::kind`).
+            let continuation = hir
+                .native_function_kinds
+                .get(func_id)
+                .is_some_and(|kind| kind & 16 != 0);
             if cross_module.typed_f64_closures.contains(func_id) {
                 compile_typed_f64_closure(
                     llmod,
@@ -249,6 +256,7 @@ pub(super) fn emit_module_artifacts(
                 cross_module,
                 false,
                 false,
+                continuation,
             )
             .with_context(|| format!("lowering closure func_id={}", func_id))?;
             if trusted_box_closures.contains_key(func_id) {
@@ -276,6 +284,7 @@ pub(super) fn emit_module_artifacts(
                     cross_module,
                     true,
                     false,
+                    continuation,
                 )
                 .with_context(|| format!("lowering trusted-box closure func_id={}", func_id))?;
             }
@@ -304,6 +313,7 @@ pub(super) fn emit_module_artifacts(
                     cross_module,
                     true,
                     true,
+                    continuation,
                 )
                 .with_context(|| format!("lowering versioned-loop closure func_id={}", func_id))?;
             }
@@ -1066,19 +1076,18 @@ pub(super) fn emit_module_artifacts(
     let class_source_text = class_source_elided
         .as_ref()
         .unwrap_or(&hir.class_source_text);
+    // Function and closure bodies had this bit noted before any body
+    // compiled (`body_kinds::non_constructor`): a closure birth sizes its own
+    // slots from it. Only class member entries are noted here.
     #[cfg(feature = "native-frontend-host")]
     for (id, symbol) in super::native_compiled_module::callable_entries(
         llmod,
         hir,
         module_prefix,
-        &func_names,
-        materialized_closure_ids.iter().copied(),
+        &HashMap::new(),
+        std::iter::empty(),
     ) {
-        if hir
-            .native_function_kinds
-            .get(&id)
-            .is_some_and(|kind| *kind != 0)
-        {
+        if super::body_kinds::non_constructor(hir, id) {
             llmod.note_fn_info(&symbol, |info| info.set_non_constructor());
         }
     }

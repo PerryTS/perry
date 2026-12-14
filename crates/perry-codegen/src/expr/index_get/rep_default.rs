@@ -163,7 +163,7 @@ pub(crate) fn try_lower(
             };
             let bits = ctx.block().bitcast_double_to_i64(&arr);
             let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
-            if !r.unmoved() {
+            if !r.unmoved() && !super::proven_array::live_here(ctx, read.receiver) {
                 // Growth moves the storage and forwards this header.
                 let word = super::guarded_array::emit_array_guard_word(ctx.block(), &handle);
                 let moved = ctx.block().and(I32, &word, FORWARDED_I32);

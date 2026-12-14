@@ -110,6 +110,7 @@ fn take_element_keyed(
     keys.extend(take(&mut e.rest_reads).into_keys());
     keys.extend(take(&mut e.rest_writes).into_keys());
     keys.extend(take(&mut e.quiet_elements));
+    keys.extend(take(&mut e.ta_elements).into_keys());
     keys.extend(take(&mut e.primitive_elements));
     (e, keys)
 }

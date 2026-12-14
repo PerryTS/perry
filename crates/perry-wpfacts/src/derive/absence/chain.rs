@@ -130,7 +130,7 @@ fn tok_unwritten(m: &Model, h: Tok, a: Atom) -> bool {
     let holds_nothing = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     holds_nothing(m.fields.get(&(h, a)))
@@ -252,7 +252,7 @@ pub(in crate::derive) fn object_proto_unwritten(m: &Model, a: Atom) -> bool {
     let empty = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     empty(m.fields.get(&(op, a))) && empty(m.field_any.get(&op))

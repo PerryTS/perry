@@ -29,6 +29,7 @@
 //! Anything else (objects, arrays, classes, closures, async, imports, …)
 //! errors with an actionable "Phase X not yet supported" message.
 
+pub mod cteval;
 pub mod reach_report;
 pub(crate) mod realm_image;
 pub mod source_need;
@@ -69,6 +70,8 @@ mod class_artifacts;
 pub(crate) mod class_hierarchy;
 #[cfg(test)]
 mod clone_suffix_tests;
+#[cfg(test)]
+mod fetch_userland_tests;
 pub(crate) mod closed_targets;
 mod closure;
 mod closure_capture_cells;
@@ -198,7 +201,9 @@ mod string_pool;
 pub(crate) fn string_pool_image_pointer(entry: &crate::strings::StringEntry) -> String {
     string_pool::image_pointer(entry)
 }
-pub(crate) use string_pool::{emit_image_record, image_record_symbol};
+#[cfg(test)]
+pub(crate) use string_pool::class_keys_cell_in;
+pub(crate) use string_pool::{emit_image_record, image_record_symbol, image_record_symbol_of};
 pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;
@@ -223,9 +228,9 @@ pub(crate) use helpers::{
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
     is_nextjs_runtime_module, namespace_member_class_key, namespace_member_func_key,
-    namespace_member_var_key, AppMetadata, CompileOptions, ExportedObjectLiteralCapability,
-    FpContractMode, ImportedClass, ImportedObjectLiteral, ImportedObjectLiteralMethod,
-    NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
+    namespace_member_var_key, AppMetadata, CompileOptions, ExportReceiver,
+    ExportedObjectLiteralCapability, FpContractMode, ImportedClass, ImportedObjectLiteral,
+    ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
 };
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
@@ -602,6 +607,8 @@ fn lower_module(
         std::collections::HashSet::new();
     let mut funcs_reading_dynamic_this: std::collections::HashSet<u32> =
         std::collections::HashSet::new();
+    let mut funcs_counting_arguments: std::collections::HashSet<u32> =
+        std::collections::HashSet::new();
     for f in &hir.functions {
         // Include both truly-async functions and those transformed from
         // async to generator (was_plain_async=true, is_async=false after
@@ -618,6 +625,9 @@ fn lower_module(
         }
         if perry_hir::analysis::body_reads_dynamic_this(&f.body) {
             funcs_reading_dynamic_this.insert(f.id);
+        }
+        if arguments::reads_only_argument_count(&f.params, &f.body) {
+            funcs_counting_arguments.insert(f.id);
         }
     }
 
@@ -1045,7 +1055,9 @@ fn lower_module(
         crate::collectors::collect_self_recursive_allocators(hir)
             .into_iter()
             .filter(|id| {
-                helpers::inline_arena_enabled() && !funcs_reading_dynamic_this.contains(id)
+                helpers::inline_arena_enabled()
+                    && !funcs_reading_dynamic_this.contains(id)
+                    && !funcs_counting_arguments.contains(id)
             })
             .collect();
     let collected = closure_collect::collect_module_closures(hir);
@@ -1112,6 +1124,7 @@ fn lower_module(
         module_global_proven_types: std::collections::HashMap::new(),
         module_global_transfers: std::collections::HashMap::new(),
         funcs_reading_dynamic_this,
+        funcs_counting_arguments,
         literal_method_home_classes: crate::collectors::literal_method_home_classes(hir),
         type_aliases: opts.type_aliases,
         imported_func_param_counts: opts.imported_func_param_counts,
@@ -1124,6 +1137,7 @@ fn lower_module(
         imported_func_has_rest: opts.imported_func_has_rest,
         imported_func_synthetic_arguments: opts.imported_func_synthetic_arguments,
         imported_func_rest_and_arguments: opts.imported_func_rest_and_arguments,
+        imported_func_receivers: opts.imported_func_receivers,
         imported_func_return_types: opts.imported_func_return_types,
         func_returns_class: func_returns_class_map,
         method_param_counts,
@@ -1423,6 +1437,7 @@ fn lower_module(
         module_deferred_readiness: opts.module_deferred_readiness.clone(),
         program_has_tla: opts.program_has_tla,
         program_may_register_loader_hooks: opts.program_may_register_loader_hooks,
+        performance_now_is_clock: opts.performance_now_is_clock,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,
@@ -1442,6 +1457,7 @@ fn lower_module(
         &module_prefix,
         &cjs_property_exports,
         global_transfer::enabled(thread_agents, opts.program_has_worker),
+        cteval::session_active() && !opts.is_entry_module && !opts.program_has_worker,
     );
     cross_module.module_global_proven_types = module_global_proven_types;
     cross_module.module_global_transfers = module_global_transfers;
@@ -2172,6 +2188,17 @@ fn lower_module(
     llmod.number_loop_metadata();
     llmod.publish_native_rep_records(typed_clone_rejection_records);
 
+    if let Some(c) = cteval::active() {
+        cteval::capture(
+            &c,
+            &module_prefix,
+            opts.is_entry_module,
+            opts.deferred_module_prefixes.contains(&module_prefix),
+            hir.classes.iter().any(|c| !cteval::shape_only(c)),
+            &opts.non_entry_module_prefixes,
+            &llmod,
+        );
+    }
     if let Some(census) = &reach_census {
         census.bind_namespace_getters(&hir.name, &module_prefix, &opts.namespace_entries);
         census.capture(&hir.name, &llmod)?;

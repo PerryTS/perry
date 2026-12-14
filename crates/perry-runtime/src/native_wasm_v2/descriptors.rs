@@ -94,13 +94,12 @@ fn range(message: &[u8]) -> ! {
         message.as_ptr(),
         message.len() as u32,
     ));
-    let error = scope.root_raw_mut_ptr(crate::error::js_error_new_with_name_message(
-        b"RangeError",
-        text.get_raw_mut_ptr(),
-    ));
-    crate::exception::throw_open(crate::value::js_nanbox_pointer(
-        error.get_raw_mut_ptr::<u8>() as i64,
-    ))
+    let error = scope.root_raw_mut_ptr(
+        text.with_mut_ptr(|t| crate::error::js_error_new_with_name_message(b"RangeError", t)),
+    );
+    crate::exception::throw_open(
+        error.with_mut_ptr::<u8, _>(|e| crate::value::js_nanbox_pointer(e as i64)),
+    )
 }
 fn object(value: f64) -> bool {
     crate::builtins::arithmetic::js_value_is_object(value)
@@ -120,7 +119,7 @@ fn named(value: f64, name: &str) -> f64 {
     ));
     crate::proxy::js_reflect_get_with_explicit_receiver(
         value.get_nanbox_f64(),
-        crate::value::js_nanbox_string(key.get_raw_const_ptr::<crate::StringHeader>() as i64),
+        key.with_const_ptr::<crate::StringHeader, _>(|k| crate::value::js_nanbox_string(k as i64)),
         value.get_nanbox_f64(),
     )
 }

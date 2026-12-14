@@ -1,20 +1,52 @@
 //! Dense per-agent layout ABI v1. Identities and receiver words are distinct.
+//!
+//! A layout word is `TAG | shadow | band | kind | row field`. The 26-bit row
+//! field is the record's physical row minus [`LAYOUT_ROW_BIAS`], and splits
+//! into `GEN_BITS` generation bits above `26 - GEN_BITS` row bits
+//! ([`WordSplit`]). The generation names which occupant of a recycled row a
+//! word was minted for, so a word held across the row's retirement reads
+//! absent instead of naming its successor. On a 32-bit target (wasm32: one
+//! agent, a Region of `1 << 16` rows) the split is 10 generation + 16 row
+//! bits; elsewhere it is 0 + 26 and nothing is ever recycled. Static rows
+//! (images, intrinsics) and the function family words are never recycled;
+//! compiled code names only those.
 pub const LAYOUT_TAG: u32 = 0x8000_0000;
 pub const LAYOUT_SHADOW_BIT: u32 = 0x4000_0000;
 pub const LAYOUT_BAND_SHIFT: u32 = 28;
 pub const LAYOUT_BAND_MASK: u32 = 0x3000_0000;
 pub const LAYOUT_KIND_SHIFT: u32 = 26;
 pub const LAYOUT_KIND_MASK: u32 = 0x0c00_0000;
+/// The whole row field: generation bits above row bits.
 pub const LAYOUT_ROW_MASK: u32 = 0x03ff_ffff;
 pub const LAYOUT_ROW_LIMIT: u32 = 1 << 26;
 /// A word's row bits are its physical row minus this, modulo the row limit
 /// (see [`FUNCTION_LAYOUT_WORD`]).
 pub const LAYOUT_ROW_BIAS: u32 = 10;
+/// Generation bits of the row field on this target.
+pub const LAYOUT_GEN_BITS: u32 = if cfg!(target_pointer_width = "32") {
+    10
+} else {
+    0
+};
+/// Row bits of the row field on this target: the flat directory index of a
+/// word, and the row space a Region can hold.
+pub const LAYOUT_ROW_BITS: u32 = 26 - LAYOUT_GEN_BITS;
+pub const LAYOUT_ROW_BITS_MASK: u32 = (1 << LAYOUT_ROW_BITS) - 1;
+/// The generation bits of a word.
+pub const LAYOUT_GEN_MASK: u32 = LAYOUT_ROW_MASK & !LAYOUT_ROW_BITS_MASK;
 pub const LAYOUT_ORDINARY_END: u32 = 0x9000_0000;
 pub const LAYOUT_SHADOWED_BASE: u32 = 0xc000_0000;
 pub const LAYOUT_SHADOWED_END: u32 = 0xd000_0000;
-pub const LAYOUT_PROBE_INDEX_MASK: u32 = 0xb3ff_ffff;
-pub const LAYOUT_WORD_ABI_VERSION: u32 = 4;
+/// Tag, band and row bits: a word masked with this and minus [`LAYOUT_TAG`]
+/// is its flat directory index for an ordinary word, and past every bound
+/// otherwise. It drops the shadow, kind and generation bits.
+pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_ROW_BITS_MASK;
+/// The compiled-visible word layout is unchanged by the generation split:
+/// compiled code names only static words (generation 0), and reads a dynamic
+/// word's row only on 64-bit targets, where the generation is empty and
+/// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
+pub const LAYOUT_WORD_ABI_VERSION: u32 = 5;
+const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;
 pub const LAYOUT_KIND_NULL: u32 = 2;
@@ -48,29 +80,119 @@ pub struct PublishedShape {
     pub identity: ShapeId,
     pub word: LayoutWord,
 }
-impl LayoutWord {
-    /// Encoding checks capacity; masking an overflowing row is forbidden.
-    pub const fn new(row: LayoutRow, band: u32, kind: u32) -> Option<Self> {
-        if row.0 >= LAYOUT_ROW_LIMIT || band >= 3 || kind >= 4 {
-            None
+/// The generation/row split of the row field, for a generation of `GEN_BITS`
+/// bits. [`TargetSplit`] is the target's own; tests name others.
+pub struct WordSplit<const GEN_BITS: u32>;
+impl<const GEN_BITS: u32> WordSplit<GEN_BITS> {
+    pub const ROW_BITS: u32 = {
+        assert!(GEN_BITS <= 12);
+        26 - GEN_BITS
+    };
+    pub const ROW_BITS_MASK: u32 = (1 << Self::ROW_BITS) - 1;
+    pub const GEN_MASK: u32 = LAYOUT_ROW_MASK & !Self::ROW_BITS_MASK;
+    /// The newest generation a row can carry.
+    pub const GEN_MAX: u32 = (1 << GEN_BITS) - 1;
+    /// Rows a word of this split can name: a row is an index in the row bits.
+    pub const ROW_CAPACITY: u32 = 1 << Self::ROW_BITS;
+    pub const INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | Self::ROW_BITS_MASK;
+
+    /// The word of `row` at `generation`. Capacity is checked: masking an
+    /// overflowing row, or a generation past [`Self::GEN_MAX`], is forbidden.
+    /// The function family rows (below [`LAYOUT_ROW_BIAS`]) wrap to the top
+    /// row field values, which read as the newest generation of the highest
+    /// row bits no minted row reaches, and take no other generation.
+    pub const fn encode(
+        row: LayoutRow,
+        generation: u32,
+        band: u32,
+        kind: u32,
+    ) -> Option<LayoutWord> {
+        if row.0 >= Self::ROW_CAPACITY || band >= 3 || kind >= 4 || generation > Self::GEN_MAX {
+            return None;
+        }
+        let field = if row.0 < LAYOUT_ROW_BIAS {
+            if generation != 0 {
+                return None;
+            }
+            row.0.wrapping_sub(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK
         } else {
-            Some(Self(
-                LAYOUT_TAG
-                    | band << LAYOUT_BAND_SHIFT
-                    | kind << LAYOUT_KIND_SHIFT
-                    | (row.0.wrapping_sub(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK),
-            ))
+            generation << Self::ROW_BITS | (row.0 - LAYOUT_ROW_BIAS)
+        };
+        Some(LayoutWord(
+            LAYOUT_TAG | band << LAYOUT_BAND_SHIFT | kind << LAYOUT_KIND_SHIFT | field,
+        ))
+    }
+    /// The physical row, generation dropped.
+    #[inline(always)]
+    pub const fn row(word: LayoutWord) -> LayoutRow {
+        LayoutRow(word.0.wrapping_add(LAYOUT_ROW_BIAS) & Self::ROW_BITS_MASK)
+    }
+    /// The row bits alone (generation dropped): the flat directory index of
+    /// every word but the function family words, whose row bits are the top
+    /// ten values.
+    #[inline(always)]
+    pub const fn row_bits(word: LayoutWord) -> u32 {
+        word.0 & Self::ROW_BITS_MASK
+    }
+    #[inline(always)]
+    pub const fn generation(word: LayoutWord) -> u32 {
+        (word.0 & Self::GEN_MASK) >> Self::ROW_BITS
+    }
+    /// Do two words carry the same generation? With the row they name, the
+    /// generation is the identity of a row's occupant; band, kind and shadow
+    /// bits are facts of the occupant and are not compared.
+    #[inline(always)]
+    pub const fn same_generation(a: LayoutWord, b: LayoutWord) -> bool {
+        (a.0 ^ b.0) & Self::GEN_MASK == 0
+    }
+    /// The generation a row occupied by `word` takes at its next occupant, or
+    /// `None` when the row has no generation left (always, with no
+    /// generation bits) and must never be handed out again.
+    #[inline(always)]
+    pub const fn next_generation(word: LayoutWord) -> Option<u32> {
+        let generation = Self::generation(word);
+        if generation < Self::GEN_MAX {
+            Some(generation + 1)
+        } else {
+            None
         }
     }
+}
+/// The split of this target's words.
+pub type TargetSplit = WordSplit<LAYOUT_GEN_BITS>;
+
+impl LayoutWord {
+    /// Encoding checks capacity; masking an overflowing row is forbidden.
+    /// The word of a row's first occupant (generation 0).
+    pub const fn new(row: LayoutRow, band: u32, kind: u32) -> Option<Self> {
+        TargetSplit::encode(row, 0, band, kind)
+    }
+    /// The word of `row`'s occupant of `generation`.
+    pub const fn with_generation(
+        row: LayoutRow,
+        generation: u32,
+        band: u32,
+        kind: u32,
+    ) -> Option<Self> {
+        TargetSplit::encode(row, generation, band, kind)
+    }
+    /// The physical row. The generation is not part of it.
+    #[inline(always)]
     pub const fn row(self) -> LayoutRow {
-        LayoutRow(self.0.wrapping_add(LAYOUT_ROW_BIAS) & LAYOUT_ROW_MASK)
+        TargetSplit::row(self)
     }
     /// The row bits: the flat directory index (physical row minus
     /// [`LAYOUT_ROW_BIAS`]) of every word but the function family words,
-    /// whose row bits are the top nine.
+    /// whose row bits are the top ten values. The generation is not part of
+    /// them.
     #[inline(always)]
     pub const fn row_bits(self) -> u32 {
-        self.0 & LAYOUT_ROW_MASK
+        TargetSplit::row_bits(self)
+    }
+    /// Which occupant of its row this word names (see [`WordSplit`]).
+    #[inline(always)]
+    pub const fn generation(self) -> u32 {
+        TargetSplit::generation(self)
     }
     /// This word with the shadow bit set.
     #[inline(always)]
@@ -138,13 +260,19 @@ unsafe impl Sync for PerryLayoutImageV1 {}
 /// next to the image that owns the program rows).
 pub const EMPTY_PROGRAM_TABLE_SYMBOL: &str = "perry_empty_program_table";
 
+/// The one address of [`PerryProgramTableV1::EMPTY`] that
+/// [`PerryLayoutImageV1::RUNTIME`] names. A repeated bind compares images
+/// with `==`, program address included, and a `&CONST` promoted at two use
+/// sites may get two addresses (Mach-O keeps them apart).
+pub static EMPTY_PROGRAM_TABLE: PerryProgramTableV1 = PerryProgramTableV1::EMPTY;
+
 impl PerryLayoutImageV1 {
     pub const RUNTIME: Self = Self {
         abi_version: LAYOUT_WORD_ABI_VERSION,
         static_rows: NATIVE_LAYOUT_ROWS,
         family_first: NATIVE_LAYOUT_ROWS,
         family_count: 0,
-        program: &PerryProgramTableV1::EMPTY,
+        program: &EMPTY_PROGRAM_TABLE,
     };
     /// The header's facts with its program table's span. Without a span the
     /// class families follow the native rows; a span lies in the static rows,
@@ -197,6 +325,378 @@ pub struct PerryStaticSeedV1 {
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
+
+/// The exported name of the program's [`PerryAtomImageV3`]: the runtime
+/// defines an empty one weakly, the driver's seed unit the program's.
+pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
+
+/// R-SEED-IMAGE P2: the program's key atoms as the agent's atom table takes
+/// them at birth. One entry per spelling of a key record (`perry_keys`) the
+/// program's objects define, except one-byte spellings (the runtime's
+/// one-character strings are their atoms): its image string and the FNV-1a
+/// hash of its bytes. Spellings are unique, so birth places them without a
+/// probe. `key_records` counts every key record the driver saw (one-byte ones
+/// included): a `perry_keys` section holding exactly that many records holds
+/// no record the image does not cover. `verify` (`PERRY_SEED_IMAGE_VERIFY` at
+/// compile time) makes birth also compute the table from the sections and
+/// compare.
+///
+/// SEEDLINK S1: `slots` is the first agent's atom slot array
+/// (`perry_atom_slots`): `slot_count` (a power of two, 0 = none) rows of the
+/// linked runtime's atom table entry, zero-initialised storage (`.bss`: no
+/// file bytes), and `slot_of` the slot of each row birth puts there, as
+/// [`atom_slot_indices`] places them: the 128 one-character strings (byte
+/// order), then the entries (entry order). The first agent claims the array,
+/// writes each row at its slot (no hash, no probe) and keeps it as its
+/// table's storage; every other agent places the entries into a table of its
+/// own. Its capacity is [`atom_slot_capacity`] of the distinct atoms birth
+/// tables (one-character strings, entries, and the other atom spellings the
+/// link's objects and runtime archive define): a derived count, not a tuning
+/// constant. A table that outgrows it moves to the Rust heap like any table
+/// that grows.
+///
+/// SEEDEXT1 (V3): the driver never writes a row, so the rows' layout is the
+/// runtime's alone: the runtime archive exports it
+/// ([`ATOM_ENTRY_LAYOUT_SYMBOL`]), the driver sizes the array by it and
+/// records it here (`slot_bytes`, `slot_align`), and birth claims the array
+/// only when that is its own entry's layout.
+#[repr(C)]
+pub struct PerryAtomImageV3 {
+    pub count: u32,
+    pub key_records: u32,
+    pub verify: u32,
+    pub slot_count: u32,
+    /// The size and alignment of one row of `slots` (0 when `slots` is null).
+    pub slot_bytes: u32,
+    pub slot_align: u32,
+    pub slots: *mut u8,
+    /// `128 + count` slot indices when `slots` is non-null.
+    pub slot_of: *const u32,
+    pub entries: [PerryAtomImageEntryV1; 0],
+}
+
+/// The bytes of one `perry_atoms` record (the runtime's `StaticAtom`, codegen's
+/// `ATOM_TY`) on a 64-bit target: a `perry_atoms` section of a link input
+/// holds its size over this many records.
+pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
+
+/// The exported name of the runtime's atom table entry layout: two `u32`,
+/// the entry's size and alignment (perry-runtime `string/atom_entry.rs`). The
+/// driver reads it from the runtime archive the program links and lays
+/// [`PerryAtomImageV3::slots`] out in it.
+pub const ATOM_ENTRY_LAYOUT_SYMBOL: &str = "perry_atom_entry_layout";
+
+/// The atom table's first slot for `hash` under `mask` (capacity - 1).
+/// FNV-1a ends in a multiply, so its low bits depend only on the low bits of
+/// the input bytes and cluster for ASCII keys that differ in their last
+/// characters; the well-mixed high half is folded in. The runtime's table and
+/// the driver's slot image both place by this one rule.
+#[inline(always)]
+pub fn atom_home(hash: u64, mask: usize) -> usize {
+    ((hash ^ (hash >> 32)) as usize) & mask
+}
+
+/// The capacity of an atom table that takes `atoms` distinct atoms without
+/// growing: the runtime grows a table once `(len + 1) * 2` exceeds its
+/// capacity, and starts at 256.
+pub fn atom_slot_capacity(atoms: usize) -> usize {
+    atoms.saturating_mul(2).next_power_of_two().max(256)
+}
+
+/// The slot of each of `hashes` placed in order into `capacity` (a power of
+/// two, at most 2^32) slots, each at its [`atom_home`] or the first empty slot
+/// after it, as the runtime's table places a new atom. The rows' spellings are
+/// distinct and fewer than `capacity`.
+pub fn atom_slot_indices(
+    hashes: impl IntoIterator<Item = u64>,
+    capacity: usize,
+) -> alloc::vec::Vec<u32> {
+    assert!(capacity.is_power_of_two() && capacity as u64 <= 1 << 32);
+    let mask = capacity - 1;
+    let mut filled = alloc::vec![false; capacity];
+    let mut indices = alloc::vec::Vec::new();
+    for hash in hashes {
+        let mut i = atom_home(hash, mask);
+        while filled[i] {
+            i = (i + 1) & mask;
+        }
+        filled[i] = true;
+        indices.push(i as u32);
+    }
+    indices
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryAtomImageEntryV1 {
+    pub hash: u64,
+    /// The user address of an immutable, immortal image string.
+    pub string: *const u8,
+}
+
+// Immutable program data every agent reads.
+unsafe impl Send for PerryAtomImageV3 {}
+unsafe impl Sync for PerryAtomImageV3 {}
+impl PerryAtomImageV3 {
+    /// The image of a program without one: no entries, nothing covered.
+    pub const EMPTY: Self = Self {
+        count: 0,
+        key_records: 0,
+        verify: 0,
+        slot_count: 0,
+        slot_bytes: 0,
+        slot_align: 0,
+        slots: core::ptr::null_mut(),
+        slot_of: core::ptr::null(),
+        entries: [],
+    };
+
+    /// # Safety
+    /// `self` is an atom image: `count` entries follow the header.
+    pub unsafe fn entries(&self) -> &[PerryAtomImageEntryV1] {
+        unsafe { core::slice::from_raw_parts(self.entries.as_ptr(), self.count as usize) }
+    }
+}
+
+/// The exported name of the program's [`PerrySeedImageV1`]: the runtime
+/// defines an empty one weakly, the driver's seed unit the program's.
+pub const PROGRAM_SEED_IMAGE_SYMBOL: &str = "perry_program_seed_image";
+
+/// [`PerrySeedImageEntryV2::node`] of a seed without an imaged list, and
+/// [`PerryTrieNodeImageV2::parent`] of a node under the trie root.
+pub const SEED_IMAGE_NO_NODE: u32 = u32::MAX;
+
+/// [`PerrySeedImageEntryV2::flags`]: every key of the seed's list is a string
+/// with no attributes whose spelling [`key_spelling_is_plain`] accepts, so
+/// the list's key facts are the plain ones (no symbol, no `call`/`apply`/
+/// `bind`, no element descriptor, enumerable, no index or internal name).
+pub const SEED_KEYS_PLAIN: u32 = 1;
+
+/// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
+/// from the row (its facts key and colour masks), not interned at birth. Set
+/// only with [`SEED_KEYS_PLAIN`], for a plain literal seed: default
+/// prototype, no ConstFn body, no private key, brand or attribute.
+pub const SEED_RECORD_IMAGED: u32 = 2;
+
+/// Does key enumeration decode a name that starts with `first` (an index or
+/// an internal name can only start with a digit, `_` or `#`)? The runtime's
+/// enumeration bits and the driver's plain-key rule both ask this.
+#[inline(always)]
+pub const fn key_name_needs_decoding(first: u8) -> bool {
+    first.wrapping_sub(b'0') <= 9 || first == b'_' || first == b'#'
+}
+
+/// The keys of `%Function.prototype%` a record proves absent
+/// (`RECORD_KEYS_NO_FUNCTION_METHODS` in the runtime).
+pub const FUNCTION_METHOD_KEYS: [&[u8]; 3] = [b"call", b"apply", b"bind"];
+
+/// Is `spelling` a key whose list facts are the plain ones: non-empty, not
+/// decoded by enumeration ([`key_name_needs_decoding`]), and not a
+/// [`FUNCTION_METHOD_KEYS`] name. Element descriptors need attributes, so a
+/// key without attributes never has one.
+pub fn key_spelling_is_plain(spelling: &[u8]) -> bool {
+    match spelling.first() {
+        None => false,
+        Some(&first) => {
+            !key_name_needs_decoding(first) && !FUNCTION_METHOD_KEYS.contains(&spelling)
+        }
+    }
+}
+
+/// R-SEED-IMAGE P3: the program's static seeds' key lists as the agent's
+/// canonical trie takes them at birth, and the facts of those lists. One
+/// entry per row of [`PerryProgramTableV1::seeds`] (`seed_count` equals the
+/// table's `count`). Nodes are in first-use order: the order linking the
+/// seeds one by one creates them. A node's length is its depth; its edge hash
+/// is its atom's hash (a key without attributes). `verify`
+/// (`PERRY_SEED_IMAGE_VERIFY` at compile time) makes birth also check the
+/// image against the computed link and facts.
+#[repr(C)]
+pub struct PerrySeedImageV1 {
+    pub seed_count: u32,
+    pub node_count: u32,
+    pub verify: u32,
+    pub _pad: u32,
+    pub seeds: *const PerrySeedImageEntryV2,
+    pub nodes: *const PerryTrieNodeImageV2,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerrySeedImageEntryV2 {
+    /// The image ordinal of the seed's list node, or [`SEED_IMAGE_NO_NODE`].
+    pub node: u32,
+    pub flags: u32,
+    /// [`SEED_RECORD_IMAGED`]: the record's exact-facts key, folded by the
+    /// driver with [`crate::facts`] (list = node `ordinal + 1`, generation 0,
+    /// no hole, `Ordinary`, default prototype, summary 0, the seed's rep).
+    pub facts: u64,
+    /// [`SEED_RECORD_IMAGED`]: the record's colour masks for the driver's key
+    /// colouring ([`crate::facts::colour_position`]); birth keeps the bits
+    /// the agent seeded on the image atoms.
+    pub colour_mask: [u64; 2],
+    pub colour_store_mask: [u64; 2],
+}
+
+const _: () = assert!(core::mem::size_of::<PerrySeedImageEntryV2>() == 48);
+
+/// SEEDLINK S2: one node of the agent's canonical trie as birth starts it:
+/// the trie's node row minus its bucket link. Image ordinal `i` is node id
+/// `i + 1` (the root is 0): seeds are the first lists an agent links, so the
+/// table holds only its root when birth copies the rows.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryTrieNodeImageV2 {
+    /// The image ordinal of the parent node, or [`SEED_IMAGE_NO_NODE`] for the
+    /// trie root. Always below this node's ordinal.
+    pub parent: u32,
+    /// The node's depth: its list's length.
+    pub len: u32,
+    /// The appended key's edge hash: its atom's hash (a key without
+    /// attributes, `edge_hash_with_entry(hash, 0)`).
+    pub edge_hash: u64,
+    /// The user address of the list cell of the first seed through this node.
+    pub cell: *const u8,
+}
+
+// Immutable program data every agent reads.
+unsafe impl Send for PerrySeedImageV1 {}
+unsafe impl Sync for PerrySeedImageV1 {}
+impl PerrySeedImageV1 {
+    /// The image of a program without one: no seeds.
+    pub const EMPTY: Self = Self {
+        seed_count: 0,
+        node_count: 0,
+        verify: 0,
+        _pad: 0,
+        seeds: core::ptr::null(),
+        nodes: core::ptr::null(),
+    };
+
+    /// # Safety
+    /// `self` is a seed image: `seed_count` entries at `seeds`.
+    pub unsafe fn seeds(&self) -> &[PerrySeedImageEntryV2] {
+        if self.seeds.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.seeds, self.seed_count as usize) }
+    }
+
+    /// # Safety
+    /// `self` is a seed image: `node_count` nodes at `nodes`.
+    pub unsafe fn nodes(&self) -> &[PerryTrieNodeImageV2] {
+        if self.nodes.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.nodes, self.node_count as usize) }
+    }
+}
+
+/// R-STATIC-BAND: the program's static band symbol (writable data).
+pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
+
+/// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
+pub const STATIC_BAND_ABI: u64 = 1;
+
+/// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
+/// of the node and edge rows and the band ABI version). The driver writes
+/// it into the header; the runtime adopts the band only when it equals its
+/// own (the runtime asserts its storage types against these rows).
+pub const fn static_band_fingerprint() -> u64 {
+    let node = core::mem::size_of::<PerryBandNodeV1>() as u64
+        | (core::mem::align_of::<PerryBandNodeV1>() as u64) << 8;
+    let edge = core::mem::size_of::<PerryBandEdgeV1>() as u64
+        | (core::mem::align_of::<PerryBandEdgeV1>() as u64) << 8;
+    0x5342_0000_0000_0000 | STATIC_BAND_ABI << 32 | node << 16 | edge
+}
+
+/// R-STATIC-BAND S1: the program's static band, laid out by the driver in
+/// the runtime's own storage types in WRITABLE data. The primary agent
+/// adopts the arrays in place as its trie's node column and edge index
+/// (image storage until a table outgrows its capacity, then the table moves
+/// to the heap and the array is abandoned). Every other agent births its
+/// trie from the read-only [`PerrySeedImageV1`] rows. Node row `0` is the
+/// trie root; row `i + 1` is seed image node ordinal `i`.
+#[repr(C)]
+pub struct PerryStaticBandV1 {
+    /// [`static_band_fingerprint`] of the driver's rows.
+    pub fingerprint: u64,
+    /// Node rows at `nodes`, the root included (image `node_count + 1`).
+    pub node_count: u32,
+    /// Edge slots at `edges` (a power of two, at least twice `edge_len`).
+    pub edge_cap: u32,
+    /// Occupied edge slots.
+    pub edge_len: u32,
+    /// Published nodes.
+    pub published: u32,
+    /// Keys of the published nodes (sum of their lengths).
+    pub published_words: u64,
+    pub nodes: *mut PerryBandNodeV1,
+    pub edges: *mut PerryBandEdgeV1,
+}
+
+// The band is claimed by one agent, once (an atomic swap); every other agent
+// never reads it.
+unsafe impl Send for PerryStaticBandV1 {}
+unsafe impl Sync for PerryStaticBandV1 {}
+
+impl PerryStaticBandV1 {
+    /// A program without a band.
+    pub const EMPTY: Self = Self {
+        fingerprint: 0,
+        node_count: 0,
+        edge_cap: 0,
+        edge_len: 0,
+        published: 0,
+        published_words: 0,
+        nodes: core::ptr::null_mut(),
+        edges: core::ptr::null_mut(),
+    };
+}
+
+/// R-STATIC-BAND S1: one canonical trie node row, as the runtime stores it
+/// (`canonical_keys::Node`, asserted field for field).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandNodeV1 {
+    /// The list cell (user address) the node publishes or witnesses; 0 for
+    /// the root.
+    pub addr: *const u8,
+    pub edge_hash: u64,
+    /// Parent node id, [`crate::facts::NO_NODE`] for the root.
+    pub parent: u32,
+    /// Next node id in the `(parent, edge_hash)` bucket.
+    pub next: u32,
+    pub len: u32,
+    pub backing_slots: u32,
+    pub run: u32,
+    pub published: u8,
+    pub all_ptr: u8,
+    pub image_plain: u8,
+    pub _pad: u8,
+}
+
+/// R-STATIC-BAND S1: one slot of the trie's open-addressed edge index:
+/// `(parent, edge_hash)` -> the bucket's first node, `head`
+/// [`crate::facts::NO_NODE`] for an empty slot. Home slot
+/// [`crate::facts::edge_slot_hash`] masked by the capacity, linear probe.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandEdgeV1 {
+    pub edge_hash: u64,
+    pub parent: u32,
+    pub head: u32,
+}
+
+impl PerryBandEdgeV1 {
+    pub const EMPTY: Self = Self {
+        edge_hash: 0,
+        parent: 0,
+        head: crate::facts::NO_NODE,
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<PerryBandEdgeV1>() == 16);
 
 /// The program's table, named by [`PerryLayoutImageV1::program`]: `count`
 /// static seeds follow the header. The header also names the program's lazy
@@ -347,7 +847,11 @@ pub mod ffi {
 /// bits are below `LAYOUT_ROW_LIMIT - FUNCTION_FAMILY_ROWS` (the row space
 /// never exceeds the limit), and the family words (dictionary band, kind 3,
 /// the top row bits) are the last ten words below the exotic band:
-/// `0x9fff_fff6..0xa000_0000`. Each reader keeps one compare:
+/// `0x9fff_fff6..0xa000_0000`. The wrap fills the whole row field, so a
+/// family word reads as the newest generation of the top ten row-bit values;
+/// no minted word collides with it, because a minted row's row bits are at
+/// most `ROW_CAPACITY - 1 - LAYOUT_ROW_BIAS` whatever its generation. Each
+/// reader keeps one compare:
 /// unshadowed ordinary (or the zero stand-in) `< LAYOUT_ORDINARY_END`;
 /// ordinary or dictionary record `id - TAG < LAYOUT_RECORD_SPAN`;
 /// exotic or function family `id - FUNCTION_LAYOUT_WORD < EXOTIC_END - it`.
@@ -522,6 +1026,8 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "ARGUMENTS_STRICT",
     "ARRAY_NAMED",
     "ARRAY_PROTOTYPE_NAMED",
+    "BIGINT64_ARRAY_PROTOTYPE",
+    "BIGUINT64_ARRAY_PROTOTYPE",
     // Reserved: no runtime birth and no declaration (DESIGN §3.2 item 3).
     // The row stays so that no other runtime word moves.
     "CJS_MODULE_RECORD",
@@ -529,17 +1035,26 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "DUPLEX",
     "DUPLEX_PROTOTYPE",
     "EE_ASYNC_RESOURCE_PROTO",
+    "ERROR_PROTOTYPE",
     "EVENT_EMITTER",
     "EVENT_EMITTER_PROTOTYPE",
+    "EVENT_TARGET_PROTOTYPE",
+    "FLOAT16_ARRAY_PROTOTYPE",
+    "FLOAT32_ARRAY_PROTOTYPE",
+    "FLOAT64_ARRAY_PROTOTYPE",
     "FUNCTION_PROTOTYPE",
     "GLOBAL_OBJECT",
     "HTTP_SERVER",
     "IMMEDIATE",
     "INCOMING_MESSAGE",
     "INCOMING_MESSAGE_PROTOTYPE",
+    "INT16_ARRAY_PROTOTYPE",
+    "INT32_ARRAY_PROTOTYPE",
+    "INT8_ARRAY_PROTOTYPE",
     "ITERATOR_RESULT",
     "ITERATOR_RESULT_DONE_FIRST",
     "LEGACY_STREAM",
+    "MAP_PROTOTYPE",
     "NATIVE_CTOR_DUPLEX",
     "NATIVE_CTOR_EVENT_EMITTER",
     "NATIVE_CTOR_INCOMING_MESSAGE",
@@ -622,11 +1137,13 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "RECORD_U610",
     "RECORD_U613",
     "RECORD_V026",
+    "REGEXP_PROTOTYPE",
     "REGEX_EXEC_INDICES_NAMED",
     "REGEX_EXEC_NAMED",
     "REGEX_INDICES_GROUPS_NAMED",
     "SERVER_RESPONSE",
     "SERVER_RESPONSE_PROTOTYPE",
+    "SET_PROTOTYPE",
     "SPAWN_SYNC_RESULT",
     "SQLITE_COLUMN_METADATA",
     "STREAM_EVENTS_DUPLEX",
@@ -635,9 +1152,15 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "STREAM_EVENTS_WRITABLE",
     "STREAM_ONCE_WRAPPER",
     "STREAM_PROTOTYPE",
+    "TEXT_DECODER_PROTOTYPE",
     "TIMEOUT",
     "TRANSFORM",
     "TRANSFORM_PROTOTYPE",
+    "TYPED_ARRAY_PROTOTYPE",
+    "UINT16_ARRAY_PROTOTYPE",
+    "UINT32_ARRAY_PROTOTYPE",
+    "UINT8_ARRAY_PROTOTYPE",
+    "UINT8_CLAMPED_ARRAY_PROTOTYPE",
     "URL_COMPONENTS",
     "URL_SEARCH_PARAMS",
     "WRITABLE",
@@ -767,7 +1290,17 @@ mod tests {
             (0, 1, 3, 0x9ffffff6),
             (8, 1, 3, 0x9ffffffe),
             (9, 1, 3, 0x9fffffff),
-            (LAYOUT_ROW_LIMIT - 1, 0, 3, 0x8ffffff5),
+            // The highest row this target's words can name.
+            (
+                TargetSplit::ROW_CAPACITY - 1,
+                0,
+                3,
+                if cfg!(target_pointer_width = "32") {
+                    0x8c00fff5
+                } else {
+                    0x8ffffff5
+                },
+            ),
         ] {
             assert_eq!(
                 LayoutWord::new(LayoutRow(row), band, kind).unwrap().0,
@@ -788,7 +1321,7 @@ mod tests {
             assert!(!is_ordinary_record_word(w.0) && !is_unshadowed_record_word(w.0));
             assert_eq!(w.flat_index(LAYOUT_ROW_LIMIT as usize), None);
         }
-        let top = LayoutWord::new(LayoutRow(LAYOUT_ROW_LIMIT - 1), 1, 3)
+        let top = LayoutWord::new(LayoutRow(TargetSplit::ROW_CAPACITY - 1), 1, 3)
             .unwrap()
             .0;
         assert!(top < FUNCTION_LAYOUT_WORD && !is_exotic_or_family_word(top));
@@ -807,6 +1340,233 @@ mod tests {
                 FUNCTION_FAMILY_ROWS + 2 + i as u32
             );
         }
+    }
+
+    #[test]
+    fn image_bounds_admit_the_row_limit_and_32_bit_serials() {
+        let empty = PerryProgramTableV1::EMPTY;
+        let image = |program: &PerryProgramTableV1, static_rows| PerryLayoutImageV1 {
+            static_rows,
+            program,
+            ..PerryLayoutImageV1::RUNTIME
+        };
+        unsafe {
+            assert!(image(&empty, LAYOUT_ROW_LIMIT).valid());
+            assert!(!image(&empty, LAYOUT_ROW_LIMIT + 1).valid());
+            let span = |prototype_serial_end| PerryProgramTableV1 {
+                lazy_first: NATIVE_LAYOUT_ROWS,
+                lazy_count: 1,
+                lazy_layouts: core::ptr::without_provenance(4096),
+                prototype_serial_end,
+                ..PerryProgramTableV1::EMPTY
+            };
+            assert!(image(&span(u32::MAX as u64), NATIVE_LAYOUT_ROWS + 1).valid());
+            assert!(!image(&span(1 << 32), NATIVE_LAYOUT_ROWS + 1).valid());
+        }
+    }
+
+    #[test]
+    fn the_shadow_bit_toggles_without_touching_the_row_bits() {
+        let word = LayoutWord::new(LayoutRow(17), LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        let shadowed = word.shadowed();
+        assert_eq!(shadowed.0, word.0 | LAYOUT_SHADOW_BIT);
+        assert_eq!(shadowed.unshadowed(), word);
+        assert_eq!((word.row_bits(), shadowed.row_bits()), (7, 7));
+        assert_eq!(
+            LayoutWord(FUNCTION_LAYOUT_WORD).row_bits(),
+            TargetSplit::ROW_CAPACITY - FUNCTION_FAMILY_ROWS
+        );
+        assert!(is_unshadowed_record_word(word.0) && !is_unshadowed_record_word(shadowed.0));
+        assert!(is_unshadowed_record_word(0) && is_unshadowed_record_word(LAYOUT_ORDINARY_END - 1));
+        assert!(!is_unshadowed_record_word(LAYOUT_ORDINARY_END));
+    }
+
+    /// The word a split gives `row` at `generation` round-trips every field,
+    /// whatever the split.
+    fn split_round_trips<const G: u32>() {
+        type S<const G: u32> = WordSplit<G>;
+        for band in 0..3 {
+            for kind in 0..4 {
+                for row in [10, 11, 17, 1 << 14, S::<G>::ROW_CAPACITY - 1] {
+                    for generation in [0, 1.min(S::<G>::GEN_MAX), S::<G>::GEN_MAX] {
+                        let w = S::<G>::encode(LayoutRow(row), generation, band, kind).unwrap();
+                        assert_eq!(S::<G>::row(w), LayoutRow(row));
+                        assert_eq!(S::<G>::row_bits(w), row - LAYOUT_ROW_BIAS);
+                        assert_eq!(S::<G>::generation(w), generation);
+                        assert_eq!((w.band(), w.kind()), (band, kind));
+                        // The shadow bit is no part of the occupant.
+                        let shadowed = w.shadowed();
+                        assert_eq!(S::<G>::row(shadowed), LayoutRow(row));
+                        assert_eq!(S::<G>::generation(shadowed), generation);
+                        assert!(S::<G>::same_generation(w, shadowed));
+                        // The index mask keeps tag, band and row bits only.
+                        assert_eq!(
+                            (w.0 & S::<G>::INDEX_MASK).wrapping_sub(LAYOUT_TAG),
+                            (band << LAYOUT_BAND_SHIFT) | (row - LAYOUT_ROW_BIAS)
+                        );
+                    }
+                }
+            }
+        }
+        // Capacity is checked, never masked.
+        assert_eq!(
+            S::<G>::encode(LayoutRow(S::<G>::ROW_CAPACITY), 0, 0, 0),
+            None
+        );
+        assert_eq!(
+            S::<G>::encode(LayoutRow(17), S::<G>::GEN_MAX + 1, 0, 0),
+            None
+        );
+        assert_eq!(S::<G>::encode(LayoutRow(17), 0, 3, 0), None);
+        assert_eq!(S::<G>::encode(LayoutRow(17), 0, 0, 4), None);
+        // The function family keeps its words, and only its own generation.
+        for row in 0..FUNCTION_FAMILY_ROWS {
+            let w = S::<G>::encode(LayoutRow(row), 0, LAYOUT_BAND_DICTIONARY, LAYOUT_KIND_MIXED)
+                .unwrap();
+            assert_eq!(w.0, FUNCTION_LAYOUT_WORD + row);
+            assert_eq!(S::<G>::row(w), LayoutRow(row));
+            assert_eq!(S::<G>::generation(w), S::<G>::GEN_MAX);
+            assert_eq!(
+                S::<G>::encode(LayoutRow(row), 1, LAYOUT_BAND_DICTIONARY, LAYOUT_KIND_MIXED),
+                None
+            );
+        }
+        // No minted word is a family word: the highest row at the newest
+        // generation stays ten values below the family's row bits, in every
+        // band and kind.
+        for band in 0..3 {
+            for kind in 0..4 {
+                let top = S::<G>::encode(
+                    LayoutRow(S::<G>::ROW_CAPACITY - 1),
+                    S::<G>::GEN_MAX,
+                    band,
+                    kind,
+                )
+                .unwrap();
+                assert_eq!(
+                    S::<G>::row_bits(top),
+                    S::<G>::ROW_CAPACITY - 1 - LAYOUT_ROW_BIAS
+                );
+                assert!(!is_function_family_word(top.0) && !is_function_differs_word(top.0));
+                assert_ne!(top.0, FUNCTION_DICTIONARY_LAYOUT_WORD);
+            }
+        }
+        // A row's generations run out: the last one has no successor.
+        let first = S::<G>::encode(LayoutRow(17), 0, 0, 0).unwrap();
+        let last = S::<G>::encode(LayoutRow(17), S::<G>::GEN_MAX, 0, 0).unwrap();
+        assert_eq!(S::<G>::next_generation(first), (G != 0).then_some(1));
+        assert_eq!(S::<G>::next_generation(last), None);
+    }
+
+    #[test]
+    fn the_generation_splits_the_row_field_for_every_width() {
+        split_round_trips::<0>();
+        split_round_trips::<4>();
+        split_round_trips::<10>();
+        assert_eq!(WordSplit::<0>::INDEX_MASK, 0xb3ff_ffff);
+        assert_eq!(WordSplit::<10>::INDEX_MASK, 0xb000_ffff);
+        assert_eq!(WordSplit::<10>::GEN_MASK, 0x03ff_0000);
+        assert_eq!(WordSplit::<10>::ROW_CAPACITY, 1 << 16);
+        assert_eq!(WordSplit::<0>::GEN_MASK, 0);
+        assert_eq!(WordSplit::<0>::GEN_MAX, 0);
+    }
+
+    #[test]
+    fn a_stale_generation_is_told_apart_from_its_successor_by_the_row_alone() {
+        type S = WordSplit<10>;
+        let old = S::encode(LayoutRow(40), 3, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        let new = S::encode(LayoutRow(40), 4, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(S::row(old), S::row(new));
+        assert_eq!(S::row_bits(old), S::row_bits(new));
+        assert!(!S::same_generation(old, new));
+        assert_eq!(S::next_generation(old), Some(4));
+        // Both name the same flat index: the unchecked receiver read cannot
+        // tell them apart, the checked readers compare the generation.
+        assert_eq!(
+            (old.0 & S::INDEX_MASK).wrapping_sub(LAYOUT_TAG),
+            (new.0 & S::INDEX_MASK).wrapping_sub(LAYOUT_TAG)
+        );
+    }
+
+    #[test]
+    fn this_targets_words_follow_its_split() {
+        assert_eq!(TargetSplit::GEN_MASK, LAYOUT_GEN_MASK);
+        assert_eq!(TargetSplit::ROW_BITS_MASK, LAYOUT_ROW_BITS_MASK);
+        assert_eq!(TargetSplit::INDEX_MASK, LAYOUT_PROBE_INDEX_MASK);
+        assert_eq!(LAYOUT_ROW_BITS + LAYOUT_GEN_BITS, 26);
+        let w = LayoutWord::new(LayoutRow(17), LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        assert_eq!(w.generation(), 0);
+        assert_eq!(
+            LayoutWord::with_generation(LayoutRow(17), 0, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN),
+            Some(w)
+        );
+        assert_eq!(
+            LayoutWord::with_generation(LayoutRow(17), 1, LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN)
+                .is_some(),
+            LAYOUT_GEN_BITS != 0
+        );
+    }
+
+    #[test]
+    fn receiver_admission_excludes_its_bound() {
+        let word = LayoutWord::new(LayoutRow(17), LAYOUT_BAND_ORDINARY, LAYOUT_KIND_PLAIN).unwrap();
+        assert_eq!((word.flat_index(7), word.flat_index(8)), (None, Some(7)));
+        assert_eq!(
+            (word.ordinary_row(7), word.ordinary_row(8)),
+            (None, Some(LayoutRow(7)))
+        );
+    }
+
+    #[test]
+    fn each_family_word_has_its_own_may_differ_word() {
+        for row in 0..FUNCTION_FAMILY_ROWS {
+            let family = FUNCTION_LAYOUT_WORD + row;
+            let differs = function_differs_word(family);
+            assert_eq!(differs, FUNCTION_DIFFERS_LAYOUT_WORD + row);
+            assert!(is_function_differs_word(differs) && !is_function_differs_word(family));
+            assert_eq!(
+                LayoutWord(differs).row_bits(),
+                LayoutWord(family).row_bits()
+            );
+        }
+        assert!(!is_function_differs_word(LAYOUT_EXOTIC_END));
+    }
+
+    #[test]
+    fn intrinsic_function_words_name_their_family_and_row_4_is_the_dictionary() {
+        for index in 0..FUNCTION_FAMILY_ROWS {
+            let expected = if index == 4 {
+                FUNCTION_DICTIONARY_LAYOUT_WORD
+            } else {
+                FUNCTION_LAYOUT_WORD + index
+            };
+            assert_eq!(intrinsic_function_layout_word(index), expected);
+        }
+    }
+
+    #[test]
+    #[should_panic]
+    fn an_intrinsic_function_word_past_the_family_rows_is_refused() {
+        intrinsic_function_layout_word(FUNCTION_FAMILY_ROWS);
+    }
+
+    #[test]
+    fn realm_member_slots_follow_the_declared_bags() {
+        assert_eq!(
+            realm_constructor_member_slot("prototype"),
+            Some(CONSTRUCTOR_BAG_PROTOTYPE_SLOT)
+        );
+        assert_eq!(realm_constructor_member_slot("length"), None);
+        for (key, slot) in [
+            ("hasOwnProperty", OBJECT_PROTO_HAS_OWN_SLOT),
+            ("apply", FUNCTION_PROTO_APPLY_SLOT),
+            ("bind", FUNCTION_PROTO_BIND_SLOT),
+            ("call", FUNCTION_PROTO_CALL_SLOT),
+        ] {
+            assert_eq!(realm_own_member_slot(key), Some(slot));
+        }
+        assert_eq!(realm_own_member_slot("toString"), None);
     }
 }
 

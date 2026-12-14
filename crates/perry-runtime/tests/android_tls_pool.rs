@@ -17,8 +17,8 @@ macro_rules! declarations {
         perry_runtime::perry_thread_local! {
             $(static $key: RefCell<Vec<Probe>> = RefCell::new(Vec::new());)+
         }
-        fn visit(mut f: impl FnMut(usize, &'static perry_runtime::tls_hot::HotKey<RefCell<Vec<Probe>>>)) {
-            for (i, key) in [$(&$key),+].into_iter().enumerate() { f(i, key); }
+        fn visit(mut f: impl FnMut(usize, perry_runtime::tls_hot::HotRef<RefCell<Vec<Probe>>>)) {
+            for (i, key) in [$($key.erase()),+].into_iter().enumerate() { f(i, key); }
         }
     };
 }

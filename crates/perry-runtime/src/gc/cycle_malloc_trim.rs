@@ -10,9 +10,53 @@ pub(super) struct MallocTrimOutcome {
     pub(super) elapsed_us: u64,
 }
 
+thread_local! {
+    /// R-COMPLETION-OWES-PURGE: a full whose reclaim tail left its freed pages
+    /// to the allocator's delayed purge owes the trim + forced purge a
+    /// park-completed cycle gets; the next park pays it, once. One flag of this
+    /// collector thread's allocator maintenance, set at completion, cleared by
+    /// the park's purge.
+    static PARK_PURGE_OWED: Cell<bool> = const { Cell::new(false) };
+}
+
 #[cfg(test)]
 thread_local! {
     static TEST_MALLOC_TRIM_CALLS: Cell<usize> = const { Cell::new(0) };
+    /// Sabotage of R-COMPLETION-OWES-PURGE: completion owes nothing.
+    static TEST_PARK_PURGE_OWED_SABOTAGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Reclaim tail of a major whose allocator purge was not forced: the park
+/// owes it the forced one.
+pub(super) fn note_park_purge_owed() {
+    #[cfg(test)]
+    if TEST_PARK_PURGE_OWED_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    PARK_PURGE_OWED.with(|owed| owed.set(true));
+}
+
+/// Whether a completed full still owes the park's purge.
+pub(super) fn park_purge_owed() -> bool {
+    PARK_PURGE_OWED.with(Cell::get)
+}
+
+/// The park's trim + forced purge (nobody is waiting): pays what a completed
+/// full owes and clears it.
+pub(super) fn park_trim_and_purge() {
+    PARK_PURGE_OWED.with(|owed| owed.set(false));
+    let _ = run_malloc_trim(GcProgressKind::NormalIncremental);
+    let _ = run_allocator_purge(true, true);
+}
+
+#[cfg(test)]
+pub(crate) fn clear_park_purge_owed_for_test() {
+    PARK_PURGE_OWED.with(|owed| owed.set(false));
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_park_purge_owed_sabotaged(sabotaged: bool) {
+    TEST_PARK_PURGE_OWED_SABOTAGED.with(|s| s.set(sabotaged));
 }
 
 #[cfg(test)]

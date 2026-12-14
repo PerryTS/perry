@@ -53,6 +53,13 @@ pub(crate) fn enabled() -> bool {
 pub(crate) struct TypedLocals {
     pub strings: HashSet<u32>,
     pub numbers: HashSet<u32>,
+    /// Boxed locals (captured by a closure) that are Numbers at every read:
+    /// every write, in this body and in the closures inside it, is
+    /// Number-producing. They keep their cell, so they never join
+    /// `number_by_construction`; they are evidence for other locals' writes
+    /// and the Number proof the capturing closures receive
+    /// (`capture_proofs`).
+    pub boxed_numbers: HashSet<u32>,
     /// Locals that hold an Array created by a literal in this body.
     pub arrays: HashSet<u32>,
     /// The Number locals that are int32-or-NaN at every read: every write is
@@ -741,10 +748,11 @@ pub(crate) fn collect_typed_locals(
     collect_other_writes(body, &mut updates, &mut in_place, &mut poisoned);
     // A boxed local (captured by a closure of this body) is still written
     // only in this body and the closures inside it, all in this walk, so it
-    // may carry a String or Array proof; a closure reads it no earlier than
-    // its creation (a read `reads_before_write` checks). It is never a
-    // Number candidate (that would change its storage), and a binding
-    // declared inside a loop is left out (each iteration's binding is new).
+    // may carry a String, Array or Number proof; a closure reads it no
+    // earlier than its creation (a read `reads_before_write` checks). A
+    // Number proof does not change its storage (`boxed_numbers`), and a
+    // binding declared inside a loop is left out (each iteration's binding
+    // is new).
     let in_loops = lets_in_loops(body);
     let boxed_ok = |id: &u32| !boxed_vars.contains(id) || !in_loops.contains(id);
     let base: HashSet<u32> = let_bound
@@ -828,12 +836,7 @@ pub(crate) fn collect_typed_locals(
         let mut numbers: HashSet<u32> = candidates
             .iter()
             .copied()
-            .filter(|id| {
-                !in_place.contains(id)
-                    && !strings.contains(id)
-                    && !arrays.contains(id)
-                    && !boxed_vars.contains(id)
-            })
+            .filter(|id| !in_place.contains(id) && !strings.contains(id) && !arrays.contains(id))
             .collect();
         loop {
             let env = Env {
@@ -869,10 +872,15 @@ pub(crate) fn collect_typed_locals(
         }
         excluded.extend(bad);
     };
+    let boxed_numbers: HashSet<u32> = numbers
+        .iter()
+        .copied()
+        .filter(|id| boxed_vars.contains(id))
+        .collect();
     let mut code_units: HashSet<u32> = numbers
         .iter()
         .copied()
-        .filter(|id| !updates.contains(id))
+        .filter(|id| !updates.contains(id) && !boxed_numbers.contains(id))
         .collect();
     loop {
         let env = Env {
@@ -920,7 +928,8 @@ pub(crate) fn collect_typed_locals(
     }
     TypedLocals {
         strings,
-        numbers,
+        numbers: numbers.difference(&boxed_numbers).copied().collect(),
+        boxed_numbers,
         arrays,
         code_units,
     }
@@ -1099,7 +1108,12 @@ pub(crate) fn apply(
 fn as_types(t: &TypedLocals) -> HashMap<u32, HirType> {
     let mut m = HashMap::new();
     m.extend(t.strings.iter().map(|id| (*id, HirType::String)));
-    m.extend(t.numbers.iter().map(|id| (*id, HirType::Number)));
+    m.extend(
+        t.numbers
+            .iter()
+            .chain(&t.boxed_numbers)
+            .map(|id| (*id, HirType::Number)),
+    );
     m.extend(
         t.arrays
             .iter()
@@ -1111,8 +1125,9 @@ fn as_types(t: &TypedLocals) -> HashMap<u32, HirType> {
 /// Per closure (`func_id`): the types of the locals it captures from the
 /// bodies around it. A local typed in its own body holds that type at every
 /// read there, and creating a closure that reads it is such a read, so the
-/// value the closure sees has it too: the local is never boxed, so no later
-/// write can reach the closure (a write after capture would box it).
+/// value the closure sees has it too. A boxed local is typed only when every
+/// write to its cell, the closures' included, is of that type (all of them
+/// are in the declaring body's walk), so a read through the cell has it too.
 pub(crate) fn capture_proofs(
     hir: &perry_hir::Module,
     boxed_vars: &HashSet<u32>,
@@ -1173,9 +1188,13 @@ pub(crate) fn capture_proofs(
                     }
                 }
                 reads(body, &mut used);
+                // A local the closure declares itself is typed by the
+                // closure's own analysis, which then sees the captures' proofs.
+                let mut own = HashSet::new();
+                super::not_bigint_locals::collect_writes(body, &mut HashMap::new(), &mut own);
                 let mine: HashMap<u32, HirType> = env
                     .iter()
-                    .filter(|(id, _)| used.contains(id))
+                    .filter(|(id, _)| used.contains(id) && !own.contains(id))
                     .map(|(id, ty)| (*id, ty.clone()))
                     .collect();
                 if !mine.is_empty() {

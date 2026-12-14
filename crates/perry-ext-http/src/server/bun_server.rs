@@ -136,9 +136,9 @@ impl ResponseSnapshot {
 static REQUEST_IPS: std::sync::LazyLock<Mutex<HashMap<usize, (usize, String, u16)>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-struct ClosureCallResult {
-    value: f64,
-    thrown: Option<f64>,
+pub(crate) struct ClosureCallResult {
+    pub(crate) value: f64,
+    pub(crate) thrown: Option<f64>,
 }
 
 /// Run `f` under the runtime's trap; `None` when a JS throw landed.
@@ -173,7 +173,7 @@ fn trap<R, F: FnOnce() -> R>(f: F) -> Option<R> {
     }
 }
 
-unsafe fn call_catching(f: impl FnOnce() -> f64) -> ClosureCallResult {
+pub(crate) unsafe fn call_catching(f: impl FnOnce() -> f64) -> ClosureCallResult {
     unsafe {
         match trap(f) {
             Some(value) => ClosureCallResult {

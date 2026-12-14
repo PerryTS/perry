@@ -309,6 +309,214 @@ pub extern "C-unwind" fn js_global_get_field_slow(
     })
 }
 
+/// A compiled static read of a declared accessor global
+/// (`perry_abi::realm_accessor_global`: `performance`, `navigator`, `crypto`,
+/// `localStorage`, `sessionStorage`; LAZY3E): the value of the getter the
+/// global's slot holds, called with the global as `this`, or `TAG_HOLE` (a
+/// decline: the caller takes the ordinary read) when the global's current
+/// shape does not hold an accessor under `key_bits`.
+///
+/// The receiver is the realm's core: phase A binds every accessor slot, so
+/// the read never completes the realm, and only the accessor's own getter
+/// runs (and births what it returns). `memo` is the site's (ShapeId, slot)
+/// word, validated on every use: the global's layout stamp
+/// (`object_shape_stamp`, which every key, attribute or overflow change of
+/// the object changes) names the layout whose key at the slot is this
+/// accessor, and the slot's CURRENT pair is loaded and its getter called, so
+/// a redefinition is the next read's answer. No callable is remembered. A
+/// user getter exists only after the program held the global as a value,
+/// which completes the realm first, so no program code receives a core-only
+/// global as `this`. Nothing is held across the getter call.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_global_accessor_get(
+    pos: u32,
+    key_bits: u64,
+    memo: *const std::sync::atomic::AtomicU64,
+) -> f64 {
+    let declined = f64::from_bits(crate::value::TAG_HOLE);
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::host_global::current().is_some() {
+        return declined;
+    }
+    // The realm global as the agent names it once phase A (or the one-pass
+    // population) has bound it; the core entry on this thread's first touch.
+    let mut obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_CORE);
+    if obj.is_null() {
+        obj = crate::agent_ptrs::read(crate::agent_ptrs::AGENT_PTR_GLOBAL_WHOLE);
+    }
+    let obj = if obj.is_null() {
+        if !crate::object::global_this_is_materialized() {
+            if let Some(value) = untouched_accessor_global_value(key_bits) {
+                return value;
+            }
+        }
+        let global = crate::object::global_this::js_get_global_core();
+        crate::value::js_nanbox_get_pointer(global) as *const crate::object::ObjectHeader
+    } else {
+        obj as *const crate::object::ObjectHeader
+    };
+    if obj.is_null() || memo.is_null() {
+        return declined;
+    }
+    unsafe {
+        let stamp = crate::object::shapes::object_shape_stamp(obj).0 as u64;
+        let word = (*memo).load(std::sync::atomic::Ordering::Relaxed);
+        let pair = if stamp != 0 && word >> 32 == stamp {
+            // The layout proves the key at this inline slot is the accessor.
+            let slot = (word & 0xFFFF_FFFF) as usize - 1;
+            let fields = (obj as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>())
+                as *const u64;
+            *fields.add(slot)
+        } else {
+            match global_own_accessor_slot(obj, pos, key_bits) {
+                Some((slot, live, pair)) => {
+                    if stamp != 0
+                        && slot < live
+                        && crate::object::overflow::table(obj).is_null()
+                    {
+                        (*memo).store(stamp << 32 | (slot as u64 + 1), std::sync::atomic::Ordering::Relaxed);
+                    }
+                    pair
+                }
+                None => return declined,
+            }
+        };
+        match crate::object::accessor_pair::pair_of_value(pair) {
+            Some(acc) => crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined),
+            None => declined,
+        }
+    }
+}
+
+/// A compiled static read of the declared core data global at position
+/// `pos` (`perry_abi::realm_core_global`) whose binding slot missed: before
+/// this thread's realm global exists, the binding's value without building
+/// it, or `TAG_HOLE` (a decline: the caller takes the ordinary read through
+/// the core entry, which builds realm phase A).
+///
+/// The value is what phase A would bind at that position, from the declared
+/// realm table: a family with its own birth point answers its constructor,
+/// bound as phase A binds it (`bind_without_realm_global`; the rest of the
+/// family is born at its first prototype ask), and a namespace the realm
+/// builds itself answers that object (`namespace_without_realm_global`).
+/// Every other name declines. Before the global exists no program code has
+/// held it, so no define, delete or [[Set]] has touched the binding; when
+/// the global is built, its population adopts the same constructor or
+/// namespace, so a later `globalThis.X` is the identical object. Once the
+/// global exists the read declines at once: its slot is the binding.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn js_global_unbuilt_get(pos: u32) -> f64 {
+    let declined = f64::from_bits(crate::value::TAG_HOLE);
+    #[cfg(feature = "native-host-objects")]
+    if crate::object::host_global::current().is_some() {
+        return declined;
+    }
+    if crate::object::global_this_is_materialized() {
+        return declined;
+    }
+    let Some(name) = perry_abi::REALM_GLOBAL_KEYS.get(pos as usize).copied() else {
+        return declined;
+    };
+    let addr = match crate::object::BuiltinConstructorIdentity::for_name(name) {
+        Some(identity) => crate::object::bind_without_realm_global(identity),
+        None => crate::object::namespace_without_realm_global(name),
+    };
+    if addr == 0 {
+        return declined;
+    }
+    crate::value::js_nanbox_pointer(addr as i64)
+}
+
+/// The value a read of the accessor global `key_bits` answers while this
+/// thread's realm global does not exist yet, without birthing it: what the
+/// global's getter returns on its first call, or `None` (the caller births
+/// the core and calls the getter) for a getter whose answer lives in its own
+/// closure state (`navigator` keeps the object it built in a capture).
+///
+/// Before the global exists no program code has held it, so no define,
+/// delete or [[Set]] has touched the key: the slot would hold the declared
+/// pair in its initial state. The getters named here answer a per-thread
+/// object their getter thunk births the same way (`get performance` with
+/// its setter not yet run: the realm's one `performance` object;
+/// `get crypto`: the `crypto.webcrypto` namespace; `get localStorage` and
+/// `get sessionStorage`: the thread's storage object), so the later read
+/// through the born global's pair answers the same object.
+fn untouched_accessor_global_value(key_bits: u64) -> Option<f64> {
+    let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    // SAFETY: the key word is a compiled property-key constant.
+    let key = unsafe {
+        crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)
+    }?;
+    match key {
+        b"performance" => Some(crate::perf_hook_slots::performance_namespace()),
+        b"crypto" => Some(crate::object::native_module::webcrypto_namespace()),
+        b"localStorage" => Some(crate::web_storage::local_storage_global_value()),
+        b"sessionStorage" => Some(crate::web_storage::session_storage_global_value()),
+        _ => None,
+    }
+}
+
+/// The global `obj`'s accessor under the key `key_bits` from its current
+/// shape, found at its declared position `pos` (or by name when the key list
+/// moved it): its storage slot, the layout's live inline bound and the pair
+/// word the slot holds. `None` when that key is absent or data, or the keys
+/// live in the object's ordered table (the ordinary read serves those).
+///
+/// # Safety
+/// `obj` is the live realm global.
+unsafe fn global_own_accessor_slot(
+    obj: *const crate::object::ObjectHeader,
+    pos: u32,
+    key_bits: u64,
+) -> Option<(u32, u32, u64)> {
+    if !crate::object::overflow::table(obj).is_null() {
+        return None;
+    }
+    let record = crate::object::shapes::object_shape_record(obj)?;
+    let keys = crate::object::object_keys_from_shape_record(obj, record);
+    if keys.is_null() {
+        return None;
+    }
+    let count = keys.count();
+    let mut key_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    let key = crate::string::js_string_key_bytes(crate::JSValue::from_bits(key_bits), &mut key_buf)?;
+    // The declared position first: the key word itself, else its text.
+    let at_pos = pos < count && {
+        let (slots, len) = crate::object::keys_array_dense_slots(keys.arr());
+        !slots.is_null() && (pos as usize) < len && {
+            let word = (*slots.add(pos as usize)).to_bits();
+            let mut word_buf = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+            word == key_bits
+                || crate::string::js_string_key_bytes(crate::JSValue::from_bits(word), &mut word_buf)
+                    == Some(key)
+        }
+    };
+    let pos = if at_pos {
+        pos
+    } else {
+        crate::object::keys_find_slot_by_bytes(keys, count, key)?
+    };
+    if !crate::object::key_attrs::key_is_accessor_at(keys.arr(), pos) {
+        return None;
+    }
+    let slot = crate::object::key_attrs::key_storage_slot(keys.arr(), pos);
+    let live = record.live_inline_slot_count();
+    let value = crate::object::field_get_set::object_field_at_with_live(obj, slot, live);
+    Some((slot, live, value.bits()))
+}
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_GLOBAL_UNBUILT_GET: extern "C-unwind" fn(u32) -> f64 = js_global_unbuilt_get;
+
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_GLOBAL_ACCESSOR_GET: extern "C-unwind" fn(
+    u32,
+    u64,
+    *const std::sync::atomic::AtomicU64,
+) -> f64 = js_global_accessor_get;
+
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_JS_GLOBAL_GET_FIELD_SLOW: extern "C-unwind" fn(i64, *const crate::StringHeader) -> f64 =

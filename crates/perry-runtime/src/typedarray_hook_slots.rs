@@ -7,7 +7,7 @@ pub(crate) use crate::byte_cell_support::{
     arena_payload_has_gc_type, classify_element_read_receiver, data_ptr_mut, element_kind,
     element_length, invalidate_caches_in_range, jsvalue_to_f64, jsvalue_to_uint8, owning_u32_addr,
     strip_nanbox, throw_range_error, throw_type_error, type_for_kind,
-    typed_array_has_shared_backing, ElementReadReceiver,
+    typed_array_has_shared_backing, ElementReadReceiver, TypedArrayCell,
 };
 pub use crate::byte_cell_support::{
     class_id_for_kind, clean_ta_ptr, elem_size_for_kind, is_offheap_sidetable_alloc, kind_for_name,
@@ -519,6 +519,30 @@ pub(crate) fn typed_array_fast_index_set(ptr: usize, kind: u8, index: f64, value
         .get()
         .map_or_else(|| false, |run| run(ptr, kind, index, value))
 }
+// R-ONE-PROBE: the element helpers for a receiver its caller already admitted.
+static TYPED_ARRAY_FAST_INDEX_GET_CELL: Hook<fn(TypedArrayCell, f64) -> Option<f64>> =
+    Hook::empty();
+pub(crate) fn typed_array_fast_index_get_cell(cell: TypedArrayCell, index: f64) -> Option<f64> {
+    TYPED_ARRAY_FAST_INDEX_GET_CELL
+        .get()
+        .map_or_else(|| None, |run| run(cell, index))
+}
+static TYPED_ARRAY_FAST_INDEX_SET_CELL: Hook<fn(TypedArrayCell, f64, f64) -> bool> = Hook::empty();
+pub(crate) fn typed_array_fast_index_set_cell(
+    cell: TypedArrayCell,
+    index: f64,
+    value: f64,
+) -> bool {
+    TYPED_ARRAY_FAST_INDEX_SET_CELL
+        .get()
+        .map_or_else(|| false, |run| run(cell, index, value))
+}
+static TYPED_ARRAY_SET_ELEMENT: Hook<fn(TypedArrayCell, i64, f64)> = Hook::empty();
+pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f64) {
+    TYPED_ARRAY_SET_ELEMENT
+        .get()
+        .map_or_else(|| (), |run| run(cell, index, value))
+}
 static TYPED_ARRAY_FROM_SOURCE_RAW_VALUES: Hook<unsafe fn(f64) -> Vec<f64>> = Hook::empty();
 pub(crate) unsafe fn typed_array_from_source_raw_values(val: f64) -> Vec<f64> {
     TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
@@ -568,6 +592,38 @@ pub(crate) fn written_buffer_dispatch() -> crate::object::BufferDispatch {
     BUFFER_WRITTEN_DISPATCH
         .get()
         .unwrap_or(crate::object::dispatch_builtin_buffer_method)
+}
+/// Method dispatch over Buffers and typed arrays. perry leaves these out only
+/// when no byte value can exist (`optimized_libs::features`), so a dispatch
+/// that finds its slot empty is a compiler defect.
+static BUFFER_DISPATCH: Hook<crate::object::BufferDispatch> = Hook::empty();
+static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
+static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
+type Uint8Dispatch = unsafe fn(usize, &str, &[f64]) -> Option<f64>;
+pub(crate) fn buffer_dispatch() -> crate::object::BufferDispatch {
+    BUFFER_DISPATCH.installed()
+}
+pub(crate) fn uint8_dispatch() -> Uint8Dispatch {
+    UINT8_DISPATCH.installed()
+}
+/// Runs while the realm is built, in every program.
+pub(crate) fn typed_array_proto_methods(proto: *mut crate::object::ObjectHeader) {
+    // Unit tests have no link step, and `Hook::get`'s fallback there installs
+    // every feature before the realm exists.
+    #[cfg(test)]
+    install_byte_dispatch();
+    if let Some(install) = TYPED_ARRAY_PROTO.peek() {
+        install(proto);
+    }
+}
+pub(crate) fn install_byte_dispatch() {
+    crate::perry_install_once!({
+        BUFFER_DISPATCH.set(crate::object::dispatch_installed_buffer_method);
+        UINT8_DISPATCH
+            .set(crate::object::typed_array_proto_thunks::dispatch_installed_uint8_method);
+        TYPED_ARRAY_PROTO
+            .set(crate::object::typed_array_proto_thunks::install_typed_array_proto_methods);
+    });
 }
 pub(crate) fn install() {
     crate::perry_install_once!({
@@ -629,6 +685,9 @@ pub(crate) fn install() {
         TO_NUMBER.set(crate::typedarray::species::to_number);
         TYPED_ARRAY_FAST_INDEX_GET.set(crate::typedarray::typed_array_fast_index_get);
         TYPED_ARRAY_FAST_INDEX_SET.set(crate::typedarray::typed_array_fast_index_set);
+        TYPED_ARRAY_FAST_INDEX_GET_CELL.set(crate::typedarray::typed_array_fast_index_get_cell);
+        TYPED_ARRAY_FAST_INDEX_SET_CELL.set(crate::typedarray::typed_array_fast_index_set_cell);
+        TYPED_ARRAY_SET_ELEMENT.set(crate::typedarray::typed_array_set_element);
         TYPED_ARRAY_FROM_SOURCE_RAW_VALUES
             .set(crate::typedarray::typed_array_from_source_raw_values);
         TYPED_ARRAY_TO_ARRAY.set(crate::typedarray::typed_array_to_array);

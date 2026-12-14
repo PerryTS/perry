@@ -115,8 +115,7 @@ define_class!(
                         // around the user closure so any `state.set` inside it
                         // doesn't echo back to setStringValue and reset the
                         // user's cursor / selection. See #1198.
-                        let binding = crate::state::TEXTFIELD_TO_BINDING
-                            .with(|m| m.borrow().get(&tf_handle).cloned());
+                        let binding = perry_ui::reactive::textfield_binding(tf_handle);
                         if let Some(ref b) = binding {
                             b.suppress.set(true);
                         }

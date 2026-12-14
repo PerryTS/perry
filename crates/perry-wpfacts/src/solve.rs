@@ -51,6 +51,7 @@ mod json_pos;
 pub(crate) mod json_rt;
 mod shaped_keys;
 pub(crate) mod strs;
+pub(crate) mod strs_span;
 mod virt;
 
 // Property-key ranges come from value deltas, not source annotations. Keep
@@ -166,9 +167,33 @@ impl Model {
         }
         self.add_tokens_v(n, Tokens::Slice(toks), prim, strs, syms);
     }
-    /// Past one of the precise solve's deterministic bounds: work, nodes or
-    /// points-to entries. Each selects the finite fallback (the owner of the
-    /// graph regenerates it), instead of a program without facts.
+
+    /// `add_sy` for a delivery along a copy edge: `sdelta` as in
+    /// `add_tokens_vd`.
+    #[track_caller]
+    #[inline(always)]
+    pub(crate) fn add_syd(
+        &mut self,
+        n: NodeId,
+        toks: &[Tok],
+        prim: u16,
+        strs: StrSet,
+        sdelta: Option<&[Atom]>,
+        syms: StrSet,
+    ) {
+        #[cfg(test)]
+        if self.packet_emit(crate::summary::packet::Emission::Seed(
+            n,
+            toks.to_vec(),
+            prim,
+        )) {
+            return;
+        }
+        self.add_tokens_vd(n, Tokens::Slice(toks), prim, strs, sdelta, syms);
+    }
+    /// Past one of the solve's explicit deterministic limits (default none):
+    /// work, nodes or points-to entries. The compile then fails
+    /// (`Model::bound_error`); there is no cheaper mode.
     pub(crate) fn work_exceeded(&self) -> bool {
         (self.max_work != 0 && self.work_total() > self.max_work)
             || (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
@@ -209,8 +234,33 @@ impl Model {
         )
     }
 
-    /// Stop the precise graph. Its owner regenerates from the semantic
-    /// inputs after dropping the graph, including pending notifications.
+    /// The one-line error of a solve stopped at an explicit limit: the
+    /// pass, the limit, what it reached, and the variable that sets it.
+    pub(crate) fn bound_error(&self, pass: &str, t0: std::time::Instant) -> String {
+        let work_knob = if pass == "activation pass" {
+            "PERRY_DYNAMIC_REACH_MAX_WORK / PERRY_FACTS_MAX_WORK"
+        } else {
+            "PERRY_FACTS_MAX_WORK"
+        };
+        let mut knobs = Vec::new();
+        if self.max_work != 0 && self.work_total() > self.max_work {
+            knobs.push(work_knob);
+        }
+        if (self.max_nodes != 0 && self.nodes.len() > self.max_nodes)
+            || (self.max_pts != 0 && self.pts_entries > self.max_pts)
+        {
+            knobs.push("PERRY_FACTS_MAX_PTS");
+        }
+        format!(
+            "wpfacts {pass} stopped at an explicit limit: {} ({:.0} ms); the limit is set by {}; unset it to run the analysis to its fixpoint",
+            self.bound_reason(),
+            t0.elapsed().as_secs_f64() * 1000.0,
+            knobs.join(", ")
+        )
+    }
+
+    /// Stop the graph at an explicit limit; the compile fails
+    /// (`Model::bound_error`).
     pub(crate) fn past_work_bound(&mut self) -> bool {
         let over = self.work_exceeded();
         if over {
@@ -242,9 +292,24 @@ impl Model {
         strs: StrSet,
         syms: StrSet,
     ) {
+        self.add_tokens_vd(n, toks, prim, strs, None, syms);
+    }
+
+    /// `add_tokens_v`; `sdelta`: the atoms `strs` gained since the source's
+    /// last delivery to `n` (`Model::join_strs_delta`).
+    #[track_caller]
+    pub(super) fn add_tokens_vd(
+        &mut self,
+        n: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+        strs: StrSet,
+        sdelta: Option<&[Atom]>,
+        syms: StrSet,
+    ) {
         #[cfg(any(test, debug_assertions))]
         assert!(
-            !self.nodes[n as usize].const_src,
+            !self.nodes[n as usize].const_src(),
             "R-CONST-SRC: a value added into constant source node {n} ({})",
             self.labels[n as usize]
         );
@@ -281,7 +346,7 @@ impl Model {
                             v.push(t);
                         }
                     }
-                    self.nodes[n as usize].dropped = true;
+                    self.nodes[n as usize].set_dropped(true);
                     Some(v)
                 }
                 false => None,
@@ -338,7 +403,7 @@ impl Model {
         // out, it never floods the unit. Without ⊤ it is delivered as before.
         if !later.is_empty() {
             if top_new || node.pts.contains_tok(TOP) {
-                node.dropped = true;
+                node.set_dropped(true);
                 if self.ledger.is_some() || self.k3_held.is_some() {
                     ledger_gone = std::mem::take(&mut later);
                 }
@@ -362,6 +427,7 @@ impl Model {
         // ⊤ arrived: a member listed before it and escaped since is that ⊤
         // now, and leaves the set (rebuilt) and the node's delta.
         if top_new {
+            self.set_top_holder(n);
             if self.ledger.is_some() || self.k3_held.is_some() {
                 let gone: Vec<Tok> = self.nodes[n as usize]
                     .pts
@@ -388,7 +454,7 @@ impl Model {
             self.pending
                 .retain(&mut node.delta, |t| !escaped_beside_top(esc, pm, ab, t));
             if node.pts.len() != before {
-                node.dropped = true;
+                node.set_dropped(true);
                 self.charge_work(before as u64);
             }
         }
@@ -440,28 +506,28 @@ impl Model {
         }
         // A Number brings its interval: the delivering edge's, else ⊤. A
         // rule's result takes its interval from the rule only.
-        if prim & prim::NUM != 0 && !node.ruled {
+        if prim & prim::NUM != 0 && !node.ruled() {
             changed |= grow_range(node, iv.num);
-            if iv.frac && !node.frac {
-                node.frac = true;
-                node.drange = true;
+            if iv.frac && !node.frac() {
+                node.set_frac(true);
+                node.set_drange(true);
                 changed = true;
             }
         }
         // A String brings its code interval the same way.
-        if prim & prim::STR != 0 && !node.cruled {
+        if prim & prim::STR != 0 && !node.cruled() {
             changed |= grow_crange(node, iv.chr);
         }
         if prim & prim::STR != 0 {
             let strs = if strs == STRS_NONE { STRS_TOP } else { strs };
-            if self.prov.is_some() {
-                let old = self.nodes[n as usize].strs;
-                if self.join_strs(n, strs) {
-                    changed = true;
-                    self.why_strs(n, old, std::panic::Location::caller());
-                }
-            } else {
-                changed |= self.join_strs(n, strs);
+            let old = self.nodes[n as usize].strs;
+            let grew = match sdelta {
+                Some(d) => self.join_strs_delta(n, strs, d),
+                None => self.join_strs(n, strs),
+            };
+            changed |= grew;
+            if grew && self.prov.is_some() {
+                self.why_strs(n, old, std::panic::Location::caller());
             }
         }
         // Rule SYM-ID: a Symbol brings its identities (none known: any).
@@ -470,8 +536,8 @@ impl Model {
             changed |= self.join_syms(n, syms);
         }
         let node = &mut self.nodes[n as usize];
-        if changed && !node.in_wl {
-            node.in_wl = true;
+        if changed && !node.in_wl() {
+            node.set_in_wl(true);
             self.wl.push_back(n);
         }
     }
@@ -600,8 +666,21 @@ impl Model {
     /// on ⊤, a native handing a value to unknown code): it may throw anything
     /// it holds there.
     #[track_caller]
-    pub fn raise_top(&mut self, region: NodeId, from: NodeId, why: &'static str) {
-        if region == u32::MAX || self.nodes[region as usize].pts.contains_tok(TOP) {
+    pub(crate) fn raise_top(
+        &mut self,
+        region: NodeId,
+        from: NodeId,
+        why: &'static str,
+        bound: Option<crate::family_reach::TopBound>,
+    ) {
+        if region == u32::MAX {
+            return;
+        }
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
+        }
+        if self.nodes[region as usize].pts.contains_tok(TOP) {
             return;
         }
         let saved = (self.cur_src, self.cur_why);
@@ -737,8 +816,38 @@ impl Model {
 
     /// Seed ⊤ into `n` as an ORIGIN (not a propagation): `why` names the
     /// unmodeled thing; only interned in explain mode (diagnostics).
+    /// R-TOP-HOLDS: an origin no rule bounds (`family_reach::top_origin`).
     #[track_caller]
     pub fn add_top(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
+        crate::family_reach::top_origin(self, None, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, None) {
+            let w = why(self);
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
+            return self.add_top_seed(n, move |_| w);
+        }
+        self.add_top_seed(n, why);
+    }
+
+    /// `add_top` for an origin whose values `bound` bounds (R-TOP-HOLDS;
+    /// `None`: no rule bounds them).
+    #[track_caller]
+    pub(crate) fn add_top_bounded(
+        &mut self,
+        n: NodeId,
+        bound: Option<crate::family_reach::TopBound>,
+        why: impl FnOnce(&Self) -> String,
+    ) {
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            let w = why(self);
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), &w);
+            return self.add_top_seed(n, move |_| w);
+        }
+        self.add_top_seed(n, why);
+    }
+
+    #[track_caller]
+    fn add_top_seed(&mut self, n: NodeId, why: impl FnOnce(&Self) -> String) {
         if self.stop_top.is_some() && !self.explain && self.diagnostic.is_none() {
             // `add_top_inner` without diagnostics, the origin's name kept
             // for `top_created`.
@@ -834,8 +943,22 @@ impl Model {
     /// a named one (`top_val`), so the creation is reported with its origin.
     #[track_caller]
     pub fn top_src(&mut self, why: &str) -> NodeId {
+        self.top_src_bounded(why, None)
+    }
+
+    /// `top_src` for an origin whose values `bound` bounds (R-TOP-HOLDS).
+    #[track_caller]
+    pub(crate) fn top_src_bounded(
+        &mut self,
+        why: &str,
+        bound: Option<crate::family_reach::TopBound>,
+    ) -> NodeId {
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
+        }
         if self.stop_top.is_some() {
-            return self.top_val(why);
+            return self.top_val_seed(why);
         }
         self.top_tok_node
     }
@@ -843,6 +966,25 @@ impl Model {
     /// A node holding only ⊤ (all kinds) for one named unmodeled origin.
     #[track_caller]
     pub fn top_val(&mut self, why: &str) -> NodeId {
+        self.top_val_bounded(why, None)
+    }
+
+    /// `top_val` for an origin whose values `bound` bounds (R-TOP-HOLDS).
+    #[track_caller]
+    pub(crate) fn top_val_bounded(
+        &mut self,
+        why: &str,
+        bound: Option<crate::family_reach::TopBound>,
+    ) -> NodeId {
+        crate::family_reach::top_origin(self, bound, std::panic::Location::caller());
+        if crate::family_reach::want_unbounded_why(self, bound) {
+            crate::family_reach::note_unbounded_why(self, std::panic::Location::caller(), why);
+        }
+        self.top_val_seed(why)
+    }
+
+    #[track_caller]
+    fn top_val_seed(&mut self, why: &str) -> NodeId {
         if crate::unksrc::on() {
             crate::unksrc::note("topval", why, u32::MAX, self.cur_fn as u32);
         }
@@ -874,7 +1016,7 @@ impl Model {
         {
             self.nodes[n as usize].intrinsic_top = Some(why.to_owned());
         }
-        self.add_top(n, |_| why.to_string());
+        self.add_top_seed(n, |_| why.to_string());
         self.add_prim(n, prim::ALL);
         self.top_vals.insert(why.to_string(), n);
         n
@@ -925,6 +1067,13 @@ impl Model {
         mut c: Cons,
         frame: Option<Box<(Cons, builtins::DeclaredArm)>>,
     ) {
+        // R-B1-CONV: the read's node is converted before any value reaches it.
+        if let Cons::IdxLoad {
+            dst, conv: true, ..
+        } = c
+        {
+            self.conv_reads.insert(dst);
+        }
         // THROW-EXTENT: a protocol call a native requests runs during that
         // native's call (`Model::extent_region`).
         if let Cons::Implicit { region, .. } = &mut c {
@@ -1044,13 +1193,13 @@ impl Model {
             // seeds) is subsumed.
             let d = &mut self.nodes[dst as usize];
             if matches!(op, RangeOp::SClip(_)) {
-                if !d.cruled {
-                    d.cruled = true;
+                if !d.cruled() {
+                    d.set_cruled(true);
                     d.crange = Iv::EMPTY;
                     d.csteps = 0;
                 }
-            } else if !d.ruled {
-                d.ruled = true;
+            } else if !d.ruled() {
+                d.set_ruled(true);
                 d.range = Iv::EMPTY;
                 d.rsteps = 0;
             }

@@ -579,7 +579,7 @@ impl Engine {
                     || (0x0EC0..=0x0EC4).contains(&v)
             }
             Engine::Khmer => (0x1780..=0x17B3).contains(&v),
-            Engine::Burmese => (0x1000..=0x102A).contains(&v),
+            Engine::Burmese => ('\u{1000}'..='\u{102A}').contains(&c),
             Engine::Cjk => false,
         }
     }

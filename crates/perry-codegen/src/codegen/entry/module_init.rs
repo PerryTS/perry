@@ -50,6 +50,7 @@ pub(super) fn compile_module_init(
     // re-running the body, leaving the namespace populator's work
     // partially observable. The wrapper sets `done = 1` BEFORE
     // calling the body so the re-entry path returns immediately.
+    let folded_owners = super::folded_owners::define(llmod, module_prefix, cross_module);
     if cross_module.program_has_tla {
         super::async_module::emit_record(llmod, hir, module_prefix, cross_module);
     } else {
@@ -66,11 +67,10 @@ pub(super) fn compile_module_init(
         // belong to the runtime, which numbers the module record there on first
         // evaluation (`js_run_module_init_guarded`), so the record is named by its
         // evaluation order and not by where the linker put the global.
-        if llmod.program_has_worker {
-            llmod.add_internal_thread_local_global(&done_global, I64, "0");
-        } else {
-            llmod.add_internal_global(&done_global, I64, "0");
-        }
+        //
+        // It has external linkage because a module that folded a `const` of
+        // this one reads it (`folded_owners`).
+        llmod.add_module_state_global(&done_global, I64, "0");
         if super::ns_populate::standalone(hir, cross_module) {
             super::ns_populate::declare_guard(llmod, module_prefix);
         }
@@ -95,6 +95,7 @@ pub(super) fn compile_module_init(
                     vec![]
                 },
             );
+            wrap_fn.startup = true;
             if browser_eval {
                 wrap_fn.enable_shadow_frame(1);
             }
@@ -120,6 +121,9 @@ pub(super) fn compile_module_init(
             }
             {
                 let blk = wrap_fn.block_mut(2).unwrap();
+                if let Some(check) = &folded_owners {
+                    blk.call_void(check, &[]);
+                }
                 blk.store(I8, "1", &format!("@{}", done_global));
                 if browser_eval {
                     // Browser V2 evaluation returns the script completion value
@@ -160,6 +164,7 @@ pub(super) fn compile_module_init(
             // Include dependency evaluation in the same failure boundary: a
             // dependency can throw before this module reaches its own body.
             let evaluate_fn = llmod.define_function(&evaluate_name, VOID, vec![]);
+            evaluate_fn.startup = true;
             let _ = evaluate_fn.create_block("entry");
             {
                 let blk = evaluate_fn.block_mut(0).unwrap();
@@ -224,6 +229,20 @@ pub(super) fn compile_module_init(
         &init_name,
         cross_module.app_metadata.module_source_path.as_deref(),
     );
+    // CTEVAL attach (`codegen::cteval`): the module's weak attach flag, which
+    // the image unit sets for an imaged module. The init then runs its
+    // prologue (strings, roots, registrations, namespace) and skips its
+    // statements: the module globals already hold their image values.
+    let cteval_attach = (crate::codegen::cteval::session_active()
+        && !is_entry
+        && !browser_eval
+        && !llmod.program_has_worker
+        && !cross_module.program_has_tla
+        && hir.async_init_function.is_none())
+    .then(|| crate::codegen::cteval::attach_flag(module_prefix));
+    if let Some(flag) = &cteval_attach {
+        llmod.add_weak_global(flag, I8, "0");
+    }
     let ic_base = llmod.ic_counter;
     let buffer_alias_scopes = llmod.buffer_alias_scope_allocator();
     // A browser V2 body returns its script completion value to the host.
@@ -241,6 +260,7 @@ pub(super) fn compile_module_init(
             vec![]
         },
     );
+    init_fn.startup = true;
     // Keep the body symbol available to the legacy direct-body worker path.
     // Worker programs use the guarded wrapper, whose state is per thread.
     init_fn.linkage = "external".to_string();
@@ -259,6 +279,9 @@ pub(super) fn compile_module_init(
         // strings init), so by the time user code in any module
         // executes, every module's strings are alive.
         blk.call_void(&strings_init_name, &[]);
+        if let Some(check) = folded_owners.filter(|_| cross_module.program_has_tla) {
+            blk.call_void(&check, &[]);
+        }
     }
     // Same boundary as the entry-module main: hoisted post-init
     // setup must run AFTER the strings init populates module
@@ -375,6 +398,7 @@ pub(super) fn compile_module_init(
         program_has_worker: cross_module.program_has_worker,
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
+        performance_now_is_clock: cross_module.performance_now_is_clock,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: init_fn,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -510,11 +534,13 @@ pub(super) fn compile_module_init(
         fixed_generator_funcs: &cross_module.fixed_generator_funcs,
         async_step_closures: &cross_module.async_step_closures,
         funcs_reading_dynamic_this: &cross_module.funcs_reading_dynamic_this,
+        funcs_counting_arguments: &cross_module.funcs_counting_arguments,
         type_aliases: &cross_module.type_aliases,
         imported_func_param_counts: &cross_module.imported_func_param_counts,
         imported_func_has_rest: &cross_module.imported_func_has_rest,
         imported_func_synthetic_arguments: &cross_module.imported_func_synthetic_arguments,
         imported_func_rest_and_arguments: &cross_module.imported_func_rest_and_arguments,
+        imported_func_receivers: &cross_module.imported_func_receivers,
         method_param_counts: &cross_module.method_param_counts,
         method_has_rest: &cross_module.method_has_rest,
         method_has_synthetic_arguments: &cross_module.method_has_synthetic_arguments,
@@ -565,6 +591,12 @@ pub(super) fn compile_module_init(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        nopoll_clone_depth: 0,
+        nopoll_typed: Default::default(),
+        ta_int_cmp_off: false,
+        nopoll_live: Default::default(),
+        nopoll_region_sites: Default::default(),
+        call_free_tier_loops: 0,
         deferred_integer_update_accumulators: HashSet::new(),
         local_slot_reps: HashMap::new(),
         // #7109: this entry body selects canonical i32/u32/Str on the same
@@ -799,12 +831,28 @@ pub(super) fn compile_module_init(
     if self_namespace_populated {
         populate(&mut ctx);
     }
+    let attached = cteval_attach.as_ref().map(|flag| {
+        let set = ctx.block().load(I8, &format!("@{flag}"));
+        let set = ctx.block().icmp_ne(I8, &set, "0");
+        let run = ctx.new_block("cteval.run");
+        let attached = ctx.new_block("cteval.attached");
+        let (run_label, attached_label) = (ctx.block_label(run), ctx.block_label(attached));
+        ctx.block().cond_br(&set, &attached_label, &run_label);
+        ctx.current_block = run;
+        (attached, attached_label)
+    });
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     stmt::lower_top_level_stmts(&mut ctx, &hir.init)
         .with_context(|| format!("lowering init statements of module '{}'", hir.name))?;
     crate::expr::agent_ptr::finish_activation(&mut ctx);
     if hir.async_init_function.is_none() {
         init_static_fields_late(&mut ctx, hir)?;
+    }
+    if let Some((attached, label)) = attached {
+        if !ctx.block().is_terminated() {
+            ctx.block().br(&label);
+        }
+        ctx.current_block = attached;
     }
 
     // Issue #100: populate `@__perry_ns_<module_prefix>` from the

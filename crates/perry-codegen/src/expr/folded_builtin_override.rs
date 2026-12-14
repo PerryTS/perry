@@ -263,6 +263,11 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         };
         return Ok(Some(value));
     }
+    // A callback loop makes the checked entry's admission itself, and an arrow
+    // literal cannot observe when the method is read.
+    if let Some(value) = super::logical_collections::array_callback_loop::try_lower(ctx, expr)? {
+        return Ok(Some(value));
+    }
     // A local receiver (and a fold that captured one) is already in a slot the
     // collector rewrites, so re-lowering it IS the re-read the rooting
     // invariant wants; only a receiver that cannot be evaluated twice needs a
@@ -402,8 +407,7 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
 
 /// The checked entry a folded Array node calls instead of its guard
 /// (#11915), when it has one for its arity, its arguments are order-free
-/// (`args_may_observe_lookup`), and its fold is a plain runtime call (the
-/// captureless `some` loop is inline, and keeps the guard).
+/// (`args_may_observe_lookup`), and its fold is a plain runtime call.
 fn folded_array_entry(
     ctx: &FnCtx<'_>,
     expr: &Expr,
@@ -414,14 +418,9 @@ fn folded_array_entry(
     }
     // A certified sort selects its operation after the method-identity
     // guard. The shared checked entry would erase the HIR certificate and
-    // always call comparator sorting, just as it would erase an inline some.
+    // always call comparator sorting.
     if let Expr::ArraySort { comparator, .. } = expr {
         if super::numeric_order::numeric_order(ctx, comparator).is_some() {
-            return None;
-        }
-    }
-    if let Expr::ArraySome { callback, .. } = expr {
-        if super::logical_collections::captureless_some_callback(ctx, callback).is_some() {
             return None;
         }
     }

@@ -16,47 +16,9 @@
 //! discriminate the snapshot's value directly. Expected outputs are
 //! byte-for-byte `node --experimental-strip-types`.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// Two arrow factories each declaring `class e` with their own captures:
 /// running factory B must not clobber factory A's capture snapshot (A's
@@ -64,7 +26,7 @@ fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
 #[test]
 fn same_class_name_across_factories_keeps_snapshots_separate() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 const makeA = () => {
@@ -100,7 +62,7 @@ console.log("A2:", whoA());
 #[test]
 fn snapshot_refresh_covers_early_returns() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function makeC(flag: boolean) {
@@ -129,7 +91,7 @@ console.log("C-late:", makeC(false)());
 #[test]
 fn mid_body_construct_sees_assignment_after_class_decl() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function f() {
@@ -155,7 +117,7 @@ f();
 #[test]
 fn branch_assignment_refreshes_snapshot() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function g(flag: boolean) {
@@ -186,7 +148,7 @@ g(false);
 #[test]
 fn renamed_class_statics_dispatch_to_renamed_registrant() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 const mkA = () => {

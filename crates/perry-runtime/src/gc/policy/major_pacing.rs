@@ -375,7 +375,7 @@ fn arena_growth_full_escalation_due_inner() -> bool {
 /// named a boundary the collector does not use. A probe that misreports the
 /// quantity it exists to prove is this repo's most expensive recurring bug, so
 /// the fix is one source of truth, not two that match.
-fn major_pacing_escalation_threshold_bytes() -> Option<usize> {
+pub(super) fn major_pacing_escalation_threshold_bytes() -> Option<usize> {
     let (floor_bytes, growth_num) = major_pacing_config();
     let baseline = GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.get());
     // Yield-adaptive: a full that reclaimed almost nothing pushes the next

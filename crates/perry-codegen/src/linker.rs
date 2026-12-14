@@ -577,6 +577,9 @@ fn maybe_rs4gc_preprocess(ll_text: &str, native_roots: bool) -> Result<Option<St
         "native statepoints require an LLVM `opt` binary: set PERRY_LLVM_OPT, \
              install Homebrew LLVM, or put `opt` on PATH",
     )?;
+    // The same non-integral GC address space the in-process compile declares.
+    let gc_text = with_gc_data_layout(ll_text, &opt);
+    let ll_text: &str = &gc_text;
     let passes_arg = format!("-passes={STATEPOINT_REWRITE_PASSES}");
     let mut child = Command::new(&opt)
         .arg(&passes_arg)
@@ -618,7 +621,79 @@ fn maybe_rs4gc_preprocess(ll_text: &str, native_roots: bool) -> Result<Option<St
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    Ok(Some(String::from_utf8(output.stdout)?))
+    // The rewrite has placed every relocation; the root boxes go back to
+    // plain casts before clang optimizes (`inprocess/root_box.rs`). A box
+    // the lowering leaves (an `invoke`) is reported as in-process.
+    let lowered = crate::function::lower_root_boxes_text(&String::from_utf8(output.stdout)?);
+    crate::function::check_root_boxes_left(&crate::function::root_boxes_left_text(&lowered))?;
+    Ok(Some(lowered))
+}
+
+/// The target machine's datalayout with the GC address space declared
+/// non-integral (`ni:1`): a `ptr addrspace(1)` is a GC reference whose bits
+/// may change at any safepoint, so no pass may invent an integer round trip
+/// through it. Targets whose layout already lists non-integral spaces (wasm:
+/// `ni:1:10:20`) keep theirs, with 1 added if missing.
+pub(crate) fn gc_data_layout(layout: &str) -> String {
+    let mut parts: Vec<String> = layout.split('-').map(str::to_string).collect();
+    match parts.iter_mut().find(|p| p.starts_with("ni:")) {
+        Some(ni) if ni[3..].split(':').any(|space| space == "1") => {}
+        Some(ni) => ni.push_str(":1"),
+        None => parts.push("ni:1".to_string()),
+    }
+    parts.join("-")
+}
+
+/// `ll_text` with its datalayout declaring the GC address space non-integral
+/// ([`gc_data_layout`]), for the external `opt`. Front-end text names only
+/// its triple; the layout `opt` would infer for it is read from `opt` itself
+/// (an empty module with that triple). Unchanged when neither is available.
+fn with_gc_data_layout<'a>(ll_text: &'a str, opt: &Path) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    const LAYOUT: &str = "target datalayout = \"";
+    const TRIPLE: &str = "target triple = \"";
+    let quoted = |line: &str, prefix: &str| -> Option<String> {
+        Some(line.strip_prefix(prefix)?.split_once('"')?.0.to_string())
+    };
+    let header = |prefix: &str| ll_text.lines().find(|l| l.starts_with(prefix));
+    if let Some(line) = header(LAYOUT) {
+        let Some(layout) = quoted(line, LAYOUT) else {
+            return Cow::Borrowed(ll_text);
+        };
+        let fixed = gc_data_layout(&layout);
+        if fixed == layout {
+            return Cow::Borrowed(ll_text);
+        }
+        return Cow::Owned(ll_text.replacen(line, &format!("{LAYOUT}{fixed}\""), 1));
+    }
+    let Some(triple_line) = header(TRIPLE) else {
+        return Cow::Borrowed(ll_text);
+    };
+    let inferred = (|| -> Option<String> {
+        let mut child = Command::new(opt)
+            .args(["-S", "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        child
+            .stdin
+            .take()?
+            .write_all(format!("{triple_line}\n").as_bytes())
+            .ok()?;
+        let output = child.wait_with_output().ok()?;
+        let text = String::from_utf8(output.stdout).ok()?;
+        text.lines().find_map(|l| quoted(l, LAYOUT))
+    })();
+    match inferred {
+        Some(layout) => Cow::Owned(ll_text.replacen(
+            triple_line,
+            &format!("{LAYOUT}{}\"\n{triple_line}", gc_data_layout(&layout)),
+            1,
+        )),
+        None => Cow::Borrowed(ll_text),
+    }
 }
 
 /// The LLVM `opt` the statepoint rewrite runs: `PERRY_LLVM_OPT`, then

@@ -253,3 +253,106 @@ fn methods_past_slot_31_get_constfn_births() {
     let special: u64 = (1..32).fold(0, |rep, slot| rep | (3u64 << (2 * slot)));
     assert_eq!(shape.rep, special);
 }
+
+/// R-CLASS-PROTO-IMAGE: a declared class whose prototype content the driver
+/// gave an identity names, in its declaration, the content's key records
+/// (`constructor`, then the members, each with its attribute entry) and their
+/// image key list cell. Without an identity, or outside a permanent image,
+/// the module emits neither and the declaration names null.
+#[test]
+fn a_static_prototype_declaration_names_its_image_key_list() {
+    let hir = module(
+        "/img",
+        "export class Img { next() { return 1; } get size() { return 2; } }",
+        0,
+    );
+    // Static prototype contents are collected for an executable only
+    // (`static_constfn::enabled`); the default options name no output type.
+    let content = crate::module_birth_shapes(
+        &hir,
+        crate::CompileOptions {
+            emit_ir_only: true,
+            output_type: "executable".to_string(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .into_iter()
+    .map(|b| b.shape)
+    .find(|s| matches!(s.proto, BirthProto::Prototype(..)))
+    .expect("a static prototype content");
+    assert_eq!(content.keys, b"constructor\0next\0size\0".to_vec());
+    let BirthProto::Prototype(cid, _) = content.proto else {
+        unreachable!()
+    };
+    let ir = |ids: Vec<(BirthShape, u32)>, unloadable_image: bool| {
+        String::from_utf8(
+            crate::compile_module(
+                &hir,
+                crate::CompileOptions {
+                    emit_ir_only: true,
+                    output_type: "executable".to_string(),
+                    static_shape_ids: ids,
+                    unloadable_image,
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let line = |ir: &str, head: &str| -> Option<String> {
+        ir.lines().find(|l| l.starts_with(head)).map(str::to_owned)
+    };
+    let records = format!("@perry_proto_keys_{cid} = internal constant [3 x ");
+    let decl = format!("@__perry_class_decl_{cid} = ");
+
+    let image = ir(
+        vec![(content.clone(), perry_abi::SHAPE_ID_BASE + 9)],
+        false,
+    );
+    let rec = line(&image, &records).unwrap_or_else(|| panic!("no key records\n{image}"));
+    for (i, (atom, attrs)) in [
+        ("perry_atom_636f6e7374727563746f72", 2),
+        ("perry_atom_6e657874", 2),
+        // A getter: non-enumerable accessor with a get half (2 | 8 | 16).
+        ("perry_atom_73697a65", 26),
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(
+            rec.contains(&format!("ptr @{atom}, i32 {i}, i8 {attrs}, i8 0, ")),
+            "key {i}: {rec}"
+        );
+    }
+    let cell = format!("@perry_proto_keys_{cid}_image_keys = internal global ");
+    let list = line(&image, &cell).unwrap_or_else(|| panic!("no list cell\n{image}"));
+    assert!(
+        list.contains(&format!("!associated !{{ptr @perry_proto_keys_{cid}}}")),
+        "the list lives and dies with its records: {list}"
+    );
+    assert!(
+        line(&image, &format!("@perry_proto_keys_{cid}_image_keys_attrs = ")).is_some(),
+        "non-enumerable keys carry an attribute cell"
+    );
+    let d = line(&image, &decl).expect("declaration");
+    assert!(
+        d.ends_with(&format!(
+            "ptr @perry_proto_keys_{cid}, ptr getelementptr (i8, ptr @perry_proto_keys_{cid}_image_keys, i64 8) }}"
+        )),
+        "{d}"
+    );
+
+    for (what, ir) in [
+        ("no identity", ir(Vec::new(), false)),
+        (
+            "no permanent image",
+            ir(vec![(content, perry_abi::SHAPE_ID_BASE + 9)], true),
+        ),
+    ] {
+        assert!(!ir.contains("@perry_proto_keys_"), "{what}: no records");
+        let d = line(&ir, &decl).expect("declaration");
+        assert!(d.ends_with("ptr null, ptr null }"), "{what}: {d}");
+    }
+}

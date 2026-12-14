@@ -4,52 +4,13 @@
 //! class identity, so the fast path must also honor the prototype invalidation
 //! state before calling the statically resolved method body.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(source: &str) -> String {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.ts");
-    let output = dir.path().join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir.path())
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir.path())
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_in_tempdir;
 
 #[test]
 fn typed_parameter_calls_observe_prototype_mutations() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 class Replaced {
   v = 1;
@@ -109,7 +70,7 @@ console.log("swap-after:", readA(a));
 /// catch a stale exact-receiver optimization fact.
 #[test]
 fn fresh_instances_observe_replaced_prototype_methods() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 class C {
   m() { return "orig"; }
@@ -156,7 +117,7 @@ console.log("helper:", helperFresh.m());
 /// replacement wins over the class vtable.
 #[test]
 fn runtime_wiring_preserves_synthesized_helpers_and_user_override_still_wins() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function* gen() {
   yield 1;

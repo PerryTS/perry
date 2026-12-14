@@ -177,6 +177,7 @@ fn dynamic_new_ir(name: &str, arg: Expr) -> String {
                     callee: Box::new(Expr::LocalGet(0)),
                     args: vec![arg],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
         ],

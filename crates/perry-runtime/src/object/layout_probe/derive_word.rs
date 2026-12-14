@@ -69,18 +69,25 @@ pub(super) unsafe fn derive_word(rec: &ShapeRecord) -> u64 {
     // (`POSBOUND` is 0 for a list with optional keys, which the probe reads as holes): a
     // key stored at another slot than its position, or at its position past
     // the bound.
+    // A function family record is always indexed: its entries are [`INFO_ENTRY`].
+    let info = rec.object_kind().is_function_layout();
     let slotted = |i: usize| match canon[i] {
         (w, Some(_), false) if w == *words.add(i) => inline_slot(rec, keys, i as u32),
+        _ => None,
+    };
+    // A data key stored past the inline slots ([`SPILL_LOAD`]): recorded by
+    // a list indexed for another reason, never a reason to index one. A
+    // function family record's entries stay [`INFO_ENTRY`].
+    let spilled = |i: usize| match canon[i] {
+        (w, Some(_), false) if !info && w == *words.add(i) => spill_slot(rec, keys, i as u32),
         _ => None,
     };
     let unbounded = |i: usize| {
         i as u32 >= rec.position_bound_raw()
             && (direct_position(rec, keys, i as u32) || slotted(i).is_some())
     };
-    // A function family record is always indexed: its entries are [`INFO_ENTRY`].
     // POSBOUND's raw loads cannot serve an encoded slot. The index already
     // expresses which other slots can be loaded or written directly.
-    let info = rec.object_kind().is_function_layout();
     if count <= SCAN_KEYS
         && !aliased
         && checked == 0
@@ -95,6 +102,9 @@ pub(super) unsafe fn derive_word(rec: &ShapeRecord) -> u64 {
     // but a few keys, and only those continue to the collision loop
     // (`indexed::continued`, out of line). A list's index is derived once and
     // shared by every receiver of the record.
+    // A function-layout list holds runtime atoms under their own words, the
+    // precondition of its one reader (`own_store::family_list_position`).
+    debug_assert!(!info || (!aliased && canon.iter().all(|&(_, h, text)| h.is_some() && !text)));
     let buckets = (count as usize * 4).next_power_of_two();
     // The blocking entries' hashes (`KeyIndex::blocks`), every one of them.
     let mut blocking: Vec<u64> = Vec::new();
@@ -176,8 +186,13 @@ pub(super) unsafe fn derive_word(rec: &ShapeRecord) -> u64 {
         *out.add(i) = match canon[i] {
             (_, Some(h), true) => h,
             (w, _, _) if w != *words.add(i) => w,
+            // A function-layout record's entries load nothing: the word is
+            // the key itself, which its one reader compares
+            // (`own_store::family_list_position`).
+            (w, _, _) if info => w,
             _ => match slotted(i) {
                 Some(slot) => u64::from(slot),
+                None if spilled(i).is_some() => u64::from(spilled(i).unwrap_or(0) | SPILL_LOAD),
                 None if !accessor_slots.is_empty() => accessor_slotted(i).unwrap_or(0),
                 None => 0,
             },
@@ -208,8 +223,9 @@ pub(super) unsafe fn derive_word(rec: &ShapeRecord) -> u64 {
         }
         let alias = canon[i].0 != *words.add(i);
         let direct = direct_position(rec, keys, i as u32);
-        let slot_entry = !direct && slotted(i).is_some();
-        let write = (direct || slot_entry) && store_plain(i);
+        let inline = !direct && slotted(i).is_some();
+        let slot_entry = inline || (!direct && spilled(i).is_some());
+        let write = (direct || inline) && store_plain(i);
         *slots.add(b) = i as u32
             | if *text { TEXT_ENTRY } else { 0 }
             | if alias { ALIAS_ENTRY } else { 0 }

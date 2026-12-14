@@ -1,0 +1,1 @@
+`perry-abi` unit-tests its pure encoders (array birth headers, GC scan plans, atom hashes, fill-birth capacity, callable header classification, closure capture counts, canonical key words) in its own crate, so a regression fails in seconds instead of only after a `perry-runtime` rebuild or a parity run.

@@ -286,3 +286,56 @@ fn create_server_request_headers_are_the_getter_dictionary() {
         "{agent:?}"
     );
 }
+
+/// The members `node:net` and `node:http` install on `net.Server.prototype`
+/// and `http.Server.prototype` are declared: a read of each finds a value,
+/// never only the `undefined` of an absent key, and a call of `address()`
+/// returns. Absent, `addr` held nothing, so a binding that also held an
+/// `undefined` was proven nullish-or-Boolean and an object tested falsy.
+#[test]
+fn http_server_prototype_members_are_present() {
+    let pf = facts(
+        r#"
+        import * as http from "node:http";
+        class Result {
+            addr: any; closed: any; listening: any; close: any; connections: any;
+            closeAll: any; closeIdle: any; setTimeout: any; ref: any; unref: any;
+        }
+        const result = new Result();
+        const server = http.createServer();
+        result.addr = server.address();
+        result.listening = server.listening;
+        result.close = server.close;
+        result.connections = server.getConnections;
+        result.closeAll = server.closeAllConnections;
+        result.closeIdle = server.closeIdleConnections;
+        result.setTimeout = server.setTimeout;
+        result.ref = server.ref;
+        result.unref = server.unref;
+        result.closed = server.close();
+        console.log(result);
+    "#,
+    );
+    let result = tmpl(&pf, "Result");
+    for key in [
+        "addr",
+        "closed",
+        "listening",
+        "close",
+        "connections",
+        "closeAll",
+        "closeIdle",
+        "setTimeout",
+        "ref",
+        "unref",
+    ] {
+        let k = &field(result, key).kind;
+        assert!(
+            k.top
+                || !k.objs.is_empty()
+                || k.funcs + k.builtin_objs > 0
+                || k.prims & !crate::model::prim::UNDEF != 0,
+            "{key} reads absent: {k:?}"
+        );
+    }
+}

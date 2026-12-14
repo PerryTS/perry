@@ -156,6 +156,13 @@ extern "C" fn iterator_constructor_getter_thunk(
     closure: *const ClosureHeader,
     _this: JsThis,
 ) -> f64 {
+    let bound = crate::closure::js_closure_get_capture_f64(closure, 0);
+    if JSValue::from_bits(bound.to_bits()).is_pointer() {
+        return bound;
+    }
+    // `%Iterator%` is unborn: this read observes it, and its birth binds the
+    // getter (`bind_constructor`).
+    crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Iterator);
     crate::closure::js_closure_get_capture_f64(closure, 0)
 }
 

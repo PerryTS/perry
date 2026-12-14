@@ -16,6 +16,5 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::background::scan_background_gc_roots(visitor);
     crate::media_playback::scan_media_playback_gc_roots(visitor);
     crate::notifications::scan_notifications_gc_roots(visitor);
-    crate::state::scan_state_gc_roots(visitor);
     crate::tree::scan_tree_gc_roots(visitor);
 }

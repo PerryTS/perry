@@ -181,7 +181,9 @@ const MAX_CALL_SITE_CHECKS: usize = 8;
 /// into every iteration.
 ///
 /// The check is a new block in front of the calling block: its predecessors
-/// branch to the check, which falls through into it. The calling block keeps
+/// branch to the check, which falls through into it. Its overflow arm ends in
+/// `unreachable` like the entry check's: the body's values exist here, and an
+/// arm that branched back would keep them live across the overflow call. The calling block keeps
 /// its name, its place and every instruction but its leading phis, which
 /// move to the check's first block (its predecessors are theirs).
 ///
@@ -256,7 +258,7 @@ fn move_check_to_call_sites(ctx: &mut FnCtx<'_>, site: &GuardSite, safe: &dyn Fn
         ctx.func.blocks_mut()[check_idx].insts_mut().extend(phis);
         let saved = ctx.current_block;
         ctx.current_block = check_idx;
-        let _ = emit_check(ctx, Arm::RejoinsTheCall);
+        let _ = emit_check(ctx, Arm::EndsHere);
         if !ctx.block().is_terminated() {
             ctx.block().br(&target);
         }
@@ -481,7 +483,10 @@ pub(crate) fn emit_stack_guard_before_clone_call(ctx: &mut FnCtx<'_>, callee: &s
 /// How the overflow arm ends (module docs).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Arm {
-    /// `unreachable`: nothing live across the call (a body's entry).
+    /// `unreachable`: nothing live across the call (a body's entry, and the
+    /// check in front of a calling block). `js_stack_overflow` does not
+    /// return, so a value of the body computed from a root's bits is never
+    /// live across its statepoint.
     EndsHere,
     /// `br` back to the checked call, keeping the clone's leaf path
     /// shrink-wrappable.

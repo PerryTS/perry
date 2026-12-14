@@ -1,0 +1,1 @@
+- Runtime: WeakMap and WeakSet instances created before their family is born see Object.prototype members again (#16494).

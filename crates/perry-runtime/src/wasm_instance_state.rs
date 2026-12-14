@@ -9,21 +9,22 @@ static VTABLE: crate::native_payload::PayloadVTable = crate::native_payload::Pay
     stream: None,
 };
 unsafe extern "C" fn drop_state(resource: *mut c_void, _hint: *mut c_void) {
-    drop(Box::from_raw(resource.cast::<MemorySpan>()));
+    drop(Box::from_raw(resource.cast::<u8>()));
 }
+/// Slots of the context's bag.
+const IMPORTS: u32 = 0;
+/// The Memory objects of the instance's memory index space, by index.
+const MEMORIES: u32 = 1;
+/// The contexts this one can pass control or function references to.
+const LINKS: u32 = 2;
 pub(crate) fn new(imports: f64) -> f64 {
     let _no_move = crate::gc::GcSuppressScope::new();
     unsafe {
         let bag = crate::array::js_array_alloc_with_length(3);
-        crate::array::js_array_set_f64(bag, 0, imports);
+        crate::array::js_array_set_f64(bag, IMPORTS, imports);
+        // The payload only marks the cell as a context.
         let cell = crate::native_handle::native_handle_new_rust_payload(
-            Box::into_raw(Box::new(MemorySpan {
-                instance: 0,
-                data: 0,
-                len: 0,
-                rebound: false,
-            }))
-            .cast(),
+            Box::into_raw(Box::new(0u8)).cast(),
             TYPE_ID,
             &VTABLE,
             "Perry.Wasm.InstanceState",
@@ -33,10 +34,6 @@ pub(crate) fn new(imports: f64) -> f64 {
             cell as usize,
             std::ptr::addr_of_mut!((*cell).owner) as usize,
             crate::value::js_nanbox_pointer(bag as i64).to_bits(),
-        );
-        crate::native_handle::native_handle_set_external_bytes(
-            cell,
-            std::mem::size_of::<MemorySpan>(),
         );
         crate::value::js_nanbox_pointer(cell as i64)
     }
@@ -56,13 +53,6 @@ unsafe fn cell(context: f64) -> Option<*mut NativeHandleHeader> {
     }
     (!crate::native_handle::native_handle_rust_payload_ptr(cell, TYPE_ID).is_null()).then_some(cell)
 }
-#[derive(Clone, Copy)]
-pub(crate) struct MemorySpan {
-    pub instance: usize,
-    pub data: usize,
-    pub len: usize,
-    pub rebound: bool,
-}
 fn load(context: f64, slot: u32) -> f64 {
     unsafe {
         let Some(cell) = cell(context) else {
@@ -76,16 +66,7 @@ fn load(context: f64, slot: u32) -> f64 {
     }
 }
 pub(crate) fn imports(token: u64) -> f64 {
-    load(crate::value::js_nanbox_pointer(token as i64), 0)
-}
-pub(crate) fn buffer(context: f64) -> f64 {
-    load(context, 1)
-}
-pub(crate) fn memory(context: f64) -> f64 {
-    load(context, 2)
-}
-pub(crate) fn set_memory(context: f64, memory: f64) {
-    store(context, 2, memory);
+    load(crate::value::js_nanbox_pointer(token as i64), IMPORTS)
 }
 fn store(context: f64, slot: u32, value: f64) {
     let _no_move = crate::gc::GcSuppressScope::new();
@@ -95,23 +76,90 @@ fn store(context: f64, slot: u32, value: f64) {
         crate::array::js_array_set_f64(bag as *mut crate::array::ArrayHeader, slot, value);
     }
 }
-pub(crate) fn set_buffer(context: f64, buffer: f64) {
-    store(context, 1, buffer);
+/// The array in `slot` of the context's bag, if the context has one yet.
+fn list(context: f64, slot: u32) -> Option<*mut crate::array::ArrayHeader> {
+    let list = JSValue::from_bits(load(context, slot).to_bits());
+    list.is_pointer()
+        .then(|| list.as_pointer::<crate::array::ArrayHeader>() as *mut _)
 }
-pub(crate) fn memory_span(context: f64) -> Option<MemorySpan> {
-    unsafe {
-        Some(
-            *crate::native_handle::native_handle_rust_payload_ptr(cell(context)?, TYPE_ID)
-                .cast::<MemorySpan>(),
-        )
-    }
+fn list_len(context: f64, slot: u32) -> usize {
+    list(context, slot).map_or(0, |list| crate::array::js_array_length(list) as usize)
 }
-pub(crate) fn set_memory_span(context: f64, span: MemorySpan) {
-    unsafe {
-        let cell = cell(context).expect("live Wasm instance context");
-        *crate::native_handle::native_handle_rust_payload_ptr(cell, TYPE_ID).cast::<MemorySpan>() =
-            span;
+fn push(context: f64, slot: u32, value: f64) {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let list = list(context, slot).unwrap_or_else(|| crate::array::js_array_alloc(0));
+    let list = crate::array::js_array_push_f64(list, value);
+    store(context, slot, crate::value::js_nanbox_pointer(list as i64));
+}
+/// How many indices of the instance's memory index space the context holds.
+pub(crate) fn memory_count(context: f64) -> usize {
+    list_len(context, MEMORIES)
+}
+/// The Memory object at `index` of the instance's memory index space.
+pub(crate) fn memory(context: f64, index: usize) -> Option<f64> {
+    let memories = list(context, MEMORIES)?;
+    if index >= memory_count(context) {
+        return None;
     }
+    let memory = crate::array::js_array_get_f64(memories, index as u32);
+    JSValue::from_bits(memory.to_bits())
+        .is_pointer()
+        .then_some(memory)
+}
+/// Record the Memory object at `index`.
+pub(crate) fn set_memory(context: f64, index: usize, memory: f64) {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    while memory_count(context) <= index {
+        push(
+            context,
+            MEMORIES,
+            f64::from_bits(crate::value::TAG_UNDEFINED),
+        );
+    }
+    let memories = list(context, MEMORIES).expect("just filled");
+    crate::array::js_array_set_f64(memories, index as u32, memory);
+}
+fn has_link(context: f64, other: f64) -> bool {
+    list(context, LINKS).is_some_and(|links| {
+        (0..list_len(context, LINKS)).any(|index| {
+            crate::array::js_array_get_f64(links, index as u32).to_bits() == other.to_bits()
+        })
+    })
+}
+/// Two instances (or an instance and a table) share a function, a table or a
+/// global, so wasm code of either can come to run code of the other: a call
+/// passes function references both ways.
+pub(crate) fn link(a: f64, b: f64) {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    if a.to_bits() == b.to_bits()
+        || unsafe { cell(a).is_none() || cell(b).is_none() }
+        || has_link(a, b)
+    {
+        return;
+    }
+    push(a, LINKS, b);
+    push(b, LINKS, a);
+}
+/// Every context whose code a call into one of `contexts` can run, `contexts`
+/// included. The caller keeps the collector from moving anything.
+pub(crate) fn reachable(contexts: Vec<f64>) -> Vec<f64> {
+    let mut seen = std::collections::HashSet::new();
+    let mut found = contexts;
+    found.retain(|context| unsafe { cell(*context).is_some() } && seen.insert(context.to_bits()));
+    let mut next = 0;
+    while next < found.len() {
+        let context = found[next];
+        next += 1;
+        if let Some(links) = list(context, LINKS) {
+            for index in 0..list_len(context, LINKS) {
+                let other = crate::array::js_array_get_f64(links, index as u32);
+                if seen.insert(other.to_bits()) {
+                    found.push(other);
+                }
+            }
+        }
+    }
+    found
 }
 pub(crate) fn attach(owner: f64, context: f64) {
     let _no_move = crate::gc::GcSuppressScope::new();

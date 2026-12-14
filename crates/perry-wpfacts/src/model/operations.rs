@@ -98,7 +98,7 @@ impl Model {
             return true;
         };
         let n = &self.nodes[k as usize];
-        n.dropped || !n.pts.is_empty() || n.prim & (prim::STR | prim::SYMBOL) != 0
+        n.dropped() || !n.pts.is_empty() || n.prim & (prim::STR | prim::SYMBOL) != 0
     }
 
     /// Record a write under `key` (`None`: a definition or prototype change
@@ -369,11 +369,16 @@ impl Model {
         }
         let a = self.fresh_atom(label);
         self.internal_atoms.insert(label.to_owned(), a);
+        let i = a as usize;
+        if self.atom_internal.len() <= i {
+            self.atom_internal.resize(i + 1, false);
+        }
+        self.atom_internal[i] = true;
         a
     }
 
     pub(crate) fn is_internal_atom(&self, a: Atom) -> bool {
-        self.internal_atoms.get(&self.atoms[a as usize]) == Some(&a)
+        self.atom_internal.get(a as usize).copied().unwrap_or(false)
     }
 
     fn fresh_atom(&mut self, s: &str) -> Atom {
@@ -440,6 +445,13 @@ impl Model {
     /// Program stores stay exact (PSTORE, `native_written`).
     pub(crate) fn unseen_builtin_writer(&self) -> bool {
         self.realm_held && (self.unit_mode || self.unseen_module_runs)
+    }
+
+    /// Interpreted code may run: the interpreter is linked and a site may
+    /// start it (the condition of `ProgramFacts::interp`). Whatever it
+    /// writes onto a global namespace is outside every solve.
+    pub(crate) fn interp_reachable(&self) -> bool {
+        self.interp_linked && (self.interp_runs || self.dyn_eval.is_some() || self.top_calls > 0)
     }
 
     /// Code other than the program and the runtime may name the realm: per
@@ -605,7 +617,7 @@ impl Model {
         }
         if let Some(k) = shared {
             self.native_site_nodes.insert(k, id);
-            self.nodes[id as usize].native_shared = true;
+            self.nodes[id as usize].set_native_shared(true);
         }
         id
     }
@@ -673,7 +685,7 @@ impl Model {
     /// caller's run).
     pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
         let node = &mut self.nodes[n as usize];
-        if !node.native_shared {
+        if !node.native_shared() {
             node.frame = frame;
         }
     }
@@ -828,7 +840,7 @@ impl Model {
         {
             self.packet_scope = scope;
         }
-        self.nodes[n as usize].const_src = true;
+        self.nodes[n as usize].set_const_src(true);
         n
     }
 
@@ -839,7 +851,7 @@ impl Model {
     /// other reader of that value shares.
     pub(crate) fn own_call_operands(&mut self, mut cs: CallSite) -> CallSite {
         let own = |m: &mut Self, n: &mut NodeId| {
-            if m.nodes[*n as usize].const_src {
+            if m.nodes[*n as usize].const_src() {
                 let r = m.node_l("call-operand");
                 m.edge(*n, r);
                 *n = r;
@@ -959,6 +971,8 @@ impl Model {
             key_value: None,
             proto_named: false,
             assign: false,
+            copy_define: false,
+            proto_checked: false,
             proto_of: None,
             in_loop: None,
             define_attrs: None,
@@ -981,6 +995,8 @@ impl Model {
             key_value: None,
             proto_named: false,
             assign: false,
+            copy_define: false,
+            proto_checked: false,
             proto_of: None,
             in_loop: None,
             define_attrs: None,
@@ -1232,15 +1248,39 @@ impl Model {
             return;
         }
         if self.act.as_ref().is_none_or(|a| {
-            a.fixed
-                || a.sabotage
-                    .as_deref()
-                    .is_some_and(|s| s.split('+').any(|p| p == path))
+            a.sabotage
+                .as_deref()
+                .is_some_and(|s| s.split('+').any(|p| p == path))
         }) || f as usize >= self.funcs.len()
         {
             return;
         }
         let k = self.act_key(f);
+        if self.act.as_ref().is_some_and(|a| a.fixed) {
+            // R-ACT-CLOSED: a transfer of the final solve reached a body the
+            // activation pass classified and left inactive: the set is no
+            // superset of what runs. The body is not walked here: the reach
+            // says so (`BodyReach::complete`), so no body is called inactive,
+            // and the solve claims no fact (`compute_act`). R-ACT-CLOSE-ITER:
+            // `compute_act` solves again with the missed bodies active.
+            // The negative control `activation:act-closed` counts nothing.
+            let name = &self.funcs[f as usize].name;
+            let a = self.act.as_mut().unwrap();
+            let off = a
+                .sabotage
+                .as_deref()
+                .is_some_and(|s| s.split('+').any(|p| p == "act-closed"));
+            if !off && a.seen.contains(&k) && !a.on.contains(&k) {
+                if a.missed == 0 {
+                    eprintln!(
+                        "perry: wpfacts: the final solve reached {name} via {path}, a body the activation pass left inactive"
+                    );
+                }
+                a.missed += 1;
+                a.missed_keys.insert(k);
+            }
+            return;
+        }
         let a = self.act.as_mut().unwrap();
         if a.inert {
             let i = f as usize;

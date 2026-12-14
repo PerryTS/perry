@@ -150,6 +150,8 @@ opt-level = 3         # Maximum optimization
 [profile.release.package.perry-runtime]
 opt-level = 3
 strip = false
+# Matches `prod`, which ships the runtime with 16 units.
+codegen-units = 16
 
 # UI crates must NOT strip — they export #[no_mangle] extern "C" symbols
 [profile.release.package.perry-ui-macos]
@@ -197,6 +199,19 @@ codegen-units = 1
 [profile.release.package.perry-stdlib]
 opt-level = "s"       # Optimize for size in stdlib
 
+# Compiler-only crates (never linked into a compiled program): one codegen
+# unit serialized each of them on a single core of the release critical path.
+[profile.release.package.perry]
+codegen-units = 16
+[profile.release.package.perry-codegen]
+codegen-units = 16
+[profile.release.package.perry-hir]
+codegen-units = 16
+[profile.release.package.perry-transform]
+codegen-units = 16
+[profile.release.package.perry-wpfacts]
+codegen-units = 16
+
 # Staticlib wrapper crates (#5422). perry-runtime / perry-stdlib are now
 # rlib-only; these wrappers re-export their #[no_mangle] C API into
 # libperry_runtime.a / libperry_stdlib.a. Thin-LTO would otherwise internalize
@@ -208,6 +223,12 @@ codegen-units = 1
 [profile.release.package.perry-stdlib-static]
 strip = false
 codegen-units = 1
+
+# The realm generator runs in the perry-runtime and perry-realm-table build
+# scripts, which cargo compiles at opt-level 0 unless their package says
+# otherwise; unoptimized, each run takes ~17 s instead of ~5 s.
+[profile.release.package.perry-runtime-manifest]
+opt-level = 3
 
 # Issue #5928: well-known co-built wrapper crates (#507, the former "shared
 # tokio" set) are built in the SAME cargo invocation as perry-stdlib-static so
@@ -255,6 +276,10 @@ codegen-units = 256
 [profile.dev.package.perry-stdlib]
 opt-level = 0
 
+# See `profile.release.package.perry-runtime-manifest`.
+[profile.dev.package.perry-runtime-manifest]
+opt-level = 3
+
 # build-std (.cargo/config.toml) compiles core/alloc/std with this dev profile;
 # keep them optimized and assertion-free like the prebuilt std, or the debug
 # compiler runs ~2x slower (out-of-line ub_checks and fmt at opt-level 0).
@@ -280,12 +305,13 @@ incremental = true
 strip = false
 opt-level = 1
 
-# The release profile raises the large runtime crate back to opt-level 3 and
-# one codegen unit. Restore the fast developer settings for local compiler
-# iteration; `prod`, `dist`, and `release` retain shipping optimizations.
+# The release profile raises the large runtime crate back to opt-level 3.
+# Restore the fast developer settings for local iteration; `prod`, `dist`, and
+# `release` retain shipping optimizations. With 256 units an incremental edit
+# re-codegens a small slice of the crate instead of a sixteenth of it.
 [profile.perry-dev.package.perry-runtime]
 opt-level = 1
-codegen-units = 16
+codegen-units = 256
 
 # Optimized production build. It inherits release/distribution settings and
 # package overrides except for its parallel codegen-unit count, while writing
@@ -566,7 +592,9 @@ tar = "0.4"
 sha1 = "0.11"
 # zstd for transparent decompression of the npm-shipped `*.a.zst` archives.
 # Statically vendored (no system libzstd dependency on the user's machine).
-zstd = "0.14.3"
+# No legacy (pre-1.0, v0.5-v0.7) frame decoders: Node's bundled zstd builds
+# without them, so neither zlib.zstdDecompress nor a fetch body decodes them.
+zstd = { version = "0.14.3", default-features = false, features = ["arrays", "zdict_builder"] }
 
 # Internal crates
 perry-parser = { path = "crates/perry-parser" }

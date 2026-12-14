@@ -266,6 +266,40 @@ pub(super) fn constant<'ctx>(
         let source = constant(ctx, module, source_ty, source_value)?.into_pointer_value();
         return Ok(source.const_to_int(destination_ty).into());
     }
+    // An integer `add` over constants. On targets whose static data cannot
+    // carry a tagged pointer relocation (Apple, wasm), module init stores an
+    // image list cell's NaN-boxed handle as one operand
+    // (`string_pool::class_keys_cell_value`):
+    //
+    //   store i64 add (i64 ptrtoint (ptr getelementptr (i8, ptr @perry_seed_list_…,
+    //       i64 8) to i64), i64 9222527611924643840), ptr @perry_class_keys_…
+    //
+    // Both operands recurse through `constant`, so the relocatable address is
+    // built exactly as the `ptrtoint` branch builds it.
+    if let Some(body) = tok
+        .strip_prefix("add (")
+        .and_then(|body| body.strip_suffix(')'))
+    {
+        let BasicTypeEnum::IntType(expected_ty) = ty else {
+            bail!("add constant used as non-integer {ty:?}");
+        };
+        let parts = split_top_level(body);
+        let [lhs, rhs] = parts.as_slice() else {
+            bail!("bad add constant `{tok}`");
+        };
+        let mut operands = Vec::with_capacity(2);
+        for part in [lhs, rhs] {
+            let (operand_ty, operand) = ty_and_val(part)?;
+            if basic_type(ctx, operand_ty)? != ty {
+                bail!(
+                    "add operand type {operand_ty} disagrees with operand type {} in `{tok}`",
+                    expected_ty.print_to_string()
+                );
+            }
+            operands.push(constant(ctx, module, ty, operand)?.into_int_value());
+        }
+        return Ok(operands[0].const_add(operands[1]).into());
+    }
     // The inverse cast. A Windows x64 executable reads its TLS array through
     // the TEB (`expr/agent_ptr.rs`), a load from a fixed `gs` offset:
     //

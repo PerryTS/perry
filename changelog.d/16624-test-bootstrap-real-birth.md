@@ -1,0 +1,1 @@
+- Runtime tests: the shared test-thread bootstrap runs the real agent birth, so every test thread is born like a real agent (#16624).

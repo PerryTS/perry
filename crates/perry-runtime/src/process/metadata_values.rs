@@ -371,10 +371,216 @@ pub(crate) fn process_allowed_flags_value() -> f64 {
         "-C",
         "-r",
     ];
-    crate::realm_decl! { birth module_set_value(FLAGS); realm { process.allowedNodeEnvironmentFlags; "node:process.allowedNodeEnvironmentFlags"; } }
+    crate::realm_decl! { birth allowed_flags_set(FLAGS); realm { process.allowedNodeEnvironmentFlags, prototype = "node:process.NodeEnvironmentFlagsSet.prototype"; "node:process.allowedNodeEnvironmentFlags", prototype = "node:process.NodeEnvironmentFlagsSet.prototype"; } }
+}
+
+/// The set `process.allowedNodeEnvironmentFlags` answers with: Node's
+/// `NodeEnvironmentFlagsSet`, a `Set` of the flags whose `has` normalizes its
+/// key ([`allowed_flags_lookups`]). The set keeps the flag names as members
+/// and takes that `has` from its prototype, the way Node's class does, so
+/// every other `Set` operation is the ordinary one.
+fn allowed_flags_set(items: &[&str]) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let set = scope.root_nanbox_f64(module_set_value(items));
+    let proto = scope.root_raw_mut_ptr(
+        crate::realm_decl! { birth crate::object::object_alloc_prototype_old(0, 0); realm { "node:process.NodeEnvironmentFlagsSet.prototype", extends = Set.prototype, members = { has, attrs = writable | enumerable | configurable; }; } },
+    );
+    let has = module_function1("has", &ALLOWED_FLAGS_HAS_INFO, 1);
+    module_set_field_rooted(&proto, "has", has);
+    let set_proto = scope.root_nanbox_f64(crate::object::builtin_prototype_value("Set"));
+    let proto_value = proto.with_mut_ptr(module_object_value);
+    crate::object::js_object_set_prototype_of(proto_value, set_proto.get_nanbox_f64());
+    let proto_value = proto.with_mut_ptr(module_object_value);
+    crate::object::js_object_set_prototype_of(set.get_nanbox_f64(), proto_value);
+    set.get_nanbox_f64()
+}
+
+crate::realm_decl! { info crate::fn_info!(export static ALLOWED_FLAGS_HAS_INFO = crate::process::metadata_values::allowed_flags_has, 1; with_declared(1), with_length(1)); realm { "node:process.NodeEnvironmentFlagsSet.prototype.has", provider = closure, receiver = undefined; } }
+
+/// The members a key stands for in `NodeEnvironmentFlagsSet.prototype.has`
+/// (lib/internal/process/per_thread.js): underscores read as dashes; a key
+/// with a leading dash is looked up as it is, less a trailing `=value`; a key
+/// without one names a flag by its bare name, so it stands for the `--` and
+/// the `-` spelling.
+fn allowed_flags_lookups(key: &str) -> Vec<String> {
+    let key = key.replace('_', "-");
+    if key.starts_with('-') {
+        // `/=.*$/`: the first `=` whose rest holds no line terminator.
+        let cut = key
+            .match_indices('=')
+            .map(|(i, _)| i)
+            .find(|&i| !key[i..].contains(['\n', '\r', '\u{2028}', '\u{2029}']));
+        return vec![match cut {
+            Some(i) => key[..i].to_string(),
+            None => key,
+        }];
+    }
+    vec![format!("--{key}"), format!("-{key}")]
+}
+
+/// The flag set `this` is, or inherits from, if it is the one that owns this
+/// `has`. Node keeps the list in a private store of the set it built, so a
+/// `has` run on anything else finds no store and throws; here the set is a real
+/// `Set` whose prototype object holds this very `has` (matched by its `info`,
+/// which clones of the closure share).
+unsafe fn receiver_flag_set(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+) -> Option<f64> {
+    let _no_move = crate::gc::GcSuppressScope::new();
+    let mut cur = this.as_f64();
+    loop {
+        let jv = crate::value::JSValue::from_bits(cur.to_bits());
+        if !jv.is_pointer() || crate::proxy_hooks::proxy_is_proxy(cur) != 0 {
+            return None;
+        }
+        let pointer = crate::value::js_nanbox_get_pointer(cur) as *const crate::set::SetHeader;
+        if crate::set::resolve_set_receiver(pointer) == pointer {
+            let proto = crate::object::object_ops::get_prototype_of_resolved(cur);
+            if crate::value::JSValue::from_bits(proto.to_bits()).is_pointer()
+                && crate::proxy_hooks::proxy_is_proxy(proto) == 0
+            {
+                let holder = crate::value::js_nanbox_get_pointer(proto)
+                    as *const crate::object::ObjectHeader;
+                let own = crate::object::own_property_get_by_bytes(holder, b"has", proto);
+                if own.is_some_and(|own| {
+                    own.is_pointer()
+                        && crate::closure::is_closure_ptr(own.as_pointer::<u8>() as usize)
+                        && std::ptr::eq(
+                            (*own.as_pointer::<crate::closure::ClosureHeader>()).info,
+                            (*closure).info,
+                        )
+                }) {
+                    return Some(cur);
+                }
+            }
+        }
+        cur = crate::object::object_ops::get_prototype_of_resolved(cur);
+    }
+}
+
+extern "C" fn allowed_flags_has(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    key: f64,
+) -> f64 {
+    let hit = module_value_to_string(key).is_some_and(|key| {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        // A key with a leading dash is answered from the list the set owns, so
+        // a receiver that is not the set has none to read (Node throws); a
+        // bare key is answered from a list of Node's own, whatever the
+        // receiver: the same members, from a set born for the call.
+        let dashed = key.starts_with(['-', '_']);
+        let set = match unsafe { receiver_flag_set(closure, this) } {
+            Some(set) => scope.root_nanbox_f64(set),
+            None if dashed => throw_flags_receiver_error(this.as_f64()),
+            None => scope.root_nanbox_f64(process_allowed_flags_value()),
+        };
+        // Every string first, each rooted; the set is read from its handle
+        // afterwards and nothing allocates between a lookup and the next.
+        let names: Vec<_> = allowed_flags_lookups(&key)
+            .iter()
+            .map(|name| scope.root_nanbox_f64(module_string_value(name)))
+            .collect();
+        names.iter().any(|name| {
+            let set = crate::value::js_nanbox_get_pointer(set.get_nanbox_f64())
+                as *const crate::set::SetHeader;
+            crate::set::js_set_has(set, name.get_nanbox_f64()) != 0
+        })
+    });
+    f64::from_bits(if hit {
+        crate::value::TAG_TRUE
+    } else {
+        crate::value::TAG_FALSE
+    })
+}
+
+/// Node's own message: `this[kInternal].array` read off a receiver without the
+/// store.
+fn throw_flags_receiver_error(this: f64) -> ! {
+    let jv = crate::value::JSValue::from_bits(this.to_bits());
+    let message = if jv.is_undefined() || jv.is_null() {
+        let what = if jv.is_null() { "null" } else { "undefined" };
+        format!("Cannot read properties of {what} (reading 'Symbol(internal properties)')")
+    } else {
+        "Cannot read properties of undefined (reading 'array')".to_string()
+    };
+    crate::object::object_ops::throw_object_type_error(message.as_bytes())
 }
 
 #[cfg(test)]
 mod realm_storage_tests {
     include!(concat!(env!("OUT_DIR"), "/realm_set_storage_test.rs"));
+}
+
+#[cfg(test)]
+mod node_release_tests {
+    use crate::value::JSValue;
+
+    fn text(value: f64) -> String {
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        let (pointer, length) =
+            crate::string::str_bytes_from_jsvalue(value, &mut scratch).expect("a string");
+        let bytes = if length == 0 {
+            &[][..]
+        } else {
+            unsafe { std::slice::from_raw_parts(pointer, length as usize) }
+        };
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    fn field(object: f64, name: &str) -> f64 {
+        let pointer =
+            (object.to_bits() & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader;
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        crate::object::js_object_get_field_by_name_f64(pointer, key)
+    }
+
+    /// `process.version`, `process.versions` and `process.release` describe
+    /// one Node 24 release.
+    #[test]
+    fn process_version_versions_and_release_agree_on_node_24() {
+        let version = text(f64::from_bits(
+            JSValue::string_ptr(crate::os::js_process_version()).bits(),
+        ));
+        assert!(version.starts_with("v24."), "{version}");
+        let versions = crate::os::js_process_versions();
+        assert_eq!(text(field(versions, "node")), version[1..]);
+        assert_eq!(text(field(versions, "modules")), "137");
+        assert_eq!(
+            text(field(versions, "napi")),
+            perry_abi::node_release::NAPI_VERSION.to_string()
+        );
+        assert!(text(field(versions, "v8")).starts_with("13.6."));
+        let release = super::process_release_value();
+        assert_eq!(text(field(release, "name")), "node");
+    }
+}
+
+#[cfg(test)]
+mod allowed_flags_lookup_tests {
+    use super::allowed_flags_lookups;
+
+    #[test]
+    fn a_key_stands_for_the_members_node_looks_up() {
+        assert_eq!(allowed_flags_lookups("inspect"), ["--inspect", "-inspect"]);
+        assert_eq!(
+            allowed_flags_lookups("inspect_brk"),
+            ["--inspect-brk", "-inspect-brk"]
+        );
+        assert_eq!(allowed_flags_lookups("r"), ["--r", "-r"]);
+        assert_eq!(allowed_flags_lookups("--inspect_brk"), ["--inspect-brk"]);
+        assert_eq!(allowed_flags_lookups("_r"), ["-r"]);
+        assert_eq!(allowed_flags_lookups("-r=x"), ["-r"]);
+        assert_eq!(
+            allowed_flags_lookups("--max_old_space_size=1=2"),
+            ["--max-old-space-size"]
+        );
+        assert_eq!(allowed_flags_lookups("--inspect=a\nb"), ["--inspect=a\nb"]);
+        // A value is stripped only from a dashed key.
+        assert_eq!(
+            allowed_flags_lookups("inspect=1"),
+            ["--inspect=1", "-inspect=1"]
+        );
+    }
 }

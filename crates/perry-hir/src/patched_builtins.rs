@@ -45,6 +45,9 @@ pub mod proto_census;
 #[path = "patched_builtins_node.rs"]
 mod node_ns;
 
+#[path = "patched_builtins_symkey.rs"]
+mod symkey;
+
 /// Member wildcard: a dynamic-key write, or the whole namespace replaced.
 pub const ANY_MEMBER: &str = "*";
 
@@ -103,6 +106,39 @@ const BUILTIN_NAMESPACES: &[&str] = &[
 /// static (`globalThis[k] = v`, `Object.assign(globalThis, shims)`): it may
 /// rebind any namespace, so [`namespace_call_guarded`] holds (DEC 255).
 pub const GLOBAL_ANY_KEY: &str = "$global";
+
+/// Pseudo-namespace of a store into the global object whose key is a `const`
+/// initialized by `Symbol.for(..)` (`const k = Symbol.for("x");
+/// globalThis[k] = v`, undici's `globalDispatcher`). The key is the registry
+/// symbol while `Symbol.for` is the builtin, and a symbol-keyed store
+/// creates or updates only that symbol-keyed property: it names no
+/// namespace or global function. It counts as [`GLOBAL_ANY_KEY`] only when
+/// some OTHER site may replace `Symbol` or `Symbol.for`
+/// ([`global_any_key_store`]).
+pub const GLOBAL_SYMBOL_FOR_KEY: &str = "$globalSymbolFor";
+
+/// Does the program store into the global object under a key that may be any
+/// String: a [`GLOBAL_ANY_KEY`] store, or a [`GLOBAL_SYMBOL_FOR_KEY`] store
+/// while another site may replace `Symbol` or `Symbol.for`?
+///
+/// The least fixpoint over the program's patch sites: start with no
+/// `Symbol.for`-keyed store counting. `Symbol` / `Symbol.for` are then
+/// replaceable only through a remaining site: a write to `Symbol.for` or any
+/// member of `Symbol` (`Symbol.for = f`, `Symbol[k] = f`), the global binding
+/// replaced (`globalThis.Symbol = x`, `Symbol = x`), `Symbol` handed on as a
+/// value, or an any-key global store. If none exists, on every run the
+/// first `Symbol.for`-keyed store, and the `Symbol.for(..)` call that
+/// initialized its `const` before it, see the builtin, so its key is a
+/// registry symbol and it replaces nothing a String names; by induction no
+/// later one does either. If one exists, every such store counts as an
+/// any-key store, as before. Monotone in the entry set, so the driver's
+/// growing union stays sound.
+fn global_any_key_store(s: &PatchedBuiltins) -> bool {
+    let has = |ns: &str, m: &str| s.contains(&(ns.to_string(), m.to_string()));
+    has(GLOBAL_ANY_KEY, ANY_MEMBER)
+        || has(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER)
+            && (has("Symbol", "for") || has("Symbol", ANY_MEMBER) || has(NS_ESCAPED, "Symbol"))
+}
 
 /// Pseudo-namespace of a namespace object the program hands on as a value
 /// (`f(Math)`, `const M = Math`, `{ Math }`), keyed `(NS_ESCAPED, ns)`: code
@@ -297,6 +333,9 @@ struct Scanner<'a> {
     binds_process: bool,
     /// Identifiers bound to a node-core module namespace (NXCALL3).
     node_bindings: node_ns::NodeBindings,
+    /// The module's computed keys that are symbols (SYMGLOB1), when the
+    /// module may have one.
+    symbol_keys: Option<&'a symkey::SymbolKeys>,
 }
 
 /// Collects `const AP = Array.prototype`-style aliases ahead of the scan, so a
@@ -381,7 +420,35 @@ impl Scanner<'_> {
 
     fn record_member_target(&mut self, m: &ast::MemberExpr) {
         let key = static_member_name(&m.prop).or_else(|| well_known_symbol_key(&m.prop));
+        if let (None, ast::MemberProp::Computed(c)) = (&key, &m.prop) {
+            if let Some(kind) = self.symbol_key(&c.expr) {
+                return self.record_symbol_keyed_write(&m.obj, kind);
+            }
+        }
         self.record_write(&m.obj, key);
+    }
+
+    fn symbol_key(&self, key: &ast::Expr) -> Option<symkey::SymKind> {
+        self.symbol_keys.and_then(|k| k.kind(key))
+    }
+
+    /// A write onto `target` under a symbol key (SYMGLOB1). Onto the global
+    /// object it names no namespace and no global function: nothing, or
+    /// [`GLOBAL_SYMBOL_FOR_KEY`] for a `Symbol.for(..)` key. Onto anything
+    /// else it is the dynamic-key write it was.
+    fn record_symbol_keyed_write(&mut self, target: &ast::Expr, kind: symkey::SymKind) {
+        let global = node_ns::resolve(target, &self.node_bindings).is_none()
+            && namespace_receiver(target).is_none()
+            && (is_global_object(target)
+                || matches!(peel(target), ast::Expr::Ident(id) if self.global_aliases.contains(id.sym.as_ref())));
+        if !global {
+            return self.record_write(target, None);
+        }
+        // The array-iteration fact a dynamic key records, unchanged.
+        self.out.insert((ARRAY_ITERATION.into(), "write".into()));
+        if kind == symkey::SymKind::SymbolFor {
+            self.add(GLOBAL_SYMBOL_FOR_KEY.into(), None);
+        }
     }
 
     /// The target of a simple assignment. A parenthesized or TS-typed target
@@ -624,7 +691,13 @@ impl Visit for Scanner<'_> {
 
             ("Object" | "Reflect", "defineProperty") | ("Reflect", "set") => {
                 let key = match arg(1) {
-                    Some((false, k)) => str_arg(k),
+                    Some((false, k)) => match str_arg(k) {
+                        None => match self.symbol_key(k) {
+                            Some(kind) => return self.record_symbol_keyed_write(target, kind),
+                            None => None,
+                        },
+                        key => key,
+                    },
                     _ => None,
                 };
                 self.record_write(target, key);
@@ -705,20 +778,24 @@ pub fn scan_module(module: &ast::Module, out: &mut PatchedBuiltins) {
         ns_aliases: &mut ns_aliases,
         global_aliases: &mut global_aliases,
     });
-    module.visit_with(&mut Scanner {
-        out,
-        proto_aliases,
-        ns_aliases,
-        global_aliases,
-        node_bindings,
-        binds_process: {
-            let mut b = BindsName {
-                name: "process",
-                found: false,
-            };
-            module.visit_with(&mut b);
-            b.found
-        },
+    let binds_process = {
+        let mut b = BindsName {
+            name: "process",
+            found: false,
+        };
+        module.visit_with(&mut b);
+        b.found
+    };
+    symkey::with_symbol_keys(module, |scanned, symbol_keys| {
+        scanned.visit_with(&mut Scanner {
+            out: &mut *out,
+            proto_aliases,
+            ns_aliases,
+            global_aliases,
+            node_bindings,
+            binds_process,
+            symbol_keys,
+        })
     });
     let mut escaped = BTreeSet::new();
     module.visit_with(&mut EscapeScan { out: &mut escaped });
@@ -786,11 +863,19 @@ impl Visit for EscapeScan<'_> {
         }
     }
     fn visit_bin_expr(&mut self, b: &ast::BinExpr) {
-        if b.op == ast::BinaryOp::InstanceOf {
-            b.left.visit_with(self);
-            self.read_only(&b.right);
-        } else {
-            b.visit_children_with(self);
+        match b.op {
+            ast::BinaryOp::InstanceOf => {
+                b.left.visit_with(self);
+                self.read_only(&b.right);
+            }
+            // A strict comparison only compares identities (ECMA-262 7.2.16
+            // IsStrictlyEqual): no conversion runs, nothing receives the
+            // namespace (Babel's `typeof` helper: `o.constructor === Symbol`).
+            ast::BinaryOp::EqEqEq | ast::BinaryOp::NotEqEq => {
+                self.read_only(&b.left);
+                self.read_only(&b.right);
+            }
+            _ => b.visit_children_with(self),
         }
     }
     fn visit_prop(&mut self, p: &ast::Prop) {
@@ -820,6 +905,23 @@ pub fn clear_patched_builtins() {
 
 fn with_set<R>(f: impl FnOnce(&PatchedBuiltins) -> R) -> Option<R> {
     PATCHED.with(|p| p.borrow().as_deref().map(f))
+}
+
+/// May any code replace `ns.member` at run time: a program write to it or to
+/// any member of `ns`, `ns` handed on as a value (code the scan cannot follow
+/// may write into it), or a store into the global object under a non-static
+/// key ([`namespace_call_guarded_by_scan`])? Dynamic code writes no namespace
+/// member (owner rule 2026-11-29). Unlike [`namespace_member_patched`] the
+/// escaped namespace is not left to the facts lowering's pairs: this is for a
+/// caller that needs `ns.member` to be the builtin on every path.
+pub fn namespace_member_replaceable(ns: &str, member: &str) -> bool {
+    with_set(|s| {
+        s.contains(&(ns.to_string(), member.to_string()))
+            || s.contains(&(ns.to_string(), ANY_MEMBER.to_string()))
+            || s.contains(&(NS_ESCAPED.to_string(), ns.to_string()))
+            || global_any_key_store(s)
+    })
+    .unwrap_or(false)
 }
 
 /// Was `ns.member` (for a builtin namespace `ns`) replaced by program code?
@@ -855,7 +957,7 @@ pub fn global_function_patched(name: &str) -> bool {
     is_global_function(name)
         && with_set(|s| {
             s.contains(&(GLOBAL_FUNCTION.to_string(), name.to_string()))
-                || s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string()))
+                || global_any_key_store(s)
                 || s.dynamic_code_reach.rebinds_global_functions()
         })
         .unwrap_or(false)
@@ -876,7 +978,7 @@ pub fn namespace_call_guarded() -> bool {
 /// [`namespace_call_guarded`] without the facts lowering's pairs: what the
 /// syntactic scan alone guards.
 pub fn namespace_call_guarded_by_scan() -> bool {
-    with_set(|s| s.contains(&(GLOBAL_ANY_KEY.to_string(), ANY_MEMBER.to_string()))).unwrap_or(false)
+    with_set(global_any_key_store).unwrap_or(false)
 }
 
 /// Was a method named `member` written onto the prototype of a builtin whose

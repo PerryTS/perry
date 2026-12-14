@@ -682,8 +682,15 @@ pub(crate) fn localize_cross_module_functions(
     }
 
     for (path, specifiers) in pending_imports {
+        // The host must be an import that binds at runtime. A declaration of
+        // per-specifier type imports only (`import { type T } from "./a"`,
+        // `runtime_erased`) binds nothing: a specifier added to it is never
+        // declared, and the inlined body's call links against a missing
+        // `__perry_xmod_*` symbol.
         if let Some(import) = module.imports.iter_mut().find(|import| {
-            !import.type_only && import.resolved_path.as_deref() == Some(path.as_str())
+            !import.type_only
+                && !import.runtime_erased
+                && import.resolved_path.as_deref() == Some(path.as_str())
         }) {
             for (imported, local) in specifiers {
                 if !import.specifiers.iter().any(|specifier| {
@@ -1095,6 +1102,12 @@ pub fn gather_cross_module_methods(module: &Module) -> HashMap<(String, String),
     out
 }
 
+/// Rename the import reads of a method body that has no closures (the harvest
+/// refuses them), `renames` being old name -> new name.
+pub(super) fn rename_externs(body: &mut [Stmt], renames: &HashMap<String, String>) {
+    rewrite_candidate_stmts(body, &HashMap::new(), renames, &mut HashMap::new(), &mut 0);
+}
+
 /// Like `gather_cross_module_methods`, but additionally permits methods that
 /// invoke `Expr::ExternFuncRef` — recording each referenced name in
 /// `required_extern_imports` so the inline-time safety check can verify the
@@ -1125,7 +1138,11 @@ pub fn gather_cross_module_methods_with_extern_imports(
             continue;
         };
         for spec in &imp.specifiers {
-            if let perry_hir::ImportSpecifier::Named { local, .. } = spec {
+            // The destination imports the name as it stands in the body, so an
+            // aliased import (`import { x as K }`) has no name to carry over.
+            if let perry_hir::ImportSpecifier::Named { imported, local } = spec
+                && imported == local
+            {
                 import_name_to_path.insert(local.clone(), path.clone());
             }
         }

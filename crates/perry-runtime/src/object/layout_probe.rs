@@ -125,6 +125,13 @@ const INFO_ENTRY: u32 = 1 << 25;
 const POS_BITS: u32 = INFO_ENTRY - 1;
 /// [`hit_value`]'s slot when the hit is no single load.
 const NO_LOAD: u32 = u32::MAX;
+/// The flag of a [`SLOT_ENTRY`] index word, and of the load it gives, whose
+/// data key is stored past the record's inline slots: the receiver's spill
+/// holds it at that field index (the rule [`value_at`] applies per read,
+/// decided once when the index is derived, as [`PAIR_SPILLED`] is for an
+/// accessor). [`NO_LOAD`] has it too, so a hit tests one bit for "one inline
+/// load".
+const SPILL_LOAD: u32 = 1 << 31;
 /// The bits of a probe word that are not the position table's address.
 const PROBE_FLAGS: u64 = 7 | PROBE_CHECKED | PROBE_ATTRS;
 
@@ -361,6 +368,20 @@ static COLOUR_SLOTS: [std::cell::Cell<u32>; 127] = [const { std::cell::Cell::new
 #[thread_local]
 static COLOUR_BY_HASH: [std::cell::Cell<u8>; 256] = [const { std::cell::Cell::new(0) }; 256];
 
+/// SEEDLINK S3: the colour bits whose agent atom is the program's image atom
+/// of the key (the string an image key list holds), written by
+/// [`seed_colours`]. A seed image row's mask bit counts only here: for a key
+/// whose agent atom is a run-time one, the image list's word is not
+/// [`COLOUR_ATOMS`]'s, so no record of that list carries the bit.
+#[thread_local]
+static COLOUR_SEEDED: std::cell::Cell<[u64; 2]> = std::cell::Cell::new([0; 2]);
+
+/// [`COLOUR_SEEDED`].
+#[inline]
+pub(crate) fn seeded_colours() -> [u64; 2] {
+    COLOUR_SEEDED.get()
+}
+
 #[cfg(feature = "external-gc")]
 pub(crate) fn reset_native_atom_colours() {
     for entry in &COLOUR_ATOMS {
@@ -372,6 +393,7 @@ pub(crate) fn reset_native_atom_colours() {
     for entry in &COLOUR_BY_HASH {
         entry.set(0);
     }
+    COLOUR_SEEDED.set([0; 2]);
 }
 
 /// Colour this agent's atoms of the program's coloured keys (object model
@@ -380,7 +402,8 @@ pub(crate) fn reset_native_atom_colours() {
 pub(crate) fn seed_colours() {
     verify::init();
     crate::object::layout_desc::family_diag_init();
-    for (bytes, hash, bit, slot) in crate::object::layout_desc::coloured_atoms() {
+    let atoms = crate::object::layout_desc::coloured_atoms();
+    for &(bytes, hash, bit, slot, _) in &atoms {
         // SAFETY: the agent's atom table is live; `bytes` is image data.
         if let Some(a) = unsafe { crate::string::set_atom_colour(bytes, hash, bit, slot) } {
             COLOUR_ATOMS[bit as usize].set(a as usize);
@@ -389,6 +412,16 @@ pub(crate) fn seed_colours() {
             unsafe { seed_flagless_colour(a, hash, bit, slot) };
         }
     }
+    let mut seeded = [0u64; 2];
+    for &(_, _, bit, _, image) in &atoms {
+        if bit < perry_abi::facts::COLOUR_BITS
+            && COLOUR_ATOMS[bit as usize].get() == image as usize
+            && image as usize != 0
+        {
+            seeded[(bit / 64) as usize] |= 1u64 << (bit % 64);
+        }
+    }
+    COLOUR_SEEDED.set(seeded);
 }
 
 /// Give the coloured key `bit` the immutable atom `a` that cannot carry its
@@ -517,24 +550,26 @@ unsafe fn colour_masks(rec: &ShapeRecord) -> ([u64; 2], [u64; 2]) {
         } else {
             0
         };
-        if entry
-            & (crate::object::key_attrs::ENTRY_ACCESSOR_MASK
-                | crate::object::key_attrs::ENTRY_PRIVATE)
-            != 0
-        {
-            continue;
+        // The per-position rule the driver's seed image rows share
+        // (`perry_abi::facts::colour_position`).
+        let (read, write) = perry_abi::facts::colour_position(
+            bit,
+            slot,
+            storage,
+            inline,
+            rec.lane(storage),
+            rec.lane_is_constfn(storage),
+            entry
+                & (crate::object::key_attrs::ENTRY_ACCESSOR_MASK
+                    | crate::object::key_attrs::ENTRY_PRIVATE)
+                == 0,
+            entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0,
+            store_layout,
+        );
+        if read {
+            mask[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
-        // An I32 lane's word is no JS value: a 2c arm never reads it.
-        if (rec.lane(storage) == crate::object::field_rep::REP_SPECIAL)
-            && !rec.lane_is_constfn(storage)
-        {
-            continue;
-        }
-        mask[(bit / 64) as usize] |= 1u64 << (bit % 64);
-        if store_layout
-            && entry & crate::object::key_attrs::ENTRY_NON_WRITABLE == 0
-            && rec.lane(storage) != crate::object::field_rep::REP_SPECIAL
-        {
+        if write {
             store[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
     }
@@ -618,6 +653,27 @@ unsafe fn inline_slot(
         && slot != NO_LOAD
         && (rec.lane(slot) != crate::object::field_rep::REP_SPECIAL || rec.lane_is_constfn(slot)))
     .then_some(slot)
+}
+
+/// The spill field index of a data key (no accessor, not private) at
+/// position `pos` of `rec`'s list `keys` that is stored past the record's
+/// inline slots, or `None`: the slot [`value_at`] reads from the spill.
+unsafe fn spill_slot(
+    rec: &ShapeRecord,
+    keys: *const crate::array::ArrayHeader,
+    pos: u32,
+) -> Option<u32> {
+    use crate::object::key_attrs::{
+        key_storage_slot, keys_entry, ENTRY_ACCESSOR_MASK, ENTRY_PRIVATE, SUMMARY_ACCESSOR,
+        SUMMARY_PRIVATE,
+    };
+    if rec.summary() & (SUMMARY_ACCESSOR | SUMMARY_PRIVATE) != 0
+        && keys_entry(keys, pos) & (ENTRY_ACCESSOR_MASK | ENTRY_PRIVATE) != 0
+    {
+        return None;
+    }
+    let slot = key_storage_slot(keys, pos);
+    (slot >= rec.live_inline_slot_count && slot < SPILL_LOAD).then_some(slot)
 }
 
 /// A TEXT entry's word (a short or plain string no program atom named when
@@ -812,17 +868,31 @@ unsafe fn info_value(c: *const crate::closure::ClosureHeader, pos: u32) -> f64 {
 /// The data value at key position `pos` of `obj` (record `r`): one load of
 /// inline slot `load` when the record's facts name it (the position for a
 /// [`DIRECT_ENTRY`] or below `POSBOUND` in an unindexed list, the index word
-/// of a [`SLOT_ENTRY`]), else ([`NO_LOAD`]) [`value_at`]. A hole is the
+/// of a [`SLOT_ENTRY`]), else ([`SPILL_LOAD`] set) [`hit_cold`]. A hole is the
 /// slot's value either way, which the site treats as a decline. A function
 /// family record's hit never comes here: its entries are all
 /// [`INFO_ENTRY`], read by [`family_hit`].
 #[inline(always)]
 unsafe fn hit_value(obj: *const ObjectHeader, r: *const ShapeRecord, pos: u32, load: u32) -> f64 {
-    if load != NO_LOAD {
+    if load & SPILL_LOAD == 0 {
         return *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + load as usize * 8)
             as *const f64);
     }
-    value_at(obj, r, pos)
+    hit_cold(obj, r, pos, load)
+}
+
+/// [`hit_value`] past the inline slots: a spilled data key's
+/// [`SLOT_ENTRY`] names its spill field index (one read of the spill), and
+/// [`NO_LOAD`] leaves the hit to [`value_at`].
+#[cold]
+#[inline(never)]
+unsafe fn hit_cold(obj: *const ObjectHeader, r: *const ShapeRecord, pos: u32, load: u32) -> f64 {
+    if load == NO_LOAD {
+        return value_at(obj, r, pos);
+    }
+    crate::object::spill::spill_get_present(obj as usize, (load & !SPILL_LOAD) as usize)
+        .map(f64::from_bits)
+        .unwrap_or_else(hole)
 }
 
 /// The value of a hit at position `pos` of function family record `r` for
@@ -854,6 +924,7 @@ unsafe fn entry_load(table: *const KeyIndex, entry: u32, i: u32) -> u32 {
     }
 }
 
+crate::cteval!(dispatch);
 /// The value of key `key_bits` (atom hash `hash`) read from the object at
 /// `obj_biased + RECEIVER_HANDLE_FLOOR`, or `TAG_HOLE` when the probe cannot
 /// answer (the site's slow operation then does).
@@ -1369,7 +1440,9 @@ unsafe fn bag_first_get<const ABSENT: bool>(
 }
 
 /// [`bag_first_get`] for a receiver with bag `bag`: its own key by the
-/// ordinary own arm ([`bag_record_own`]), else the exotic continuation.
+/// ordinary own arm ([`bag_record_own`]); past a bag that proves the key
+/// absent, a built-in function object's next hop
+/// ([`own_store::builtin_get_past_store`]), else the exotic continuation.
 #[cold]
 #[inline(never)]
 unsafe fn bag_first_get_bagged<const ABSENT: bool>(
@@ -1382,7 +1455,7 @@ unsafe fn bag_first_get_bagged<const ABSENT: bool>(
     match bag_record_own(dir, bag, key_bits, hash) {
         Ok(v) if ABSENT => verify::answer(obj as usize, key_bits, v),
         Ok(v) => v,
-        Err(true) => array_named_get_past_bag::<ABSENT>(dir, obj, key_bits, hash),
+        Err(true) => own_store::builtin_get_past_store::<ABSENT>(dir, obj, key_bits, hash),
         Err(false) => array_named_get::<ABSENT>(dir, obj, key_bits, hash),
     }
 }
@@ -2595,6 +2668,10 @@ mod i32_tests;
 #[cfg(test)]
 #[path = "layout_probe_grow_tests.rs"]
 mod grow_tests;
+
+#[cfg(test)]
+#[path = "layout_probe_spill_slot_tests.rs"]
+mod spill_slot_tests;
 
 /// The live inline slot count of record `r` (a live shape record).
 #[inline(always)]

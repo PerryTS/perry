@@ -133,12 +133,15 @@ pub fn slot_traffic(fn_ir: &str) -> BTreeMap<String, Vec<SlotEvent>> {
                     } else {
                         entry_seeds.insert(slot, line_no);
                     }
-                } else if let Some(source) = defs
-                    .get(value)
-                    .and_then(|def| def.strip_prefix("inttoptr i64 "))
-                    .and_then(|rest| operand_before(rest, " to ptr addrspace(1)"))
-                {
-                    // The retype interposed an `inttoptr`; the VALUE is what
+                } else if let Some(source) = defs.get(value).and_then(|def| {
+                    def.strip_prefix("inttoptr i64 ")
+                        .and_then(|rest| operand_before(rest, " to ptr addrspace(1)"))
+                        .or_else(|| {
+                            crate::function::root_box_operand(def)
+                                .and_then(|bits| bits.starts_with('%').then(|| bits.to_string()))
+                        })
+                }) {
+                    // The retype interposed a root box; the VALUE is what
                     // fed it, which is the same register the shadow lowering
                     // would have stored directly.
                     out.entry(slot).or_default().push(SlotEvent::Store {

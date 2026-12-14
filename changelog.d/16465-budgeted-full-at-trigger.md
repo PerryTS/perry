@@ -1,0 +1,1 @@
+- gc: a full collection opens as a budgeted cycle at its trigger and is paid in slices by allocation, minors and idle parks; minors keep running inside it (#16465)

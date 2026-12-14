@@ -16,6 +16,7 @@ mod iterator_record;
 mod length_hoist;
 mod local_mutation;
 mod named_len;
+mod nopoll_clone;
 mod object_array_write;
 mod overflow_exit;
 mod packed_numeric;

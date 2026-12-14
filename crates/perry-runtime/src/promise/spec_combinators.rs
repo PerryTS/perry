@@ -173,6 +173,10 @@ extern "C" fn capability_executor_fn(
 /// failure, the executor "already called" failure (propagated from the
 /// constructor), and the post-construct "resolve/reject not callable" failure.
 pub(super) fn new_promise_capability(c: f64) -> Capability {
+    super::api_hooks::NEW_CAPABILITY.installed()(c)
+}
+
+pub(super) fn installed_promise_capability(c: f64) -> Capability {
     // #7497: `is_default_promise_constructor` performs a `globalThis.Promise`
     // lookup that allocates its key, and both paths below allocate repeatedly
     // while holding the values they are about to return. Root `c` for the whole
@@ -720,9 +724,15 @@ fn perform(
     let count = unsafe { (*elements).length };
 
     // Shared state: remaining-count (init 1, spec's remainingElementsCount).
-    // The intrinsic Promise.all state uses slot 1 as its rejection latch.
+    // The intrinsic Promise.all state uses slot 1 as its rejection latch and
+    // slot 2 for the values array, so an element reaction held in the
+    // element's slot names the whole call through this one array (`all_slot`).
     // Other combinators retain the single spec remaining-count slot.
-    let state_slots = if kind == CombinatorKind::All { 2 } else { 1 };
+    let state_slots = if kind == CombinatorKind::All {
+        super::all_slot::STATE_LEN
+    } else {
+        1
+    };
     let state = js_array_alloc(state_slots);
     unsafe {
         (*state).length = state_slots;
@@ -745,6 +755,13 @@ fn perform(
         let v_h = scope.root_nanbox_f64(boxed_ptr(v));
         for i in 0..count {
             js_array_set_f64(unboxed_ptr(v_h.get_nanbox_f64()), i, undef());
+        }
+        if kind == CombinatorKind::All {
+            js_array_set_f64(
+                unboxed_ptr(state_h.get_nanbox_f64()),
+                super::all_slot::STATE_VALUES,
+                v_h.get_nanbox_f64(),
+            );
         }
         v_h
     };
@@ -967,6 +984,10 @@ fn new_guard() -> *mut crate::array::ArrayHeader {
 /// synchronously for `NewPromiseCapability` failures, otherwise returns the
 /// (possibly already-rejected) result promise.
 pub fn run_combinator(kind: CombinatorKind, c: f64, iterable: f64) -> f64 {
+    super::api_hooks::RUN_COMBINATOR.installed()(kind, c, iterable)
+}
+
+pub(super) fn run_installed_combinator(kind: CombinatorKind, c: f64, iterable: f64) -> f64 {
     // #7497: `c`, `iterable` and all three capability slots stay live across
     // `get_promise_resolve` (a property read that can run a getter),
     // `combinator_iterable_to_array_caught` (a full iterator drain) and

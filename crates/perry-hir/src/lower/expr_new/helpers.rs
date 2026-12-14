@@ -312,6 +312,7 @@ pub(crate) fn lower_worker_messaging_new(
                 callee,
                 args: lower_new_spread_args(ctx, args)?,
                 byte_offset: 0,
+                callee_text: None,
             });
         }
         return Ok(Expr::NewDynamic {
@@ -319,6 +320,7 @@ pub(crate) fn lower_worker_messaging_new(
             callee,
             args: lower_optional_args(ctx, args)?,
             byte_offset: 0,
+            callee_text: None,
         });
     }
     Ok(Expr::NativeMethodCall {
@@ -458,5 +460,6 @@ pub(crate) fn global_property_new_dynamic(name: &str, args: Vec<Expr>, byte_offs
         }),
         args,
         byte_offset,
+        callee_text: None,
     }
 }

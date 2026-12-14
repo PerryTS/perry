@@ -251,14 +251,39 @@ fn lower_tag_guarded_string_entry(
     }
     let recv = group.reread_emitted(ctx, rooted_recv);
     let arg_vals = group.reread_all(ctx)?;
+    let value = emit_tag_guarded_string_call(
+        ctx,
+        object,
+        property,
+        args,
+        call_byte_offset,
+        &recv,
+        &arg_vals,
+        patched_before.as_deref(),
+    )?;
+    group.release(ctx);
+    Ok(value)
+}
 
+/// The two arms of [`lower_tag_guarded_string_entry`] on evaluated operands.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_tag_guarded_string_call(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    property: &str,
+    args: &[Expr],
+    call_byte_offset: u32,
+    recv: &str,
+    arg_vals: &[String],
+    patched_before: Option<&str>,
+) -> Result<String> {
     let string_idx = ctx.new_block("anystr.string");
     let generic_idx = ctx.new_block("anystr.generic");
     let merge_idx = ctx.new_block("anystr.merge");
     let string_label = ctx.block_label(string_idx);
     let generic_label = ctx.block_label(generic_idx);
     let merge_label = ctx.block_label(merge_idx);
-    let is_string = emit_is_string_tag(ctx, &recv);
+    let is_string = emit_is_string_tag(ctx, recv);
     ctx.block()
         .cond_br(&is_string, &string_label, &generic_label);
 
@@ -267,9 +292,9 @@ fn lower_tag_guarded_string_entry(
         ctx,
         object,
         property,
-        &recv,
-        &arg_vals,
-        crate::lower_string_method::EntryGuard::from_pre_read(patched_before.as_deref()),
+        recv,
+        arg_vals,
+        crate::lower_string_method::EntryGuard::from_pre_read(patched_before),
         Some(&generic_label),
     )?;
     let string_end = ctx.block().label.clone();
@@ -277,20 +302,18 @@ fn lower_tag_guarded_string_entry(
 
     ctx.current_block = generic_idx;
     let generic_value =
-        emit_tag_guarded_generic(ctx, property, args, call_byte_offset, &recv, &arg_vals);
+        emit_tag_guarded_generic(ctx, property, args, call_byte_offset, recv, arg_vals);
     let generic_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 
     ctx.current_block = merge_idx;
-    let value = ctx.block().phi(
+    Ok(ctx.block().phi(
         DOUBLE,
         &[
             (string_value.as_str(), string_end.as_str()),
             (generic_value.as_str(), generic_end.as_str()),
         ],
-    );
-    group.release(ctx);
-    Ok(value)
+    ))
 }
 
 /// Try to lower a `Call { callee: PropertyGet { .. } }` via the

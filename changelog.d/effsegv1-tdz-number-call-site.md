@@ -1,0 +1,1 @@
+Check mode (`PERRY_VERIFY_FACTS=1`) no longer reports a false Number proof for a call whose callee read carries a module dead-zone check: the check starts where the call does and no longer takes the call's proven site.

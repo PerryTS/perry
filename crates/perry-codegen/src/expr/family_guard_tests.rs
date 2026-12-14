@@ -465,3 +465,84 @@ fn checked_read_tries_the_record_arm_before_the_class_id_arm() {
     let word = at("l2c.word").unwrap_or_else(|| panic!("no record arm:\n{ir}"));
     assert!(word < cid, "the record arm must come first:\n{ir}");
 }
+
+/// A getter and a setter over a field the constructor stores after running
+/// code: the family lists every birth key but not all of them are present
+/// from birth (`init_count`).
+const LATE_STORED_ACCESSORS: &str = r#"
+class Repo { hits = 0; }
+function makeRepo(): Repo { return new Repo(); }
+class Grammar {
+  private repo: Repo;
+  private rootId: number;
+  constructor() { this.repo = makeRepo(); this.rootId = -1; }
+  get provider(): Repo { return this.repo; }
+  set provider(v: Repo) { this.repo = v; }
+}
+function probe(g: Grammar, r: Repo): Repo { g.provider = r; return g.provider; }
+const holders: any[] = [JSON.parse('{"provider":1}'), new Grammar()];
+for (const g of holders) console.log(probe(g, makeRepo()) !== undefined);
+"#;
+
+/// `LATE_STORED_ACCESSORS` as module `name`, with TypeScript's
+/// `useDefineForClassFields` semantics `define`; returns the probe's accessor
+/// guard calls and its compiled accessor calls, in order.
+fn accessor_sites(name: &str, define: bool) -> (Vec<String>, Vec<String>) {
+    let ast = perry_parser::parse_typescript(LATE_STORED_ACCESSORS, name).unwrap();
+    let (m, _) = perry_hir::lower::lower_module_full_with_platform_globals(
+        &ast,
+        name,
+        name,
+        1,
+        None,
+        None,
+        None,
+        true,
+        false,
+        &[],
+        !define,
+    )
+    .unwrap();
+    let mut opts = ir_opts();
+    opts.program_layouts = std::sync::Arc::new(crate::layout_families::compute(
+        [(name, &m)],
+        true,
+        &Default::default(),
+    ));
+    let class = m.classes.iter().find(|c| c.name == "Grammar").unwrap();
+    let family = &opts.program_layouts.families[&class.id];
+    let init = if define { 2 } else { 0 };
+    assert_eq!((family.init_count, family.keys.len()), (init, 2));
+    let births = crate::module_birth_shapes(&m, opts.clone()).unwrap();
+    let ids = crate::assign_static_shape_ids(births.iter().map(|b| &b.shape));
+    opts.static_shape_ids = ids.into_iter().collect();
+    let ir = String::from_utf8(compile_module(&m, opts).unwrap()).unwrap();
+    let probe = function_body(&ir, "__probe(");
+    let calls = |needle: &str| -> Vec<String> {
+        probe
+            .lines()
+            .filter(|l| l.contains("call") && l.contains(needle))
+            .map(|l| l.trim().to_string())
+            .collect()
+    };
+    (calls("@js_class_accessor_shape_guard("), calls("_provider"))
+}
+
+/// The accessor guard admits the family word instances carry, whether or not
+/// the family holds the birth layout; when it does not, the admitted body is
+/// the ordinary one, which a half-built receiver may enter. A module's path
+/// decides neither.
+#[test]
+fn accessor_sites_admit_the_family_word_under_either_field_semantics() {
+    for name in ["main.ts", "experiments/build/copy/src/main.ts"] {
+        for define in [true, false] {
+            let (guards, bodies) = accessor_sites(name, define);
+            let site = format!("{name} define={define}: {guards:?} {bodies:?}");
+            assert_eq!((guards.len(), bodies.len()), (2, 2), "{site}");
+            assert!(guards.iter().all(|g| !g.contains(", i64 0,")), "{site}");
+            let (setter, getter) = (&bodies[0], &bodies[1]);
+            assert_eq!(getter.contains("$pshape"), define, "{site}");
+            assert!(!setter.contains("$pshape"), "{site}");
+        }
+    }
+}

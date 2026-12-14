@@ -229,3 +229,7 @@ impl Drop for OwnedSetIndex {
 }
 
 pub const SMALL_SET_SCAN_MAX: u32 = 8;
+
+#[cfg(test)]
+#[path = "set_cells_tests.rs"]
+mod tests;

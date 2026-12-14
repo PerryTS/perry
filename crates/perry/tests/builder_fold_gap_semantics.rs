@@ -4,54 +4,15 @@
 //! which shapes fold, this file pins that folding them changes nothing a
 //! program can see.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(source: &str) -> String {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.ts");
-    let output = dir.path().join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir.path())
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir.path())
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_in_tempdir;
 
 #[test]
 fn a_skipped_constant_binding_leaves_the_object_unchanged() {
     // The issue's repro plus the shape observations a fold could disturb:
     // key order, own-property-ness and `in` must all match the unfolded form.
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function build(): any {
   const o: any = {};
@@ -73,7 +34,7 @@ console.log("p1" in o, "p9" in o, Object.prototype.hasOwnProperty.call(o, "p3"))
 
 #[test]
 fn skipped_bindings_still_run_before_the_literal() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 const o: any = {};
 const a = 2;
@@ -90,7 +51,7 @@ console.log(JSON.stringify(o));
 fn a_gap_statement_that_reads_the_binding_still_sees_the_object() {
     // `peek()` does not name `o` at the call site, but it reads it. Sinking
     // the allocation below the call would make this a TDZ ReferenceError.
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function peek(): any { return o; }
 const o: any = {};
@@ -104,7 +65,7 @@ console.log(seen === o, seen.p1, JSON.stringify(o));
 
 #[test]
 fn an_alias_taken_in_the_gap_still_observes_the_stores() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 const o: any = {};
 const alias = o;
@@ -118,7 +79,7 @@ console.log(alias === o, JSON.stringify(alias));
 
 #[test]
 fn a_populated_literal_keeps_its_own_evaluation_order() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 function run(): string {
   try {

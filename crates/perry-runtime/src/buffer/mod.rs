@@ -90,8 +90,6 @@ pub(crate) use header::{buffer_family_type_owned, header_is_owned};
 pub(crate) use header::{
     drop_owned_backing_at_thread_exit, finalize_collected_dead_buffer, is_foreign_backed_buffer,
 };
-// Only the wasm host re-points a foreign wrapper (#9611); see the fn's docs.
-pub(crate) use header::rebind_foreign_buffer;
 
 // ---- Re-exports: ArrayBuffer detach / transfer (ES2024) ----
 // `detach_array_buffer` dereferences the raw address it is given, so it stays
@@ -375,10 +373,12 @@ mod tests {
             unsafe { crate::symbol::js_object_get_symbol_property(buf_value, iter_sym_value) };
         assert_ne!(method.to_bits(), crate::value::TAG_UNDEFINED);
 
+        // `buf[Symbol.iterator]` is %TypedArray%.prototype.values itself (an
+        // unbound method, 23.2.3.37): invoke it on the buffer, as for-of does.
         let iterator = unsafe {
             crate::closure::js_native_call_value(
                 method,
-                crate::closure::plain_call_receiver(),
+                crate::closure::JsThis::from_f64(buf_value),
                 std::ptr::null(),
                 0,
             )

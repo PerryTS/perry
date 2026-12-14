@@ -54,6 +54,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use super::extern_timers::fill_arg_buffer;
+use super::imported_call::{lower_imported_call, ImportedCallee};
 use crate::expr::{lower_expr, nanbox_pointer_inline, unbox_to_i64, FnCtx};
 use crate::nanbox::double_literal;
 use crate::rooting::with_operands_rooted;
@@ -284,17 +285,7 @@ pub fn try_lower_namespace_member_call(
             ctx, &specifier, property, args,
         )?));
     }
-    // Issue #680: prefer the per-namespace map so
-    // `random.make` and `tracer.make` resolve to their own
-    // sources even when both modules export `make`. Falls
-    // back to the flat `import_function_prefixes` for
-    // namespaces with no overlapping conflicts.
-    let Some(source_prefix) = ctx
-        .namespace_member_prefixes
-        .get(&(ns_name.clone(), property.clone()))
-        .cloned()
-        .or_else(|| ctx.import_function_prefixes.get(property).cloned())
-    else {
+    let Some(imported) = ImportedCallee::namespace_member(ctx, ns_name, property) else {
         return Ok(None);
     };
     // Issue #678 followup: if the import lands in a V8-fallback
@@ -308,139 +299,7 @@ pub fn try_lower_namespace_member_call(
             ctx, &specifier, property, args,
         )?));
     }
-    // Issue #678/#5924: re-exported names (e.g. `export { default as
-    // render }`) emit `perry_fn_<src>__default` in the origin —
-    // resolve the actual origin suffix before forming the symbol.
-    // Namespace-scoped lookup first so a rename in a different namespace
-    // imported into this file can't clobber this namespace's unrenamed
-    // member of the same name.
-    let origin_suffix = crate::expr::import_origin_suffix_ns(
-        ctx.import_function_origin_names,
-        ctx.namespace_member_origin_names,
-        ns_name,
-        property,
-    );
-    let symbol = crate::symbol_names::function(&source_prefix, &origin_suffix);
-    if ctx
-        .imported_vars
-        .contains(&crate::namespace_member_var_key(ns_name, property))
-    {
-        // Var-shaped export: fetch closure via zero-arg
-        // getter, then closure-call with the user args.
-        ctx.pending_declares.push((symbol.clone(), DOUBLE, vec![]));
-        // The getter runs FIRST and must keep running first: it is the callee
-        // reference, and the spec evaluates that before the arguments. Sinking
-        // it below them would read a value an argument had reassigned, which is
-        // a miscompile rather than a rooting fix. So the closure is the thing
-        // that has to survive the window, not the thing that can be re-derived.
-        let closure_box = ctx.block().call(DOUBLE, &symbol, &[]);
-        let arg_refs: Vec<&Expr> = args.iter().collect();
-        // Rooted as `Boxed`, not `Ptr`, and that is a correctness choice rather
-        // than a stylistic one. `unbox_to_i64` masks the tag off unconditionally,
-        // so on a namespace export that is NOT callable the masked word is not an
-        // address at all — pushing it as `Repr::Ptr` would publish garbage into a
-        // slot the collector *traces*. Rooting the NaN-boxed value keeps the tag,
-        // which is what the scanner reads. The unbox then happens in `finish`,
-        // below the window; it is a bitcast and a mask, emits no call, and so
-        // cannot itself collect.
-        let lowered_args = std::cell::RefCell::new(Vec::<String>::new());
-        let result = crate::rooting::with_rooted_accumulator(
-            ctx,
-            crate::rooting::Repr::Boxed,
-            &closure_box,
-            crate::rooting::any_operand_may_collect(ctx, args.iter()),
-            |ctx, _closure| {
-                // The arguments are lowered INSIDE the closure's protected
-                // window and rooted against each other by the inner group.
-                // `temp_root_truncate` is a stack CUT, and the inner group sits
-                // strictly above the closure's own slot, so releasing it leaves
-                // the closure rooted for `finish`.
-                with_operands_rooted(ctx, &arg_refs, |_ctx, vals| {
-                    *lowered_args.borrow_mut() = vals.to_vec();
-                    Ok(())
-                })
-            },
-            |ctx, closure_box| {
-                // Below every collection point: the inner group's re-reads, then
-                // the accumulator's own re-read, then nothing that allocates.
-                let lowered = lowered_args.borrow();
-                let closure_handle = {
-                    let blk = ctx.block();
-                    unbox_to_i64(blk, closure_box)
-                };
-                // #3527: the runtime's array dispatcher owns arbitrary-arity
-                // closure calls (including rest bundling). Keep the fixed-N
-                // entry points as the small fast path and marshal wider calls
-                // into a stack buffer after all rooted operand re-reads.
-                Ok(super::emit_closure_handle_call(
-                    ctx,
-                    &closure_handle,
-                    &lowered,
-                ))
-            },
-        )?;
-        return Ok(Some(result));
-    }
-    // Function-decl-shaped export: direct call with rest bundling.
-    let scoped_func_key = crate::namespace_member_func_key(ns_name, property);
-    let scoped_declared_count = ctx
-        .imported_func_param_counts
-        .get(&scoped_func_key)
-        .copied();
-    let declared_count = scoped_declared_count
-        .or_else(|| ctx.imported_func_param_counts.get(property).copied())
-        .unwrap_or(args.len());
-    let has_rest = if scoped_declared_count.is_some() {
-        ctx.imported_func_has_rest.contains(&scoped_func_key)
-    } else {
-        ctx.imported_func_has_rest.contains(property)
-    };
-    let rest_and_arguments = if scoped_declared_count.is_some() {
-        ctx.imported_func_rest_and_arguments
-            .contains(&scoped_func_key)
-    } else {
-        ctx.imported_func_rest_and_arguments.contains(property)
-    };
-    if has_rest {
-        // #7154's accumulator shape, verbatim: `current` was a raw
-        // `*mut ArrayHeader` in a bare SSA register holding the only reference
-        // to every argument pushed so far, while the NEXT argument's expression
-        // — arbitrary user code — was lowered. The fixed parameters were
-        // unprotected across the same push loop.
-        //
-        // `super::lower_rest_call_args_rooted` was written for exactly this and
-        // this path never adopted it. Delegating is the same posture as calling
-        // `lower_expr`: the helper's contract is documented and audited, and no
-        // ordering decision is made here. It also pads the fixed parameters to
-        // the declared arity, which the hand-rolled loop did not — a call with
-        // fewer arguments than the callee declares used to emit a call of the
-        // wrong arity.
-        let (fixed_count, bundles) = super::rest_param_bundles(declared_count, rest_and_arguments);
-        let (lowered, guard) =
-            super::lower_rest_call_args_rooted(ctx, args, fixed_count, &bundles)?;
-        let arg_types: Vec<crate::types::LlvmType> =
-            std::iter::repeat_n(DOUBLE, lowered.len()).collect();
-        ctx.pending_declares
-            .push((symbol.clone(), DOUBLE, arg_types));
-        return Ok(Some(super::emit_rooted_call(ctx, &symbol, &lowered, guard)));
-    }
-    // The plain argument loop had no protection at all — #7240's shape, in a
-    // path that post-dates the fix. Zero cost when nothing in the list can
-    // collect.
-    let arg_refs: Vec<&Expr> = args.iter().collect();
-    let call = with_operands_rooted(ctx, &arg_refs, |ctx, vals| {
-        let mut lowered: Vec<String> = vals.to_vec();
-        // Pad missing trailing args with TAG_UNDEFINED.
-        lowered.resize(lowered.len().max(declared_count), undefined_lit());
-        let arg_types: Vec<crate::types::LlvmType> =
-            std::iter::repeat_n(DOUBLE, lowered.len()).collect();
-        ctx.pending_declares
-            .push((symbol.clone(), DOUBLE, arg_types));
-        let arg_slices: Vec<(crate::types::LlvmType, &str)> =
-            lowered.iter().map(|s| (DOUBLE, s.as_str())).collect();
-        Ok(ctx.block().call(DOUBLE, &symbol, &arg_slices))
-    })?;
-    Ok(Some(call))
+    lower_imported_call(ctx, &imported, Some(object.as_ref()), args).map(Some)
 }
 
 /// Lower a V8-bridge export call's arguments with each one rooted across the

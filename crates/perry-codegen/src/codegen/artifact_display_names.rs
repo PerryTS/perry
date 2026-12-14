@@ -35,11 +35,28 @@ pub(super) fn extend_body_symbol_display_names(
                     Some(f.name.clone())
                 }
             })?;
-            func_names
-                .get(&f.id)
-                .filter(|sym| llmod.has_function(sym))
-                .map(|sym| (sym.clone(), display))
+            // A counting function's public symbol only adapts a bundle: the
+            // frame of the call is its body's.
+            let sym = func_names.get(&f.id)?;
+            let counted = super::arguments::arguments_length_method_name(sym);
+            // A body that reads `this` runs behind its count forwarder, which
+            // may absorb it: both symbols name the frame.
+            let symbols = if !llmod.has_function(&counted) {
+                vec![sym.clone()]
+            } else if perry_hir::analysis::body_reads_dynamic_this(&f.body) {
+                vec![crate::expr::body_call::receiver_body_name(sym), counted]
+            } else {
+                vec![counted]
+            };
+            Some(
+                symbols
+                    .into_iter()
+                    .filter(|s| llmod.has_function(s))
+                    .map(|s| (s, display.clone()))
+                    .collect::<Vec<_>>(),
+            )
         })
+        .flatten()
         .collect();
     user_fn_display_names.extend(body_symbol_display_names);
     // #9486: class methods, under the `Class.method` label node uses for a

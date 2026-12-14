@@ -165,6 +165,306 @@ pub(crate) unsafe fn builtin_set_receiver(recv: f64) -> Option<*mut TypedArrayHe
     (info.code == set_thunk as *const u8).then_some(addr as *mut TypedArrayHeader)
 }
 
+/// R-UNBORN-CALL: whether `Get(recv, name)` is a builtin METHOD of the
+/// typed array `recv`'s chain while its kind prototype is unborn, so the
+/// caller runs its native body without the `Get` (which would birth the
+/// family). Link by link, in the realm the `Get` reads (this realm's
+/// intrinsic slots, as `typed_array_instance_prototype`):
+///
+/// * `recv` is on its default chain ([`default_chain`]'s cell test) and not
+///   a Node `Buffer` (whose `[[Prototype]]` is `Buffer.prototype`);
+/// * its kind prototype is UNBORN, so it holds exactly its declared keys
+///   (`runtime_layouts::<KIND>_ARRAY_PROTOTYPE`) and links to
+///   `%TypedArray%.prototype` as declared; a born kind prototype answers
+///   `false`: its `Get` reads structure and births nothing;
+/// * `%TypedArray%.prototype` when born is read from structure (a program
+///   write to `%TypedArray%.prototype.fill` is seen), when unborn from its
+///   declaration (`runtime_layouts::TYPED_ARRAY_PROTOTYPE`).
+///
+/// The first holder must be a declared data METHOD (born: an own data value
+/// that is a runtime builtin method closure); anything else, or a name the
+/// chain reaches past `%TypedArray%.prototype`, answers `false` (today's
+/// complete path). GC leaf: allocates nothing and runs no code.
+///
+/// # Safety
+/// `recv` is any NaN-boxed value.
+pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool {
+    use crate::object::runtime_layouts::{declared_key, DeclaredKey};
+    let bits = recv.to_bits();
+    if bits & !POINTER_MASK != POINTER_TAG {
+        return false;
+    }
+    let addr = (bits & POINTER_MASK) as usize;
+    let Some(kind) = crate::typedarray_hook_slots::lookup_typed_array_kind(addr) else {
+        return false;
+    };
+    if !crate::buffer::store::bag(addr).is_null() || crate::buffer::is_node_buffer(addr) {
+        return false;
+    }
+    if kind_prototype(kind).is_some() {
+        return false;
+    }
+    let Some(kind_atoms) = crate::object::runtime_layouts::typed_array_kind_prototype_atoms(kind)
+    else {
+        return false;
+    };
+    match declared_key(kind_atoms, name) {
+        DeclaredKey::Method => return true,
+        DeclaredKey::Other => return false,
+        DeclaredKey::Absent => {}
+    }
+    match typed_array_prototype() {
+        Some(ta_proto) => match own_data(ta_proto, name) {
+            Some(Some(value)) => {
+                super::builtin_proto::is_builtin_method(f64::from_bits(value))
+                    && declared_key(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS, name)
+                        == DeclaredKey::Method
+            }
+            _ => false,
+        },
+        None => {
+            declared_key(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS, name)
+                == DeclaredKey::Method
+        }
+    }
+}
+
+/// A `%TypedArray%.prototype` method a folded call site runs when `Get`
+/// selects it: its key, its position in the prototype's declaration
+/// (`runtime_layouts::typed_array_method_position`, a constant) and the code
+/// of its builtin function.
+pub(crate) struct DeclaredMethod {
+    key: &'static [u8],
+    position: u32,
+    code: *const u8,
+}
+
+/// `%TypedArray%.prototype.subarray`.
+fn subarray_method() -> DeclaredMethod {
+    const POSITION: u32 = crate::object::runtime_layouts::typed_array_method_position(
+        crate::object::runtime_layouts::atom_hash(b"subarray"),
+    );
+    let thunk: extern "C" fn(
+        *const crate::closure::ClosureHeader,
+        crate::closure::JsThis,
+        f64,
+        f64,
+        f64,
+    ) -> f64 = super::typed_array_proto_thunks::ta_subarray_thunk;
+    DeclaredMethod { key: b"subarray", position: POSITION, code: thunk as *const u8 }
+}
+
+/// The key list (its first `logical_key_count` slots) and the descriptor of
+/// the ordinary prototype `obj` when its shape alone lists its own string
+/// keys: no overflow table, no family layout keeping `key` outside the shape.
+///
+/// # Safety
+/// `obj` is a live `GC_TYPE_OBJECT` cell.
+#[inline(always)]
+unsafe fn shape_keys(
+    obj: usize,
+    key: &[u8],
+) -> Option<(super::KeySlots, usize, super::shapes::ShapeDescriptor)> {
+    let obj = obj as *const ObjectHeader;
+    // A family object answers from its descriptor (a word test for any
+    // other object): not read here.
+    if super::overflow::has_overflow(obj) || super::layout_desc::family_own_key(obj, key).is_some()
+    {
+        return None;
+    }
+    let d = super::shapes::object_shape_descriptor(obj)?;
+    if d.keys == 0 {
+        return Some((super::KeySlots::null(), 0, d));
+    }
+    let keys = d.keys as usize as *const crate::array::ArrayHeader;
+    let (slots, len) = super::keys_array_dense_slots(keys);
+    if slots.is_null() {
+        return None;
+    }
+    let len = len.min(d.logical_key_count as usize);
+    Some((slots, len, d))
+}
+
+/// Whether the key slot `slot` holds the string `bytes`.
+#[inline(always)]
+unsafe fn key_is(slot: f64, bytes: &[u8]) -> bool {
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    crate::string::js_string_key_bytes(crate::JSValue::from_bits(slot.to_bits()), &mut sso)
+        .is_some_and(|stored| crate::string::key_bytes_equal(stored, bytes))
+}
+
+/// Whether the born kind prototype `obj` holds exactly its declared keys
+/// (`atoms`, its layout's `ATOMS`), each at its declared position: its own
+/// keys are the declaration's, so a key the declaration lacks (the method
+/// [`typed_array_method_position`] proved absent from every kind
+/// declaration) is no own key of it. A deleted `constructor` or an added
+/// key changes the count or a position and answers `false`.
+///
+/// [`typed_array_method_position`]: crate::object::runtime_layouts::typed_array_method_position
+///
+/// # Safety
+/// `obj` is a live `GC_TYPE_OBJECT` cell.
+unsafe fn holds_declared_keys(
+    obj: usize,
+    atoms: &[crate::object::runtime_layouts::LayoutAtom],
+    key: &[u8],
+) -> bool {
+    let Some((slots, len, d)) = shape_keys(obj, key) else {
+        return false;
+    };
+    if d.logical_key_count as usize != atoms.len() || len != atoms.len() {
+        return false;
+    }
+    atoms.iter().enumerate().all(|(i, &(atom, ..))| {
+        crate::object::layout_desc::atom_bytes(atom)
+            .is_some_and(|bytes| key_is(*slots.add(i), bytes))
+    })
+}
+
+/// The value of the born `%TypedArray%.prototype` `obj` at `method`'s
+/// declared position, when the key there is still `method`'s key as an own
+/// data property: one key compare at a fixed position, no lookup. Own keys
+/// are unique, so that value is `Get(obj, key)`. A deleted earlier key, an
+/// accessor redefinition or an overflow answers `None`.
+///
+/// # Safety
+/// `obj` is a live `GC_TYPE_OBJECT` cell.
+unsafe fn declared_method_value(obj: usize, method: &DeclaredMethod) -> Option<u64> {
+    let (slots, len, d) = shape_keys(obj, method.key)?;
+    let pos = method.position;
+    if pos as usize >= len || !key_is(*slots.add(pos as usize), method.key) {
+        return None;
+    }
+    let keys = d.keys as usize as *const crate::array::ArrayHeader;
+    if super::key_attrs::key_is_accessor_at(keys, pos) {
+        return None;
+    }
+    let slot = super::key_attrs::key_storage_slot(keys, pos);
+    let value = super::field_get_set::object_field_at_with_live(
+        obj as *const ObjectHeader,
+        slot,
+        d.live_inline_slot_count,
+    )
+    .bits();
+    (value != crate::value::TAG_HOLE).then_some(value)
+}
+
+/// The typed array `recv` when `Get(recv, method.key)` is `method`'s
+/// `%TypedArray%.prototype` builtin, read from structure with each link's
+/// declared layout (`runtime_layouts::typed_array_prototypes`). Link by link:
+///
+/// * `recv` has no own key and no `[[Prototype]]` of its own: its property
+///   bag (`buffer::store`), if it has one, holds neither (it may hold the
+///   view's internal keys, such as its materialized `ArrayBuffer`), and it is
+///   not a Node `Buffer` (whose `[[Prototype]]` is `Buffer.prototype`); so its
+///   prototype is its kind's intrinsic prototype;
+/// * that prototype, unborn, holds its declaration, which lacks the key
+///   (proven when `method.position` is evaluated) and links to
+///   `%TypedArray%.prototype`; born, it holds exactly its declared keys at
+///   their declared positions ([`holds_declared_keys`]) and links to
+///   `%TypedArray%.prototype`;
+/// * `%TypedArray%.prototype`, unborn, would be born holding the builtin at
+///   the declared position; born, the key at that position is the method's,
+///   as own data, and its value runs `method.code`
+///   ([`declared_method_value`]).
+///
+/// No link is searched by name. GC leaf: it allocates nothing and runs no
+/// code.
+///
+/// # Safety
+/// `recv` is any NaN-boxed value.
+unsafe fn declared_method_receiver(
+    recv: f64,
+    method: &DeclaredMethod,
+) -> Option<*mut TypedArrayHeader> {
+    let bits = recv.to_bits();
+    if bits & !POINTER_MASK != POINTER_TAG {
+        return None;
+    }
+    let addr = (bits & POINTER_MASK) as usize;
+    let kind = crate::typedarray_hook_slots::lookup_typed_array_kind(addr)?;
+    let bag = crate::buffer::store::bag(addr);
+    if !bag.is_null()
+        && !crate::buffer::store::bag_lacks_each(
+            bag,
+            [method.key, crate::buffer::store::PROTOTYPE_KEY.as_bytes()],
+        )
+    {
+        return None;
+    }
+    // A Node `Buffer` is a Uint8Array cell (its brand needs a cell proof).
+    if kind == crate::typedarray::KIND_UINT8 && crate::buffer::is_node_buffer(addr) {
+        return None;
+    }
+    let ta_proto = typed_array_prototype();
+    if let Some(kind_proto) = kind_prototype(kind) {
+        let ta_proto = ta_proto?;
+        let atoms = crate::object::runtime_layouts::typed_array_kind_prototype_atoms(kind)?;
+        if !holds_declared_keys(kind_proto, atoms, method.key)
+            || prototype_link(kind_proto)? != POINTER_TAG | ta_proto as u64
+        {
+            return None;
+        }
+    }
+    let Some(ta_proto) = ta_proto else {
+        return Some(addr as *mut TypedArrayHeader);
+    };
+    let method_bits = declared_method_value(ta_proto, method)?;
+    if method_bits & !POINTER_MASK != POINTER_TAG {
+        return None;
+    }
+    let closure = (method_bits & POINTER_MASK) as *const crate::closure::ClosureHeader;
+    let info = crate::closure::closure_info(closure)?;
+    (info.code == method.code).then_some(addr as *mut TypedArrayHeader)
+}
+
+/// `recv.subarray(begin, end)` at a site the compiler folded to the typed-array
+/// view (a TypedArray-typed receiver): the view when `Get(recv, "subarray")`
+/// is `%TypedArray%.prototype.subarray` ([`declared_method_receiver`]), else
+/// `Call(Get(recv, "subarray"))` with the site's `argc` arguments (an own
+/// `subarray`, one on its kind prototype or a relinked chain, a replaced
+/// `%TypedArray%.prototype.subarray`).
+///
+/// # Safety
+/// `recv`, `begin` and `end` are NaN-boxed values; `argc` is 0, 1 or 2.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_typed_array_subarray_call(
+    recv: f64,
+    begin: f64,
+    end: f64,
+    argc: i32,
+) -> f64 {
+    if let Some(ta) = declared_method_receiver(recv, &subarray_method()) {
+        let view = crate::typedarray_hook_slots::js_typed_array_subarray(
+            ta,
+            i32::from(argc >= 1),
+            begin,
+            i32::from(argc >= 2),
+            end,
+        );
+        return crate::value::js_nanbox_pointer(view as i64);
+    }
+    // Call(Get(recv, "subarray")): whatever the chain holds (an own
+    // `subarray`, one on the kind prototype, a replaced
+    // `%TypedArray%.prototype.subarray`) is called; the builtin continues by
+    // name with `recv` and the arguments re-read (the `Get` may collect).
+    let mut recv = recv;
+    let mut args = [begin, end];
+    let argc = argc.clamp(0, 2) as usize;
+    if let Some(value) =
+        super::builtin_proto::redirect_or_refresh(&mut recv, b"subarray", &mut args[..argc])
+    {
+        return value;
+    }
+    crate::object::js_native_call_method(
+        recv,
+        b"subarray".as_ptr() as *const i8,
+        8,
+        args.as_ptr(),
+        argc,
+    )
+}
+
 /// OrdinaryHasInstance(C, `value`) for `C` the realm's typed-array
 /// constructor with instance class id `class_id`, whose `prototype` (not
 /// writable, not configurable) is its kind's intrinsic prototype `P`, when
@@ -340,3 +640,7 @@ pub unsafe extern "C-unwind" fn js_typed_array_set_call(
         argc.clamp(0, 2) as usize,
     )
 }
+
+#[cfg(test)]
+#[path = "typed_array_member_call_tests.rs"]
+mod member_call_tests;

@@ -644,9 +644,36 @@ fn gc_cycle_birth_to_block_bits(header: *mut GcHeader) {
         let flags = (*header).gc_flags;
         if flags & GC_FLAG_ARENA != 0 {
             (*header).gc_flags = flags & !GC_FLAG_MARKED;
-            let _ = crate::arena::MarkBits::of(header as usize).set(header as usize);
+            if crate::arena::MarkBits::of(header as usize).set(header as usize)
+                && crate::arena::classify_heap_generation(header as usize)
+                    == crate::arena::HeapGeneration::Old
+            {
+                // R-BASELINE-MARKED: an old birth below TAMS (a hole, a
+                // promoted copy, an old or large runtime birth) is marked like
+                // the snapshot's survivors; the full's baseline leaves it out.
+                CYCLE_OLD_BIT_BIRTH_BYTES
+                    .with(|c| c.set(c.get().saturating_add((*header).size as usize)));
+            }
         }
     }
+}
+
+crate::perry_thread_local! {
+    /// R-BASELINE-MARKED (TRIGFULL1): old bytes born below TAMS (taking a mark
+    /// bit) since the open full's snapshot. Reset when a full begins
+    /// (`take_cycle_old_bit_birth_bytes`), read once at its publish.
+    static CYCLE_OLD_BIT_BIRTH_BYTES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Add `bytes` of old births that took a mark bit as one run (a copying
+/// minor's promoted copies inside an open full, `copying::OpenFullScan`).
+pub(in crate::gc) fn note_cycle_old_bit_birth_bytes(bytes: usize) {
+    CYCLE_OLD_BIT_BIRTH_BYTES.with(|c| c.set(c.get().saturating_add(bytes)));
+}
+
+/// Read and reset the old bit-birth count (`gc_note_cycle_birth`).
+pub(in crate::gc) fn take_cycle_old_bit_birth_bytes() -> usize {
+    CYCLE_OLD_BIT_BIRTH_BYTES.with(|c| c.replace(0))
 }
 
 /// Is an incremental mark cycle in progress **on this thread**, or is this
@@ -877,6 +904,7 @@ pub(super) fn drain_incremental_mark_barrier_seeds(valid_ptrs: &ValidPointerSet)
     }
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_write_barriers_emitted(active: u32) {
     if active != 0 {
@@ -1155,7 +1183,7 @@ pub(in crate::gc) fn old_arena_array_slot_unrecorded(
     {
         let header = (parent_addr - GC_HEADER_SIZE) as *mut GcHeader;
         assert!(
-            unsafe { (*header).obj_type == super::GC_TYPE_ARRAY && slot_takes_remembered_bit(header, slot_addr) },
+            unsafe { crate::gc_type_is_array!((*header).obj_type) && slot_takes_remembered_bit(header, slot_addr) },
             "js_write_barrier_slot_array_element: slot {slot_addr:#x} is not an element of the array {parent_addr:#x}"
         );
         if crate::arena::sabotage::skipping(crate::arena::sabotage::BARRIER) {
@@ -1442,7 +1470,7 @@ fn relocate_old_object_remembered_slots(
     if !barrier_parent_addr_is_dereferenceable(new_parent_addr) {
         return true;
     }
-    if crate::value::addr_class::realm::is_image_object(new_parent_addr) {
+    if super::image_cells::is_image_cell(new_parent_addr) {
         // An image parent's coverage is its cell, not slots (`gc::image_cells`).
         super::image_cells::remember_image_cell(new_parent_addr);
         return true;
@@ -1548,7 +1576,7 @@ pub(crate) fn barrier_remembering_parent(parent_addr: usize) -> Option<Rememberi
         // Before the malloc arm: an image cell's header passes the structural
         // malloc test (known type, no ARENA flag) but is no malloc cell.
         crate::arena::HeapGeneration::Unknown
-            if crate::value::addr_class::realm::is_image_object(parent_addr) =>
+            if super::image_cells::is_image_cell(parent_addr) =>
         {
             Some(RememberingParent::Image)
         }
@@ -1903,7 +1931,7 @@ pub(crate) use runtime_stores::*;
 mod leaf;
 // GCCONC slice 3: the SATB log (flag, per-thread chunk, drain).
 pub(crate) mod satb;
-pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store};
+pub(crate) use satb::{satb_log_range, satb_marking, satb_pre_store, satb_pre_store_ptr};
 /// Gen-GC Phase C: read the current remembered set size — used
 /// by tests and `PERRY_GC_DIAG=1` output to confirm barrier
 /// activity. Returns 0 in Phase C1 since no codegen-emitted

@@ -109,8 +109,8 @@ pub(crate) fn emit_template_string_coerce(ctx: &mut FnCtx<'_>, v: &str) -> Strin
 /// The checked dynamic-callee unbox (#5504) with its hit inline: a
 /// `POINTER_TAG` value unboxes to its low 48 bits, which is everything
 /// `js_closure_unbox_callee_checked` does on that arm. Every other value
-/// takes the call on a cold arm, where it throws `TypeError: value is not a
-/// function` exactly as before.
+/// takes the call on a cold arm, where it throws `TypeError: <callee> is not a
+/// function`, naming the callee its call site wrote (else `value`).
 pub(crate) fn emit_checked_callee_unbox(ctx: &mut FnCtx<'_>, callee: &str) -> String {
     let slow_idx = ctx.new_block("callee_unbox.slow");
     let merge_idx = ctx.new_block("callee_unbox.merge");
@@ -129,9 +129,17 @@ pub(crate) fn emit_checked_callee_unbox(ctx: &mut FnCtx<'_>, callee: &str) -> St
     };
 
     ctx.current_block = slow_idx;
-    let checked = ctx
-        .block()
-        .call(I64, "js_closure_unbox_callee_checked", &[(DOUBLE, callee)]);
+    let text = ctx.strings.pending_callee_text_operand();
+    let checked = if text == "null" {
+        ctx.block()
+            .call(I64, "js_closure_unbox_callee_checked", &[(DOUBLE, callee)])
+    } else {
+        ctx.block().call(
+            I64,
+            "js_closure_unbox_callee_checked_text",
+            &[(DOUBLE, callee), (crate::types::PTR, &text)],
+        )
+    };
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&merge_label);
 

@@ -148,7 +148,7 @@ pub(super) fn forwarding_walk_header(user_addr: usize) -> Option<*mut GcHeader> 
     if super::host_active() {
         return super::host_header(user_addr)
             .filter(|header| unsafe {
-                header.as_ref().obj_type == GC_TYPE_ARRAY
+                crate::gc_type_is_array!(header.as_ref().obj_type)
                     && header.as_ref().size as usize
                         >= GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>()
             })
@@ -201,7 +201,7 @@ pub(super) fn forwarding_target_is_object_start(user_addr: usize) -> bool {
     #[cfg(feature = "external-gc")]
     if super::host_active() {
         return super::host_header(user_addr).is_some_and(|header| unsafe {
-            header.as_ref().obj_type == GC_TYPE_ARRAY
+            crate::gc_type_is_array!(header.as_ref().obj_type)
                 && header.as_ref().size as usize
                     >= GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>()
         });

@@ -60,10 +60,16 @@ pub(super) unsafe fn follow_array_forwarding(
         // corrupt target/cycle returns above and must not rewrite a stub with
         // an address that has not been proved to be a tracked array.
         if steps > 1 && !first_forwarded_header.is_null() {
-            crate::gc::set_forwarding_address(
-                first_forwarded_header,
-                cleaned as *mut ArrayHeader as *mut u8,
-            );
+            let head = cleaned as *mut ArrayHeader as *mut u8;
+            if crate::value::addr_class::program_image::contains(
+                first_forwarded_header as usize + crate::gc::GC_HEADER_SIZE,
+            ) {
+                // A program cell's stub's forwarding word is a collector root: the
+                // rewrite is the same barriered store as its install.
+                crate::gc::image_cells::install_image_forwarding(first_forwarded_header, head);
+            } else {
+                crate::gc::set_forwarding_address(first_forwarded_header, head);
+            }
         }
     }
     Some((cleaned, tracked_header))
@@ -98,6 +104,24 @@ pub(crate) fn clean_owned_arr_ptr(arr: *const ArrayHeader) -> *const ArrayHeader
             _ => std::ptr::null(),
         }
     }
+}
+
+crate::cteval!(pure);
+/// R-HEAL-HOLDER's resolver: the live head of the Array whose (forwarded)
+/// header `arr` names; null when `arr` is not a tracked `GC_TYPE_ARRAY`.
+/// Generated code calls it on a proven-Array use's forwarded arm, then stores
+/// the head back into the holder it read the stub from.
+///
+/// It is [`clean_owned_arr_ptr`]: forwarding and nothing else. Unlike
+/// `js_array_live_head` (`clean_arr_ptr`), it never materializes a lazy JSON
+/// array (a handle scope, a tape safepoint, allocation, setters), so it
+/// cannot collect, throw or run JS by its shape, not only because a forwarded
+/// header's chain ends at an Array head. The heal arm keeps the holder's
+/// container and the stub's word across this call with no root reload
+/// (`root_reload::NON_COLLECTING`).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_forwarded_head(arr: i64) -> i64 {
+    clean_owned_arr_ptr(arr as *const ArrayHeader) as i64
 }
 
 /// Array growth stubs born so far, process-wide (#13792). A key stored in an

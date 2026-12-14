@@ -2139,7 +2139,7 @@ pub(crate) unsafe fn key_enum_bits(key: u64, entry: u8) -> u32 {
     } else {
         0
     };
-    if first.wrapping_sub(b'0') <= 9 || first == b'_' || first == b'#' {
+    if perry_abi::key_name_needs_decoding(first) {
         bits |= key_name_bits_decoded(v);
     }
     bits

@@ -91,7 +91,10 @@ pub use dispatch::{
     js_closure_call_array, js_function_bind, js_native_call_value, throw_not_callable,
     throw_not_callable_named, DirectCall1, DirectCall2, DirectCall3, DirectCall4,
 };
-pub use unbox::{js_closure_unbox_callee_checked, js_closure_unbox_callee_checked_rebind};
+pub use unbox::{
+    js_closure_unbox_callee_checked, js_closure_unbox_callee_checked_rebind,
+    js_closure_unbox_callee_checked_text,
+};
 
 pub(crate) use dynamic_props::{
     clone_closure_rebind_this, closure_get_dynamic_prop_keyed, closure_reads_this_from_capture,

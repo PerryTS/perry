@@ -78,7 +78,7 @@ pub(crate) fn recompute_after_full_trace(exact: bool) {
     // predecessor is not yet live waits for the closure below.
     let mut waiting = Vec::new();
     with_used_transition_cache(|table| unsafe {
-        for entry in (*table).iter() {
+        for entry in (&(*table))[..transition_cache_live_len()].iter() {
             if entry.next_keys != 0 && entry_owns_target(entry) {
                 // The same set as `transition_cache_insert`:
                 // the target only; predecessor and spread source are weak keys.

@@ -1,0 +1,1 @@
+wpfacts: a class private field store (`this.#x = v`) no longer walks the object's prototype chain (PrivateSet reads only the object's own private elements), so an unknown prototype given to a class instance no longer sinks the values its constructor stores in private fields.

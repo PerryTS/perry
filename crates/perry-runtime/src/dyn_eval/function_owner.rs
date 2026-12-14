@@ -13,16 +13,23 @@ mod active_functions_storage {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::ACTIVE_FUNCTIONS@",
-            line!(),
-            ":",
-            column!()
-        )),
-        crate::dyn_eval_hook_roots::resolve_active_functions_storage,
-    );
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::dyn_eval_hook_roots::resolve_active_functions_storage(idx)
+        }
+    }
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::ACTIVE_FUNCTIONS@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use active_functions_storage::KEY as ACTIVE_FUNCTIONS;
 mod pin_top_storage {
@@ -36,16 +43,23 @@ mod pin_top_storage {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::PIN_TOP@",
-            line!(),
-            ":",
-            column!()
-        )),
-        crate::dyn_eval_hook_roots::resolve_pin_top_storage,
-    );
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::dyn_eval_hook_roots::resolve_pin_top_storage(idx)
+        }
+    }
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::PIN_TOP@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use pin_top_storage::KEY as PIN_TOP;
 

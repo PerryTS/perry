@@ -516,7 +516,7 @@ impl<'a> Gen<'a> {
             | Expr::WebAssemblyModuleImports(..)
             | Expr::WebAssemblyModuleCustomSections { .. }
             | Expr::WebAssemblyInstantiate { .. }
-            | Expr::WebAssemblyCallExport { .. } => self.fail_closed(fx, e, "WebAssembly"),
+            | Expr::WebAssemblyCallExport { .. } => self.wasm_construct(fx, e),
             // Web helper algorithms live beside this exhaustive routing match.
             Expr::TextEncoderNew
             | Expr::TextDecoderNew { .. }
@@ -882,6 +882,7 @@ impl<'a> Gen<'a> {
                 let b = self.prim_node(prim::BOOL);
                 let r = self.async_callback(s, vec![arg, b]);
                 let p = self.promise_of(mi, r);
+                crate::family_reach::top_origin(&mut self.m, None, std::panic::Location::caller());
                 self.m.add_tok(p, TOP);
                 p
             }

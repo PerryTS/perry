@@ -68,9 +68,9 @@ impl<'a> InitChunker<'a> {
                 if self.literals { "literal" } else { "class" },
                 state.names.len()
             );
-            self.llmod
-                .define_function(&name, VOID, vec![])
-                .create_block("entry");
+            let chunk = self.llmod.define_function(&name, VOID, vec![]);
+            chunk.startup = true;
+            chunk.create_block("entry");
             state.current = Some(self.llmod.function_count() - 1);
             state.names.push(name);
             state.ops = 0;

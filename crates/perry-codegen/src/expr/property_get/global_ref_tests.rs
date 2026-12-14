@@ -276,3 +276,46 @@ fn default_target_never_probes_the_binding_object() {
         assert_eq!(binding_probes(&ir(source)), 0, "{label}");
     }
 }
+
+/// Accessor globals read by name (LAZY3E): the required read and `typeof`.
+const ACCESSOR_GLOBAL_PROGRAMS: [(&str, &str); 5] = [
+    ("performance", "export function go() { return performance; }"),
+    ("navigator", "export function go() { return navigator; }"),
+    ("typeof crypto", "export function go() { return typeof crypto; }"),
+    ("localStorage", "export function go() { return localStorage; }"),
+    ("sessionStorage", "export function go() { return sessionStorage; }"),
+];
+
+fn accessor_global_calls(ir: &str) -> usize {
+    ir.lines()
+        .filter(|l| l.contains("call ") && l.contains("@js_global_accessor_get("))
+        .count()
+}
+
+/// The read calls the slot's getter on the realm's core, with the ordinary
+/// read (the full entry) only behind its decline.
+#[cfg(not(feature = "native-frontend-host"))]
+#[test]
+fn default_target_accessor_global_reads_call_the_getter_first() {
+    for (label, source) in ACCESSOR_GLOBAL_PROGRAMS {
+        let text = ir(source);
+        assert_eq!(accessor_global_calls(&text), 1, "{label}: no accessor call");
+        assert!(
+            text.lines().any(|l| l.trim_start().starts_with("gacc.miss")),
+            "{label}: no decline block"
+        );
+    }
+    // The global object itself is no accessor read.
+    let text = ir("export function go() { return globalThis; }");
+    assert_eq!(accessor_global_calls(&text), 0);
+}
+
+#[cfg(feature = "native-frontend-host")]
+#[test]
+fn native_host_accessor_global_reads_are_the_host_globals() {
+    for (label, source) in ACCESSOR_GLOBAL_PROGRAMS {
+        let text = ir(source);
+        assert_eq!(accessor_global_calls(&text), 0, "{label}: calls the agent realm");
+        assert!(reads_global_object(&text), "{label}: no global read");
+    }
+}

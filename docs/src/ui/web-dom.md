@@ -1,0 +1,214 @@
+# Counter DOM adapter
+
+From the repository root, build and serve the example:
+
+```sh
+perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/
+python3 -m http.server 8000 --bind 127.0.0.1 --directory counter
+```
+
+In a browser with JSPI, open `http://127.0.0.1:8000/` and click **Increment**.
+The TypeScript callback updates [guest State](web-state.md) and its listener
+sets the label. The browser does not implement a second state store.
+The supported subset is deliberately small: other UI imports can fail at link time.
+Rebuilding the same entry point in the same directory can add or remove UI.
+The compiler switches between its two generated hosts, but refuses to replace
+a modified host. Use an empty directory if the filesystem lacks atomic exchange.
+
+The legacy HTML backend and web-runtime use the same DOM functions for
+App, VStack, HStack, Spacer, Divider and Text. web-runtime builds its other
+widgets in Rust from [DOM primitives](#dom-primitives). For a horizontal counter,
+import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
+
+```typescript,no-test
+body: HStack(12, [
+    Text(`Count: ${count.value}`),
+    Spacer(),
+    Button("Increment", () => count.set(count.value + 1)),
+]),
+```
+
+The spacer takes the row's remaining width, with a 12 px gap on each side.
+
+For a styled counter, compile `docs/examples/ui/styling/counter_card.ts`
+with the same command and a fresh output directory. The adapter supports:
+
+- `textSetFontSize`, `textSetFontFamily`, `textSetFontWeight` and `textSetColor`.
+  Font weight takes both the size and the native weight (0.4 maps to CSS 700).
+- `setPadding` (one value or top, left, bottom, right), `setCornerRadius`,
+  `widgetSetBackgroundColor` and `widgetSetShadow`. The same setters handle
+  these styles in stack literals.
+- `widgetSetBorderColor`, `widgetSetBorderWidth`, `widgetSetOpacity`,
+  `widgetSetEnabled` and `widgetSetTooltip`. Enabling a widget clears an opacity
+  set before it, as in the legacy web backend.
+- `widgetSetMaxWidth`, which centers the widget and includes padding in its
+  width limit. See `docs/examples/ui/layout/max-width.ts`.
+
+web-runtime also builds these, following the [shared semantics](semantics.md):
+
+- `SecureField` and `TextArea`, which report their whole text like `TextField`
+  and accept `stateBindTextfield`.
+- `Picker` and `pickerAddItem`. The callback receives the selected index.
+- `ProgressView`, which is indeterminate.
+- `Section`, `ZStack`, and `ScrollView` with `scrollviewSetChild`, which
+  replaces the previous content.
+- `ImageSymbol`, which draws `symbols/<name>.svg` from beside the page in the
+  current text colour. The app ships those files.
+- `widgetSetWidth`, `widgetSetHeight` (negative and non-finite values are
+  ignored), `widgetSetBackgroundGradient`, `buttonSetBordered` and
+  `textSetDecoration`.
+
+It also builds the layout, widget-tree, style, animation and navigation calls:
+
+- `VStackWithInsets`, `HStackWithInsets`, `LazyVStack` and `lazyvstackUpdate`
+  (every row is rendered at once), `SplitView`, `frameSplitCreate`, `ImageFile`,
+  `imageSetSize` and `imageSetTint`.
+- `widgetAddChildAt`, `widgetRemoveChild`, `widgetReorderChild`,
+  `widgetClearChildren`, `widgetAddOverlay`, `widgetSetOverlayFrame`,
+  `widgetMatchParentWidth`/`Height`, `widgetSetHugging`, `stackSetAlignment`,
+  `stackSetDistribution`, the `scrollview` offset and scroll calls, and
+  `ForEach` over a `State`.
+- The `textSet*`, `textfieldSet*` and `buttonSet*` setters,
+  `widgetSetControlSize`, `widgetSetAccessibilityLabel`,
+  `Text(content, id)` with `setText`, and `showToast`.
+- `widgetAnimateOpacity`, `widgetAnimatePosition`, `NavStack`, `navstackPush`
+  and `navstackPop`.
+
+As on `--target web`, the appearance colour setters, `buttonSetImage`,
+`buttonSetImagePosition` and `stackSetDetachesHidden` do nothing. Unlike it,
+`ForEach` over a `State` renders its rows, and `SplitView`, `NavStack`,
+`ImageFile` and `widgetAddChildAt` work.
+
+`--target web` differs in three of them: its `ZStack` places the children side
+by side, its gradient runs left to right only for a direction of exactly `1`,
+and its fixed height can shrink. web-runtime follows the shared semantics.
+
+It also implements [events](events.md) and the clipboard:
+
+- `widgetSetOnClick`, `widgetSetOnHover` (the callback gets `true` on enter and
+  `false` on leave) and `widgetSetOnDoubleClick`.
+- `textfieldFocus`, `textfieldBlurAll`, `textfieldSetOnSubmit` and
+  `textfieldSetOnFocus`.
+- `addKeyboardShortcut`, which takes exactly the modifiers given. Modifier `1`
+  is Cmd on Apple platforms and Ctrl elsewhere. `registerGlobalHotkey` does
+  nothing: a page cannot hear keys while another application has the keyboard.
+- `onKeyDown`, `onKeyUp`, `onAppKeyDown`, `onAppKeyUp`, `focus`, `blur`,
+  `isKeyDown` and `currentModifiers`. Focus is logical and only routes keys.
+- `clipboardWrite` and `clipboardRead`. The read waits for the browser. A read
+  refused for lack of a user gesture or permission (WebKit refuses reads from
+  event callbacks) returns `undefined`, as a native read without text does.
+
+It also implements menus, windows, [dialogs](dialogs.md), the app lifecycle
+and the router, with the shared semantics where `--target web` differs:
+
+- `menuCreate`, `menuAddItem`, `menuAddItemWithShortcut`, `menuAddSeparator`,
+  `menuAddSubmenu`, `menuClear`, `menuBarCreate`, `menuBarAddMenu`,
+  `menuBarAttach` and `widgetSetContextMenu`. A menu opens from the bar or on
+  right-click, and a shortcut fires its item. `menuAddStandardAction` adds a
+  disabled item: a page cannot send a platform selector.
+- `toolbarCreate`, `toolbarAddItem` and `toolbarAttach`, which puts the toolbar
+  in the given window, or above the app when the handle is not a window.
+- `Window` and its methods. A window is a floating panel, hidden until `show()`.
+- `alert` and `alertWithButtons` open an in-page dialog with the given buttons.
+  `sheetCreate`, `sheetPresent` and `sheetDismiss` show the body modally.
+- `openFileDialog` and `openFolderDialog` pass the picked file's or folder's
+  name, `openFileDialogData` a file's name and contents. `saveFileDialog` asks for a name
+  with the browser's prompt. Each passes an empty string on cancel.
+- `onActivate` runs at startup and when the page becomes visible again, `onTerminate` as it
+  goes away, and `appSetTimer` repeats.
+- `Link`, `routerNavigate`, `routerOnChange` and `routerCurrentPath` over the
+  browser's history.
+- `textfieldGetString` and `textfieldSetString`.
+
+The window options of `App`, `appSetMinSize` and `appSetMaxSize` do nothing:
+the browser owns the frame. So do the `tray*` calls.
+
+The shared source is
+`crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
+matching slot in `wasm_runtime.js` before minification. Keep the two sets of
+markers in the same order. The legacy `__perryUiDispatch` table and
+`callWasmClosure` still handle legacy values.
+
+For web-runtime, load `UI_DOM_JS` and `web-dom.js` in the same browser scope.
+`createWebDomImports({ getMemory, resolveCallback, onRun })` returns the DOM
+functions for the Wasm `env` namespace, not a complete import object.
+
+- `getMemory()` supplies the current instance's WebAssembly memory. Text,
+  titles and font families are copied from guest strings during each call.
+  No view is cached across memory growth.
+- `resolveCallback(id, kind)` returns a host function for an opaque i32 ID;
+  `kind` names the widget in errors. The guest retains the closure before
+  listening on a node with that ID. The host owns invocation; the element stores
+  only the function, never a boxed guest value. Detaching an element keeps both
+  ([widget release](semantics.md)).
+- `onRun(app)` receives the i64 app handle when the guest runs the app.
+  The loader owns event-loop handoff.
+
+Widget handles cross the boundary as i64 (JavaScript BigInt). The adapter
+follows `perry-dispatch` for `Text`, `textSetString` and `widgetAddChild`.
+Native lowering sends the stack spacing, individual children and app body
+separately. Rust owns State and sends updated text through
+`perry_ui_text_set_string`; the DOM does not evaluate bindings.
+
+## DOM primitives
+
+web-runtime writes its Rust widgets to the DOM through these imports. The calls
+listed below the table, and `perry_dom_get_property`, `perry_dom_load_image` and
+`perry_dom_camera_sample`, return a value:
+
+| Import | Effect |
+|---|---|
+| `perry_dom_create(node, tag)` | Creates a detached element. |
+| `perry_dom_set_text(node, text)` | Replaces the element's text content. |
+| `perry_dom_set_attribute(node, name, value)` | Sets an HTML attribute. |
+| `perry_dom_set_style(node, name, value)` | Sets an inline CSS property; an empty value removes it. |
+| `perry_dom_listen(node, kind, listener)` | Calls callback ID `listener` on an event. Kind 0 is a click, 1 a text input (passes the value), 2 a selection change (passes the index); ID 0 fails. |
+| `perry_dom_set_property(node, name, value)`, `perry_dom_get_property(node, name)` | Writes or reads a numeric element property. |
+| `perry_dom_insert(parent, child, index)`, `perry_dom_remove(parent, child)`, `perry_dom_move(parent, from, to)`, `perry_dom_clear(parent)` | Edits the children; a section or disclosure title is not counted. |
+| `perry_dom_restack(node)` | Sizes the children again for the stack's distribution. |
+| `perry_dom_push_page(node, page)`, `perry_dom_pop_page(node)` | Swaps the children for a page and back. |
+| `perry_dom_animate(node, name, from, to, seconds)` | Transitions a style from its current value, or `from` when unset. |
+| `perry_dom_scroll_into_view(node)`, `perry_dom_toast(text)` | Scrolls to an element; queues a toast. |
+| `perry_dom_on(node, event, listener)` | Adds a pointer, submit or focus listener. |
+| `perry_dom_on_shortcut(key, modifiers, listener, node)` | Listens for one key combination on the document; silent once `node`, a menu item, is cleared. |
+| `perry_dom_on_keys(listener)` | Passes every key event of the document as text. |
+| `perry_dom_focus(node, focus)` | Focuses or blurs; node 0 blurs the focused element. |
+| `perry_dom_clipboard_write(text)` | Writes the clipboard. |
+| `perry_dom_canvas(node, name, text, args)` | Calls a 2D context method, or assigns the property. The backing store follows the screen's density. |
+| `perry_dom_canvas_gradient(node, args, colors)`, `perry_dom_canvas_image(node, image, args)` | Fills a polygon with a linear gradient; draws an image. |
+| `perry_dom_load_image(node, url)` | Suspends until the image decodes; 0 when it cannot. |
+| `perry_dom_on_pick(node, listener)` | Passes clicks in `data-perry-pick` elements and up and down arrow keys as text. |
+| `perry_dom_camera(node, action)`, `perry_dom_camera_sample(node, x, y)` | Stops, starts, pauses or resumes a `getUserMedia` stream; reads one pixel of it. |
+| `perry_dom_on_tap(node, listener)` | Passes the normalized position of each click as text. |
+| `perry_dom_mount(node, top)` | Attaches a node above the app's root, or at the end of the page. |
+| `perry_dom_modal(node, state)` | Closes (0), opens (1) or removes (2) a `<dialog>`. |
+| `perry_dom_popup(anchor, popover, mode)` | Opens a popover from a click or a context menu. |
+| `perry_dom_pick_file(accept, data, listener)` | Opens the file picker. |
+| `perry_dom_push_url(url)` | Adds a history entry. |
+| `perry_dom_every(milliseconds, listener)` | Calls the listener repeatedly. |
+| `perry_dom_on_route(listener)`, `perry_dom_link(node, href, listener)` | Reports back, forward and link navigation. |
+
+`perry_dom_clipboard_read()` suspends the guest, lends the text through
+`perry_web_input_reserve` and returns its length, or -1.
+`perry_dom_value(node)`, `perry_dom_prompt(message, initial)` and
+`perry_dom_location()` lend their text the same way.
+
+`node`, `kind`, `event`, `listener`, `state`, `mode` and flags are i32. `tag`, `key`, `text`, `name`, `value`, `url`, `href` and `accept` are each
+a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
+Rust also builds stacks and appends nodes with the `perry_ui_vstack_create`,
+`perry_ui_hstack_create` and `perry_ui_widget_add_child` imports. Rust allocates
+even node IDs from 2^16, inside the small-handle band (the host takes the odd
+ones), and the host stores the element in the `ui_dom.js` handle
+table, so the shared style and child functions accept these widgets too.
+
+Widget behavior is in `crates/perry-runtime/src/web_ui/mod.rs`, written against
+the small `Host` interface. Tag names, node IDs and the imports are in
+`web_ui/dom.rs`, the web implementation of that interface.
+
+The browser suite in `tests/web-runtime/` covers this seam
+([how to run it](../testing/web-runtime.md#browser-suite)). `dom-seam.test.mjs`
+drives the imports with a hand-written guest and checks the label after memory
+growth; it tests no guest State, GC or compiler. `counter.test.mjs`,
+`layout.test.mjs` and `styles.test.mjs` compile real programs and documentation
+examples and check guest callbacks, child order, spacer growth and computed
+styles in both browsers.

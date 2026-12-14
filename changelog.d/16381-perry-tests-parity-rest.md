@@ -1,0 +1,1 @@
+More Perry integration test cases moved to parity: CommonJS programs as `.cts`, a multi-module program with fixtures, a `gc()` program with `--expose-gc`, `perry/thread` programs with expected output, and the passing cases of mixed test files.

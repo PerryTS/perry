@@ -1,0 +1,1 @@
+- gc: a property name held only by a weak name table is kept when the program looks it up while an incremental full cycle marks; before, the sweep could free it while a live object used it as a key (#16474)

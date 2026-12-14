@@ -152,6 +152,7 @@ fn park(path: f64, data: f64, options: f64, sink: f64, mode: f64, provider: &'st
     // A pending callback timer is a live event source, so a program that ends
     // by draining its loop still performs it; `process.exit()` performs it
     // without settling it (`perform_parked_at_exit`).
+    EXIT_DRAIN.get_or_init(|| drain_parked);
     let _ = crate::timer::schedule_native_turn(closure as i64, provider);
     if is_write_mode(mode) {
         track_pending_path_write(path_handle.get_nanbox_f64());
@@ -407,6 +408,17 @@ const PROMISE_ONE_REQUEST_BYTES: usize = 512 * 1024;
 /// write to a path, or a promise-form source over one request. A source that
 /// node rejects is never opened.
 pub(crate) fn perform_parked_at_exit() {
+    if let Some(drain) = EXIT_DRAIN.get() {
+        drain();
+    }
+}
+
+/// Installed by `park`, the only producer. Every exit path reaches
+/// `perform_parked_at_exit`, so a direct call would link the fs write paths into
+/// programs that never park an operation.
+static EXIT_DRAIN: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+fn drain_parked() {
     let scope = crate::gc::RuntimeHandleScope::new();
     let parked: Vec<_> = crate::timer::take_native_turns(perform_deferred_fs_op as *const u8)
         .into_iter()

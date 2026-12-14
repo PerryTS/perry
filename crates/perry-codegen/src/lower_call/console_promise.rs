@@ -1952,7 +1952,8 @@ fn lower_closure_call_rooted<'a>(
         // pre-move addresses into it — the same staleness one indirection
         // further out. The stores have no observable effect, so moving them
         // below the throw-capable unbox changes nothing else.
-        super::emit_closure_handle_call(ctx, &closure_handle, &lowered_args)
+        let text = ctx.strings.pending_callee_text_operand();
+        super::emit_closure_handle_call_named(ctx, &closure_handle, &lowered_args, &text)
     };
 
     // The group is released by `with_rooted_group` AFTER this returns, which is

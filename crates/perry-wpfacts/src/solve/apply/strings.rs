@@ -172,6 +172,46 @@ impl Model {
                     }
                 }
             }
+            Cons::ConvBufferWatch { ta, look } if look == NO_NODE => {
+                // What ToPrimitive finds on the buffer: the realm's
+                // `Object.prototype.valueOf` / `toString` keep nothing
+                // (20.1.3.7 returns ToObject(this), 20.1.3.6 a String), an
+                // absent `@@toPrimitive` is `undefined`; anything else runs
+                // with `this` = the buffer.
+                for &v in toks {
+                    if !crate::builtins::to_prim_native(self, v) {
+                        let r = self.reason("B1 ToPrimitive of a converted .buffer read");
+                        self.mark_hard(ta, Hard::B1Exposed, r);
+                    }
+                }
+            }
+            Cons::ConvBufferWatch { ta, look } => {
+                for &b in toks {
+                    if b == TOP
+                        || self.is_marker(b)
+                        || matches!(self.toks[b as usize], TokKind::Proxy(_))
+                    {
+                        let r = self.reason("B1 ToPrimitive of a converted .buffer read");
+                        self.mark_hard(ta, Hard::B1Exposed, r);
+                        continue;
+                    }
+                    // Getters under the protocol's keys, and under
+                    // `@@toStringTag` (read by Object.prototype.toString),
+                    // run with `this` = the buffer.
+                    for k in [WK_TO_PRIMITIVE, "valueOf", "toString", WK_TO_STRING_TAG] {
+                        let key = Key::Named(self.atom(k));
+                        self.accessor_walk(
+                            b,
+                            b,
+                            key,
+                            ChainAct::Lookup {
+                                dst: look,
+                                setter: false,
+                            },
+                        );
+                    }
+                }
+            }
             Cons::ShareBuffer { ta } => {
                 for &t in toks {
                     let shared = t == TOP

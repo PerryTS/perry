@@ -235,6 +235,7 @@ pub(super) fn run(
     } else if ctx.patched_builtins.namespace_pairs {
         generic_kept.extend(ctx.native_modules.keys().cloned());
     }
+    super::super::program_facts::link_imported_consts(&program_facts, &mut ctx.native_modules);
     collect_modules::feature_detect::detect_kept_generic_calls(ctx, &generic_kept);
     Ok(Prepass {
         exported_enums,

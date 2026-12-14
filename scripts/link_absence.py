@@ -32,6 +32,7 @@ NEGATIVES = {
     "hello": None,
     "without_math": ["global_math"],
     "without_regex": ["regex_engine", "regex_unicode"],
+    "stdlib_without_regex_unicode": ["regex_unicode"],
     "without_node_stream": ["node_stream"],
     "named_fs_callee": ["node_stream"],
     "named_fs_value": ["node_stream"],
@@ -63,10 +64,12 @@ NEGATIVES = {
     "without_wasm": ["wasm_host"],
     "without_segmenter": ["intl_segmenter"],
     "without_intl_display_names": ["intl_display_names"],
+    "dyn_eval_without_intl_display_names": ["intl_display_names"],
     "without_node_api_host": ["node_api_host"],
     "without_normalize": ["string_normalize"],
     "without_diagnostics": ["diagnostics", "gc_diagnostics"],
     "without_dyn_eval": ["dyn_eval"],
+    "dyn_eval_without_intl": ["intl_namespace", "temporal", "diagnostics", "proc_ipc", "mod_node_test", "mod_http2_constants"],
     "without_messaging": ["messaging"],
     "without_async_hooks": ["async_hooks"],
     "without_bigint_querystring": ["bigint"],
@@ -336,6 +339,9 @@ def compile_witness(args, name, env, extra=""):
         if sys.platform == "darwin":
             cmd += ["-undefined", "dynamic_lookup"]
         checked(cmd)
+    if name == "dyn_eval_without_intl":
+        (work / "package.json").write_text(json.dumps({"private": True, "perry": {"dynamicCode": {"exclude": [
+            "intl", "temporal", "diagnostics", "ipc", "http2", "node-test"]}}}))
     compile_env = {**env, "PERRY_KEEP_SYMBOLS": "1"}
     if extra:
         compile_env["PERRY_EXTRA_LINK_ARGS"] = extra

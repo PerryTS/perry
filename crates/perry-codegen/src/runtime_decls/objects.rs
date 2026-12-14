@@ -140,6 +140,12 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // so subsequent field stores can use index-based set_field (skipping the
     // per-call linear key-search done by js_object_set_field_by_name).
     module.declare_function("js_object_alloc_with_shape", I64, &[I32, I32, PTR, I32]);
+    module.declare_function("js_object_alloc_literal_key_attrs", I64, &[PTR, I32, PTR, I32]);
+    module.declare_function(
+        "js_object_literal_store_accessor",
+        VOID,
+        &[I64, I32, DOUBLE, DOUBLE],
+    );
     // Index-based field setter (no key lookup). Hot-path target for object
     // literals with statically-known keys; the i-th field directly maps to
     // the i-th packed-keys entry above.
@@ -439,6 +445,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_object_get_field_value", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_object_get_field_nonptr", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_global_get_field_slow", DOUBLE, &[I64, I64]);
+    // An accessor global's read (declared position, key atom bits, the
+    // site's (ShapeId, slot) word): its getter's value, or `TAG_HOLE` when
+    // the slot is no longer that accessor.
+    module.declare_function("js_global_accessor_get", DOUBLE, &[I32, I64, PTR]);
+    module.declare_function("js_global_unbuilt_get", DOUBLE, &[I32]);
     module.declare_function("perry_shape_dir_cell", PTR, &[]);
     // Object model step 5: the unknown-receiver probe (agent directory,
     // receiver payload minus the handle floor, key atom bits, atom hash).
@@ -659,6 +670,11 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     module.declare_function("js_reflect_construct", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_reflect_get", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE]);
     module.declare_function("js_reflect_set", DOUBLE, &[DOUBLE, DOUBLE, DOUBLE, DOUBLE]);
+    module.declare_function(
+        "js_reflect_set_literal_key",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
+    );
     module.declare_function(
         "js_put_value_set",
         DOUBLE,

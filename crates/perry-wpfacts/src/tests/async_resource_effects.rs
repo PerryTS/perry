@@ -245,3 +245,32 @@ fn without_hooks_the_resource_stays_known() {
     );
     assert!(only(site(&pf, "z1"), ":F"), "{}", pf.dump_text());
 }
+
+/// A program class that is only NAMED `AsyncResource` (undici's stub, a
+/// local class expression) is an ordinary parent: a subclass instance
+/// inherits its methods, so the inherited call resolves to the program
+/// method and its result is that method's return value. Before, the parent
+/// was taken for node's native class by its name alone (native_extends), so
+/// the program class was not the parent and the inherited call was ⊤.
+#[test]
+fn program_class_named_async_resource_is_an_ordinary_parent() {
+    for parent in [
+        "class AsyncResource { tag: string; constructor(t: string) { this.tag = t; } make(): any { return new R(); } }",
+        "const AsyncResource = class { tag: string; constructor(t: string) { this.tag = t; } make(): any { return new R(); } };",
+    ] {
+        let pf = facts(&format!(
+            r#"
+            class R {{ q = 4; }}
+            {parent}
+            class Handler extends AsyncResource {{ constructor() {{ super("h"); }} }}
+            function probe(x: any) {{ return x.q; }}
+            const h: any = new Handler();
+            console.log(probe(h.make()));
+        "#
+        ));
+        let call = site(&pf, "make");
+        assert!(only(call, ":Handler"), "{parent} .make: {call:?}\n{}", pf.dump_text());
+        let read = site(&pf, "q");
+        assert!(only(read, ":R"), "{parent} .q: {read:?}\n{}", pf.dump_text());
+    }
+}

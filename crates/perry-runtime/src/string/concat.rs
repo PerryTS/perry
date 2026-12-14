@@ -1,7 +1,7 @@
 //! String concatenation: pairwise, fused with NaN-boxed value, and n-way chain.
 
 use super::intern::{
-    concat_content_matches, fnv1a_concat, with_intern_table, INTERN_MAX_BYTE_LEN, INTERN_TABLE_MASK,
+    concat_content_matches, fnv1a_concat, with_intern_table, intern_slot, INTERN_MAX_BYTE_LEN,
 };
 use super::*;
 
@@ -225,6 +225,7 @@ fn concat_string_part(
     })
 }
 
+crate::cteval!(pure);
 /// SSO-aware pairwise `a + b` for two operands the codegen believes are
 /// strings. Both operands arrive NaN-boxed so an SSO operand stays inline, and
 /// the result is NaN-boxed too — SSO when the total fits five ASCII bytes, a
@@ -787,7 +788,7 @@ pub extern "C" fn js_string_concat(
     if total_blen > 0 && total_blen <= INTERN_MAX_BYTE_LEN {
         unsafe {
             let hash = fnv1a_concat(a, blen_a, b, blen_b);
-            let slot = (hash as usize) & INTERN_TABLE_MASK;
+            let slot = intern_slot(hash);
             let hit = with_intern_table(|table| {
                 let entry = &(*table)[slot];
                 if entry.string_ptr != 0 && entry.hash == hash {

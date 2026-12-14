@@ -13,47 +13,9 @@
 //! Expected outputs are byte-for-byte what `node --experimental-strip-types`
 //! prints.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// Reassignment INSIDE the labeled block, closure created outside. Pre-fix
 /// the write was invisible to `collect_outer_writes` → `arr` unboxed → the
@@ -63,7 +25,7 @@ fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
 #[test]
 fn write_inside_labeled_block_visible_to_capture() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function factory() {
@@ -96,7 +58,7 @@ factory();
 #[test]
 fn closure_inside_labeled_block_counts_as_capture() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 function factory2() {

@@ -1,0 +1,1 @@
+- gc: the store barrier, slot-layout note, numeric-write note and live-head calls are proven non-collecting in the GC effects sidecar, so compiled code emits them without statepoints; array notes no longer materialize a lazy JSON array (#16396)

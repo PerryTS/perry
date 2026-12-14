@@ -66,7 +66,8 @@ fn numeric_append_changes_scan_declaration_without_metadata_calls() {
             .split_once(label)
             .unwrap()
             .1
-            .split("br label")
+            // The block ends at the blank line before the next label.
+            .split("\n\n")
             .next()
             .unwrap();
         assert!(block.contains("store double"));

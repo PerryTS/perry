@@ -30,6 +30,10 @@ unsafe extern "C" fn event(closure: *const RawClosureHeader, _: JsThis, arg: f64
         let state = scope.root_nanbox(bun_state(owner.get()));
         let handlers = scope.root_nanbox(p::own_get(state.get(), "bunHandlers"));
         let promise = scope.root_nanbox(p::own_get(state.get(), "bunPromise"));
+        // Bun's close(socket, error) carries the error the socket failed with.
+        if index == 4 {
+            p::own_set(state.get(), "bunError", arg.get());
+        }
         if index == 0 || index == 4 {
             p::own_set(state.get(), "bunPromise", p::undefined());
             if JsValue::from_bits(promise.get().to_bits()).is_pointer() {
@@ -52,6 +56,9 @@ unsafe extern "C" fn event(closure: *const RawClosureHeader, _: JsThis, arg: f64
         if socket::is_callback(handler.get()) {
             if index == 1 || index == 4 {
                 events::call(handler.get(), JsThis::UNDEFINED, &[owner.get(), arg.get()]);
+            } else if index == 3 {
+                let error = scope.root_nanbox(p::own_get(state.get(), "bunError"));
+                events::call(handler.get(), JsThis::UNDEFINED, &[owner.get(), error.get()]);
             } else {
                 events::call(handler.get(), JsThis::UNDEFINED, &[owner.get()]);
             }
@@ -134,6 +141,16 @@ fn install(owner: f64, options: f64) {
             "timeout",
             perry_ffi::js_function_info!(timeout, 1; with_flags(perry_ffi::FN_BUILTIN)),
         );
+        method(
+            owner.get(),
+            "ref",
+            perry_ffi::js_function_info!(socket_ref, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            owner.get(),
+            "unref",
+            perry_ffi::js_function_info!(socket_unref, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
         unsafe extern "C" {
             fn js_object_define_getter(owner: f64, key: f64, callback: f64) -> f64;
         }
@@ -153,6 +170,16 @@ fn install(owner: f64, options: f64) {
             "stop",
             perry_ffi::js_function_info!(stop, 1; with_flags(perry_ffi::FN_BUILTIN)),
         );
+        method(
+            owner.get(),
+            "ref",
+            perry_ffi::js_function_info!(server_ref, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
+        method(
+            owner.get(),
+            "unref",
+            perry_ffi::js_function_info!(server_unref, 0; with_flags(perry_ffi::FN_BUILTIN)),
+        );
     }
     method(
         owner.get(),
@@ -160,11 +187,21 @@ fn install(owner: f64, options: f64) {
         perry_ffi::js_function_info!(reload, 1; with_flags(perry_ffi::FN_BUILTIN)),
     );
 }
+/// Bun's socket and server methods are own data properties of the owner
+/// (CreateDataPropertyOrThrow), not a [[Set]]: the shared Node Socket
+/// prototype has getter-only accessors under some of the same names
+/// (`timeout`), and a [[Set]] through one of those throws.
 fn method(owner: f64, key: &str, info: &'static perry_ffi::JsFunctionInfo) {
+    unsafe extern "C" {
+        fn js_object_literal_define(obj: f64, key: f64, value: f64) -> f64;
+    }
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
-    let callback = perry_ffi::alloc_closure(info, 0);
-    p::own_set(owner.get(), key, p::boxed_addr(callback as i64));
+    let callback = scope.root_addr(perry_ffi::alloc_closure(info, 0) as i64);
+    let key = scope.root_nanbox(events::string(key));
+    unsafe {
+        js_object_literal_define(owner.get(), key.get(), p::boxed_addr(callback.get()));
+    }
 }
 unsafe extern "C" fn write(
     _: *const RawClosureHeader,
@@ -176,7 +213,14 @@ unsafe extern "C" fn write(
     unsafe {
         let scope = TransientRootScope::enter();
         let owner = scope.root_nanbox(this.as_f64());
-        let bytes = crate::jsvalue_to_socket_bytes(chunk).unwrap_or_default();
+        // Bun reports -1 for a write the socket cannot take: a value with no
+        // bytes, or a socket that has ended or been destroyed.
+        if !writes(owner.get()) {
+            return -1.0;
+        }
+        let Some(bytes) = crate::jsvalue_to_socket_bytes(chunk) else {
+            return -1.0;
+        };
         let offset = if JsValue::from_bits(offset.to_bits()).is_number() {
             offset.max(0.0) as usize
         } else {
@@ -218,10 +262,44 @@ unsafe extern "C" fn end(
     unsafe {
         let scope = TransientRootScope::enter();
         let owner = scope.root_nanbox(this.as_f64());
-        let n = write(c, this, chunk, offset, length);
+        // A second end(), or an end() after close, is -1; end() without data
+        // is 0; with data it is the write's count (or its -1, without ending).
+        if !writes(owner.get()) {
+            return -1.0;
+        }
+        let chunk_value = JsValue::from_bits(chunk.to_bits());
+        let n = if chunk_value.is_undefined() || chunk_value.is_null() {
+            0.0
+        } else {
+            write(c, this, chunk, offset, length)
+        };
+        if n < 0.0 {
+            return n;
+        }
         socket::end(owner.get(), p::undefined(), p::undefined(), p::undefined());
         n
     }
+}
+/// The socket still takes writes: not ended by this side, not destroyed.
+fn writes(owner: f64) -> bool {
+    !boolean(socket::get(owner, "writableEnded")) && !boolean(socket::get(owner, "destroyed"))
+}
+/// Bun's `ref()`/`unref()` return undefined (Node's return the socket).
+unsafe extern "C" fn socket_ref(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    socket::set_ref(this.as_f64(), true);
+    p::undefined()
+}
+unsafe extern "C" fn socket_unref(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    socket::set_ref(this.as_f64(), false);
+    p::undefined()
+}
+unsafe extern "C" fn server_ref(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    server::set_ref(this.as_f64(), true);
+    p::undefined()
+}
+unsafe extern "C" fn server_unref(_: *const RawClosureHeader, this: JsThis) -> f64 {
+    server::set_ref(this.as_f64(), false);
+    p::undefined()
 }
 unsafe extern "C" fn close(_: *const RawClosureHeader, this: JsThis) -> f64 {
     socket::end(

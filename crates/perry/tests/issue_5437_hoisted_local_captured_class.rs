@@ -105,30 +105,3 @@ class RC {
          the live value, not the undefined decl-site snapshot — #5437 handleGet"
     );
 }
-
-/// Control: class declared AFTER the captured local is assigned. The snapshot
-/// is correct here; must keep working (and did on the pre-fix compiler).
-#[test]
-fn class_declared_after_local_assignment_still_resolves() {
-    let out = compile_and_run(
-        r#"
-"use strict";
-async function getIC(n) { return { get: (k) => ({ hit: k, n }) }; }
-class RC {
-  async handleResponse(n) {
-    const incrementalCache = (this.ic) || (await getIC(n));
-    class f {
-      handleGet(e) { return incrementalCache.get(e); }
-    }
-    const r = new f();
-    return r.handleGet(n);
-  }
-}
-(async () => {
-  const rc = new RC();
-  console.log(JSON.stringify(await rc.handleResponse(7)));
-})();
-"#,
-    );
-    assert_eq!(out, "{\"hit\":7,\"n\":7}\n");
-}

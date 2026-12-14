@@ -216,6 +216,8 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("super() outside a known class")
             || starts("method registered on an unresolved class")
             || starts("result of unmodeled HIR construct")
+            || starts("result of a WebAssembly construct")
+            || starts(crate::gen_expr::WASM_OPERAND)
         {
             Route::Unmodeled
         } else if w.contains("unknown function")
@@ -435,6 +437,8 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("extern value")
             || starts("runtime extern value")
             || starts("native module ref")
+            // A declared member no arm models (`unmodelled_member`).
+            || starts("undescribed realm member")
             || starts("result of native module")
             // What a registered native handle's property dispatcher returns.
             || starts("registered native handle property result")
@@ -454,6 +458,8 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             ReflectiveOperation
         } else if starts("result of unmodeled HIR construct")
             || starts(crate::gen_expr::UNMODELED_OPERAND)
+            || starts(crate::gen_expr::WASM_OPERAND)
+            || starts("result of a WebAssembly construct")
             || starts("untransformed yield")
             || starts("async/generator")
             || starts("literal chunk object outside its birth")
@@ -468,6 +474,7 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("cjsRequireEdge")
             || starts("unknown result alternative")
             || starts("value a finally capability is resolved with")
+            || starts("Promise static capability value")
         {
             UnmodeledConstruct
         } else {

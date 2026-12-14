@@ -198,7 +198,6 @@ pub(crate) fn construct(args: &[f64]) -> f64 {
 fn allocate(event_type: f64) -> *mut ObjectHeader {
     let scope = crate::gc::RuntimeHandleScope::new();
     let event_type = scope.root_nanbox_f64(event_type);
-    let _ = crate::object::js_get_global_this();
     let event = scope.root_raw_mut_ptr(js_object_alloc(0, 0));
     event.with_mut_ptr(|ptr| state::link(ptr, "MessageEvent"));
     event.with_mut_ptr(|ptr| {

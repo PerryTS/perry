@@ -1,0 +1,1 @@
+- lazy realm step 4: the realm global is bound by slot stores into its declared layout (--version -0.57M instructions) (#16473).

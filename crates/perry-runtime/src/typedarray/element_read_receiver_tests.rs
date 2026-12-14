@@ -176,7 +176,7 @@ fn js_typed_array_index_get_dynamic_still_reads_a_real_typed_array() {
 fn classify_element_read_receiver_keeps_a_registered_typed_array() {
     let ta = typed(UINT16, &[1.0]);
     match classify_element_read_receiver(ta as u64) {
-        ElementReadReceiver::TypedArray(addr) => assert_eq!(addr, ta as usize),
+        ElementReadReceiver::TypedArray(cell) => assert_eq!(cell.addr(), ta as usize),
         _ => panic!("a registered typed array must stay on the typed path"),
     }
 }

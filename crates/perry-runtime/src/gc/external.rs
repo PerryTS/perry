@@ -326,7 +326,7 @@ pub(crate) fn host_allocate(size: usize, align: usize, birth: u8) -> Option<*mut
         // construction, withdrawn, or no Array exotic published) the per-array
         // guards must follow the creation realm's chain for holes.
         #[cfg(feature = "native-host-objects")]
-        if kind == GC_TYPE_ARRAY
+        if crate::gc_type_is_array!(kind)
             && !crate::object::builtin_proto_host::host_array_default_is_the_cell()
         {
             (*header)._reserved |= GC_ARRAY_CUSTOM_PROTO;

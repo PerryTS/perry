@@ -246,6 +246,16 @@ fn emit_array_guard_word_typed(blk: &mut crate::block::LlBlock, word: &str) -> S
     blk.icmp_eq(I32, &masked, ARRAY_READ_GUARD_EXPECT_I32)
 }
 
+/// An ordinary, unforwarded array at `handle`: the test that comes before a
+/// load of its dense prefix.
+pub(in crate::expr) fn emit_array_guard_word_live(
+    blk: &mut crate::block::LlBlock,
+    handle: &str,
+) -> String {
+    let word = emit_array_guard_word(blk, handle);
+    emit_array_guard_word_typed(blk, &word)
+}
+
 /// The confined guard's second half (see [`emit_confined_array_guard_word_ok`]):
 /// the default prototype chain was never modified.
 fn emit_confined_chain_pristine(blk: &mut crate::block::LlBlock) -> String {

@@ -7,7 +7,7 @@
       "perry-unresolved": "node resolved, perry did not compile/run",
       "perry-extra": "perry resolved a form the node oracle did not",
       "both-unresolved": "neither node nor perry resolved the form (neutral)",
-      "skip": "curated skip (see test-parity/node-compat-matrix.skip.json)"
+      "skip": "curated skip (see tests/parity/node-compat-matrix.skip.json)"
     },
     "fields": {
       "prefixParity": "true/false when Node resolves both M and node:M and Perry produces the same/different result; null for Node prefix-only builtins.",

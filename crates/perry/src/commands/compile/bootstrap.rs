@@ -236,7 +236,7 @@ pub(super) fn rerun_collect_with_class_field_types(
     }
     // The last collected graph member can be an addon, after every source
     // module was lowered. Its definitions withdraw earlier create-add folds.
-    if perry_hir::install_lowering_proto_census(&super::foreign_native_census::census(ctx))
+    if super::foreign_native_census::install_for_lowering(ctx)
         && ctx.patched_builtins_lowered_modules > 0
     {
         ctx.patched_builtins_grew_after_lower = true;
@@ -347,8 +347,8 @@ pub(super) fn rerun_collect_with_class_field_types(
         ctx.resolve_cache.clear();
         ctx.solid_client_recollect = false;
     }
-    ctx.cross_module_class_field_types = field_map;
-    ctx.cross_module_class_accessors = accessor_map;
+    ctx.cross_module_class_field_types = std::sync::Arc::new(field_map);
+    ctx.cross_module_class_accessors = std::sync::Arc::new(accessor_map);
     let cjs_require_diagnostics = ctx.cjs_require_diagnostics;
     ctx.cjs_require_diagnostics = false;
     ctx.native_modules.clear();

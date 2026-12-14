@@ -137,10 +137,7 @@ pub(super) fn install_function_capturing(
     });
     let value =
         closure.with_mut_ptr(|closure: *mut ClosureHeader| js_nanbox_pointer(closure as i64));
-    owner.with_mut_ptr(|owner| set_field(owner, name, value));
-    owner.with_mut_ptr(|owner| {
-        set_builtin_attrs(owner, name, PropertyAttrs::new(true, false, true))
-    });
+    owner.with_mut_ptr(|owner| define_builtin_field(owner, name, value));
     value
 }
 

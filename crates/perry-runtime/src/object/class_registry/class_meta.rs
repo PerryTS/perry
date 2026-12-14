@@ -4,6 +4,7 @@ use crate::object::class_image::ImageTable;
 use std::borrow::Cow;
 use std::sync::RwLock;
 
+crate::cteval!(static);
 /// Register a class id so `js_value_typeof` can distinguish class refs
 /// (INT32-tagged with class_id payload) from real int32 numeric values.
 #[unsafe(no_mangle)]
@@ -239,6 +240,7 @@ pub fn class_ref_inspect_label(class_id: u32) -> String {
     }
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_class_length(class_id: u32, length: u32) {
     if class_id == 0 {
@@ -275,11 +277,12 @@ pub fn class_length_for_id(class_id: u32) -> Option<u32> {
 pub(crate) fn dispatch_diag_enabled() -> bool {
     use std::sync::OnceLock;
     static EN: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&EN, || {
-        std::env::var("PERRY_DISPATCH_DIAG")
-            .map(|v| !v.is_empty() && v != "0" && v != "off" && v != "false")
-            .unwrap_or(false)
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&EN, || {
+            std::env::var("PERRY_DISPATCH_DIAG")
+                .map(|v| !v.is_empty() && v != "0" && v != "off" && v != "false")
+                .unwrap_or(false)
+        })
 }
 
 /// Best-effort one-line description of a dispatch receiver for diagnostics:
@@ -394,7 +397,13 @@ pub(crate) unsafe fn text_encoding_stream_new_with_constructor(
     }
 
     let ctor_key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
-    js_object_set_field_by_name(stream, ctor_key, constructor);
+    crate::object::define_builtin_data_property(
+        stream,
+        ctor_key,
+        constructor,
+        "constructor".to_string(),
+        crate::object::PropertyAttrs::new(true, true, true),
+    );
 
     crate::value::js_nanbox_pointer(stream as i64)
 }

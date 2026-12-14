@@ -213,6 +213,7 @@ fn a_spread_new_bundle_rereads_its_accumulator_below_the_array_conversion() {
                 CallArg::Expr(allocating("s")),
             ],
             byte_offset: 0,
+            callee_text: None,
         })],
     );
     // Liveness first: the arm under test must have lowered at all.
@@ -242,6 +243,7 @@ fn a_spread_new_rereads_its_callee_below_the_bundle() {
                 CallArg::Expr(allocating("s")),
             ],
             byte_offset: 0,
+            callee_text: None,
         })],
     );
     let dispatches = call_lines(&ir, "js_new_function_construct_apply");

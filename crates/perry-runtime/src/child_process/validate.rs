@@ -115,7 +115,11 @@ pub(crate) fn cp_validate_command(value: f64, name: &str) {
 /// (arrays and plain objects), but throws `TypeError [ERR_INVALID_ARG_TYPE]`
 /// with `The "args" argument must be of type object. Received …` for a
 /// primitive such as a string, number, boolean, bigint, or symbol.
-pub(super) fn cp_validate_args(value: f64) {
+///
+/// An element can be an accessor, and its getter can collect and move the list:
+/// the list is rooted, looked up again for every element, and returned as it is
+/// after the reads. The caller continues with the returned value.
+pub(super) fn cp_validate_args(value: f64) -> f64 {
     let jv = JSValue::from_bits(value.to_bits());
     // Node's `normalizeSpawnArguments` / `normalizeExecFileArgs` reject the
     // args slot only when it is a non-nullish *primitive* (string, number,
@@ -131,15 +135,20 @@ pub(super) fn cp_validate_args(value: f64) {
         || jv.is_bigint()
         || unsafe { crate::symbol::js_is_symbol(value) != 0 };
     if !is_rejected_primitive {
-        if let Some(args) = cp_array_ptr(value) {
-            for i in 0..unsafe { (*args).length } {
-                let value = crate::array::js_array_get_f64(args, i);
-                if let Some(received) = cp_value_to_string(value) {
-                    cp_validate_no_null_bytes(&format!("args[{i}]"), &received);
-                }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let list = scope.root_nanbox_f64(value);
+        let mut i = 0;
+        while let Some(args) = cp_array_ptr(list.get_nanbox_f64()) {
+            if i >= unsafe { (*args).length } {
+                break;
             }
+            let item = crate::array::js_array_get_f64(args, i);
+            if let Some(received) = cp_value_to_string(item) {
+                cp_validate_no_null_bytes(&format!("args[{i}]"), &received);
+            }
+            i += 1;
         }
-        return;
+        return list.get_nanbox_f64();
     }
     let message = format!(
         "The \"args\" argument must be of type object. Received {}",
@@ -156,11 +165,14 @@ pub(super) fn cp_validate_args(value: f64) {
 /// # Safety
 ///
 /// A non-sentinel `args_ptr` must be a runtime-managed heap pointer.
-pub(super) unsafe fn cp_validate_raw_args(args_ptr: i64) {
+///
+/// Returns the slot as it is after the checks, which can move the list.
+pub(super) unsafe fn cp_validate_raw_args(args_ptr: i64) -> i64 {
     if args_ptr <= 0 || !crate::value::addr_class::is_above_handle_band(args_ptr as usize) {
-        return;
+        return args_ptr;
     }
-    cp_validate_args(cp_box_ptr(args_ptr as *const u8));
+    let args = cp_validate_args(cp_box_ptr(args_ptr as *const u8));
+    (args.to_bits() & crate::value::POINTER_MASK) as i64
 }
 
 fn cp_throw_option_type(name: &str, value: f64) -> ! {
@@ -245,10 +257,15 @@ fn cp_validate_stdio_entry(
 /// Validate the common spawn/fork option bag before codegen strips NaN-box
 /// tags. `sync` selects the Node-specific synchronous stdio error codes;
 /// `allow_null` is used by fork, whose options overload accepts `null`.
-fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
+/// Returns the bag as it is after the reads.
+///
+/// Every field is a Get that can run a getter, and a getter can collect and
+/// move the bag (and a stdio array): both live in roots, and each read takes
+/// the current value from its root, never a copy from before an earlier Get.
+fn cp_validate_options(value: f64, sync: bool, allow_null: bool) -> f64 {
     let js = JSValue::from_bits(value.to_bits());
     if js.is_undefined() || (allow_null && js.is_null()) {
-        return;
+        return value;
     }
     if cp_object_ptr(value).is_none() {
         let message = format!(
@@ -257,15 +274,24 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
         );
         crate::fs::validate::throw_type_error_with_code(&message, "ERR_INVALID_ARG_TYPE");
     }
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(value);
+    let field = |name: &[u8]| cp_get_field(options.get_nanbox_f64(), name);
 
     // Node normalizes stdio before the remaining spawn options. Preserve that
     // precedence when a cumulative cluster.settings snapshot contains more
     // than one invalid field.
-    let stdio = cp_get_field(value, b"stdio");
-    if !cp_is_undefined(stdio) {
+    let stdio = scope.root_nanbox_f64(field(b"stdio"));
+    if !cp_is_undefined(stdio.get_nanbox_f64()) {
         let mut ipc_count = 0;
-        if let Some(arr) = cp_array_ptr(stdio) {
-            for index in 0..unsafe { (*arr).length } {
+        if cp_array_ptr(stdio.get_nanbox_f64()).is_some() {
+            // An entry's check can read a stream's `fd` through a getter:
+            // the array is looked up again for every entry.
+            let mut index = 0;
+            while let Some(arr) = cp_array_ptr(stdio.get_nanbox_f64()) {
+                if index >= unsafe { (*arr).length } {
+                    break;
+                }
                 cp_validate_stdio_entry(
                     crate::array::js_array_get_f64(arr, index),
                     sync,
@@ -273,15 +299,16 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
                     index as usize,
                     &mut ipc_count,
                 );
+                index += 1;
             }
         } else {
-            cp_validate_stdio_entry(stdio, sync, false, 0, &mut ipc_count);
+            cp_validate_stdio_entry(stdio.get_nanbox_f64(), sync, false, 0, &mut ipc_count);
         }
     }
 
     let required_string = ["cwd", "argv0"];
     for name in required_string {
-        let item = cp_get_field(value, name.as_bytes());
+        let item = field(name.as_bytes());
         if !cp_is_undefined(item)
             && !JSValue::from_bits(item.to_bits()).is_null()
             && !JSValue::from_bits(item.to_bits()).is_any_string()
@@ -295,12 +322,12 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
     }
 
     for name in ["detached"] {
-        let item = cp_get_field(value, name.as_bytes());
+        let item = field(name.as_bytes());
         if !cp_is_undefined(item) && !JSValue::from_bits(item.to_bits()).is_bool() {
             cp_throw_option_type(name, item);
         }
     }
-    let shell = cp_get_field(value, b"shell");
+    let shell = field(b"shell");
     if !cp_is_undefined(shell)
         && !JSValue::from_bits(shell.to_bits()).is_bool()
         && !JSValue::from_bits(shell.to_bits()).is_any_string()
@@ -309,7 +336,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
     }
 
     for name in ["timeout", "maxBuffer"] {
-        let item = cp_get_field(value, name.as_bytes());
+        let item = field(name.as_bytes());
         if cp_is_undefined(item) {
             continue;
         }
@@ -329,7 +356,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
     }
 
     for name in ["uid", "gid"] {
-        let item = cp_get_field(value, name.as_bytes());
+        let item = field(name.as_bytes());
         if !cp_is_undefined(item) && !cp_is_number(item) {
             let message = format!(
                 "The \"options.{name}\" property must be of type number. Received {}",
@@ -339,7 +366,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
         }
     }
 
-    let inspect_port = cp_get_field(value, b"inspectPort");
+    let inspect_port = field(b"inspectPort");
     if JSValue::from_bits(inspect_port.to_bits()).is_null() {
         crate::fs::validate::throw_range_error_named(
             "The value of \"options.inspectPort\" is out of range",
@@ -356,12 +383,12 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
         );
     }
 
-    let signal = cp_get_field(value, b"killSignal");
+    let signal = field(b"killSignal");
     if !cp_is_undefined(signal) && !cp_signal_is_valid(signal) {
         crate::fs::validate::throw_type_error_with_code("Unknown signal", "ERR_UNKNOWN_SIGNAL");
     }
 
-    let serialization = cp_get_field(value, b"serialization");
+    let serialization = field(b"serialization");
     if !cp_is_undefined(serialization)
         && (!JSValue::from_bits(serialization.to_bits()).is_any_string()
             || !matches!(
@@ -374,6 +401,7 @@ fn cp_validate_options(value: f64, sync: bool, allow_null: bool) {
             "ERR_INVALID_ARG_VALUE",
         );
     }
+    options.get_nanbox_f64()
 }
 
 /// `new ChildProcess().spawn(options)` exposes the low-level Node constructor
@@ -386,14 +414,21 @@ pub(crate) fn cp_validate_child_process_spawn(value: f64) {
             "ERR_INVALID_ARG_TYPE",
         );
     }
-    cp_validate_command(cp_get_field(value, b"file"), "options.file");
-    if cp_array_ptr(cp_get_field(value, b"args")).is_none() {
+    // `file` and `args` are Gets that can run a getter and collect: the
+    // bag is rooted across them and read back for the option checks.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let options = scope.root_nanbox_f64(value);
+    cp_validate_command(
+        cp_get_field(options.get_nanbox_f64(), b"file"),
+        "options.file",
+    );
+    if cp_array_ptr(cp_get_field(options.get_nanbox_f64(), b"args")).is_none() {
         crate::fs::validate::throw_type_error_with_code(
             "The \"options.args\" property must be an array",
             "ERR_INVALID_ARG_TYPE",
         );
     }
-    cp_validate_options(value, false, false);
+    cp_validate_options(options.get_nanbox_f64(), false, false);
 }
 
 /// Codegen-invoked `command`/`file` validator (#3079). `value` is the original
@@ -445,8 +480,7 @@ pub extern "C" fn js_child_process_validate_fork_module(value: f64) -> f64 {
 /// JS value passed in the args slot. Diverges via `js_throw` on a primitive.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_args(value: f64) -> f64 {
-    cp_validate_args(value);
-    value
+    cp_validate_args(value)
 }
 
 /// `spawn*`/`fork` interpret a non-array object in the args slot as their
@@ -457,9 +491,9 @@ pub extern "C" fn js_child_process_validate_spawn_args(
     sync: i32,
     allow_null: i32,
 ) -> f64 {
-    cp_validate_args(value);
+    let value = cp_validate_args(value);
     if cp_array_ptr(value).is_none() && cp_object_ptr(value).is_some() {
-        cp_validate_options(value, sync != 0, allow_null != 0);
+        return cp_validate_options(value, sync != 0, allow_null != 0);
     }
     value
 }
@@ -468,8 +502,7 @@ pub extern "C" fn js_child_process_validate_spawn_args(
 /// `spawnSync`; `allow_null` is non-zero for `fork`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_validate_options(value: f64, sync: i32, allow_null: i32) -> f64 {
-    cp_validate_options(value, sync != 0, allow_null != 0);
-    value
+    cp_validate_options(value, sync != 0, allow_null != 0)
 }
 
 /// Feature-gated (`keepalive-anchors`) `#[used]` anchors so the whole-program

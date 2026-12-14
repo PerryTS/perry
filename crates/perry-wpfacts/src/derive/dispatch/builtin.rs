@@ -22,7 +22,7 @@ fn arguments(g: &Gen<'_>) -> HashMap<At, Option<Vec<u16>>> {
                         let mut mask = 0;
                         for id in element::with_copies(&copies, &[n]) {
                             let node = g.m.nodes.get(id as usize)?;
-                            if node.dropped || !node.pts.is_empty() {
+                            if node.dropped() || !node.pts.is_empty() {
                                 return None;
                             }
                             mask |= node.prim;
@@ -55,7 +55,7 @@ fn numeric_results(g: &Gen<'_>) -> std::collections::HashSet<(u32, u32, u32)> {
             && at != 0
             && element::with_copies(&copies, &[n]).iter().all(|&id| {
                 let node = &g.m.nodes[id as usize];
-                !node.dropped && node.pts.is_empty() && node.prim == prim::NUM
+                !node.dropped() && node.pts.is_empty() && node.prim == prim::NUM
             });
         *results.entry((mi, at, end)).or_insert(true) &= numeric;
     }
@@ -100,7 +100,7 @@ fn quiet_arrays(g: &Gen<'_>) -> std::collections::HashSet<(At, String)> {
         let quiet = !s.value_call
             && element::with_copies(&copies, &[s.recv]).iter().all(|&n| {
                 let node = &m.nodes[n as usize];
-                !node.dropped
+                !node.dropped()
                     && node.prim == 0
                     && crate::quiet_sites::not_plain_arrays(m, n).is_none()
                     && node.pts.to_sorted().iter().all(|t| {

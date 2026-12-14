@@ -76,13 +76,17 @@ use super::*;
 /// the probes, so it cannot go stale within the pass.
 struct PostTraceProbe {
     full_trace: bool,
+    /// This cycle sweeps the malloc-tracked objects, so a malloc owner it
+    /// leaves unmarked is freed by it (`oldgen::malloc_sweep_frees`).
+    malloc_swept: bool,
     malloc_headers: RefCell<Option<std::collections::HashSet<usize>>>,
 }
 
 impl PostTraceProbe {
-    fn new(full_trace: bool) -> Self {
+    fn new(full_trace: bool, malloc_swept: bool) -> Self {
         Self {
             full_trace,
+            malloc_swept,
             malloc_headers: RefCell::new(None),
         }
     }
@@ -118,11 +122,14 @@ impl PostTraceProbe {
             return true;
         }
         // Minor trace: unmarked is only meaningful for objects physically in
-        // the nursery (minors never mark old-gen, and malloc'd objects are
-        // black-leafed). TENURED can be set before an object has physically
-        // left the nursery, so the generation classification is authoritative.
+        // the nursery (minors never mark old-gen). A malloc owner is judged by
+        // the malloc sweep's own rule when this minor sweeps malloc: the
+        // sweep frees it, and after that its address cannot be attributed
+        // (see `attributed_owner_header`), so this is the last chance.
+        // TENURED can be set before an object has physically left the
+        // nursery, so the generation classification is authoritative.
         if !in_arena {
-            return false;
+            return self.malloc_swept && unsafe { super::oldgen::malloc_sweep_frees(header) };
         }
         matches!(
             crate::arena::classify_heap_generation(addr),
@@ -139,6 +146,18 @@ impl PostTraceProbe {
     ///   deregisters before dealloc).
     /// Anything else — other threads' heaps, `Box`-leaked pseudo-objects,
     /// handles, stale already-freed malloc addresses — returns `None` (skip).
+    /// A malloc owner this cycle's malloc sweep frees (copied minor: its
+    /// from-space predicate never sees malloc owners).
+    fn malloc_owner_is_dead(&self, addr: usize) -> bool {
+        self.malloc_swept
+            && matches!(
+                self.attributed_owner_header(addr),
+                Some((header, false))
+                    if owner_type_matches(header, None)
+                        && unsafe { super::oldgen::malloc_sweep_frees(header) }
+            )
+    }
+
     fn attributed_owner_header(&self, addr: usize) -> Option<(&'static GcHeader, bool)> {
         if addr < GC_HEADER_SIZE {
             return None;
@@ -226,6 +245,7 @@ fn owner_type_matches(header: &GcHeader, expected_obj_type: Option<u8>) -> bool 
 pub(super) fn prune_dead_owner_side_tables_post_trace(
     full_trace: bool,
     synchronous_full_trace: bool,
+    malloc_swept: bool,
 ) {
     debug_assert!(!synchronous_full_trace || full_trace);
     if full_trace {
@@ -245,7 +265,7 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
         // synchronous prune consumed it. Budgeted traces only clear the note.
         crate::object::shapes::rotate_old_carrier_epoch_after_full_trace();
     }
-    let probe = PostTraceProbe::new(full_trace);
+    let probe = PostTraceProbe::new(full_trace, malloc_swept);
     // The atom table names no young string (atoms are minted old), so only a
     // full trace can find one of its entries dead.
     if full_trace {
@@ -274,9 +294,11 @@ pub(super) fn prune_dead_owner_side_tables_post_trace(
 }
 
 /// Copied-minor fan-out: prune entries owned by dead from-space objects
-/// before the flip destroys their headers. Nursery-only by construction, so
-/// the tenured/malloc caveat cannot mis-fire here.
-pub(super) fn prune_dead_owner_side_tables_copied_minor() -> String {
+/// before the flip destroys their headers, and, when this minor sweeps
+/// malloc (`malloc_swept`), entries owned by the malloc objects that sweep is
+/// about to free. Marks are final here: nothing between this pass and the
+/// malloc sweep marks an object.
+pub(super) fn prune_dead_owner_side_tables_copied_minor(malloc_swept: bool) -> String {
     // No atom-table pass: the table names no young string (atoms are minted
     // old), so nothing in it can die in from-space.
     let mut detail = String::new();
@@ -284,8 +306,11 @@ pub(super) fn prune_dead_owner_side_tables_copied_minor() -> String {
     if diag {
         detail.push('[');
     }
+    let malloc = PostTraceProbe::new(false, malloc_swept);
     fan_out(
-        &|addr| owner_is_dead_copied_minor_from_space(addr, None),
+        &|addr| {
+            owner_is_dead_copied_minor_from_space(addr, None) || malloc.malloc_owner_is_dead(addr)
+        },
         /* young_only = */ true,
         diag.then_some(&mut detail),
     );
@@ -293,6 +318,22 @@ pub(super) fn prune_dead_owner_side_tables_copied_minor() -> String {
         detail.push(']');
     }
     detail
+}
+
+/// Leaf-service fan-out: the service retires its dead young leaves to the
+/// block pool, and the next young large of the same size takes the address
+/// back, so the entries they own go first. Runs while the verdict's marks
+/// are set: a dead leaf is an exact young leaf neither marked nor pinned, the
+/// rule `arena::finish_copied_young_large` retires by.
+pub(super) fn prune_dead_owner_side_tables_leaf_service() {
+    fan_out(
+        &|addr| {
+            crate::arena::exact_young_leaf_header(addr)
+                .is_some_and(|h| unsafe { !crate::gc::mark_state::is_marked_or_pinned(h) })
+        },
+        /* young_only = */ true,
+        None,
+    );
 }
 
 /// Owner domain recorded by the remaining address-keyed prune inventory.

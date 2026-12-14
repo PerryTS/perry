@@ -10,6 +10,7 @@ pub(in crate::builtins) fn builtin_fn(m: &mut Model, why: &'static str) -> Tok {
     if m.explain {
         *m.bf_mints.entry(why).or_insert(0) += 1;
     }
+    anyfall("generic builtin-fn minted", &why, &"");
     m.tok(TokKind::BuiltinFn(Native::Any))
 }
 
@@ -34,10 +35,15 @@ pub(in crate::builtins) fn realm_holder(
 ) -> Option<usize> {
     match what {
         Some("TypedArray" | "Buffer") => m.declarations.named("%TypedArray%.prototype", m),
-        // Every iterator kind resolves its members as `Iterator.prototype`'s.
-        Some(w) if members::bobj_family(w) == Family::Iterator => {
-            m.declarations.named("Iterator.prototype", m)
-        }
+        // Every iterator kind resolves its members as `%IteratorPrototype%`'s.
+        _ if fam == Family::Iterator => m
+            .declarations
+            .named("%IteratorPrototype%", m)
+            .or_else(|| m.declarations.named("Iterator.prototype", m)),
+        Some(w) if members::bobj_family(w) == Family::Iterator => m
+            .declarations
+            .named("%IteratorPrototype%", m)
+            .or_else(|| m.declarations.named("Iterator.prototype", m)),
         // The prototype of an object a declaration made.
         Some(w) if w.ends_with(".prototype") => m.declarations.named(w, m),
         // An ordinary object its creator gave `Object.prototype`'s chain
@@ -202,6 +208,9 @@ pub(in crate::builtins) fn prototype_model(
     owner: &'static str,
     key: &'static str,
 ) -> Option<(Family, Option<&'static str>, &'static str)> {
+    if owner == "%IteratorPrototype%" {
+        return Some((Family::Iterator, None, key));
+    }
     let owner = owner.strip_suffix(".prototype")?;
     let (fam, what) = match owner {
         "Object" => (Family::Object, None),

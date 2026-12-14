@@ -481,6 +481,10 @@ pub struct Gen<'a> {
     /// The negative control (`PERRY_FACTS_SABOTAGE=dynimport`): `import()`
     /// sites skip their module mapping (DECISIONS 226).
     pub dynimport_sabotage: bool,
+    /// The negative control (`PERRY_FACTS_SABOTAGE=chaincall`): a
+    /// handle-free hash call is read as a member of the `crypto` namespace
+    /// again (rule CHAIN-IS-CALL off; `gen_call.rs`).
+    pub chain_call_sabotage: bool,
     /// Integer intervals are generated (`FactsConfig::no_int_ranges`).
     pub int_ranges: bool,
     /// Array literals record their birth length (`solve::arr_len`;
@@ -517,6 +521,25 @@ pub struct Gen<'a> {
     /// rule, a copy, a store, a call argument); any other is a
     /// sign-observing use (`gen/zero_sign.rs`). Taken by `expr`.
     pub zs_ok: bool,
+    /// Rule R-B1-CONV: the expression `expr` evaluates next is an operand
+    /// of a numeric operator (ECMA-262 13.15.3 ApplyStringOrNumericBinaryOperator,
+    /// 13.5.4-13.5.6 unary `+` `-` `~`, 13.10.1 relational comparison,
+    /// 13.4 `++`/`--`): its value meets ToPrimitive / ToNumeric only and
+    /// is held by nothing after the operator. Taken by `expr`.
+    pub conv_operand: bool,
+    /// DECISIONS 217: the expression being generated is a [[Set]] whose key
+    /// the program checks (`Gen::expr`); its store sites get
+    /// `StoreSite::proto_checked`.
+    pub(crate) set_checked: bool,
+    /// R-B1-CONV: the expression being walked is such an operand and an
+    /// element read (`IndexGet` & co.): set by `expr` from `conv_operand`,
+    /// taken by the element read's own arm (`Cons::IdxLoad::conv`).
+    pub conv_here: bool,
+    /// R-B1-CONV: the expression being walked is such an operand and a
+    /// transparent value wrapper (`Sequence`, `Conditional`, `Logical`):
+    /// the arm takes it and forwards `conv_operand` to the operands whose
+    /// value is the wrapper's value.
+    pub conv_wrap: bool,
     /// BOOLVAL (`gen/bool_value.rs`): the operand node of the `typeof`
     /// `expr` walked last; a compare of it with "undefined" takes it.
     pub(crate) typeof_operand: Option<NodeId>,
@@ -844,7 +867,9 @@ impl<'a> Gen<'a> {
         let host = m.node_l("HOSTREPORT");
         crate::builtins::host_report_readers(&mut m, host);
         m.host_report = host;
-        m.process_event = m.node_l("PROCEVENT");
+        let process = m.tok(TokKind::Builtin(BuiltinNs::Process));
+        let event = crate::builtins::internal_atom(&mut m, "ProcessEvent");
+        m.process_event = m.field_r(process, event);
         m.host_promises = m.node_l("HOSTPROMISES");
         let acc = m.node_l("ESCACCESSORS");
         let r = m.reason("accessor function of a value unknown code holds");
@@ -996,6 +1021,7 @@ impl<'a> Gen<'a> {
             class_envs: FxHashMap::default(),
             export_sources: Default::default(),
             dynimport_sabotage: false,
+            chain_call_sabotage: false,
             int_ranges: true,
             arr_lengths: true,
             new_array_site: None,
@@ -1007,6 +1033,10 @@ impl<'a> Gen<'a> {
             name_folds: true,
             leaving_writes: true,
             zs_ok: false,
+            conv_operand: false,
+            set_checked: false,
+            conv_here: false,
+            conv_wrap: false,
             typeof_operand: None,
             compound_get: None,
             leaving_write_sabotage: false,
@@ -1801,6 +1831,7 @@ impl<'a> Gen<'a> {
             let ft = self.m.funcs[f as usize].token;
             self.m.accessors.entry((holder, a)).or_default().0.push(ft);
             push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+            self.m.declared_accessor(holder, a, ft, false);
         }
         for (name, s) in &c.setters {
             let fname = format!("{}::set {name}", c.name);
@@ -1828,6 +1859,7 @@ impl<'a> Gen<'a> {
             let ft = self.m.funcs[f as usize].token;
             self.m.accessors.entry((holder, a)).or_default().1.push(ft);
             push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+            self.m.declared_accessor(holder, a, ft, true);
         }
         for ((cm, named), method_key) in c.computed_members.iter().zip(named).zip(method_named) {
             let f = self.register_fn(
@@ -1875,6 +1907,7 @@ impl<'a> Gen<'a> {
                 let e = self.m.accessors.entry((holder, a)).or_default();
                 if setter { &mut e.1 } else { &mut e.0 }.push(ft);
                 push_unique(self.m.accessor_keys.entry(holder).or_default(), a);
+                self.m.declared_accessor(holder, a, ft, setter);
                 continue;
             }
             let holder = if cm.is_static { cobj } else { proto };
@@ -1898,6 +1931,9 @@ impl<'a> Gen<'a> {
         let fi = self.synthetic_fn(mi, &format!("{}::<fields>", c.name));
         self.field_init_fn.insert(tm, fi);
         self.m.tmpls[tm as usize].field_init = Some(fi);
+        if !c.fields.is_empty() {
+            self.m.fielded_tmpls.insert(tm);
+        }
         let si = self.synthetic_fn(mi, &format!("{}::<static>", c.name));
         let sthis = self.m.funcs[si as usize].this;
         self.m.add_tok(sthis, cobj);

@@ -39,7 +39,7 @@ pub fn scan_transition_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
         let mut kept = TRANSITION_CACHE_YOUNG.with(|log| log.borrow_mut().take_spare());
         #[cfg(debug_assertions)]
         with_used_transition_cache(|table| unsafe {
-            let relevant: Vec<u32> = (0..TRANSITION_CACHE_SIZE)
+            let relevant: Vec<u32> = (0..transition_cache_live_len())
                 .filter(|&i| transition_entry_is_minor_relevant(&(*table)[i]))
                 .map(|i| i as u32)
                 .collect();
@@ -76,7 +76,7 @@ pub fn scan_transition_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     let _ = TRANSITION_CACHE_YOUNG.with(|log| log.borrow_mut().take_sorted());
     let mut kept = Vec::new();
     with_used_transition_cache(|table| unsafe {
-        for i in 0..TRANSITION_CACHE_SIZE {
+        for i in 0..transition_cache_live_len() {
             if scan_transition_cache_slot(visitor, table, i) {
                 kept.push(i as u32);
             }
@@ -219,7 +219,7 @@ fn transition_entry_is_dead(
 #[cold]
 pub(crate) fn prune_dead_transition_cache_entries(is_dead_owner: &dyn Fn(usize) -> bool) {
     with_used_transition_cache(|table| unsafe {
-        for i in 0..TRANSITION_CACHE_SIZE {
+        for i in 0..transition_cache_live_len() {
             let entry = &mut (*table)[i];
             if entry.next_keys == 0 {
                 continue;

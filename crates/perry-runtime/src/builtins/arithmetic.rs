@@ -37,6 +37,7 @@ pub extern "C" fn js_mod(a: JSValue, b: JSValue) -> JSValue {
 
 // Comparison operations
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_eq(a: JSValue, b: JSValue) -> JSValue {
     // Delegate to the SSO-aware strict-equality entry in value.rs,
@@ -475,6 +476,7 @@ fn rel_object_with_number(x: f64, y: f64) -> bool {
         || (rel_numeric_operand(y).is_some() && object_to_primitive_is_default_string(x))
 }
 
+crate::cteval!(pure);
 /// `x < y` — codegen routes here for any relational `<` whose operands are not
 /// both statically numeric. Returns a NaN-boxed boolean (`f64`).
 #[unsafe(no_mangle)]
@@ -506,6 +508,7 @@ pub extern "C" fn js_rel_gt(x: f64, y: f64) -> f64 {
     rel_bool_f64(unsafe { abstract_relational(y, x, false) } == REL_TRUE)
 }
 
+crate::cteval!(pure);
 /// `x <= y` ⇔ `IsLessThan(y, x, false)` is `false` (not `true`, not `undefined`).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_rel_le(x: f64, y: f64) -> f64 {

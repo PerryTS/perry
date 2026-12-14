@@ -35,6 +35,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -128,6 +131,7 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
     let mut compile_cmd = Command::new(perry_bin());
     compile_cmd
         .current_dir(dir.path())
+        .envs(gc_verify::COMPILE_ENV)
         .arg("compile")
         .arg(&entry)
         .arg("-o")
@@ -157,8 +161,7 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
         .current_dir(dir.path())
         .env("PERRY_GC_SAFEPOINT_ONLY", "1")
         .env("PERRY_GC_FORCE_EVACUATE", "1")
-        .env("PERRY_GC_VERIFY_EVACUATION", "1")
-        .env("PERRY_GC_DIAG", "1")
+        .envs(gc_verify::RUN_ENV)
         .output()
         .expect("run compiled binary");
     let stdout = String::from_utf8_lossy(&run.stdout);
@@ -170,6 +173,7 @@ fn proxy_length_trap_collection_relocates_caller_roots() {
         stderr.lines().rev().take(40).collect::<Vec<_>>().join("\n")
     );
     assert_eq!(stdout, EXPECTED, "output diverged from node");
+    gc_verify::assert_verified(&stderr, "forced evacuation");
     let relocated = copy_minor_relocated_objects(&stderr);
     assert!(
         relocated > 0,

@@ -185,6 +185,10 @@ pub fn set_text_str(handle: i64, text: &str) {
         let ns_string = NSString::from_str(text);
         unsafe {
             let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);
+            // Equal text would still invalidate layout and re-run refresh_spacing.
+            if tf.stringValue().isEqualToString(&ns_string) {
+                return;
+            }
             tf.setStringValue(&ns_string);
         }
         refresh_spacing(handle);

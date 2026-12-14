@@ -49,28 +49,32 @@ pub(crate) unsafe fn new(family: Family, cell: *mut NativeHandleHeader, prototyp
     let scope = RuntimeHandleScope::new();
     let cell = scope.root_raw_mut_ptr(cell);
     let prototype = scope.root_nanbox_f64(prototype);
-    let (actual, handle) = owned_resource::native_resource(cell.get_raw_mut_ptr());
+    let (actual, handle) = cell.with_mut_ptr(|c| owned_resource::native_resource(c));
     assert!(actual == family.engine_kind() && !handle.is_null());
     let _atomic = crate::gc::GcSuppressScope::new();
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-    let raw = object.get_raw_mut_ptr::<ObjectHeader>();
     let bag = scope.root_raw_mut_ptr(crate::array::js_array_alloc_with_length(LENGTH));
-    crate::array::js_array_set_f64(
-        bag.get_raw_mut_ptr(),
-        CELL,
-        crate::value::js_nanbox_pointer(cell.get_raw_mut_ptr::<NativeHandleHeader>() as i64),
-    );
-    crate::array::js_array_set_f64(bag.get_raw_mut_ptr(), FAMILY, family as u8 as f64);
-    owned_state_bag::store(
-        raw as usize,
-        owned_state_bag::NATIVE_WASM_WRAPPER,
-        crate::value::js_nanbox_pointer(bag.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64),
-    );
-    crate::object::prototype_chain::object_set_static_prototype(
-        raw as usize,
-        prototype.get_nanbox_u64(),
-    );
-    crate::value::js_nanbox_pointer(raw as i64)
+    let cell_value =
+        cell.with_mut_ptr::<NativeHandleHeader, _>(|c| crate::value::js_nanbox_pointer(c as i64));
+    bag.with_mut_ptr(|b| crate::array::js_array_set_f64(b, CELL, cell_value));
+    bag.with_mut_ptr(|b| crate::array::js_array_set_f64(b, FAMILY, family as u8 as f64));
+    let bag_value = bag.with_mut_ptr::<crate::array::ArrayHeader, _>(|b| {
+        crate::value::js_nanbox_pointer(b as i64)
+    });
+    object.with_mut_ptr::<ObjectHeader, _>(|raw| {
+        owned_state_bag::store(
+            raw as usize,
+            owned_state_bag::NATIVE_WASM_WRAPPER,
+            bag_value,
+        )
+    });
+    object.with_mut_ptr::<ObjectHeader, _>(|raw| {
+        crate::object::prototype_chain::object_set_static_prototype(
+            raw as usize,
+            prototype.get_nanbox_u64(),
+        )
+    });
+    object.with_mut_ptr::<ObjectHeader, _>(|raw| crate::value::js_nanbox_pointer(raw as i64))
 }
 /// Check allocation provenance before any payload/header read. Prototype and
 /// authored properties never establish a brand; proxies are not unwrapped.

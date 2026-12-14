@@ -228,6 +228,7 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
 
 // --- slot-form barrier entry points (moved from `barrier/mod.rs`, #2000-line cap) ---
 
+crate::cteval!(pure);
 /// Gen-GC Phase C1: slot-aware write barrier. Called by
 /// codegen-emitted store sites unless `PERRY_WRITE_BARRIERS=0`/
 /// `off`/`false` disabled barrier emission at compile time.
@@ -364,6 +365,7 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
     )
 }
 
+crate::cteval!(pure);
 /// [`js_write_barrier_slot_validated_parent`] for an array ELEMENT store the
 /// emitted code just made: `parent_user` is a live, non-forwarded
 /// `GC_TYPE_ARRAY` and `slot_addr` one of its inline elements below
@@ -413,6 +415,7 @@ extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, c
     );
 }
 
+crate::cteval!(pure);
 /// The GC obligations of a slot store that compiled code made inline, for a
 /// value whose bits may carry a heap pointer (codegen gates the call on
 /// `emit_may_carry_heap_pointer_check`): the parent takes the slot barrier

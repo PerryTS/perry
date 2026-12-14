@@ -422,7 +422,65 @@ const _: () = assert!(std::mem::offset_of!(ShapeRecord, rep) == 48);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, extras) == 56);
 const _: () = assert!(std::mem::offset_of!(ShapeRecord, proto_cell) == 64);
 
+/// R-LEAF-NO-SCAN: for `n` live inline slots (`n <= 32`), the low bit of each
+/// of the `n` two-bit `rep` lanes. A lane is non-pointer iff either of its
+/// bits is set (`field_rep::non_pointer_slot_bits`), so `n` lanes are all
+/// non-pointer iff `rep | rep >> 1` covers `LEAF_LANES[n]`. A constant of the
+/// lane encoding, indexed by the record's own slot count.
+const LEAF_LANES: [u64; 33] = {
+    let mut masks = [0u64; 33];
+    let mut n = 1;
+    while n <= 32 {
+        masks[n] = (masks[n - 1] << 2) | 1;
+        n += 1;
+    }
+    masks
+};
+const _: () = assert!(LEAF_LANES[32] == 0x5555_5555_5555_5555);
+const _: () = assert!(crate::object::field_rep::REP_SLOTS as usize + 1 == LEAF_LANES.len());
+
 impl ShapeRecord {
+    /// R-LEAF-NO-SCAN (MINORCOST1 S1), the record's half: would a copying
+    /// minor's scan of a receiver carrying this record visit no slot and make
+    /// no note? True iff
+    /// * every one of its `n <= 32` live inline lanes is non-pointer and no
+    ///   lane is a ConstFn (the payload selection is pointer-free);
+    /// * it names no evaluation holder (`extras` is 0 or a tagged rollback
+    ///   parent: no boxed brands);
+    /// * its keys edge is rooted by the shape table for this minor and the
+    ///   old-carrier note would change nothing. A copy that stays young
+    ///   (`copy_young`: the scan makes no note for a nursery receiver) needs
+    ///   only the gate of the minor's table root, `OLD_CARRIER || cache_carrier`
+    ///   (`family_has_root_carrier`); every other receiver needs the note to
+    ///   be a no-op, both old-carrier flags set
+    ///   (`old_generation_carrier_already_noted`), which also roots the keys.
+    ///
+    /// The header and meta conditions are the collector's half
+    /// (`gc::copying_parent_facts::object_is_minor_leaf`).
+    #[inline(always)]
+    pub(crate) fn holds_no_minor_edge(&self, copy_young: bool) -> bool {
+        let Some(&lanes) = LEAF_LANES.get(self.live_inline_slot_count as usize) else {
+            return false;
+        };
+        #[cfg(test)]
+        let lanes = leaf_sabotage::lanes(lanes);
+        const NOTED: u8 = RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
+        const ROOTED: u8 =
+            RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_CACHE_CARRIER | RECORD_FLAG_EXTERNAL_CARRIER;
+        let flags = self.flags();
+        let rooted = if copy_young {
+            flags & ROOTED != 0
+        } else {
+            flags & NOTED == NOTED
+        };
+        #[cfg(test)]
+        let rooted = rooted || leaf_sabotage::claims_rooted();
+        (self.rep | self.rep >> 1) & lanes == lanes
+            && self.special_constfn_mask == 0
+            && (self.extras == 0 || self.extras & 1 != 0)
+            && rooted
+    }
+
     /// The class family descriptor index plus one (see `family_and_enum`).
     #[inline(always)]
     pub(crate) fn family_desc_index_plus_one(&self) -> u32 {
@@ -564,6 +622,114 @@ impl ShapeRecord {
         let births = births.min(RECORD_BIRTHS_MAX);
         let bits = ((births & 7) << RECORD_BIRTHS_SHIFT) | ((births & 8) << 27);
         self.flags_and_kind = (self.flags_and_kind & !RECORD_BIRTHS_MASK) | bits;
+    }
+
+    /// SEEDLINK S3: the record every plain seed is born from: `Ordinary`,
+    /// generation 0, no hole, the default prototype (no identity cell),
+    /// summary 0, no special lane, an external carrier as a static
+    /// publication is (`ShapeSlab::publish_static`).
+    pub(super) fn plain_seed_template() -> ShapeRecord {
+        let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0)
+            .with_proto_id(super::PROTO_ID_DEFAULT)
+            .with_summary(0);
+        record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+        record
+    }
+
+    /// R-STATIC-BAND S1: [`Self::plain_seed_template`] with the key-list
+    /// facts of a plain non-empty image list already derived
+    /// (`refresh_key_list_facts(&ListFacts::PLAIN)`), indexed by whether
+    /// every key has its inline slot (`count <= live`, the one input of
+    /// those facts a plain seed varies: `EF_SLOTS`). Every other key-list
+    /// fact is a function of the PLAIN facts, the kind, the prototype and the
+    /// summary only (a non-empty list below 2^28 keys), so an agent derives
+    /// the pair once and [`Self::with_plain_row`] stamps each seed's own
+    /// fields on a copy of one.
+    pub(super) fn plain_seed_list_templates() -> [ShapeRecord; 2] {
+        [0, 1].map(|live| {
+            let mut record = Self::plain_seed_template();
+            // A one-key list: the refreshes read the facts and the counts,
+            // not the keys (a plain list keeps no slots of its own).
+            record.keys = 1;
+            record.logical_key_count = 1;
+            record.live_inline_slot_count = live;
+            record.refresh_key_list_facts(&ListFacts::PLAIN);
+            record.keys = 0;
+            record.logical_key_count = 0;
+            record.live_inline_slot_count = 0;
+            record.position_bound = 0;
+            record
+        })
+    }
+
+    /// R-STATIC-BAND S1: `plain_seed_list_templates()[(count <= live) as
+    /// usize]` carrying one imaged seed (the arguments of [`Self::with_seed_row`]). The positional
+    /// bound of a PLAIN list record is `min(count, live)`: an ordinary
+    /// layout, generation 0, no hole, a keys array, summary 0, and a plain
+    /// list keeps no slots of its own. Equal to [`Self::with_seed_row`] field
+    /// for field (asserted in debug builds and by
+    /// `template_and_row_are_the_written_record`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn with_plain_row(
+        mut self,
+        keys: u64,
+        count: u32,
+        live: u32,
+        rep: u64,
+        node: u32,
+        id: ShapeId,
+        word: LayoutWord,
+        colour_mask: [u64; 2],
+        colour_store_mask: [u64; 2],
+    ) -> ShapeRecord {
+        debug_assert!(count != 0 && count < 1 << 28 && keys != 0);
+        self.keys = keys;
+        self.logical_key_count = count;
+        self.live_inline_slot_count = live;
+        self.rep = rep;
+        self.set_keys_node(node);
+        self.shape_id = id;
+        self.layout_word = word;
+        self.position_bound = count.min(live);
+        self.colour_mask = colour_mask;
+        self.colour_store_mask = colour_store_mask;
+        self
+    }
+
+    /// SEEDLINK S3: [`Self::plain_seed_template`] carrying one imaged seed:
+    /// its image list `keys` (proved plain, `ListFacts::PLAIN`) on `node`,
+    /// `count` keys, `live` inline slots, `rep`, the static `id` and `word`
+    /// of its request, and its colour masks. Every field `write_record`
+    /// derives from the list is derived here by the record's own refreshes;
+    /// the prototype cell and runtime base stay 0 (a default prototype, a
+    /// list with no symbol key).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn with_seed_row(
+        mut self,
+        keys: u64,
+        count: u32,
+        live: u32,
+        rep: u64,
+        node: u32,
+        id: ShapeId,
+        word: LayoutWord,
+        colour_mask: [u64; 2],
+        colour_store_mask: [u64; 2],
+    ) -> ShapeRecord {
+        self.keys = keys;
+        self.logical_key_count = count;
+        self.live_inline_slot_count = live;
+        self.rep = rep;
+        self.set_keys_node(node);
+        self.shape_id = id;
+        self.layout_word = word;
+        self.refresh_positional();
+        self.refresh_key_list_facts(&ListFacts::PLAIN);
+        self.colour_mask = colour_mask;
+        self.colour_store_mask = colour_store_mask;
+        self
     }
 
     /// A fresh, facts-indexed record with every liveness bit clear.
@@ -1151,14 +1317,7 @@ pub(crate) fn brand_lists_equal(a: &[u64], b: &[u64]) -> bool {
 /// The empty list (the trie root) is 0, as a keyless shape always folded.
 #[inline(always)]
 pub(super) fn list_identity(node: u32, keys: u64) -> u64 {
-    const LIST_NODE_DOMAIN: u64 = 0x4c4e_4f44 << 32;
-    if node == crate::object::canonical_keys::NO_NODE {
-        keys
-    } else if node == crate::object::canonical_keys::ROOT_NODE {
-        0
-    } else {
-        LIST_NODE_DOMAIN | u64::from(node)
-    }
+    perry_abi::facts::list_identity(node, keys)
 }
 
 /// Extended exact-facts hash. Old shapes take the wrapper above and get the
@@ -1180,33 +1339,20 @@ pub(super) fn facts_key_proto_with_special(
     infos: &[ConstFnSlotInfo],
     brands: &[u64],
 ) -> u64 {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    let mut h = fold(FNV_OFFSET_BASIS, list);
-    h = fold(h, u64::from(logical_key_count));
-    h = fold(h, u64::from(live_inline_slot_count));
-    h = fold(h, semantic_generation);
-    h = fold(h, u64::from(hole_count));
-    // The DISCRIMINANT, not `== Class`: folding a bool would give Ordinary
-    // and Dictionary the same hash contribution. `facts_match` re-checks the
-    // full enum on every hit, so that was never a wrong answer — but it is a
-    // silent hash-quality loss, and the two kinds differ in every consumer.
-    h = fold(h, object_kind.code());
-    h = fold(h, proto_id);
-    // Folded only when nonzero, so every attribute-free shape keeps the key
-    // it had before the summary existed.
-    if summary != 0 {
-        h = fold(h, 0x5_0000 | u64::from(summary));
-    }
-    // The same rule for the field representation: an all-`Any` shape keeps
-    // the key it had before the word existed. The deprecated state is not
-    // identity, so it is masked here as it is in `facts_match_proto`.
-    let rep = crate::object::field_rep::identity_with_special(rep);
-    if rep != 0 {
-        h = fold(h, 0x6_0000);
-        h = fold(h, rep);
-    }
+    // SEEDLINK S3: the scalar facts fold with the driver's seed image rows
+    // (`perry_abi::facts`); the kind folds as its DISCRIMINANT (`code`), so
+    // every kind hashes apart, and `facts_match` re-checks the enum anyway.
+    let mut h = perry_abi::facts::facts_fold_scalars(
+        list,
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind.code(),
+        hole_count,
+        proto_id,
+        summary,
+        rep,
+    );
     if !infos.is_empty() {
         h = fold_constfn_infos(h, infos);
     }
@@ -1215,9 +1361,7 @@ pub(super) fn facts_key_proto_with_special(
     if !brands.is_empty() {
         h = fold_brands(h, brands);
     }
-    // Final avalanche: FNV keeps most of its entropy in the high bits and
-    // hashbrown's probe sequence starts from the LOW bits.
-    h ^ (h >> 32)
+    perry_abi::facts::facts_finish(h)
 }
 
 /// The ConstFn half of [`facts_key_proto_with_special`], out of line: a body
@@ -1569,7 +1713,12 @@ pub static PERRY_EMPTY_SHAPE_DIR: SharedEmpty<BandDir> = SharedEmpty(BandDir::em
 /// that one ~196 KB allocation moved the GC arena's pages relative to the
 /// page-class table window and cost +2.3% instructions (1.65 M vs 0.20 M
 /// registered-page misses in `classify_heap_generation`).
-pub(crate) struct ShapeSlab {
+///
+/// `GB` is the number of generation bits of the words it mints
+/// ([`crate::codegen_abi::WordSplit`]): this target's own by default, a
+/// narrower or wider split in tests, which can then exercise row reuse on a
+/// target whose own split has no generation.
+pub(crate) struct ShapeSlab<const GB: u32 = { crate::codegen_abi::LAYOUT_GEN_BITS }> {
     pages: Vec<Page>,
     dict_pages: Vec<Page>,
     /// The exotic-receiver band (`shapes::EXOTIC_SHAPE_ID_BASE`).
@@ -1590,6 +1739,14 @@ pub(crate) struct ShapeSlab {
     chunk_end: u32,
     /// Present records.
     len: usize,
+    /// Dynamic rows this slab freed, each packed as its next generation above
+    /// its row bits (the row field of the word it will mint): the next
+    /// publication takes the newest first, so a row is reused before a fresh
+    /// one is claimed. Only this slab's own chunks ever appear here, which
+    /// keeps `(row, generation)` unique across agents. A row whose
+    /// generations are spent never enters (so with no generation bits,
+    /// nothing does).
+    free_rows: Vec<u32>,
     /// This is the agent's slab (the runtime state's shape table), so it
     /// publishes its directories into [`AGENT_SHAPE_DIR`]. A slab a test
     /// builds on its own does not.
@@ -1598,7 +1755,7 @@ pub(crate) struct ShapeSlab {
     pub(super) protos: super::shapes_prototype::ProtoWords,
 }
 
-impl Drop for ShapeSlab {
+impl<const GB: u32> Drop for ShapeSlab<GB> {
     fn drop(&mut self) {
         if self.agent {
             for band in &AGENT_SHAPE_DIR[..3] {
@@ -2062,6 +2219,7 @@ mod special;
 
 #[path = "shapes_store_symbol_presence.rs"]
 mod symbol_presence;
+use symbol_presence::ListFacts;
 
 #[path = "shapes_store/transitions.rs"]
 mod transitions;
@@ -2070,6 +2228,9 @@ pub(super) use transitions::integrity_facts_key;
 #[cfg(test)]
 #[path = "shapes_store/dense_tests.rs"]
 mod dense_tests;
+#[cfg(test)]
+#[path = "shapes_store/facts_fold_tests.rs"]
+mod facts_fold_tests;
 
 /// Dynamic rows per chunk: one 4 KiB page of 128-byte records.
 pub(crate) const DYNAMIC_CHUNK_ROWS: u32 = 4096 / 128;
@@ -2099,7 +2260,8 @@ impl ChunkAllocator {
         }
     }
 
-    /// Claim a chunk; returns its first row. `capacity` is the Region's rows.
+    /// Claim a chunk; returns its first row. `capacity` is the rows the
+    /// caller can name: its Region's, and those a word can encode.
     pub(super) fn claim(&self, capacity: usize) -> Result<u32, PublishError> {
         use std::sync::atomic::Ordering::Relaxed;
         let fresh = self.next.try_update(Relaxed, Relaxed, |k| {
@@ -2112,9 +2274,9 @@ impl ChunkAllocator {
         // word, so a reused chunk would give a dead agent's word to a new
         // shape and a stale (word, slot) proof could answer for it: a wrong
         // answer is worse than the clean fatal error raised when fresh chunk
-        // space is exhausted. Freed chunks stay on the list for bookkeeping;
-        // sound reuse (a memo epoch or a proof that no memo names the chunk)
-        // is later work.
+        // space is exhausted. Freed chunks stay on the list for bookkeeping.
+        // (Rows are reused only inside the slab that owns their chunk, at a
+        // new generation: see `ShapeSlab::free_rows`.)
         match fresh {
             Ok(k) => Ok(DYNAMIC_BASE_ROWS + k * DYNAMIC_CHUNK_ROWS),
             Err(_) => Err(PublishError::Capacity),
@@ -2177,4 +2339,59 @@ impl OwnedChunks {
 #[cfg(test)]
 pub(super) fn snap_image_chunks_next_cell() -> usize {
     CHUNKS.next.as_ptr() as usize
+}
+
+/// Test-only sabotage of [`ShapeRecord::holds_no_minor_edge`]. Witness:
+/// `gc::tests::copying_leaf_queue`.
+#[cfg(test)]
+pub(crate) mod leaf_sabotage {
+    use std::cell::Cell;
+
+    thread_local! {
+        static IGNORE_TOP_LANE: Cell<bool> = const { Cell::new(false) };
+        static CLAIM_ROOTED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// The lane mask, minus its top lane when sabotaged: a pointer lane at
+    /// the end of the object reads as non-pointer.
+    pub(super) fn lanes(lanes: u64) -> u64 {
+        if IGNORE_TOP_LANE.with(Cell::get) && lanes != 0 {
+            lanes & !(1u64 << (63 - lanes.leading_zeros()))
+        } else {
+            lanes
+        }
+    }
+
+    /// Every record reads as rooted and noted.
+    pub(super) fn claims_rooted() -> bool {
+        CLAIM_ROOTED.with(Cell::get)
+    }
+
+    pub(crate) struct IgnoreTopLane(bool);
+
+    impl IgnoreTopLane {
+        pub(crate) fn arm() -> Self {
+            Self(IGNORE_TOP_LANE.with(|c| c.replace(true)))
+        }
+    }
+
+    impl Drop for IgnoreTopLane {
+        fn drop(&mut self) {
+            IGNORE_TOP_LANE.with(|c| c.set(self.0));
+        }
+    }
+
+    pub(crate) struct ClaimRooted(bool);
+
+    impl ClaimRooted {
+        pub(crate) fn arm() -> Self {
+            Self(CLAIM_ROOTED.with(|c| c.replace(true)))
+        }
+    }
+
+    impl Drop for ClaimRooted {
+        fn drop(&mut self) {
+            CLAIM_ROOTED.with(|c| c.set(self.0));
+        }
+    }
 }

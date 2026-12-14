@@ -27,6 +27,22 @@ def runtime_features() -> list[str]:
     return [f for f in defaults if f not in excluded]
 
 
+def bundle_libc(archive: Path, target: str) -> None:
+    """Add wasi-sdk's crt1-command.o and libc.a members to a wasip1 archive.
+
+    `perry compile --target wasip1` links with wasm-ld alone, taking the C
+    start file and libc from the runtime archive, so users need no wasi-sdk.
+    Cargo may hand back an archive this already extended; that is a no-op.
+    """
+    ar = os.environ[f"AR_{target.replace('-', '_')}"]
+    sysroot = Path(os.environ["WASI_SDK_PATH"]) / "share/wasi-sysroot/lib" / target
+    members = subprocess.check_output([ar, "t", archive], text=True).split()
+    if "crt1-command.o" in members:
+        return
+    # One call, so a failure cannot leave libc without its start file.
+    subprocess.check_call([ar, "qLs", archive, sysroot / "libc.a", sysroot / "crt1-command.o"])
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("target", nargs="?", choices=TARGETS, default="wasm32-wasip2",
@@ -56,6 +72,12 @@ def main() -> int:
     command = ["cargo", "build", "--locked", "--release", "-p", "perry-runtime-static",
                "--target", target, "--no-default-features", "--features", features,
                "--message-format=json-render-diagnostics"]
+    if target == "wasm32-wasip1":
+        # A browser downloads this code (`--target web-runtime`), so it is built
+        # for size. The per-package keys are needed: `[profile.release.package.*]`
+        # in Cargo.toml overrides the profile-wide level.
+        for scope in ("", ".package.perry-runtime", ".package.perry-stdlib"):
+            command += ["--config", f'profile.release{scope}.opt-level="s"']
     # Cargo may legitimately reuse a fresh archive. Observe the target
     # artifact message instead of requiring an mtime change on every build.
     required = {"perry_runtime"}
@@ -77,6 +99,8 @@ def main() -> int:
                     archive = Path(filename)
                     if (target in archive.parts and archive.suffix == ".a"
                             and archive.is_file()):
+                        if target == "wasm32-wasip1":
+                            bundle_libc(archive, target)
                         print(f"WASI archive: {archive}", flush=True)
                         live.add(message["target"]["name"])
         status = process.wait()

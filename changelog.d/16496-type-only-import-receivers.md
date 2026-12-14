@@ -1,0 +1,1 @@
+- `s.pop()` and other array-named methods on a receiver typed by `import type` are method calls again. They were lowered as Array operations, which cost about 7,800 instructions per call (#16496).

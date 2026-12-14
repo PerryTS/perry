@@ -114,6 +114,11 @@ fn type_is_class_instance(
             ctx.lookup_class(name).is_some()
                 || ctx.is_interface_type(name)
                 || is_imported_class_name(name)
+                // `import type { Stack }` registers no value. What the name
+                // stands for is not known here, so the call stays a call: the
+                // whole-program facts can resolve it, and a genuine array
+                // still reaches the Array method.
+                || ctx.type_only_import_names.contains(name)
                 // A `function Q() {…}` used as a constructor (`new Q()`)
                 // types its instances `Named("Q")`, but it is not a class
                 // decl, so `lookup_class` misses it. Its methods live on

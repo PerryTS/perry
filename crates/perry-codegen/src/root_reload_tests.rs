@@ -1046,6 +1046,73 @@ fn every_non_collecting_entry_is_a_real_runtime_export() {
     );
 }
 
+/// The store-barrier / note helpers whose sidecar class is `Leaf` (BARLEAF2):
+/// they write remembered-set, layout and log state, so they are GC leaves that
+/// are never memory-pure. The class itself
+/// is pinned over the real archive's sidecar by `perry-gc-effects`'
+/// `workspace_sidecar` test (`PINNED_LEAF`).
+const BARRIER_LEAVES: &[&str] = &[
+    "js_write_barrier_slot",
+    "js_write_barrier_slot_array_element",
+    "js_write_barrier_slot_validated_parent",
+    "js_slot_store_obligations",
+    "js_gc_note_slot_layout",
+    "js_array_note_numeric_write",
+    "js_array_live_head",
+];
+
+/// A gc-leaf mark is a statement about the collector only. It must never turn
+/// into an LLVM memory attribute on these declarations: LLVM would then fold
+/// or reorder a barrier/note that writes remembered-set and log state.
+#[test]
+fn a_gc_leaf_barrier_helper_declares_no_memory_attribute() {
+    let mut rows = String::new();
+    for name in BARRIER_LEAVES {
+        rows.push_str(&format!("{name}\tLeaf\tno\n"));
+    }
+    let leaf_table = crate::gc_call_effects::table_from_rows(&rows);
+    let mut sources = String::new();
+    for crate_dir in ["perry-runtime", "perry-stdlib"] {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(crate_dir)
+            .join("src");
+        collect_rust_sources(&root, &mut sources);
+    }
+    for name in BARRIER_LEAVES {
+        assert!(
+            declares_extern_c_fn(&sources, name),
+            "{name} is not a runtime export"
+        );
+        assert!(
+            matches!(
+                leaf_table.classify_direct_callee(name),
+                crate::gc_call_effects::GcCallEffect::CannotCollect
+            ),
+            "{name}: a Leaf row must make the call a GC leaf"
+        );
+        let attrs = crate::module::helper_decl_attrs(&leaf_table, name);
+        for memory in [
+            "readnone",
+            "readonly",
+            "writeonly",
+            "memory(",
+            "argmemonly",
+            "inaccessiblememonly",
+        ] {
+            assert!(
+                !attrs.contains(memory),
+                "{name}: a gc-leaf helper declared `{memory}` ({attrs:?})"
+            );
+        }
+        assert_eq!(
+            crate::module::helper_memory_effect(name),
+            crate::module::HelperMemoryEffect::MayWrite,
+            "{name} writes barrier/log state"
+        );
+    }
+}
+
 /// Append every `.rs` file under `dir` to `out`.
 fn collect_rust_sources(dir: &std::path::Path, out: &mut String) {
     let Ok(entries) = std::fs::read_dir(dir) else {

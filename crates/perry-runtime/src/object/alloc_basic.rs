@@ -156,7 +156,11 @@ pub(crate) fn object_alloc_created(
 /// An intrinsic's empty object, born with its internal brand and class
 /// prototype in one shape. Only scalar facts cross allocation; no literal
 /// keys cache, intermediate prototype shape or brand transition is needed.
+///
+/// May birth the class family (runs JS); callers must hold nothing unrooted
+/// across it.
 pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
+    born_class_prototype(class_id);
     let shape = shapes::branded_birth_layout(class_id);
     let width = super::INLINE_SLOT_FLOOR;
     let size = meta_form_alloc_bytes(width);
@@ -183,6 +187,34 @@ pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
         shapes::store_kind::check_store_facts(object);
     }
     object
+}
+
+/// The birth layout names its [[Prototype]] by the CLASS identity
+/// `class_id` (`shapes_branded_birth`), whose word the family's birth writes
+/// (`populate::finish_builtin_prototype`). Allocating an instance observes
+/// that prototype (OrdinaryCreateFromConstructor), so a `lazy` family is born
+/// here, before the allocation, through the one materialize point
+/// (`intrinsic_prototype_addr`: its suppress window, trap and realm gating).
+/// A word that names no holder (unwritten, or the registered class's
+/// unbuilt-holder `undefined`) reads as no [[Prototype]]: every inherited
+/// read of an instance born before its family answered `undefined`.
+#[inline]
+fn born_class_prototype(class_id: u32) {
+    let proto_id = shapes::PROTO_ID_CLASS | u64::from(class_id);
+    if !crate::value::JSValue::from_bits(shapes::identity_prototype_word(proto_id)).is_pointer() {
+        birth_class_prototype(class_id);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn birth_class_prototype(class_id: u32) {
+    if let Some(declaration) = GLOBAL_THIS_BUILTIN_CONSTRUCTORS
+        .iter()
+        .find(|declaration| declaration.prototype_class == Some(class_id))
+    {
+        crate::array::intrinsic_prototype_addr(declaration.identity);
+    }
 }
 
 /// A null-parent object must publish that edge in its birth shape, before
@@ -285,7 +317,8 @@ fn object_alloc_with_parent_impl<
         }
         // A class-less newborn's birth shape is a function of its prototype
         // edge, slot count and kind: replay the one this site last published while its
-        // record still names those facts (ShapeIds are never reused).
+        // record still names those facts (the memo is a full layout word:
+        // a reused dense row differs from it in its generation).
         let memo = class_id == 0 && parent_class_id == 0;
         if memo {
             let id = KEYLESS_BIRTH.with(std::cell::Cell::get);

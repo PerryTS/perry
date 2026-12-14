@@ -619,6 +619,19 @@ pub(super) fn apply_pkg_and_toml_config(
                 {
                     ctx.lockdown = ld;
                 }
+                // `perry.dynamicCode.exclude`: subsystems a program with
+                // dynamic-code sites leaves out. Strict: an unknown or
+                // non-excludable name is an error, never silently ignored.
+                if let Some(config) = pkg.get("perry").and_then(|p| p.get("dynamicCode")) {
+                    ctx.dynamic_code_exclude = super::dynamic_code::parse_config(config)?;
+                    if matches!(format, OutputFormat::Text) && !ctx.dynamic_code_exclude.is_empty()
+                    {
+                        println!(
+                            "  Dynamic code: excluding {}",
+                            super::dynamic_code::describe(&ctx.dynamic_code_exclude)
+                        );
+                    }
+                }
                 // #5206: `perry.eval = "defer" | "error"` and/or
                 // `perry.strict = true` select strict-eval mode. `perry.eval`
                 // wins if both are present (most specific). Unknown
@@ -695,6 +708,11 @@ pub(super) fn apply_pkg_and_toml_config(
     // CLI flag overrides everything (last wins).
     if args.fast_math {
         ctx.fast_math = true;
+    }
+    // DECISIONS 217: the flag is read by the facts and by codegen through its
+    // environment form, which is also a build-cache input (`compile_env`).
+    if args.allow_computed_proto_writes {
+        unsafe { std::env::set_var(perry_codegen::proto_guard_flag::ENV, "1") };
     }
     match std::env::var("PERRY_FP_CONTRACT") {
         Ok(v) => {

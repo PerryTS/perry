@@ -469,3 +469,106 @@ fn a_copy_of_a_code_unit_is_a_code_unit_and_an_unknown_receiver_is_not() {
     let t = run(&body, &[]);
     assert_eq!(t.code_units, HashSet::from([6, 8]), "{t:?}");
 }
+
+fn update(id: u32) -> Stmt {
+    Stmt::Expr(Expr::Update {
+        id,
+        op: perry_hir::UpdateOp::Increment,
+        prefix: false,
+    })
+}
+
+/// `let last = 0; xs.every(x => { for (let i = last; …; i++) { … last = i +
+/// 1; } })`: `last` (5) is boxed, `i` (7) is the closure's own counter.
+fn captured_counter_body(extra_writer: Option<Expr>) -> Vec<Stmt> {
+    let mut arrow = vec![
+        let_(7, Some(get(5))),
+        update(7),
+        set(5, bin(BinaryOp::Add, get(7), Expr::Integer(1))),
+    ];
+    if let Some(v) = extra_writer {
+        arrow.push(set(5, v));
+    }
+    vec![
+        let_(5, Some(Expr::Integer(0))),
+        let_(6, Some(closure(50, arrow))),
+        Stmt::Return(Some(get(6)), 0),
+    ]
+}
+
+fn run_boxed(body: &[Stmt], boxed: &[u32]) -> TypedLocals {
+    let boxed: HashSet<u32> = boxed.iter().copied().collect();
+    collect_typed_locals(body, &HashMap::new(), &boxed, &HashMap::new())
+}
+
+#[test]
+fn a_boxed_local_written_only_numbers_is_a_boxed_number_not_a_slot_number() {
+    let t = run_boxed(&captured_counter_body(None), &[5]);
+    assert_eq!(t.boxed_numbers, HashSet::from([5]));
+    // The cell keeps its storage: never a by-construction Number slot.
+    assert!(!t.numbers.contains(&5), "{t:?}");
+    assert!(!t.code_units.contains(&5), "{t:?}");
+    assert!(t.numbers.contains(&7), "{t:?}");
+}
+
+#[test]
+fn a_boxed_local_any_closure_writes_a_non_number_is_unproven() {
+    for v in [Expr::String("s".into()), opaque_call(), Expr::Undefined] {
+        let t = run_boxed(&captured_counter_body(Some(v)), &[5]);
+        assert!(t.boxed_numbers.is_empty(), "{t:?}");
+        assert!(!t.numbers.contains(&7), "{t:?}");
+    }
+}
+
+#[test]
+fn a_boxed_local_without_an_initializer_is_unproven() {
+    let mut body = captured_counter_body(None);
+    body[0] = let_(5, None);
+    assert!(run_boxed(&body, &[5]).boxed_numbers.is_empty());
+}
+
+#[test]
+fn a_boxed_local_declared_in_a_loop_is_unproven() {
+    let body = vec![Stmt::While {
+        condition: opaque_call(),
+        body: captured_counter_body(None),
+    }];
+    assert!(run_boxed(&body, &[5]).boxed_numbers.is_empty());
+}
+
+fn capture_proofs_of(body: Vec<Stmt>, boxed: &[u32]) -> HashMap<u32, HashMap<u32, HirType>> {
+    let mut m = perry_hir::Module::new("typed_locals_capture");
+    m.init = body;
+    let boxed: HashSet<u32> = boxed.iter().copied().collect();
+    capture_proofs(&m, &boxed, &HashMap::new())
+}
+
+#[test]
+fn a_closure_receives_the_boxed_number_but_types_its_own_locals_itself() {
+    let proofs = capture_proofs_of(captured_counter_body(None), &[5]);
+    let arrow = proofs.get(&50).expect("the arrow captures a typed local");
+    assert_eq!(arrow.get(&5), Some(&HirType::Number));
+    // `i` is the arrow's own: left to its own analysis, which then proves it
+    // from the captured proof.
+    assert!(!arrow.contains_key(&7), "{arrow:?}");
+    let own = collect_typed_locals(
+        &[
+            let_(7, Some(get(5))),
+            update(7),
+            set(5, bin(BinaryOp::Add, get(7), Expr::Integer(1))),
+        ],
+        arrow,
+        &HashSet::from([5]),
+        &HashMap::new(),
+    );
+    assert!(own.numbers.contains(&7), "{own:?}");
+}
+
+#[test]
+fn a_closure_gets_no_number_proof_for_a_boxed_local_ever_assigned_a_string() {
+    let proofs = capture_proofs_of(captured_counter_body(Some(Expr::String("s".into()))), &[5]);
+    assert!(
+        proofs.get(&50).is_none_or(|p| !p.contains_key(&5)),
+        "{proofs:?}"
+    );
+}

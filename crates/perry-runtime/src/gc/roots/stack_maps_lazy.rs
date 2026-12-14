@@ -535,7 +535,20 @@ pub(super) struct RecordMatch {
 }
 
 /// Find the records for `ip`: the nearest-offset match inside the function
-/// that contains `ip`.
+/// that contains the call `ip` returns from.
+///
+/// `ip` is a return address, so the frame's function is the one holding the
+/// byte BEFORE it (`ip - 1`, inside the call instruction), not the one holding
+/// `ip`. They differ when a function ends in a call that does not return (a
+/// throw, the stack-limit check's slow path): its return address is the next
+/// function's first byte, and its record's pc is that address. Containing `ip`
+/// itself attributed such a frame to the next function: its own roots were
+/// never visited, or, with a record of the next function within the window
+/// of its start, that function's slots were read and rewritten in this frame.
+///
+/// The same rule holds the other way round: a record of a function is never
+/// at its own first byte (a return address follows a call), so the run of
+/// records a function owns is exactly the pcs in `(address, next address]`.
 ///
 /// This differs from the v4 lookup in one way worth stating. v4 searched every
 /// record in the image for the globally nearest pc and THEN required it to
@@ -552,9 +565,10 @@ pub(super) fn match_records(
     max_delta: usize,
 ) -> Option<RecordMatch> {
     // One search. Entries sharing an address are adjacent, so the run that
-    // owns `ip` ends here and its start is a short step back (almost always
-    // zero steps).
-    let end = functions.partition_point(|entry| entry.address <= ip);
+    // owns `ip - 1` ends here and its start is a short step back (almost
+    // always zero steps). `address < ip` is `address <= ip - 1` without the
+    // underflow at 0.
+    let end = functions.partition_point(|entry| entry.address < ip);
     let address = functions[end.checked_sub(1)?].address;
     let mut start = end - 1;
     while start > 0 && functions[start - 1].address == address {

@@ -478,8 +478,8 @@ fn with_timer_uncaught_trap<F: FnOnce()>(f: F) {
     let mut f = Some(f);
     // The body runs under the trap shim (`exception::trap`). Loop shape: a
     // throw from the timer callback lands in the trap, and the uncaught path
-    // then runs under the NEXT `trap` — so a throw out of an
-    // 'uncaughtException' listener lands here again, under this entry.
+    // then runs under the NEXT `trap`. A throw out of an 'uncaughtException'
+    // listener ends the process there (exit 7), so the loop runs at most twice.
     loop {
         let completed = crate::exception::trap(|| {
             if let Some(f) = f.take() {

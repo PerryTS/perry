@@ -1,0 +1,5 @@
+- **node:crypto parity fixes.**
+  - `hash.update`, `hmac.update` and `mac.update` reject odd-length hex with Node's `ERR_INVALID_ARG_VALUE` instead of hashing the empty input, and hex input stops decoding at the first non-hex pair as `Buffer.from(str, "hex")` does (#15738).
+  - OpenSSL errors thrown by the crypto MAC paths carry Node's `ERR_OSSL_<LIB>_` prefix for every library Node maps (DSO, ENGINE, OCSP, UI, COMP, ECDSA, ECDH, OSSL_STORE, FIPS, TS, CT, ASYNC, SM2, USER were missing), and an SSL-library error is `ERR_SSL_<REASON>` (#15739).
+  - `X509Certificate.prototype.checkPrivateKey` returns `true` for a matching EC (and other non-RSA) key instead of `false` for every non-RSA key (#15732).
+  - An Ed25519 / X25519 key read from a PKCS#8 or SPKI PEM, or from an X.509 certificate's `publicKey`, is a KeyObject with `type` / `asymmetricKeyType` set that derives its public key; an Ed25519 one also signs and verifies, and `diffieHellman`, `encapsulate` and `decapsulate` refuse a low-order X25519 peer key or ciphertext as Node does (#15733).

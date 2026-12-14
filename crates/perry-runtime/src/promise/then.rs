@@ -26,11 +26,9 @@ pub(super) unsafe fn store_promise_closure_slot(
     value: ClosurePtr,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw closure fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    // Pointer-width: `on_fulfilled`, `on_rejected` and `next` are adjacent
+    // four-byte fields on wasm32.
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 #[inline]
@@ -40,11 +38,7 @@ pub(super) unsafe fn store_promise_next_slot(
     value: *mut Promise,
 ) {
     // GC_STORE_AUDIT(BARRIERED): Promise raw next fields are GC heap words.
-    crate::gc::runtime_store_resolved_gc_heap_word_slot(
-        promise as usize,
-        slot as usize,
-        value as u64,
-    );
+    crate::gc::runtime_store_resolved_gc_ptr_slot(promise as usize, slot as usize, value as usize);
 }
 
 // Unhandled-rejection tracking (HostPromiseRejectionTracker) lives in
@@ -211,15 +205,16 @@ fn allocate_promise(parent: *mut Promise, force_malloc: bool) -> (*mut Promise, 
             });
         }
     }
-    promise_handle.with_mut_ptr::<Promise, _>(|promise| {
-        parent_handle.with_mut_ptr::<Promise, _>(|parent| {
-            crate::v8::promise_hook_init(promise, parent);
-        });
+    let (((), parent), promise) = promise_handle.across_mut::<Promise, _>(|| {
+        parent_handle.across_mut::<Promise, _>(|| {
+            promise_handle.with_mut_ptr::<Promise, _>(|promise| {
+                parent_handle.with_mut_ptr::<Promise, _>(|parent| {
+                    crate::v8::promise_hook_init(promise, parent);
+                });
+            });
+        })
     });
-    (
-        promise_handle.get_raw_mut_ptr::<Promise>(),
-        parent_handle.get_raw_mut_ptr::<Promise>(),
-    )
+    (promise, parent)
 }
 
 /// Free a Promise (no-op — GC handles deallocation)
@@ -311,6 +306,10 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         }
         super::async_step::trace_async_settle(promise, "fulfill");
         let await_token = super::await_reaction::take_token(promise);
+        let all_index = match await_token {
+            None => super::all_slot::take_index(promise),
+            Some(_) => None,
+        };
         (*promise).state = PromiseState::Fulfilled;
         release_native_pin(promise);
         store_promise_jsvalue_slot(promise, std::ptr::addr_of_mut!((*promise).value), value);
@@ -330,10 +329,12 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
         let promise_all_states = combinators::promise_all_take_all_handlers(promise);
         let overflow_reactions = promise_take_overflow_reactions(promise);
         let has_overflow = !overflow_reactions.is_empty();
-        let has_normal_handler = !(*promise).on_fulfilled.is_null() || !(*promise).next.is_null();
+        let has_normal_handler = all_index.is_none()
+            && (!(*promise).on_fulfilled.is_null() || !(*promise).next.is_null());
         if has_settle_listeners
             || !promise_all_states.is_empty()
             || has_normal_handler
+            || all_index.is_some()
             || has_overflow
         {
             let task_context = context_for_promise(promise);
@@ -367,6 +368,9 @@ pub extern "C" fn js_promise_resolve(promise: *mut Promise, value: f64) {
                         task_context,
                         token,
                     );
+                } else if let Some(index) = all_index {
+                    super::all_slot::enqueue(&mut q, promise, index, value, true, task_context);
+                    clear_promise_context(promise);
                 } else if has_normal_handler {
                     q.enqueue_promise_job(Task::Promise(promise, value, true, task_context));
                 } else {
@@ -539,8 +543,13 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         // The Await reaction's token leaves the fulfillment word before the
         // pending completion moves into it.
         let await_token = super::await_reaction::take_token(promise);
-        // Preserve the pending completion in the now-unused fulfillment word
-        // before reason becomes the rejection result.
+        let all_index = match await_token {
+            None => super::all_slot::take_index(promise),
+            Some(_) => None,
+        };
+        // Preserve the pending completion (or a Promise.all slot reaction's
+        // state array) in the now-unused fulfillment word before reason
+        // becomes the rejection result.
         if (*promise).reason.to_bits() != 0 {
             store_promise_jsvalue_slot(
                 promise,
@@ -562,10 +571,12 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         let promise_all_states = combinators::promise_all_take_all_handlers(promise);
         let overflow_reactions = promise_take_overflow_reactions(promise);
         let has_overflow = !overflow_reactions.is_empty();
-        let has_normal_handler = !(*promise).on_rejected.is_null() || !(*promise).next.is_null();
+        let has_normal_handler = all_index.is_none()
+            && (!(*promise).on_rejected.is_null() || !(*promise).next.is_null());
         if !has_settle_listeners
             && promise_all_states.is_empty()
             && !has_normal_handler
+            && all_index.is_none()
             && !has_overflow
         {
             // No reaction attached at rejection time → currently unhandled.
@@ -583,6 +594,7 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
         if has_settle_listeners
             || !promise_all_states.is_empty()
             || has_normal_handler
+            || all_index.is_some()
             || has_overflow
         {
             let task_context = context_for_promise(promise);
@@ -616,6 +628,9 @@ pub extern "C" fn js_promise_reject(promise: *mut Promise, reason: f64) {
                         task_context,
                         token,
                     );
+                } else if let Some(index) = all_index {
+                    super::all_slot::enqueue(&mut q, promise, index, reason, false, task_context);
+                    clear_promise_context(promise);
                 } else if has_normal_handler {
                     q.enqueue_promise_job(Task::Promise(promise, reason, false, task_context));
                 } else {
@@ -658,10 +673,12 @@ pub extern "C" fn js_promise_then(
     let on_rejected_handle = scope.root_raw_const_ptr(on_rejected);
     // `across_mut` runs the allocating call and returns the post-collection
     // address, so the receiver is never bound stale in between (#7341).
-    let (next, promise) =
-        promise_handle.across_mut::<Promise, _>(|| js_promise_new_with_parent(promise));
-    let on_fulfilled = on_fulfilled_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
-    let on_rejected = on_rejected_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
+    let (((next, promise), on_fulfilled), on_rejected) =
+        on_rejected_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
+            on_fulfilled_handle.across_const::<crate::closure::ClosureHeader, _>(|| {
+                promise_handle.across_mut::<Promise, _>(|| js_promise_new_with_parent(promise))
+            })
+        });
 
     unsafe {
         // A promise may carry MULTIPLE reactions (`p.then(a); p.then(b)`, or a
@@ -675,9 +692,12 @@ pub extern "C" fn js_promise_then(
         // this very path via `invoke_then`, so `const c = p.then();
         // Promise.all([p])` lost `c`). `.finally` deliberately nulls `next`
         // but always sets both wrapper closures, so it is still detected.
-        let slot_occupied = !(*promise).on_fulfilled.is_null()
+        // A Promise.all element reaction yields the slot when it can do so
+        // without reordering (`all_slot::yield_slot`).
+        let slot_occupied = (!(*promise).on_fulfilled.is_null()
             || !(*promise).on_rejected.is_null()
-            || !(*promise).next.is_null();
+            || !(*promise).next.is_null())
+            && !super::all_slot::yield_slot(promise);
 
         if !slot_occupied {
             // Fast path: first reaction uses the inline slot (unchanged behavior).
@@ -1567,9 +1587,9 @@ extern "C" fn spec_then_finally_fn(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_const_ptr(closure);
     let value = scope.root_nanbox_f64(value);
-    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let c = scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 0)));
     let on_finally =
-        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
+        scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1)));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
@@ -1617,9 +1637,9 @@ extern "C" fn spec_catch_finally_fn(
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure = scope.root_raw_const_ptr(closure);
     let reason = scope.root_nanbox_f64(reason);
-    let c = scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 0));
+    let c = scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 0)));
     let on_finally =
-        scope.root_nanbox_f64(js_closure_get_capture_f64(closure.get_raw_const_ptr(), 1));
+        scope.root_nanbox_f64(closure.with_const_ptr(|c| js_closure_get_capture_f64(c, 1)));
     let undef = f64::from_bits(crate::value::TAG_UNDEFINED);
 
     // Call on_finally() with zero args; if it throws, propagate.
@@ -1777,26 +1797,26 @@ pub(crate) extern "C" fn promise_prototype_finally_thunk(
                 crate::fn_info!(spec_then_finally_fn, 1; with_declared(1)),
                 2,
             ));
-            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
-            js_closure_set_capture_f64(tf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
+            tf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 0, c.get_nanbox_f64()));
+            tf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 1, on_finally_h.get_nanbox_f64()));
 
             let cf = scope.root_raw_mut_ptr(js_closure_alloc(
                 crate::fn_info!(spec_catch_finally_fn, 1; with_declared(1)),
                 2,
             ));
-            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 0, c.get_nanbox_f64());
-            js_closure_set_capture_f64(cf.get_raw_mut_ptr(), 1, on_finally_h.get_nanbox_f64());
+            cf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 0, c.get_nanbox_f64()));
+            cf.with_mut_ptr(|p| js_closure_set_capture_f64(p, 1, on_finally_h.get_nanbox_f64()));
 
             let tf_f = f64::from_bits(
-                crate::value::JSValue::pointer(
-                    tf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
-                )
+                tf.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                    crate::value::JSValue::pointer(p as *const u8)
+                })
                 .bits(),
             );
             let cf_f = f64::from_bits(
-                crate::value::JSValue::pointer(
-                    cf.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as *const u8,
-                )
+                cf.with_mut_ptr(|p: *mut crate::closure::ClosureHeader| {
+                    crate::value::JSValue::pointer(p as *const u8)
+                })
                 .bits(),
             );
             (tf_f, cf_f)
@@ -1858,6 +1878,14 @@ pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) ->
 /// Called with the upstream fulfilled `value`.
 extern "C" fn finally_fulfill_wrapper(
     closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    super::api_hooks::FINALLY_FULFILL.installed()(closure, this, value)
+}
+
+pub(super) extern "C" fn finally_fulfill_installed(
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
@@ -1868,6 +1896,14 @@ extern "C" fn finally_fulfill_wrapper(
 /// Captures [on_finally, next_promise].
 /// Called with the upstream rejection `reason`.
 extern "C" fn finally_reject_wrapper(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    reason: f64,
+) -> f64 {
+    super::api_hooks::FINALLY_REJECT.installed()(closure, this, reason)
+}
+
+pub(super) extern "C" fn finally_reject_installed(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     reason: f64,

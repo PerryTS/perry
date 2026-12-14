@@ -561,6 +561,7 @@ unsafe fn method_key_of_string_ref<'a>(
     }
 }
 
+crate::cteval!(dispatch);
 /// Static-name compiled callsites pass an immutable AOT descriptor rather than
 /// a thread-local heap pointer. The runtime resolves it to its read-only byte
 /// slice while preserving the existing dispatch tower.
@@ -874,10 +875,12 @@ unsafe fn native_call_method_value_inner(
             }
             if obj_val.is_pointer() {
                 let obj = obj_val.as_pointer::<ObjectHeader>();
-                // `arguments[Symbol.iterator]()` — an arguments exotic object
-                // implements the Array iterator protocol but stores no symbol
-                // slot. `js_get_iterator` materializes it to an array iterator.
-                if !obj.is_null() && crate::object::is_arguments_object(obj) {
+                // `arguments[Symbol.iterator]()` with the member the object
+                // was born with; any other member is called below.
+                if !obj.is_null()
+                    && crate::object::is_arguments_object(obj)
+                    && crate::object::arguments_iterate_as_born(obj)
+                {
                     return crate::symbol::js_get_iterator(object);
                 }
             }
@@ -1201,6 +1204,31 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
                 return (*ptr).utf16_len as f64;
             }
         }
+        // The same member READ of a typed array, Uint8Array or Buffer: its
+        // `length` is the inherited accessor, which the by-name dispatcher
+        // (rightly) refuses to call, so read it as the property it is.
+        // (The legacy raw-pointer form of a typed array, #654, too.)
+        if name == b"length" {
+            let bits = object.to_bits();
+            let addr = if v.is_pointer() {
+                v.as_pointer::<u8>() as usize
+            } else if bits >> 48 == 0
+                && bits >= 0x10000
+                && crate::buffer::header_is_owned(bits as usize)
+            {
+                bits as usize
+            } else {
+                0
+            };
+            if addr != 0
+                && (crate::buffer::is_byte_indexed_buffer(addr)
+                    || crate::typedarray_hook_slots::lookup_typed_array_kind(addr).is_some())
+            {
+                let key = crate::string::canonical_key(b"length");
+                let view = crate::value::js_nanbox_pointer(addr as i64);
+                return crate::object::field_get_set::get_field_by_name_of_value(view, key);
+            }
+        }
     }
     // Native handle properties use this same member-read fallback when the
     // static receiver class is wider than the runtime value.  Ask the handle
@@ -1222,6 +1250,41 @@ pub unsafe extern "C-unwind" fn js_native_call_method_nullsafe(
         }
     }
     js_native_call_method(object, method_name_ptr, method_name_len, args_ptr, args_len)
+}
+
+/// `Call(Get(recv, name), recv, args)` for a byte view (typed array,
+/// Uint8Array, Buffer, ArrayBuffer, DataView) whose [[Prototype]] is its own:
+/// recorded in its property bag (`prototype_chain::object_static_prototype`),
+/// so a view without a bag, or whose bag holds no link, is on its kind's
+/// default chain and answers `None` from one load. A `Get` that selects the
+/// runtime's builtin answers `None` too (`builtin_proto::redirect_call`): the
+/// by-name natives are that builtin's body.
+///
+/// # Safety
+/// `recv` is a NaN-boxed value; `args` reads the call's arguments from their
+/// roots (only when the view is relinked).
+unsafe fn relinked_byte_view_call(
+    recv: f64,
+    name: &str,
+    args: impl FnOnce() -> Vec<f64>,
+) -> Option<f64> {
+    let v = crate::value::JSValue::from_bits(recv.to_bits());
+    if !v.is_pointer() {
+        return None;
+    }
+    let addr = v.as_pointer::<u8>() as usize;
+    if !crate::buffer::header::is_owned_byte_cell(addr) {
+        return None;
+    }
+    let bag = crate::buffer::store::bag(addr);
+    if bag.is_null()
+        || crate::buffer::store::bag_lacks_each(bag, [crate::buffer::store::PROTOTYPE_KEY.as_bytes()])
+        || !crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes())
+    {
+        return None;
+    }
+    let args = args();
+    crate::object::builtin_proto::redirect_call(recv, name.as_bytes(), args.as_ptr(), args.len())
 }
 
 /// A `String.prototype` method's native body, by name, on a string receiver
@@ -1248,6 +1311,7 @@ pub(crate) unsafe fn string_native_method(recv: f64, name: &str, args: &[f64]) -
     )
 }
 
+crate::cteval!(dispatch);
 #[unsafe(no_mangle)]
 // Dynamic native calls may synchronously throw from the selected module
 // implementation. Keep this bridge unwind-capable so a generated caller's JS
@@ -1334,8 +1398,8 @@ pub(crate) unsafe fn native_call_method_tower(
 /// As [`js_native_call_method`].
 unsafe fn native_call_method_tower_keyed(
     object: f64,
-    key: class_holder::MethodKey<'_>,
-    method_name_ptr: *const i8,
+    mut key: class_holder::MethodKey<'_>,
+    mut method_name_ptr: *const i8,
     method_name_len: usize,
     args_ptr: *const f64,
     args_len: usize,
@@ -1501,7 +1565,7 @@ unsafe fn native_call_method_tower_keyed(
             }
         }
     };
-    let method_name: &str = &method_name_cow;
+    let mut method_name: &str = &method_name_cow;
     let root_scope = crate::gc::RuntimeHandleScope::new();
     let object_handle = root_scope.root_nanbox_f64(object);
     let original_args: Vec<f64> = if args_len > 0 && !args_ptr.is_null() {
@@ -1937,7 +2001,12 @@ unsafe fn native_call_method_tower_keyed(
                     // Once the shape/Pristine proof fails, read the actual slot.
                     || !super::builtin_method::function_ok(object(), method_name.as_bytes()));
             let dyn_val = if !intrinsic_name || override_read {
-                crate::closure::closure_get_dynamic_prop(raw_addr, method_name)
+                let (dyn_val, moved) = key.read_off_closure(raw_addr, method_name);
+                if let Some(name) = moved {
+                    method_name = name;
+                    method_name_ptr = name.as_ptr().cast();
+                }
+                dyn_val
             } else {
                 f64::from_bits(crate::value::TAG_UNDEFINED)
             };
@@ -1945,10 +2014,14 @@ unsafe fn native_call_method_tower_keyed(
             // functions inherits nothing: the read above was its whole [[Get]],
             // so a miss selects `undefined` (ECMA-262 10.1.8.1), and calling it
             // throws. Only a miss asks the links; the intrinsic names proved
-            // theirs above.
+            // theirs above. The read can collect: the links are asked of the
+            // rooted receiver, not of `raw_addr`.
             let selected = dyn_val.to_bits() != crate::value::TAG_UNDEFINED
                 || override_read
-                || (!intrinsic_name && crate::closure::closure_chain_ends_in_null(raw_addr));
+                || (!intrinsic_name
+                    && crate::closure::closure_chain_ends_in_null(
+                        crate::value::js_nanbox_get_pointer(object()) as usize,
+                    ));
             if selected {
                 let dyn_val = root_scope.root_nanbox_f64(dyn_val);
                 // The permissive value-call bridge returns undefined for
@@ -2182,6 +2255,15 @@ unsafe fn native_call_method_tower_keyed(
         return result;
     }
 
+    // A typed array, Uint8Array or Buffer with a [[Prototype]] of its own (a
+    // subclass instance, `Reflect.construct(Uint16Array, args, F)`'s
+    // `F.prototype` (OrdinaryCreateFromConstructor), a relinked view) does
+    // not read its kind's builtins, and the kind dispatchers below answer by
+    // NAME: the call is `Call(Get(recv, name), recv, args)`.
+    if let Some(result) = relinked_byte_view_call(object(), method_name, refreshed_args) {
+        return result;
+    }
+
     // `hasOwnProperty` / `propertyIsEnumerable` on a receiver that is not an
     // ordinary object (a primitive, function, class, array, collection, typed
     // array, …): the kind dispatchers below answer by name, and for these two
@@ -2310,7 +2392,10 @@ unsafe fn native_call_method_tower_keyed(
         // dynamic-prop closure's return value.
         let is_closure = gc_type == crate::gc::GC_TYPE_CLOSURE;
         if is_closure {
-            let dyn_val = crate::closure::closure_get_dynamic_prop(obj as usize, method_name);
+            let (dyn_val, moved) = key.read_off_closure(obj as usize, method_name);
+            if let Some(name) = moved {
+                method_name = name;
+            }
             if dyn_val.to_bits() != crate::value::TAG_UNDEFINED {
                 let recv_bits = jsval().bits();
                 // #6438: `closure_get_dynamic_prop` also walks the closure's
@@ -2341,12 +2426,14 @@ unsafe fn native_call_method_tower_keyed(
                     dyn_val.to_bits(),
                     f64::from_bits(recv_bits),
                 );
-                // The clone above allocated: re-read the receiver from its root.
+                // The read and the clone above allocate: the receiver and the
+                // arguments come from their roots.
+                let call_args = refreshed_args();
                 return crate::closure::native_call_value_this(
                     f64::from_bits(bound),
                     crate::closure::JsThis::from_f64(object()),
-                    args_ptr,
-                    args_len,
+                    call_args.as_ptr(),
+                    call_args.len(),
                 );
             }
             // Nothing on the function's own properties or its prototype chain

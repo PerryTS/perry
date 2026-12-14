@@ -110,9 +110,9 @@ mod unimpl_hints;
 pub(crate) use stmt::*;
 mod for_head;
 pub(crate) use for_head::{
-    for_head_binding_stmts, guard_for_in_body, map_entry_pair, map_index_fast_path_head,
-    map_set_delete_safe_for_of, predefine_for_head, resolve_for_of_iterable_type,
-    rewrite_collection_view_for_of,
+    for_await_head_binding_stmts, for_head_binding_stmts, guard_for_in_body, map_entry_pair,
+    map_index_fast_path_head, map_set_delete_safe_for_of, predefine_for_head,
+    resolve_for_of_iterable_type, rewrite_collection_view_for_of,
 };
 pub(crate) mod for_of_guard;
 pub(crate) use for_of_guard::{lower_body_literal_for_of, lower_stmt_for_of};
@@ -173,6 +173,7 @@ pub(crate) use array_fold::{
     is_known_object_prototype_method, is_known_string_prototype_method, try_fold_array_method_call,
 };
 
+pub mod class_tdz;
 mod lower_module_fn;
 mod module_assigned_bindings;
 mod module_strict;
@@ -208,6 +209,8 @@ mod bun_sql_tests;
 mod collection_view_tests;
 #[cfg(test)]
 mod compound_assign_temp_type_tests;
+#[cfg(test)]
+mod error_cause_literal_tests;
 #[cfg(test)]
 mod for_multi_decl_tests;
 #[cfg(test)]

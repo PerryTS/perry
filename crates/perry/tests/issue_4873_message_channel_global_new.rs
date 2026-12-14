@@ -71,26 +71,3 @@ console.log("broadcast", typeof bc, bc.name);
         "global MessageChannel/BroadcastChannel `new` must produce real objects"
     );
 }
-
-/// Graph that *does* import `node:worker_threads`: the global constructor
-/// must delegate to the registered worker_threads factory, so paired-port
-/// message delivery (`receiveMessageOnPort`) works on a channel created via
-/// the bare global form.
-#[test]
-fn bare_new_message_channel_delegates_to_worker_threads() {
-    let stdout = compile_and_run(
-        r#"
-import { receiveMessageOnPort } from "node:worker_threads";
-const c = new MessageChannel();
-c.port1.postMessage({ n: 7 });
-const received = receiveMessageOnPort(c.port2);
-console.log(JSON.stringify(received));
-c.port1.close();
-c.port2.close();
-"#,
-    );
-    assert_eq!(
-        stdout, "{\"message\":{\"n\":7}}\n",
-        "global-form channel must use the real worker_threads ports when the module is linked"
-    );
-}

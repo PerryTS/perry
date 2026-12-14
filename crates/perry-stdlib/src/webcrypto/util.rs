@@ -965,6 +965,7 @@ pub(super) unsafe fn alloc_uint8array_from_slice(bytes: &[u8]) -> *mut BufferHea
 
 /// Allocate key bytes with their final CryptoKey brand.
 pub(super) unsafe fn alloc_crypto_key_from_slice(bytes: &[u8]) -> *mut BufferHeader {
+    crate::crypto::install_at_birth();
     JSValue::from_bits(
         perry_runtime::buffer::bytes::from_slice(
             perry_runtime::buffer::bytes::Brand::CryptoKey,

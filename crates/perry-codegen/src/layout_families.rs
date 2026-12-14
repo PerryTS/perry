@@ -257,6 +257,11 @@ pub struct ProgramLayouts {
     pub families: BTreeMap<u32, FamilyLayout>,
     /// Literal prototype identity and source-ordered base slots; compile facts only.
     pub literal_families: BTreeSet<u32>,
+    /// Every object-literal class (`Class::is_literal_shape`) by id: its keys
+    /// in source order, which are the slots its instances are born with. A
+    /// module that receives such an object and does not declare the class has
+    /// its layout here.
+    pub literal_keys: BTreeMap<u32, Vec<String>>,
     /// Inlined anonymous classes share global descriptor symbols; only their
     /// first module (`HirModule::name`) defines them.
     pub family_owner: BTreeMap<u32, String>,
@@ -301,6 +306,13 @@ impl ProgramLayouts {
                 .enumerate()
                 .any(|(i, (_, s))| *s != i as u32)
         })
+    }
+
+    /// The birth slot of `key` on every instance of object-literal class
+    /// `class_id`.
+    pub fn literal_slot(&self, class_id: u32, key: &str) -> Option<u32> {
+        let keys = self.literal_keys.get(&class_id)?;
+        keys.iter().position(|k| k == key).map(|at| at as u32)
     }
 
     /// The (mask bit, slot) of a coloured key.
@@ -2175,12 +2187,13 @@ pub fn compute<'a>(
 ) -> ProgramLayouts {
     let program: Vec<(&str, &HirModule)> = modules.into_iter().collect();
     let modules: Vec<&HirModule> = program.iter().map(|(_, m)| *m).collect();
-    let literal_ids: BTreeSet<u32> = modules
+    let literal_keys: BTreeMap<u32, Vec<String>> = modules
         .iter()
         .flat_map(|m| &m.classes)
         .filter(|c| c.is_literal_shape())
-        .map(|c| c.id)
+        .map(|c| (c.id, c.fields.iter().map(|f| f.name.clone()).collect()))
         .collect();
+    let literal_ids: BTreeSet<u32> = literal_keys.keys().copied().collect();
     let colours = colouring(&modules);
     let mut refused = BTreeMap::new();
     let mut fams: Vec<RawFamily> = Vec::new();
@@ -2270,6 +2283,7 @@ pub fn compute<'a>(
         }
     }
     literal::finish(&mut layouts, &literal_ids);
+    literal::record_keys(&mut layouts, literal_keys);
     layouts.fresh_templates = fresh_template_ids(modules.iter().copied());
     layouts.late_total = late as u32;
     layouts.refused = refused;

@@ -34,7 +34,7 @@ pub(crate) fn is_realm_accessor(identity: &str) -> bool {
 /// (`__proto__`), a string (`flags`), or a host value no receiver decides
 /// (the lazy global getters return a host module object): ⊤.
 pub(crate) fn realm_accessor_call(m: &mut Model, r: Option<Tok>, call: CallId) {
-    let n = realm_accessor_run(m, call, r.is_some());
+    let n = realm_accessor_run(m, call, r.is_some(), r);
     if let (Some(n), Some(r)) = (n, r) {
         realm_accessor_recv(m, n, r, call);
     }
@@ -52,8 +52,13 @@ pub(crate) fn realm_accessor_recv(m: &mut Model, n: NodeId, r: Tok, call: CallId
 /// The steps of a realm accessor's call (`realm_accessor_call`), with its
 /// `this` node when the call has a receiver (`this`). No step branches on
 /// which receiver: every receiver of the call can share one `this` node
-/// (rule FB-ONE-RUN, `Model::fb_one_run`).
-pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Option<NodeId> {
+/// (rule FB-ONE-RUN, `Model::fb_one_run`, which passes no `recv`).
+pub(crate) fn realm_accessor_run(
+    m: &mut Model,
+    call: CallId,
+    this: bool,
+    recv: Option<Tok>,
+) -> Option<NodeId> {
     let c = m.calls[call as usize].clone();
     m.add_prim(c.ret, prim::ALL);
     m.add_top(c.ret, |_| "result of a realm accessor: a host value".into());
@@ -91,18 +96,46 @@ pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Opt
     // `RegExp.prototype.flags` [[Get]]s the flag keys of `this` (program
     // getters run on it) and only applies ToBoolean to them (22.2.6.4): the
     // values reach no result.
-    let got = m.node_l("realm-accessor-get");
-    m.cons(
-        n,
-        Cons::Load {
-            key: Key::any(),
-            dst: got,
-            region: m.thrown,
-        },
-    );
+    // The read meets a `__proto__` getter again (any key may name it), whose
+    // call reads again: the repeat names the same `this` node and receiver,
+    // and its result reaches nothing.
+    // A call whose `this` is a token (no node) is keyed by that token.
+    let this_node = match c.this {
+        ThisArg::Node(t) => Some(t),
+        _ => None,
+    };
+    let recv = recv.or(match c.this {
+        ThisArg::Tok(t) => Some(t),
+        _ => None,
+    });
+    if m.realm_accessor_done.insert((None, this_node, recv)) {
+        let got = m.node_l("realm-accessor-get");
+        m.cons(
+            n,
+            Cons::Load {
+                key: Key::any(),
+                dst: got,
+                region: m.thrown,
+            },
+        );
+    }
     m.cons(n, Cons::ProtoOf { dst: c.ret });
     m.add_prim(c.ret, prim::NULL);
     if has_arg {
+        // The data-property store below meets this setter again (any key may
+        // name `__proto__`), passing its source as the argument. A lone
+        // argument is stored as the node it is, so the second round names the
+        // same (argument, `this` node, receiver) and ends here instead of
+        // minting a call and a store without end.
+        let src = match (c.arg(0), c.spread.is_empty()) {
+            (Some(&a), true) => {
+                if !m.realm_accessor_done.insert((Some(a), this_node, recv)) {
+                    return Some(n);
+                }
+                a
+            }
+            _ => v,
+        };
         let reason = m.reason("E6 __proto__ setter");
         m.cons(
             n,
@@ -111,13 +144,13 @@ pub(crate) fn realm_accessor_run(m: &mut Model, call: CallId, this: bool) -> Opt
                 reason,
             },
         );
-        m.cons(n, Cons::ProtoFrom { src: v });
+        m.cons(n, Cons::ProtoFrom { src });
         let site = m.anon_post_site("realm accessor setter (data property)");
         m.cons(
             n,
             Cons::Store {
                 key: Key::any(),
-                src: v,
+                src,
                 site,
                 region: m.thrown,
             },
@@ -333,7 +366,10 @@ pub(crate) fn lookup_native_descriptor(
         TokKind::Builtin(ns) => {
             if members::ns_member(ns, &name) != Some(None) || native_accessor_written(m, holder, a)
             {
-                m.add_top(dst, |_| "unrepresented native accessor descriptor".into());
+                // An accessor of the namespace's realm entry: what calling it
+                // reaches is under that entry's root (R-TOP-HOLDS).
+                let bound = crate::family_reach::tok_bound(m, holder);
+                m.add_top_bounded(dst, bound, |_| "unrepresented native accessor descriptor".into());
             } else {
                 native_accessor_known(m, holder, a, dst, setter);
                 m.native_missing
@@ -355,7 +391,30 @@ pub(crate) fn lookup_native_descriptor(
         // (Box, Wrapper, Opaque) may hold any accessor.
         let unknown = match members::member(family, &name) {
             None => false,
-            Some(_) if !members::described(family) => true,
+            // A family without a member table whose prototype the realm
+            // declares (`realm_proto_shape`): that declaration names the
+            // prototype's own accessors; past it, `Object.prototype`'s.
+            Some(_) if !members::described(family) => {
+                match realm_proto_shape(m, origin, holder, family) {
+                    None => true,
+                    Some(s) => match m.declarations.property(s, &name, m) {
+                        Some(p) if p.get.is_some() || p.set.is_some() => {
+                            realm_accessor_into(m, dst);
+                            false
+                        }
+                        Some(_) => false,
+                        None => {
+                            if matches!(
+                                members::member(Family::Object, &name),
+                                Some(members::Mem::Proto | members::Mem::Prim(_))
+                            ) {
+                                realm_accessor_into(m, dst);
+                            }
+                            false
+                        }
+                    },
+                }
+            }
             Some(members::Mem::Proto | members::Mem::Prim(_)) => {
                 realm_accessor_into(m, dst);
                 false
@@ -366,6 +425,26 @@ pub(crate) fn lookup_native_descriptor(
             m.add_top(dst, |_| "unrepresented native accessor descriptor".into());
         }
     }
+}
+
+/// The realm shape of the prototype that `holder`, on the chain of `origin`,
+/// stands for when its family (`family`) has no member table: a builtin
+/// prototype of a described kind (`loads::proto_family`), or the collapsed
+/// `ObjectProto` on the chain of a builtin object of kind `what`
+/// (`seed_family`). `None`: the realm declares no such prototype.
+fn realm_proto_shape(m: &Model, origin: Tok, holder: Tok, family: Family) -> Option<usize> {
+    let what = match m.toks[holder as usize] {
+        TokKind::ObjectProto => match m.toks[origin as usize] {
+            TokKind::Obj(tm, _) => match m.tmpls[tm as usize].kind {
+                TmplKind::BObj { what, .. } => Some(what),
+                _ => None,
+            },
+            _ => None,
+        },
+        TokKind::NativeProto(_, ns) => ns.and_then(loads::proto_family).and_then(|(_, w, _)| w),
+        _ => None,
+    }?;
+    super::intrinsic::member_native::realm_holder(m, family, Some(what))
 }
 
 /// The realm's own accessor functions (`REALM_ACCESSOR`), into `dst`.

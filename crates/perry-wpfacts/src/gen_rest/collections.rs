@@ -290,7 +290,21 @@ impl<'a> Gen<'a> {
                 let v = self.expr(fx, x);
                 let it = self.iterate_closed(v);
                 self.m.cons(v, Cons::FromArrayLike { dst: it });
-                self.new_arr_from(mi, "from", &[it])
+                match self.own_strict_arguments(fx, x) {
+                    // Rule R-FROM-ARGS (`Model::args_copies`): a fresh
+                    // Array whose index `k` is the run's `arguments[k]`
+                    // (23.1.2.1 step 5.k.iv: no index below the length is
+                    // skipped, so no hole). Its elements are `it` too: a
+                    // read the copy cannot keep exact reads them all.
+                    Some(atm) => {
+                        let (tm, n) = self.new_dense_arr_tmpl(mi, "from", &[it]);
+                        self.m.args_copies.insert(tm, atm);
+                        self.m.rest_owner.insert(tm, fx.f);
+                        self.m.ordinary_arrays.insert(tm);
+                        n
+                    }
+                    None => self.new_arr_from(mi, "from", &[it]),
+                }
             }
             Expr::IteratorToArray(x) | Expr::ForOfToArray(x) => {
                 let v = self.expr(fx, x);
@@ -382,5 +396,35 @@ impl<'a> Gen<'a> {
             }
             _ => unreachable!("internal compiler error: expr_rest: not a collections variant"),
         }
+    }
+}
+
+impl Gen<'_> {
+    /// Rule R-FROM-ARGS: the template of the `arguments` object `x` reads
+    /// when it is the walked function's own object in strict code: an
+    /// unmapped object (10.4.4.6) that no code can rebind (`arguments` is
+    /// no assignment target in strict code, 13.15.1) and whose indices no
+    /// parameter write reaches. A sloppy function's mapped object
+    /// (10.4.4.7) aliases its parameters: no rule, the copy holds every
+    /// argument.
+    fn own_strict_arguments(&mut self, fx: &Fx, x: &Expr) -> Option<TmplId> {
+        if self.m.fromargs_off {
+            return None;
+        }
+        let Expr::LocalGet(id) = x else { return None };
+        let (n, strict) = self.m.funcs.get(fx.f as usize)?.arguments?;
+        if !strict || self.local(fx.module, *id) != n {
+            return None;
+        }
+        self.m.nodes[n as usize].pts.to_sorted().into_iter().find_map(|t| {
+            match self.m.toks[t as usize] {
+                crate::model::TokKind::Obj(tm, crate::model::NO_CTX)
+                    if matches!(self.m.tmpls[tm as usize].kind, crate::model::TmplKind::Args { .. }) =>
+                {
+                    Some(tm)
+                }
+                _ => None,
+            }
+        })
     }
 }

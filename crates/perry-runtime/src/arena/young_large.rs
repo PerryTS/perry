@@ -8,9 +8,14 @@ use super::*;
 
 pub(super) fn allocate(total: usize, align: usize) -> *mut u8 {
     // Existing collecting allocation contract; never hold an arena borrow
-    // while finishing a previously started non-moving cycle.
+    // across it.
+    //
+    // R-LARGE-BIRTH-LIVE (TRIGFULL1): an open budgeted full is not finished
+    // here. The birth is coloured (`init_young_header`: its bit, since a
+    // published extent records no TAMS) and is young, so that full neither
+    // sweeps nor promotes it (R-YOUNG-OUT); whatever it holds was reachable at
+    // the snapshot or born after it, so it owes the cycle no log.
     crate::gc::gc_check_trigger();
-    crate::gc::allocation_pacing::finish_cycle_before_large_birth();
     let size = extent_size(total);
     let data = super::block::block_pool_take(size).unwrap_or_else(|| unsafe {
         let data = super::region::map(Kind::LargeObject, size);

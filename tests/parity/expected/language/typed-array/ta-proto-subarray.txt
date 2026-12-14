@@ -1,0 +1,6 @@
+2,3,4 6,7
+kind 1 4 6,7
+3,4
+replaced 1 4 replaced 0 3
+4 7
+2,3,4 undefined

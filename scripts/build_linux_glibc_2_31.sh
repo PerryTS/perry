@@ -104,6 +104,14 @@ fi
 CARGO_PROFILE_PROD_LTO=false \
   "${cargo_build[@]}" --profile prod --target "$target" -p perry-wasm-host
 
+# CTEVAL's runner archives (libperry_{runtime,stdlib}_cteval.a), from the same
+# sources, for the host CTEVAL runs on (Linux x86_64); the smoke compile below
+# runs CTEVAL with them.
+if [[ "$target" == x86_64-* ]]; then
+  PERRY_CTEVAL_CARGO="${cargo_build[*]}" PERRY_CTEVAL_SIDECARS=0 \
+    bash scripts/build_cteval_runtime.sh "$target" prod
+fi
+
 # GC effects sidecars (<archive>.gc-effects) over the final runtime bytes: the
 # ext loop above re-links the runtime, so this is the last write. The table
 # depends only on the bytes, so building it in the container changes nothing.

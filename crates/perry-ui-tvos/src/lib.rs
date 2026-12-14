@@ -75,6 +75,21 @@ pub fn catch_callback_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f
 
 pub mod ffi;
 
+// The geisterhand modules shared with iOS reach these through the crate root, where iOS keeps them.
+#[cfg(feature = "geisterhand")]
+use ffi::{
+    core_widgets::perry_ui_state_set,
+    cross_cutting::perry_ui_widget_set_enabled,
+    menus_dialog::perry_ui_textfield_set_string,
+    reactive_state::perry_ui_set_widget_hidden,
+    styling::perry_ui_text_set_color,
+    system_styling::{
+        perry_ui_widget_set_border_color, perry_ui_widget_set_border_width,
+        perry_ui_widget_set_edge_insets, perry_ui_widget_set_opacity,
+    },
+    timer_canvas::{perry_ui_widget_set_background_color, perry_ui_widget_set_corner_radius},
+};
+
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_create(title_ptr: i64, width: f64, height: f64) -> i64 {
     app::app_create(title_ptr as *const u8, width, height)

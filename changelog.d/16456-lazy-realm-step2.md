@@ -1,0 +1,1 @@
+- lazy realm step 2: Date, Weak*, FinalizationRegistry, typed arrays, ArrayBuffer, SharedArrayBuffer, DataView, AbortController/AbortSignal, Event and DOMException are born at first observation (#16456).

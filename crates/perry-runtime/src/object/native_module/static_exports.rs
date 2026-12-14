@@ -42,10 +42,46 @@ enum ExportStep {
     Fresh(f64),
 }
 
+type ExportBegin = fn(
+    &'static str,
+    &'static str,
+    &'static JsFunctionInfo,
+    bool,
+    &'static str,
+    &'static str,
+) -> ExportStep;
+/// Filled with `global_hooks`.
+static EXPORT_BEGIN: super::global_hooks::Slot<ExportBegin> = super::global_hooks::Slot::empty();
+
+pub(super) fn install_export_begin() {
+    EXPORT_BEGIN.set(installed_export_begin);
+}
+
+fn export_begin(
+    module: &'static str,
+    property: &'static str,
+    info: &'static JsFunctionInfo,
+    observe_writes: bool,
+    canonical_module: &'static str,
+    canonical_property: &'static str,
+) -> ExportStep {
+    match EXPORT_BEGIN.get() {
+        Some(begin) => begin(
+            module,
+            property,
+            info,
+            observe_writes,
+            canonical_module,
+            canonical_property,
+        ),
+        None => ExportStep::Done(f64::from_bits(crate::value::TAG_UNDEFINED)),
+    }
+}
+
 /// Everything before decoration: cache hits, the intrinsic and the freshly
 /// published (undecorated) callable. One copy serves every export.
 #[inline(never)]
-fn export_begin(
+fn installed_export_begin(
     module: &'static str,
     property: &'static str,
     info: &'static JsFunctionInfo,

@@ -1,3 +1,14 @@
+/// Declared instance field types per class name, of every class a first module
+/// walk lowered. The second walk's modules all read the one map: a module's
+/// own classes win over it ([`crate::lower::LoweringContext`] lookups).
+pub type ImportedClassFields =
+    std::sync::Arc<std::collections::HashMap<String, Vec<(String, crate::types::Type)>>>;
+
+/// Own+inherited accessor names per class name, shared like
+/// [`ImportedClassFields`].
+pub type ImportedClassAccessors =
+    std::sync::Arc<std::collections::HashMap<String, ClassAccessorNames>>;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClassAccessorNames {
     pub getter_names: Vec<String>,

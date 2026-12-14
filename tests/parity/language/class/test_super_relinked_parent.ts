@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // super() constructs through the active function's [[Prototype]] at call time
 // (SuperCall, GetSuperConstructor: ECMA-262 13.3.7.1, 13.3.7.2), so a relinked
 // parent class is the one that runs.

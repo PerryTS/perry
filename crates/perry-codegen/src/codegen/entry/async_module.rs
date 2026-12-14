@@ -65,11 +65,13 @@ pub(super) fn emit_record(
     // Remaining direct init callers implement synchronous require. ESM
     // evaluation and import() enter through the record, never this wrapper.
     let wrapper = llmod.define_function(&format!("{prefix}__init"), VOID, vec![]);
+    wrapper.startup = true;
     let blk = wrapper.create_block("entry");
     let addr = blk.call(I64, &format!("{prefix}__async_record"), &[]);
     blk.call_void("js_async_module_require", &[(I64, &addr)]);
     blk.ret_void();
     let entry = llmod.define_function(&format!("{prefix}__async_entry"), VOID, vec![]);
+    entry.startup = true;
     let blk = entry.create_block("entry");
     let addr = blk.call(I64, &format!("{prefix}__async_record"), &[]);
     blk.call_void("js_async_module_entry", &[(I64, &addr)]);
