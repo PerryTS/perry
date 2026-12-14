@@ -186,8 +186,8 @@ impl AtomTable {
     }
 }
 
-/// Set by the agent that took the image's slot array: one owner, ever. A
-/// worker (or any later agent) places the image's entries into its own table.
+/// Set by the agent that took the image's slot array: one owner, ever, the
+/// primary agent (`claim_image_slots`). A worker (or any later agent) places the image's entries into its own table.
 static IMAGE_SLOTS_CLAIMED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -206,6 +206,10 @@ fn claim_image_slots(
         || !(image.slot_count as usize).is_power_of_two()
         || [image.slot_bytes, image.slot_align] != ATOM_ENTRY_LAYOUT
         || !image.slots.cast::<AtomEntry>().is_aligned()
+        // Only the primary agent places its table in the image: a worker
+        // (any agent but the primary, whoever creates it and whenever it is
+        // born) always copies, so the array never holds a second heap's atoms.
+        || crate::agent::current_agent() != crate::agent::PRIMARY_AGENT
     {
         return None;
     }
@@ -684,6 +688,47 @@ mod tests {
         assert!(claim_image_slots(image, &flag).is_some());
         assert!(flag.load(std::sync::atomic::Ordering::Relaxed));
         assert!(claim_image_slots(image, &flag).is_none());
+    }
+
+    /// SEEDEXT1: only the primary agent claims the slot array, whatever the
+    /// birth order. A worker agent born first (an embedding host may start
+    /// one before the primary's table exists) copies the rows into a table of
+    /// its own, leaves the claim flag clear and the array untouched; the
+    /// primary born afterwards still claims it. In every build, so with
+    /// native-host-objects too.
+    #[test]
+    fn a_worker_born_first_copies_and_the_primary_still_claims() {
+        unsafe {
+            let mut computed = AtomTable::new();
+            computed.seed_program_names();
+            let records = key_records().iter().filter(|s| !s.is_null()).count();
+            let runtime = crate::object::layout_desc::image_atoms().count();
+            let image = image_of_key_records(records, Some(runtime));
+            let image_addr = image as *const _ as usize;
+            let claimed: &'static std::sync::atomic::AtomicBool =
+                Box::leak(Box::new(std::sync::atomic::AtomicBool::new(false)));
+            let worker_claimed = std::thread::spawn(move || {
+                crate::agent::enter_agent_for_test(7);
+                let image = &*(image_addr as *const crate::codegen_abi::PerryAtomImageV3);
+                let mut worker = AtomTable::new();
+                worker.seed_from_image(image, claimed);
+                let on_image = worker.slots.is_image();
+                let mut computed = AtomTable::new();
+                computed.seed_program_names();
+                let same = worker.same_atoms_as(&computed).is_ok();
+                (on_image, same)
+            })
+            .join()
+            .unwrap();
+            assert!(!worker_claimed.0, "a worker never places its table in the image's array");
+            assert!(worker_claimed.1, "the worker's copied table holds the program's atoms");
+            assert!(!claimed.load(std::sync::atomic::Ordering::Relaxed), "the worker left the claim flag clear");
+            let mut primary = AtomTable::new();
+            primary.seed_from_image(image, claimed);
+            assert!(primary.slots.is_image(), "the primary still claims the slot array");
+            assert!(claimed.load(std::sync::atomic::Ordering::Relaxed));
+            primary.same_atoms_as(&computed).unwrap();
+        }
     }
 
     /// The runtime exports its entry layout under the name the driver reads.
