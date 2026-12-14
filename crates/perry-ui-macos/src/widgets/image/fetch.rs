@@ -93,7 +93,7 @@ pub(in crate::widgets) fn load(url: String, apply: impl FnOnce(*mut AnyObject) +
                     }
                     img
                 }
-                // Vector formats (PDF, EPS, SVG) have no bitmap rep; NSImage decodes them here.
+                // Vector and multi-rep data (PDF, EPS, SVG, ICNS) has no single bitmap rep; NSImage decodes it here.
                 None => msg_send![img, initWithData: &*data.0],
             };
             if img.is_null() {
@@ -105,7 +105,7 @@ pub(in crate::widgets) fn load(url: String, apply: impl FnOnce(*mut AnyObject) +
     });
 }
 
-/// The fetched bytes, and their bitmap rep already decoded when the data is raster.
+/// The fetched bytes, and their bitmap rep already decoded when the data is one raster image.
 unsafe fn fetch_decode(url: &str) -> Option<(Retained<AnyObject>, Option<Retained<AnyObject>>)> {
     unsafe {
         let ns = NSString::from_str(url);
@@ -126,8 +126,20 @@ unsafe fn fetch_decode(url: &str) -> Option<(Retained<AnyObject>, Option<Retaine
             error: std::ptr::null_mut::<*mut AnyObject>()
         ];
         let data = data?;
-        let rep: Option<Retained<AnyObject>> =
-            msg_send![AnyClass::get(c"NSBitmapImageRep")?, imageRepWithData: &*data];
+        let reps: Option<Retained<AnyObject>> =
+            msg_send![AnyClass::get(c"NSBitmapImageRep")?, imageRepsWithData: &*data];
+        // Several reps (ICNS, multi-page TIFF) must all reach the NSImage, so they take the main-thread path.
+        let rep: Option<Retained<AnyObject>> = match reps {
+            Some(reps)
+                if {
+                    let n: usize = msg_send![&*reps, count];
+                    n == 1
+                } =>
+            {
+                msg_send![&*reps, firstObject]
+            }
+            _ => None,
+        };
         if let Some(rep) = &rep {
             // Touching the pixel buffer forces the decode onto this thread.
             let _: *const u8 = msg_send![&**rep, bitmapData];
