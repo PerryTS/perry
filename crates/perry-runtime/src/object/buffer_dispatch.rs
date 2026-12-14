@@ -738,8 +738,21 @@ fn call_buffer_member(member: JSValue, buf_f64: f64, args: &[f64]) -> f64 {
 /// # Safety
 /// `addr` is a live Buffer or buffer view; `args_ptr` names `args_len` values
 /// (or is null).
-#[inline(never)]
 pub unsafe fn dispatch_buffer_method(
+    addr: usize,
+    method_name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> f64 {
+    crate::typedarray_hook_slots::buffer_dispatch()(addr, method_name, args_ptr, args_len)
+}
+
+/// The body of [`dispatch_buffer_method`], reached through its install.
+///
+/// # Safety
+/// As [`dispatch_buffer_method`].
+#[inline(never)]
+pub(crate) unsafe fn dispatch_installed_buffer_method(
     addr: usize,
     method_name: &str,
     args_ptr: *const f64,

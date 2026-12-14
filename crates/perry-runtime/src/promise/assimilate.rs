@@ -204,6 +204,10 @@ pub(super) fn enqueue_thenable_job(promise: *mut Promise, thenable: f64, then_ac
 }
 
 pub(crate) fn promise_resolve_assimilating(promise: *mut Promise, value: f64) {
+    super::api_hooks::RESOLVE_ASSIMILATING.installed()(promise, value)
+}
+
+pub(super) fn promise_resolve_installed(promise: *mut Promise, value: f64) {
     if promise.is_null() {
         return;
     }
