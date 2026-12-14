@@ -106,10 +106,11 @@ pub(super) fn add_link_args(
 }
 
 /// Concurrent links share the cache: a reader never sees a half-written
-/// file (write a sibling, then rename over the final name).
+/// file (write a uniquely named sibling, then rename over the final name).
 pub(super) fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, contents)?;
-    fs::rename(&tmp, path)?;
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(contents.as_ref())?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
