@@ -519,6 +519,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         require_specs
             .iter()
             .filter(|spec| {
+                let absolute = Path::new(spec.as_str());
+                if absolute.is_absolute() {
+                    return is_es_module_target(absolute);
+                }
                 super::super::resolve::resolve_relative_import_path(spec, source_path)
                     .is_some_and(|target| is_es_module_target(&target))
             })

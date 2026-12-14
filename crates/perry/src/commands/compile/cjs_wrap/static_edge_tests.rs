@@ -92,6 +92,20 @@ fn an_unconditional_require_of_an_es_module_is_deferred_to_the_call() {
 }
 
 #[test]
+fn an_unconditional_require_of_an_absolute_es_module_path_is_deferred() {
+    let dir = tempfile::tempdir().unwrap();
+    let esm = dir.path().join("esm.mjs");
+    std::fs::write(&esm, "export const value = 1;").unwrap();
+    let source = format!(
+        "console.log('before');\nconst ns = require({:?});\nconsole.log(ns.value);\n",
+        esm.to_str().unwrap()
+    );
+    let wrapped = wrap_commonjs(&source, &dir.path().join("entry.cjs"));
+    assert!(wrapped.contains("import _lazyreq_0 from "), "{wrapped}");
+    assert!(!wrapped.contains("import ns from "), "{wrapped}");
+}
+
+#[test]
 fn an_adopted_alias_declaration_becomes_its_edge_statement() {
     // The alias binding is the hoisted import; the target still evaluates
     // where the declaration ran, after the statement before it.

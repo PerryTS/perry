@@ -158,23 +158,25 @@ fn link(
         )) {
             // The marker travels the re-export chain the class does, so the
             // importer reads it from the module it already imports: a new
-            // edge would change the evaluation order.
-            let forwarded = format!("{binding}__{tag}");
+            // edge would change the evaluation order. Each hop's name carries
+            // its index, so a chain that passes one module twice keeps both hops.
+            let forwarded = |index: usize| format!("{binding}__{tag}_{index}");
             for (index, (hop, source)) in origin.hops.iter().enumerate() {
+                let name = forwarded(index);
                 let next = if index + 1 < origin.hops.len() {
-                    &forwarded
+                    forwarded(index + 1)
                 } else {
-                    binding
+                    binding.clone()
                 };
                 if let Some(module) = modules.get_mut(hop) {
                     let exported = module.exports.iter().any(|export| {
-                        matches!(export, Export::ReExport { exported, .. } if *exported == forwarded)
+                        matches!(export, Export::ReExport { exported, .. } if *exported == name)
                     });
                     if !exported {
                         module.exports.push(Export::ReExport {
                             source: source.clone(),
-                            imported: next.clone(),
-                            exported: forwarded.clone(),
+                            imported: next,
+                            exported: name,
                         });
                     }
                 }
@@ -182,7 +184,7 @@ fn link(
             let imported = if origin.hops.is_empty() {
                 binding.clone()
             } else {
-                forwarded
+                forwarded(0)
             };
             if let Some(module) = modules.get_mut(&importer) {
                 module.imports.push(Import {
@@ -628,6 +630,66 @@ mod tests {
             "{:?}",
             index.exports
         );
+    }
+
+    /// The marker route of a chain that passes one barrel twice
+    /// (`a.X -> b.C -> a.Z -> owner.C`) still ends at the owner's marker.
+    #[test]
+    fn a_chain_through_one_barrel_twice_forwards_to_the_owner() {
+        let marker = format!("{}C", perry_hir::lower::class_tdz::CLASS_BINDING_PREFIX);
+        let modules = linked_program(&[
+            (
+                "/p/owner.ts",
+                "import './r';\nexport class C {}\n",
+                &["/p/r.ts"],
+            ),
+            (
+                "/p/a.ts",
+                "export { C as X } from './b';\nexport { C as Z } from './owner';\n",
+                &["/p/b.ts", "/p/owner.ts"],
+            ),
+            ("/p/b.ts", "export { Z as C } from './a';\n", &["/p/a.ts"]),
+            (
+                "/p/r.ts",
+                "import { X } from './a';\nconsole.log(typeof X);\n",
+                &["/p/a.ts"],
+            ),
+        ]);
+        let reader = &modules[&PathBuf::from("/p/r.ts")];
+        let mut name = reader
+            .imports
+            .iter()
+            .flat_map(|import| &import.specifiers)
+            .find_map(|specifier| match specifier {
+                perry_hir::ImportSpecifier::Named { imported, .. }
+                    if imported.starts_with(&marker) =>
+                {
+                    Some(imported.clone())
+                }
+                _ => None,
+            })
+            .expect("the reader imports the marker");
+        let mut module = PathBuf::from("/p/a.ts");
+        for _ in 0..4 {
+            if module == PathBuf::from("/p/owner.ts") {
+                break;
+            }
+            let (source, imported) = modules[&module]
+                .exports
+                .iter()
+                .find_map(|export| match export {
+                    perry_hir::Export::ReExport {
+                        source,
+                        imported,
+                        exported,
+                    } if *exported == name => Some((source.clone(), imported.clone())),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{module:?} forwards no {name}"));
+            module = resolve(&source);
+            name = imported;
+        }
+        assert_eq!((module, name), (PathBuf::from("/p/owner.ts"), marker));
     }
 
     #[test]
