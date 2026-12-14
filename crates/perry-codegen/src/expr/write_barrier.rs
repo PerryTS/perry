@@ -1111,6 +1111,64 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     stem: &str,
     value_is_heap_pointer: bool,
 ) -> Option<String> {
+    emit_jsvalue_slot_store_value_tested(
+        ctx,
+        slot_ptr,
+        value_double,
+        layout_parent_bits,
+        barrier_parent_bits,
+        slot_addr,
+        write_barrier_needed,
+        stem,
+        if value_is_heap_pointer {
+            StoredValue::HeapPointer
+        } else {
+            StoredValue::Any
+        },
+    )
+}
+
+/// BARRIER1: what a store's lowering knows about the stored word, from the
+/// field's kind fact (wpfacts F2: the union, over every write of every unit,
+/// of what the slot holds) or from the value expression. It decides only
+/// the value test in front of the barrier; the parent gate, the SATB log of
+/// the dropped word and the runtime entry are the same for every variant.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum StoredValue {
+    /// Anything: the live "may carry a heap pointer" test
+    /// ([`emit_may_carry_heap_pointer_check`], 11 instructions).
+    Any,
+    /// Always a heap object (a field whose kind is object only, a pool atom
+    /// literal): no value test, straight to the parent gate.
+    HeapPointer,
+    /// An object, `true`, `false`, `null` or `undefined` (field kind within
+    /// object|boolean|null|undefined). The four primitives (and the hole)
+    /// share the top 16 bits `0x7FFC`; every other word takes the pointer
+    /// arm, where the runtime decodes the child again, so the test is a
+    /// superset of the runtime's own "heap child" decode on every input.
+    /// A primitive drops the slot's old word too: it takes the SATB arm.
+    ObjectOrPrimitive,
+}
+
+/// Top 16 bits of `TAG_UNDEFINED`, `TAG_NULL`, `TAG_FALSE`, `TAG_TRUE` and
+/// the hole (`nanbox::TAG_*`): no heap pointer has them.
+const PRIMITIVE_TAG_TOP16_I64: &str = "32764"; // 0x7FFC
+
+/// [`emit_jsvalue_slot_store_pointer_tested_known`] with the value test
+/// chosen by [`StoredValue`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_jsvalue_slot_store_value_tested(
+    ctx: &mut FnCtx<'_>,
+    slot_ptr: &str,
+    value_double: &str,
+    layout_parent_bits: &str,
+    barrier_parent_bits: &str,
+    slot_addr: &str,
+    write_barrier_needed: bool,
+    stem: &str,
+    stored: StoredValue,
+) -> Option<String> {
+    let value_is_heap_pointer = stored == StoredValue::HeapPointer;
     // `emit_write_barrier_slot_on_block` emits nothing when barrier emission is
     // compile-time disabled, so counting `write_barrier_needed` alone would put
     // a predicate, a `cond_br` and two blocks around an arm holding only a
@@ -1146,11 +1204,17 @@ pub(crate) fn emit_jsvalue_slot_store_pointer_tested_known(
     };
     {
         let blk = ctx.block();
-        if value_is_heap_pointer {
-            blk.br(&bookkeeping_label);
-        } else {
-            let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
-            blk.cond_br(&may_carry_pointer, &bookkeeping_label, &not_pointer_label);
+        match stored {
+            StoredValue::HeapPointer => blk.br(&bookkeeping_label),
+            StoredValue::Any => {
+                let may_carry_pointer = emit_may_carry_heap_pointer_check(blk, &value_bits);
+                blk.cond_br(&may_carry_pointer, &bookkeeping_label, &not_pointer_label);
+            }
+            StoredValue::ObjectOrPrimitive => {
+                let top16 = blk.lshr(I64, &value_bits, "48");
+                let not_primitive = blk.icmp_ne(I64, &top16, PRIMITIVE_TAG_TOP16_I64);
+                blk.cond_br(&not_primitive, &bookkeeping_label, &not_pointer_label);
+            }
         }
     }
     ctx.current_block = bookkeeping_idx;
