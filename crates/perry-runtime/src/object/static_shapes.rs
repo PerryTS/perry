@@ -547,7 +547,7 @@ fn checked_constfn_static_entries(
         .unwrap_or_else(|| invalid_constfn_static_seed())
 }
 
-fn parse_constfn_static_entries(
+pub(crate) fn parse_constfn_static_entries(
     entries: *const ConstFnStaticEntry,
     entry_count: u32,
 ) -> Option<Vec<shapes::ConstFnSlotInfo>> {

@@ -634,6 +634,141 @@ fn born_seed_records_are_the_computed_records() {
     );
 }
 
+/// A ConstFn body for the S2 fixture (never called).
+extern "C" fn constfn_fixture_body(
+    _c: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    0.0
+}
+
+/// R-STATIC-BAND S2: the `{value, done}` seed with a ConstFn body at slot 1
+/// (rep lane 1 SPECIAL) born from its image row: the row carries no facts key
+/// (the runtime folds the body's metadata identity), and birth indexes the
+/// record itself. Answers the verifier's difference (`None`: the born record
+/// is the record `final_layout_constfn` publishes, same body list, indexed,
+/// in its family) and whether the static ConstFn intern of the same facts
+/// answers the born word without minting.
+fn born_constfn_seed_record(
+    sabotage: Option<shapes::SeedRecordSabotage>,
+) -> (Option<&'static str>, bool) {
+    use crate::codegen_abi::{
+        ConstFnStaticEntry, PerrySeedImageEntryV2, PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE,
+        SEED_KEYS_PLAIN, SEED_RECORD_IMAGED,
+    };
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = unsafe {
+        [
+            PerryTrieNodeImageV2 {
+                parent: SEED_IMAGE_NO_NODE,
+                len: 1,
+                edge_hash: (*k[0].atom).hash,
+                cell: list as *const u8,
+            },
+            PerryTrieNodeImageV2 {
+                parent: 0,
+                len: 2,
+                edge_hash: (*k[1].atom).hash,
+                cell: list as *const u8,
+            },
+        ]
+    };
+    ck::reset_for_test();
+    let bodies = [ConstFnStaticEntry {
+        slot: 1,
+        info: crate::fn_info!(constfn_fixture_body, 0;
+            with_flags(crate::codegen_abi::FN_PERMANENT_IMAGE)),
+    }];
+    let mut seed = Seed::new(0x3a6, b"value\0done\0");
+    let mut row = seed.row(Some(k), list);
+    row.rep = 0b11 << 2;
+    row.constfn = bodies.as_ptr();
+    row.constfn_count = 1;
+    let word = seed.word();
+    let entry = PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: 0,
+        colour_mask: [0; 2],
+        colour_store_mask: [0; 2],
+    };
+    let infos = [shapes::ConstFnSlotInfo {
+        slot: 1,
+        info: bodies[0].info as usize as u64,
+    }];
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let mut born = [0u64];
+        assert_eq!(
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            1
+        );
+        assert_eq!(born[0], 1);
+        shapes::born_constfn_record_differs(&row, word, &infos)
+    };
+    let differs = match sabotage {
+        Some(which) => shapes::with_seed_record_sabotage(which, birth),
+        None => birth(),
+    };
+    let interned = unsafe {
+        let _no_gc = GcSuppressScope::new();
+        let keys =
+            ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        let got = shapes::intern_static_layout(
+            keys.view(),
+            2,
+            2,
+            0,
+            shapes::ShapeObjectKind::Ordinary,
+            0,
+            shapes::PROTO_ID_DEFAULT,
+            0,
+            row.rep,
+            &infos,
+            &[],
+            crate::codegen_abi::PublishedShape {
+                identity: crate::codegen_abi::ShapeId(seed.request.shape_id),
+                word,
+            },
+            0,
+        );
+        // A repeated static request publishes nothing new and answers the
+        // word only when it agrees with the record already there.
+        got.ok() == Some(word)
+    };
+    (differs, interned)
+}
+
+#[test]
+fn born_constfn_seed_records_are_the_computed_records() {
+    let (differs, interned) = born_constfn_seed_record(None);
+    assert_eq!(
+        differs, None,
+        "the born ConstFn record is the computed one, indexed, in its family"
+    );
+    assert!(
+        interned,
+        "the static ConstFn publication answers the born word"
+    );
+}
+
+/// Twin: a ConstFn record born outside the exact-facts index is not found
+/// under its facts.
+#[test]
+fn sabotaged_constfn_record_birth_without_the_facts_index_differs() {
+    let (differs, _) = born_constfn_seed_record(Some(shapes::SeedRecordSabotage::SkipFactsIndex));
+    assert_eq!(
+        differs,
+        Some("exact-facts index"),
+        "the twin must go red: the record is not under its facts key"
+    );
+}
+
 /// Twin: a record born outside the exact-facts index lets an intern of the
 /// same facts mint a second word.
 #[test]

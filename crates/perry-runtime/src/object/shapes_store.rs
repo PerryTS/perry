@@ -1038,6 +1038,14 @@ impl ShapeRecord {
         word.fetch_or(bit, std::sync::atomic::Ordering::AcqRel) & bit == 0
     }
 
+    /// R-STATIC-BAND S2: `self` and `other` agree in every field but their
+    /// extension pointers, and their extensions hold the same body list.
+    pub(super) fn same_but_extension(&self, other: &ShapeRecord) -> bool {
+        let mut this = *self;
+        this.extras = other.extras;
+        this == *other && self.constfn_infos() == other.constfn_infos()
+    }
+
     /// Called only when a record is retired, not when it is copied or rekeyed.
     /// The returned slab record owns the pointer until this call consumes it.
     pub(super) unsafe fn release_extras(self) {
