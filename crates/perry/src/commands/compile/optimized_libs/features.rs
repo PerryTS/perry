@@ -568,6 +568,10 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_promises || ctx.uses_global_atomics || values_from_outside(ctx) {
         cross_features.push("perry-runtime/promise-api".to_string());
     }
+    // Only the closed-DOM proof rules out every read of a global.
+    if !ctx.web_dom_is_closed {
+        cross_features.push("perry-runtime/native-globals".to_string());
+    }
     // Clone-producing APIs and worker completions share the thread codec.
     if ctx.uses_thread_codec
         || ctx.uses_worker_threads

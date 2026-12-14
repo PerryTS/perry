@@ -1677,6 +1677,10 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
         assert!(selects(feature, |ctx| ctx.uses_fetch = true));
         assert!(selects(feature, |ctx| ctx.needs_ui = true));
     }
+    assert!(selects("perry-runtime/native-globals", |_| {}));
+    assert!(!selects("perry-runtime/native-globals", |ctx| {
+        ctx.web_dom_is_closed = true
+    }));
     assert!(selects("perry-runtime/byte-dispatch", |ctx| {
         ctx.uses_typedarray = true
     }));

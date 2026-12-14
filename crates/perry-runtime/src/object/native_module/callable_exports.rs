@@ -5,7 +5,7 @@ mod buffer_species;
 pub(crate) use buffer_constructor::{
     buffer_constructor_value, buffer_intrinsic_prototype_parent, buffer_intrinsic_prototype_value,
     buffer_original_prototype_value, cached_buffer_intrinsic_prototype_value,
-    install_buffer_prototype_members, is_buffer_constructor_value,
+    install_buffer_prototype_members, installed_buffer_constructor, is_buffer_constructor_value,
 };
 mod builtin_closure_metadata;
 mod module_cjs;
@@ -37,6 +37,14 @@ pub(crate) fn minted_native_callable_export(canonical_key: &str) -> Option<f64> 
 }
 
 pub fn bound_native_callable_export_value(module_name: &str, property_name: &str) -> f64 {
+    super::global_hooks::EXPORT_VALUE
+        .get()
+        .map_or_else(super::global_hooks::undefined, |value| {
+            value(module_name, property_name)
+        })
+}
+
+pub(super) fn installed_export_value(module_name: &str, property_name: &str) -> f64 {
     if super::native_namespace_member_absent(module_name, property_name) {
         return f64::from_bits(crate::value::TAG_UNDEFINED);
     }
