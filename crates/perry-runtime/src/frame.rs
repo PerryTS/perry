@@ -50,26 +50,6 @@ fn next_frame_id() -> i64 {
     current
 }
 
-fn with_frame_uncaught_trap<F: FnOnce()>(f: F) {
-    let mut f = Some(f);
-    // Runs under the trap shim (`exception::trap`); loop shape so the uncaught
-    // path runs under the next `trap` — see `timer::with_timer_uncaught_trap`.
-    loop {
-        let completed = crate::exception::trap(|| {
-            if let Some(f) = f.take() {
-                f();
-            } else {
-                let exc = crate::exception::js_get_exception();
-                crate::exception::js_clear_exception();
-                crate::os_hook_slots::emit_process_uncaught_exception(exc);
-            }
-        });
-        if completed.is_some() {
-            break;
-        }
-    }
-}
-
 /// Register a one-shot frame callback. Returns an id usable with
 /// `js_cancel_frame`. The callback is invoked as `cb(timestampMs, deltaMs)`
 /// from `js_frame_tick`.
@@ -177,7 +157,7 @@ pub extern "C" fn js_frame_tick(timestamp_ms: f64) -> i32 {
         let mut previous = previous;
         let previous_roots = crate::async_context::root_snapshot(&scope, &previous);
         let cb_ptr = cb_handle.get_raw_const_ptr::<ClosureHeader>();
-        with_frame_uncaught_trap(|| {
+        crate::exception::with_uncaught_trap(|| {
             js_closure_call2(
                 cb_ptr,
                 crate::closure::plain_call_receiver(),
