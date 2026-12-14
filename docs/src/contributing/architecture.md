@@ -11,7 +11,7 @@ TypeScript (.ts)
     ↓ AST
     ↓ Lower (perry-hir)
     ↓ HIR (High-level IR)
-    ↓ Transform (inline, closure conversion, async lowering)
+    ↓ Transform (inline, async lowering)
     ↓ Program facts and layout planning
     ↓ Codegen (LLVM)
     ↓ Object file (.o)
@@ -27,7 +27,7 @@ Native Executable
 | `perry` | CLI driver, command parsing, compilation orchestration |
 | `perry-parser` | SWC wrapper for TypeScript parsing |
 | `perry-hir` | HIR types and data structures, plus AST→HIR lowering |
-| `perry-transform` | IR passes: function inlining, closure conversion, async lowering |
+| `perry-transform` | IR passes: function inlining, async lowering |
 | `perry-wpfacts` | Value-flow facts and cross-module contracts |
 | `perry-abi` | Shared compiler/runtime value and layout contract |
 | `perry-codegen` | LLVM-based native code generation |
