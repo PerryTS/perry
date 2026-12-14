@@ -17,7 +17,7 @@ App({ title: "media", width: 300, height: 300, body: VStack(4, [
     Button("play", () => play(player)),
     Button("pause", () => pause(player)),
     Button("seek", () => { seek(player, 1); }),
-    Button("set", () => { setVolume(player, 7); setRate(player, 1.5); setNowPlaying(player, "Song", "Artist", "Album", ""); }),
+    Button("set", () => { setVolume(player, 0.5); setRate(player, 1.5); setNowPlaying(player, "Song", "Artist", "Album", ""); }),
     Button("stop", () => stop(player)),
     Button("report", report),
     Button("destroy", () => { destroy(player); report(); }),

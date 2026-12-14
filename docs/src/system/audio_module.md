@@ -133,10 +133,10 @@ for music** (good compression, universal).
 | macOS / iOS / tvOS / visionOS | `AVAudioEngine` + `AVAudioPlayerNode` + `AVAudioPCMBuffer` + `AVAudioUnitVarispeed` (per-voice rate). |
 | watchOS                       | Same `AVAudioEngine` stack as iOS. Background audio requires the host app to declare the audio background mode entitlement; foreground playback works out of the box. |
 | Web (WASM)                    | Web Audio API (`AudioContext` + `AudioBufferSourceNode` + `GainNode`) |
+| Linux / Windows / Android     | miniaudio v0.11.22 (`perry-audio-miniaudio` crate). PulseAudio / PipeWire / ALSA on Linux, WASAPI / DirectSound / WinMM on Windows, AAudio (API 26+) / OpenSL ES on Android — chosen at runtime. |
 
 On `--target web-runtime`, `loadSound` fetches the path relative to the page and
 returns once the file is decoded (`0` if it cannot be), as on native.
-| Linux / Windows / Android     | miniaudio v0.11.22 (`perry-audio-miniaudio` crate). PulseAudio / PipeWire / ALSA on Linux, WASAPI / DirectSound / WinMM on Windows, AAudio (API 26+) / OpenSL ES on Android — chosen at runtime. |
 
 ## Web autoplay policy
 

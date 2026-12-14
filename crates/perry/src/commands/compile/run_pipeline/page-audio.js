@@ -3,6 +3,7 @@
 function createPageAudio(host) {
     const SOUND = 1, VOICE = 0x10000001, BUS = 0x20000001, WAVE = 256;
     const sounds = [], voices = [], buses = [], players = [];
+    let serial = 0;
     let context, master, suspended = false, result = "", recorded = new Uint8Array(0);
 
     const insert = (list, entry) => {
@@ -41,15 +42,18 @@ function createPageAudio(host) {
     }
 
     // Muted and, while any bus is soloed, unrelated buses are silent.
-    function mix() {
+    function silenced(bus) {
+        if (bus.muted) return true;
         const audible = new Set();
-        for (let bus of buses) {
-            if (!bus?.soloed) continue;
-            for (; bus && !audible.has(bus); bus = busOf(bus.parent)) audible.add(bus);
+        for (let each of buses) {
+            if (!each?.soloed) continue;
+            for (; each && !audible.has(each); each = busOf(each.parent)) audible.add(each);
         }
-        for (const bus of buses) {
-            if (bus) ramp(bus.node.gain, bus.muted || (audible.size && !audible.has(bus)) ? 0 : bus.volume, 0);
-        }
+        return audible.size > 0 && !audible.has(bus);
+    }
+
+    function mix() {
+        for (const bus of buses) if (bus) ramp(bus.node.gain, silenced(bus) ? 0 : bus.volume, 0);
     }
 
     const position = voice => voice.paused ? voice.offset
@@ -63,9 +67,7 @@ function createPageAudio(host) {
         source.connect(voice.pan);
         source.onended = () => {
             if (voice.source !== source) return;
-            const index = voices.indexOf(voice);
-            release(index);
-            if (voice.listener) host.emit?.(voice.listener, "ended " + (VOICE + index));
+            release(voices.indexOf(voice), "ended");
         };
         voice.source = source;
         voice.since = context.currentTime;
@@ -78,13 +80,15 @@ function createPageAudio(host) {
         source?.stop();
     }
 
-    function release(index) {
+    // The guest holds an `onEnded` callback until it hears either word.
+    function release(index, outcome = "drop") {
         const voice = voices[index];
         if (!voice) return;
         clearTimeout(voice.stopping);
         halt(voice);
         voice.gain.disconnect();
         voices[index] = null;
+        if (voice.listener) host.emit?.(voice.listener, outcome + " " + voice.serial);
     }
 
     function fade(handle, volume, ms, stop) {
@@ -97,7 +101,7 @@ function createPageAudio(host) {
         } else if (busOf(handle)) {
             const bus = busOf(handle);
             bus.volume = target;
-            if (!bus.muted) ramp(bus.node.gain, target, ms);
+            if (!silenced(bus)) ramp(bus.node.gain, target, ms);
         } else if (soundOf(handle)) soundOf(handle).volume = target;
     }
 
@@ -212,9 +216,10 @@ function createPageAudio(host) {
 
     async function record() {
         if (mic) return 1;
+        let stream, input;
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            const input = new AudioContext();
+            stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            input = new AudioContext();
             await input.resume();
             const analyser = input.createAnalyser();
             analyser.fftSize = 1024;
@@ -237,6 +242,8 @@ function createPageAudio(host) {
             return 1;
         } catch (error) {
             console.error("web-runtime: microphone: " + error.message);
+            for (const track of stream?.getTracks() ?? []) track.stop();
+            input?.close();
             return 0;
         }
     }
@@ -388,7 +395,7 @@ function createPageAudio(host) {
             const voice = voiceOf(+handle);
             if (!voice) return 0;
             voice.listener = +listener;
-            return 1;
+            return voice.serial ??= ++serial;
         },
 
         createPlayer(url) {

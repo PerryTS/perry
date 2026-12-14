@@ -11,6 +11,7 @@ use crate::web_state::{self, Callback, Control};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Event {
+    /// By the voice's serial: a voice handle is reused.
     Ended(i64),
     State(i64),
     Time(i64),
@@ -85,9 +86,10 @@ fn kept(event: Event) -> Option<Callback> {
 
 fn forget(event: Event) {
     CALLBACKS.with(|c| c.borrow_mut().remove(&event));
+    web_state::prune();
 }
 
-/// `"ended <voice>"`, `"state <player> <state>"` or `"time <player> <at> <of>"`.
+/// `"ended <serial>"`, `"drop <serial>"`, `"state <player> <state>"` or `"time <player> <at> <of>"`.
 pub(crate) fn on_event(event: &str) {
     let mut words = event.split(' ');
     let kind = words.next().unwrap_or_default();
@@ -96,10 +98,12 @@ pub(crate) fn on_event(event: &str) {
     };
     match kind {
         "ended" => {
-            if let Some(slot) = CALLBACKS.with(|c| c.borrow_mut().remove(&Event::Ended(handle))) {
+            if let Some(slot) = kept(Event::Ended(handle)) {
                 web_state::invoke(slot.get(), None);
+                forget(Event::Ended(handle));
             }
         }
+        "drop" => forget(Event::Ended(handle)),
         "state" => {
             if let Some(slot) = kept(Event::State(handle)) {
                 let state = boxed(words.next().unwrap_or_default());
@@ -212,8 +216,9 @@ pub extern "C" fn perry_audio_set_master_volume(volume: f64, fade_ms: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_audio_on_ended(voice: f64, callback: f64) {
-    if number("onEnded", &[voice, f64::from(listener())]) != 0.0 {
-        keep(Event::Ended(voice as i64), callback);
+    let serial = number("onEnded", &[voice, f64::from(listener())]) as i64;
+    if serial != 0 {
+        keep(Event::Ended(serial), callback);
     }
 }
 

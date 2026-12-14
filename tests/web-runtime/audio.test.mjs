@@ -98,6 +98,17 @@ describe("audio", () => {
             await press(page, "unload", "unloaded 0 0");
         });
 
+        for (const release of ["stop", "fade", "unload"]) {
+            test(`releases an onEnded callback on ${release}`, async t => {
+                const { page } = await open(t, playback, { routes });
+                await said(page, "loaded");
+                await press(page, "listen", "listening");
+                await press(page, "collect", "held true");
+                await button(page, release).click();
+                await until(async () => (await button(page, "collect").click(), lines(page)().at(-1)), "held false");
+            });
+        }
+
         test("routes voices through buses, fades and suspends", async t => {
             const { page } = await open(t, mix, { routes, init: spy });
             await said(page, "bus 536870913 536870914 0");
@@ -124,6 +135,10 @@ describe("audio", () => {
             await until(() => gains(0), [0.25, 1, 0.5, 0.75]);
             await press(page, "solo");
             await until(() => gains(0), [0.25, 0, 0, 0.75]);
+            await press(page, "set");
+            // A volume written to a soloed-out bus stays silent.
+            await page.waitForTimeout(200);
+            assert.deepEqual(await gains(0), [0.25, 0, 0, 0.75]);
             await press(page, "fade");
             await until(async () => [(await gains(0))[0], (await gains(1))[0]], [1, 0]);
             await press(page, "out");
@@ -137,7 +152,16 @@ describe("audio", () => {
         });
 
         test("drives a media player and reports its state", async t => {
-            const { page } = await open(t, media, { routes });
+            const init = () => {
+                const Original = Audio;
+                globalThis.players = [];
+                globalThis.Audio = function (url) {
+                    const element = new Original(url);
+                    globalThis.players.push(element);
+                    return element;
+                };
+            };
+            const { page } = await open(t, media, { routes, init });
             await said(page, "create 1 0 idle 0 0");
             await said(page, "change ready");
             await press(page, "play", "change playing");
@@ -146,6 +170,8 @@ describe("audio", () => {
             await press(page, "seek");
             await until(async () => (await button(page, "report").click(), lines(page)().at(-1)), "now paused 0 1.0 2.00");
             await press(page, "set");
+            await until(() => page.evaluate(() => [globalThis.players[0].volume, globalThis.players[0].playbackRate]),
+                [0.5, 1.5]);
             await until(() => page.evaluate(() => [navigator.mediaSession.metadata?.title,
                 navigator.mediaSession.metadata?.artist]), ["Song", "Artist"]);
             await press(page, "stop", "change ready");
@@ -180,6 +206,19 @@ describe("audio", () => {
                 await press(page, "named", "named false");
             });
         }
+
+        test("releases the microphone when the capture cannot be set up", async t => {
+            const { page } = await open(t, capture, { init: fakeMicrophone });
+            await page.evaluate(() => {
+                AudioContext.prototype.createAnalyser = function () {
+                    globalThis.input = this;
+                    throw new Error("no analyser");
+                };
+            });
+            await press(page, "start", "start 0 0");
+            await until(() => page.evaluate(() => [globalThis.tracks[0].readyState, globalThis.input.state]),
+                ["ended", "closed"]);
+        });
 
         test("returns 0 when the microphone is refused", async t => {
             const { page } = await open(t, capture, { init: refusedMicrophone });

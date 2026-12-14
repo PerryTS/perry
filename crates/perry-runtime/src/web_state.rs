@@ -257,6 +257,11 @@ pub(crate) fn slot(callback: f64) -> Option<Callback> {
     Some(with_registry_mut(|ui| ui.retain(callback)))
 }
 
+/// Unroots the closures whose last [`slot`] was dropped.
+pub(crate) fn prune() {
+    with_registry_mut(Registry::prune);
+}
+
 pub(crate) fn callback(id: i32) -> Option<f64> {
     lookup(id).map(|(_, callback)| callback)
 }
