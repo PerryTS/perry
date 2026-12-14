@@ -202,6 +202,7 @@ pub(super) fn tag_prefix_eq(actual: &[u8], expected: &[u8]) -> bool {
 /// cipher path uses this CTR32+GHASH composition (the inverse of
 /// `decrypt_gcm_short_tag`) which honors any IV length. Returns
 /// `(ciphertext, full_16_byte_tag)`.
+#[cfg(test)]
 pub(super) fn encrypt_gcm<C, S>(
     key: &[u8],
     iv: &[u8],
@@ -504,6 +505,7 @@ fn decrypt_chacha20_poly1305(
     tag_prefix_eq(tag, &expected_tag).then_some(plaintext)
 }
 
+#[cfg(test)]
 fn encrypt_gcm_for_kind(
     kind: CipherKind,
     key: &[u8],
@@ -539,14 +541,198 @@ fn decrypt_gcm_for_kind(
     }
 }
 
-/// Per-handle cipher state. CBC ciphers accumulate plaintext (or
-/// ciphertext, on decrypt) in `buffer` until `.final()` runs the
-/// single-shot encryptor/decryptor — block ciphers can't safely emit
-/// partial output without buffering the trailing fragment for PKCS7
-/// padding anyway, and bouncing through the `_padded_mut` API keeps
-/// the implementation small. GCM decrypt also buffers ciphertext until
-/// `.final()` authenticates it; GCM encrypt emits ciphertext at `.update()`
-/// and keeps enough plaintext to finalize the authentication tag.
+/// The running authenticator of an AEAD encryption. The hash takes whole
+/// 16-byte blocks, so a write's ciphertext tail waits in `pending` and only
+/// `finish` pads it.
+struct AeadMac {
+    hash: AeadHash,
+    pending: Vec<u8>,
+    aad_len: u64,
+    ct_len: u64,
+}
+
+enum AeadHash {
+    /// GHASH and the mask `E(K, J0)` the tag is xored with.
+    Gcm(ghash::GHash, [u8; 16]),
+    ChaCha(poly1305::Poly1305),
+}
+
+impl AeadHash {
+    fn update_padded(&mut self, data: &[u8]) {
+        use ghash::universal_hash::UniversalHash;
+        match self {
+            AeadHash::Gcm(h, _) => h.update_padded(data),
+            AeadHash::ChaCha(h) => h.update_padded(data),
+        }
+    }
+}
+
+fn gcm_mac<C>(key: &[u8], iv: &[u8]) -> Option<AeadHash>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
+{
+    let h = aes_encrypt_block::<C>(key, [0u8; 16])?;
+    let mask = aes_encrypt_block::<C>(key, gcm_j0::<C>(key, iv)?)?;
+    let ghash = ghash::GHash::new(&ghash::Key::try_from(&h[..]).ok()?);
+    Some(AeadHash::Gcm(ghash, mask))
+}
+
+impl AeadMac {
+    fn new(kind: CipherKind, key: &[u8], iv: &[u8], aad: &[u8]) -> Option<Self> {
+        use aes::cipher::{KeyIvInit, StreamCipher};
+        let mut hash = match kind {
+            CipherKind::Aes128Gcm => gcm_mac::<Aes128>(key, iv)?,
+            CipherKind::Aes192Gcm => gcm_mac::<Aes192>(key, iv)?,
+            CipherKind::Aes256Gcm => gcm_mac::<Aes256>(key, iv)?,
+            CipherKind::ChaCha20Poly1305 => {
+                // RFC 8439: the one-time key is the first 32 bytes of block 0.
+                let mut otk = [0u8; 32];
+                chacha20::ChaCha20::new_from_slices(key, iv)
+                    .ok()?
+                    .apply_keystream(&mut otk);
+                AeadHash::ChaCha(poly1305::universal_hash::KeyInit::new(&otk.into()))
+            }
+            _ => return None,
+        };
+        hash.update_padded(aad);
+        Some(AeadMac {
+            hash,
+            pending: Vec::new(),
+            aad_len: aad.len() as u64,
+            ct_len: 0,
+        })
+    }
+
+    fn absorb(&mut self, ciphertext: &[u8]) {
+        self.pending.extend_from_slice(ciphertext);
+        let whole = self.pending.len() / 16 * 16;
+        self.hash.update_padded(&self.pending[..whole]);
+        self.pending.drain(..whole);
+        self.ct_len += ciphertext.len() as u64;
+    }
+
+    fn finish(mut self) -> [u8; 16] {
+        use ghash::universal_hash::UniversalHash;
+        let pending = std::mem::take(&mut self.pending);
+        self.hash.update_padded(&pending);
+        let mut lengths = [0u8; 16];
+        let tag = match self.hash {
+            AeadHash::Gcm(mut h, mask) => {
+                lengths[..8].copy_from_slice(&self.aad_len.wrapping_mul(8).to_be_bytes());
+                lengths[8..].copy_from_slice(&self.ct_len.wrapping_mul(8).to_be_bytes());
+                h.update_padded(&lengths);
+                let mut tag: [u8; 16] = h.finalize().into();
+                tag.iter_mut().zip(mask).for_each(|(t, m)| *t ^= m);
+                tag
+            }
+            AeadHash::ChaCha(mut h) => {
+                lengths[..8].copy_from_slice(&self.aad_len.to_le_bytes());
+                lengths[8..].copy_from_slice(&self.ct_len.to_le_bytes());
+                h.update_padded(&lengths);
+                h.finalize().into()
+            }
+        };
+        tag
+    }
+}
+
+fn gcm_keystream<C, S>(key: &[u8], iv: &[u8], offset: u64, data: &mut [u8]) -> Option<()>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::KeyInit,
+    S: aes::cipher::KeyIvInit + aes::cipher::StreamCipher + aes::cipher::StreamCipherSeek,
+{
+    let counter = gcm_inc32(gcm_j0::<C>(key, iv)?);
+    let mut stream = S::new_from_slices(key, &counter).ok()?;
+    stream.try_seek(offset).ok()?;
+    stream.try_apply_keystream(data).ok()
+}
+
+/// XORs `data` with the AEAD keystream from byte `offset` of the message on.
+fn aead_keystream(
+    kind: CipherKind,
+    key: &[u8],
+    iv: &[u8],
+    offset: u64,
+    data: &mut [u8],
+) -> Option<()> {
+    use aes::cipher::{KeyIvInit, StreamCipher, StreamCipherSeek};
+    match kind {
+        CipherKind::Aes128Gcm => gcm_keystream::<Aes128, Aes128Ctr32Be>(key, iv, offset, data),
+        CipherKind::Aes192Gcm => gcm_keystream::<Aes192, Aes192Ctr32Be>(key, iv, offset, data),
+        CipherKind::Aes256Gcm => gcm_keystream::<Aes256, Aes256Ctr32Be>(key, iv, offset, data),
+        CipherKind::ChaCha20Poly1305 => {
+            let mut stream = chacha20::ChaCha20::new_from_slices(key, iv).ok()?;
+            // Block 0 keys Poly1305; the message starts at block 1.
+            stream.try_seek(64 + offset).ok()?;
+            stream.try_apply_keystream(data).ok()
+        }
+        _ => None,
+    }
+}
+
+fn block_crypt_with<C>(key: &[u8], chain: &mut [u8], encrypt: bool, data: &mut [u8]) -> Option<()>
+where
+    C: aes::cipher::BlockCipherEncrypt + aes::cipher::BlockCipherDecrypt + aes::cipher::KeyInit,
+{
+    let cipher = <C as aes::cipher::KeyInit>::new_from_slice(key).ok()?;
+    let cbc = chain.len() == 16;
+    for block in data.chunks_exact_mut(16) {
+        let input: [u8; 16] = block.try_into().ok()?;
+        if encrypt && cbc {
+            block
+                .iter_mut()
+                .zip(chain.iter())
+                .for_each(|(b, c)| *b ^= c);
+        }
+        let mut array = aes::cipher::Array::try_from(&block[..]).ok()?;
+        if encrypt {
+            cipher.encrypt_block(&mut array);
+        } else {
+            cipher.decrypt_block(&mut array);
+        }
+        block.copy_from_slice(&array);
+        if cbc {
+            if encrypt {
+                chain.copy_from_slice(block);
+            } else {
+                block
+                    .iter_mut()
+                    .zip(chain.iter())
+                    .for_each(|(b, c)| *b ^= c);
+                chain.copy_from_slice(&input);
+            }
+        }
+    }
+    Some(())
+}
+
+/// CBC/ECB over whole blocks, no padding. For CBC, `chain` is the IV going
+/// in and the last ciphertext block coming out, so the next call continues
+/// the same chain; ECB has an empty `chain`.
+fn block_crypt(
+    kind: CipherKind,
+    key: &[u8],
+    chain: &mut [u8],
+    encrypt: bool,
+    data: &mut [u8],
+) -> Option<()> {
+    match kind {
+        CipherKind::Aes128Cbc | CipherKind::Aes128Ecb => {
+            block_crypt_with::<Aes128>(key, chain, encrypt, data)
+        }
+        CipherKind::Aes192Cbc | CipherKind::Aes192Ecb => {
+            block_crypt_with::<Aes192>(key, chain, encrypt, data)
+        }
+        CipherKind::Aes256Cbc | CipherKind::Aes256Ecb => {
+            block_crypt_with::<Aes256>(key, chain, encrypt, data)
+        }
+        _ => None,
+    }
+}
+
+/// Per-handle cipher state. `buffer` holds the input `update()` has not
+/// emitted yet: a CBC/ECB partial (or held-back) block, or the whole input
+/// of key wrap and AEAD decryption, which `final()` needs at once.
 /// The payload of a `Cipheriv` / `Decipheriv` object (#11919 P0,
 /// `perry_runtime::native_payload`): plain Rust data, no JS values.
 pub struct CipherState {
@@ -568,6 +754,9 @@ pub struct CipherState {
     /// The last stream step's output; the runner copies it out before
     /// anything else runs (`StepOut::out` points here).
     stream_out: Vec<u8>,
+    /// AEAD encryption: the authenticator, built at the first `update()`
+    /// (AAD is fixed from then on) and consumed by `final()`.
+    aead_mac: Option<AeadMac>,
 }
 
 #[inline]
@@ -665,6 +854,7 @@ pub(super) unsafe fn create_cipher_handle(
         finished: false,
         updated: false,
         stream_out: Vec::new(),
+        aead_mac: None,
     };
     let bytes = cipher_external_bytes(&state);
     let family = if encrypt {
@@ -713,6 +903,10 @@ fn cipher_external_bytes(state: &CipherState) -> usize {
         + state.aad.capacity()
         + state.auth_tag.as_ref().map_or(0, Vec::capacity)
         + state.stream_out.capacity()
+        + state
+            .aead_mac
+            .as_ref()
+            .map_or(0, |mac| mac.pending.capacity())
 }
 
 pub(super) static CIPHERIV_FAMILY: perry_runtime::native_payload::NativePayloadFamily =
@@ -900,24 +1094,41 @@ impl CipherFailure {
     }
 }
 
-/// The output of `update(bytes)`: AEAD encryption emits ciphertext as it
-/// goes; every other mode buffers its input until `final()`.
+/// The output of `update(bytes)`, as OpenSSL emits it: AEAD encryption
+/// emits every byte, CBC/ECB every whole block (decryption with padding
+/// holds the last one back for `final()` to unpad). Key wrap and AEAD
+/// decryption buffer their input until `final()`, which unwraps or
+/// authenticates the whole of it.
 fn update_output(state: &mut CipherState, bytes: &[u8]) -> Option<Vec<u8>> {
-    let previous_len = state.buffer.len();
+    if state.kind.is_aead() && state.encrypt {
+        if state.aead_mac.is_none() {
+            state.aead_mac = Some(AeadMac::new(state.kind, &state.key, &state.iv, &state.aad)?);
+        }
+        let mac = state.aead_mac.as_mut()?;
+        let mut output = bytes.to_vec();
+        aead_keystream(state.kind, &state.key, &state.iv, mac.ct_len, &mut output)?;
+        mac.absorb(&output);
+        return Some(output);
+    }
     state.buffer.extend_from_slice(bytes);
-    if !(state.kind.is_aead() && state.encrypt) {
+    if state.kind.is_aead() || state.kind.is_wrap() {
         return Some(Vec::new());
     }
-    let (ciphertext, tag) = encrypt_gcm_for_kind(
+    let len = state.buffer.len();
+    let ready = if !state.encrypt && state.auto_padding {
+        len.saturating_sub(1) / 16 * 16
+    } else {
+        len / 16 * 16
+    };
+    let mut output: Vec<u8> = state.buffer.drain(..ready).collect();
+    block_crypt(
         state.kind,
         &state.key,
-        &state.iv,
-        &state.aad,
-        &state.buffer,
-        state.auth_tag_len,
+        &mut state.iv,
+        state.encrypt,
+        &mut output,
     )?;
-    state.auth_tag = Some(tag);
-    Some(ciphertext[previous_len..].to_vec())
+    Some(output)
 }
 
 // ─── the stream side (node's LazyTransform `_transform` / `_flush`) ────────
@@ -1355,23 +1566,17 @@ fn final_output(state: &mut CipherState) -> Result<Vec<u8>, CipherFailure> {
                 Err(_) => return Err(CipherFailure::Failed),
             }
         }
-        // GCM encrypt (#3382): update emits ciphertext, while final
-        // only finalizes and stores the auth tag for getAuthTag().
-        // The manual CTR32+GHASH path derives J0 from any non-empty
-        // IV, so non-96-bit IVs do not panic in fixed-nonce types.
+        // AEAD encrypt: update emitted all the ciphertext, so final only
+        // finishes the running authenticator into the tag for getAuthTag().
         (kind, true) if kind.is_aead() => {
-            let (_, tag) = match encrypt_gcm_for_kind(
-                kind,
-                &state.key,
-                &state.iv,
-                &state.aad,
-                &plaintext_or_ct,
-                state.auth_tag_len,
-            ) {
-                Some(v) => v,
-                None => return Err(CipherFailure::Failed),
+            let mac = match state.aead_mac.take() {
+                Some(mac) => mac,
+                None => match AeadMac::new(kind, &state.key, &state.iv, &state.aad) {
+                    Some(mac) => mac,
+                    None => return Err(CipherFailure::Failed),
+                },
             };
-            state.auth_tag = Some(tag);
+            state.auth_tag = Some(mac.finish()[..state.auth_tag_len].to_vec());
             Vec::new()
         }
         (CipherKind::ChaCha20Poly1305, false) if state.auth_tag.is_none() => {
@@ -1696,6 +1901,7 @@ mod stream_step_tests {
             finished: false,
             updated: false,
             stream_out: Vec::new(),
+            aead_mac: None,
         }
     }
 
@@ -1819,5 +2025,90 @@ mod stream_step_tests {
             (status, code),
             (StepStatus::ERROR, CipherFailure::FAILED_CODE)
         );
+    }
+
+    fn chunked(state: &mut CipherState, input: &[u8], sizes: &[usize]) -> (Vec<Vec<u8>>, Vec<u8>) {
+        let mut writes = Vec::new();
+        let mut rest = input;
+        for &n in sizes.iter().cycle() {
+            if rest.is_empty() {
+                break;
+            }
+            let (head, tail) = rest.split_at(n.min(rest.len()));
+            writes.push(update_output(state, head).unwrap());
+            rest = tail;
+        }
+        let last = final_output(state).unwrap();
+        (writes, last)
+    }
+
+    #[test]
+    fn aead_encryption_is_incremental_and_matches_the_one_shot_tag() {
+        let plain: Vec<u8> = (0..1000u32).map(|i| i as u8).collect();
+        for (kind, key_len, iv) in [
+            (CipherKind::Aes128Gcm, 16, vec![7; 12]),
+            (CipherKind::Aes256Gcm, 32, vec![7; 12]),
+            (CipherKind::Aes192Gcm, 24, vec![7; 20]),
+            (CipherKind::ChaCha20Poly1305, 32, vec![7; 12]),
+        ] {
+            let key = vec![3; key_len];
+            let aad = b"header".to_vec();
+            let (ct, tag) = encrypt_gcm_for_kind(kind, &key, &iv, &aad, &plain, 16).unwrap();
+            let mut state = CipherState {
+                kind,
+                key,
+                iv,
+                aad,
+                ..gcm_state(true)
+            };
+            let (writes, last) = chunked(&mut state, &plain, &[1, 15, 16, 17, 100]);
+            assert!(writes
+                .iter()
+                .zip([1, 15, 16, 17, 100])
+                .all(|(w, n)| w.len() == n));
+            assert_eq!([writes.concat(), last].concat(), ct);
+            assert_eq!(state.auth_tag, Some(tag));
+        }
+    }
+
+    #[test]
+    fn cbc_and_ecb_emit_whole_blocks_per_update() {
+        let plain: Vec<u8> = (0..100u32).map(|i| i as u8).collect();
+        for kind in [CipherKind::Aes128Cbc, CipherKind::Aes256Ecb] {
+            let block_state = |encrypt| CipherState {
+                kind,
+                key: vec![
+                    5;
+                    if kind == CipherKind::Aes128Cbc {
+                        16
+                    } else {
+                        32
+                    }
+                ],
+                iv: if kind.is_ecb() {
+                    Vec::new()
+                } else {
+                    vec![9; 16]
+                },
+                ..gcm_state(encrypt)
+            };
+            let mut whole = block_state(true);
+            whole.buffer = plain.clone();
+            let one_shot = final_output(&mut whole).unwrap();
+
+            let mut enc = block_state(true);
+            let (writes, last) = chunked(&mut enc, &plain, &[16, 5, 30]);
+            let lens: Vec<usize> = writes.iter().map(Vec::len).collect();
+            assert_eq!(lens, [16, 0, 32, 16, 0, 32]);
+            let ct = [writes.concat(), last].concat();
+            assert_eq!(ct, one_shot);
+
+            // Decryption with padding holds the last whole block for final().
+            let mut dec = block_state(false);
+            let first = update_output(&mut dec, &ct[..32]).unwrap();
+            assert_eq!(first.len(), 16);
+            let (writes, last) = chunked(&mut dec, &ct[32..], &[7]);
+            assert_eq!([first, writes.concat(), last].concat(), plain);
+        }
     }
 }

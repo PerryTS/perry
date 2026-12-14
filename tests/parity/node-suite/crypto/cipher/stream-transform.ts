@@ -117,3 +117,23 @@ destroyed.destroy();
 const direct = createCipheriv("aes-128-cbc", cbcKey, cbcIv);
 direct.update("x");
 console.log("final after destroy:", destroyed.final().equals(direct.final()));
+
+// Whole blocks come out per write, before end(); decryption holds back the
+// last block for unpadding, and a method update() emits the same.
+const early = createCipheriv("aes-128-cbc", cbcKey, cbcIv);
+early.write(Buffer.alloc(20, 3));
+const firstChunk: Buffer = await new Promise((resolve) =>
+  early.once("data", (chunk: Buffer) => {
+    early.pause();
+    resolve(chunk);
+  }),
+);
+console.log("cbc before end:", firstChunk.length);
+early.end();
+const earlyTail: Buffer[] = [];
+for await (const chunk of early) earlyTail.push(chunk);
+const earlyCt = Buffer.concat([firstChunk, ...earlyTail]);
+const earlyD = createDecipheriv("aes-128-cbc", cbcKey, cbcIv);
+console.log("decipher update lengths:", earlyD.update(earlyCt.subarray(0, 16)).length, earlyD.update(earlyCt.subarray(16)).length, earlyD.final().length);
+const ecb = createCipheriv("aes-256-ecb", Buffer.alloc(32, 4), null);
+console.log("ecb update lengths:", ecb.update(Buffer.alloc(15)).length, ecb.update(Buffer.alloc(18)).length, ecb.final().length);
