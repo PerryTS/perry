@@ -116,6 +116,8 @@ function createPageHost() {
         else Notification.requestPermission().then(permission => permission === "granted" && show());
     }
 
+    const audio = createPageAudio({ emit: (listener, event) => host.emit?.(listener, event) });
+
     const operations = {
         1: zoneOffset,
         2: () => storage(store => concat(Object.keys(store)
@@ -140,6 +142,8 @@ function createPageHost() {
         12: data => { navigator.vibrate?.(vibrations[reader(data).text()] ?? 10); },
         13: share,
         14: notify,
+        17: data => encoder.encode(audio.ask(decoder.decode(data))),
+        18: () => audio.recorded(),
     };
 
     const host = {

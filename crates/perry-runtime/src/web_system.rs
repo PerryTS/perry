@@ -136,24 +136,29 @@ pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start() -> i64 {
     0
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {}
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
     UNDEFINED
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
     UNDEFINED
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_waveform(_count: f64) -> f64 {
     UNDEFINED

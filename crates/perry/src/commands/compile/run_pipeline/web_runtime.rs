@@ -19,7 +19,8 @@ const PAGE: &str = r#"<!doctype html>
 const HOST: &str = concat!(
     include_str!("perry-host.js"),
     include_str!("wasi-fs.js"),
-    include_str!("page-host.js")
+    include_str!("page-host.js"),
+    include_str!("page-audio.js")
 );
 
 fn with_dom(host: &str) -> String {

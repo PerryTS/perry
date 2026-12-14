@@ -29,6 +29,8 @@ pub(crate) enum Control {
     },
     /// Back, forward and link navigation; no callback of its own.
     Route,
+    /// Every `perry/audio` and `perry/media` event; no callback of its own.
+    Audio,
     /// A file dialog's answer; `data` adds the file's contents.
     File {
         data: bool,
@@ -348,6 +350,11 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
         }
         Control::Route => {
             crate::web_ui::app::on_route();
+            return 1;
+        }
+        #[cfg(all(target_os = "wasi", target_env = "p1"))]
+        Control::Audio => {
+            crate::web_audio::on_event(typed);
             return 1;
         }
         Control::File { data } => {
