@@ -27,8 +27,7 @@ use perry_hir::{infer_refinable_expr_type, WithSetFallback};
 /// - We don't distinguish "mutated inside the closure" from "mutated
 ///   outside"; both imply boxing. Again, safe.
 /// - Params are not boxed here because Stmt::Let handles box
-///   allocation; params are handled separately at FnCtx setup time
-///   (we don't box them yet — TODO if needed).
+///   allocation; params are analysed by `collect_boxed_param_ids`.
 pub(crate) fn collect_boxed_vars(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
     let mut boxed = collect_boxed_vars_scope(stmts);
     // Recurse into nested closures: each inner closure is its own
@@ -105,8 +104,7 @@ fn fixed_generator_slots(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
 /// Determine which *parameter* ids need heap-boxed storage. Mirrors the
 /// (captured AND mutated) rule of `collect_boxed_vars_scope`, but for
 /// function/closure parameters, which never appear in that function's
-/// `declared` (Stmt::Let) set and so were previously never boxed
-/// (boxed_vars.rs's standing "params … we don't box them yet" TODO).
+/// `declared` (Stmt::Let) set, so `collect_boxed_vars_scope` never boxes them.
 ///
 /// #5521: bcryptjs `_crypt(b, salt, rounds, …)` reassigns `rounds =
 /// (1 << rounds) >>> 0` and the hoisted inner `next()` closure captures

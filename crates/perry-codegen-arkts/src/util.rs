@@ -1,6 +1,3 @@
-// This module is part of the perry-codegen-arkts crate. It was
-// mechanically split out of the former monolithic lib.rs (issue
-// #1100). Pure code move — no logic changes.
 #![allow(clippy::too_many_arguments)]
 use crate::*;
 

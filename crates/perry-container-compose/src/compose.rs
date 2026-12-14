@@ -587,15 +587,11 @@ impl ComposeEngine {
                 },
             };
 
-            // Build SecurityProfile from the user's spec. Pre-fix the
-            // engine left `seccomp: None` with a "could be parsed"
-            // TODO, silently dropping the user's `security_opt: ["seccomp=..."]`
-            // / `["no-new-privileges"]` entries. That was a real
-            // security regression — users hardening containers got the
-            // looser default. Now we parse + the normalization layer
-            // drops the field on backends that don't support it
-            // (apple/container) with a structured warning, so the user
-            // knows the policy wasn't honored.
+            // Build SecurityProfile from the user's spec. `security_opt`
+            // entries must reach the runtime: dropping them silently would give
+            // a user hardening containers the looser default. The normalization
+            // layer drops a field on backends that don't support it
+            // (apple/container) with a structured warning.
             let mut profile = crate::backend::SecurityProfile {
                 read_only_root: svc.read_only.unwrap_or(false),
                 seccomp: None,

@@ -110,8 +110,7 @@ const ARM_WAYS: u8 = 2;
 /// behind `PERRY_GC_PAGE_CLASS_TABLE=0` as the control arm.
 ///
 /// # Why a table and not a bigger cache
-/// The 4-way set was measured (`PERRY_CLASSIFY_DIAG`, 3300-char claude-code
-/// reply) at **440 M lookups per turn, 20 % miss, 60 % of those misses on a key
+/// The 4-way set was measured (3300-char claude-code reply) at **440 M lookups per turn, 20 % miss, 60 % of those misses on a key
 /// evicted within the last 64 evictions** — pure capacity, against a working
 /// set of **402-432 registered classes**. All four ways were in use
 /// (`ways_distinct_max = 4`), so the shortfall is ~120x, which no associativity

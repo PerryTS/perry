@@ -444,7 +444,7 @@ per_test_global! {
     /// #7672, fifth instance. Two test guards own this flag under two DIFFERENT
     /// locks — `CopyingNurseryTestGuard` sets it to 1 under the copying-nursery
     /// isolation lock, `GeneratedWriteBarrierTestGuard` swaps it under
-    /// `GENERATED_BARRIER_TEST_LOCK` — and `generated_write_barriers_active()`
+    /// `GENERATED_BARRIER_TEST_LOCK` — and `generated_write_barriers_emitted()`
     /// is read by tests holding neither. A `GeneratedWriteBarrierTestGuard::
     /// inactive()` on one libtest thread therefore silences the runtime barrier
     /// under another thread's test, whose store then dirties no page.

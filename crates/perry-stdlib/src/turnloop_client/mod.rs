@@ -931,9 +931,8 @@ fn abort_signal_here(signal_ptr: usize) {
 pub(super) fn proxy_for(url: &url::Url) -> Result<Option<url::Url>, Declined> {
     // `undici.setGlobalDispatcher(new ProxyAgent(uri, token))` is a process-wide
     // override rather than an environment variable, and it wins over the
-    // environment for every origin — undici's own rule, and what the reqwest
-    // client that preceded this engine did (`fetch_client()` returned the proxied client
-    // unconditionally once one was installed). `NO_PROXY` does not apply to it.
+    // environment for every origin — undici's own rule. `NO_PROXY` does not
+    // apply to it.
     if let Some((uri, token)) = global_dispatcher_proxy() {
         let mut parsed = url::Url::parse(&uri).map_err(|_| Declined::Proxy(INVALID_PROXY))?;
         if parsed.scheme() != "http" || parsed.host_str().is_none() {

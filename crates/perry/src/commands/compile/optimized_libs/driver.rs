@@ -85,12 +85,8 @@ pub(crate) fn build_optimized_libs(
     // external wrapper instead of the perry-stdlib copy, with no
     // duplicate-symbol risk.
     //
-    // **Default-on as of v0.5.573** — Phase 5 dogfood completed in
-    // v0.5.572 (34 perry-ext-* wrappers covering every previously
-    // in-tree binding). The env-var gate (`PERRY_USE_WELL_KNOWN=1`)
-    // that gated the introductory cycle is now inverted:
-    // `PERRY_DISABLE_WELL_KNOWN=1` reverts to perry-stdlib's
-    // copies for bisection — except for the bindings that no longer have
+    // Routing is on by default: `PERRY_DISABLE_WELL_KNOWN=1` reverts to
+    // perry-stdlib's copies for bisection — except for the bindings that no longer have
     // one (`net`, `ws`, `zlib`: `wrapper_is_sole_provider`), which route to their
     // wrapper either way. If a bundled `.a` is missing on disk,
     // each entry falls back to the perry-stdlib copy individually

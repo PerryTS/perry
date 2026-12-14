@@ -1038,9 +1038,8 @@ pub extern "C" fn js_is_undefined_or_bare_nan(value: f64) -> i32 {
 // emits the calls in `perry-codegen/src/expr/index_get.rs` and
 // `expr/instance_misc1.rs`). The default `.a` staticlib keeps them via
 // staticlib-export semantics, but any build mode that round-trips the
-// runtime through whole-program LLVM bitcode — the `PERRY_LLVM_BITCODE_LINK`
-// path in `optimized_libs.rs`, cross-compile `-Zbuild-std` builds, or a
-// future switch to fat LTO — is free to *internalize* an unreferenced
+// runtime through whole-program LLVM bitcode — cross-compile `-Zbuild-std`
+// builds, or a future switch to fat LTO — is free to *internalize* an unreferenced
 // `#[unsafe(no_mangle)]` symbol and dead-strip it, leaving the codegen-emitted call
 // dangling: `Undefined symbols: _js_dyn_index_get` at final link.
 //

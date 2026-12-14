@@ -1,15 +1,12 @@
 //! A descriptor on `Object.prototype` must not force every dynamic write onto
-//! the slow `[[Set]]` walk. The `#5054` fast path was gated process-wide by
-//! `object_proto_descriptors_in_use()`, so a single userland accessor on
-//! `Object.prototype` made every wide-object build O(n²) (a 20k-property build
-//! went from ~16ms to ~42s) — which hung real startup paths that build wide
-//! config/registry objects while a polyfill had touched `Object.prototype`.
-//!
-//! Fix: gate the fast path per-key (`object_proto_may_intercept_key`). An absent
-//! key on `Object.prototype` cannot be intercepted, so it stays on the fast path;
-//! keys `Object.prototype` actually owns still take the slow walk. This test
-//! checks correctness is preserved (the inherited setter / non-writable still
-//! intercept) and that a wide build completes (would effectively hang if O(n²)).
+//! the slow `[[Set]]` walk. The fast path is gated per key
+//! (`object_proto_may_intercept_key`): an absent key on `Object.prototype`
+//! cannot be intercepted, so it stays on the fast path, while a key that
+//! `Object.prototype` holds as an accessor or a non-writable data property
+//! still takes the slow walk. A process-wide
+//! gate would make a wide-object build O(n²). This test checks that the
+//! inherited setter / non-writable still intercept and that a wide build
+//! completes (it would effectively hang if O(n²)).
 //!
 //! DEC 250 (Q2): a program adds no key to `Object.prototype`; the one image
 //! member it may redefine is `constructor` (owner ruling 2026-11-03). So the
