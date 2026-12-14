@@ -3096,6 +3096,7 @@ js_perf_supported_entry_types	f64
 js_perf_timerify	f64	f64,f64
 js_perf_to_json	f64	
 js_performance_now	f64	
+js_performance_now_site	f64	i32u,i64,ptr
 js_perry_agent_current	i64	
 js_perry_agent_post	i32s	ptr,ptr
 js_perry_agent_post_available	i32s	
@@ -3414,7 +3415,10 @@ js_process_stdout	f64
 js_process_stdout_columns	f64	
 js_process_stdout_isatty	f64	
 js_process_stdout_on	f64	ptr,i64
+js_process_stdout_on_discard	f64	ptr,i64
 js_process_stdout_rows	f64	
+js_process_stdout_write_call	f64	f64,ptr,usize,ptr
+js_process_stdout_write_callee	f64	
 js_process_stop_profiler_idle_notifier	f64	
 js_process_thread_cpu_usage	f64	f64
 js_process_tick_callback	f64	
