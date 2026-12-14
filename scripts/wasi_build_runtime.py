@@ -72,6 +72,12 @@ def main() -> int:
     command = ["cargo", "build", "--locked", "--release", "-p", "perry-runtime-static",
                "--target", target, "--no-default-features", "--features", features,
                "--message-format=json-render-diagnostics"]
+    if target == "wasm32-wasip1":
+        # A browser downloads this code (`--target web-runtime`), so it is built
+        # for size. The per-package keys are needed: `[profile.release.package.*]`
+        # in Cargo.toml overrides the profile-wide level.
+        for scope in ("", ".package.perry-runtime", ".package.perry-stdlib"):
+            command += ["--config", f'profile.release{scope}.opt-level="z"']
     # Cargo may legitimately reuse a fresh archive. Observe the target
     # artifact message instead of requiring an mtime change on every build.
     required = {"perry_runtime"}
