@@ -37,7 +37,12 @@ function zoneOffset(data) {
         date.setHours(wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds());
         seconds = (ms - date.getTime()) / 1000;
     } else {
-        seconds = -date.getTimezoneOffset() * 60;
+        // From the calendar fields: `getTimezoneOffset` drops the seconds that
+        // historical zones have.
+        const wall = new Date(0);
+        wall.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+        wall.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds());
+        seconds = (wall.getTime() - ms) / 1000;
     }
     return new Uint8Array(new Int32Array([seconds]).buffer);
 }
