@@ -74,7 +74,10 @@ fn render_closure() -> f64 {
     unsafe extern "C" fn body(_: *const ClosureHeader, _: JsThis, i: f64) -> f64 {
         f64::from_bits(POINTER_TAG | (100 + i as u64))
     }
-    boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(body, 1), 0))
+    boxed(perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(body, 1),
+        0,
+    ))
 }
 
 fn string_ptr(text: &str) -> *const u8 {
@@ -98,7 +101,12 @@ fn state_set_updates_each_binding_kind() {
     state_set(s, 7.0);
     assert_eq!(
         take_log(),
-        ["text 10 n=7!", "slider 11 7", "toggle 12 true", "field 13 7"]
+        [
+            "text 10 n=7!",
+            "slider 11 7",
+            "toggle 12 true",
+            "field 13 7"
+        ]
     );
     assert_eq!(state_get(s), 7.0);
     assert_eq!(state_get(99).to_bits(), UNDEFINED_BITS);
@@ -137,7 +145,10 @@ fn for_each_clears_then_renders_in_order() {
     for_each_init(40, s, render_closure());
     assert_eq!(take_log(), ["add 40 100", "add 40 101"]);
     state_set(s, 3.0);
-    assert_eq!(take_log(), ["clear 40", "add 40 100", "add 40 101", "add 40 102"]);
+    assert_eq!(
+        take_log(),
+        ["clear 40", "add 40 100", "add 40 101", "add 40 102"]
+    );
     state_set(s, f64::NAN);
     assert_eq!(take_log(), ["clear 40"]);
     state_set(s, -4.0);
@@ -171,7 +182,13 @@ fn on_change_callback_may_register_another() {
     setup(&PLAIN);
     let s = state_create(0.0);
     assert_eq!(s, 1);
-    state_on_change(s, boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(first, 1), 0)));
+    state_on_change(
+        s,
+        boxed(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(first, 1),
+            0,
+        )),
+    );
     state_set(s, 1.0);
     assert_eq!(take_log(), ["first"]);
     state_set(s, 2.0);
@@ -207,7 +224,13 @@ fn textfield_write_follows_the_backend_phase() {
         let s = state_create(0.0);
         bind_textfield(s, 60);
         bind_visibility(s, 61, 0);
-        state_on_change(s, boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(callback, 1), 0)));
+        state_on_change(
+            s,
+            boxed(perry_ffi::alloc_closure(
+                perry_ffi::js_function_info!(callback, 1),
+                0,
+            )),
+        );
         take_log();
         state_set(s, 1.0);
         assert_eq!(take_log(), expected);
@@ -227,7 +250,10 @@ fn modal_defers_for_each_rebuild_until_replayed() {
     assert!(has_deferred_rebuilds());
     MODAL.with(|m| m.set(false));
     replay_deferred_rebuilds();
-    assert_eq!(take_log(), ["clear 70", "add 70 100", "add 70 101", "add 70 102"]);
+    assert_eq!(
+        take_log(),
+        ["clear 70", "add 70 100", "add 70 101", "add 70 102"]
+    );
     assert!(!has_deferred_rebuilds());
 }
 
@@ -250,7 +276,10 @@ fn row_with_bindings() -> f64 {
         state_on_change(shared, boxed(change));
         f64::from_bits(POINTER_TAG | (100 + i as u64))
     }
-    boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(body, 1), 0))
+    boxed(perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(body, 1),
+        0,
+    ))
 }
 
 #[test]
@@ -356,7 +385,13 @@ fn top_level_bindings_survive_every_set() {
     setup(&PLAIN);
     let s = state_create(0.0);
     unsafe { bind_text_numeric(s, 10, string_ptr(""), string_ptr("")) };
-    state_on_change(s, boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(log_change, 1), 0)));
+    state_on_change(
+        s,
+        boxed(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(log_change, 1),
+            0,
+        )),
+    );
     let rows = state_create(1.0);
     for_each_init(84, rows, render_closure());
     for n in 1..=5 {

@@ -165,7 +165,10 @@ fn add_binding<T: 'static>(
     let id = with_core(|core| {
         let id = core.next_binding;
         core.next_binding += 1;
-        store(core).entry(state_handle).or_default().insert(id, binding);
+        store(core)
+            .entry(state_handle)
+            .or_default()
+            .insert(id, binding);
         id
     });
     owner::on_cleanup(move || {
@@ -330,7 +333,8 @@ pub unsafe fn bind_text_template(
     let id = with_core(|core| {
         let id = core.next_binding;
         core.next_binding += 1;
-        core.multi_text.insert(id, MultiTextBinding { text_handle, parts });
+        core.multi_text
+            .insert(id, MultiTextBinding { text_handle, parts });
         for sh in &state_handles {
             core.multi_text_index.entry(*sh).or_default().insert(id);
         }

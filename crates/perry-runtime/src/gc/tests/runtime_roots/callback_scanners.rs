@@ -968,17 +968,29 @@ fn test_ui_text_foreach_unregister_container_drops_the_root() {
     let closure = js_closure_alloc(&TEST_NO_CAPTURE_SINGLETON_INFO, 0);
     let value = f64::from_bits(ptr_bits(closure as usize));
     crate::ui_text_registry::test_seed_ui_text_registry_roots(value, value);
-    assert_eq!(crate::ui_text_registry::foreach_binding_count_for_test("state"), 1);
+    assert_eq!(
+        crate::ui_text_registry::foreach_binding_count_for_test("state"),
+        1
+    );
 
     crate::ui_text_registry::js_foreach_unregister_container(2);
-    assert_eq!(crate::ui_text_registry::foreach_binding_count_for_test("state"), 1);
+    assert_eq!(
+        crate::ui_text_registry::foreach_binding_count_for_test("state"),
+        1
+    );
     crate::ui_text_registry::js_foreach_unregister_container(1);
-    assert_eq!(crate::ui_text_registry::foreach_binding_count_for_test("state"), 0);
+    assert_eq!(
+        crate::ui_text_registry::foreach_binding_count_for_test("state"),
+        0
+    );
 
     let trace = collect_minor_trace(GcTriggerKind::Direct);
     assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
     let (_, render_bits) = crate::ui_text_registry::test_ui_text_registry_roots_snapshot();
-    assert_eq!(render_bits, 0, "an unregistered host no longer roots its render closure");
+    assert_eq!(
+        render_bits, 0,
+        "an unregistered host no longer roots its render closure"
+    );
 }
 
 #[test]

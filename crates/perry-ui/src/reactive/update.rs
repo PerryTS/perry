@@ -103,7 +103,11 @@ pub fn state_set(handle: i64, value: f64) {
         let deferred = ops.defer_foreach.is_some_and(|defer| defer());
         for (id, container, closure) in for_each {
             // An earlier rebuild may have disposed this host's owner.
-            if !with_core(|core| core.for_each.get(&handle).is_some_and(|m| m.contains_key(&id))) {
+            if !with_core(|core| {
+                core.for_each
+                    .get(&handle)
+                    .is_some_and(|m| m.contains_key(&id))
+            }) {
                 continue;
             }
             if deferred {
@@ -135,10 +139,7 @@ pub fn state_set(handle: i64, value: f64) {
     }
 }
 
-fn snapshot<T: Clone>(
-    handle: i64,
-    pick: impl FnOnce(&super::Core) -> &Bindings<T>,
-) -> Vec<T> {
+fn snapshot<T: Clone>(handle: i64, pick: impl FnOnce(&super::Core) -> &Bindings<T>) -> Vec<T> {
     with_core(|core| {
         pick(core)
             .get(&handle)
@@ -286,7 +287,8 @@ pub fn replay_deferred_rebuilds() {
         // An earlier replay may have disposed this host with its row.
         let live = with_core(|core| {
             core.for_each.get(&item.state_handle).is_some_and(|m| {
-                m.values().any(|b| b.container_handle == item.container_handle)
+                m.values()
+                    .any(|b| b.container_handle == item.container_handle)
             })
         });
         if !live {
@@ -294,6 +296,12 @@ pub fn replay_deferred_rebuilds() {
         }
         let value = with_core(|core| state_value(core, item.state_handle));
         (ops.clear_children)(item.container_handle);
-        render_children(ops, item.container_handle, item.render_closure, value, false);
+        render_children(
+            ops,
+            item.container_handle,
+            item.render_closure,
+            value,
+            false,
+        );
     }
 }

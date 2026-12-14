@@ -107,7 +107,11 @@ pub fn create(parent: Option<OwnerId>) -> OwnerId {
         };
         if parent_ok {
             if let Some(p) = parent {
-                arena.node_mut(p).expect("parent checked live").children.push(id);
+                arena
+                    .node_mut(p)
+                    .expect("parent checked live")
+                    .children
+                    .push(id);
             }
         }
         (id, parent_ok)
@@ -160,7 +164,9 @@ pub fn dispose(id: OwnerId) {
             std::mem::take(&mut node.cleanups),
         ))
     });
-    let Some((children, cleanups)) = taken else { return };
+    let Some((children, cleanups)) = taken else {
+        return;
+    };
     unsafe { js_ui_owner_push(0) };
     for child in children.into_iter().rev() {
         dispose(child);
