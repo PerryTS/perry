@@ -1251,7 +1251,10 @@ unsafe fn copy_own_keys(
             written += 1;
         }
         (*out).length = written as u32;
-        debug_assert!(!crate::gc::image_cells::is_image_cell(out as usize), "ordinary_keys: image cell parent");
+        debug_assert!(
+            !crate::gc::image_cells::is_image_cell(out as usize),
+            "ordinary_keys: image cell parent"
+        );
         if !young && crate::arena::pointer_in_old_gen(out as usize) {
             for i in 0..written {
                 let slot = dest.add(i);

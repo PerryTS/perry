@@ -83,7 +83,11 @@ fn sabotage_large_extent_holes_listed_again() {
     crate::arena::LARGE_EXTENT_HOLES_SABOTAGED.with(|c| c.set(true));
     let _restore = Restore;
     let inside = holes_in_a_dead_large_extent();
-    assert_eq!(inside.len(), 1, "the dead cell is listed whole: {inside:x?}");
+    assert_eq!(
+        inside.len(),
+        1,
+        "the dead cell is listed whole: {inside:x?}"
+    );
     assert!(
         inside[0].1 > 1024 * 1024,
         "the listed hole spans past the first unit: {inside:x?}"

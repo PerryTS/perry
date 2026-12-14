@@ -111,15 +111,10 @@ pub(crate) use shapes_evaluation_brand::{
     evaluation_copy_birth_edges, evaluation_holder_slot, object_evaluation_brand,
     prepare_evaluation_holder, stamp_evaluation_holder, EVALUATION_HOLDER_BRAND,
 };
-#[path = "shapes_worker_seed.rs"]
-mod shapes_worker_seed;
 #[path = "shapes_seed_records.rs"]
 mod shapes_seed_records;
-#[cfg(test)]
-pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
-pub(crate) use shapes_seed_records::birth_seed_records;
-#[cfg(test)]
-pub(crate) use shapes_seed_records::born_seed_record_differs;
+#[path = "shapes_worker_seed.rs"]
+mod shapes_worker_seed;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
 #[cfg(any(test, debug_assertions))]
@@ -128,6 +123,11 @@ pub(crate) use shapes_prototype::{
     identity_prototype_word, identity_word_slot, identity_word_slot_in, note_full_trace_begin,
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
+pub(crate) use shapes_seed_records::birth_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::born_seed_record_differs;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]
 pub(crate) mod store_kind;
 use crate::codegen_abi::{LayoutWord, ShapeId};

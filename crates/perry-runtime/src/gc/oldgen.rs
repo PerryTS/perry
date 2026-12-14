@@ -1428,9 +1428,10 @@ impl IncrementalSweepState {
             SweepCycleSubphase::CollectionSideBuffers => 6,
             SweepCycleSubphase::Malloc => 5,
             SweepCycleSubphase::ArenaObjects => 4,
-            SweepCycleSubphase::BlockCleanup => {
-                self.cleanup.as_ref().map_or(3, ArenaSweepCleanupState::steps_left)
-            }
+            SweepCycleSubphase::BlockCleanup => self
+                .cleanup
+                .as_ref()
+                .map_or(3, ArenaSweepCleanupState::steps_left),
             SweepCycleSubphase::Done => 0,
         }
     }

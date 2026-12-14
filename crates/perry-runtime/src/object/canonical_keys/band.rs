@@ -373,7 +373,10 @@ impl CanonicalTable {
         CANON_MINTED.fetch_add(m, std::sync::atomic::Ordering::Relaxed);
         CANON_LIVE.fetch_add(m, std::sync::atomic::Ordering::Relaxed);
         CANON_WORDS.fetch_add(band.published_words, std::sync::atomic::Ordering::Relaxed);
-        CANON_PUBLISHED.fetch_add(u64::from(band.published), std::sync::atomic::Ordering::Relaxed);
+        CANON_PUBLISHED.fetch_add(
+            u64::from(band.published),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         true
     }
 }
@@ -444,8 +447,7 @@ unsafe fn scratch_band_differs(
         }
         if !computed.nodes[id].published {
             computed.publish(id as u32, seed.list as usize, true);
-            computed.nodes[id].image_plain =
-                entry.flags & crate::codegen_abi::SEED_KEYS_PLAIN != 0;
+            computed.nodes[id].image_plain = entry.flags & crate::codegen_abi::SEED_KEYS_PLAIN != 0;
         }
     }
     with_table_or(Some("no table".into()), |t| {

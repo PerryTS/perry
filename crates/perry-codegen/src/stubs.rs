@@ -419,7 +419,11 @@ fn seed_record_imageable(shape: &crate::BirthShape) -> bool {
 /// `ordinal + 1`; generation 0, no hole, `Ordinary`, the default prototype,
 /// summary 0, its rep, no integrity) and its colour masks (key position `s`
 /// is storage slot `s`: plain keys keep no slots of their own).
-fn seed_record_row(shape: &crate::BirthShape, ordinal: u32, names: &[&[u8]]) -> (u64, [u64; 2], [u64; 2]) {
+fn seed_record_row(
+    shape: &crate::BirthShape,
+    ordinal: u32,
+    names: &[&[u8]],
+) -> (u64, [u64; 2], [u64; 2]) {
     use perry_abi::facts;
     let facts_key = facts::integrity_facts_key(
         facts::facts_finish(facts::facts_fold_scalars(
@@ -448,9 +452,14 @@ fn seed_record_row(shape: &crate::BirthShape, ordinal: u32, names: &[&[u8]]) -> 
         if names[s + 1..].contains(name) {
             continue;
         }
-        let lane = if s < 32 { (shape.rep >> (2 * s)) & 3 } else { 0 };
-        let (read, write) =
-            facts::colour_position(bit, slot, s as u32, shape.live, lane, false, true, true, true);
+        let lane = if s < 32 {
+            (shape.rep >> (2 * s)) & 3
+        } else {
+            0
+        };
+        let (read, write) = facts::colour_position(
+            bit, slot, s as u32, shape.live, lane, false, true, true, true,
+        );
         if read {
             colour[(bit / 64) as usize] |= 1u64 << (bit % 64);
         }
@@ -530,7 +539,10 @@ fn emit_static_band(
         .iter()
         .map(|slot| match slot {
             Some(((parent, hash), head)) => {
-                format!("{EDGE_TY} {{ i64 {}, i32 {}, i32 {} }}", *hash as i64, *parent as i32, *head as i32)
+                format!(
+                    "{EDGE_TY} {{ i64 {}, i32 {}, i32 {} }}",
+                    *hash as i64, *parent as i32, *head as i32
+                )
             }
             None => format!("{EDGE_TY} {{ i64 0, i32 0, i32 {} }}", NO_NODE as i32),
         })
@@ -748,11 +760,14 @@ pub fn static_shape_seed_ll_with_plan(
                             (nodes.len() - 1) as u32
                         });
                     }
-                    let plain = names.iter().all(|name| perry_abi::key_spelling_is_plain(name));
+                    let plain = names
+                        .iter()
+                        .all(|name| perry_abi::key_spelling_is_plain(name));
                     // The seed's link publishes its node with its own list
                     // cell (runtime `seed_image_node_keys`): a seed with keys.
                     if shape.key_count != 0 && !shape.keys.is_empty() {
-                        band_published[parent as usize].get_or_insert_with(|| (plain, cell.clone()));
+                        band_published[parent as usize]
+                            .get_or_insert_with(|| (plain, cell.clone()));
                     }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
                     if plain && seed_record_imageable(shape) {
@@ -950,7 +965,11 @@ pub fn atom_image_ll(
     }
     let n = entries.len();
     let (slot_count, slot_layout, slots) = match runtime_atoms {
-        Some(RuntimeAtoms { bound, entry_bytes, entry_align }) => {
+        Some(RuntimeAtoms {
+            bound,
+            entry_bytes,
+            entry_align,
+        }) => {
             // The runtime's one-character strings first, as birth places them.
             let ascii = (0u8..128).map(|b| crate::strings::fnv1a(&[b]));
             let capacity = perry_abi::atom_slot_capacity(128 + hashes.len() + bound);
@@ -1061,9 +1080,22 @@ mod tests {
     #[test]
     fn atom_slots_are_zero_storage_and_slot_of_follows_the_runtime_rule() {
         let keys: std::collections::BTreeSet<(bool, Vec<u8>)> =
-            [(false, b"length".to_vec()), (false, b"name".to_vec())].into_iter().collect();
-        let runtime = |bound| Some(RuntimeAtoms { bound, entry_bytes: 16, entry_align: 8 });
-        let ll = atom_image_ll(&keys, false, runtime(1000), Some("x86_64-unknown-linux-gnu"));
+            [(false, b"length".to_vec()), (false, b"name".to_vec())]
+                .into_iter()
+                .collect();
+        let runtime = |bound| {
+            Some(RuntimeAtoms {
+                bound,
+                entry_bytes: 16,
+                entry_align: 8,
+            })
+        };
+        let ll = atom_image_ll(
+            &keys,
+            false,
+            runtime(1000),
+            Some("x86_64-unknown-linux-gnu"),
+        );
         let capacity = perry_abi::atom_slot_capacity(128 + 2 + 1000);
         assert_eq!(capacity, 4096);
         assert!(ll.contains(&format!(
@@ -1078,17 +1110,24 @@ mod tests {
         let wide = atom_image_ll(
             &keys,
             false,
-            Some(RuntimeAtoms { bound: 1000, entry_bytes: 24, entry_align: 8 }),
+            Some(RuntimeAtoms {
+                bound: 1000,
+                entry_bytes: 24,
+                entry_align: 8,
+            }),
             Some("x86_64-unknown-linux-gnu"),
         );
         assert!(wide.contains(&format!(
             "@perry_atom_slots = internal global [{} x i8] zeroinitializer, align 16\n",
             capacity * 24
         )));
-        assert!(wide.contains(&format!("i32 {capacity}, i32 24, i32 8, ptr @perry_atom_slots")));
-        let hashes = (0u8..128)
-            .map(|b| crate::strings::fnv1a(&[b]))
-            .chain([crate::strings::fnv1a(b"length"), crate::strings::fnv1a(b"name")]);
+        assert!(wide.contains(&format!(
+            "i32 {capacity}, i32 24, i32 8, ptr @perry_atom_slots"
+        )));
+        let hashes = (0u8..128).map(|b| crate::strings::fnv1a(&[b])).chain([
+            crate::strings::fnv1a(b"length"),
+            crate::strings::fnv1a(b"name"),
+        ]);
         let slot_of: Vec<String> = perry_abi::atom_slot_indices(hashes, capacity)
             .iter()
             .map(|i| format!("i32 {i}"))
@@ -1104,7 +1143,10 @@ mod tests {
         }
         let macho = atom_image_ll(&keys, false, runtime(0), Some("arm64-apple-macosx15.0"));
         assert!(!macho.contains("section"));
-        assert!(macho.contains("[8192 x i8] zeroinitializer"), "130 atoms: 2 x 130 rounds up to 512 rows");
+        assert!(
+            macho.contains("[8192 x i8] zeroinitializer"),
+            "130 atoms: 2 x 130 rounds up to 512 rows"
+        );
     }
 
     #[test]
@@ -1221,14 +1263,22 @@ mod tests {
         let b = seed(b"u\0v\0", 2, 0b0101);
         let c = seed(b"u\0", 1, 0);
         assert_eq!(seed_list_symbol(&a), seed_list_symbol(&b));
-        assert_eq!(seed_list_symbol(&a).as_deref(), Some("perry_seed_list_75007600"));
-        assert_eq!(seed_list_symbol(&c).as_deref(), Some("perry_seed_list_7500"));
+        assert_eq!(
+            seed_list_symbol(&a).as_deref(),
+            Some("perry_seed_list_75007600")
+        );
+        assert_eq!(
+            seed_list_symbol(&c).as_deref(),
+            Some("perry_seed_list_7500")
+        );
         // A key the pool cannot image, or a count that disagrees, has no cell.
         assert_eq!(seed_list_symbol(&seed(b"u\0\0", 2, 0)), None);
         assert_eq!(seed_list_symbol(&seed(b"\xff\0", 1, 0)), None);
         let long = seed(&[b'k'; 60], 1, 0);
         assert!(
-            seed_list_symbol(&long).unwrap().starts_with("perry_seed_list_s60_"),
+            seed_list_symbol(&long)
+                .unwrap()
+                .starts_with("perry_seed_list_s60_"),
             "a long sequence is named by its digest"
         );
         let ll = static_shape_seed_ll_impl(
@@ -1251,8 +1301,14 @@ mod tests {
         );
         // Every agent links the one cell: it has no room past its keys, so
         // the trie can never append into it in place (`append_at_tip`).
-        for line in ll.lines().filter(|line| line.starts_with("@perry_seed_list_")) {
-            let init = line.splitn(2, "{ i8 ").nth(1).unwrap_or_else(|| panic!("{line}"));
+        for line in ll
+            .lines()
+            .filter(|line| line.starts_with("@perry_seed_list_"))
+        {
+            let init = line
+                .splitn(2, "{ i8 ")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{line}"));
             let fields: Vec<&str> = init.split(", ").take(6).collect();
             assert_eq!(fields[4], fields[5], "length == capacity: {line}");
         }
@@ -1305,7 +1361,10 @@ mod tests {
                 .to_string()
         };
         let image = line("@perry_program_seed_image = ");
-        assert!(image.contains("{ i32 5, i32 5, i32 0, i32 0, ptr"), "{image}");
+        assert!(
+            image.contains("{ i32 5, i32 5, i32 0, i32 0, ptr"),
+            "{image}"
+        );
         let entries = line("@perry_seed_image_entries = ");
         let got: Vec<(i32, u32)> = entries
             .split("{ i32, i32, i64, [2 x i64], [2 x i64] } { i32 ")
@@ -1313,13 +1372,22 @@ mod tests {
             .map(|rest| {
                 let mut f = rest.split(", ");
                 let node = f.next().unwrap().parse().unwrap();
-                let flags = f.next().unwrap().trim_start_matches("i32 ").parse().unwrap();
+                let flags = f
+                    .next()
+                    .unwrap()
+                    .trim_start_matches("i32 ")
+                    .parse()
+                    .unwrap();
                 (node, flags)
             })
             .collect();
         // SEEDLINK S3: every plain literal's record is imaged.
         let (p, r) = (perry_abi::SEED_KEYS_PLAIN, perry_abi::SEED_RECORD_IMAGED);
-        assert_eq!(got, [(1, p | r), (2, p | r), (3, p | r), (4, 0), (0, p | r)], "{entries}");
+        assert_eq!(
+            got,
+            [(1, p | r), (2, p | r), (3, p | r), (4, 0), (0, p | r)],
+            "{entries}"
+        );
         // The row's facts key is the shared fold of its born node (ordinal
         // 1 is node 2), two keys, two live slots.
         let want = perry_abi::facts::facts_finish(perry_abi::facts::facts_fold_scalars(
@@ -1333,7 +1401,10 @@ mod tests {
             0,
             0,
         ));
-        assert!(entries.contains(&format!("i32 1, i32 3, i64 {}, ", want as i64)), "{entries}");
+        assert!(
+            entries.contains(&format!("i32 1, i32 3, i64 {}, ", want as i64)),
+            "{entries}"
+        );
         let nodes = line("@perry_seed_image_nodes = ");
         let rows: Vec<(i32, u32, i64)> = nodes
             .split("{ i32, i32, i64, ptr } { i32 ")
@@ -1341,8 +1412,18 @@ mod tests {
             .map(|rest| {
                 let mut f = rest.split(", ");
                 let parent = f.next().unwrap().parse().unwrap();
-                let len = f.next().unwrap().trim_start_matches("i32 ").parse().unwrap();
-                let hash = f.next().unwrap().trim_start_matches("i64 ").parse().unwrap();
+                let len = f
+                    .next()
+                    .unwrap()
+                    .trim_start_matches("i32 ")
+                    .parse()
+                    .unwrap();
+                let hash = f
+                    .next()
+                    .unwrap()
+                    .trim_start_matches("i64 ")
+                    .parse()
+                    .unwrap();
                 (parent, len, hash)
             })
             .collect();

@@ -147,6 +147,7 @@ pub(crate) mod stack_guard;
 mod stack_guard_leaf_tests;
 pub(crate) mod tdz_module_check;
 pub(crate) use bitset_test::is_u32_bitset_test;
+pub(crate) mod accessor_literal;
 mod buffer_access;
 mod buffer_views;
 mod channel;
@@ -163,7 +164,6 @@ pub(crate) mod nanbox_inline;
 mod native_memory;
 mod native_record;
 pub(crate) mod numeric_order;
-pub(crate) mod accessor_literal;
 mod object_literal;
 mod pod_layout_constants;
 mod pod_record;
@@ -1449,7 +1449,8 @@ pub(crate) struct FnCtx<'a> {
     /// (the prime is a call, cut to the generic copy), so its guards share
     /// the generic copy's: one word per (keys, masks) means the same thing
     /// at every site, and each guard still tests the object's shape id.
-    pub nopoll_region_sites: std::collections::HashMap<(Vec<String>, u32, u32, u32), (String, String)>,
+    pub nopoll_region_sites:
+        std::collections::HashMap<(Vec<String>, u32, u32, u32), (String, String)>,
     /// Loops lowered so far inside a call-free clone TIER (element-shape,
     /// stable-packed, packed-f64, callback-deopt indexed): their poll was
     /// elided by the tier, not by a nopoll fast copy. A loop whose generic
@@ -3485,13 +3486,13 @@ pub(crate) use masked_window::masked_window_fact_for_index;
 #[cfg(test)]
 mod computed_store_rooting_tests;
 mod index_set;
-pub(crate) mod proto_key_guard;
 mod index_set_guarded;
 mod index_set_packed_loop;
 mod index_set_rep;
 mod index_set_typed_array;
 mod instance_misc1;
 mod member_update;
+pub(crate) mod proto_key_guard;
 mod typed_array_rmw;
 mod typed_array_update;
 pub(crate) use instance_misc1::builtin_parent_reserved_class_id;
@@ -4509,7 +4510,12 @@ fn compare_emitted_left(
     crate::rooting::with_scoped_values(ctx, &[(l.as_str(), None)], |ctx, reads| {
         let r = lower_expr(ctx, right)?;
         let l = lower_expr(ctx, &reads[0])?;
-        Ok(compare_emitted_operands(ctx, op, LoweredValue::js_value(l), r))
+        Ok(compare_emitted_operands(
+            ctx,
+            op,
+            LoweredValue::js_value(l),
+            r,
+        ))
     })
 }
 

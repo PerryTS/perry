@@ -180,7 +180,14 @@ fn the_realm_sealed_constructor_prototypes_keep_their_born_lineage() {
     // A prototype born on its declared layout (`layout_desc::alloc_layout_prototype`)
     // is marked at birth (`proto_validity::mark_born_prototype`) and keeps that
     // layout's id for life: the mark mints no shape, so it needs no born lineage.
-    for name in ["Map", "Set", "RegExp", "TextDecoder", "EventTarget", "Error"] {
+    for name in [
+        "Map",
+        "Set",
+        "RegExp",
+        "TextDecoder",
+        "EventTarget",
+        "Error",
+    ] {
         let holder = proto_of(name);
         assert!(!holder.is_null(), "{name}.prototype");
         unsafe {

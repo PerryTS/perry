@@ -461,7 +461,10 @@ fn runtime_call_case(m: &str) -> (String, String) {
         dir.path(),
         &[
             ("m.ts", m),
-            ("main.ts", "import { N } from \"./m\";\nconsole.log(String(N));\n"),
+            (
+                "main.ts",
+                "import { N } from \"./m\";\nconsole.log(String(N));\n",
+            ),
         ],
     );
     assert_eq!(verdict(&tsv, "m_ts")[1], "yes", "{tsv}");
@@ -547,14 +550,25 @@ fn compile_mode(dir: &Path, cteval: Option<&str>) -> (String, String, String) {
         .expect("run perry compile");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert!(out.status.success(), "compile failed\n{stderr}");
-    let run = Command::new(&exe).current_dir(dir).output().expect("run binary");
-    assert!(run.status.success(), "binary failed: {}", String::from_utf8_lossy(&run.stderr));
+    let run = Command::new(&exe)
+        .current_dir(dir)
+        .output()
+        .expect("run binary");
+    assert!(
+        run.status.success(),
+        "binary failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
     let verify = Command::new(&exe)
         .current_dir(dir)
         .env("PERRY_CTEVAL_VERIFY", "1")
         .output()
         .expect("run binary (verify)");
-    assert!(verify.status.success(), "verify run failed: {}", String::from_utf8_lossy(&verify.stderr));
+    assert!(
+        verify.status.success(),
+        "verify run failed: {}",
+        String::from_utf8_lossy(&verify.stderr)
+    );
     (
         stderr,
         String::from_utf8_lossy(&run.stdout).into_owned(),
@@ -571,12 +585,21 @@ fn cteval_is_on_by_default_and_quiet() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (stderr, stdout, verify) = compile_mode(dir.path(), None);
     assert_eq!(stdout, "7 true 7\n");
-    assert!(!stderr.contains("[cteval]") && !stderr.contains("CTEVAL"), "{stderr}");
+    assert!(
+        !stderr.contains("[cteval]") && !stderr.contains("CTEVAL"),
+        "{stderr}"
+    );
     assert!(
         verify.contains("cteval verify: attached roots") && verify.contains("diffs 0"),
         "not imaged by default\ncompile: {stderr}\nverify: {verify}"
     );
-    for suffix in [".cteval", ".cteval.tsv", ".cteval.txt", ".cteval.trips", ".cteval.image.tsv"] {
+    for suffix in [
+        ".cteval",
+        ".cteval.tsv",
+        ".cteval.txt",
+        ".cteval.trips",
+        ".cteval.image.tsv",
+    ] {
         assert!(
             !dir.path().join(format!("main_bin{suffix}")).exists(),
             "default build left main_bin{suffix} beside the executable"
@@ -591,5 +614,8 @@ fn perry_cteval_zero_turns_it_off() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (stderr, stdout, verify) = compile_mode(dir.path(), Some("0"));
     assert_eq!(stdout, "7 true 7\n");
-    assert!(!verify.contains("cteval verify: attached"), "imaged with PERRY_CTEVAL=0\n{stderr}\n{verify}");
+    assert!(
+        !verify.contains("cteval verify: attached"),
+        "imaged with PERRY_CTEVAL=0\n{stderr}\n{verify}"
+    );
 }

@@ -381,8 +381,7 @@ pub(crate) fn heal_argument(ctx: &mut FnCtx<'_>, arg: &Expr, value: &str) -> Res
 /// entry: the facts give it `Arr` with storage that may move, and its home is
 /// its own frame slot (a root the statepoints record: no barrier).
 pub(crate) fn entry_healable(ctx: &FnCtx<'_>, id: u32) -> bool {
-    let Some((rep, _)) =
-        super::index_get::proven_array::receiver_rep(ctx, &Expr::LocalGet(id))
+    let Some((rep, _)) = super::index_get::proven_array::receiver_rep(ctx, &Expr::LocalGet(id))
     else {
         return false;
     };
@@ -415,11 +414,9 @@ pub(crate) fn heal_at_entry(ctx: &mut FnCtx<'_>, id: u32, miss: &str) -> Result<
     ctx.current_block = test_idx;
     let handle = ctx.block().and(I64, &bits, POINTER_MASK_I64);
     let word = super::index_get::guarded_array::emit_array_guard_word(ctx.block(), &handle);
-    let moved = ctx.block().and(
-        I32,
-        &word,
-        super::index_get::proven_array::FORWARDED_I32,
-    );
+    let moved = ctx
+        .block()
+        .and(I32, &word, super::index_get::proven_array::FORWARDED_I32);
     let live = ctx.block().icmp_eq(I32, &moved, "0");
     ctx.block().cond_br(&live, &done_l, &heal_l);
     ctx.current_block = heal_idx;

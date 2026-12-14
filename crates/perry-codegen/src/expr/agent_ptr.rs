@@ -563,7 +563,9 @@ mod tests {
         // Only the roots, born at realm setup, are the object; every lazy
         // family's slot is the stand-in until its birth (LAZY2 step 1).
         assert!(intrinsic_slot_is_the_object(BuiltinProto::Object as usize));
-        assert!(intrinsic_slot_is_the_object(BuiltinProto::Function as usize));
+        assert!(intrinsic_slot_is_the_object(
+            BuiltinProto::Function as usize
+        ));
         assert!(!intrinsic_slot_is_the_object(BuiltinProto::Map as usize));
         assert!(!intrinsic_slot_is_the_object(BuiltinProto::Set as usize));
         assert!(!intrinsic_slot_is_the_object(BuiltinProto::Array as usize));

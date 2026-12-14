@@ -137,12 +137,17 @@ unsafe fn define_data_property(
     enumerable: bool,
 ) {
     let value = scope.root_nanbox_f64(value);
-    define_property_rooted(scope, obj, name, &[
-        ("value", Some(&value), JSValue::undefined().bits()),
-        ("writable", None, JSValue::bool(writable).bits()),
-        ("enumerable", None, JSValue::bool(enumerable).bits()),
-        ("configurable", None, JSValue::bool(true).bits()),
-    ]);
+    define_property_rooted(
+        scope,
+        obj,
+        name,
+        &[
+            ("value", Some(&value), JSValue::undefined().bits()),
+            ("writable", None, JSValue::bool(writable).bits()),
+            ("enumerable", None, JSValue::bool(enumerable).bits()),
+            ("configurable", None, JSValue::bool(true).bits()),
+        ],
+    );
 }
 
 unsafe fn define_accessor_property(
@@ -153,15 +158,24 @@ unsafe fn define_accessor_property(
     enumerable: bool,
 ) {
     let getter = scope.root_nanbox_f64(getter);
-    define_property_rooted(scope, obj, name, &[
-        ("get", Some(&getter), JSValue::undefined().bits()),
-        ("enumerable", None, JSValue::bool(enumerable).bits()),
-        ("configurable", None, JSValue::bool(true).bits()),
-    ]);
+    define_property_rooted(
+        scope,
+        obj,
+        name,
+        &[
+            ("get", Some(&getter), JSValue::undefined().bits()),
+            ("enumerable", None, JSValue::bool(enumerable).bits()),
+            ("configurable", None, JSValue::bool(true).bits()),
+        ],
+    );
 }
 
 /// One descriptor field: a rooted value, or a primitive's bits.
-type DescriptorField<'a, 's> = (&'a str, Option<&'a perry_runtime::gc::RuntimeHandle<'s>>, u64);
+type DescriptorField<'a, 's> = (
+    &'a str,
+    Option<&'a perry_runtime::gc::RuntimeHandle<'s>>,
+    u64,
+);
 
 /// Define `name` on `obj` from a descriptor whose heap values are rooted:
 /// each is re-read after the allocations before its store.
@@ -315,7 +329,14 @@ unsafe fn string_decoder_prototype_birth(constructor: f64) -> f64 {
     }
 
     let proto = scope.root_raw_mut_ptr(perry_runtime::realm_decl! { birth perry_runtime::object::js_object_alloc(0, 7); realm { "node:string_decoder.StringDecoder.prototype", members = { constructor; write, attrs = writable | enumerable | configurable; end, attrs = writable | enumerable | configurable; text, attrs = writable | enumerable | configurable; lastChar = accessor(get = "node:string_decoder.StringDecoder.prototype.lastChar.<get>"), attrs = enumerable | configurable; lastNeed = accessor(get = "node:string_decoder.StringDecoder.prototype.lastNeed.<get>"), attrs = enumerable | configurable; lastTotal = accessor(get = "node:string_decoder.StringDecoder.prototype.lastTotal.<get>"), attrs = enumerable | configurable; }; } });
-    define_data_property(&scope, &proto, "constructor", constructor.get_nanbox_f64(), true, false);
+    define_data_property(
+        &scope,
+        &proto,
+        "constructor",
+        constructor.get_nanbox_f64(),
+        true,
+        false,
+    );
     let write = scope.root_nanbox_f64(function_value(
         perry_runtime::fn_info!(#[realm("node:string_decoder.StringDecoder.prototype.write", constructible = true)] export crate::string_decoder::string_decoder_proto_write, 1; with_declared(1)),
         "write",
@@ -345,11 +366,21 @@ unsafe fn string_decoder_prototype_birth(constructor: f64) -> f64 {
         perry_runtime::fn_info!(#[realm("node:string_decoder.StringDecoder.prototype.lastTotal.<get>", effects = { returns(prim(num)) })] export crate::string_decoder::string_decoder_last_total_getter, 0; with_declared(0), with_flags(perry_runtime::closure::FN_NON_CONSTRUCTOR)),
         "get",
     ));
-    define_accessor_property(&scope, &proto, "lastTotal", last_total.get_nanbox_f64(), true);
+    define_accessor_property(
+        &scope,
+        &proto,
+        "lastTotal",
+        last_total.get_nanbox_f64(),
+        true,
+    );
 
     let proto_value = boxed_ptr(proto.get_raw_mut_ptr::<u8>());
     if constructor_ptr() != 0 {
-        perry_runtime::closure::closure_set_dynamic_prop(constructor_ptr(), "prototype", proto_value);
+        perry_runtime::closure::closure_set_dynamic_prop(
+            constructor_ptr(),
+            "prototype",
+            proto_value,
+        );
     }
     proto_value
 }

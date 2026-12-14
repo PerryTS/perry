@@ -432,7 +432,9 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     let baseline = old_in_use.saturating_sub(born_old);
     GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(baseline));
     if born_old != 0 && super::super::telemetry::gc_log_enabled() {
-        eprintln!("[gc-log] kind=baseline occupancy={old_in_use} born_old={born_old} baseline={baseline}");
+        eprintln!(
+            "[gc-log] kind=baseline occupancy={old_in_use} born_old={born_old} baseline={baseline}"
+        );
     }
     // #10182: this full verified everything old; the promoted cohort starts over.
     super::promoted_cohort::note_full_finished(old_in_use);

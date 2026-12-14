@@ -115,7 +115,10 @@ fn enter_open_full() -> OpenFullMinor {
     OPEN_FULL_MINOR.with(|c| c.set(true));
     #[cfg(test)]
     MINORS_IN_CYCLE.with(|c| c.set(c.get() + 1));
-    OpenFullMinor { young_bases, held_seeds }
+    OpenFullMinor {
+        young_bases,
+        held_seeds,
+    }
 }
 
 impl Drop for OpenFullMinor {

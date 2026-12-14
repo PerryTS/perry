@@ -1430,10 +1430,29 @@ fn a_throw_out_of_a_vm_population_closes_its_guards() {
 
 /// The families step 2 made lazy (they were born eagerly in phase B).
 const STEP2_FAMILIES: [&str; 24] = [
-    "Date", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Uint8Array",
-    "Int8Array", "Uint16Array", "Int16Array", "Uint32Array", "Int32Array", "Float16Array",
-    "Float32Array", "Float64Array", "Uint8ClampedArray", "BigInt64Array", "BigUint64Array",
-    "ArrayBuffer", "SharedArrayBuffer", "DataView", "AbortController", "AbortSignal", "Event",
+    "Date",
+    "WeakMap",
+    "WeakSet",
+    "WeakRef",
+    "FinalizationRegistry",
+    "Uint8Array",
+    "Int8Array",
+    "Uint16Array",
+    "Int16Array",
+    "Uint32Array",
+    "Int32Array",
+    "Float16Array",
+    "Float32Array",
+    "Float64Array",
+    "Uint8ClampedArray",
+    "BigInt64Array",
+    "BigUint64Array",
+    "ArrayBuffer",
+    "SharedArrayBuffer",
+    "DataView",
+    "AbortController",
+    "AbortSignal",
+    "Event",
     "DOMException",
 ];
 
@@ -1457,7 +1476,12 @@ fn phase_a_binds_every_family_unborn() {
                 .map(|declaration| declaration.name)
                 .collect();
             assert_eq!(phase_b, ["Buffer"], "only Buffer is a phase-B family");
-            for name in STEP2_FAMILIES.iter().chain(&["CustomEvent", "MessageEvent", "CloseEvent", "ErrorEvent"]) {
+            for name in STEP2_FAMILIES.iter().chain(&[
+                "CustomEvent",
+                "MessageEvent",
+                "CloseEvent",
+                "ErrorEvent",
+            ]) {
                 let identity = identity_of(name);
                 assert!(identity.declaration().lazy, "{name} is lazy");
                 assert_ne!(
@@ -1477,13 +1501,19 @@ fn phase_a_binds_every_family_unborn() {
                 "%TypedArray% waits for the first typed-array birth"
             );
             let proxy = identity_of("Proxy");
-            assert!(!proxy.declaration().lazy, "Proxy (no prototype) is born at setup");
+            assert!(
+                !proxy.declaration().lazy,
+                "Proxy (no prototype) is born at setup"
+            );
             assert_ne!(crate::array::intrinsic_constructor_addr_if_bound(proxy), 0);
             // Reading a step-2 family's prototype births it and nothing of
             // phase B: the realm stays core-only.
             let proto = builtin_prototype_value("WeakMap");
             assert!(JSValue::from_bits(proto.to_bits()).is_pointer());
-            assert!(!fetch_globals::realm_is_complete(), "a family birth runs no phase B");
+            assert!(
+                !fetch_globals::realm_is_complete(),
+                "a family birth runs no phase B"
+            );
             fetch_globals::end_two_phase_for_test();
         })
         .unwrap()
@@ -1563,12 +1593,23 @@ fn date_statics_answer_presence_unborn_and_birth_on_read() {
         let family = crate::codegen_abi::builtin_namespace_family("Date").unwrap();
         let stand_in = crate::agent_ptrs::intrinsic_proto(family) as usize;
         let now = member(ctor, "now");
-        assert!(JSValue::from_bits(now.to_bits()).is_pointer(), "Date.now is a function");
-        assert_ne!(crate::array::intrinsic_prototype_addr_if_bound(date), 0, "reading Date.now births Date");
+        assert!(
+            JSValue::from_bits(now.to_bits()).is_pointer(),
+            "Date.now is a function"
+        );
+        assert_ne!(
+            crate::array::intrinsic_prototype_addr_if_bound(date),
+            0,
+            "reading Date.now births Date"
+        );
         let holder = crate::agent_ptrs::intrinsic_proto(family) as usize;
-        assert_ne!(holder, stand_in, "the birth publishes Date's namespace holder");
+        assert_ne!(
+            holder, stand_in,
+            "the birth publishes Date's namespace holder"
+        );
         // SAFETY: the born Date constructor.
-        assert_eq!(holder, unsafe { crate::closure::props::bag_of(ctor_ptr) } as usize);
+        assert_eq!(holder, unsafe { crate::closure::props::bag_of(ctor_ptr) }
+            as usize);
     })
     .join()
     .unwrap();
@@ -1582,7 +1623,11 @@ fn step2_interface_children_birth_their_parent() {
     let _lock = crate::gc::global_side_table_test_lock();
     std::thread::spawn(|| {
         js_get_global_this();
-        for (child, parent) in [("CustomEvent", "Event"), ("AbortSignal", "EventTarget"), ("DOMException", "Error")] {
+        for (child, parent) in [
+            ("CustomEvent", "Event"),
+            ("AbortSignal", "EventTarget"),
+            ("DOMException", "Error"),
+        ] {
             let child_proto = builtin_prototype_value(child);
             let parent_proto = crate::array::intrinsic_prototype_addr_if_bound(identity_of(parent));
             assert_ne!(parent_proto, 0, "{child} births {parent}");
@@ -1695,7 +1740,11 @@ fn branded_instance_births_its_family_first() {
         .stack_size(16 << 20)
         .spawn(|| {
             fetch_globals::core_realm_for_test();
-            let families: [(crate::object::BuiltinConstructorIdentity, u32, extern "C" fn() -> *mut ObjectHeader); 2] = [
+            let families: [(
+                crate::object::BuiltinConstructorIdentity,
+                u32,
+                extern "C" fn() -> *mut ObjectHeader,
+            ); 2] = [
                 (
                     crate::object::BuiltinConstructorIdentity::WeakMap,
                     crate::weakref::CLASS_ID_WEAKMAP,
@@ -1725,8 +1774,14 @@ fn branded_instance_births_its_family_first() {
                     crate::value::js_nanbox_pointer(proto as i64).to_bits(),
                     "{name}: the birth writes the instance's identity word"
                 );
-                for member in ["hasOwnProperty", "valueOf", "isPrototypeOf", "propertyIsEnumerable"] {
-                    let key = crate::string::js_string_from_bytes(member.as_ptr(), member.len() as u32);
+                for member in [
+                    "hasOwnProperty",
+                    "valueOf",
+                    "isPrototypeOf",
+                    "propertyIsEnumerable",
+                ] {
+                    let key =
+                        crate::string::js_string_from_bytes(member.as_ptr(), member.len() as u32);
                     let value = obj.with_mut_ptr::<ObjectHeader, _>(|obj| {
                         crate::object::js_object_get_field_by_name_f64(obj, key)
                     });

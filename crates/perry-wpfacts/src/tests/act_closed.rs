@@ -251,7 +251,11 @@ fn close_iter_one_round_when_closed() {
         let pf = precise(src);
         assert!(pf.body_reach.complete, "{what}: reach complete");
         for b in *bodies {
-            assert!(!inactive(&pf, src, b), "{what}: {b} runs\n{}", pf.dump_text());
+            assert!(
+                !inactive(&pf, src, b),
+                "{what}: {b} runs\n{}",
+                pf.dump_text()
+            );
         }
         assert_eq!(pf.activation_rounds, 1, "{what}\n{}", pf.dump_text());
     }
@@ -302,5 +306,8 @@ fn precise_miss_closes_by_rounds_or_fails_at_a_limit() {
     let cut = call_missed(Some(10));
     assert!(cut.stats.aborted && cut.sites.is_empty());
     let e = cut.bound_error.as_deref().unwrap_or_default();
-    assert!(e.contains("precise solve") && e.contains("PERRY_FACTS_MAX_WORK"), "{e}");
+    assert!(
+        e.contains("precise solve") && e.contains("PERRY_FACTS_MAX_WORK"),
+        "{e}"
+    );
 }

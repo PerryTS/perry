@@ -763,7 +763,10 @@ fn the_all_unsafe_table_makes_nothing_nounwind() {
     let ir = m.to_ir();
     assert!(!ir.contains("nounwind"), "{ir}");
     // A memory contract needs the table's `Leaf` too (`helper_decl_attrs`).
-    assert!(ir.contains("declare i64 @js_nanbox_get_pointer(double)\n"), "{ir}");
+    assert!(
+        ir.contains("declare i64 @js_nanbox_get_pointer(double)\n"),
+        "{ir}"
+    );
     assert!(ir.contains("declare i32 @js_is_truthy(double)\n"), "{ir}");
     assert!(ir.contains("declare double @js_nanbox_string(i64)\n"));
 }

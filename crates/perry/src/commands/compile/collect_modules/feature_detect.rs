@@ -363,11 +363,18 @@ fn process_ref(expr: &perry_hir::Expr) -> bool {
             object, property, ..
         } => {
             property == "process"
-                && matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0) | perry_hir::Expr::GlobalThisExpr)
+                && matches!(
+                    object.as_ref(),
+                    perry_hir::Expr::GlobalGet(0) | perry_hir::Expr::GlobalThisExpr
+                )
         }
-        perry_hir::Expr::IndexGet { object, index, .. } | perry_hir::Expr::RegionOut { object, index, .. } => {
+        perry_hir::Expr::IndexGet { object, index, .. }
+        | perry_hir::Expr::RegionOut { object, index, .. } => {
             matches!(index.as_ref(), perry_hir::Expr::String(key) if key == "process")
-                && matches!(object.as_ref(), perry_hir::Expr::GlobalGet(0) | perry_hir::Expr::GlobalThisExpr)
+                && matches!(
+                    object.as_ref(),
+                    perry_hir::Expr::GlobalGet(0) | perry_hir::Expr::GlobalThisExpr
+                )
         }
         _ => false,
     }
@@ -481,9 +488,8 @@ fn module_names_process_report(module: &perry_hir::Module) -> bool {
         found
     }
 
-    let is_process = |source: &str| {
-        matches!(source.strip_prefix("node:").unwrap_or(source), "process")
-    };
+    let is_process =
+        |source: &str| matches!(source.strip_prefix("node:").unwrap_or(source), "process");
     module.imports.iter().any(|import| {
         !import.type_only
             && is_process(&import.source)

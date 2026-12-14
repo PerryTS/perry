@@ -63,7 +63,10 @@ pub(crate) static IMMEDIATE_PROTOTYPE_PTR: crate::object::RealmAtomicI64<IMMEDIA
 /// GC roots for the prototype singletons. Called from
 /// `object::scan_object_cache_roots_mut`, beside the iterator tower.
 pub(crate) fn scan_timer_prototype_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    for slot in [TIMEOUT_PROTOTYPE_PTR.erase(), IMMEDIATE_PROTOTYPE_PTR.erase()] {
+    for slot in [
+        TIMEOUT_PROTOTYPE_PTR.erase(),
+        IMMEDIATE_PROTOTYPE_PTR.erase(),
+    ] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);
         });

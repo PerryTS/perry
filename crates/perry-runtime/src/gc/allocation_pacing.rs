@@ -157,7 +157,8 @@ fn due_arm(
         if mature < 8 * MIB {
             return None;
         }
-        let headroom = |threshold: usize| threshold.saturating_sub(mature.saturating_sub(lead.mature));
+        let headroom =
+            |threshold: usize| threshold.saturating_sub(mature.saturating_sub(lead.mature));
         // OWNER 2026-10-29 (lane GCT): the next full is due when the mature
         // heap has grown by the live bytes measured at the last full times the
         // growth factor, and while the young generation is measured retaining

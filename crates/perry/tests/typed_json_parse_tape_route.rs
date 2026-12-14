@@ -96,8 +96,7 @@ fn run(bin: &Path, dir: &Path, tape_mode: Option<&str>, moving_gc: bool) -> Outp
         command.env("PERRY_JSON_TAPE", mode);
     }
     if moving_gc {
-        command
-            .envs(gc_verify::SCHEDULED.run_env());
+        command.envs(gc_verify::SCHEDULED.run_env());
     }
     let out = command.output().expect("run compiled binary");
     if moving_gc {

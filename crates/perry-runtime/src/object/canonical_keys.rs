@@ -108,14 +108,14 @@ use crate::array::ArrayHeader;
 use crate::JSValue;
 use crate::StringHeader;
 
-pub(crate) mod static_seed;
 /// R-STATIC-BAND S1: the node column and edge index adopted from the band.
 pub(crate) mod band;
+pub(crate) mod static_seed;
 pub(crate) use static_seed::from_static_layout;
 pub(crate) use static_seed::link_image_list;
 pub(crate) use static_seed::{
-    birth_seed_nodes, broken_seed_image, note_plain_list_verified, plain_lists_verified, seed_image_node_keys,
-    seed_image_verifies, set_seed_image_verifies, trie_minted,
+    birth_seed_nodes, broken_seed_image, note_plain_list_verified, plain_lists_verified,
+    seed_image_node_keys, seed_image_verifies, set_seed_image_verifies, trie_minted,
 };
 #[cfg(test)]
 pub(crate) use static_seed::{with_node_row_sabotage, NodeRowSabotage};
@@ -790,9 +790,9 @@ pub(crate) fn node_keys_are_plain(node: u32, keys: u64) -> bool {
     CANONICAL_KEYS
         .try_with(|t| {
             t.try_borrow().is_ok_and(|t| {
-                t.nodes.get(node as usize).is_some_and(|n| {
-                    n.image_plain && n.published && n.addr as u64 == keys
-                })
+                t.nodes
+                    .get(node as usize)
+                    .is_some_and(|n| n.image_plain && n.published && n.addr as u64 == keys)
             })
         })
         .unwrap_or(false)
@@ -816,8 +816,8 @@ pub(crate) fn published_attribute_free_lists() -> Vec<Vec<String>> {
                 })
             })
             .map(|n| unsafe {
-                let slots = crate::array::array_elements_ptr(n.addr as *const ArrayHeader)
-                    as *const u64;
+                let slots =
+                    crate::array::array_elements_ptr(n.addr as *const ArrayHeader) as *const u64;
                 (0..n.len as usize)
                     .map(|i| {
                         let v = JSValue::from_bits(*slots.add(i));
@@ -1231,7 +1231,9 @@ pub(crate) unsafe fn probe_born_layout(
             })?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
+        let hit = node
+            .published
+            .then(|| weak_hit(node.addr, node.len, parent));
         if hit.is_some() {
             t.note_reached(parent);
         }
@@ -1397,7 +1399,10 @@ unsafe fn extend_token(
         // after the last write is the precondition it documents.
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
-    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(fresh as usize),
+        "canonical_keys: image cell parent"
+    );
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;
@@ -1790,7 +1795,9 @@ unsafe fn find_canonical(
             parent = probe_node(t, parent, i, slot, entry, slot.edge_hash(entry))?;
         }
         let node = &t.nodes[parent as usize];
-        let hit = node.published.then(|| weak_hit(node.addr, node.len, parent));
+        let hit = node
+            .published
+            .then(|| weak_hit(node.addr, node.len, parent));
         // A declared whole list is not one receiver's growth. The list this
         // very array already spells at this count is the holder's own: it
         // arrives nowhere new.
@@ -1824,7 +1831,10 @@ unsafe fn publish_canonical(fresh: *mut ArrayHeader, len: u32, all_ptr: bool) ->
     if !all_ptr {
         crate::object::gc_slots::rebuild_array_layout_from_slots(fresh);
     }
-    debug_assert!(!crate::gc::image_cells::is_image_cell(fresh as usize), "canonical_keys: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(fresh as usize),
+        "canonical_keys: image cell parent"
+    );
     if all_ptr && crate::arena::pointer_in_old_gen(fresh as usize) {
         for i in 0..(*fresh).length as usize {
             let slot = dst.add(i) as *const u64;

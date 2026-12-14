@@ -234,7 +234,8 @@ pub(crate) fn js_jsvalue_to_string_impl(
                         .is_some()
                     || crate::date::is_date_cell_addr(ptr as usize))
             {
-                let primitive = unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
+                let primitive =
+                    unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
                 return js_jsvalue_to_string_impl(primitive, reject_symbol);
             }
             if crate::buffer::is_registered_buffer(ptr as usize) {

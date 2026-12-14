@@ -49,7 +49,12 @@ pub(in crate::builtins) enum Recv {
 /// `unknown_method_proto(.., own = true)` for a method of builtin
 /// namespace `ns` called without a receiver: its result is what a value of
 /// the namespace's realm holder reaches (R-TOP-HOLDS).
-pub(in crate::builtins) fn unknown_ns_method(m: &mut Model, call: CallId, why: &str, ns: BuiltinNs) {
+pub(in crate::builtins) fn unknown_ns_method(
+    m: &mut Model,
+    call: CallId,
+    why: &str,
+    ns: BuiltinNs,
+) {
     let t = m.tok(TokKind::Builtin(ns));
     let holder = crate::family_reach::tok_bound(m, t);
     unknown_method_held(m, call, why, None, Recv::Own, Some(holder))

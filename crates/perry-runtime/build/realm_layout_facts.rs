@@ -91,9 +91,16 @@ pub fn write(declarations: &[Value], out: &Path) -> Result<(), String> {
                 None => "std::ptr::null()".to_string(),
                 Some(row) => {
                     let row = row.string().ok_or("invalid chain image row")?;
-                    writeln!(source, "unsafe extern \"C\" {{ #[link_name = {row:?}] static R{rows}: u8; }}").unwrap();
+                    writeln!(
+                        source,
+                        "unsafe extern \"C\" {{ #[link_name = {row:?}] static R{rows}: u8; }}"
+                    )
+                    .unwrap();
                     rows += 1;
-                    format!("std::ptr::addr_of!(R{}).cast::<core::ffi::c_void>()", rows - 1)
+                    format!(
+                        "std::ptr::addr_of!(R{}).cast::<core::ffi::c_void>()",
+                        rows - 1
+                    )
                 }
             };
             writeln!(source, "{cfg}\ncheck_source_layout(std::ptr::addr_of!(D{count}), {symbol:?}, ({scalar}), {prototype}, &[{}], {chain_image});", keys.join(", ")).unwrap();

@@ -1,7 +1,7 @@
 //! String concatenation: pairwise, fused with NaN-boxed value, and n-way chain.
 
 use super::intern::{
-    concat_content_matches, fnv1a_concat, with_intern_table, intern_slot, INTERN_MAX_BYTE_LEN,
+    concat_content_matches, fnv1a_concat, intern_slot, with_intern_table, INTERN_MAX_BYTE_LEN,
 };
 use super::*;
 

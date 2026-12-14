@@ -72,7 +72,12 @@ pub(crate) fn node_publishes_for_test(keys: crate::object::ObjectKeys) -> bool {
 #[cfg(test)]
 pub(crate) fn sizes_for_test() -> (usize, usize, usize, usize) {
     with_table_or((0, 0, 0, 0), |t| {
-        (t.nodes.len(), t.nodes.capacity(), t.edges.len(), t.edges.capacity())
+        (
+            t.nodes.len(),
+            t.nodes.capacity(),
+            t.edges.len(),
+            t.edges.capacity(),
+        )
     })
 }
 

@@ -48,7 +48,9 @@ impl<'a> Gen<'a> {
         if let Some(&n) = self.str_lits.get(&{ iv.lo }) {
             return n;
         }
-        let n = self.m.node_named("STRLIT", || format!("STRLIT{}", { iv.lo }));
+        let n = self
+            .m
+            .node_named("STRLIT", || format!("STRLIT{}", { iv.lo }));
         {
             let nd = &mut self.m.nodes[n as usize];
             nd.set_cruled(true);
@@ -124,7 +126,9 @@ impl<'a> Gen<'a> {
         if let Some(&n) = self.num_lits.get(&{ iv.lo }) {
             return n;
         }
-        let n = self.m.node_named("NUMLIT", || format!("NUMLIT{}", { iv.lo }));
+        let n = self
+            .m
+            .node_named("NUMLIT", || format!("NUMLIT{}", { iv.lo }));
         {
             let nd = &mut self.m.nodes[n as usize];
             nd.set_ruled(true);

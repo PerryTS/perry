@@ -83,8 +83,14 @@ fn young_array_minor(drop_last: bool) -> Result<(u32, bool), String> {
 #[test]
 fn a_young_arrays_children_are_evacuated_through_the_slot_loop() {
     let (scans, all_moved) = young_array_minor(false).expect("minor must not panic");
-    assert!(scans >= 1, "premise: the plain-array loop scanned the array");
-    assert!(all_moved, "every young child must be evacuated and its element rewritten");
+    assert!(
+        scans >= 1,
+        "premise: the plain-array loop scanned the array"
+    );
+    assert!(
+        all_moved,
+        "every young child must be evacuated and its element rewritten"
+    );
 }
 
 #[test]
@@ -160,7 +166,10 @@ fn promoted_array_edge(second: Second, forget_remembering: bool) -> Result<bool,
             let _sabotage = forget_remembering.then(sabotage::ForgetRemembering::arm);
             let _ = gc_collect_minor();
         }
-        assert!(sabotage::scans() > before, "premise: the loop scanned arrays");
+        assert!(
+            sabotage::scans() > before,
+            "premise: the loop scanned arrays"
+        );
         let arr = (js_shadow_slot_get(0) & POINTER_MASK) as usize;
         let first = unsafe { element(arr, 1) };
         assert!(

@@ -79,7 +79,14 @@ fn generic_receiver(recv: &Expr) -> Option<(&Expr, Expr)> {
         } if module == "fetch" && (method == "clone" || method == "headers") => {
             let (base, inner) = generic_receiver(inner)?;
             let member = property(inner, method);
-            Some((base, if method == "clone" { call(member, args) } else { member }))
+            Some((
+                base,
+                if method == "clone" {
+                    call(member, args)
+                } else {
+                    member
+                },
+            ))
         }
         _ => None,
     }

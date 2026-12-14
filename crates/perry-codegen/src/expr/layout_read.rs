@@ -986,7 +986,11 @@ pub(crate) fn begin_global_unbuilt(ctx: &mut FnCtx<'_>, property: &str) -> Optio
     let hit_label = ctx.block_label(hit_idx);
     let miss_label = ctx.block_label(miss_idx);
     let blk = ctx.block();
-    let value = blk.call(DOUBLE, "js_global_unbuilt_get", &[(I32, &position.to_string())]);
+    let value = blk.call(
+        DOUBLE,
+        "js_global_unbuilt_get",
+        &[(I32, &position.to_string())],
+    );
     let bits = blk.bitcast_double_to_i64(&value);
     let hole = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
     blk.cond_br(&hole, &miss_label, &hit_label);

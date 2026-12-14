@@ -307,10 +307,7 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
     let records = format!("@perry_proto_keys_{cid} = internal constant [3 x ");
     let decl = format!("@__perry_class_decl_{cid} = ");
 
-    let image = ir(
-        vec![(content.clone(), perry_abi::SHAPE_ID_BASE + 9)],
-        false,
-    );
+    let image = ir(vec![(content.clone(), perry_abi::SHAPE_ID_BASE + 9)], false);
     let rec = line(&image, &records).unwrap_or_else(|| panic!("no key records\n{image}"));
     for (i, (atom, attrs)) in [
         ("perry_atom_636f6e7374727563746f72", 2),
@@ -333,7 +330,11 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
         "the list lives and dies with its records: {list}"
     );
     assert!(
-        line(&image, &format!("@perry_proto_keys_{cid}_image_keys_attrs = ")).is_some(),
+        line(
+            &image,
+            &format!("@perry_proto_keys_{cid}_image_keys_attrs = ")
+        )
+        .is_some(),
         "non-enumerable keys carry an attribute cell"
     );
     let d = line(&image, &decl).expect("declaration");

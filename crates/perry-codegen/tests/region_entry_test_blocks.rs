@@ -37,8 +37,12 @@ fn unterminated_blocks(ir: &str) -> Vec<String> {
     fn close(label: &str, last: &str, bad: &mut Vec<String>) {
         let stmt = last.split_once(" = ").map_or(last, |(_, r)| r);
         let op = stmt.split_whitespace().next().unwrap_or("");
-        if !label.is_empty() && !last.is_empty()
-            && !matches!(op, "br" | "ret" | "switch" | "unreachable" | "invoke" | "resume")
+        if !label.is_empty()
+            && !last.is_empty()
+            && !matches!(
+                op,
+                "br" | "ret" | "switch" | "unreachable" | "invoke" | "resume"
+            )
         {
             bad.push(format!("{label}: ends with `{last}`"));
         }

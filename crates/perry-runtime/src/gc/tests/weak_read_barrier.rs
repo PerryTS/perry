@@ -468,7 +468,10 @@ fn late_weakmap_key_read_revives_a_previously_skipped_weakref_holder() {
     )
     .to_bits()
         & POINTER_MASK) as usize;
-    assert!(!crate::arena::pointer_in_nursery(value_addr), "premise: the holder is old");
+    assert!(
+        !crate::arena::pointer_in_nursery(value_addr),
+        "premise: the holder is old"
+    );
     let value = value_addr as *mut crate::ObjectHeader;
     let witness = alloc_remark_witness();
     age_out_of_block_persist_window();

@@ -26,7 +26,10 @@ fn a_module_reaching_only_declared_entries_is_a_candidate() {
     let a = unit(
         "a",
         &[
-            ("a__init_body", &["js_set_alloc", "a_helper", "perry_global_a__1"]),
+            (
+                "a__init_body",
+                &["js_set_alloc", "a_helper", "perry_global_a__1"],
+            ),
             ("a_helper", &["js_set_add", "js_array_alloc"]),
             ("perry_global_a__1", &[]),
         ],
@@ -38,7 +41,12 @@ fn a_module_reaching_only_declared_entries_is_a_candidate() {
 
 #[test]
 fn math_random_date_and_process_env_trip() {
-    for host in ["js_math_random", "js_date_now", "js_date_new", "js_process_env_get"] {
+    for host in [
+        "js_math_random",
+        "js_date_now",
+        "js_date_new",
+        "js_process_env_get",
+    ] {
         assert!(declared(host).is_none(), "{host} must not be declared");
         let a = unit("a", &[("a__init_body", &["a_f"]), ("a_f", &[host])]);
         let v = solve(&[a], &declared);
@@ -50,7 +58,10 @@ fn math_random_date_and_process_env_trip() {
 
 #[test]
 fn an_impure_import_disqualifies() {
-    let dep = unit("dep", &[("dep__init_body", &["js_date_now"]), ("dep__init", &[])]);
+    let dep = unit(
+        "dep",
+        &[("dep__init_body", &["js_date_now"]), ("dep__init", &[])],
+    );
     let user = unit(
         "user",
         &[
@@ -69,7 +80,13 @@ fn an_impure_import_disqualifies() {
 
 #[test]
 fn a_pure_import_keeps_the_candidate_and_its_init_is_not_followed() {
-    let dep = unit("dep", &[("dep__init_body", &["js_set_alloc"]), ("dep__init", &["js_date_now"])]);
+    let dep = unit(
+        "dep",
+        &[
+            ("dep__init_body", &["js_set_alloc"]),
+            ("dep__init", &["js_date_now"]),
+        ],
+    );
     let user = unit(
         "user",
         &[
@@ -103,7 +120,14 @@ fn an_undeclared_entry_reached_through_a_closure_info_trips() {
     let a = unit(
         "a",
         &[
-            ("a__init_body", &["js_closure_alloc_singleton", "a_cb$info", "js_closure_call1"]),
+            (
+                "a__init_body",
+                &[
+                    "js_closure_alloc_singleton",
+                    "a_cb$info",
+                    "js_closure_call1",
+                ],
+            ),
             ("a_cb$info", &["a_cb"]),
             ("a_cb", &["js_fs_read_file_sync"]),
         ],
@@ -114,11 +138,20 @@ fn an_undeclared_entry_reached_through_a_closure_info_trips() {
 
 #[test]
 fn every_reached_entry_is_declared_or_the_module_trips() {
-    let a = unit("a", &[("a__init_body", &["js_set_add", "js_array_alloc", "js_os_platform", "js_eq"])]);
+    let a = unit(
+        "a",
+        &[(
+            "a__init_body",
+            &["js_set_add", "js_array_alloc", "js_os_platform", "js_eq"],
+        )],
+    );
     let v = solve(&[a], &declared);
     let a = verdict(&v, "a");
     for e in &a.entries {
-        assert!(declared(e).is_some() || a.reason.contains(e.as_str()), "{e} neither declared nor tripped");
+        assert!(
+            declared(e).is_some() || a.reason.contains(e.as_str()),
+            "{e} neither declared nor tripped"
+        );
     }
     assert!(!a.candidate);
 }
@@ -141,50 +174,113 @@ fn the_entry_is_not_a_candidate_and_a_deferred_module_is() {
 
 #[test]
 fn the_runner_calls_inits_in_order_and_names_every_root() {
-    let a = unit("a", &[("a__init_body", &[]), ("perry_global_a__3", &[]), ("perry_global_a__1", &[])]);
-    let b = unit("b", &[("b__init_body", &[]), ("perry_global_b__2", &[]), ("perry_global_b__2x", &[])]);
+    let a = unit(
+        "a",
+        &[
+            ("a__init_body", &[]),
+            ("perry_global_a__3", &[]),
+            ("perry_global_a__1", &[]),
+        ],
+    );
+    let b = unit(
+        "b",
+        &[
+            ("b__init_body", &[]),
+            ("perry_global_b__2", &[]),
+            ("perry_global_b__2x", &[]),
+        ],
+    );
     let ll = runner_ll(&[a, b], &["b".into(), "a".into()]);
-    let bi = ll.find("call void @js_cteval_run(ptr @b__init, ptr @perry_cteval_mod_0, i64 1)").unwrap();
-    let ai = ll.find("call void @js_cteval_run(ptr @a__init, ptr @perry_cteval_mod_1, i64 1)").unwrap();
+    let bi = ll
+        .find("call void @js_cteval_run(ptr @b__init, ptr @perry_cteval_mod_0, i64 1)")
+        .unwrap();
+    let ai = ll
+        .find("call void @js_cteval_run(ptr @a__init, ptr @perry_cteval_mod_1, i64 1)")
+        .unwrap();
     assert!(bi < ai, "{ll}");
-    assert!(ll.contains("[3 x ptr] [ptr @perry_global_b__2, ptr @perry_global_a__1, ptr @perry_global_a__3]"), "{ll}");
-    assert!(ll.contains("call void @js_cteval_cut(ptr @perry_cteval_roots, i64 3"), "{ll}");
+    assert!(
+        ll.contains(
+            "[3 x ptr] [ptr @perry_global_b__2, ptr @perry_global_a__1, ptr @perry_global_a__3]"
+        ),
+        "{ll}"
+    );
+    assert!(
+        ll.contains("call void @js_cteval_cut(ptr @perry_cteval_roots, i64 3"),
+        "{ll}"
+    );
     assert!(ll.contains("b\\09perry_global_b__2\\0A"), "{ll}");
 }
 
 #[test]
 fn llvm_intrinsics_are_pure_and_dispatch_is_gated_at_run_time() {
-    let a = unit("a", &[("a__init_body", &["llvm.threadlocal.address.p0", "llvm.memcpy.p0.p0.i64", "memset"])]);
+    let a = unit(
+        "a",
+        &[(
+            "a__init_body",
+            &[
+                "llvm.threadlocal.address.p0",
+                "llvm.memcpy.p0.p0.i64",
+                "memset",
+            ],
+        )],
+    );
     assert!(verdict(&solve(&[a], &declared), "a").candidate);
     // A dispatch entry is allowed: the runner link wraps it with the gate.
-    assert_eq!(declared("js_native_call_method_by_id"), Some(Class::Dispatch));
+    assert_eq!(
+        declared("js_native_call_method_by_id"),
+        Some(Class::Dispatch)
+    );
     assert!(dispatch_entries().contains(&"js_native_call_method_by_id"));
     let b = unit("b", &[("b__init_body", &["js_native_call_method_by_id"])]);
     assert!(verdict(&solve(&[b], &declared), "b").candidate);
     // Entries that run getters with no gate stay undeclared.
     let c = unit("c", &[("c__init_body", &["js_object_get_field_slow"])]);
-    assert_eq!(verdict(&solve(&[c], &declared), "c").reason, "trip:js_object_get_field_slow");
+    assert_eq!(
+        verdict(&solve(&[c], &declared), "c").reason,
+        "trip:js_object_get_field_slow"
+    );
 }
 
 #[test]
 fn the_runner_declares_the_pure_builtins_to_the_gate() {
     let pure = pure_builtins();
-    for b in ["Array.prototype.push", "Set.prototype.add", "%TypedArray%.prototype.fill"] {
+    for b in [
+        "Array.prototype.push",
+        "Set.prototype.add",
+        "%TypedArray%.prototype.fill",
+    ] {
         assert!(pure.contains(&b), "{pure:?}");
     }
     let infos = pure_builtin_infos();
     assert_eq!(infos.len(), pure.len());
-    assert!(infos.iter().all(|i| i.starts_with("perry_fn_info_")), "{infos:?}");
+    assert!(
+        infos.iter().all(|i| i.starts_with("perry_fn_info_")),
+        "{infos:?}"
+    );
     let a = unit("a", &[("a__init_body", &[]), ("perry_global_a__1", &[])]);
     let ll = runner_ll(&[a], &["a".into()]);
     assert!(ll.contains(&format!("[{} x ptr]", infos.len())), "{ll}");
-    let d = ll.find("call void @js_cteval_declare(ptr @perry_cteval_pure").unwrap();
+    let d = ll
+        .find("call void @js_cteval_declare(ptr @perry_cteval_pure")
+        .unwrap();
     assert!(d < ll.find("call void @js_cteval_run(").unwrap(), "{ll}");
 }
 
 #[test]
 fn compiler_data_is_static_and_runtime_data_trips() {
-    let mut a = unit("a", &[("a__init_body", &["perry_class_keys_packed_a__0", "js_runtime_table"])]);
-    a.data = vec!["perry_class_keys_packed_a__0".into(), "js_runtime_table".into()];
-    assert_eq!(verdict(&solve(&[a], &declared), "a").reason, "trip:js_runtime_table");
+    let mut a = unit(
+        "a",
+        &[(
+            "a__init_body",
+            &["perry_class_keys_packed_a__0", "js_runtime_table"],
+        )],
+    );
+    a.data = vec![
+        "perry_class_keys_packed_a__0".into(),
+        "js_runtime_table".into(),
+    ];
+    assert_eq!(
+        verdict(&solve(&[a], &declared), "a").reason,
+        "trip:js_runtime_table"
+    );
 }

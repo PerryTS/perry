@@ -4835,7 +4835,11 @@ impl Model {
         if new && !matches!(act, ChainAct::Lookup { .. }) {
             match key {
                 Key::Any(_) => self.visits_any.push((t, origin, key, act)),
-                Key::Named(a) => self.visits_named.entry(a).or_default().push((t, origin, act)),
+                Key::Named(a) => self
+                    .visits_named
+                    .entry(a)
+                    .or_default()
+                    .push((t, origin, act)),
             }
         }
         new

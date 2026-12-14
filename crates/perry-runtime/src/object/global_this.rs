@@ -47,6 +47,7 @@ mod math_namespace;
 
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod browser_constructor;
+mod function_intrinsic;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_array_intrinsics;
 #[cfg(feature = "native-host-objects")]
@@ -79,7 +80,6 @@ pub(crate) mod host_reflect_intrinsics;
 pub(crate) mod host_regexp_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_string_intrinsics;
-mod function_intrinsic;
 pub(crate) use function_intrinsic::ensure_function_intrinsics;
 mod object_intrinsic;
 pub(super) mod phase_rows;
@@ -195,13 +195,12 @@ pub use generator_state::{js_generator_create, js_generator_result, js_generator
 pub use install_static::js_promise_static_function_value;
 pub(crate) use install_static::{
     builtin_species_getter_thunk, create_builtin_method, create_builtin_rest_method,
-    install_atomics_namespace_members,
-    install_builtin_constructor_statics, install_builtin_species_accessor,
-    install_constructor_static, install_noop_proto_methods, install_proto_method,
-    install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_captures,
-    install_proto_method_rest_with_length, subtle_crypto_decapsulate_bits_thunk,
-    subtle_crypto_decapsulate_key_thunk, subtle_crypto_encapsulate_bits_thunk,
-    subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
+    install_atomics_namespace_members, install_builtin_constructor_statics,
+    install_builtin_species_accessor, install_constructor_static, install_noop_proto_methods,
+    install_proto_method, install_proto_method_alias, install_proto_method_rest,
+    install_proto_method_rest_with_captures, install_proto_method_rest_with_length,
+    subtle_crypto_decapsulate_bits_thunk, subtle_crypto_decapsulate_key_thunk,
+    subtle_crypto_encapsulate_bits_thunk, subtle_crypto_encapsulate_key_thunk, ConstructorStatics,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use math_temporal::install_temporal_namespace;
@@ -216,9 +215,10 @@ pub(crate) use object_intrinsic::{
     object_prototype_intrinsic_bits,
 };
 pub(crate) use populate::{
-    birth_lazy_family, birth_unborn_family_of, birth_without_realm_global, bind_without_realm_global, namespace_without_realm_global, default_prepare_stack_trace_func_ptr,
-    populate_global_this_builtins, populate_realm_core, populate_realm_rest,
-    is_unborn_lazy_constructor, scan_error_constructor_root_mut, unborn_declared_statics_of, RealmPhases,
+    bind_without_realm_global, birth_lazy_family, birth_unborn_family_of,
+    birth_without_realm_global, default_prepare_stack_trace_func_ptr, is_unborn_lazy_constructor,
+    namespace_without_realm_global, populate_global_this_builtins, populate_realm_core,
+    populate_realm_rest, scan_error_constructor_root_mut, unborn_declared_statics_of, RealmPhases,
     ERROR_CONSTRUCTOR_PTR,
 };
 pub(crate) use proto_methods::{

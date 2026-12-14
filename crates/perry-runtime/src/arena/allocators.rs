@@ -83,8 +83,12 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
             arena.note_allocation(offset.saturating_sub(arena.blocks[current].offset), false);
             super::alloc_sample::note_inline_sync(arena.blocks[current].offset, offset);
             arena.blocks[current].offset = offset;
-            if quantum_tripped(offset, size, (*inline_ptr).size, arena.blocks[current].bump_end)
-            {
+            if quantum_tripped(
+                offset,
+                size,
+                (*inline_ptr).size,
+                arena.blocks[current].bump_end,
+            ) {
                 crate::gc::gc_assist_quantum_trip();
             }
         }

@@ -15,10 +15,10 @@
 //! drops both (`SATB_LOG_SABOTAGED` and `SKIP_WEAK_HIT_SHADE`, set around the
 //! birth only) and shows the list lost at sweep entry.
 
+use super::super::barrier::satb::SATB_LOG_SABOTAGED;
 use super::super::*;
 use super::support::*;
 use crate::object::alloc::{js_object_alloc_literal_key_attrs, js_object_literal_store_accessor};
-use super::super::barrier::satb::SATB_LOG_SABOTAGED;
 use crate::object::canonical_keys::SKIP_WEAK_HIT_SHADE;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -101,7 +101,10 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             promote_young_space_for_tests();
             let list = keys_addr((*root & POINTER_MASK) as *const _);
             assert_ne!(list, 0, "premise: the first birth has a key list");
-            assert!(!crate::arena::pointer_in_nursery(list), "premise: the list is old");
+            assert!(
+                !crate::arena::pointer_in_nursery(list),
+                "premise: the list is old"
+            );
             *root = crate::value::TAG_UNDEFINED;
 
             crate::weakref::test_support::clear_weak_holders();
@@ -139,10 +142,20 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             {
                 state.step(GcWorkBudget::bounded(1));
                 steps += 1;
-                assert!(steps < 200_000, "premise: weak processing was never reached");
+                assert!(
+                    steps < 200_000,
+                    "premise: weak processing was never reached"
+                );
             }
-            assert_ne!(gc_birth_extra_flags() & GC_FLAG_MARKED, 0, "premise: the cycle births black");
-            assert!(!is_marked(list), "premise: nothing reaches the old list strongly");
+            assert_ne!(
+                gc_birth_extra_flags() & GC_FLAG_MARKED,
+                0,
+                "premise: the cycle births black"
+            );
+            assert!(
+                !is_marked(list),
+                "premise: nothing reaches the old list strongly"
+            );
 
             // THE SUBJECT: the post-remark birth with fresh accessor closures.
             if sabotaged {
@@ -152,7 +165,11 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             let obj = birth();
             SATB_LOG_SABOTAGED.with(|s| s.set(false));
             SKIP_WEAK_HIT_SHADE.with(|s| s.set(false));
-            assert_eq!(keys_addr(obj), list, "premise: the birth reuses the published list");
+            assert_eq!(
+                keys_addr(obj),
+                list,
+                "premise: the birth reuses the published list"
+            );
             *root = ptr_bits(obj as usize);
             let undefined = f64::from_bits(crate::value::TAG_UNDEFINED);
             let get_x = closure(crate::fn_info!(get_capture, 0), 7.0);
@@ -173,7 +190,10 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             while state.phase() != GcCyclePhase::Sweep {
                 state.step(GcWorkBudget::bounded(1));
                 steps += 1;
-                assert!(steps < 200_000, "premise: the cycle never reached its sweep");
+                assert!(
+                    steps < 200_000,
+                    "premise: the cycle never reached its sweep"
+                );
             }
             state.step(GcWorkBudget::bounded(1));
             let survived = is_marked(list);
@@ -187,7 +207,10 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
                 }
                 let attrs = crate::object::key_attrs::keys_attrs(list as *const _);
                 assert!(!attrs.is_null(), "premise: the list carries attributes");
-                assert!(is_marked(attrs as usize), "the list's attributes are traced");
+                assert!(
+                    is_marked(attrs as usize),
+                    "the list's attributes are traced"
+                );
             }
             let _ = state.run_to_completion();
             if !survived {
@@ -202,7 +225,11 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             assert_eq!(get(obj, "y"), 9.0f64.to_bits(), "the getter-only key runs");
             assert_eq!(get(obj, "d"), DATA, "the data key reads back");
             crate::object::js_object_set_field_by_name(obj, key("x"), 5.0);
-            assert_eq!(SET_SEEN.load(Ordering::SeqCst), 5.0f64.to_bits(), "the setter runs");
+            assert_eq!(
+                SET_SEEN.load(Ordering::SeqCst),
+                5.0f64.to_bits(),
+                "the setter runs"
+            );
             let objv = crate::value::js_nanbox_pointer(obj as i64);
             let dx1 = crate::object::js_object_get_own_property_descriptor(objv, key_value("x"));
             let dx2 = crate::object::js_object_get_own_property_descriptor(objv, key_value("x"));
@@ -215,11 +242,22 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
             assert!(crate::JSValue::from_bits(g).is_pointer(), "x has a getter");
             assert!(crate::JSValue::from_bits(s).is_pointer(), "x has a setter");
             assert_ne!(g, s, "the getter and setter are distinct closures");
-            assert_eq!((g, s), (get(dx2, "get"), get(dx2, "set")), "get/set identity is stable");
+            assert_eq!(
+                (g, s),
+                (get(dx2, "get"), get(dx2, "set")),
+                "get/set identity is stable"
+            );
             let dy = crate::object::js_object_get_own_property_descriptor(objv, key_value("y"));
             let dy = (dy.to_bits() & POINTER_MASK) as *const crate::object::ObjectHeader;
-            assert!(crate::JSValue::from_bits(get(dy, "get")).is_pointer(), "y has a getter");
-            assert_eq!(get(dy, "set"), crate::value::TAG_UNDEFINED, "y has no setter");
+            assert!(
+                crate::JSValue::from_bits(get(dy, "get")).is_pointer(),
+                "y has a getter"
+            );
+            assert_eq!(
+                get(dy, "set"),
+                crate::value::TAG_UNDEFINED,
+                "y has no setter"
+            );
             assert_eq!(get(dy, "enumerable"), crate::value::TAG_TRUE);
             let dd = crate::object::js_object_get_own_property_descriptor(objv, key_value("d"));
             let dd = (dd.to_bits() & POINTER_MASK) as *const crate::object::ObjectHeader;
@@ -235,7 +273,10 @@ fn literal_birth_after_remark(sabotaged: bool) -> bool {
 
 #[test]
 fn a_post_remark_accessor_literal_keeps_its_published_key_list() {
-    assert!(literal_birth_after_remark(false), "the shaded key list survived the full");
+    assert!(
+        literal_birth_after_remark(false),
+        "the shaded key list survived the full"
+    );
 }
 
 #[test]

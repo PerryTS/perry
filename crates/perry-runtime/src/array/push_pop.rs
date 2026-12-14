@@ -312,8 +312,8 @@ unsafe fn grow_backing_unguarded<const MAY_COLLECT: bool>(
         // rewrites (`gc::image_cells::install_image_forwarding`), so a young
         // target is as safe behind it as behind any remembered image slot.
         let source_generation = crate::arena::classify_heap_generation(arr as usize);
-        let source_is_image = growth::growth_stub_source(arr as usize)
-            == growth::GrowthStubSource::Image;
+        let source_is_image =
+            growth::growth_stub_source(arr as usize) == growth::GrowthStubSource::Image;
         let source_requires_old_target = !source_is_image
             && ((*old_header).gc_flags & gc::GC_FLAG_TENURED != 0
                 || !matches!(source_generation, crate::arena::HeapGeneration::Nursery));

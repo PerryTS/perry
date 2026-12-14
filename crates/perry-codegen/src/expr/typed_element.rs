@@ -226,9 +226,7 @@ pub(crate) fn emit_hoisted_owner(
     let some_end = ctx.block().label.clone();
     ctx.block().br(&join_l);
     ctx.current_block = join;
-    let data = ctx
-        .block()
-        .phi(I64, &[(&base, &some_end), ("0", &from)]);
+    let data = ctx.block().phi(I64, &[(&base, &some_end), ("0", &from)]);
     HoistedOwner {
         kind,
         len,
@@ -689,7 +687,12 @@ fn emit_admitted_address(
 /// An integer-kind element at `ptr`, sign- or zero-extended to `wide`
 /// (`I32` or `I64`). A Uint32 element read as `I32` keeps its bits: ToInt32
 /// of it is exactly those bits, and `>>> 0` reads them back unsigned.
-fn emit_int_lane(blk: &mut crate::block::LlBlock, ptr: &str, kind: u8, wide: crate::types::LlvmType) -> String {
+fn emit_int_lane(
+    blk: &mut crate::block::LlBlock,
+    ptr: &str,
+    kind: u8,
+    wide: crate::types::LlvmType,
+) -> String {
     let ty = match width_shift(kind) {
         0 => I8,
         1 => I16,

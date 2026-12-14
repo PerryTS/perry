@@ -779,8 +779,7 @@ mod proto_image {
                     None,
                 );
                 (*attrs).words[i] = previous;
-                (*list).slots[1 + i] =
-                    crate::JSValue::string_ptr(atom.string.cast_mut()).bits();
+                (*list).slots[1 + i] = crate::JSValue::string_ptr(atom.string.cast_mut()).bits();
             }
             (*list).slots[0] = crate::value::POINTER_TAG
                 | (std::ptr::addr_of_mut!((*attrs).arr) as u64 & crate::value::POINTER_MASK);
@@ -870,9 +869,18 @@ fn an_image_prototype_key_list_is_the_list_the_keys_compute() {
         crate::test_support::bootstrap_test_thread();
         let cell = proto_image::list() as usize;
         let expected = vec![
-            (b"constructor".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
-            (b"next".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
-            (b"return".to_vec(), crate::object::key_attrs::ENTRY_NON_ENUMERABLE),
+            (
+                b"constructor".to_vec(),
+                crate::object::key_attrs::ENTRY_NON_ENUMERABLE,
+            ),
+            (
+                b"next".to_vec(),
+                crate::object::key_attrs::ENTRY_NON_ENUMERABLE,
+            ),
+            (
+                b"return".to_vec(),
+                crate::object::key_attrs::ENTRY_NON_ENUMERABLE,
+            ),
         ];
         unsafe {
             // A declaration whose source order disagrees with the cell never

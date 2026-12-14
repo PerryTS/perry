@@ -75,15 +75,15 @@ mod declaration_keys_tests;
 #[cfg(test)]
 #[path = "lazy_family_tests.rs"]
 mod lazy_family_tests;
-#[cfg(test)]
-#[path = "unborn_call_tests.rs"]
-mod unborn_call_tests;
-#[cfg(test)]
-#[path = "two_phase_tests.rs"]
-mod two_phase_tests;
 #[cfg(all(test, feature = "native-host-objects"))]
 #[path = "lazy_host_birth_tests.rs"]
 mod lazy_host_birth_tests;
+#[cfg(test)]
+#[path = "two_phase_tests.rs"]
+mod two_phase_tests;
+#[cfg(test)]
+#[path = "unborn_call_tests.rs"]
+mod unborn_call_tests;
 
 #[cfg(test)]
 #[path = "global_slot_tests.rs"]
@@ -313,7 +313,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         let name = b"globalThis";
         let key = super::global_name_key(name);
         let value = crate::value::js_nanbox_pointer(singleton() as i64);
-        bind_global(singleton(), on_layout, key, value, b"globalThis", super::super::PropertyAttrs::new(true, false, true));
+        bind_global(
+            singleton(),
+            on_layout,
+            key,
+            value,
+            b"globalThis",
+            super::super::PropertyAttrs::new(true, false, true),
+        );
     }
     if phases.core() {
         // #4511: Node exposes the global object as `global` too
@@ -323,7 +330,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         let name = b"global";
         let key = super::global_name_key(name);
         let value = crate::value::js_nanbox_pointer(singleton() as i64);
-        bind_global(singleton(), on_layout, key, value, b"global", super::super::PropertyAttrs::new(true, true, true));
+        bind_global(
+            singleton(),
+            on_layout,
+            key,
+            value,
+            b"global",
+            super::super::PropertyAttrs::new(true, true, true),
+        );
     }
     // #2145: the shared `%TypedArray%` intrinsic is built by the first
     // typed-array birth (`birth_family`), not here: the typed arrays are
@@ -368,7 +382,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // `node:buffer` import) links both edges; this row only binds the
             // name. It still runs only with phase B: a realm whose phase B
             // never runs never mints Buffer and never births Uint8Array for it.
-            bind_global(singleton(), on_layout, name_key, ctor_value, name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+            bind_global(
+                singleton(),
+                on_layout,
+                name_key,
+                ctor_value,
+                name.as_bytes(),
+                super::super::PropertyAttrs::new(true, false, true),
+            );
             continue;
         }
         if name == "Object" {
@@ -378,7 +399,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             let (object_ctor, _) = object_intrinsics_for_realm(singleton());
             if !object_ctor.is_null() {
                 let name_key = super::global_name_key(b"Object");
-                bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(object_ctor as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+                bind_global(
+                    singleton(),
+                    on_layout,
+                    name_key,
+                    crate::value::js_nanbox_pointer(object_ctor as i64),
+                    name.as_bytes(),
+                    super::super::PropertyAttrs::new(true, false, true),
+                );
             }
             continue;
         }
@@ -391,7 +419,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             let ctor = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
             if ctor != 0 {
                 let name_key = super::global_name_key(b"Function");
-                bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(ctor as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+                bind_global(
+                    singleton(),
+                    on_layout,
+                    name_key,
+                    crate::value::js_nanbox_pointer(ctor as i64),
+                    name.as_bytes(),
+                    super::super::PropertyAttrs::new(true, false, true),
+                );
             }
             continue;
         }
@@ -407,7 +442,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
                     crate::web_storage::install_global_accessors(singleton());
                 }
                 let name_key = super::global_name_key(name.as_bytes());
-                bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(bound as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+                bind_global(
+                    singleton(),
+                    on_layout,
+                    name_key,
+                    crate::value::js_nanbox_pointer(bound as i64),
+                    name.as_bytes(),
+                    super::super::PropertyAttrs::new(true, false, true),
+                );
                 continue;
             }
         }
@@ -448,7 +490,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         }
         let name_bytes = name.as_bytes();
         let name_key = super::global_name_key(name_bytes);
-        bind_global(singleton(), on_layout, name_key, ctor_value, name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+        bind_global(
+            singleton(),
+            on_layout,
+            name_key,
+            ctor_value,
+            name.as_bytes(),
+            super::super::PropertyAttrs::new(true, false, true),
+        );
         super::super::native_module::publish_worker_messaging_constructor(
             singleton(),
             name,
@@ -660,7 +709,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         let name_bytes = name.as_bytes();
         let name_key = super::global_name_key(name_bytes);
         let fn_value = crate::value::js_nanbox_pointer(closure_ptr as i64);
-        bind_global(singleton(), on_layout, name_key, fn_value, name.as_bytes(), super::super::PropertyAttrs::new(true, enumerable, true));
+        bind_global(
+            singleton(),
+            on_layout,
+            name_key,
+            fn_value,
+            name.as_bytes(),
+            super::super::PropertyAttrs::new(true, enumerable, true),
+        );
         if owns_thread_entries {
             crate::array::note_realm_function(name, closure_ptr as usize);
         }
@@ -753,7 +809,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // slot can name it.
             super::super::builtin_namespace::seal_namespace_value(name, ns_value.to_bits());
         }
-        bind_global(singleton(), on_layout, name_key, ns_value, name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+        bind_global(
+            singleton(),
+            on_layout,
+            name_key,
+            ns_value,
+            name.as_bytes(),
+            super::super::PropertyAttrs::new(true, false, true),
+        );
     }
     // node:perf_hooks `performance` global: as in node, a replaceable
     // accessor (`get performance` / `set performance`, enumerable,
@@ -783,7 +846,14 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         let key = super::global_name_key(name);
         let value =
             super::super::native_module::bound_native_callable_export_value("perf_hooks", name);
-        bind_global(singleton(), on_layout, key, value, name.as_bytes(), ALL_ATTRS);
+        bind_global(
+            singleton(),
+            on_layout,
+            key,
+            value,
+            name.as_bytes(),
+            ALL_ATTRS,
+        );
     }
     // node: `class Performance extends EventTarget`. `Performance` inherits
     // EventTarget's statics, among them the `Symbol.for("nodejs.event_target")`
@@ -874,11 +944,25 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             let non_writable = super::super::PropertyAttrs::new(false, false, false);
             for (name, value) in [("NaN", f64::NAN), ("Infinity", f64::INFINITY)] {
                 let key = super::global_name_key(name);
-                bind_global(singleton(), on_layout, key, value, name.as_bytes(), non_writable);
+                bind_global(
+                    singleton(),
+                    on_layout,
+                    key,
+                    value,
+                    name.as_bytes(),
+                    non_writable,
+                );
             }
             let undef_key = super::global_name_key(b"undefined");
             let undef_val = f64::from_bits(crate::value::TAG_UNDEFINED);
-            bind_global(singleton(), on_layout, undef_key, undef_val, b"undefined", super::super::PropertyAttrs::new(false, false, false));
+            bind_global(
+                singleton(),
+                on_layout,
+                undef_key,
+                undef_val,
+                b"undefined",
+                super::super::PropertyAttrs::new(false, false, false),
+            );
         }
         // ECMA-262 §23.2.3.33: `%TypedArray%.prototype.toString` must be the
         // same function object as `Array.prototype.toString`. Alias it now that
@@ -913,7 +997,10 @@ fn install_performance_accessor(global: *mut ObjectHeader) {
         crate::fn_info!(#[realm("performance.<get>", provider = closure_alloc, capture = [undefined, undefined], effects = { returns(namespace("performance") | islot(callee, value)) })] export crate::object::global_this::ctor_thunks::global_this_performance_getter_thunk, 0; with_name("get performance"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
         2,
     ));
-    if getter.get_raw_mut_ptr::<crate::closure::ClosureHeader>().is_null() {
+    if getter
+        .get_raw_mut_ptr::<crate::closure::ClosureHeader>()
+        .is_null()
+    {
         return;
     }
     getter.with_mut_ptr(|p| {
@@ -1246,7 +1333,12 @@ pub(super) fn birth_family(
         if let Some(fill) = decl_fill {
             // R-DECL-FILL: `constructor` is the layout's first key.
             // SAFETY: position 0 of the newborn's own declared layout, once.
-            unsafe { fill.fill(crate::object::runtime_layouts::DECL_FILL_CONSTRUCTOR, ctor_value) };
+            unsafe {
+                fill.fill(
+                    crate::object::runtime_layouts::DECL_FILL_CONSTRUCTOR,
+                    ctor_value,
+                )
+            };
         } else {
             super::super::define_builtin_data_property(
                 proto_obj,
@@ -1680,7 +1772,10 @@ pub(crate) fn bind_without_realm_global(
 /// root); the global, when built, adopts it. Its address, or 0.
 pub(crate) fn namespace_without_realm_global(name: &str) -> usize {
     const IN_REST: u64 = super::phase_rows::rest_mask(GLOBAL_THIS_BUILTIN_NAMESPACES);
-    let Some(index) = GLOBAL_THIS_BUILTIN_NAMESPACES.iter().position(|n| *n == name) else {
+    let Some(index) = GLOBAL_THIS_BUILTIN_NAMESPACES
+        .iter()
+        .position(|n| *n == name)
+    else {
         return 0;
     };
     if IN_REST & (1 << index) != 0 {

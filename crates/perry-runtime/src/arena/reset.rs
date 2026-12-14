@@ -1163,12 +1163,7 @@ impl SurvivorArenaReclaimDeadBlocksState {
     ) -> Self {
         Self {
             state0: SurvivorArenaReclaimState::new(0, bases.survivor0, block_has_live, snapshots),
-            state1: SurvivorArenaReclaimState::new(
-                1,
-                bases.survivor1,
-                block_has_live,
-                snapshots,
-            ),
+            state1: SurvivorArenaReclaimState::new(1, bases.survivor1, block_has_live, snapshots),
             active: 0,
             stats: ArenaResetStats::default(),
         }

@@ -148,8 +148,7 @@ pub const fn colour_position(
     store_layout: bool,
 ) -> (bool, bool) {
     // The colour names the key stored at the colour slot inline.
-    if bit >= COLOUR_BITS || slot >= COLOUR_SLOTS || storage != slot || storage >= inline || !data
-    {
+    if bit >= COLOUR_BITS || slot >= COLOUR_SLOTS || storage != slot || storage >= inline || !data {
         return (false, false);
     }
     // An I32 lane's word is no JS value: a 2c arm never reads it.
@@ -166,22 +165,55 @@ mod tests {
     #[test]
     fn colour_position_truth_table() {
         // A data key at its slot, inline, Any lane.
-        assert_eq!(colour_position(3, 2, 2, 4, 0, false, true, true, true), (true, true));
+        assert_eq!(
+            colour_position(3, 2, 2, 4, 0, false, true, true, true),
+            (true, true)
+        );
         // Not stored by shape: read only.
-        assert_eq!(colour_position(3, 2, 2, 4, 0, false, true, true, false), (true, false));
-        assert_eq!(colour_position(3, 2, 2, 4, 0, false, true, false, true), (true, false));
+        assert_eq!(
+            colour_position(3, 2, 2, 4, 0, false, true, true, false),
+            (true, false)
+        );
+        assert_eq!(
+            colour_position(3, 2, 2, 4, 0, false, true, false, true),
+            (true, false)
+        );
         // F64 lane: read and store.
-        assert_eq!(colour_position(3, 2, 2, 4, 0b01, false, true, true, true), (true, true));
+        assert_eq!(
+            colour_position(3, 2, 2, 4, 0b01, false, true, true, true),
+            (true, true)
+        );
         // ConstFn lane: read, no store.
-        assert_eq!(colour_position(3, 2, 2, 4, LANE_SPECIAL, true, true, true, true), (true, false));
+        assert_eq!(
+            colour_position(3, 2, 2, 4, LANE_SPECIAL, true, true, true, true),
+            (true, false)
+        );
         // I32 lane: nothing.
-        assert_eq!(colour_position(3, 2, 2, 4, LANE_SPECIAL, false, true, true, true), (false, false));
+        assert_eq!(
+            colour_position(3, 2, 2, 4, LANE_SPECIAL, false, true, true, true),
+            (false, false)
+        );
         // Wrong slot, spilled, accessor/private, bit or slot out of range.
-        assert_eq!(colour_position(3, 2, 1, 4, 0, false, true, true, true), (false, false));
-        assert_eq!(colour_position(3, 4, 4, 4, 0, false, true, true, true), (false, false));
-        assert_eq!(colour_position(3, 2, 2, 4, 0, false, false, true, true), (false, false));
-        assert_eq!(colour_position(127, 2, 2, 4, 0, false, true, true, true), (false, false));
-        assert_eq!(colour_position(3, 256, 256, 300, 0, false, true, true, true), (false, false));
+        assert_eq!(
+            colour_position(3, 2, 1, 4, 0, false, true, true, true),
+            (false, false)
+        );
+        assert_eq!(
+            colour_position(3, 4, 4, 4, 0, false, true, true, true),
+            (false, false)
+        );
+        assert_eq!(
+            colour_position(3, 2, 2, 4, 0, false, false, true, true),
+            (false, false)
+        );
+        assert_eq!(
+            colour_position(127, 2, 2, 4, 0, false, true, true, true),
+            (false, false)
+        );
+        assert_eq!(
+            colour_position(3, 256, 256, 300, 0, false, true, true, true),
+            (false, false)
+        );
     }
 
     #[test]

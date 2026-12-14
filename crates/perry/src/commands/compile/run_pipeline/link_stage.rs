@@ -642,7 +642,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
 
     // CTEVAL: the runner's link wraps every `dispatch` entry with the
     // runtime's gate; the program's own link below does not.
-    let cteval_wrap = cteval.as_ref().map(|c| snap_image::ExtraLinkArgs::append(&c.wrap_args()));
+    let cteval_wrap = cteval
+        .as_ref()
+        .map(|c| snap_image::ExtraLinkArgs::append(&c.wrap_args()));
     // ... and links the runner's runtime archives, whose call funnels check
     // what runtime code calls (`Session::runner_libs`).
     let (first_runtime_lib, first_stdlib_lib) = match &cteval {
@@ -673,7 +675,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     snap_image::verify(&exe_path, &mut image_prep)?;
     if let Some(c) = &cteval {
         if c.explicit() {
-            eprintln!("[cteval] runner link {} ms", first_link.elapsed().as_millis());
+            eprintln!(
+                "[cteval] runner link {} ms",
+                first_link.elapsed().as_millis()
+            );
         }
         // The program's link: no gate wrappers, and the image unit (when a
         // module is imaged) replaces the imaged modules' globals and attach
@@ -708,7 +713,10 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
             )?;
         }
         if c.explicit() {
-            eprintln!("[cteval] program link {} ms", program_link.elapsed().as_millis());
+            eprintln!(
+                "[cteval] program link {} ms",
+                program_link.elapsed().as_millis()
+            );
         }
     }
 

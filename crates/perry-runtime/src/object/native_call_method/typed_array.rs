@@ -83,14 +83,12 @@ pub(crate) unsafe fn typed_array_method_tower(
         // never a method: `ta.length()` calls the Number the getter returns,
         // a TypeError (ECMA-262 7.3.14 Call). A member READ that reaches the
         // by-name dispatcher answers in `js_native_call_method_nullsafe`.
-        "length" => {
-            crate::error::js_throw_type_error_not_a_function(
-                std::ptr::null(),
-                0,
-                method_name.as_ptr(),
-                method_name.len(),
-            )
-        }
+        "length" => crate::error::js_throw_type_error_not_a_function(
+            std::ptr::null(),
+            0,
+            method_name.as_ptr(),
+            method_name.len(),
+        ),
         "at" => crate::typedarray_hook_slots::js_typed_array_at(ta, arg0()),
         "sort" => {
             // #2796: validate the comparator (function | undefined) before sorting.

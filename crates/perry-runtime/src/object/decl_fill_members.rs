@@ -22,7 +22,13 @@ fn fill(f: DeclFill, pos: u32, value: f64) {
 }
 
 /// A builtin method (`install_proto_method`'s function) at `pos`.
-pub(crate) fn method(f: DeclFill, pos: u32, name: &str, info: *const JsFunctionInfo, arity: u32) -> f64 {
+pub(crate) fn method(
+    f: DeclFill,
+    pos: u32,
+    name: &str,
+    info: *const JsFunctionInfo,
+    arity: u32,
+) -> f64 {
     let value = boxed(super::global_this::create_builtin_method(name, info, arity));
     fill(f, pos, value);
     value
@@ -30,7 +36,13 @@ pub(crate) fn method(f: DeclFill, pos: u32, name: &str, info: *const JsFunctionI
 
 /// A symbol-keyed builtin method named `name` (`"[Symbol.match]"`) at `pos`:
 /// the function the symbol installers make (name and length, no other bag).
-pub(crate) fn symbol_method(f: DeclFill, pos: u32, name: &str, info: *const JsFunctionInfo, arity: u32) {
+pub(crate) fn symbol_method(
+    f: DeclFill,
+    pos: u32,
+    name: &str,
+    info: *const JsFunctionInfo,
+    arity: u32,
+) {
     let _no_move = crate::gc::GcSuppressScope::new();
     let closure = crate::closure::js_closure_alloc(info, 0);
     if !closure.is_null() {
@@ -61,7 +73,9 @@ pub(crate) fn getter(f: DeclFill, pos: u32, key: &str, info: *const JsFunctionIn
         super::native_module::set_bound_native_closure_name(closure, &format!("get {key}"));
         super::native_module::set_builtin_closure_length(closure as usize, 0);
         match style {
-            Getter::Web => super::native_module::set_builtin_closure_non_constructable(closure as usize),
+            Getter::Web => {
+                super::native_module::set_builtin_closure_non_constructable(closure as usize)
+            }
             Getter::Ecma => {
                 for k in ["name", "length"] {
                     super::set_builtin_property_attrs(
@@ -84,5 +98,9 @@ pub(crate) fn getter(f: DeclFill, pos: u32, key: &str, info: *const JsFunctionIn
 /// A string data value at `pos` (a `@@toStringTag`, `Error.prototype.name`).
 pub(crate) fn string(f: DeclFill, pos: u32, text: &str) {
     let s = crate::string::js_string_from_bytes(text.as_ptr(), text.len() as u32);
-    fill(f, pos, f64::from_bits(crate::js_nanbox_string(s as i64).to_bits()));
+    fill(
+        f,
+        pos,
+        f64::from_bits(crate::js_nanbox_string(s as i64).to_bits()),
+    );
 }

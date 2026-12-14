@@ -14,7 +14,11 @@ console.log(r.a, r.b, r.c, r.d);
 #[test]
 fn writable_getters_of_stdout_read_their_declared_results() {
     let pf = facts(SRC);
-    for (f, want) in [("a", prim::TRUE | prim::FALSE), ("b", prim::TRUE | prim::FALSE), ("c", prim::NUM)] {
+    for (f, want) in [
+        ("a", prim::TRUE | prim::FALSE),
+        ("b", prim::TRUE | prim::FALSE),
+        ("c", prim::NUM),
+    ] {
         let v = field(tmpl(&pf, "R"), f).kind.clone();
         assert!(!v.top && v.funcs == 0 && v.objs.is_empty(), "{f}: {v:?}");
         assert!(v.prims & want != 0, "{f}: {v:?}");

@@ -280,7 +280,9 @@ fn stream_constructor_member(bucket: &str, module: &str, property: &str) -> Opti
 /// The body of one `node:stream` export: the export calls its own member
 /// directly, so the export's body names nothing but that member.
 fn stream_export_invoke(module: &str, property: &str) -> String {
-    let arg = |n: usize| format!("(if len > {n} && !args.is_null() {{ *args.add({n}) }} else {{ f64::from_bits(crate::value::TAG_UNDEFINED) }})");
+    let arg = |n: usize| {
+        format!("(if len > {n} && !args.is_null() {{ *args.add({n}) }} else {{ f64::from_bits(crate::value::TAG_UNDEFINED) }})")
+    };
     let pack = "{ let mut arr = crate::array::js_array_alloc(len as u32); for i in 0..len { arr = crate::array::js_array_push_f64(arr, *args.add(i)); } arr }";
     let undefined = "f64::from_bits(crate::value::TAG_UNDEFINED)".to_string();
     if module != "stream" {

@@ -174,7 +174,10 @@ fn local_scanner_ir(rebind: bool) -> String {
     };
     let mut body = vec![local_t];
     if rebind {
-        body.push(Stmt::Expr(Expr::LocalSet(3, Box::new(Expr::String("x".into())))));
+        body.push(Stmt::Expr(Expr::LocalSet(
+            3,
+            Box::new(Expr::String("x".into())),
+        )));
     }
     body.push(Stmt::Expr(Expr::Call {
         byte_end: 0,

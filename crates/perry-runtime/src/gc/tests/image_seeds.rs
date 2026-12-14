@@ -264,11 +264,18 @@ fn an_object_born_from_the_cell_keeps_its_identity_through_collections() {
         gc_collect_minor();
         gc_collect_full_mark_sweep_with_trigger(trigger());
     }
-    let keys = unsafe {
-        crate::object::object_keys(obj.get_raw_mut_ptr::<crate::object::ObjectHeader>())
-    };
-    assert_eq!(keys.arr() as u64, list as u64, "the object's list is the cell");
-    assert_eq!(seed.record_keys(), list as u64, "the record's list is the cell");
+    let keys =
+        unsafe { crate::object::object_keys(obj.get_raw_mut_ptr::<crate::object::ObjectHeader>()) };
+    assert_eq!(
+        keys.arr() as u64,
+        list as u64,
+        "the object's list is the cell"
+    );
+    assert_eq!(
+        seed.record_keys(),
+        list as u64,
+        "the record's list is the cell"
+    );
     assert_eq!(by_names(&[b"value", b"done"]), list as u64);
 }
 
@@ -339,7 +346,10 @@ fn cell_bytes() -> Vec<u8> {
 }
 
 fn assert_cell_untouched(before: &[u8], what: &str) {
-    assert!(cell_bytes() == before, "the image list cell changed: {what}");
+    assert!(
+        cell_bytes() == before,
+        "the image list cell changed: {what}"
+    );
 }
 
 /// The seeded `{value, done}` parent as the trie names it.
@@ -375,17 +385,26 @@ unsafe fn mutate_the_seeded_list(
     children.push(ck::extend_slot(&proof, parent, Appended::Slot(symbol), 0));
     assert_cell_untouched(before, "a Symbol key was appended");
     children.push(ck::extend_key_with_entry(&proof, parent, heap_key, 1));
-    assert_cell_untouched(before, "a key with a non-default attribute entry was appended");
+    assert_cell_untouched(
+        before,
+        "a key with a non-default attribute entry was appended",
+    );
     gc_collect_minor();
     gc_collect_full_mark_sweep_with_trigger(trigger());
     gc_collect_minor();
     assert_cell_untouched(before, "a minor and a full collection ran");
     let view = parent.view();
     children.push(ck::rebuild_removing(&proof, view, 0));
-    children.push(ck::rebuild_with_entries(&proof, view, 0, |_, _, entry| entry | 1));
+    children.push(ck::rebuild_with_entries(&proof, view, 0, |_, _, entry| {
+        entry | 1
+    }));
     assert_cell_untouched(before, "a key was removed and attributes redefined");
     for child in &children {
-        assert_ne!(child.as_ptr(), list, "a write answered the image cell itself");
+        assert_ne!(
+            child.as_ptr(),
+            list,
+            "a write answered the image cell itself"
+        );
         assert!(
             !crate::value::addr_class::realm::is_image_object(child.as_ptr() as usize),
             "a run-time list lives on the heap"
@@ -394,7 +413,11 @@ unsafe fn mutate_the_seeded_list(
     gc_collect_full_mark_sweep_with_trigger(trigger());
     gc_collect_minor();
     assert_cell_untouched(before, "a second minor and full collection ran");
-    assert_eq!(seeded_parent(list).as_ptr(), list, "the seed's list is still the cell");
+    assert_eq!(
+        seeded_parent(list).as_ptr(),
+        list,
+        "the seed's list is still the cell"
+    );
 }
 
 #[test]
@@ -499,7 +522,10 @@ fn born_seed_rows_are_the_nodes_a_walk_of_their_keys_reaches() {
     let (born, published, walked) = born_seed_rows_walk(None);
     assert!(born, "a fresh trie takes the rows once");
     assert!(published, "the seed's keys are its cell on its born node");
-    assert!(walked, "a walk of the same keys reaches the born nodes and mints none");
+    assert!(
+        walked,
+        "a walk of the same keys reaches the born nodes and mints none"
+    );
 }
 
 /// Twin: a birth that does not enter the rows' edges leaves the walk to mint
@@ -509,7 +535,10 @@ fn sabotaged_birth_without_edges_lets_a_walk_mint_a_second_list() {
     let (_, _, walked) = born_seed_rows_walk(Some(
         crate::object::canonical_keys::NodeRowSabotage::BirthSkipsEdges,
     ));
-    assert!(!walked, "the twin must go red: without edges the walk mints its own list");
+    assert!(
+        !walked,
+        "the twin must go red: without edges the walk mints its own list"
+    );
 }
 
 /// SEEDLINK S3: the `{value, done}` seed's record born from its image row
@@ -517,9 +546,7 @@ fn sabotaged_birth_without_edges_lets_a_walk_mint_a_second_list() {
 /// the verifier's difference (`None`: the born record is the computed one,
 /// indexed and in its family), and whether an intern of the same facts
 /// returns the born word without minting.
-fn born_seed_record(
-    sabotage: Option<shapes::SeedRecordSabotage>,
-) -> (Option<&'static str>, bool) {
+fn born_seed_record(sabotage: Option<shapes::SeedRecordSabotage>) -> (Option<&'static str>, bool) {
     use crate::codegen_abi::{
         PerrySeedImageEntryV2, PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN,
         SEED_RECORD_IMAGED,
@@ -554,7 +581,17 @@ fn born_seed_record(
         node: 1,
         flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
         facts: f::integrity_facts_key(
-            f::facts_finish(f::facts_fold_scalars(f::list_identity(2, 0), 2, 2, 0, 0, 0, 0, 0, 0)),
+            f::facts_finish(f::facts_fold_scalars(
+                f::list_identity(2, 0),
+                2,
+                2,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            )),
             0,
         ),
         // A bit this agent did not seed: birth must drop it.
@@ -584,8 +621,14 @@ fn born_seed_record(
 #[test]
 fn born_seed_records_are_the_computed_records() {
     let (differs, interned) = born_seed_record(None);
-    assert_eq!(differs, None, "the born record is the computed one, indexed, in its family");
-    assert!(interned, "an intern of the seed's facts returns the born word");
+    assert_eq!(
+        differs, None,
+        "the born record is the computed one, indexed, in its family"
+    );
+    assert!(
+        interned,
+        "an intern of the seed's facts returns the born word"
+    );
 }
 
 /// Twin: a record born outside the exact-facts index lets an intern of the
@@ -594,7 +637,10 @@ fn born_seed_records_are_the_computed_records() {
 fn sabotaged_record_birth_without_the_facts_index_lets_an_intern_mint_a_second_word() {
     let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::SkipFactsIndex));
     assert_eq!(differs, Some("exact-facts index"));
-    assert!(!interned, "the twin must go red: the intern mints its own word");
+    assert!(
+        !interned,
+        "the twin must go red: the intern mints its own word"
+    );
 }
 
 /// Twin: a row bit the agent did not seed, kept, is a colour the record's
@@ -602,7 +648,11 @@ fn sabotaged_record_birth_without_the_facts_index_lets_an_intern_mint_a_second_w
 #[test]
 fn sabotaged_record_birth_keeping_unseeded_colours_differs_from_the_computed_record() {
     let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours));
-    assert_eq!(differs, Some("record fields"), "the twin must go red: the masks differ");
+    assert_eq!(
+        differs,
+        Some("record fields"),
+        "the twin must go red: the masks differ"
+    );
 }
 
 /// Twin: a record indexed under another facts key is not found by its own.
@@ -621,7 +671,9 @@ fn band_for(
     rows: &[crate::codegen_abi::PerryTrieNodeImageV2],
     published: &[Option<bool>],
 ) -> &'static crate::codegen_abi::PerryStaticBandV1 {
-    use crate::codegen_abi::{PerryBandEdgeV1, PerryBandNodeV1, PerryStaticBandV1, SEED_IMAGE_NO_NODE};
+    use crate::codegen_abi::{
+        PerryBandEdgeV1, PerryBandNodeV1, PerryStaticBandV1, SEED_IMAGE_NO_NODE,
+    };
     use perry_abi::facts::{edge_slot_hash, NO_NODE};
     let mut nodes = vec![PerryBandNodeV1 {
         addr: std::ptr::null(),
@@ -640,7 +692,11 @@ fn band_for(
     let (mut count, mut words) = (0u32, 0u64);
     for (i, row) in rows.iter().enumerate() {
         let id = i as u32 + 1;
-        let parent = if row.parent == SEED_IMAGE_NO_NODE { 0 } else { row.parent + 1 };
+        let parent = if row.parent == SEED_IMAGE_NO_NODE {
+            0
+        } else {
+            row.parent + 1
+        };
         let key = (parent, row.edge_hash);
         let next = match heads.iter_mut().find(|h| h.0 == key) {
             Some(h) => std::mem::replace(&mut h.1, id),
@@ -678,7 +734,11 @@ fn band_for(
         while edges[at].head != NO_NODE {
             at = (at + 1) & (cap - 1);
         }
-        edges[at] = PerryBandEdgeV1 { edge_hash: key.1, parent: key.0, head };
+        edges[at] = PerryBandEdgeV1 {
+            edge_hash: key.1,
+            parent: key.0,
+            head,
+        };
     }
     Box::leak(Box::new(PerryStaticBandV1 {
         fingerprint: perry_abi::static_band_fingerprint(),
@@ -693,7 +753,10 @@ fn band_for(
 }
 
 /// The `{value, done}` rows of [`born_seed_rows_walk`], and the list.
-fn value_done_rows() -> (*mut ArrayHeader, [crate::codegen_abi::PerryTrieNodeImageV2; 2]) {
+fn value_done_rows() -> (
+    *mut ArrayHeader,
+    [crate::codegen_abi::PerryTrieNodeImageV2; 2],
+) {
     use crate::codegen_abi::{PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE};
     let list = image_list([0, 1]);
     let k = keys();
@@ -717,7 +780,10 @@ fn value_done_rows() -> (*mut ArrayHeader, [crate::codegen_abi::PerryTrieNodeIma
 }
 
 /// Adopt the `{value, done}` band into this thread's fresh trie.
-fn adopt_value_done() -> (*mut ArrayHeader, [crate::codegen_abi::PerryTrieNodeImageV2; 2]) {
+fn adopt_value_done() -> (
+    *mut ArrayHeader,
+    [crate::codegen_abi::PerryTrieNodeImageV2; 2],
+) {
     use crate::object::canonical_keys as ck;
     crate::test_support::bootstrap_test_thread();
     let (list, rows) = value_done_rows();
@@ -749,7 +815,10 @@ fn an_adopted_band_is_the_trie_in_place_and_moves_to_the_heap_when_it_grows() {
     let (list, _) = adopt_value_done();
     assert_eq!(ck::band::band_storage_is_image(), (true, true));
     assert_eq!(ck::band::band_nodes(), 2);
-    assert!(walks_to(list), "a walk reaches the band's published node and mints none");
+    assert!(
+        walks_to(list),
+        "a walk reaches the band's published node and mints none"
+    );
     for i in 0..64 {
         let name = format!("band_growth_{i}");
         by_names(&[name.as_bytes()]);
@@ -759,7 +828,10 @@ fn an_adopted_band_is_the_trie_in_place_and_moves_to_the_heap_when_it_grows() {
         (false, false),
         "minting past the band's capacity moves both tables to the heap"
     );
-    assert!(walks_to(list), "after the move the band's nodes are still found");
+    assert!(
+        walks_to(list),
+        "after the move the band's nodes are still found"
+    );
 }
 
 /// R-STATIC-BAND S1 (test 2, gc review C1): a second agent births its own
@@ -772,30 +844,42 @@ fn a_second_agent_births_from_the_read_only_rows_and_holds_no_primary_address() 
     let _list = hold_list();
     let (list, rows) = adopt_value_done();
     let band_nodes = ck::band::node_addrs();
-    let rows_bits: Vec<(u32, u32, u64, usize)> =
-        rows.iter().map(|r| (r.parent, r.len, r.edge_hash, r.cell as usize)).collect();
+    let rows_bits: Vec<(u32, u32, u64, usize)> = rows
+        .iter()
+        .map(|r| (r.parent, r.len, r.edge_hash, r.cell as usize))
+        .collect();
     let (storage, owned, addrs) = std::thread::spawn(move || {
         crate::test_support::bootstrap_test_thread();
         ck::reset_for_test();
         let rows: Vec<crate::codegen_abi::PerryTrieNodeImageV2> = rows_bits
             .iter()
-            .map(|&(parent, len, edge_hash, cell)| crate::codegen_abi::PerryTrieNodeImageV2 {
-                parent,
-                len,
-                edge_hash,
-                cell: cell as *const u8,
-            })
+            .map(
+                |&(parent, len, edge_hash, cell)| crate::codegen_abi::PerryTrieNodeImageV2 {
+                    parent,
+                    len,
+                    edge_hash,
+                    cell: cell as *const u8,
+                },
+            )
             .collect();
         let born = unsafe {
             let _no_gc = GcSuppressScope::new();
             ck::birth_seed_nodes(&rows)
         };
         assert!(born);
-        (ck::band::band_storage_is_image(), ck::band::band_nodes(), ck::band::node_addrs())
+        (
+            ck::band::band_storage_is_image(),
+            ck::band::band_nodes(),
+            ck::band::node_addrs(),
+        )
     })
     .join()
     .expect("the worker births");
-    assert_eq!(storage, (false, false), "the worker's tables are its own heap tables");
+    assert_eq!(
+        storage,
+        (false, false),
+        "the worker's tables are its own heap tables"
+    );
     assert_eq!(owned, 0, "the worker owns no band node");
     assert_eq!(addrs.len(), band_nodes.len());
     for addr in addrs.iter().skip(1) {
@@ -829,5 +913,8 @@ fn sabotaged_prune_killing_image_lists_retires_a_band_node() {
     let _list = hold_list();
     let (list, _) = adopt_value_done();
     crate::object::canonical_keys::prune_dead_canonical_keys(&|_| true);
-    assert!(!walks_to(list), "the twin must go red: the band node is gone and the walk mints");
+    assert!(
+        !walks_to(list),
+        "the twin must go red: the band node is gone and the walk mints"
+    );
 }

@@ -163,7 +163,10 @@ pub(crate) unsafe fn function_name_image_bytes(
     let tail = base.add(std::mem::size_of::<crate::closure::JsFunctionInfo>() + source_tail);
     let delta = tail.cast::<i32>().read_unaligned();
     let len = tail.add(4).cast::<u32>().read_unaligned() as usize;
-    Some(std::slice::from_raw_parts(descriptor_pointer(base, delta), len))
+    Some(std::slice::from_raw_parts(
+        descriptor_pointer(base, delta),
+        len,
+    ))
 }
 
 /// The former registered-name consumers retain owned-before-borrowed
@@ -303,9 +306,8 @@ pub(super) fn retained_source_for_info(info: &crate::closure::JsFunctionInfo) ->
 }
 
 pub fn function_source_for_info_or_native(info: &crate::closure::JsFunctionInfo) -> String {
-    function_source_for_info(info).unwrap_or_else(|| {
-        native_function_text(&registered_name_string(info).unwrap_or_default())
-    })
+    function_source_for_info(info)
+        .unwrap_or_else(|| native_function_text(&registered_name_string(info).unwrap_or_default()))
 }
 
 /// The retained source of a body, if it has one.
@@ -400,10 +402,11 @@ unsafe fn builtin_initial_name(
 /// `closure` is a live closure cell.
 unsafe fn node_creates_bound(closure: *const crate::closure::ClosureHeader) -> bool {
     let value = crate::value::js_nanbox_pointer(closure as i64);
-    crate::object::native_module::bound_native_callable_module_and_method(value)
-        .is_some_and(|(module, _)| {
+    crate::object::native_module::bound_native_callable_module_and_method(value).is_some_and(
+        |(module, _)| {
             crate::object::native_module::normalize_native_module_alias(&module) == "console"
-        })
+        },
+    )
 }
 pub fn function_source_for_func_ptr(code: usize) -> String {
     if let Some(source) = super::fn_metadata_owner::source_for_code(code) {

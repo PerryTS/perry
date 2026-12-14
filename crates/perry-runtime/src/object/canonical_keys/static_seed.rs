@@ -202,8 +202,7 @@ pub(crate) unsafe fn link_image_list(
     ))
 }
 
-static SEED_IMAGE_VERIFY: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static SEED_IMAGE_VERIFY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PLAIN_LISTS_VERIFIED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The program's seed image asked birth to check it (`PERRY_SEED_IMAGE_VERIFY`
@@ -253,7 +252,10 @@ pub(crate) unsafe fn birth_seed_nodes(rows: &[crate::codegen_abi::PerryTrieNodeI
 }
 
 impl CanonicalTable {
-    pub(super) fn birth_image_nodes(&mut self, rows: &[crate::codegen_abi::PerryTrieNodeImageV2]) -> bool {
+    pub(super) fn birth_image_nodes(
+        &mut self,
+        rows: &[crate::codegen_abi::PerryTrieNodeImageV2],
+    ) -> bool {
         if self.nodes.len() != 1 || self.free != NO_NODE || !self.edges.is_empty() {
             return false;
         }

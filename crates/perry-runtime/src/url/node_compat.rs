@@ -813,7 +813,9 @@ fn legacy_query_object(raw: Option<&str>) -> f64 {
                 let a = array.get_raw_mut_ptr::<crate::array::ArrayHeader>();
                 array.set_raw_mut_ptr(js_array_push_f64(a, s));
             }
-            crate::value::js_nanbox_pointer(array.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64)
+            crate::value::js_nanbox_pointer(
+                array.get_raw_mut_ptr::<crate::array::ArrayHeader>() as i64
+            )
         };
         handles.push(scope.root_nanbox_f64(value));
     }

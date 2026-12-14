@@ -900,8 +900,14 @@ mod tests {
             for &hi in &bounds[i..] {
                 let iv = Iv::int(lo, hi);
                 assert!(!iv.is_empty(), "[{lo}, {hi}]");
-                assert!(iv.lo == -BIG || (-SAFE..=SAFE).contains(&{ iv.lo }), "{iv:?}");
-                assert!(iv.hi == BIG || (-SAFE..=SAFE).contains(&{ iv.hi }), "{iv:?}");
+                assert!(
+                    iv.lo == -BIG || (-SAFE..=SAFE).contains(&{ iv.lo }),
+                    "{iv:?}"
+                );
+                assert!(
+                    iv.hi == BIG || (-SAFE..=SAFE).contains(&{ iv.hi }),
+                    "{iv:?}"
+                );
                 if !ivs.contains(&iv) {
                     ivs.push(iv);
                 }

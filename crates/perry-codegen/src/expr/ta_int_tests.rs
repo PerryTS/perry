@@ -69,7 +69,10 @@ fn reached(f: &str, label: &str) -> String {
             .map(|t| t.trim_end_matches(|c: char| c == ',' || c.is_whitespace()))
             .collect();
         // A guard's branch: overflow (unreachable) or ok; follow ok.
-        let Some(next) = targets.iter().find(|t| !t.starts_with("stack_guard.overflow.")) else {
+        let Some(next) = targets
+            .iter()
+            .find(|t| !t.starts_with("stack_guard.overflow."))
+        else {
             break;
         };
         at = next.to_string();
@@ -149,8 +152,15 @@ fn bitwise_reads_take_the_int_lane() {
             );
         }
         assert!(f.contains("call double @js_dyn_index_get("));
-        for generic in ["arrlike.u8.brand", "tav.width", "@js_object_get_index_polymorphic("] {
-            assert!(!f.contains(generic), "kind {kind}: generic `{generic}` remains");
+        for generic in [
+            "arrlike.u8.brand",
+            "tav.width",
+            "@js_object_get_index_polymorphic(",
+        ] {
+            assert!(
+                !f.contains(generic),
+                "kind {kind}: generic `{generic}` remains"
+            );
         }
     }
     // A float kind keeps the existing lowering.
@@ -177,19 +187,30 @@ export function cmp(a: any, b: any, i: number): number {
 /// NaN test on the fused path.
 #[test]
 fn int_element_compares_are_integer_compares() {
-    for (kind, widen) in [(1u8, "zext i8"), (0, "sext i8"), (4, "sext i32"), (5, "zext i32")] {
+    for (kind, widen) in [
+        (1u8, "zext i8"),
+        (0, "sext i8"),
+        (4, "sext i32"),
+        (5, "zext i32"),
+    ] {
         let ir = ir(CMP, kind);
         let f = body(&ir, "cmp");
         assert!(
             guarded_edges(f, "tael.get.load", "tael.icmp.slow") >= 4,
             "kind {kind}: each fused read needs its bounds-guarded edge:\n{f}"
         );
-        assert!(f.contains("icmp ne i64"), "kind {kind}: no fused `!==`:\n{f}");
+        assert!(
+            f.contains("icmp ne i64"),
+            "kind {kind}: no fused `!==`:\n{f}"
+        );
         assert!(
             f.contains(", 2147483648\n") && f.contains("icmp sge i64"),
             "kind {kind}: no fused `>=` against the constant:\n{f}"
         );
-        assert!(f.contains("icmp slt i64 -1, "), "kind {kind}: no fused `-1 <`:\n{f}");
+        assert!(
+            f.contains("icmp slt i64 -1, "),
+            "kind {kind}: no fused `-1 <`:\n{f}"
+        );
         assert!(f.contains(&format!("{widen} ")) && f.contains(" to i64"));
     }
     // A float kind keeps the existing lowering.
@@ -230,7 +251,11 @@ fn int_compare_slow_arm_does_not_reenter_the_rule() {
     for (src, name, fused) in [(CMP, "cmp", 3usize), (CMP_VALUES, "vals", 3)] {
         let ir = ir(src, 1);
         let f = body(&ir, name);
-        assert_eq!(labels(f, "tael.icmp.slow"), fused, "{name}: slow arms:\n{f}");
+        assert_eq!(
+            labels(f, "tael.icmp.slow"),
+            fused,
+            "{name}: slow arms:\n{f}"
+        );
         assert_eq!(labels(f, "tael.icmp.done"), fused, "{name}: joins:\n{f}");
         let mut in_slow = false;
         for l in f.lines() {
@@ -269,14 +294,21 @@ fn counted_copy_tests_its_range_once() {
         .expect("the entry test branches to the ranged copy");
     let window = f.lines().take(entry).collect::<Vec<_>>();
     assert!(
-        window.iter().rev().take(16).any(|l| l.contains("fcmp ole double")),
+        window
+            .iter()
+            .rev()
+            .take(16)
+            .any(|l| l.contains("fcmp ole double")),
         "the entry test must compare `end` with a length:\n{f}"
     );
     let unconditional = f
         .lines()
         .filter(|l| l.trim().starts_with("br label %tael.get.load."))
         .count();
-    assert!(unconditional >= 2, "the ranged reads keep a bounds test:\n{f}");
+    assert!(
+        unconditional >= 2,
+        "the ranged reads keep a bounds test:\n{f}"
+    );
 }
 
 #[test]

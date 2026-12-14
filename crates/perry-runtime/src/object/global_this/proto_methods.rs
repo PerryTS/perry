@@ -1399,7 +1399,9 @@ pub(crate) fn install_error_prototype_data_properties(
         _ => return,
     };
     // A declared layout (Error's) filled `name` and `message` at population.
-    if proto_obj.is_null() || unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) } {
+    if proto_obj.is_null()
+        || unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) }
+    {
         return;
     }
 
@@ -1638,10 +1640,17 @@ pub(super) fn web_text_proto_methods(builtin_name: &str, proto_obj: *mut ObjectH
             // R-DECL-FILL: on its declared layout the prototype is filled, not
             // defined. SAFETY: a live prototype.
             let fill = unsafe { crate::object::runtime_layouts::decl_fill_of(proto_obj) };
-            let getter = |pos: u32, name: &str, info: *const crate::closure::JsFunctionInfo| match fill {
-                Some(f) => crate::object::decl_fill_members::getter(f, pos, name, info, crate::object::decl_fill_members::Getter::Web),
-                None => install_web_getter_accessor(proto_obj, name, info),
-            };
+            let getter =
+                |pos: u32, name: &str, info: *const crate::closure::JsFunctionInfo| match fill {
+                    Some(f) => crate::object::decl_fill_members::getter(
+                        f,
+                        pos,
+                        name,
+                        info,
+                        crate::object::decl_fill_members::Getter::Web,
+                    ),
+                    None => install_web_getter_accessor(proto_obj, name, info),
+                };
             let decode = crate::fn_info!(#[realm(TextDecoder.prototype.decode)] export crate::text::text_decoder_decode_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR));
             match fill {
                 Some(f) => {

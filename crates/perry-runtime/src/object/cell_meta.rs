@@ -166,7 +166,9 @@ pub(crate) unsafe fn builtin_cell_has_own_key_or_proto(user_ptr: usize, obj_type
     let meta = match obj_type {
         crate::gc::GC_TYPE_MAP => map_cell_meta(user_ptr as *const crate::map::MapHeader),
         crate::gc::GC_TYPE_SET => set_cell_meta(user_ptr as *const crate::set::SetHeader),
-        crate::gc::GC_TYPE_DATE_CELL => *date_cell_meta_slot(user_ptr as *mut crate::date::DateCell),
+        crate::gc::GC_TYPE_DATE_CELL => {
+            *date_cell_meta_slot(user_ptr as *mut crate::date::DateCell)
+        }
         _ => return false,
     };
     !meta.is_null() && ((*meta).prototype != 0 || (*meta).expando != 0)

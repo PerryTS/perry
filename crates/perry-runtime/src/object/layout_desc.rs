@@ -1109,7 +1109,11 @@ impl DeclFill {
     ///
     /// # Safety
     /// `obj` is the live prototype newborn, `desc` its registered descriptor.
-    pub(crate) unsafe fn of(obj: *mut ObjectHeader, desc: *const PerryLayoutDesc, word: u32) -> Self {
+    pub(crate) unsafe fn of(
+        obj: *mut ObjectHeader,
+        desc: *const PerryLayoutDesc,
+        word: u32,
+    ) -> Self {
         if obj.is_null() || (*obj).parent_class_id != word {
             eprintln!("Perry internal error: a declared fill on another layout (word {word:#x})");
             std::process::abort();
@@ -1128,7 +1132,11 @@ impl DeclFill {
         debug_assert!(pos < d.key_count);
         let slot = (*d.keys.add(pos as usize)).slot as usize;
         let slot_addr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(self.obj)).add(slot);
-        debug_assert_eq!(*slot_addr, crate::value::TAG_HOLE, "declared slot {pos} filled twice");
+        debug_assert_eq!(
+            *slot_addr,
+            crate::value::TAG_HOLE,
+            "declared slot {pos} filled twice"
+        );
         crate::gc::runtime_store_object_jsvalue_slot(
             self.obj as usize,
             slot_addr as usize,

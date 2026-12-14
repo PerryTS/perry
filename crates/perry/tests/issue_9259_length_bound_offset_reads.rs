@@ -81,8 +81,7 @@ fn run(bin: &Path, dir: &Path, moving_gc: bool) -> Output {
     let mut command = Command::new(bin);
     command.current_dir(dir);
     if moving_gc {
-        command
-            .envs(gc_verify::SCHEDULED.run_env());
+        command.envs(gc_verify::SCHEDULED.run_env());
     }
     let out = command.output().expect("run compiled binary");
     if moving_gc {

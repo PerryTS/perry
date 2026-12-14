@@ -342,9 +342,8 @@ pub(super) fn declares_const_enum(
     names: &[String],
 ) -> bool {
     static FROM: OnceLock<Option<perry_perex::tooling::Regex>> = OnceLock::new();
-    let from = FROM.get_or_init(|| {
-        perry_perex::tooling::Regex::new(r#"\bfrom\s*['"](\.[^'"\n]*)['"]"#).ok()
-    });
+    let from = FROM
+        .get_or_init(|| perry_perex::tooling::Regex::new(r#"\bfrom\s*['"](\.[^'"\n]*)['"]"#).ok());
     let patterns: Vec<perry_perex::tooling::Regex> = names
         .iter()
         .filter_map(|name| {

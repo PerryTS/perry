@@ -379,7 +379,6 @@ fn the_famreach_sabotage_says_never_at_the_source() {
     assert_ne!(r.never() & families::family_bit("typedarray"), 0);
 }
 
-
 // R-TOP-HOLDS (design TEMPKEY1 §5): an unknown value holds only what the
 // program hands unknown code and what the realm entries that make one birth.
 
@@ -432,19 +431,30 @@ fn r_top_holds_the_global_object_under_an_unknown_key_keeps_temporal_live() {
 #[test]
 fn r_top_holds_a_date_birthing_entry_handed_to_unknown_code_keeps_temporal_live() {
     // (f) fs.statSync births the Dates of a Stats (fs/stats.rs).
-    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.statSync")));
+    let r = reach(&format!(
+        "import * as fs from 'fs';\n{}",
+        top_call("fs.statSync")
+    ));
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
-    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.statSync('.')")));
+    let r = reach(&format!(
+        "import * as fs from 'fs';\n{}",
+        top_call("fs.statSync('.')")
+    ));
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
     // Twin: an entry that births no Date.
-    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call("fs.existsSync")));
+    let r = reach(&format!(
+        "import * as fs from 'fs';\n{}",
+        top_call("fs.existsSync")
+    ));
     assert!(!r.live("temporal"), "{:?}", r.dump_lines());
 }
 
 #[test]
 fn r_top_holds_an_unbounded_origin_makes_every_family_live() {
     // (g) A body-less `declare function`'s result: no rule bounds it.
-    let r = reach("declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n");
+    let r = reach(
+        "declare function hostValue(): any;\nconst h = hostValue();\nconsole.log(typeof h);\n",
+    );
     assert_eq!(r.never(), 0, "{:?}", r.dump_lines());
 }
 
@@ -459,7 +469,10 @@ fn spawn_with(opts: &str) -> String {
 
 #[test]
 fn r_top_holds_a_spawn_without_advanced_serialization_births_no_date() {
-    for opts in ["{ stdio: 'inherit' }", "{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'json' }"] {
+    for opts in [
+        "{ stdio: 'inherit' }",
+        "{ stdio: ['pipe', 'pipe', 'pipe', 'ipc'], serialization: 'json' }",
+    ] {
         let r = reach(&spawn_with(opts));
         assert!(!r.live("temporal"), "{opts}: {:?}", r.dump_lines());
     }
@@ -518,11 +531,23 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
         "node:child_process.fork",
     ];
     let declared: &[(&str, By)] = &[
-        ("perry-runtime/src/object/global_this/fetch_globals.rs", By::Date),
-        ("perry-runtime/src/object/class_registry/construct/builtin.rs", By::Date),
+        (
+            "perry-runtime/src/object/global_this/fetch_globals.rs",
+            By::Date,
+        ),
+        (
+            "perry-runtime/src/object/class_registry/construct/builtin.rs",
+            By::Date,
+        ),
         ("perry-runtime/src/child_process/v8_serde.rs", By::Reader),
-        ("perry-runtime/src/child_process/reactor.rs", By::Entries(SPAWNS)),
-        ("perry-runtime/src/process/ipc.rs", By::Entries(PROCESS_LISTENERS)),
+        (
+            "perry-runtime/src/child_process/reactor.rs",
+            By::Entries(SPAWNS),
+        ),
+        (
+            "perry-runtime/src/process/ipc.rs",
+            By::Entries(PROCESS_LISTENERS),
+        ),
         (
             "perry-runtime/src/fs/stats.rs",
             By::Entries(&[
@@ -539,19 +564,41 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
                 "node:fs/promises.open",
             ]),
         ),
-        ("perry-stdlib/src/crypto/x509.rs", By::Entries(&["node:crypto.X509Certificate"])),
+        (
+            "perry-stdlib/src/crypto/x509.rs",
+            By::Entries(&["node:crypto.X509Certificate"]),
+        ),
         ("perry-runtime/src/thread/clone_read.rs", By::Reader),
-        ("perry-runtime/src/node_api_host/values.rs", By::Entries(&["process.dlopen"])),
-        ("perry-runtime/src/builtins/globals.rs", By::Entries(&["structuredClone"])),
+        (
+            "perry-runtime/src/node_api_host/values.rs",
+            By::Entries(&["process.dlopen"]),
+        ),
+        (
+            "perry-runtime/src/builtins/globals.rs",
+            By::Entries(&["structuredClone"]),
+        ),
         (
             "perry-runtime/src/perf_hooks.rs",
-            By::Entries(&["Performance.prototype.mark", "Performance.prototype.measure"]),
+            By::Entries(&[
+                "Performance.prototype.mark",
+                "Performance.prototype.measure",
+            ]),
         ),
-        ("perry-runtime/src/thread.rs", By::Entries(&["node:perry/thread"])),
-        ("perry-runtime/src/thread/pending_results.rs", By::Entries(&["node:perry/thread"])),
+        (
+            "perry-runtime/src/thread.rs",
+            By::Entries(&["node:perry/thread"]),
+        ),
+        (
+            "perry-runtime/src/thread/pending_results.rs",
+            By::Entries(&["node:perry/thread"]),
+        ),
         (
             "perry-runtime/src/node_v8.rs",
-            By::Entries(&["node:v8.deserialize", "node:v8.Deserializer", "node:v8.DefaultDeserializer"]),
+            By::Entries(&[
+                "node:v8.deserialize",
+                "node:v8.Deserializer",
+                "node:v8.DefaultDeserializer",
+            ]),
         ),
         (
             "perry-runtime/src/process/worker_restrictions.rs",
@@ -568,7 +615,10 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
         ),
         (
             "perry-runtime/src/messaging.rs",
-            By::Entries(&["MessagePort.prototype", "node:worker_threads.receiveMessageOnPort"]),
+            By::Entries(&[
+                "MessagePort.prototype",
+                "node:worker_threads.receiveMessageOnPort",
+            ]),
         ),
         (
             "perry-stdlib/src/worker_threads.rs",
@@ -578,13 +628,25 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
             "perry-stdlib/src/worker_threads/channel_pump.rs",
             By::Entries(&["MessagePort.prototype", "BroadcastChannel.prototype"]),
         ),
-        ("perry-stdlib/src/worker_threads/direct_message.rs", By::Entries(PROCESS_LISTENERS)),
+        (
+            "perry-stdlib/src/worker_threads/direct_message.rs",
+            By::Entries(PROCESS_LISTENERS),
+        ),
         (
             "perry-stdlib/src/worker_threads/environment_data.rs",
-            By::Entries(&["node:worker_threads", "node:worker_threads.getEnvironmentData"]),
+            By::Entries(&[
+                "node:worker_threads",
+                "node:worker_threads.getEnvironmentData",
+            ]),
         ),
-        ("perry-stdlib/src/worker_threads/worker_pump.rs", By::Entries(&["node:worker_threads.Worker"])),
-        ("perry-stdlib/src/worker_threads/worker_error.rs", By::Entries(&["node:worker_threads.Worker"])),
+        (
+            "perry-stdlib/src/worker_threads/worker_pump.rs",
+            By::Entries(&["node:worker_threads.Worker"]),
+        ),
+        (
+            "perry-stdlib/src/worker_threads/worker_error.rs",
+            By::Entries(&["node:worker_threads.Worker"]),
+        ),
         (
             "perry-stdlib/src/worker_threads/worker_error/properties.rs",
             By::Entries(&["node:worker_threads.Worker"]),
@@ -600,7 +662,10 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
     };
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut found = std::collections::BTreeSet::new();
-    let mut stack = vec![crates.join("perry-runtime/src"), crates.join("perry-stdlib/src")];
+    let mut stack = vec![
+        crates.join("perry-runtime/src"),
+        crates.join("perry-stdlib/src"),
+    ];
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(&dir).unwrap() {
             let p = e.unwrap().path();
@@ -637,24 +702,37 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
                 .iter()
                 .any(|f| code.contains(&format!("date_hook_slots::{f}")));
             if hooks || READERS.iter().any(|f| calls(code, f)) {
-                let rel = p.strip_prefix(&crates).unwrap().to_string_lossy().replace('\\', "/");
+                let rel = p
+                    .strip_prefix(&crates)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
                 found.insert(rel);
             }
         }
     }
     let listed: std::collections::BTreeSet<String> =
         declared.iter().map(|(f, _)| f.to_string()).collect();
-    assert_eq!(found, listed, "a runtime path births or reads a Date: declare it (R-TOP-HOLDS G2)");
+    assert_eq!(
+        found, listed,
+        "a runtime path births or reads a Date: declare it (R-TOP-HOLDS G2)"
+    );
     let realm = crate::native_effects::realm();
     let born = |name: &str| -> Vec<&'static str> {
-        realm.iter().find(|e| e.name == name).map_or(Vec::new(), |e| e.births.to_vec())
+        realm
+            .iter()
+            .find(|e| e.name == name)
+            .map_or(Vec::new(), |e| e.births.to_vec())
     };
     for (file, by) in declared {
         match by {
             By::Date | By::Reader | By::NoDate(_) => {}
             By::Entries(es) => {
                 for e in *es {
-                    assert!(realm.iter().any(|x| x.name == *e), "{file}: {e} is no realm entry");
+                    assert!(
+                        realm.iter().any(|x| x.name == *e),
+                        "{file}: {e} is no realm entry"
+                    );
                     let bs = born(e);
                     assert!(
                         bs.iter().any(|b| *b == "Date" || born(b).contains(&"Date")),
@@ -703,7 +781,6 @@ fn r_top_holds_a_named_read_on_the_stdin_chain_is_its_declared_member() {
     assert!(!r.live("temporal"), "{:?}", r.dump_lines());
 }
 
-
 #[test]
 fn r_top_holds_a_spawn_argument_list_of_any_strings_requests_no_advanced_serialization() {
     // bash.ts / mcp.ts: `spawn("bash", ["-c", command], { stdio })`, the
@@ -737,7 +814,6 @@ fn r_top_holds_a_computed_read_on_stdin_is_bounded_by_its_members() {
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
 
-
 #[test]
 fn r_top_holds_for_await_over_stdin_reads_its_chunks_only() {
     // admin.ts: `for await (const c of process.stdin) chunks.push(c)`; the
@@ -753,7 +829,6 @@ fn r_top_holds_for_await_over_stdin_reads_its_chunks_only() {
     assert!(!r.live("temporal"), "{:?}", r.dump_lines());
 }
 
-
 #[test]
 fn r_top_holds_fs_sync_writes_hand_out_no_fs_namespace() {
     // Freehand's config writer: writeFileSync, appendFileSync, chmodSync,
@@ -763,15 +838,31 @@ fn r_top_holds_fs_sync_writes_hand_out_no_fs_namespace() {
     // `node:fs.default`, so unknown code handed the results reaches no
     // `fs/promises` Date.
     let realm = crate::native_effects::realm();
-    for n in ["writeFileSync", "appendFileSync", "chmodSync", "closeSync", "copyFileSync", "renameSync"] {
-        let e = realm.iter().find(|e| e.name == format!("node:fs.{n}")).unwrap();
+    for n in [
+        "writeFileSync",
+        "appendFileSync",
+        "chmodSync",
+        "closeSync",
+        "copyFileSync",
+        "renameSync",
+    ] {
+        let e = realm
+            .iter()
+            .find(|e| e.name == format!("node:fs.{n}"))
+            .unwrap();
         assert!(!e.effects.is_empty(), "{n}");
-        assert!(!crate::family_reach::call_births(e).contains(&"node:fs.default"), "{n}");
+        assert!(
+            !crate::family_reach::call_births(e).contains(&"node:fs.default"),
+            "{n}"
+        );
     }
     let calls = "fs.writeFileSync('/tmp/a', 'x'), fs.appendFileSync('/tmp/a', 'y'), \
                  fs.chmodSync('/tmp/a', 0o600), fs.copyFileSync('/tmp/a', '/tmp/b'), \
                  fs.renameSync('/tmp/b', '/tmp/c'), fs.closeSync(fs.openSync('/tmp/a', 'r'))";
-    let r = reach(&format!("import * as fs from 'fs';\n{}", top_call(&format!("[{calls}]"))));
+    let r = reach(&format!(
+        "import * as fs from 'fs';\n{}",
+        top_call(&format!("[{calls}]"))
+    ));
     assert!(!r.live("temporal"), "{:?}", r.dump_lines());
     // Twin: a Stats among the results holds Dates.
     let r = reach(&format!(
@@ -780,7 +871,6 @@ fn r_top_holds_fs_sync_writes_hand_out_no_fs_namespace() {
     ));
     assert!(r.live("temporal"), "{:?}", r.dump_lines());
 }
-
 
 #[test]
 fn r_top_holds_hash_and_hmac_hand_out_no_crypto_namespace() {
@@ -800,9 +890,15 @@ fn r_top_holds_hash_and_hmac_hand_out_no_crypto_namespace() {
         "node:crypto.Hmac.prototype.update",
         "node:crypto.Hmac.prototype.digest",
     ] {
-        let e = realm.iter().find(|e| e.name == n).unwrap_or_else(|| panic!("{n}"));
+        let e = realm
+            .iter()
+            .find(|e| e.name == n)
+            .unwrap_or_else(|| panic!("{n}"));
         assert!(!e.effects.is_empty(), "{n}");
-        assert!(!crate::family_reach::call_births(e).contains(&"node:crypto"), "{n}");
+        assert!(
+            !crate::family_reach::call_births(e).contains(&"node:crypto"),
+            "{n}"
+        );
     }
     // What unknown code is handed: the digests and the random hex, as in
     // Freehand. The hash objects stay with the program.

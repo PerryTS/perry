@@ -176,7 +176,11 @@ unsafe fn byte_view_iterator_symbol(
     if value.to_bits() == TAG_UNDEFINED && crate::buffer::is_node_buffer(addr) {
         let this_f64 = boxed(obj_h.get_nanbox_u64());
         let mname = b"values";
-        return Some(crate::object::js_class_method_bind(this_f64, mname.as_ptr(), mname.len()));
+        return Some(crate::object::js_class_method_bind(
+            this_f64,
+            mname.as_ptr(),
+            mname.len(),
+        ));
     }
     Some(value)
 }

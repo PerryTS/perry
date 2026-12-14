@@ -9,6 +9,18 @@ pub(crate) use budgeted::gc_runtime_safepoint;
 pub(in crate::gc) use budgeted::test_start_budgeted_minor_fallback_state_with_trace;
 #[cfg(test)]
 use budgeted::GC_BUDGETED_CYCLE_ACTIVE;
+pub(in crate::gc) use budgeted::{
+    ask_open_full_limit, gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out,
+    gc_drain_active_budgeted_cycle, gc_idle_reclaim_step, gc_idle_reclaim_try_start,
+    gc_park_try_start_old_reclaim, pace_open_full_after_minor, BudgetedGcTrigger, LimitAsk,
+};
+#[cfg(test)]
+pub(in crate::gc) use budgeted::{
+    budgeted_test, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
+    test_full_reading_parts, test_mature_reading, test_open_escalated_full, test_open_full_assists,
+    test_open_full_goal, test_open_full_pacer, test_open_full_remaining,
+    test_open_old_full_at_safepoint, test_set_full_bytes_per_work_unit,
+};
 use budgeted::{
     defer_nursery_cap_to_precise_safepoint, gc_mutator_assist_step_work_units_inner_with_progress,
     GC_BUDGETED_STEP_ACTIVE,
@@ -16,17 +28,6 @@ use budgeted::{
 pub(crate) use budgeted::{
     gc_boundary_safepoint_poll, gc_budgeted_cycle_active, gc_runtime_safepoint_poll,
     open_full_assist_quantum,
-};
-pub(in crate::gc) use budgeted::{
-    gc_budgeted_full_cycle_active, gc_budgeted_full_holds_young_out, gc_drain_active_budgeted_cycle, gc_idle_reclaim_step,
-    gc_idle_reclaim_try_start, gc_park_try_start_old_reclaim,
-    pace_open_full_after_minor, ask_open_full_limit, BudgetedGcTrigger, LimitAsk,
-};
-#[cfg(test)]
-pub(in crate::gc) use budgeted::{
-    budgeted_test, test_open_escalated_full, test_assist_step, test_automatic_work_units_ceiling, test_charge_pacer,
-    test_full_reading_parts, test_mature_reading, test_open_full_assists, test_open_full_remaining,
-    test_open_full_goal, test_open_old_full_at_safepoint, test_open_full_pacer, test_set_full_bytes_per_work_unit,
 };
 pub use budgeted::{
     js_gc_safepoint, js_gc_step_status, js_gc_step_us, js_gc_step_work_units, JsGcStepResult,
@@ -37,13 +38,13 @@ pub use budgeted::{
 mod due_trigger;
 #[cfg(test)]
 pub(in crate::gc) use due_trigger::gc_budgeted_due_trigger_eval;
-use due_trigger::{gc_budgeted_due_trigger_probe, gc_budgeted_young_due_probe};
 pub(crate) use due_trigger::note_young_leaf_born_old;
 #[cfg(test)]
 pub(crate) use due_trigger::trigger_path_hot_slot_indices;
 pub(in crate::gc) use due_trigger::{
     gc_budgeted_due_trigger, gc_old_reclaim_debt_bytes, DueTriggerMemo,
 };
+use due_trigger::{gc_budgeted_due_trigger_probe, gc_budgeted_young_due_probe};
 
 mod external_side;
 #[cfg(test)]

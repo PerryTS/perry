@@ -251,7 +251,10 @@ fn program_runtime_layouts_are_exactly_r_and_equal_the_declared_facts() {
                     .chain_image
                     .as_ref()
                     .map_or_else(|| "ptr null".to_string(), |row| format!("ptr @{row}"));
-                assert_eq!(cells[19], row, "{source} {target}: {symbol} chain image row");
+                assert_eq!(
+                    cells[19], row,
+                    "{source} {target}: {symbol} chain image row"
+                );
                 // Every keyed layout carries its link-time list, symbol-keyed
                 // ones too: their symbol slots hold `undefined` until the first
                 // install stores the runtime's symbol (`image_keys::prepare`).

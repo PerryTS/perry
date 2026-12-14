@@ -134,10 +134,10 @@ pub(crate) use census::object_tables_census;
 #[cfg(test)]
 mod bound_method_receiver_tests;
 mod collection_proto_thunks;
-pub(crate) mod decl_fill_members;
 mod data_view_registry;
 mod dataview_proto_thunks;
 pub(crate) mod date_proto_thunks;
+pub(crate) mod decl_fill_members;
 pub(crate) mod delete_last_key;
 mod delete_rest;
 pub(crate) mod descriptors;
@@ -163,7 +163,8 @@ pub(crate) mod store_key;
 #[cfg(feature = "dyn-eval")]
 pub(crate) use global_this::install_dyn_eval;
 pub(crate) use global_this::{
-    birth_lazy_family, birth_unborn_family_of, birth_without_realm_global, bind_without_realm_global, namespace_without_realm_global, unborn_declared_statics_of,
+    bind_without_realm_global, birth_lazy_family, birth_unborn_family_of,
+    birth_without_realm_global, namespace_without_realm_global, unborn_declared_statics_of,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use global_this::{
@@ -172,6 +173,10 @@ pub(crate) use global_this::{
     temporal_kind_prototype as global_this_temporal_kind_prototype,
     temporal_subclass_super as global_this_temporal_subclass_super,
 };
+// Generated and compared byte for byte by `builtin_chain_image_is_current`.
+#[rustfmt::skip]
+#[path = "runtime_layouts/builtin_chain_image.rs"]
+pub(crate) mod builtin_chain_image;
 mod builtin_method;
 pub(crate) mod builtin_namespace;
 pub mod builtin_proto;
@@ -179,8 +184,6 @@ mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
-#[path = "runtime_layouts/builtin_chain_image.rs"]
-pub(crate) mod builtin_chain_image;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;
 pub(crate) mod owned_state_bag;
@@ -1694,7 +1697,11 @@ fn transition_cache_insert(
         entry.target_shape_id = target_shape_id;
         entry.slot_idx = slot_idx | (len_marker << 24);
         entry.target_len = target_len;
-        filled_empty && crate::state::state().object_hot.transition_cache.note_filled()
+        filled_empty
+            && crate::state::state()
+                .object_hot
+                .transition_cache
+                .note_filled()
     });
     if grow {
         grow_transition_cache();

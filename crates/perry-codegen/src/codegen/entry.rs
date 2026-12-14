@@ -962,7 +962,10 @@ pub(super) fn compile_module_entry(
             // the candidate inits and captures their module values, then
             // exits; otherwise it returns at once.
             if cteval {
-                blk.call_void("js_cteval_enter", &[(PTR, &format!("@{}", super::cteval::RUNNER))]);
+                blk.call_void(
+                    "js_cteval_enter",
+                    &[(PTR, &format!("@{}", super::cteval::RUNNER))],
+                );
             }
             if snap_image {
                 let a = crate::stubs::SNAP_TLS_ANCHORS.map(|n| format!("@{n}"));

@@ -207,10 +207,10 @@ pub(crate) fn byte_cell_is_owned(addr: usize, obj_type: u8) -> bool {
     {
         byte_cell_in_image(addr, obj_type)
             || (crate::gc::gc_type_is_known(obj_type)
-            && unsafe {
-                crate::value::addr_class::try_read_tracked_gc_header_of_type(addr, obj_type)
-            }
-            .is_some())
+                && unsafe {
+                    crate::value::addr_class::try_read_tracked_gc_header_of_type(addr, obj_type)
+                }
+                .is_some())
             || byte_cell_in_any_region(addr, obj_type)
     }
 }

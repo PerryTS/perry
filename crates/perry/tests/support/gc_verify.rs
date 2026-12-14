@@ -18,10 +18,8 @@ pub const COMPILE_ENV: [(&str, &str); 1] = [("PERRY_GC_VERIFY_EVACUATION", "1")]
 
 /// Environment for a verified run: verifier on, and its pass line printed (to stderr).
 /// Add `PERRY_GC_FORCE_EVACUATE=1` (or a schedule) so the run moves objects.
-pub const RUN_ENV: [(&str, &str); 2] = [
-    ("PERRY_GC_VERIFY_EVACUATION", "1"),
-    ("PERRY_GC_DIAG", "1"),
-];
+pub const RUN_ENV: [(&str, &str); 2] =
+    [("PERRY_GC_VERIFY_EVACUATION", "1"), ("PERRY_GC_DIAG", "1")];
 
 /// How a verified run moves objects.
 #[derive(Clone, Copy, Debug)]
@@ -48,10 +46,8 @@ impl Verify {
 
     /// Environment for the run: verifier on, pass line printed, objects moving.
     pub fn run_env(self) -> Vec<(&'static str, String)> {
-        let mut env: Vec<(&'static str, String)> = RUN_ENV
-            .iter()
-            .map(|(k, v)| (*k, v.to_string()))
-            .collect();
+        let mut env: Vec<(&'static str, String)> =
+            RUN_ENV.iter().map(|(k, v)| (*k, v.to_string())).collect();
         match self {
             Verify::Forced => env.push(("PERRY_GC_FORCE_EVACUATE", "1".into())),
             Verify::Scheduled { seed } => {

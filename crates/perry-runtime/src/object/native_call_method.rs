@@ -1278,7 +1278,10 @@ unsafe fn relinked_byte_view_call(
     }
     let bag = crate::buffer::store::bag(addr);
     if bag.is_null()
-        || crate::buffer::store::bag_lacks_each(bag, [crate::buffer::store::PROTOTYPE_KEY.as_bytes()])
+        || crate::buffer::store::bag_lacks_each(
+            bag,
+            [crate::buffer::store::PROTOTYPE_KEY.as_bytes()],
+        )
         || !crate::buffer::store::bag_holds(bag, crate::buffer::store::PROTOTYPE_KEY.as_bytes())
     {
         return None;

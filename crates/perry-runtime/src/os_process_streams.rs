@@ -1929,7 +1929,8 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
             write.get_nanbox_f64(),
             // The born stream, read again after the allocations above.
             crate::closure::JsThis::from_f64(f64::from_bits(
-                crate::value::JSValue::pointer(slot.with(|slot| *slot.borrow()) as *const u8).bits(),
+                crate::value::JSValue::pointer(slot.with(|slot| *slot.borrow()) as *const u8)
+                    .bits(),
             )),
             &[chunk.get_nanbox_f64(), on_error.get_nanbox_f64()],
         )

@@ -2354,11 +2354,9 @@ pub unsafe extern "C-unwind" fn js_declared_map_get(receiver: f64, key: f64) -> 
         ) && !crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
             raw as usize,
             crate::gc::GC_TYPE_MAP,
-        )
-            && crate::object::builtin_proto::pristine(
-                crate::object::builtin_proto::BuiltinProto::Map,
-            )
-        {
+        ) && crate::object::builtin_proto::pristine(
+            crate::object::builtin_proto::BuiltinProto::Map,
+        ) {
             return map_get_resolved(raw, key);
         }
     }

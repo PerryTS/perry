@@ -58,7 +58,11 @@ unsafe extern "C" fn event(closure: *const RawClosureHeader, _: JsThis, arg: f64
                 events::call(handler.get(), JsThis::UNDEFINED, &[owner.get(), arg.get()]);
             } else if index == 3 {
                 let error = scope.root_nanbox(p::own_get(state.get(), "bunError"));
-                events::call(handler.get(), JsThis::UNDEFINED, &[owner.get(), error.get()]);
+                events::call(
+                    handler.get(),
+                    JsThis::UNDEFINED,
+                    &[owner.get(), error.get()],
+                );
             } else {
                 events::call(handler.get(), JsThis::UNDEFINED, &[owner.get()]);
             }

@@ -460,7 +460,9 @@ thread_local! {
 pub(crate) fn prototype_key_list(module_prefix: &str, cid: u32) -> Option<(String, String)> {
     MODULE_PROTOTYPE_KEYS.with(|m| {
         let m = m.borrow();
-        (m.0 == module_prefix).then(|| m.1.get(&cid).cloned()).flatten()
+        (m.0 == module_prefix)
+            .then(|| m.1.get(&cid).cloned())
+            .flatten()
     })
 }
 
@@ -547,9 +549,7 @@ fn emit_prototype_key_lists(
             continue;
         }
         MODULE_PROTOTYPE_KEYS.with(|m| {
-            m.borrow_mut()
-                .1
-                .insert(cid, (format!("@{records}"), cell));
+            m.borrow_mut().1.insert(cid, (format!("@{records}"), cell));
         });
     }
 }

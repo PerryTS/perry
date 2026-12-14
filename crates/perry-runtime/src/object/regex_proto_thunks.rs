@@ -387,7 +387,10 @@ pub(crate) fn install_regex_proto_methods(proto_obj: *mut ObjectHeader) {
     // R-DECL-FILL: on its declared layout the prototype is filled, not
     // defined. SAFETY: a live prototype (or null).
     let fill = unsafe { super::runtime_layouts::decl_fill_of(proto_obj) };
-    let ipm = |proto_obj: *mut ObjectHeader, name: &str, info: *const crate::closure::JsFunctionInfo, arity: u32| {
+    let ipm = |proto_obj: *mut ObjectHeader,
+               name: &str,
+               info: *const crate::closure::JsFunctionInfo,
+               arity: u32| {
         let Some(f) = fill else {
             return super::global_this::install_proto_method(proto_obj, name, info, arity);
         };
@@ -520,13 +523,20 @@ pub(crate) fn install_regex_proto_accessors(proto_obj: *mut ObjectHeader) {
     // position, in this order. SAFETY: a live prototype (or null).
     let fill = unsafe { super::runtime_layouts::decl_fill_of(proto_obj) };
     let mut pos = super::runtime_layouts::regexp_proto_pos::FLAGS;
-    let mut getter = |proto_obj: *mut ObjectHeader, name: &str, info: *const crate::closure::JsFunctionInfo| {
-        match fill {
-            Some(f) => super::decl_fill_members::getter(f, pos, name, info, super::decl_fill_members::Getter::Ecma),
-            None => install_getter(proto_obj, name, info),
-        }
-        pos += 1;
-    };
+    let mut getter =
+        |proto_obj: *mut ObjectHeader, name: &str, info: *const crate::closure::JsFunctionInfo| {
+            match fill {
+                Some(f) => super::decl_fill_members::getter(
+                    f,
+                    pos,
+                    name,
+                    info,
+                    super::decl_fill_members::Getter::Ecma,
+                ),
+                None => install_getter(proto_obj, name, info),
+            }
+            pos += 1;
+        };
     getter(
         proto_obj,
         "flags",

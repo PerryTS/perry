@@ -68,7 +68,10 @@ pub(crate) fn emit_captured_cell(
     };
     for (off, slot) in cell.slots {
         let off = *off as usize;
-        assert!(off >= at && off % 8 == 0 && off + 8 <= size, "slot {off} of a {size}-byte cell");
+        assert!(
+            off >= at && off % 8 == 0 && off + 8 <= size,
+            "slot {off} of a {size}-byte cell"
+        );
         raw(&mut types, &mut inits, at, off);
         let (ty, init, tag) = slot_init(&triple, slot);
         types.push(ty.into());
@@ -85,7 +88,8 @@ pub(crate) fn emit_captured_cell(
     raw(&mut types, &mut inits, at, size);
     let associated = match cell.owner {
         Some(owner)
-            if crate::fn_record::RecordFormat::of(&triple) == crate::fn_record::RecordFormat::Elf =>
+            if crate::fn_record::RecordFormat::of(&triple)
+                == crate::fn_record::RecordFormat::Elf =>
         {
             format!(", !associated !{{ptr @{owner}}}")
         }

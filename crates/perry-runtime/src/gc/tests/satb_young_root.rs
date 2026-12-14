@@ -62,8 +62,15 @@ fn young_parent_cut_during_mark(sabotaged: bool) -> bool {
         // The young space is outside the budgeted full (R-YOUNG-OUT): `y`
         // reads live from the snapshot on, so "the mark has not reached `y`"
         // is read on its old parent, the chain end.
-        assert!(!is_marked(y_parent), "premise: the mark has not reached `y`'s parent");
-        assert_eq!(is_marked(x as usize), !sabotaged, "the region shades `y`'s referent");
+        assert!(
+            !is_marked(y_parent),
+            "premise: the mark has not reached `y`'s parent"
+        );
+        assert_eq!(
+            is_marked(x as usize),
+            !sabotaged,
+            "the region shades `y`'s referent"
+        );
 
         // x moves into a newborn; y's slot is cut with no barrier.
         let (_n, n_fields) = alloc_nursery_test_object(1);
@@ -145,8 +152,14 @@ fn an_old_parent_logs_the_young_words_it_drops_and_the_drain_shades_them() {
         // The young space is outside the budgeted full (R-YOUNG-OUT): the young
         // `c` reads live from the snapshot on. Its old sibling `d` is the white
         // word the drain must shade.
-        assert!(is_marked(c as usize), "premise: the young `c` is outside the cycle");
-        assert!(!is_marked(d as usize), "premise: the mark has not reached `d`");
+        assert!(
+            is_marked(c as usize),
+            "premise: the young `c` is outside the cycle"
+        );
+        assert!(
+            !is_marked(d as usize),
+            "premise: the mark has not reached `d`"
+        );
         js_write_barrier_slot(ptr_bits(p as usize), p_fields as u64, NUMBER);
         p_fields.write(NUMBER);
         js_write_barrier_slot(ptr_bits(p as usize), p_fields.add(1) as u64, NUMBER);
@@ -157,7 +170,10 @@ fn an_old_parent_logs_the_young_words_it_drops_and_the_drain_shades_them() {
             "an old parent logs every word it drops, young ones included"
         );
         assert_eq!(satb_drain(), 2);
-        assert!(is_marked(d as usize), "the drain shades the logged old word");
+        assert!(
+            is_marked(d as usize),
+            "the drain shades the logged old word"
+        );
         assert!(is_marked(c as usize), "the logged young word stays live");
         let _ = state.run_to_completion();
         drop(Box::from_raw(p_root));

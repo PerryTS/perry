@@ -507,7 +507,9 @@ impl Model {
         if t == TOP {
             self.add_tok(ret, TOP);
         } else {
-            self.add_top_bounded(ret, bound, |_| "result of an opaque builtin function value".into());
+            self.add_top_bounded(ret, bound, |_| {
+                "result of an opaque builtin function value".into()
+            });
         }
         self.add_prim(ret, prim::ALL);
     }

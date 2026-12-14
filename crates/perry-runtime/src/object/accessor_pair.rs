@@ -150,7 +150,10 @@ pub(crate) unsafe fn pair_new(acc: Accessor) -> *mut ArrayHeader {
     *w.add(PAIR_RAW_SET) = raw_word(acc.raw_set, acc.static_set);
     (*pair).length = PAIR_LEN as u32;
     crate::object::gc_slots::rebuild_array_layout_from_slots(pair);
-    debug_assert!(!crate::gc::image_cells::is_image_cell(pair as usize), "accessor_pair: image cell parent");
+    debug_assert!(
+        !crate::gc::image_cells::is_image_cell(pair as usize),
+        "accessor_pair: image cell parent"
+    );
     if crate::arena::pointer_in_old_gen(pair as usize) {
         for i in [PAIR_GET, PAIR_SET] {
             let slot = w.add(i);

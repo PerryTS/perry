@@ -112,7 +112,9 @@ pub(crate) fn declared_key(atoms: &[LayoutAtom], name: &[u8]) -> DeclaredKey {
     let hash = atom_hash(name);
     for &(atom, atom_hash, attrs, _) in atoms {
         // SAFETY: a declaration's atoms are static image atoms.
-        if atom_hash != hash || unsafe { crate::object::layout_desc::atom_bytes(atom) } != Some(name) {
+        if atom_hash != hash
+            || unsafe { crate::object::layout_desc::atom_bytes(atom) } != Some(name)
+        {
             continue;
         }
         return if attrs == BUILTIN_METHOD && name != b"constructor" {
