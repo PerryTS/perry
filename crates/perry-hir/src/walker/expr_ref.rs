@@ -13,10 +13,8 @@ where
     })
 }
 
-fn walk_expr_children_level<'a, F>(expr: &'a Expr, f: &mut F)
-where
-    F: FnMut(&'a Expr),
-{
+// `dyn`: one copy of this match for every caller, as in `expr_mut`.
+fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
     match expr {
         Expr::ScopedTemp { value, body, .. } => {
             f(value);
