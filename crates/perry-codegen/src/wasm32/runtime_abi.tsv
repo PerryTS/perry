@@ -1112,8 +1112,8 @@ js_crypto_chain_hmac_init	f64	ptr,i64,i64
 js_crypto_chain_update	f64	f64,f64,f64
 js_crypto_check_prime_async	f64	f64,f64,f64
 js_crypto_check_prime_sync	f64	f64,f64
-js_crypto_create_cipheriv	f64	i64,i64,i64,f64
-js_crypto_create_decipheriv	f64	i64,i64,i64,f64
+js_crypto_create_cipheriv	f64	f64,f64,f64,f64
+js_crypto_create_decipheriv	f64	f64,f64,f64,f64
 js_crypto_create_diffie_hellman	f64	f64,f64,f64
 js_crypto_create_ecdh	f64	i64
 js_crypto_create_hash	f64	i64
