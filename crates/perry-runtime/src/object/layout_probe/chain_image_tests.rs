@@ -48,7 +48,77 @@ fn image_layouts() -> Vec<(&'static str, Option<&'static str>, *const ObjectHead
             Some("OBJECT_PROTOTYPE"),
             born_prototype("Error"),
         ),
+        (
+            "TYPED_ARRAY_PROTOTYPE",
+            Some("OBJECT_PROTOTYPE"),
+            typed_array_prototype(),
+        ),
+        (
+            "INT8_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Int8Array"),
+        ),
+        (
+            "UINT8_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Uint8Array"),
+        ),
+        (
+            "UINT8_CLAMPED_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Uint8ClampedArray"),
+        ),
+        (
+            "INT16_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Int16Array"),
+        ),
+        (
+            "UINT16_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Uint16Array"),
+        ),
+        (
+            "INT32_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Int32Array"),
+        ),
+        (
+            "UINT32_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Uint32Array"),
+        ),
+        (
+            "FLOAT16_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Float16Array"),
+        ),
+        (
+            "FLOAT32_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Float32Array"),
+        ),
+        (
+            "FLOAT64_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("Float64Array"),
+        ),
+        (
+            "BIGINT64_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("BigInt64Array"),
+        ),
+        (
+            "BIGUINT64_ARRAY_PROTOTYPE",
+            Some("TYPED_ARRAY_PROTOTYPE"),
+            born_prototype("BigUint64Array"),
+        ),
     ]
+}
+
+/// The realm's `%TypedArray%.prototype`, born now.
+fn typed_array_prototype() -> *const ObjectHeader {
+    crate::object::global_this::ensure_typed_array_intrinsic().1
 }
 
 /// The realm's prototype of lazy family `name`, born now.

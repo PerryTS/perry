@@ -389,6 +389,21 @@ pub(crate) unsafe fn runtime_object_unwritten(obj: *const ObjectHeader) -> bool 
         && crate::codegen_abi::is_ordinary_record_word((*obj).parent_class_id)
 }
 
+/// Was `obj` sealed as a runtime object ([`seal_runtime_object`]), written
+/// since or not? Null or unsealed answers false.
+///
+/// # Safety
+/// `obj` is a live `ObjectHeader`, or null.
+pub(crate) unsafe fn runtime_object_sealed(obj: *const ObjectHeader) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    !meta.is_null()
+        && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
+        && sealed_family((*meta).flags) == RUNTIME_FAMILY
+}
+
 /// The meta family field of a sealed RUNTIME prototype (one the runtime
 /// builds, such as `%URL.prototype%` or a timer prototype; not a
 /// [`BuiltinProto`]; also the host family `Buffer`'s prototype,
@@ -1278,6 +1293,14 @@ fn property_key_is_index(key: f64) -> bool {
 #[cold]
 #[inline(never)]
 #[optimize(size)]
+/// The family-write path of a program write that the lock lets through (DEC 250
+/// refuses an image member today): tests pin what `prototype_unwritten`
+/// reads after it.
+#[cfg(test)]
+pub(crate) fn note_family_write_for_tests(family: BuiltinProto) {
+    note_family_write(family as usize, "test");
+}
+
 fn note_family_write(family: usize, site: &'static str) {
     if super::own_override::in_builtin_definition() {
         return;

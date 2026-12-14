@@ -214,6 +214,19 @@ pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool
         DeclaredKey::Absent => {}
     }
     match typed_array_prototype() {
+        // Born on its declared layout and unwritten (`on_declared_layout`):
+        // it holds its declaration's builtins.
+        Some(ta_proto)
+            if on_declared_layout(
+                ta_proto,
+                crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::WORD,
+            ) =>
+        {
+            declared_key(
+                crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::ATOMS,
+                name,
+            ) == DeclaredKey::Method
+        }
         Some(ta_proto) => match own_data(ta_proto, name) {
             Some(Some(value)) => {
                 super::builtin_proto::is_builtin_method(f64::from_bits(value))
@@ -231,6 +244,22 @@ pub(crate) unsafe fn unborn_chain_builtin_method(recv: f64, name: &[u8]) -> bool
             ) == DeclaredKey::Method
         }
     }
+}
+
+/// Is the prototype `obj` on its declared layout `word` and unwritten? One
+/// compare of its layout word. A prototype born there (R-DECL-FILL) and
+/// sealed keeps `word` exactly while it holds the declared keys with their
+/// declared attributes and [[Prototype]] (an add, delete, redefine, freeze or
+/// relink moves the layout id) and no program write reached it since its
+/// seal: a value write into any slot sets `LAYOUT_SHADOW_BIT`, bit 30 of this
+/// same word (`builtin_proto::note_sealed_write`), which `word` has clear.
+/// So its slots still hold their birth fills.
+///
+/// # Safety
+/// `obj` is a live `GC_TYPE_OBJECT` cell.
+#[inline(always)]
+unsafe fn on_declared_layout(obj: usize, word: u32) -> bool {
+    (*(obj as *const ObjectHeader)).parent_class_id == word
 }
 
 /// A `%TypedArray%.prototype` method a folded call site runs when `Get`
@@ -407,16 +436,31 @@ unsafe fn declared_method_receiver(
     let ta_proto = typed_array_prototype();
     if let Some(kind_proto) = kind_prototype(kind) {
         let ta_proto = ta_proto?;
-        let atoms = crate::object::runtime_layouts::typed_array_kind_prototype_atoms(kind)?;
-        if !holds_declared_keys(kind_proto, atoms, method.key)
-            || prototype_link(kind_proto)? != POINTER_TAG | ta_proto as u64
-        {
-            return None;
+        let word = crate::object::runtime_layouts::typed_array_kind_prototype_word(kind)?;
+        // On its declared layout, unwritten: its own keys are the declaration
+        // (which lacks the key) and it links to `%TypedArray%.prototype`, the
+        // one object carrying the serial the layout names. Else read it.
+        if !on_declared_layout(kind_proto, word) {
+            let atoms = crate::object::runtime_layouts::typed_array_kind_prototype_atoms(kind)?;
+            if !holds_declared_keys(kind_proto, atoms, method.key)
+                || prototype_link(kind_proto)? != POINTER_TAG | ta_proto as u64
+            {
+                return None;
+            }
         }
     }
     let Some(ta_proto) = ta_proto else {
         return Some(addr as *mut TypedArrayHeader);
     };
+    if on_declared_layout(
+        ta_proto,
+        crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::WORD,
+    ) {
+        // Every declared slot still holds its birth fill: the key at
+        // `method.position` is the method's builtin (`typed_array_method_position`
+        // proved the position from the declaration).
+        return Some(addr as *mut TypedArrayHeader);
+    }
     let method_bits = declared_method_value(ta_proto, method)?;
     if method_bits & !POINTER_MASK != POINTER_TAG {
         return None;

@@ -1396,7 +1396,10 @@ pub(super) fn birth_family(
             crate::external_family::birth(declaration.identity, proto_obj);
         }
         populate_builtin_prototype_methods(name, proto_obj);
-        if let Some(fill) = decl_fill {
+        // A typed-array kind prototype's last fills (`BYTES_PER_ELEMENT`, the
+        // Uint8 methods) come with the #2145 wiring below; it is established
+        // there.
+        if let Some(fill) = decl_fill.filter(|_| !is_typed_array_kind(name)) {
             // After the last fill, the chain node is set up once (one copy
             // of the chain image its layout carries). SAFETY: the filled
             // prototype, marked at birth, in this birth's no-move window.
@@ -1433,8 +1436,7 @@ pub(super) fn birth_family(
             // Its shadow bit is what a compiled DataView accessor reads
             // (`codegen_abi::INTRINSIC_DATA_VIEW_PROTO`); the thread realm's
             // only, as `data_view_prototype_unwritten` reads the thread realm.
-            if thread_realm
-                && serial == crate::closure::shape::INTRINSIC_SERIAL_DATA_VIEW_PROTOTYPE
+            if thread_realm && serial == crate::closure::shape::INTRINSIC_SERIAL_DATA_VIEW_PROTOTYPE
             {
                 crate::agent_ptrs::publish_intrinsic_proto(
                     crate::codegen_abi::INTRINSIC_DATA_VIEW_PROTO,
@@ -1522,7 +1524,10 @@ pub(super) fn birth_family(
             // reads like `Int8Array.prototype.map`.
             let intrinsic_proto =
                 crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(Ordering::Acquire);
-            if intrinsic_proto != 0 {
+            // A kind prototype born on its declared layout is born linked to
+            // `%TypedArray%.prototype` (its layout names it): a relink would
+            // move it off the layout.
+            if intrinsic_proto != 0 && decl_fill.is_none() {
                 let proto_bits = crate::value::js_nanbox_pointer(intrinsic_proto).to_bits();
                 super::super::prototype_chain::object_set_static_prototype(
                     proto_obj as usize,
@@ -1548,7 +1553,22 @@ pub(super) fn birth_family(
         };
         if let Some(bytes) = ta_bytes_per_element {
             let bpe_attrs = super::super::PropertyAttrs::new(false, false, false);
-            for target in [closure_ptr as *mut ObjectHeader, proto_obj] {
+            if let Some(fill) = decl_fill {
+                // R-DECL-FILL: the kind layout declares it, read-only.
+                // SAFETY: its declared position, once, in this birth's window.
+                unsafe {
+                    fill.fill(
+                        crate::object::runtime_layouts::ta_kind_pos::BYTES_PER_ELEMENT,
+                        bytes,
+                    )
+                };
+            }
+            let proto_target = if decl_fill.is_some() {
+                None
+            } else {
+                Some(proto_obj)
+            };
+            for target in std::iter::once(closure_ptr as *mut ObjectHeader).chain(proto_target) {
                 let bpe_key = crate::string::js_string_from_bytes(
                     b"BYTES_PER_ELEMENT".as_ptr(),
                     b"BYTES_PER_ELEMENT".len() as u32,
@@ -1572,8 +1592,13 @@ pub(super) fn birth_family(
         // `install_builtin_constructor_statics`.
         if name == "Uint8Array" {
             super::super::typed_array_proto_thunks::install_uint8array_base64_hex_proto_methods(
-                proto_obj,
+                proto_obj, decl_fill,
             );
+        }
+        if let Some(fill) = decl_fill.filter(|_| is_typed_array_kind(name)) {
+            // After a kind prototype's last fill: its chain node, once.
+            // SAFETY: the filled prototype, marked at birth, no-move window.
+            unsafe { fill.establish() };
         }
         if name != "Array" {
             // Its own keys are in: return the room it did not use.
@@ -2066,6 +2091,16 @@ fn unborn_lazy_identity(
 pub(super) fn alias_typed_array_proto_to_string() {
     let ta_proto_addr = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(Ordering::Acquire);
     if ta_proto_addr == 0 {
+        return;
+    }
+    // Born on its declared layout, its `toString` slot was filled at birth
+    // with the realm's %Array.prototype.toString%
+    // (`typed_array::ensure_typed_array_intrinsic`), and it is sealed: a store
+    // now would be a write after the seal.
+    // SAFETY: the live intrinsic (a scanned root).
+    if unsafe {
+        crate::object::builtin_proto::runtime_object_sealed(ta_proto_addr as *const ObjectHeader)
+    } {
         return;
     }
     // #6982: `js_string_from_bytes` allocates, so every pointer held across the
