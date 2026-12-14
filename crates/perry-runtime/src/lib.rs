@@ -17,7 +17,6 @@
 #![feature(stmt_expr_attributes)]
 // `agent_ptrs::PERRY_AGENT_PTRS`: a thread-local generated code names directly.
 #![feature(thread_local)]
-#![feature(optimize_attribute)]
 // `js_closure_call{N}` jumps to a plain body with `become` (a guaranteed tail
 // call): the entry leaves no frame and touches no argument register.
 #![feature(explicit_tail_calls)]

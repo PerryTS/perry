@@ -11,9 +11,6 @@ macro_rules! getters {
     ($( $install:ident, $slot:ident, [$($name:literal),+]; )+) => {
         $(static $slot: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
         pub(crate) fn $install() {
-            // Specialization by literal name folds only if `str` equality
-            // inlines here, which a size-optimized build would not do.
-            #[optimize(speed)]
             unsafe fn resolve(module: &str, property: &str, namespace: f64, is_default: bool) -> Option<f64> {
                 match module {
                     $($name => selected_normalized_constant(
@@ -80,7 +77,6 @@ getters! {
     constants, CONSTANTS, ["constants"];
 }
 
-#[optimize(speed)]
 pub(super) unsafe fn get(module: &str, property: &str, namespace: f64) -> Option<f64> {
     let base = super::cjs_default_base_module(module);
     let is_default = base.is_some();
