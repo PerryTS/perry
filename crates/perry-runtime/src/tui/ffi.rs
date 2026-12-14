@@ -54,6 +54,9 @@ fn grid() -> &'static Mutex<Grid> {
 /// Read the current terminal size via TIOCGWINSZ. Falls back to 80x24
 /// when stdout isn't a TTY.
 fn current_term_size() -> (u16, u16) {
+    if let Some(size) = super::headless::size() {
+        return size;
+    }
     #[cfg(unix)]
     unsafe {
         let mut ws: libc::winsize = std::mem::zeroed();
@@ -889,7 +892,15 @@ pub(super) fn paint_root_for_run(root: i64) {
     g.clear_back();
     let rects = super::layout::compute_layout(root, w, h);
     super::tree::paint_with_layout(&mut g, root, &rects);
+    if super::headless::size().is_some() {
+        return;
+    }
     render::flush(&mut g);
+}
+
+/// The headless run's final frame, as plain text.
+pub(super) fn headless_grid_text() -> String {
+    super::headless::grid_text(&grid().lock().unwrap())
 }
 
 /// Initialize the renderer — clear screen and home the cursor.

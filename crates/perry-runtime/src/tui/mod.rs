@@ -36,6 +36,7 @@
 pub mod cell;
 pub mod color;
 pub mod ffi;
+mod headless;
 pub(crate) mod handle_object;
 pub mod hooks;
 pub mod input;
