@@ -1,0 +1,1 @@
+perf: `--target web-runtime` links iterator helpers, dynamic string method dispatch and dynamic `Map`/`Set` dispatch only when the program can reach them (counter and hello examples about 44 kB smaller gzip). Native binaries are unchanged.
