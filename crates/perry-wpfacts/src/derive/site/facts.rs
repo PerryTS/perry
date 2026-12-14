@@ -211,6 +211,11 @@ pub struct SiteFacts {
     /// no write to a prototype on the way. The receiver's class alone then
     /// names the body (`closed_methods`).
     pub closed_methods: bool,
+    /// A `closed_methods` call whose every receiver is a class instance: per
+    /// receiver class id, the holder class and the body the key resolves to,
+    /// sorted by class id, one entry per class (`closed_methods.rs`). Empty
+    /// otherwise. A switch on the receiver's class id calls these bodies.
+    pub class_targets: Vec<crate::derive::ClassTarget>,
     /// `AccessorGet` / `AccessorSet`: the program class id whose prototype
     /// holds the one accessor function in `targets` (the class template its
     /// `this` belongs to). Codegen calls that class's accessor directly.

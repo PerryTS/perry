@@ -1308,6 +1308,45 @@ fn elision_for(
                 refused.insert(at);
             }
         }
+        // POLYCALL2: per receiver class the holder's method symbol; every
+        // record at the offset must name the same bodies, every body a
+        // symbol, or the offset has none.
+        let mut refused: std::collections::BTreeSet<(u32, String)> = Default::default();
+        for s in pf
+            .sites
+            .iter()
+            .filter(|s| s.module as usize == module && s.is_call)
+        {
+            let at = (s.byte_offset, s.key.clone());
+            if refused.contains(&at) {
+                continue;
+            }
+            let named: Option<Vec<(u32, String)>> = (!s.class_targets.is_empty())
+                .then(|| {
+                    s.class_targets
+                        .iter()
+                        .map(|t| {
+                            pf.module_paths
+                                .get(t.module as usize)
+                                .and_then(|p| {
+                                    holder_symbol(p, t.holder, t.function, &s.key, Member::Method)
+                                })
+                                .map(|(symbol, _)| (t.class, symbol))
+                        })
+                        .collect()
+                })
+                .flatten();
+            match (named, out.class_method_calls.get(&at)) {
+                (Some(n), None) => {
+                    out.class_method_calls.insert(at, n);
+                }
+                (Some(n), Some(prev)) if *prev == n => {}
+                _ => {
+                    out.class_method_calls.remove(&at);
+                    refused.insert(at);
+                }
+            }
+        }
     }
     // FVA 3.4: every class's constant statics (a static call names its class
     // by id, which may be another module's).

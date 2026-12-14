@@ -735,6 +735,11 @@ pub struct ElisionFacts {
     /// to the method its class declares (`SiteFacts::closed_methods`): a
     /// dispatch on the receiver's class alone needs no shadow test.
     pub closed_methods: std::collections::BTreeSet<(u32, String)>,
+    /// POLYCALL2: the `closed_methods` calls whose every receiver is a class
+    /// instance, with the body each receiver class resolves the key to
+    /// (`SiteFacts::class_targets`): class id -> the holder's method symbol,
+    /// sorted by class id. A proven class-id switch calls these directly.
+    pub class_method_calls: std::collections::BTreeMap<(u32, String), Vec<(u32, String)>>,
     /// FRAMECL: this module's closure literals passed as a call argument,
     /// by HIR id: `frame` (every target drops the argument, the literal has
     /// none of the exclusions) or `heap:<why>`, and the call's targets
@@ -784,6 +789,7 @@ impl ElisionFacts {
             && self.method_calls.is_empty()
             && self.late_call_bodies.is_empty()
             && self.closed_methods.is_empty()
+            && self.class_method_calls.is_empty()
             && self.frame_closures.is_empty()
             && self.record_locals.is_empty()
             && !self.has_record_arrays()

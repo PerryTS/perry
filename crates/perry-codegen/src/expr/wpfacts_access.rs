@@ -358,6 +358,28 @@ pub(crate) fn closed_methods(ctx: &FnCtx<'_>, member: &Expr, property: &str) -> 
             .contains(&(*byte_offset, property.to_string()))
 }
 
+/// POLYCALL2: the method symbol the facts resolve `property` to for receivers
+/// of class `cid` at the call of `member` (`ElisionFacts::class_method_calls`).
+pub(crate) fn class_method_target<'a>(
+    ctx: &'a FnCtx<'_>,
+    member: &Expr,
+    property: &str,
+    cid: u32,
+) -> Option<&'a str> {
+    let Expr::PropertyGet { byte_offset, .. } = member else {
+        return None;
+    };
+    if ctx.wpfacts_off {
+        return None;
+    }
+    let targets = ctx
+        .wpfacts
+        .class_method_calls
+        .get(&(*byte_offset, property.to_string()))?;
+    let at = targets.binary_search_by_key(&cid, |(c, _)| *c).ok()?;
+    Some(targets[at].1.as_str())
+}
+
 pub(crate) fn receiver_checked(ctx: &FnCtx<'_>, object: &Expr) {
     if crate::verify_facts::enabled() {
         if let Some((r, _)) = receiver(ctx, object) {
