@@ -149,6 +149,7 @@ mod split_producer;
 mod stamped_shape_keys_satb;
 mod static_scan;
 mod static_seed_keys;
+mod stdout_write_birth;
 mod step_bounds;
 mod stream_state_record;
 mod string_char_array_roots;

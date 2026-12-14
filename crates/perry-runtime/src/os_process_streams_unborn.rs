@@ -69,6 +69,13 @@ pub(crate) fn stdout_write_is_builtin() -> bool {
     }
 }
 
+/// Test-only switch: drop the rooting of [`js_process_stdout_write_call`]
+/// (the sabotage twin of the stdout-write birth test: the arguments only).
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SABOTAGE_UNROOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// The callee half of a compiled `process.stdout.write(...)`: `TAG_HOLE`
 /// when the read is the builtin `write` ([`stdout_write_is_builtin`]: no
 /// birth), else `[[Get]](process.stdout, "write")` (births the stream, runs
@@ -120,6 +127,21 @@ pub unsafe extern "C-unwind" fn js_process_stdout_write_call(
     if !(crate::object::value_is_callable(callee) || crate::proxy::is_callable_function(callee)) {
         crate::closure::throw_not_callable_named(text);
     }
+    #[cfg(test)]
+    if SABOTAGE_UNROOTED.with(std::cell::Cell::get) {
+        // Test twin: the arguments are not rooted across the birth (the
+        // callee stays rooted so the call itself still lands).
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let callee = scope.root_nanbox_f64(callee);
+        let values: Vec<f64> = (0..argc).map(arg).collect();
+        let recv = js_process_stdout();
+        return crate::object::method_call::js_method_call_value(
+            callee.get_nanbox_f64(),
+            recv,
+            values.as_ptr(),
+            values.len(),
+        );
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee = scope.root_nanbox_f64(callee);
     let values: Vec<f64> = (0..argc).map(arg).collect();
@@ -149,3 +171,9 @@ pub extern "C" fn js_process_stdout_on_discard(
 #[cfg(test)]
 #[path = "os_process_streams/unborn_tests.rs"]
 mod tests;
+
+/// Test support: is the `process.stdout` singleton born on this thread?
+#[cfg(test)]
+pub(crate) fn stdout_is_born() -> bool {
+    STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow()) != 0
+}
