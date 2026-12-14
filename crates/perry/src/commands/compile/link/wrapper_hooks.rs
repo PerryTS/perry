@@ -87,7 +87,7 @@ pub(in crate::commands::compile) fn absent_hook_object(
     )?;
     std::fs::create_dir_all(dir)?;
     let path = dir.join("perry_absent_lazy_hook.o");
-    std::fs::write(&path, object)?;
+    super::function_layout::write_atomically(&path, object)?;
     Ok(Some(path))
 }
 
@@ -140,6 +140,34 @@ mod tests {
                 .unwrap()
                 .is_none());
         }
+    }
+
+    /// Concurrent compiles of one project share the cache directory: a link
+    /// never reads the object while another compile rewrites it.
+    #[test]
+    fn a_rewrite_never_exposes_a_partial_object() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = absent_hook_object(true, None, &[], dir.path())
+            .unwrap()
+            .unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut short = 0;
+                while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                    if std::fs::read(&path).map_or(0, |b| b.len() as u64) != size {
+                        short += 1;
+                    }
+                }
+                short
+            });
+            for _ in 0..200 {
+                absent_hook_object(true, None, &[], dir.path()).unwrap();
+            }
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(reader.join().unwrap(), 0);
+        });
     }
 
     /// The Mach-O proof: a weak reference to the hook links without `-U` and
