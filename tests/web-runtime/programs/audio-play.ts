@@ -30,6 +30,8 @@ App({ title: "audio", width: 300, height: 300, body: VStack(4, [
     Button("stop", () => { stop(voice); state(); }),
     Button("listen", () => { voice = play(sound, 1, true, 1, 0); listen(voice); console.log("listening"); }),
     Button("fade", () => fadeOut(voice, 20)),
+    Button("spin", () => { voice = play(sound, 1, true, 4, 0); }),
+    Button("wrapped", () => console.log("wrapped", getPosition(voice) < getDuration(sound))),
     Button("replace", () => onEnded(voice, () => {})),
     Button("brief", () => { voice = play(sound, 1, false, 4, 0); listen(voice); }),
     Button("collect", () => { gc(); console.log("held", held.deref() !== undefined); }),

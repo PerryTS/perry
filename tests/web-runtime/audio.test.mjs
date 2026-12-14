@@ -140,9 +140,19 @@ describe("audio", () => {
             await until(async () => (await button(page, "collect").click(), lines(page)().at(-1)), "held false");
         });
 
+        test("keeps a looping voice's position inside the sound", async t => {
+            const { page } = await open(t, playback, { routes });
+            await said(page, "loaded");
+            await press(page, "spin");
+            // Four times the rate: the two-second tone has wrapped twice.
+            await page.waitForTimeout(1200);
+            await press(page, "wrapped", "wrapped true");
+        });
+
         test("routes voices through buses, fades and suspends", async t => {
             const { page } = await open(t, mix, { routes, init: spy });
             await said(page, "bus 536870913 536870914 0");
+            await said(page, "orphan 0");
             // Voice gain, then each bus up to the master.
             const gains = voice => page.evaluate(voice => {
                 const out = [];
@@ -242,6 +252,17 @@ describe("audio", () => {
                 await press(page, "named", "named false");
             });
         }
+
+        test("stopRecording consumes the output file name", async t => {
+            const { page } = await open(t, stopping, { init: fakeMicrophone });
+            await press(page, "record", "recording");
+            await page.waitForTimeout(500);
+            await press(page, "save", "saved true");
+            // No new name was set, so the second take has nowhere to go.
+            await press(page, "again", "recording");
+            await page.waitForTimeout(500);
+            await press(page, "save", "saved false");
+        });
 
         test("releases the microphone when the capture cannot be set up", async t => {
             const { page } = await open(t, capture, { init: fakeMicrophone });

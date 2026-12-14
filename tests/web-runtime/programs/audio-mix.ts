@@ -7,6 +7,7 @@ import {
 const music = createBus("music");
 const sfx = createBus("sfx", music);
 console.log("bus", music, sfx, createBus("bad", 12345));
+console.log("orphan", loadSound("tone.wav", 12345));
 const sound = loadSound("tone.wav", sfx);
 let a = 0, b = 0;
 

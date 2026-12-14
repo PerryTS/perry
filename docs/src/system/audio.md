@@ -18,9 +18,6 @@ links it on every PR.
 Start capturing audio from the device microphone. Returns `1` on success, `0`
 on failure (permission denied, no microphone, etc.).
 
-`--target web-runtime` does not capture yet: `audioStart()` returns `0` and the
-meters read silence.
-
 On platforms that require permission (iOS, Android), the system
 permission dialog is shown automatically.
 
@@ -60,13 +57,14 @@ called **before** `audioStartRecording`.
 
 Begin writing captured microphone audio to the file set by
 `audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono,
-48 kHz on every platform). Calling without a destination set is a no-op.
+48 kHz on native platforms). Calling without a destination set is a no-op.
 
 ### `audioStopRecording()`
 
 Finalize the in-progress recording — flushes pending samples, writes the
 RIFF/WAVE header sizes, and closes the file. Safe to call when no
-recording is in flight.
+recording is in flight. It consumes the output filename: set it again before
+the next recording.
 
 ```typescript,no-test
 import {
@@ -97,15 +95,15 @@ then start the file writer.
 | Android | AudioRecord (JNI) | RECORD_AUDIO permission |
 | Linux | PulseAudio (libpulse-simple) | None (system-level) |
 | Windows | WASAPI (shared mode) | None |
-| Web (`--target web-runtime`) | not implemented | — |
+| Web (`--target web-runtime`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
 
 On `--target web-runtime`, `audioStart()` waits for the permission answer and
 returns `0` if it is refused. The meters update while the program is idle, at the
 browser's sample rate, and recordings are captured with `MediaRecorder` and
 written as 16-bit mono WAV to the program's (in-browser) filesystem.
 
-All platforms capture at 48 kHz mono and apply the same A-weighting filter
-(IEC 61672 standard, 3 cascaded biquad sections).
+All native platforms capture at 48 kHz mono. Every platform applies the same
+A-weighting filter (IEC 61672 standard, 3 cascaded biquad sections).
 
 ## Next Steps
 

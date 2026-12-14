@@ -56,8 +56,11 @@ function createPageAudio(host) {
         for (const bus of buses) if (bus) ramp(bus.node.gain, silenced(bus) ? 0 : bus.volume, 0);
     }
 
-    const position = voice => voice.paused ? voice.offset
-        : voice.offset + Math.max(0, context.currentTime - voice.since) * voice.rate;
+    function position(voice) {
+        const at = voice.paused ? voice.offset
+            : voice.offset + Math.max(0, context.currentTime - voice.since) * voice.rate;
+        return voice.loop ? at % voice.buffer.duration : at;
+    }
 
     function begin(voice) {
         const source = context.createBufferSource();
@@ -116,6 +119,8 @@ function createPageAudio(host) {
     }
 
     async function load(path, bus) {
+        // As miniaudio: a bus that does not exist loads nothing.
+        if (bus && !busOf(bus)) return 0;
         try {
             const response = await fetch(path);
             if (!response.ok) return 0;
@@ -268,14 +273,14 @@ function createPageAudio(host) {
     }
 
     let take;
-    async function finishTake() {
+    async function finishTake(name) {
         const { recorder, chunks } = take;
         take = null;
         await new Promise(resolve => { recorder.onstop = resolve; recorder.stop(); });
         try {
             const decoded = await mic.input.decodeAudioData(await new Blob(chunks).arrayBuffer());
             recorded = wav(decoded.getChannelData(0), decoded.sampleRate);
-            return filename;
+            return name;
         } catch (error) {
             console.error("web-runtime: recording: " + error.message);
             return "";
@@ -301,7 +306,7 @@ function createPageAudio(host) {
         loaded: sound => +!!soundOf(+sound),
         play(sound, volume, loop, rate, pan, fadeMs) {
             const entry = soundOf(+sound);
-            if (!entry || (entry.bus && !busOf(entry.bus))) return 0;
+            if (!entry) return 0;
             const target = +volume >= 0 ? clamp(+volume, 0, 1) : entry.volume;
             const voice = {
                 sound: +sound, bus: entry.bus, buffer: entry.buffer, loop: +loop !== 0, offset: 0,
@@ -434,8 +439,10 @@ function createPageAudio(host) {
             take = { recorder, chunks };
         },
         recordStop() {
-            // Without a filename the take still ends; the guest writes nothing.
-            later(take ? finishTake() : Promise.resolve(""), "");
+            // As native, a stop consumes the filename. Without one the take still ends.
+            const name = filename;
+            filename = "";
+            later(take ? finishTake(name) : Promise.resolve(""), "");
         },
     };
 
