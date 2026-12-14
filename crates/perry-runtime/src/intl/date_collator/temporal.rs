@@ -32,6 +32,15 @@ pub(crate) fn temporal_locale_string(
     opts_arg: f64,
     ctx: TemporalLocaleCtx,
 ) -> f64 {
+    // An Instant has no zone of its own: its wall clock is in the `timeZone`
+    // option or the host zone, as a Date's is.
+    let epoch_ms = if matches!(ctx, TemporalLocaleCtx::Instant) {
+        let tz = crate::intl::resolved_date_time_zone(opts_arg);
+        let secs = (epoch_ms as i64).div_euclid(1000);
+        epoch_ms + crate::date::zone_offset_seconds(&tz, secs) as f64 * 1000.0
+    } else {
+        epoch_ms
+    };
     temporal_locale_string_at(epoch_ms, locale_arg, opts_arg, ctx, None)
 }
 

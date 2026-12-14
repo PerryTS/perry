@@ -8,6 +8,41 @@ use super::locale_time_tests::check;
 fn two_digit_month_and_day_use_the_locale_pattern() {
     check(&[
         (
+            "ja-JP-u-ca-japanese",
+            r#"{"year":"numeric","month":"2-digit","day":"2-digit","timeZone":"UTC"}"#,
+            1709647620000.0,
+            "R6/03/05",
+            "era=R;year=6;literal=/;month=03;literal=/;day=05",
+        ),
+        (
+            "ja-JP-u-ca-japanese",
+            r#"{"year":"numeric","month":"numeric","day":"numeric","timeZone":"UTC"}"#,
+            1709647620000.0,
+            "R6/3/5",
+            "era=R;year=6;literal=/;month=3;literal=/;day=5",
+        ),
+        (
+            "en-US-u-ca-japanese",
+            r#"{"year":"numeric","month":"2-digit","day":"2-digit","timeZone":"UTC"}"#,
+            1709647620000.0,
+            "03/05/6 R",
+            "month=03;literal=/;day=05;literal=/;year=6;literal= ;era=R",
+        ),
+        (
+            "zh-TW-u-ca-roc",
+            r#"{"year":"numeric","month":"2-digit","day":"2-digit","timeZone":"UTC"}"#,
+            1709647620000.0,
+            "民國113/03/05",
+            "era=民國;year=113;literal=/;month=03;literal=/;day=05",
+        ),
+        (
+            "en-US-u-ca-chinese",
+            r#"{"year":"numeric","month":"2-digit","day":"2-digit","timeZone":"UTC"}"#,
+            1709647620000.0,
+            "01/25/2024",
+            "month=01;literal=/;day=25;literal=/;relatedYear=2024",
+        ),
+        (
             "de-DE",
             r#"{"year":"numeric","month":"2-digit","day":"2-digit","timeZone":"UTC"}"#,
             1709647620000.0,

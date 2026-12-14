@@ -563,12 +563,24 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
     let mut sink = DatePartsSink::default();
     dtf.format(&date).write_to_parts(&mut sink).ok()?;
 
-    let year = sink
+    // An era-bearing calendar (Japanese `R6/3/5`, ROC `民國113/3/5`) places
+    // its era where ICU's own pattern does; the Gregorian tables have none.
+    if sink.parts.iter().any(|(kind, _)| *kind == "era") {
+        return Some(
+            sink.parts
+                .into_iter()
+                .map(|(kind, value)| match kind {
+                    "month" | "day" if !two_digit => (kind, without_numeric_padding(&value).into()),
+                    _ => (kind, normalize(&value)),
+                })
+                .collect(),
+        );
+    }
+    let (year_kind, year) = sink
         .parts
         .iter()
-        .find(|(kind, _)| *kind == "year" || *kind == "relatedYear")?
-        .1
-        .as_str();
+        .find(|(kind, _)| *kind == "year" || *kind == "relatedYear")
+        .map(|(kind, value)| (*kind, value.as_str()))?;
     let month = sink
         .parts
         .iter()
@@ -605,7 +617,7 @@ fn format_default_numeric_parts(req: &CompReq) -> Option<Vec<(&'static str, Stri
                 width += 1;
             }
             match ch {
-                'y' => push_part(&mut parts, "year", year),
+                'y' => push_part(&mut parts, year_kind, year),
                 'M' => push_part(
                     &mut parts,
                     "month",

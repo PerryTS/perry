@@ -778,11 +778,14 @@ fn render_field(ctx: &Ctx, letter: char, count: usize, end: &Endpoint) -> Option
         'd' => numeric("day", None, Some(day)),
         'E' | 'c' => text("weekday"),
         // The single format of a component time writes `a` (zh-TW `上午`);
-        // an interval pattern's `B` is the flexible period (`凌晨`).
-        'B' => crate::intl::icu_dtf::flexible_day_period_name(ctx.locale, hour as u8, minute as u8)
-            .map(|name| ("dayPeriod", name))
-            .or_else(|| text("dayPeriod")),
-        'a' | 'b' => text("dayPeriod"),
+        // an interval pattern's `B` is the flexible period (`凌晨`). A long or
+        // narrow `B` comes from a `dayPeriod` option the endpoint already wrote.
+        'B' if count < 4 => {
+            crate::intl::icu_dtf::flexible_day_period_name(ctx.locale, hour as u8, minute as u8)
+                .map(|name| ("dayPeriod", name))
+                .or_else(|| text("dayPeriod"))
+        }
+        'a' | 'b' | 'B' => text("dayPeriod"),
         'h' => numeric("hour", Some((hour + 11) % 12 + 1), None),
         'K' => numeric("hour", Some(hour % 12), None),
         'H' => numeric("hour", Some(hour), None),

@@ -273,3 +273,62 @@ fn a_component_time_range_writes_the_flexible_day_period() {
         );
     }
 }
+
+/// An Instant's default date and time follow the DateTimeFormat's locale, and
+/// `toLocaleString` reads its wall clock in the `timeZone` option.
+#[test]
+fn an_instant_takes_the_locale_pattern_and_the_time_zone() {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let json = |text: &str| {
+        let ptr = js_string_from_bytes(text.as_ptr(), text.len() as u32);
+        f64::from_bits(unsafe { crate::json::js_json_parse(ptr) }.bits())
+    };
+    let locales = scope.root_nanbox_f64(string_value("en"));
+    let options = scope.root_nanbox_f64(json(r#"{"era":"short","timeZone":"Asia/Taipei"}"#));
+    let instant = value_to_string(super::temporal::temporal_locale_string(
+        0.0,
+        locales.get_nanbox_f64(),
+        options.get_nanbox_f64(),
+        TemporalLocaleCtx::Instant,
+    ));
+    assert_eq!(
+        instant,
+        date_to_locale(
+            "toLocaleString",
+            "en",
+            r#"{"era":"short","timeZone":"Asia/Taipei"}"#,
+            0.0
+        )
+    );
+    assert_eq!(instant, "1/1/1970 AD, 8:00:00 AM");
+
+    let global = crate::object::js_get_global_this();
+    let ctor = unsafe {
+        let intl = crate::value::js_get_property(global, "Intl".as_ptr() as i64, 4);
+        crate::value::js_get_property(intl, "DateTimeFormat".as_ptr() as i64, 14)
+    };
+    let ctor = JSValue::from_bits(ctor.to_bits()).as_pointer::<ClosureHeader>();
+    let de = scope.root_nanbox_f64(string_value("de-DE"));
+    let utc = scope.root_nanbox_f64(json(r#"{"timeZone":"UTC"}"#));
+    let dtf = scope.root_nanbox_f64(make_instance(
+        ctor,
+        KIND_DATE_TIME,
+        de.get_nanbox_f64(),
+        utc.get_nanbox_f64(),
+    ));
+    let obj = crate::intl::number_format::intl_object_from_value(
+        dtf.get_nanbox_f64(),
+        "format",
+        KIND_DATE_TIME,
+    );
+    let kind = Some(crate::temporal::TemporalKind::Instant);
+    assert_eq!(format_ms_with_dtf_obj(obj, 0.0, kind), "1.1.1970, 00:00:00");
+    let parts: Vec<String> = format_parts_with_dtf_obj(obj, 0.0, kind)
+        .into_iter()
+        .map(|(kind, value)| format!("{kind}={value}"))
+        .collect();
+    assert_eq!(
+        parts.join(";"),
+        "day=1;literal=.;month=1;literal=.;year=1970;literal=, ;hour=00;literal=:;minute=00;literal=:;second=00"
+    );
+}

@@ -173,7 +173,13 @@ pub(super) fn icu_numeric_time_parts(
 ) -> Option<Vec<(&'static str, String)>> {
     use super::*;
     let s = |key: &str| get_string_field(obj, key);
-    if temporal_kind.is_some()
+    // An Instant with no date or time field takes a Date's `any`/`all`
+    // defaults: every field `numeric`, in the locale's pattern.
+    let instant_defaults = temporal_kind == Some(crate::temporal::TemporalKind::Instant)
+        && (get_field(obj, KEY_DT_IS_DEFAULT).to_bits() == crate::value::TAG_TRUE
+            || dtf_primary_mask(obj) == 0)
+        && s(KEY_TIME_ZONE_NAME).is_none();
+    if (temporal_kind.is_some() && !instant_defaults)
         || s(KEY_CALENDAR).is_some_and(|c| c != "gregory")
         || [KEY_DATE_STYLE, KEY_TIME_STYLE, KEY_WEEKDAY, KEY_DAY_PERIOD]
             .iter()
@@ -188,8 +194,10 @@ pub(super) fn icu_numeric_time_parts(
         v.is_bool().then(|| v.as_bool())
     };
     let secs = dtf_zone_local_secs(obj, (ms as i64).div_euclid(1000), None);
-    let (year_opt, month_opt, day_opt) = (s(KEY_YEAR), s(KEY_MONTH), s(KEY_DAY));
-    let (hour_opt, minute_opt, second_opt) = (s(KEY_HOUR), s(KEY_MINUTE), s(KEY_SECOND));
+    let field = |key: &str| s(key).or_else(|| instant_defaults.then(|| "numeric".to_string()));
+    let (year_opt, month_opt, day_opt) = (field(KEY_YEAR), field(KEY_MONTH), field(KEY_DAY));
+    let (hour_opt, minute_opt, second_opt) =
+        (field(KEY_HOUR), field(KEY_MINUTE), field(KEY_SECOND));
     numeric_time_parts_at(
         &locale,
         secs,

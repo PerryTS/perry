@@ -12,8 +12,9 @@
 // Usage: node scripts/gen_intl_ymmdd_patterns.mjs   (under the pinned oracle, .node-version)
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.join(root, "crates/perry-runtime/src/intl/icu_dtf");
 const ymd = [...fs.readFileSync(path.join(dir, "default_numeric_patterns.rs"), "utf8")
   .matchAll(/^    \("([^"]+)", "([^"]*)"\),$/gm)].map((m) => [m[1], m[2]]);
