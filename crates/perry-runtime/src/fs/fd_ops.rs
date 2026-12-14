@@ -10,11 +10,21 @@ use crate::closure::ClosureHeader;
 use super::*;
 
 pub(crate) fn array_ptr_from_value(value: f64) -> *const crate::array::ArrayHeader {
-    let raw = (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
-    if raw < 0x1000 {
-        std::ptr::null()
-    } else {
-        raw as *const crate::array::ArrayHeader
+    crate::object::property_ops::set::array_ptr_from_value(value)
+        .map_or(std::ptr::null(), |arr| arr as *const _)
+}
+
+/// Node's `validateBufferArray`: `buffers` is an array of `ArrayBufferView`s,
+/// checked before the fd.
+fn validate_buffer_array(buffers_value: f64) {
+    let arr = array_ptr_from_value(buffers_value);
+    let all_views = !arr.is_null()
+        && (0..crate::array::js_array_length(arr)).all(|i| {
+            let item = crate::array::js_array_get_f64(arr, i);
+            crate::object::view_brand::view_brand(item).is_some()
+        });
+    if !all_views {
+        crate::validators::throw_invalid_arg_type("buffers", "an ArrayBufferView[]", buffers_value);
     }
 }
 
@@ -732,6 +742,7 @@ crate::realm_decl! { "node:fs.readvSync", effects = { coerce(arg(0), ShallowInsp
 /// `fs.readvSync(fd, buffers[, position])` — deterministic Buffer[] subset.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_readv_sync(fd_value: f64, buffers_value: f64, position_value: f64) -> f64 {
+    validate_buffer_array(buffers_value);
     // #2013: always reject a non-number fd; only run the EBADF registry
     // probe when the iovec array is non-empty. Node's empty-array path
     // surfaces `EINVAL` from the syscall instead of the JS-level EBADF —
@@ -831,6 +842,7 @@ crate::realm_decl! { "node:fs.writevSync", effects = { coerce(arg(0), ShallowIns
 /// `fs.writevSync(fd, buffers[, position])` — deterministic Buffer[] subset.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_writev_sync(fd_value: f64, buffers_value: f64, position_value: f64) -> f64 {
+    validate_buffer_array(buffers_value);
     // Match Node: skip fd validation when the buffers array is empty (Node's
     // own writev returns 0 without touching the fd), validate only when
     // there's something to write.
