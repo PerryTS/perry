@@ -74,6 +74,7 @@ mod json_parse_scalar;
 mod json_stringify_output;
 mod key_add_edge_satb;
 mod native_birth_satb;
+mod raw_stamp_satb;
 mod keys_attrs;
 mod large_extent_not_bump_target;
 mod layout_inline_mask;

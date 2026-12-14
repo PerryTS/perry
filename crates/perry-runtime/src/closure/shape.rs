@@ -667,6 +667,7 @@ unsafe fn refresh_closure_shape_as(ptr: usize, link: Option<u64>) {
     };
     // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
     (*closure).shape_id = next;
+    shapes::log_stamped_shape_keys(next.0);
 }
 
 /// Does function `closure` inherit `key` from `Function.prototype`? True for

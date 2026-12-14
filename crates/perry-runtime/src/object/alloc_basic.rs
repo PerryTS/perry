@@ -114,6 +114,8 @@ pub(crate) fn object_alloc_created(
         // This final shape traces exactly `width` slots. A zero-bound birth
         // can leave its physical floor hidden until stores publish slots;
         // tracking/wide births must still initialize all traced slack.
+        // A keyless birth shape: no keys array to log.
+        shapes::debug_assert_keyless_stamp(shape);
         unsafe { init_unpublished(fast, 0, width as usize, LayoutWord(shape)) };
         fast
     } else {
@@ -140,6 +142,8 @@ pub(crate) fn object_alloc_created(
         if !no_collection {
             if crate::arena::pointer_in_nursery(obj as usize) {
                 // GC_STORE_AUDIT(POINTER_FREE): birth publication is a ShapeId.
+                // Keyless: no keys array to log.
+                shapes::debug_assert_keyless_stamp(shape);
                 (*obj).parent_class_id = shape;
             } else {
                 shapes::stamp_object_shape_id_with_carrier_note(obj, LayoutWord(shape));
@@ -180,6 +184,7 @@ pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
     unsafe {
         if crate::arena::pointer_in_nursery(object as usize) {
             // GC_STORE_AUDIT(POINTER_FREE): the sole birth publication is a ShapeId.
+            // A seeded static record (external carrier, keyless): nothing to log.
             (*object).parent_class_id = shape;
         } else {
             shapes::stamp_object_shape_id_with_carrier_note(object, LayoutWord(shape));
@@ -338,6 +343,8 @@ fn object_alloc_with_parent_impl<
             {
                 if crate::arena::pointer_in_nursery(ptr as usize) {
                     // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+                    // Keyless (checked above): no keys array to log.
+                    crate::object::shapes::debug_assert_keyless_stamp(id);
                     (*ptr).parent_class_id = id;
                 } else {
                     crate::object::shapes::stamp_object_shape_id_with_carrier_note(
@@ -420,6 +427,7 @@ pub(crate) fn object_alloc_plain_born(
             unsafe {
                 // GC_STORE_AUDIT(INIT): fresh nursery receiver; its stamp is a scalar ShapeId.
                 init_unpublished(fast, 0, alloc_width, shape_id);
+                shapes::log_stamped_shape_keys(shape_id.0);
                 crate::object::shapes::store_kind::premark_plain_ordinary(fast);
             }
             return (fast, Some(rep));
@@ -443,6 +451,7 @@ fn object_alloc_plain_born_slow(
             if crate::arena::pointer_in_nursery(object as usize) {
                 // GC_STORE_AUDIT(POINTER_FREE): fresh nursery receiver's scalar ShapeId.
                 (*object).parent_class_id = shape_id.0;
+                shapes::log_stamped_shape_keys(shape_id.0);
             } else {
                 crate::object::shapes::stamp_object_shape_id_with_carrier_note(object, shape_id);
             }
@@ -480,6 +489,8 @@ fn object_alloc_born_impl(
             // A nursery newborn: no proof to retire, nobody inherits from it
             // and no old-generation carrier to note — the stamp is the store.
             // GC_STORE_AUDIT(POINTER_FREE): a ShapeId, never a heap reference.
+            // A keyless birth record: no keys array to log.
+            crate::object::shapes::debug_assert_keyless_stamp(shape_id.0);
             (*ptr).parent_class_id = shape_id.0;
         } else {
             crate::object::shapes::stamp_object_shape_id_with_carrier_note(ptr, shape_id);

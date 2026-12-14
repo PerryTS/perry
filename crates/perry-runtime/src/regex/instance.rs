@@ -41,6 +41,7 @@ pub(super) fn new(data: impl FnOnce() -> *const RegExpData) -> *mut RegExpHeader
             unsafe {
                 (*receiver).class_id = 0;
                 (*receiver).parent_class_id = shape;
+                crate::object::shapes::log_stamped_shape_keys(shape);
                 // GC_STORE_AUDIT(INIT): unpublished nursery object's empty metadata.
                 *crate::object::cell_meta::regexp_cell_meta_slot(receiver) = std::ptr::null_mut();
                 crate::object::shapes::store_kind::premark_plain_ordinary(receiver);
