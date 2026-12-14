@@ -93,6 +93,7 @@ describe("perry/system", () => {
     const local = compile(root, program("page-system.ts"));
     const quota = compile(root, program("page-quota.ts"));
     const native = compile(root, program("page-native.ts"));
+    const preferences = compile(root, program("page-preferences.ts"));
     const docs = ["system/snippets.ts", "platforms/macos_system.ts"]
         .map(name => compile(root, join(repo, "docs/examples", name)));
 
@@ -127,7 +128,7 @@ describe("perry/system", () => {
             await until(page.printed,
                 "theme=[undefined] size=[undefined] token=[undefined]\n" + after + "theme=[dark] size=[14] token=[s3cr3t 🙂]\n" + after);
             assert.deepEqual(await page.evaluate(() => ({ ...localStorage })),
-                { theme: "dark", __pn_size: "14", __pk_token: "s3cr3t 🙂" });
+                { theme: "dark", size: "\u0001n14", __pk_token: "s3cr3t 🙂" });
         });
 
         // What the native hosts return, one function per test.
@@ -160,6 +161,12 @@ describe("perry/system", () => {
                 "preference string:big", "preference number:3"]);
             await page.reload();
             await until(() => page.printed().split("\n").filter(line => line === "preference number:3").length, 3);
+        });
+
+        test("preferences keep one entry per key, and read the previous layout", async t => {
+            const { page } = await open(t, preferences, { init: () => localStorage.setItem("__pn_old", "7") });
+            await until(page.printed,
+                'old number:7\nsize number:3\n__pn_size string:"big"\nmarked string:"\\u0001n5"\n');
         });
 
         test("keychainGet is undefined for a missing key", async t => {

@@ -11,7 +11,11 @@ use crate::web_storage::{self, js_string};
 
 const UNDEFINED: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
 const KEYCHAIN_PREFIX: &str = "__pk_";
-/// `localStorage` holds only strings, so a numeric preference has its own entry.
+/// `localStorage` holds only strings, so a preference entry is tagged: `\x01n` is
+/// a number, `\x01s` a string that itself starts with `\x01`, the rest is a string.
+const NUMBER_TAG: &str = "\x01n";
+const ESCAPE_TAG: &str = "\x01s";
+/// The previous layout's entry for a numeric preference, still read.
 const NUMBER_PREFIX: &str = "__pn_";
 
 fn read(string: i64) -> String {
@@ -41,29 +45,36 @@ fn get(key: &str) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_get(key: i64) -> f64 {
     let key = read(key);
-    let number = web_storage::local_get(&(NUMBER_PREFIX.to_owned() + &key));
-    match number.and_then(|number| number.parse().ok()) {
-        Some(number) => number,
-        None => get(&key),
+    let Some(stored) = web_storage::local_get(&key) else {
+        let number = web_storage::local_get(&(NUMBER_PREFIX.to_owned() + &key));
+        return number
+            .and_then(|number| number.parse().ok())
+            .unwrap_or(UNDEFINED);
+    };
+    if let Some(number) = stored.strip_prefix(NUMBER_TAG) {
+        return number.parse().unwrap_or(UNDEFINED);
     }
+    boxed(stored.strip_prefix(ESCAPE_TAG).unwrap_or(&stored))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_preferences_set(key: i64, value: f64) {
     let key = read(key);
     let scope = RuntimeHandleScope::new();
-    // The first storage access allocates.
+    // Boxing and the first storage access allocate.
     let value = scope.root_nanbox_f64(value);
     let kind = JSValue::from_bits(value.get_nanbox_f64().to_bits());
-    let numbered = NUMBER_PREFIX.to_owned() + &key;
-    let (store, drop) = if kind.is_number() {
-        (&numbered, &key)
+    let tagged = if kind.is_number() {
+        Some(format!("{NUMBER_TAG}{}", value.get_nanbox_f64()))
+    } else if kind.is_any_string() {
+        let text = js_string(value.get_nanbox_f64());
+        text.starts_with('\x01')
+            .then(|| ESCAPE_TAG.to_owned() + &text)
     } else {
-        (&key, &numbered)
+        None
     };
-    // In this order a full quota leaves the old value.
-    web_storage::local_set(store, value.get_nanbox_f64());
-    web_storage::local_remove(drop);
+    let stored = tagged.map_or_else(|| value.get_nanbox_f64(), |tagged| boxed(&tagged));
+    web_storage::local_set(&key, stored);
 }
 
 #[unsafe(no_mangle)]
