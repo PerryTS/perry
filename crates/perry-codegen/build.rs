@@ -18,18 +18,35 @@ fn main() {
         .ok()
         .filter(|o| o.status.success())
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-    for path in std::iter::once("HEAD").chain(branch.as_deref()) {
-        if let Ok(output) = std::process::Command::new("git")
+    let git_path = |path: &str| {
+        std::process::Command::new("git")
             .args(["rev-parse", "--git-path", path])
             .output()
-        {
-            if output.status.success() {
-                println!(
-                    "cargo:rerun-if-changed={}",
-                    String::from_utf8_lossy(&output.stdout).trim()
-                );
-            }
-        }
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| std::path::PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+    };
+    // Cargo treats a missing watched path as always changed, so a packed
+    // branch ref (no loose file) would rebuild this crate on every build.
+    // `logs/HEAD` moves on every commit, including one that recreates the
+    // loose ref; `packed-refs` holds the value while the loose ref is absent.
+    // Without a reflog only the missing loose ref can see that commit, so it
+    // stays watched and the crate rebuilds every time.
+    let reflog = git_path("logs/HEAD").filter(|p| p.exists());
+    let loose = branch.as_deref().and_then(git_path);
+    let loose_exists = loose.as_ref().is_some_and(|p| p.exists());
+    let packed = (!loose_exists).then(|| git_path("packed-refs")).flatten();
+    let loose = loose.filter(|_| loose_exists || reflog.is_none());
+    for path in [
+        git_path("HEAD").filter(|p| p.exists()),
+        reflog,
+        loose,
+        packed.filter(|p| p.exists()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        println!("cargo:rerun-if-changed={}", path.display());
     }
 
     println!("cargo:rerun-if-env-changed=LLVM_SYS_221_PREFIX");
