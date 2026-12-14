@@ -1939,6 +1939,19 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
     }) {
         return weak_hit(addr, 0, ROOT_NODE);
     }
+    // R-CLASS-KEY-CELL B1: a program whose seed image names its empty list
+    // cell publishes that cell on the root, in every agent, so a keys global
+    // of no keys holds the canonical list from the link on. An image cell is
+    // never collected, so the root owns no backing for it.
+    if let Some(cell) = crate::object::static_shapes::program_empty_list() {
+        debug_assert!(crate::gc::image_cells::is_image_cell(cell as usize));
+        return with_table_or(CanonicalKeys::new(cell, 0, ROOT_NODE), |t| {
+            if !t.nodes[ROOT_NODE as usize].published {
+                t.publish(ROOT_NODE, cell as usize, true);
+            }
+            weak_hit(t.nodes[ROOT_NODE as usize].addr, 0, ROOT_NODE)
+        });
+    }
     let fresh = crate::array::js_array_alloc_canonical_keys(0, true, false);
     stamp_shared(fresh);
     with_table_or(CanonicalKeys::new(fresh, 0, ROOT_NODE), |t| {

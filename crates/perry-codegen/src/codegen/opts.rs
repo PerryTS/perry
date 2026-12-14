@@ -671,6 +671,27 @@ impl CompileOptions {
     pub fn image_is_permanent(output_type: &str, unloadable_image: bool) -> bool {
         output_type != "dylib" && !unloadable_image
     }
+
+    /// R-SEED-IMAGE P3: the seed unit carries the program seed image
+    /// (`perry_abi::PerrySeedImageV1`) exactly for a native executable or
+    /// staticlib with a permanent image and static layouts: a dylib's weak
+    /// image symbol could resolve to another image's in its host, a wasm
+    /// runtime keeps the computed link, and a dynamic-layout image has no
+    /// seed unit. `target` is the target triple or the driver's `--target`
+    /// (empty for the host). Module codegen reads it too: a keys global of no
+    /// keys holds the image's empty list cell only where the image names it.
+    pub fn seed_image_emitted(
+        output_type: &str,
+        permanent_image: bool,
+        dynamic_layouts: bool,
+        target: &str,
+    ) -> bool {
+        let wasm = target.starts_with("wasm") || target.contains("wasi");
+        !wasm
+            && !dynamic_layouts
+            && matches!(output_type, "executable" | "staticlib")
+            && permanent_image
+    }
 }
 
 /// Issue #100: one entry in a module's namespace-population list.
