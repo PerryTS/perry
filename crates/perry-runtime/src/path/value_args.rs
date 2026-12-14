@@ -20,8 +20,7 @@
 //! `path.isAbsolute(5)` from Node's `ERR_INVALID_ARG_TYPE` throw into `false`.
 //! This one changes the SSO case and NOTHING else: a heap string and every
 //! non-string reproduce the old mask bit for bit, so each entry point keeps its
-//! own established non-string behaviour (`js_path_join` throws,
-//! `js_path_matches_glob` defaults to `""`) unexamined and unchanged.
+//! own established non-string behaviour (`js_path_join` throws) unchanged.
 //!
 //! # Why the two-operand entries exist
 //!
@@ -111,10 +110,14 @@ fn with_two_headers<R>(
 }
 
 macro_rules! two_operand_value_entry {
-    ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident) => {
+    ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident $(, strings($a:literal, $b:literal))?) => {
         $(#[$meta])*
         #[unsafe(no_mangle)]
         pub extern "C" fn $value_fn(a: f64, b: f64) -> $ret {
+            $(
+                crate::validators::validate_string(a, $a);
+                crate::validators::validate_string(b, $b);
+            )?
             with_two_headers(a, b, |x, y| $ptr_fn(x, y))
         }
 
@@ -141,13 +144,15 @@ two_operand_value_entry!(
     /// `path.matchesGlob(path, pattern)` over NaN-boxed operands.
     js_path_matches_glob_value => super::js_path_matches_glob,
     i32,
-    KEEP_PATH_MATCHES_GLOB_VALUE
+    KEEP_PATH_MATCHES_GLOB_VALUE,
+    strings("path", "pattern")
 );
 two_operand_value_entry!(
     /// `path.win32.matchesGlob(path, pattern)` over NaN-boxed operands.
     js_path_win32_matches_glob_value => super::js_path_win32_matches_glob,
     i32,
-    KEEP_PATH_WIN32_MATCHES_GLOB_VALUE
+    KEEP_PATH_WIN32_MATCHES_GLOB_VALUE,
+    strings("path", "pattern")
 );
 
 #[cfg(test)]
