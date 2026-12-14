@@ -124,6 +124,63 @@ unsafe fn heap_ptr_and_type_from_value_bits(bits: u64) -> Option<(usize, u8)> {
     Some((raw, header.as_ref().obj_type))
 }
 
+/// `view[@@iterator]` for a typed array, `Uint8Array` byte cell or Node
+/// `Buffer` at `addr`: `None` unless the key is `Symbol.iterator`. The view
+/// owns no symbol member, so the read continues on its [[Prototype]] (its
+/// kind's prototype, then `%TypedArray%.prototype`, or the chain it was
+/// constructed or relinked with) with the original receiver, and answers the
+/// prototype's own function object (`%TypedArray%.prototype.values`).
+///
+/// A Node `Buffer` whose chain answers nothing keeps the bound `values` it
+/// had before (`Buffer.prototype` is a host prototype).
+///
+/// # Safety
+/// `addr` is a live view cell; the handles root the read's operands.
+unsafe fn byte_view_iterator_symbol(
+    addr: usize,
+    obj_h: &crate::gc::RuntimeHandle,
+    sym_h: &crate::gc::RuntimeHandle,
+    receiver_h: &crate::gc::RuntimeHandle,
+) -> Option<f64> {
+    let iter_wk = well_known_symbol("iterator");
+    if iter_wk.is_null() {
+        return None;
+    }
+    let iter_f64 = f64::from_bits(crate::value::JSValue::pointer(iter_wk as *const u8).bits());
+    if sym_key_from_f64(sym_h.get_nanbox_f64()) != sym_key_from_f64(iter_f64) {
+        return None;
+    }
+    // A raw-pointer receiver reads (and is passed on) as its boxed form.
+    let boxed = |bits: u64| -> f64 {
+        if bits >> 48 == 0x7FFD {
+            f64::from_bits(bits)
+        } else {
+            f64::from_bits(crate::value::js_nanbox_pointer(addr as i64).to_bits())
+        }
+    };
+    let object = boxed(obj_h.get_nanbox_u64());
+    // Materializing the intrinsic prototype can allocate: the handles keep
+    // the operands rooted, and the receiver is re-read after it.
+    let proto = crate::object::js_object_get_prototype_of(object);
+    let value = if crate::value::JSValue::from_bits(proto.to_bits()).is_null() {
+        f64::from_bits(TAG_UNDEFINED)
+    } else {
+        let receiver_bits = receiver_h.get_nanbox_u64();
+        let receiver = if receiver_bits == obj_h.get_nanbox_u64() {
+            boxed(receiver_bits)
+        } else {
+            f64::from_bits(receiver_bits)
+        };
+        js_object_get_symbol_property_with_receiver(proto, sym_h.get_nanbox_f64(), receiver)
+    };
+    if value.to_bits() == TAG_UNDEFINED && crate::buffer::is_node_buffer(addr) {
+        let this_f64 = boxed(obj_h.get_nanbox_u64());
+        let mname = b"values";
+        return Some(crate::object::js_class_method_bind(this_f64, mname.as_ptr(), mname.len()));
+    }
+    Some(value)
+}
+
 /// Walk the prototype chains to find an inherited symbol property. Used by
 /// `Object.prototype.toString` to implement the spec's `Get(O, @@toStringTag)`
 /// prototype-chain walk; an accessor runs with `this === obj_f64` (#10481).
@@ -861,20 +918,19 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             }
         }
     }
-    // Buffer extends Uint8Array in Node, so Buffer values must expose
-    // @@iterator as values(). Perry's direct Buffer.from() paths often
-    // materialize through array-clone fast paths, but runtime-produced
-    // Buffers can reach generic iterator lookup first.
+    // A typed array, a `Uint8Array` byte cell and a Node `Buffer` own no
+    // symbol member: `@@iterator` is `%TypedArray%.prototype[@@iterator]`,
+    // the same function object as `%TypedArray%.prototype.values`
+    // (ECMA-262 23.2.3.37), read on the receiver's [[Prototype]] chain with
+    // the original receiver. A bound `values` per read was a fresh function:
+    // `ta[Symbol.iterator] !== ta.values`.
     let raw_ptr = crate::value::js_nanbox_get_pointer(obj_f64) as usize;
-    if raw_ptr >= 0x10000 && crate::buffer::is_byte_indexed_buffer(raw_ptr) {
-        let iter_wk = well_known_symbol("iterator");
-        if !iter_wk.is_null() {
-            let iter_f64 =
-                f64::from_bits(crate::value::JSValue::pointer(iter_wk as *const u8).bits());
-            if sym_key_from_f64(sym_f64) == sym_key_from_f64(iter_f64) {
-                let mname = b"values";
-                return crate::object::js_class_method_bind(obj_f64, mname.as_ptr(), mname.len());
-            }
+    if raw_ptr >= 0x10000
+        && (crate::buffer::is_byte_indexed_buffer(raw_ptr)
+            || crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr).is_some())
+    {
+        if let Some(value) = byte_view_iterator_symbol(raw_ptr, &obj_h, &sym_h, &receiver_h) {
+            return value;
         }
     }
     // #4102: every function value inherits `%Function.prototype%`, so reading a
@@ -933,32 +989,13 @@ pub(crate) unsafe fn js_object_get_symbol_property_with_receiver(
             }
         }
     }
-    if raw_addr >= 0x1000 && crate::buffer::is_byte_indexed_buffer(raw_addr) {
-        let iter_wk = well_known_symbol("iterator");
-        if !iter_wk.is_null() {
-            let iter_f64 =
-                f64::from_bits(crate::value::JSValue::pointer(iter_wk as *const u8).bits());
-            if sym_key_from_f64(sym_f64) == sym_key_from_f64(iter_f64) {
-                let this_f64 =
-                    f64::from_bits(crate::value::js_nanbox_pointer(raw_addr as i64).to_bits());
-                let mname = b"values";
-                return crate::object::js_class_method_bind(this_f64, mname.as_ptr(), mname.len());
-            }
-        }
-    }
+    // The same read for the legacy raw-pointer form of the receiver.
     if raw_addr >= 0x1000
-        && crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some()
+        && (crate::buffer::is_byte_indexed_buffer(raw_addr)
+            || crate::typedarray_hook_slots::lookup_typed_array_kind(raw_addr).is_some())
     {
-        let iter_wk = well_known_symbol("iterator");
-        if !iter_wk.is_null() {
-            let iter_f64 =
-                f64::from_bits(crate::value::JSValue::pointer(iter_wk as *const u8).bits());
-            if sym_key_from_f64(sym_f64) == sym_key_from_f64(iter_f64) {
-                let this_f64 =
-                    f64::from_bits(crate::value::js_nanbox_pointer(raw_addr as i64).to_bits());
-                let mname = b"values";
-                return crate::object::js_class_method_bind(this_f64, mname.as_ptr(), mname.len());
-            }
+        if let Some(value) = byte_view_iterator_symbol(raw_addr, &obj_h, &sym_h, &receiver_h) {
+            return value;
         }
     }
     // `(new Int8Array())[Symbol.toStringTag]` → `"Int8Array"` (and Node

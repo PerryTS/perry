@@ -4530,6 +4530,7 @@ js_typed_array_some	f64	ptr,ptr
 js_typed_array_sort_default	ptr	ptr
 js_typed_array_sort_with_comparator	ptr	ptr,ptr
 js_typed_array_subarray	ptr	ptr,i32s,f64,i32s,f64
+js_typed_array_subarray_call	f64	f64,f64,f64,i32s
 js_typed_array_to_reversed	ptr	ptr
 js_typed_array_to_sorted_default	ptr	ptr
 js_typed_array_to_sorted_with_comparator	ptr	ptr,ptr

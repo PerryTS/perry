@@ -102,6 +102,55 @@ unsafe fn alloc_iterator(arr_ptr: *mut ArrayHeader, kind: i32) -> f64 {
     alloc_iterator_backing(js_nanbox_pointer(arr_ptr as i64), kind)
 }
 
+/// One step of an array-like iterator whose backing is a typed array or a
+/// byte-indexed byte cell (`Uint8Array`, `Buffer`), the backing of
+/// [`typed_view_iter`]: `LengthOfArrayLike(view)` and `Get(view, idx)` read in
+/// one direct access of the cell. `Some(undefined)` when `idx` is at or past
+/// the view's length now (0 once detached or out of bounds): a view's element
+/// is never `undefined`; `Some(element)` otherwise. `None` for every other
+/// backing (a Proxy, an object) and for a cell the direct read declines (a
+/// BigInt kind, a native arena view): those take the generic `al_length` /
+/// `al_get`. Neither read runs code nor allocates, and byte cells do not move.
+#[inline]
+fn view_step(backing: f64, idx: u32) -> Option<f64> {
+    let v = JSValue::from_bits(backing.to_bits());
+    if !v.is_pointer() {
+        return None;
+    }
+    let addr = v.as_pointer::<u8>() as usize;
+    if addr < 0x10000 {
+        return None;
+    }
+    let cell = crate::buffer::header::ByteCell::admit(addr)?;
+    if crate::gc::is_typed_array_type(cell.obj_type()) {
+        let ta = crate::byte_cell_support::TypedArrayCell::of_cell(cell)?;
+        return crate::typedarray_hook_slots::typed_array_fast_index_get_cell(ta, idx as f64);
+    }
+    if idx > i32::MAX as u32 || !crate::buffer::is_byte_indexed_buffer(addr) {
+        return None;
+    }
+    Some(crate::buffer::js_buffer_index_get_value(
+        addr as *const crate::buffer::BufferHeader,
+        idx as i32,
+    ))
+}
+
+/// `%TypedArray%.prototype.values` / `keys` / `entries` (ECMA-262 23.2.3.37,
+/// 23.2.3.19, 23.2.3.7) of the typed array, `Uint8Array` byte cell or `Buffer`
+/// `view`: CreateArrayIterator over the view itself. The array-like kinds read
+/// `LengthOfArrayLike` and `Get` at every `.next()`, and both read a view
+/// through its own length and elements ([`view_step`]), so a write ahead of
+/// the cursor is seen; no copy of the elements is made.
+/// `which`: 0 values, 1 keys, 2 entries.
+pub(crate) fn typed_view_iter(view: f64, which: u8) -> f64 {
+    let kind = match which {
+        1 => KIND_PROXY_KEYS,
+        2 => KIND_PROXY_ENTRIES,
+        _ => KIND_PROXY_VALUES,
+    };
+    unsafe { alloc_iterator_backing(view, kind) }
+}
+
 /// `arr.values()` iterator — yields each element value.
 pub fn array_values_iter(arr_f64: f64) -> f64 {
     if let Some(receiver) = super::generic::generic_arraylike_receiver(arr_f64) {
@@ -689,7 +738,19 @@ unsafe fn dispatch_array_iterator_method_inner(
             let idx_field = js_object_get_field(iter_obj(), 1);
             let idx = f64::from_bits(idx_field.bits()) as u32;
 
-            let len = if kind == KIND_ARGUMENTS_VALUES {
+            // A view backing answers its length and element in one read.
+            let view_elem = if reads_generic_backing(kind) {
+                view_step(backing_f64, idx)
+            } else {
+                None
+            };
+            let len = if let Some(elem) = view_elem {
+                if elem.to_bits() == TAG_UNDEFINED {
+                    idx
+                } else {
+                    idx.saturating_add(1)
+                }
+            } else if kind == KIND_ARGUMENTS_VALUES {
                 crate::object::arguments_object_length(backing_ptr as *const ObjectHeader)
             } else if reads_generic_backing(kind) {
                 super::generic::al_length(backing_f64).clamp(0, u32::MAX as i64) as u32
@@ -713,6 +774,25 @@ unsafe fn dispatch_array_iterator_method_inner(
             // subsequent `.next()` call sees the bumped index.
             js_object_set_field(iter_obj(), 1, JSValue::number((idx + 1) as f64));
 
+            // A view's element was read with its length, before the store,
+            // and is a number: nothing to re-derive or root, unless an
+            // entries pair is built around it below.
+            if let Some(elem) = view_elem {
+                if kind != KIND_PROXY_ENTRIES {
+                    let value = if kind == KIND_PROXY_KEYS {
+                        JSValue::number(idx as f64)
+                    } else {
+                        JSValue::from_bits(elem.to_bits())
+                    };
+                    return crate::iter_result::emit_iter_result(
+                        target,
+                        result_order,
+                        value,
+                        false,
+                    );
+                }
+            }
+
             // #7475: the cursor store above can allocate (shape transition /
             // storage growth), so `arr_ptr` — read before it — may now name
             // from-space. Re-derive the backing array from the iterator's
@@ -721,7 +801,9 @@ unsafe fn dispatch_array_iterator_method_inner(
             // address from its root for the same reason.
             let backing_f64 = f64::from_bits(js_object_get_field(iter_obj(), 0).bits());
             let backing_ptr = js_nanbox_get_pointer(backing_f64) as usize;
-            let elem = if kind == KIND_ARGUMENTS_VALUES {
+            let elem = if let Some(elem) = view_elem {
+                elem
+            } else if kind == KIND_ARGUMENTS_VALUES {
                 crate::object::arguments_object_index_value(backing_ptr as *const ObjectHeader, idx)
             } else if kind == KIND_PROXY_KEYS {
                 // Keys never read the element.

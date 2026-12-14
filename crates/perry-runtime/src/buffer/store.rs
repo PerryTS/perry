@@ -88,6 +88,44 @@ pub(crate) unsafe fn bag_holds_each<const N: usize>(
     })
 }
 
+/// Whether the shape of `bag` (non-null) proves that none of `keys` is one
+/// of its own keys: one pass over its key list comparing each key's bytes
+/// (a view's bag usually holds one internal key, its materialized
+/// `ArrayBuffer` or owner). `false` when the shape alone does not list the
+/// keys (an overflow table) or a key matches, live or deleted: the caller
+/// then asks the complete way. Allocation-free.
+///
+/// # Safety
+/// `bag` is a live property bag.
+pub(crate) unsafe fn bag_lacks_each<const N: usize>(
+    bag: *const ObjectHeader,
+    keys: [&[u8]; N],
+) -> bool {
+    if crate::object::overflow::has_overflow(bag) {
+        return false;
+    }
+    let Some(d) = crate::object::shapes::object_shape_descriptor(bag) else {
+        return false;
+    };
+    if d.keys == 0 || d.logical_key_count == 0 {
+        return true;
+    }
+    let (slots, len) = crate::object::keys_array_dense_slots(
+        d.keys as usize as *const crate::array::ArrayHeader,
+    );
+    if slots.is_null() || len < d.logical_key_count as usize {
+        return false;
+    }
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    (0..d.logical_key_count as usize).all(|i| {
+        let key = crate::JSValue::from_bits((*slots.add(i)).to_bits());
+        match crate::string::js_string_key_bytes(key, &mut sso) {
+            Some(stored) => !keys.iter().any(|k| crate::string::key_bytes_equal(stored, k)),
+            None => true,
+        }
+    })
+}
+
 pub(crate) unsafe fn bag_get(addr: usize, key: &str) -> Option<f64> {
     let obj = bag(addr);
     let slot = own_slot(obj, key.as_bytes())?;

@@ -1,0 +1,7 @@
+X.fill 1
+2,2,2,2
+X.join:2-2-2-2
+X.fill 5
+0,6 true
+F32.subarray 1 2
+1 100 2,2,2
