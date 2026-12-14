@@ -30,6 +30,24 @@ try {
       },
     );
   });
+
+  // A destination already destroyed or ended fails instead of hanging.
+  const destroyed = createWriteStream(join(dir, "c.txt"));
+  destroyed.destroy();
+  await pipeline(async function* () {
+    yield "a";
+  }, destroyed).then(
+    () => console.log("destroyed: resolved"),
+    (e) => console.log("destroyed:", e.code),
+  );
+  const ended = createWriteStream(join(dir, "d.txt"));
+  ended.end();
+  await pipeline(async function* () {
+    yield "a";
+  }, ended).then(
+    () => console.log("ended: resolved"),
+    (e) => console.log("ended:", e.code),
+  );
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

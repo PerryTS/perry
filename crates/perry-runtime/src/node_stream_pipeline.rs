@@ -873,7 +873,26 @@ pub(super) fn run_collected_pipeline(
 
         if is_pipeline_stream(stage) {
             let end_stream = options.end_final || !is_last;
-            if is_last && end_stream && is_fs_write_stream(stage) {
+            if is_last
+                && end_stream
+                && is_fs_write_stream(stage)
+                && is_callable_value(callback.get_nanbox_f64())
+            {
+                let own_flag = |name: &[u8]| {
+                    let v = crate::object::js_object_get_own_field_or_undef(
+                        rooted_array_at(stages, idx),
+                        name.as_ptr(),
+                        name.len(),
+                    );
+                    v.to_bits() == TAG_TRUE
+                };
+                // A destination done before the source ran emits neither event.
+                if own_flag(b"destroyed") {
+                    return fail(pipeline_premature_close_error());
+                }
+                if own_flag(b"writableEnded") {
+                    return fail(writable_write_after_end_error());
+                }
                 // Its writes land on later turns: settle on `'finish'` / `'error'`.
                 for event in [b"finish".as_slice(), b"error"] {
                     let args = [literal_string_value(event), callback.get_nanbox_f64()];
