@@ -21,6 +21,7 @@ const env = createWebDomImports({
         callback.pending = () => events.some(event => event.id === id);
         return callback;
     },
+    reserveInput(length) { return getGuest().perry_web_input_reserve(length); },
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
 });
 

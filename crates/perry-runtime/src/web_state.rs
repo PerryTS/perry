@@ -13,8 +13,15 @@ type Callback = Rc<Cell<f64>>;
 pub(crate) enum Control {
     Button,
     Toggle,
-    Slider { min: f64, max: f64 },
-    Text { widget: i64 },
+    Slider {
+        min: f64,
+        max: f64,
+    },
+    Text {
+        widget: i64,
+    },
+    /// The document's raw key events, which have no callback of their own.
+    Keys,
 }
 
 #[derive(Default)]
@@ -208,6 +215,25 @@ pub(crate) fn retain(callback: f64, control: Control) -> i32 {
     })
 }
 
+/// A listener ID whose events the runtime handles itself.
+pub(crate) fn listener(control: Control) -> i32 {
+    with_registry_mut(|ui| {
+        let Some(id) = ui.issue() else { return 0 };
+        let slot = Rc::new(Cell::new(f64::from_bits(value::TAG_UNDEFINED)));
+        ui.controls.insert(id, (control, slot));
+        id
+    })
+}
+
+pub(crate) fn callback(id: i32) -> Option<f64> {
+    lookup(id).map(|(_, callback)| callback)
+}
+
+/// The bytes the host wrote to `perry_web_input_reserve`.
+pub(crate) fn take_input() -> Vec<u8> {
+    with_registry_mut(|ui| std::mem::take(&mut ui.input))
+}
+
 /// Records the DOM widget of a text control, which bound states are matched by.
 pub(crate) fn attach(id: i32, handle: i64) {
     with_registry_mut(|ui| {
@@ -261,13 +287,21 @@ pub extern "C" fn perry_web_input_reserve(len: usize) -> *mut u8 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
-    let input = with_registry_mut(|ui| std::mem::take(&mut ui.input));
-    let Some((Control::Text { widget }, _)) = lookup(id) else {
+    let input = take_input();
+    let Some((control, _)) = lookup(id) else {
         return 0;
     };
-    if std::str::from_utf8(&input).is_err() {
+    let Ok(typed) = std::str::from_utf8(&input) else {
         return 0;
-    }
+    };
+    let widget = match control {
+        Control::Text { widget } => widget,
+        Control::Keys => {
+            crate::web_ui::events::on_key(typed);
+            return 1;
+        }
+        _ => return 0,
+    };
     let scope = gc::RuntimeHandleScope::new();
     let text = string::js_string_from_builder_bytes(&input);
     let text = scope.root_nanbox_f64(value::js_nanbox_string(text as i64));
