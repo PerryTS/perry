@@ -15,11 +15,13 @@
 //!   is discarded (an expression statement);
 //! - every stdin operation node (on / removeListener / lifecycle /
 //!   setRawMode) and a `process.stdout.on(..)` whose value is used;
-//! - `process` itself as a value: `NativeModuleRef("process")` anywhere but
+//! - `process` itself as a value (`NativeModuleRef("process")` or the bare
+//!   global read `PropertyGet { GlobalGet(0), "process" }`) anywhere but
 //!   the receiver of a static key that is not a stdio key (a computed key, an
 //!   escape, `Object.keys(process)` or a spread materialize the namespace,
 //!   whose `stdin` / `stdout` / `stderr` are the streams);
-//! - `globalThis.process` / `globalThis["process"]`.
+//!   (`globalThis.process` / `global.process` are `process` too);
+//! - `globalThis["process"]` read by a computed key.
 //!
 //! The dynamic half (dynamic code, `getBuiltinModule`, the global object as a
 //! value, native addons) and the modules that hand out stdio streams (tty,
@@ -31,8 +33,36 @@ use crate::{Expr, Module, Stmt};
 
 const STDIO_KEYS: [&str; 3] = ["stdin", "stdout", "stderr"];
 
+/// The global object read by name: `globalThis` / `global` (the by-name
+/// global read `PropertyGet { GlobalGet(0), .. }`, or `GlobalThisExpr`).
+fn is_global_object(expr: &Expr) -> bool {
+    match expr {
+        Expr::GlobalThisExpr => true,
+        Expr::PropertyGet {
+            object, property, ..
+        } => {
+            matches!(object.as_ref(), Expr::GlobalGet(0))
+                && (property == "globalThis" || property == "global")
+        }
+        _ => false,
+    }
+}
+
+/// `process` itself: the native module ref, the bare global `process` read
+/// by name (`PropertyGet { GlobalGet(0), "process" }`, how an unshadowed
+/// `process` used as a value lowers), or `globalThis.process` /
+/// `global.process`.
 fn is_process_ref(expr: &Expr) -> bool {
-    matches!(expr, Expr::NativeModuleRef(m) if m == "process" || m == "node:process")
+    match expr {
+        Expr::NativeModuleRef(m) => m == "process" || m == "node:process",
+        Expr::PropertyGet {
+            object, property, ..
+        } => {
+            property == "process"
+                && (matches!(object.as_ref(), Expr::GlobalGet(0)) || is_global_object(object))
+        }
+        _ => false,
+    }
 }
 
 /// Whether `module` can hold a stdio stream as a value (the static half).
@@ -81,11 +111,8 @@ pub fn reaches_stdio_value(module: &Module) -> bool {
             | Expr::ProcessStdinLifecycle(_)
             | Expr::ProcessStdinSetRawMode(_) => true,
             e if is_process_ref(e) => true,
-            Expr::PropertyGet {
-                object, property, ..
-            } => property == "process" && matches!(object.as_ref(), Expr::GlobalThisExpr),
             Expr::IndexGet { object, index, .. } => {
-                matches!(object.as_ref(), Expr::GlobalThisExpr)
+                is_global_object(object)
                     && matches!(index.as_ref(), Expr::String(k) if k == "process")
             }
             _ => false,
