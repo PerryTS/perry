@@ -150,6 +150,8 @@ opt-level = 3         # Maximum optimization
 [profile.release.package.perry-runtime]
 opt-level = 3
 strip = false
+# Matches `prod`, which ships the runtime with 16 units.
+codegen-units = 16
 
 # UI crates must NOT strip — they export #[no_mangle] extern "C" symbols
 [profile.release.package.perry-ui-macos]
