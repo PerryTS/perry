@@ -211,7 +211,8 @@ pub(super) fn lower_iterator_protocol_for_of(
         } else {
             Expr::LocalGet(result_id)
         };
-        let guard_binding = binding_pat.is_some_and(|p| !matches!(p, ast::Pat::Ident(_)));
+        // Only a fresh identifier binding cannot throw; an assignment head can.
+        let guard_binding = binding_pat.is_none_or(|p| !matches!(p, ast::Pat::Ident(_)));
         let value_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__gen_value_{value_id}"), value_id, Type::Any));
@@ -269,6 +270,12 @@ pub(super) fn lower_iterator_protocol_for_of(
                     mutable: false,
                     init: Some(value_expr),
                 });
+                let binding = crate::lower::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;
+                body_stmts.extend(crate::lower::for_await_head_binding_stmts(
+                    ctx,
+                    &binding,
+                    Expr::LocalGet(item_id),
+                )?);
             }
         }
         let user_body = lower_body_stmt(ctx, &for_of_stmt.body)?;
