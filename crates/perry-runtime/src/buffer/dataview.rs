@@ -551,15 +551,36 @@ static KEEP_JS_DATA_VIEW_SET_DIRECT: extern "C" fn(f64, f64, f64, f64, i32, i32)
 /// infinities map to 0 (per the abstract `ToNumber` → `ToIntegerOrInfinity`
 /// step used by DataView setters).
 #[inline]
-fn wrap_to_u64(n: f64, bits: u32) -> u64 {
+pub(crate) fn wrap_to_u64(n: f64, bits: u32) -> u64 {
+    debug_assert!((1..=64).contains(&bits));
     if !n.is_finite() {
         return 0;
     }
+    // ToIntN / ToUintN: truncate, then reduce modulo 2^bits. `|t| mod 2^64`
+    // is exact for every finite Number: below 2^64 the conversion is exact;
+    // at or above it `|t|` is `m * 2^e` (53-bit `m`, `e > 11`), whose low 64
+    // bits are `m << e` (0 once `e >= 64`). A saturating cast would be wrong
+    // there (1e300 must give 0, not all ones).
     let truncated = n.trunc();
-    // `as i128` then modulo keeps the low `bits` bits regardless of sign.
-    let modulus = 1i128 << bits;
-    let reduced = (truncated as i128).rem_euclid(modulus);
-    reduced as u64
+    let magnitude = truncated.abs();
+    let low = if magnitude < 18_446_744_073_709_551_616.0 {
+        magnitude as u64
+    } else {
+        let raw = magnitude.to_bits();
+        let e = ((raw >> 52) & 0x7ff) as i64 - 1075;
+        let m = (raw & ((1u64 << 52) - 1)) | (1u64 << 52);
+        if e >= 64 {
+            0
+        } else {
+            m << e
+        }
+    };
+    let wrapped = if truncated < 0.0 { low.wrapping_neg() } else { low };
+    if bits == 64 {
+        wrapped
+    } else {
+        wrapped & ((1u64 << bits) - 1)
+    }
 }
 
 /// `ToBigInt(value)` for a `setBigInt64`/`setBigUint64` write, returning the
@@ -580,4 +601,34 @@ fn to_bigint_raw_or_throw(value: f64) -> u64 {
         return 0;
     }
     unsafe { (*bi).limbs[0] }
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::wrap_to_u64;
+
+    /// ToInt8..ToUint32 reduce modulo 2^n for every finite Number (node:
+    /// `setInt32(0, 1e300)` stores 0, not all ones).
+    #[test]
+    fn to_int_n_wraps_modulo_two_to_the_n_for_every_finite_number() {
+        for bits in [8u32, 16, 32] {
+            assert_eq!(wrap_to_u64(1e300, bits), 0);
+            assert_eq!(wrap_to_u64(-1e300, bits), 0);
+            assert_eq!(wrap_to_u64(3.4028234663852886e38, bits), 0);
+            assert_eq!(wrap_to_u64(f64::NAN, bits), 0);
+            assert_eq!(wrap_to_u64(f64::INFINITY, bits), 0);
+            assert_eq!(wrap_to_u64(-1.0, bits), (1u64 << bits) - 1);
+            assert_eq!(wrap_to_u64(-0.5, bits), 0);
+        }
+        assert_eq!(wrap_to_u64(4294967296.0 + 5.0, 32), 5);
+        assert_eq!(wrap_to_u64(-4294967297.0, 32), 0xFFFF_FFFF);
+        assert_eq!(wrap_to_u64(1.5, 8), 1);
+        assert_eq!(wrap_to_u64(257.9, 8), 1);
+        // 2^64 + 2^12 * 3 (exact Number): low 32 bits are 3 << 12.
+        assert_eq!(wrap_to_u64(18_446_744_073_709_563_904.0, 32), 3 << 12);
+        assert_eq!(wrap_to_u64(-18_446_744_073_709_563_904.0, 32), (3u64 << 12).wrapping_neg() & 0xFFFF_FFFF);
+        // 2^63 and 2^62 + 2^40.
+        assert_eq!(wrap_to_u64(9_223_372_036_854_775_808.0, 32), 0);
+        assert_eq!(wrap_to_u64(4_611_687_117_937_967_104.0, 16), 0);
+    }
 }

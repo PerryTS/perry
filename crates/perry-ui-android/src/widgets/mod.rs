@@ -54,7 +54,11 @@ unsafe extern "C" {
 
 /// Global widget registry — shared across threads so widgets created on
 /// the native thread can be accessed from UI-thread callbacks.
-static WIDGETS: Mutex<Vec<GlobalRef>> = Mutex::new(Vec::new());
+/// A handle dies with the owner it was created under. Each entry carries its
+/// registration number: slots are reused, so slot order is not creation order.
+static WIDGETS: Mutex<perry_ui::slots::Slots<(u64, GlobalRef)>> =
+    Mutex::new(perry_ui::slots::Slots::new());
+static NEXT_REGISTRATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Perry JS ABI is NaN-boxed doubles. Widget handles from register_widget
 /// are returned to TS as POINTER-tagged NaNs (0x7FFD_…_payload) with the
@@ -108,9 +112,19 @@ fn coerce_handle_i64(handle: i64) -> i64 {
 
 /// Store an Android View and return its handle (1-based i64).
 pub fn register_widget(view: GlobalRef) -> i64 {
-    let mut widgets = WIDGETS.lock().unwrap();
-    widgets.push(view);
-    widgets.len() as i64
+    let seq = NEXT_REGISTRATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let handle = WIDGETS.lock().unwrap().insert((seq, view));
+    perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
+    handle
+}
+
+/// Retire `handle` and drop its global ref; the Java view lives on while the
+/// view tree or a running callback still holds it.
+fn release_widget(handle: i64) {
+    let released = WIDGETS.lock().unwrap().remove(handle);
+    if released.is_some() {
+        toggle::forget(handle);
+    }
 }
 
 /// Retrieve the JNI GlobalRef for a given widget handle.
@@ -119,9 +133,11 @@ pub fn get_widget(handle: i64) -> Option<GlobalRef> {
     if handle <= 0 {
         return None;
     }
-    let widgets = WIDGETS.lock().unwrap();
-    let idx = (handle - 1) as usize;
-    widgets.get(idx).cloned()
+    WIDGETS
+        .lock()
+        .unwrap()
+        .get(handle)
+        .map(|(_, view)| view.clone())
 }
 
 /// Set the hidden state of a widget (View.VISIBLE=0, View.GONE=8).
@@ -166,20 +182,22 @@ pub fn clear_children(handle: i64) {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
             }
 
-            // Only truncate widget handles when ALL of the following are true:
-            // 1. The app has completed its initial build (app_set_body called)
-            // 2. The handle being cleared is the root body widget
-            // During init, clearChildren may be called on non-root containers (e.g.
-            // refreshConnectionList) while sibling widgets are still being created.
-            // Truncating during init would destroy those handles.
+            // A root rebuild after the initial build releases every widget
+            // registered after the root. During the initial build siblings of
+            // a cleared container are still being created.
             if crate::app::is_initialized() {
                 let root = crate::app::get_root_handle();
                 if handle == root {
-                    let idx = (handle - 1) as usize;
-                    let mut widgets = WIDGETS.lock().unwrap();
-                    if idx < widgets.len() {
-                        widgets.truncate(idx + 1);
-                        toggle::forget_after(handle);
+                    let widgets = WIDGETS.lock().unwrap();
+                    let root_seq = widgets.get(handle).map_or(u64::MAX, |(seq, _)| *seq);
+                    let after_root: Vec<i64> = widgets
+                        .iter()
+                        .filter(|(_, (seq, _))| *seq > root_seq)
+                        .map(|(h, _)| h)
+                        .collect();
+                    drop(widgets);
+                    for h in after_root {
+                        release_widget(h);
                     }
                 }
             }

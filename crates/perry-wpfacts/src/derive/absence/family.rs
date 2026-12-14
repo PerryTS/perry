@@ -186,7 +186,8 @@ pub(in crate::derive) fn native_own_free(
         | NativeFamily::RegExp
         | NativeFamily::Buffer
         | NativeFamily::Promise
-        | NativeFamily::TypedArray => {
+        | NativeFamily::TypedArray
+        | NativeFamily::DataView => {
             let TokKind::Obj(tm, ctx) = m.toks[t as usize] else {
                 return false;
             };
@@ -212,8 +213,10 @@ pub(in crate::derive) fn native_own_free(
                     // backs its canonical numeric keys (10.4.5.2-5,
                     // 10.4.5.15/16), never an ordinary key, so no own
                     // named key appears (`mark_hard_as`: a later mark of
-                    // another kind replaces B1).
-                    k == crate::model::Hard::B1Exposed && matches!(fam, NativeFamily::TypedArray)
+                    // another kind replaces B1). A DataView's bytes are its
+                    // buffer's too and back no property at all (25.3.4).
+                    k == crate::model::Hard::B1Exposed
+                        && matches!(fam, NativeFamily::TypedArray | NativeFamily::DataView)
                 })
                 && m.accessor_keys.get(&t).is_none_or(|k| k.is_empty())
         }

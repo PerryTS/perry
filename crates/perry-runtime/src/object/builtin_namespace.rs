@@ -66,7 +66,7 @@ const fn console_index() -> usize {
     panic!("console is a builtin namespace");
 }
 const _: () = assert!(GLOBAL_FAMILY as u64 <= super::meta_flags::OBJECT_META_SEALED_FAMILY_MASK);
-const _: () = assert!(FIRST + COUNT == crate::codegen_abi::INTRINSIC_FAMILIES);
+const _: () = assert!(FIRST + COUNT == crate::codegen_abi::INTRINSIC_DATA_VIEW_PROTO);
 
 /// The holder of namespace `i`'s members, named by its agent slot.
 #[inline(always)]

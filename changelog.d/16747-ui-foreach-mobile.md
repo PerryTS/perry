@@ -1,0 +1,1 @@
+perry/ui (iOS, tvOS, visionOS, Android): `ForEach` renders its rows. These backends never registered the ForEach render handlers, and Android also passed the render closure and child handles without unboxing them.

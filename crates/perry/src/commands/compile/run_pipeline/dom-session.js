@@ -46,6 +46,13 @@ const env = createWebDomImports({
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
 });
 
+// Audio and media events arrive as text on one listener, possibly before `start`.
+if (typeof page === "object" && page) page.emit = (id, value) => {
+    if (disposed) return;
+    events.push({ id, value, callback: { pending: () => false } });
+    schedule(0);
+};
+
 function schedule(delay) {
     if (!ready || busy || disposed) return;
     clearTimeout(timer);

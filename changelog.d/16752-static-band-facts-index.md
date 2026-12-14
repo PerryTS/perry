@@ -1,0 +1,1 @@
+- The static band also carries the exact-facts index, node families and node-shape column; the primary adopts them in place (Freehand --version -3.1%) (#16752).

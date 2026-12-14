@@ -2000,32 +2000,124 @@ impl SpillList {
 /// for `families`. **The caller declares the contract**, because the caller is
 /// the one that knows whether its order is load-bearing; a single `remove` that
 /// guessed would be the bug.
-#[derive(Clone, Debug)]
-pub(super) enum IdList {
-    Inline { len: u8, ids: [LayoutWord; 3] },
+///
+/// R-STATIC-BAND S1: `repr(C)`, the band's list (`perry_abi::PerryBandIdListV1`,
+/// asserted): `len` inline words, or `len == SPILLED` with the spill's box in
+/// the bytes of `ids[1..]` (8-aligned). The band writes inline lists only.
+#[repr(C, align(8))]
+pub(super) struct IdList {
+    len: u32,
     // The `Box` is the point: an inline `SpillList` is far wider and would make
     // every bucket pay for it; the spill is the rare case, so its extra
     // indirection is cheaper than those bytes on every family.
-    Spill(Box<SpillList>),
+    ids: [LayoutWord; 3],
 }
 
-const _: () = assert!(std::mem::size_of::<IdList>() == 16);
+const SPILLED: u32 = u32::MAX;
+
+const _: () = {
+    use std::mem::{align_of, offset_of, size_of};
+    assert!(size_of::<IdList>() == 16);
+    assert!(size_of::<IdList>() == size_of::<perry_abi::PerryBandIdListV1>());
+    assert!(align_of::<IdList>() == align_of::<perry_abi::PerryBandIdListV1>());
+    assert!(offset_of!(IdList, len) == offset_of!(perry_abi::PerryBandIdListV1, len));
+    assert!(offset_of!(IdList, ids) == offset_of!(perry_abi::PerryBandIdListV1, ids));
+    assert!(size_of::<LayoutWord>() == 4);
+    assert!(size_of::<*mut SpillList>() <= 8);
+};
 
 impl Default for IdList {
     fn default() -> Self {
-        IdList::Inline {
+        IdList {
             len: 0,
             ids: [LayoutWord(0); 3],
         }
     }
 }
 
+impl Clone for IdList {
+    fn clone(&self) -> Self {
+        match self.spilled() {
+            None => IdList {
+                len: self.len,
+                ids: self.ids,
+            },
+            Some(v) => {
+                let mut out = IdList::default();
+                out.len = SPILLED;
+                out.set_spill_ptr(Box::into_raw(Box::new(v.clone())));
+                out
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for IdList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IdList")
+            .field("spilled", &self.is_spilled())
+            .field("ids", &self.as_slice())
+            .finish()
+    }
+}
+
+impl Drop for IdList {
+    fn drop(&mut self) {
+        if self.len == SPILLED {
+            // SAFETY: a spilled list owns the box it names.
+            drop(unsafe { Box::from_raw(self.spill_ptr()) });
+        }
+    }
+}
+
 impl IdList {
+    #[inline(always)]
+    fn spill_ptr(&self) -> *mut SpillList {
+        // SAFETY: bytes 8..16 of an 8-aligned 16-byte list.
+        unsafe {
+            (self as *const Self)
+                .cast::<u8>()
+                .add(8)
+                .cast::<*mut SpillList>()
+                .read()
+        }
+    }
+
+    #[inline(always)]
+    fn set_spill_ptr(&mut self, p: *mut SpillList) {
+        // SAFETY: bytes 8..16 of an 8-aligned 16-byte list.
+        unsafe {
+            (self as *mut Self)
+                .cast::<u8>()
+                .add(8)
+                .cast::<*mut SpillList>()
+                .write(p)
+        }
+    }
+
+    /// Is this list in its spilled form?
+    #[inline]
+    pub(super) fn is_spilled(&self) -> bool {
+        self.len == SPILLED
+    }
+
+    #[inline]
+    pub(super) fn spilled(&self) -> Option<&SpillList> {
+        // SAFETY: a spilled list owns a live box.
+        (self.len == SPILLED).then(|| unsafe { &*self.spill_ptr() })
+    }
+
+    #[inline]
+    fn spilled_mut(&mut self) -> Option<&mut SpillList> {
+        // SAFETY: a spilled list owns a live box.
+        (self.len == SPILLED).then(|| unsafe { &mut *self.spill_ptr() })
+    }
+
     #[inline]
     pub(super) fn as_slice(&self) -> &[LayoutWord] {
-        match self {
-            IdList::Inline { len, ids } => &ids[..*len as usize],
-            IdList::Spill(v) => v.ids.as_slice(),
+        match self.spilled() {
+            None => &self.ids[..self.len as usize],
+            Some(v) => v.ids.as_slice(),
         }
     }
 
@@ -2039,26 +2131,32 @@ impl IdList {
         self.len() == 0
     }
 
+    /// The inline empty list (no word, no spill): an open-addressed table's
+    /// vacant slot (`shapes_facts_index`). A spilled list is never vacant,
+    /// even emptied.
+    #[inline(always)]
+    pub(super) fn is_vacant(&self) -> bool {
+        self.len == 0
+    }
+
     #[inline]
     pub(super) fn contains(&self, id: LayoutWord) -> bool {
-        match self {
-            IdList::Inline { len, ids } => ids[..*len as usize].contains(&id),
-            IdList::Spill(v) => v.position(id).is_some(),
+        match self.spilled() {
+            None => self.ids[..self.len as usize].contains(&id),
+            Some(v) => v.position(id).is_some(),
         }
     }
 
     fn spill(&mut self) -> &mut SpillList {
-        if let IdList::Inline { len, ids } = self {
+        if self.len != SPILLED {
             let v = SpillList {
-                ids: ids[..*len as usize].to_vec(),
+                ids: self.ids[..self.len as usize].to_vec(),
                 pos: crate::fast_hash::new_ptr_hash_map(),
             };
-            *self = IdList::Spill(Box::new(v));
+            self.len = SPILLED;
+            self.set_spill_ptr(Box::into_raw(Box::new(v)));
         }
-        match self {
-            IdList::Spill(v) => v,
-            IdList::Inline { .. } => unreachable!(),
-        }
+        self.spilled_mut().expect("a spilled list")
     }
 
     /// Append `id` unless already present.
@@ -2092,12 +2190,12 @@ impl IdList {
     /// array moves) must keep using [`push_back`]: those ids can already be in
     /// the destination list.
     pub(super) fn append_unchecked(&mut self, id: LayoutWord) {
-        match self {
-            IdList::Inline { len, ids } if (*len as usize) < ids.len() => {
-                ids[*len as usize] = id;
-                *len += 1;
-            }
-            _ => self.spill().push(id),
+        // `SPILLED` is above every inline length.
+        if (self.len as usize) < self.ids.len() {
+            self.ids[self.len as usize] = id;
+            self.len += 1;
+        } else {
+            self.spill().push(id);
         }
     }
 
@@ -2108,20 +2206,17 @@ impl IdList {
         if self.contains(id) {
             return;
         }
-        match self {
-            IdList::Inline { len, ids } if (*len as usize) < ids.len() => {
-                ids.copy_within(0..*len as usize, 1);
-                ids[0] = id;
-                *len += 1;
+        if (self.len as usize) < self.ids.len() {
+            self.ids.copy_within(0..self.len as usize, 1);
+            self.ids[0] = id;
+            self.len += 1;
+        } else {
+            let v = self.spill();
+            v.ids.insert(0, id);
+            if v.indexed() {
+                v.pos.clear();
             }
-            _ => {
-                let v = self.spill();
-                v.ids.insert(0, id);
-                if v.indexed() {
-                    v.pos.clear();
-                }
-                v.maybe_build_index();
-            }
+            v.maybe_build_index();
         }
     }
 
@@ -2129,12 +2224,10 @@ impl IdList {
     /// freshly published word (rows are never reissued, see
     /// [`Self::append_unchecked`]). An empty list is the common case.
     pub(super) fn push_front_fresh(&mut self, id: LayoutWord) {
-        if let IdList::Inline { len, ids } = self {
-            if *len == 0 {
-                ids[0] = id;
-                *len = 1;
-                return;
-            }
+        if self.len == 0 {
+            self.ids[0] = id;
+            self.len = 1;
+            return;
         }
         self.push_front(id);
     }
@@ -2143,9 +2236,9 @@ impl IdList {
     /// whether it was there. For a list whose order is load-bearing —
     /// `by_facts`, where the first entry is the canonical answer.
     pub(super) fn remove_ordered(&mut self, id: LayoutWord) -> bool {
-        match self {
-            IdList::Inline { len, ids } => Self::remove_inline(len, ids, id),
-            IdList::Spill(v) => v.remove_ordered(id).is_some(),
+        match self.spilled_mut() {
+            None => Self::remove_inline(&mut self.len, &mut self.ids, id),
+            Some(v) => v.remove_ordered(id).is_some(),
         }
     }
 
@@ -2155,16 +2248,16 @@ impl IdList {
     /// This is the change: on a spilled list it moves ONE element instead of
     /// the whole tail.
     pub(super) fn remove_unordered(&mut self, id: LayoutWord) -> bool {
-        match self {
+        match self.spilled_mut() {
             // Three entries: the inline shift is a single register move and
             // there is nothing to gain from disturbing the order.
-            IdList::Inline { len, ids } => Self::remove_inline(len, ids, id),
-            IdList::Spill(v) => v.remove_unordered(id).is_some(),
+            None => Self::remove_inline(&mut self.len, &mut self.ids, id),
+            Some(v) => v.remove_unordered(id).is_some(),
         }
     }
 
     #[inline]
-    fn remove_inline(len: &mut u8, ids: &mut [LayoutWord; 3], id: LayoutWord) -> bool {
+    fn remove_inline(len: &mut u32, ids: &mut [LayoutWord; 3], id: LayoutWord) -> bool {
         let n = *len as usize;
         note_scan(n);
         let Some(pos) = ids[..n].iter().position(|&x| x == id) else {
@@ -2180,26 +2273,26 @@ impl IdList {
     /// Replace `old` with `new` in place (keeps its position); returns
     /// whether `old` was present.
     pub(super) fn replace(&mut self, old: LayoutWord, new: LayoutWord) -> bool {
-        match self {
-            IdList::Inline { len, ids } => {
-                let n = *len as usize;
+        match self.spilled_mut() {
+            None => {
+                let n = self.len as usize;
                 note_scan(n);
-                match ids[..n].iter().position(|&x| x == old) {
+                match self.ids[..n].iter().position(|&x| x == old) {
                     Some(pos) => {
-                        ids[pos] = new;
+                        self.ids[pos] = new;
                         true
                     }
                     None => false,
                 }
             }
-            IdList::Spill(v) => v.replace(old, new),
+            Some(v) => v.replace(old, new),
         }
     }
 
     pub(super) fn heap_bytes(&self) -> usize {
-        match self {
-            IdList::Inline { .. } => 0,
-            IdList::Spill(v) => {
+        match self.spilled() {
+            None => 0,
+            Some(v) => {
                 std::mem::size_of::<SpillList>()
                     + v.ids.capacity() * 4
                     // The index is the structure's memory cost and is reported

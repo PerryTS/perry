@@ -57,10 +57,17 @@ fn sabotaged(_: SeedRecordSabotage) -> bool {
 /// `seeds` and `entries` are the program's seeds and their image entries;
 /// the agent's trie was born from the same image (`birth_seed_nodes`); GC is
 /// suppressed.
+///
+/// R-STATIC-BAND S1: with `adopted` (the primary adopted the program's band),
+/// the exact-facts buckets and the node families of every imaged row are
+/// already the band's (laid out by the driver with the same rules), so birth
+/// only stamps and places the record; a row that cannot be born is then a
+/// broken image (the band already indexes it).
 pub(crate) unsafe fn birth_seed_records(
     seeds: &[PerryStaticSeedV1],
     entries: &[PerrySeedImageEntryV2],
     born: &mut [u64],
+    adopted: bool,
 ) -> u32 {
     use crate::codegen_abi::{
         LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED,
@@ -77,6 +84,10 @@ pub(crate) unsafe fn birth_seed_records(
     let verify = ck::seed_image_verifies();
     let proof = ck::SharedLayout::shape_cache_entry();
     let mut count = 0;
+    // Verify after an adoption: the buckets and families birth would have
+    // written, by the computed rules, to diff against the band's.
+    let mut expected_facts: Vec<(u64, IdList)> = Vec::new();
+    let mut expected_families: Vec<(u32, IdList)> = Vec::new();
     for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
         if entry.flags & SEED_RECORD_IMAGED == 0 {
             continue;
@@ -109,6 +120,11 @@ pub(crate) unsafe fn birth_seed_records(
         let keys =
             ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, true);
         if keys.view().arr() as usize != seed.list as usize {
+            if adopted {
+                ck::broken_seed_image(
+                    "an adopted band's imaged seed list is not its canonical list",
+                );
+            }
             continue;
         }
         #[cfg(debug_assertions)]
@@ -150,9 +166,32 @@ pub(crate) unsafe fn birth_seed_records(
             "the plain row differs from the derived one"
         );
         if table.slab_mut().birth_static(id, word, record).is_err() {
+            if adopted {
+                ck::broken_seed_image("an adopted band's imaged record cannot be born");
+            }
             continue;
         }
-        {
+        if adopted {
+            if verify {
+                let facts = entry.facts;
+                match expected_facts.iter_mut().find(|(k, _)| *k == facts) {
+                    Some((_, ids)) => ids.push_front_fresh(word),
+                    None => {
+                        let mut ids = IdList::default();
+                        ids.push_front_fresh(word);
+                        expected_facts.push((facts, ids));
+                    }
+                }
+                match expected_families.iter_mut().find(|(k, _)| *k == node) {
+                    Some((_, ids)) => ids.append_unchecked(word),
+                    None => {
+                        let mut ids = IdList::default();
+                        ids.append_unchecked(word);
+                        expected_families.push((node, ids));
+                    }
+                }
+            }
+        } else {
             let mut inner = table.inner.borrow_mut();
             if !sabotaged(SeedRecordSabotage::SkipFactsIndex) {
                 let facts = if sabotaged(SeedRecordSabotage::WrongFactsKey) {
@@ -164,7 +203,7 @@ pub(crate) unsafe fn birth_seed_records(
             }
             inner.family_append_fresh(node, seed.list as u64, word);
         }
-        if verify {
+        if verify && !adopted {
             if let Some(what) = born_seed_record_differs(seed, entry, word) {
                 eprintln!(
                     "Perry internal error: a born seed record differs from the computed one: {what} (word {:#x})",
@@ -176,7 +215,85 @@ pub(crate) unsafe fn birth_seed_records(
         born[i / 64] |= 1 << (i % 64);
         count += 1;
     }
+    if adopted && verify {
+        if let Some(what) =
+            adopted_band_index_differs(seeds, entries, &expected_facts, &expected_families)
+        {
+            eprintln!("Perry internal error: the adopted static band differs from the computed records: {what}");
+            ck::broken_seed_image("the adopted band's facts or families differ");
+        }
+    }
     count
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY` after an adoption: every born record against
+/// the computed one (`born_seed_record_differs`), the band's exact-facts
+/// buckets against the buckets birth would have written (same keys, same
+/// first-wins order, nothing else), and every band node's family against
+/// the words its imaged seeds were born with (in seed order).
+unsafe fn adopted_band_index_differs(
+    seeds: &[PerryStaticSeedV1],
+    entries: &[PerrySeedImageEntryV2],
+    facts: &[(u64, IdList)],
+    families: &[(u32, IdList)],
+) -> Option<String> {
+    use crate::codegen_abi::SEED_RECORD_IMAGED;
+    use crate::object::canonical_keys as ck;
+    for (seed, entry) in seeds.iter().zip(entries) {
+        if entry.flags & SEED_RECORD_IMAGED == 0 {
+            continue;
+        }
+        let word = LayoutWord((*seed.request).layout_word);
+        if let Some(what) = born_seed_record_differs(seed, entry, word) {
+            return Some(format!("record {:#x}: {what}", word.0));
+        }
+    }
+    // Each computed bucket leads its band bucket (anything behind it is a
+    // native record indexed before the seeds), and no imaged word is
+    // indexed anywhere else.
+    let table = &crate::state::state().shapes;
+    let inner = table.inner.borrow();
+    let imaged: Vec<LayoutWord> = facts
+        .iter()
+        .flat_map(|(_, ids)| ids.as_slice().iter().copied())
+        .collect();
+    for (key, ids) in facts {
+        let got = inner.by_facts.get(key).map(IdList::as_slice).unwrap_or(&[]);
+        let n = ids.len();
+        if got.len() < n
+            || got[..n] != *ids.as_slice()
+            || got[n..].iter().any(|w| imaged.contains(w))
+        {
+            return Some(format!(
+                "exact-facts bucket {key:#x}: {got:?}, computed {:?} first",
+                ids.as_slice()
+            ));
+        }
+    }
+    let indexed = inner
+        .by_facts
+        .values()
+        .flat_map(|ids| ids.as_slice().iter())
+        .filter(|w| imaged.contains(w))
+        .count();
+    if indexed != imaged.len() {
+        return Some(format!(
+            "{indexed} imaged words indexed, computed {}",
+            imaged.len()
+        ));
+    }
+    drop(inner);
+    for id in 0..=ck::band::band_nodes() {
+        let want = families
+            .iter()
+            .find(|(node, _)| *node == id)
+            .map_or(&[][..], |(_, ids)| ids.as_slice());
+        let got = ck::with_list_shapes(id, |l| l.family.as_slice().to_vec()).unwrap_or_default();
+        if got != want {
+            return Some(format!("node {id}'s family: {got:?}, computed {want:?}"));
+        }
+    }
+    None
 }
 
 /// GC review (S3): a born row holds no GC heap pointer. Its keys word is the

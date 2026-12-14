@@ -44,6 +44,12 @@ pub(crate) enum NativeFamily {
     /// R9BIRTH7: reads only (`typed_array_read_member`); a call keeps its
     /// other reason.
     TypedArray,
+    /// DataView objects the realm made (`TmplKind::BObj { what: "DataView" }`,
+    /// [[Prototype]] `%DataView.prototype%`, 25.3.4). Calls of its numeric
+    /// accessors only (`dataview_access`: `get*`/`set*`): codegen inlines a
+    /// proven site (`lower_call/dataview_intrinsic.rs`); an unproven one
+    /// keeps the runtime's direct entry, which tests the prototype itself.
+    DataView,
     /// An object the runtime births as a declaration's `fresh(P)` result
     /// (`TmplKind::BObj { what: P }`, P a realm prototype such as
     /// `Storage.prototype`): its [[Prototype]] is P, and a member of it is
@@ -83,6 +89,7 @@ impl NativeFamily {
             NativeFamily::Bool => "Boolean",
             NativeFamily::BigInt => "BigInt",
             NativeFamily::TypedArray => "TypedArray",
+            NativeFamily::DataView => "DataView",
         }
     }
 }
@@ -124,6 +131,10 @@ pub(crate) fn native_described(m: &Model, fam: NativeFamily, name: &str, call: b
         NativeFamily::Bool => members::intrinsic_member(Family::Bool, name),
         NativeFamily::BigInt => members::intrinsic_member(Family::BigInt, name),
         NativeFamily::TypedArray => return !call && typed_array_read_member(name),
+        NativeFamily::DataView => {
+            return call
+                && crate::builtins::collections::dataview_access(name).is_some()
+        }
         // A member P declares own: a method (a call or a read of it), or an
         // accessor with a getter for a read. `constructor` is no member.
         NativeFamily::Declared(p) => {

@@ -602,7 +602,10 @@ fn born_seed_record(sabotage: Option<shapes::SeedRecordSabotage>) -> (Option<&'s
         let _no_gc = GcSuppressScope::new();
         assert!(ck::birth_seed_nodes(&rows));
         let mut born = [0u64];
-        assert_eq!(shapes::birth_seed_records(&[row], &[entry], &mut born), 1);
+        assert_eq!(
+            shapes::birth_seed_records(&[row], &[entry], &mut born, false),
+            1
+        );
         assert_eq!(born[0], 1);
         shapes::born_seed_record_differs(&row, &entry, word)
     };
@@ -675,6 +678,7 @@ fn band_for(
         PerryBandEdgeV1, PerryBandNodeV1, PerryStaticBandV1, SEED_IMAGE_NO_NODE,
     };
     use perry_abi::facts::{edge_slot_hash, NO_NODE};
+    use perry_abi::{PerryBandFactsV1, PerryBandIdListV1, PerryBandNodeShapesV1};
     let mut nodes = vec![PerryBandNodeV1 {
         addr: std::ptr::null(),
         edge_hash: 0,
@@ -724,10 +728,7 @@ fn band_for(
             _pad: 0,
         });
     }
-    let mut cap = 16usize;
-    while heads.len() * 2 > cap {
-        cap *= 2;
-    }
+    let cap = perry_abi::band_table_cap(heads.len());
     let mut edges = vec![PerryBandEdgeV1::EMPTY; cap];
     for &(key, head) in &heads {
         let mut at = edge_slot_hash(key.0, key.1) as usize & (cap - 1);
@@ -740,6 +741,20 @@ fn band_for(
             head,
         };
     }
+    // Node-shape rows as the driver writes them before any record is born
+    // (no record here): the root owns its backing, every other node vacant.
+    let shapes: Vec<PerryBandNodeShapesV1> = (0..nodes.len())
+        .map(|id| PerryBandNodeShapesV1 {
+            backing_owner: if id == 0 {
+                perry_abi::facts::ROOT_NODE
+            } else {
+                NO_NODE
+            },
+            _pad: 0,
+            family: PerryBandIdListV1::EMPTY,
+            index: std::ptr::null(),
+        })
+        .collect();
     Box::leak(Box::new(PerryStaticBandV1 {
         fingerprint: perry_abi::static_band_fingerprint(),
         node_count: nodes.len() as u32,
@@ -749,6 +764,20 @@ fn band_for(
         published_words: words,
         nodes: Box::leak(nodes.into_boxed_slice()).as_mut_ptr(),
         edges: Box::leak(edges.into_boxed_slice()).as_mut_ptr(),
+        node_shapes: Box::leak(shapes.into_boxed_slice()).as_mut_ptr(),
+        facts_cap: 16,
+        facts_len: 0,
+        facts: Box::leak(
+            vec![
+                PerryBandFactsV1 {
+                    key: 0,
+                    ids: PerryBandIdListV1::EMPTY
+                };
+                16
+            ]
+            .into_boxed_slice(),
+        )
+        .as_mut_ptr(),
     }))
 }
 
@@ -806,32 +835,52 @@ fn walks_to(list: *mut ArrayHeader) -> bool {
 
 /// R-STATIC-BAND S1 (test 4): the adopted band IS the trie (image storage,
 /// the band's published node found by a walk); minting past the band's
-/// capacity moves both tables to the heap, and the band's nodes are still
-/// found.
+/// capacity appends the new nodes in a heap chunk behind the band array
+/// (no band row copied) and rehashes the edge index into the heap, and the
+/// band's nodes are still found.
 #[test]
-fn an_adopted_band_is_the_trie_in_place_and_moves_to_the_heap_when_it_grows() {
+fn an_adopted_band_is_the_trie_in_place_and_grows_behind_it() {
     use crate::object::canonical_keys as ck;
     let _list = hold_list();
     let (list, _) = adopt_value_done();
     assert_eq!(ck::band::band_storage_is_image(), (true, true));
+    assert_eq!(ck::band::band_node_heap_rows(), 0);
     assert_eq!(ck::band::band_nodes(), 2);
     assert!(
         walks_to(list),
         "a walk reaches the band's published node and mints none"
     );
+    let minted = ck::trie_minted();
     for i in 0..64 {
         let name = format!("band_growth_{i}");
         by_names(&[name.as_bytes()]);
     }
+    let grown = (ck::trie_minted() - minted) as usize;
+    assert!(grown >= 64);
     assert_eq!(
         ck::band::band_storage_is_image(),
-        (false, false),
-        "minting past the band's capacity moves both tables to the heap"
+        (true, false),
+        "the node column keeps the band array as its first chunk; the edge index rehashes to the heap"
+    );
+    assert_eq!(
+        ck::band::band_node_heap_rows(),
+        grown,
+        "every node minted past the band is a heap-chunk row"
     );
     assert!(
         walks_to(list),
-        "after the move the band's nodes are still found"
+        "after the growth the band's nodes are still found"
     );
+    for i in 0..64 {
+        let name = format!("band_growth_{i}");
+        let minted = ck::trie_minted();
+        by_names(&[name.as_bytes()]);
+        assert_eq!(
+            ck::trie_minted(),
+            minted,
+            "a heap-chunk node is found again"
+        );
+    }
 }
 
 /// R-STATIC-BAND S1 (test 2, gc review C1): a second agent births its own
@@ -917,4 +966,15 @@ fn sabotaged_prune_killing_image_lists_retires_a_band_node() {
         !walks_to(list),
         "the twin must go red: the band node is gone and the walk mints"
     );
+}
+
+/// GC review (S1-rest, item 2): a snapshot restore rewrites every node row,
+/// so it refuses an adopted band instead of writing run-time rows into band
+/// rows (C4/C5). Production restores run on a fresh replay thread's trie.
+#[test]
+#[should_panic(expected = "snapshot restore on an adopted band")]
+fn a_snapshot_restore_refuses_an_adopted_band() {
+    let _list = hold_list();
+    adopt_value_done();
+    crate::object::canonical_keys::band::snapshot_reset_for_test();
 }

@@ -74,19 +74,16 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 
 thread_local! {
-    /// Map from widget handle (1-based) to UIView
-    static WIDGETS: RefCell<Vec<Retained<UIView>>> = RefCell::new(Vec::new());
+    /// Widget handle to UIView; a handle dies with the owner it was created under.
+    static WIDGETS: RefCell<perry_ui::slots::Slots<Retained<UIView>>> = const { RefCell::new(perry_ui::slots::Slots::new()) };
     /// Stored height constraints per widget handle, so set_height can update instead of duplicate.
     static HEIGHT_CONSTRAINTS: RefCell<std::collections::HashMap<i64, Retained<AnyObject>>> = RefCell::new(std::collections::HashMap::new());
 }
 
 /// Store a UIView and return its handle (1-based i64).
 pub fn register_widget(view: Retained<UIView>) -> i64 {
-    let handle = WIDGETS.with(|w| {
-        let mut widgets = w.borrow_mut();
-        widgets.push(view.clone());
-        widgets.len() as i64
-    });
+    let handle = WIDGETS.with(|w| w.borrow_mut().insert(view.clone()));
+    perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
     #[cfg(feature = "geisterhand")]
     {
         use objc2_foundation::NSString;
@@ -161,8 +158,7 @@ pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
     let json = WIDGETS.with(|w| {
         let widgets = w.borrow();
         let mut s = String::from("[");
-        for (i, view) in widgets.iter().enumerate() {
-            let handle = (i + 1) as i64;
+        for (i, (handle, view)) in widgets.iter().enumerate() {
             if i > 0 { s.push(','); }
             unsafe {
                 let hidden: bool = objc2::msg_send![&**view, isHidden];
@@ -195,11 +191,24 @@ pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
 
 /// Retrieve the UIView for a given handle.
 pub fn get_widget(handle: i64) -> Option<Retained<UIView>> {
-    WIDGETS.with(|w| {
-        let widgets = w.borrow();
-        let idx = (handle - 1) as usize;
-        widgets.get(idx).cloned()
-    })
+    WIDGETS.with(|w| w.borrow().get(handle).cloned())
+}
+
+/// Retire `handle` and drop its view at the end of the current event: the
+/// release may run inside an action of the view itself.
+fn release_widget(handle: i64) {
+    let Some(view) = WIDGETS.with(|w| w.borrow_mut().remove(handle)) else {
+        return;
+    };
+    HEIGHT_CONSTRAINTS.with(|hc| {
+        if let Some(old) = hc.borrow_mut().remove(&handle) {
+            unsafe {
+                let _: () = objc2::msg_send![&*old, setActive: false];
+            }
+        }
+    });
+    DOUBLE_CLICK_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
+    let _ = Retained::autorelease_ptr(view);
 }
 
 /// Set the name VoiceOver announces. An image view is no accessibility element until it
@@ -260,13 +269,12 @@ pub fn clear_children(handle: i64) {
                 .iter()
                 .filter_map(|sv| {
                     WIDGETS.with(|w| {
-                        let widgets = w.borrow();
-                        for (idx, widget) in widgets.iter().enumerate() {
-                            if std::ptr::eq(Retained::as_ptr(widget), &**sv as *const UIView) {
-                                return Some((idx + 1) as i64);
-                            }
-                        }
-                        None
+                        w.borrow()
+                            .iter()
+                            .find(|(_, widget)| {
+                                std::ptr::eq(Retained::as_ptr(widget), &**sv as *const UIView)
+                            })
+                            .map(|(handle, _)| handle)
                     })
                 })
                 .collect();

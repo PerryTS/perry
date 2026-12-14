@@ -168,6 +168,7 @@ pub const GC_TYPE_BUFFER_ARRAY_BUFFER: u8 = 0x4e;
 pub const GC_TYPE_BUFFER_SHARED_ARRAY_BUFFER: u8 = 0x4f;
 /// A `DataView`.
 pub const GC_TYPE_BUFFER_DATA_VIEW: u8 = 0x4d;
+const _: () = assert!(GC_TYPE_BUFFER_DATA_VIEW == crate::codegen_abi::GC_TYPE_BUFFER_DATA_VIEW);
 /// A secret `KeyObject` (`crypto.createSecretKey`): Uint8Array storage holding
 /// the raw key bytes.
 pub const GC_TYPE_BUFFER_SECRET_KEY: u8 = 0x50;

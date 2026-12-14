@@ -169,27 +169,32 @@ pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
     0
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_start() -> i64 {
     0
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_stop() {}
 
 // The meters read as a native host's do before `audioStart`.
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_level() -> f64 {
     0.0
 }
 
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_peak() -> f64 {
     0.0
 }
 
 /// `count` levels of silence, capped at the native ring's 256.
+#[cfg(not(target_env = "p1"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
     let count = (count as usize).min(256) as u32;

@@ -3,7 +3,8 @@ use super::super::CompilationContext;
 use std::path::PathBuf;
 
 /// Points each module's calls to its own `declare function`s at a host import.
-/// `js_*` / `perry_*` names and `perry.nativeLibrary` symbols still link.
+/// `js_*` / `perry_*` names, `perry.nativeLibrary` symbols and the names the
+/// compiler implements itself still link, as on native.
 /// Returns whether any module has one.
 pub(super) fn bind_declares(
     ctx: &CompilationContext,
@@ -18,6 +19,12 @@ pub(super) fn bind_declares(
         for (name, ..) in &module.extern_funcs {
             let linked = name.starts_with("js_")
                 || name.starts_with("perry_")
+                || perry_hir::is_builtin_function(name)
+                // The other names `lower_call/extern_func.rs` answers without a symbol.
+                || matches!(
+                    name.as_str(),
+                    "getAppVersion" | "getAppBuildNumber" | "getBundleId"
+                )
                 || options
                     .native_library_functions
                     .iter()

@@ -53,7 +53,7 @@ function zoneOffset(data) {
 function createZoneHost() {
     const zone = {
         1: zoneOffset,
-        17: () => new TextEncoder().encode(zoneName()),
+        19: () => new TextEncoder().encode(zoneName()),
     };
     return {
         environment: () => process.env.TZ === undefined ? [] : ["TZ=" + process.env.TZ],
@@ -162,6 +162,7 @@ function createPageHost() {
     let model = "";
     const ready = navigator.userAgentData?.getHighEntropyValues?.(["model"])
         .then(values => { model = values.model; }, () => {});
+    const audio = createPageAudio({ emit: (listener, event) => host.emit?.(listener, event) });
 
     const operations = {
         1: zoneOffset,
@@ -189,6 +190,8 @@ function createPageHost() {
         14: notify,
         15: () => encoder.encode(navigator.language),
         16: () => encoder.encode(model || navigator.userAgentData?.platform || navigator.platform),
+        17: data => encoder.encode(audio.ask(decoder.decode(data))),
+        18: () => audio.recorded(),
     };
 
     const host = {

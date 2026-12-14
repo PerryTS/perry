@@ -88,7 +88,7 @@ impl Host for Dom {
     fn create(kind: Kind) -> i64 {
         let (tag, styles): (&str, &[(&str, &str)]) = match kind {
             Kind::Button => ("button", &[]),
-            Kind::SecureField => ("input", &[]),
+            Kind::SecureField | Kind::DateField => ("input", &[]),
             Kind::TextArea => ("textarea", &[]),
             Kind::Picker => ("select", &[]),
             Kind::PickerItem => ("option", &[]),
@@ -143,6 +143,7 @@ impl Host for Dom {
         let node = element(tag, styles);
         match kind {
             Kind::SecureField => Self::set_attribute(node, "type", b"password"),
+            Kind::DateField => Self::set_attribute(node, "type", b"date"),
             Kind::ZStack => Self::set_attribute(node, "data-perry-zstack", b""),
             Kind::Symbol => Self::set_attribute(node, "aria-hidden", b"true"),
             _ => {}

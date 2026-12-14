@@ -83,7 +83,7 @@ pub(crate) fn shape_table_census() -> Vec<crate::gc::census::SideTableRow> {
     rows.push((
         "shapes.by_facts",
         inner.by_facts.len(),
-        map_bytes(&inner.by_facts) + facts_inner,
+        inner.by_facts.heap_bytes() + facts_inner,
     ));
     let families_inner: usize = inner.owned_families.values().map(IdList::heap_bytes).sum();
     rows.push((

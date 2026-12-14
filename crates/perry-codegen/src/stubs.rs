@@ -476,10 +476,19 @@ fn seed_record_row(
 /// its open-addressed edge index (`perry_abi::PerryBandEdgeV1`, home slot
 /// `perry_abi::facts::edge_slot_hash`, linear probe, at most half full), in
 /// WRITABLE data: the primary agent adopts both arrays in place.
+///
+/// Beside them, the node-shape column (`perry_abi::PerryBandNodeShapesV1`,
+/// same ids: each node's family holds the words of the imaged seeds born on
+/// it, in seed order) and the exact-facts index (`perry_abi::PerryBandFactsV1`,
+/// home slot `key & (cap - 1)`, linear probe, each bucket the imaged seeds'
+/// words first-wins: a later seed first, as birth pushes them). `records`:
+/// per imaged seed in seed order `(node ordinal, facts key, layout word)`.
 fn emit_static_band(
     llmod: &mut LlModule,
     rows: &[(u32, u32, u64, String)],
     published: &[Option<(bool, String)>],
+    records: &[(u32, u64, u32)],
+    seeds: usize,
 ) {
     use perry_abi::facts::NO_NODE;
     const NODE_TY: &str = "{ ptr, i64, i32, i32, i32, i32, i32, i8, i8, i8, i8 }";
@@ -523,10 +532,7 @@ fn emit_static_band(
             *hash as i64, parent as i32, next as i32
         ));
     }
-    let mut cap = 16usize;
-    while heads.len() * 2 > cap {
-        cap *= 2;
-    }
+    let cap = perry_abi::band_table_cap(heads.len());
     let mut slots: Vec<Option<((u32, u64), u32)>> = vec![None; cap];
     for &(key, head) in &heads {
         let mut at = perry_abi::facts::edge_slot_hash(key.0, key.1) as usize & (cap - 1);
@@ -547,6 +553,87 @@ fn emit_static_band(
             None => format!("{EDGE_TY} {{ i64 0, i32 0, i32 {} }}", NO_NODE as i32),
         })
         .collect();
+    // Node-shape rows: the root owns its (empty) backing; every other node
+    // starts vacant but for its family.
+    const LIST_TY: &str = "{ i32, [3 x i32] }";
+    const SHAPES_TY: &str = "{ i32, i32, { i32, [3 x i32] }, ptr }";
+    let list = |ids: &[u32]| {
+        let mut words = [0u32; 3];
+        words[..ids.len()].copy_from_slice(ids);
+        format!(
+            "{LIST_TY} {{ i32 {}, [3 x i32] [i32 {}, i32 {}, i32 {}] }}",
+            ids.len(),
+            words[0] as i32,
+            words[1] as i32,
+            words[2] as i32
+        )
+    };
+    let mut families: Vec<Vec<u32>> = vec![Vec::new(); items.len()];
+    let mut buckets: Vec<(u64, Vec<u32>)> = Vec::new();
+    let mut bucket_of: std::collections::HashMap<u64, usize> = Default::default();
+    for &(node, facts, word) in records {
+        families[node as usize + 1].push(word);
+        match bucket_of.get(&facts) {
+            Some(&b) => buckets[b].1.insert(0, word),
+            None => {
+                bucket_of.insert(facts, buckets.len());
+                buckets.push((facts, vec![word]));
+            }
+        }
+    }
+    let shapes: Vec<String> = families
+        .iter()
+        .enumerate()
+        .map(|(id, family)| {
+            assert!(family.len() <= 3, "a band family is inline");
+            let owner = if id == 0 {
+                perry_abi::facts::ROOT_NODE
+            } else {
+                NO_NODE
+            };
+            format!(
+                "{SHAPES_TY} {{ i32 {}, i32 0, {}, ptr null }}",
+                owner as i32,
+                list(family)
+            )
+        })
+        .collect();
+    // Room for every bucket startup enters before its first growth check
+    // matters: the imaged seeds' (`buckets`), the computed seeds' (at most
+    // one each) and the native function records' (indexed at table creation).
+    let startup =
+        buckets.len() + (seeds - records.len()) + perry_abi::FUNCTION_FAMILY_ROWS as usize;
+    let facts_cap = perry_abi::band_table_cap(startup);
+    let mut facts_slots: Vec<Option<usize>> = vec![None; facts_cap];
+    for (b, (key, ids)) in buckets.iter().enumerate() {
+        assert!(!ids.is_empty() && ids.len() <= 3, "a band bucket is inline");
+        let mut at = *key as usize & (facts_cap - 1);
+        while facts_slots[at].is_some() {
+            at = (at + 1) & (facts_cap - 1);
+        }
+        facts_slots[at] = Some(b);
+    }
+    const FACTS_TY: &str = "{ i64, { i32, [3 x i32] } }";
+    let facts: Vec<String> = facts_slots
+        .iter()
+        .map(|slot| match slot {
+            Some(b) => format!(
+                "{FACTS_TY} {{ i64 {}, {} }}",
+                buckets[*b].0 as i64,
+                list(&buckets[*b].1)
+            ),
+            None => format!("{FACTS_TY} {{ i64 0, {} }}", list(&[])),
+        })
+        .collect();
+    llmod.add_raw_global(format!(
+        "@perry_static_band_node_shapes = internal global [{} x {SHAPES_TY}] [{}], align 8",
+        shapes.len(),
+        shapes.join(", ")
+    ));
+    llmod.add_raw_global(format!(
+        "@perry_static_band_facts = internal global [{facts_cap} x {FACTS_TY}] [{}], align 8",
+        facts.join(", ")
+    ));
     llmod.add_raw_global(format!(
         "@perry_static_band_nodes = internal global [{} x {NODE_TY}] [{}], align 8",
         items.len(),
@@ -557,11 +644,12 @@ fn emit_static_band(
         edges.join(", ")
     ));
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges }}, align 8",
+        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts }}, align 8",
         perry_abi::PROGRAM_STATIC_BAND_SYMBOL,
         perry_abi::static_band_fingerprint() as i64,
         items.len(),
-        heads.len()
+        heads.len(),
+        buckets.len()
     ));
 }
 
@@ -617,6 +705,12 @@ pub fn static_shape_seed_ll_with_plan(
     // seed that publishes it (`None`: a prefix no seed publishes).
     let mut band_rows: Vec<(u32, u32, u64, String)> = Vec::new();
     let mut band_published: Vec<Option<(bool, String)>> = Vec::new();
+    // Per imaged seed `(node ordinal, facts key, word)`; a node's family and
+    // a facts bucket hold at most three band words (`IdList` inline), so a
+    // seed past that stays computed (not imaged).
+    let mut band_records: Vec<(u32, u64, u32)> = Vec::new();
+    let mut band_on_node: std::collections::HashMap<u32, u32> = Default::default();
+    let mut band_in_bucket: std::collections::HashMap<u64, u32> = Default::default();
     let mut entries: Vec<String> = Vec::new();
     // The table is defined before the key lists it names: on ELF each list is
     // tied to it (`realm_image::ArrayCell::owner`).
@@ -771,7 +865,15 @@ pub fn static_shape_seed_ll_with_plan(
                     }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
                     if plain && seed_record_imageable(shape) {
-                        seed_record = Some(seed_record_row(shape, parent, &names));
+                        let row = seed_record_row(shape, parent, &names);
+                        let on_node = band_on_node.entry(parent).or_default();
+                        let in_bucket = band_in_bucket.entry(row.0).or_default();
+                        if *on_node < 3 && *in_bucket < 3 {
+                            *on_node += 1;
+                            *in_bucket += 1;
+                            band_records.push((parent, row.0, word));
+                            seed_record = Some(row);
+                        }
                     }
                 }
             }
@@ -828,7 +930,13 @@ pub fn static_shape_seed_ll_with_plan(
             u32::from(verify)
         ));
         if !triple.starts_with("wasm") {
-            emit_static_band(&mut llmod, &band_rows, &band_published);
+            emit_static_band(
+                &mut llmod,
+                &band_rows,
+                &band_published,
+                &band_records,
+                entries.len(),
+            );
         }
     }
     let mut ll = String::new();

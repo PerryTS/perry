@@ -1430,6 +1430,17 @@ pub(super) fn birth_family(
         if let Some(serial) = declaration.sealed_serial {
             // SAFETY: as above; runtime layouts name it by this serial.
             unsafe { crate::object::builtin_proto::seal_runtime_prototype(proto_obj, serial) };
+            // Its shadow bit is what a compiled DataView accessor reads
+            // (`codegen_abi::INTRINSIC_DATA_VIEW_PROTO`); the thread realm's
+            // only, as `data_view_prototype_unwritten` reads the thread realm.
+            if thread_realm
+                && serial == crate::closure::shape::INTRINSIC_SERIAL_DATA_VIEW_PROTOTYPE
+            {
+                crate::agent_ptrs::publish_intrinsic_proto(
+                    crate::codegen_abi::INTRINSIC_DATA_VIEW_PROTO,
+                    proto_obj,
+                );
+            }
         }
         // The thread realm only (R-V): a vm realm publishing its own here made
         // every later class value of the program link to the vm Function.prototype.

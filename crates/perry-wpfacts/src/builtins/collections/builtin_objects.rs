@@ -654,7 +654,7 @@ pub(crate) fn name_fold_own(m: &mut Model, t: Tok, brand: &str, key: Key, call: 
 
 /// A DataView.prototype accessor method (ECMA-262 25.3.4): `(is a get, is a
 /// 64-bit BigInt kind)`.
-fn dataview_access(n: &str) -> Option<(bool, bool)> {
+pub(crate) fn dataview_access(n: &str) -> Option<(bool, bool)> {
     match n {
         "getInt8" | "getUint8" | "getInt16" | "getUint16" | "getInt32" | "getUint32"
         | "getFloat16" | "getFloat32" | "getFloat64" => Some((true, false)),

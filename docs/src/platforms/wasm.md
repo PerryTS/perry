@@ -185,6 +185,9 @@ host module runs, for example from a classic script in your own page:
 <script type="module" src="./perry-host.js"></script>
 ```
 
+The names the compiler implements itself are not imports: `gc()` collects and the
+timer functions work, as in a native build.
+
 Calling a function the object does not provide throws a `TypeError`, as a native build
 needs every symbol to link; `--target web` stubs it instead. The program can `catch` it,
 and whatever a function of the page throws. A call passes the arguments the program
