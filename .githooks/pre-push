@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fast pre-push gate for every branch: rustfmt and Clippy on what the push
 # changes, so formatting and deny-level lints fail here instead of in CI.
+# Pushes to main or a v0.5.* tag also run scripts/pre-tag-check.sh.
 #
 # Activate per clone:   git config core.hooksPath .githooks
 # Bypass one push:      git push --no-verify
@@ -15,8 +16,12 @@ cd "$ROOT" || exit 1
 
 zero=0000000000000000000000000000000000000000
 files=()
-while read -r _ local_sha _ remote_sha; do
+release=0
+while read -r _ local_sha remote_ref remote_sha; do
     [[ -z "$local_sha" || "$local_sha" == "$zero" ]] && continue
+    case "$remote_ref" in
+        refs/heads/main | refs/tags/v0.5.*) release=1 ;;
+    esac
     # A new branch has no remote tip; diff it against where it left main.
     if [[ "$remote_sha" == "$zero" ]] || ! git cat-file -e "$remote_sha" 2>/dev/null; then
         remote_sha="$(git merge-base origin/main "$local_sha" 2>/dev/null)" || continue
@@ -26,9 +31,17 @@ while read -r _ local_sha _ remote_sha; do
     done < <(git diff --name-only --diff-filter=ACMR "$remote_sha" "$local_sha" -- '*.rs')
 done
 
-[[ ${#files[@]} -eq 0 ]] && exit 0
-
 failed=0
+
+if [[ $release -eq 1 ]]; then
+    echo "pre-push: main or release tag, running scripts/pre-tag-check.sh"
+    ./scripts/pre-tag-check.sh || failed=1
+fi
+
+if [[ ${#files[@]} -eq 0 ]]; then
+    [[ $failed -eq 1 ]] && echo "pre-push: failed; fix the above or push with --no-verify" >&2
+    exit $failed
+fi
 
 # Checks the pushed blob, not the working tree. rustfmt exits 0 on a stdin
 # diff, so any output is the failure signal.
