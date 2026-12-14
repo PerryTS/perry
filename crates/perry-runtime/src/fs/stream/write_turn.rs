@@ -114,14 +114,23 @@ pub(super) fn schedule_next_write_stream_step(id: usize) {
 /// LATER turn — their `fs.write` requests are only dispatched once the open
 /// callback has returned.
 fn write_stream_open_step(id: usize) {
-    let (path, flags) = STREAM_REGISTRY.with(|registry| {
+    let (path, flags, mode, mode_error) = STREAM_REGISTRY.with(|registry| {
         registry
             .borrow()
             .get(&id)
-            .map(|state| (state.path.clone(), state.flags.clone()))
+            .map(|state| {
+                let (path, flags) = (state.path.clone(), state.flags.clone());
+                (path, flags, state.mode, state.mode_error.clone())
+            })
             .unwrap_or_default()
     });
-    match fs_open_path_str_result(&path, &flags) {
+    if let Some((code, message)) = mode_error {
+        let kind = if code == "ERR_OUT_OF_RANGE" { 2 } else { 1 };
+        let error_value = crate::error::CoreError::with_code(&message, code, kind).value();
+        write_stream_fail(id, error_value, message);
+        return;
+    }
+    match fs_open_path_str_mode_result(&path, &flags, mode) {
         Ok(fd) => {
             if let Some(((), props)) = with_stream_props_mut(id, |state| {
                 state.fd = Some(fd);
