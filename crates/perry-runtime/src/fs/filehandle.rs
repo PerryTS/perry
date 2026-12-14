@@ -1383,12 +1383,26 @@ pub(crate) extern "C" fn filehandle_write_impl(
     }
 }
 
+/// `FileHandle#readv` / `#writev` reject with the `buffers` validation error
+/// instead of throwing it.
+fn buffers_rejection(buffers: f64) -> Option<f64> {
+    if crate::exception::trap(|| validate_buffer_array(buffers)).is_some() {
+        return None;
+    }
+    let err = crate::exception::js_get_exception();
+    crate::exception::js_clear_exception();
+    Some(promise_rejected_fs(err))
+}
+
 pub(crate) extern "C" fn filehandle_readv_impl(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
     buffers: f64,
     position: f64,
 ) -> f64 {
+    if let Some(rejection) = buffers_rejection(buffers) {
+        return rejection;
+    }
     let fd = filehandle_fd(closure);
     let bytes_read = js_fs_readv_sync(fd as f64, buffers, position);
     unsafe {
@@ -1407,6 +1421,9 @@ pub(crate) extern "C" fn filehandle_writev_impl(
     buffers: f64,
     position: f64,
 ) -> f64 {
+    if let Some(rejection) = buffers_rejection(buffers) {
+        return rejection;
+    }
     let fd = filehandle_fd(closure);
     let bytes_written = crate::fs::writev_sync_inner(fd, buffers, position);
     unsafe {
