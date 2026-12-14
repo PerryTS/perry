@@ -197,12 +197,6 @@ codegen-units = 1
 [profile.release.package.perry-stdlib]
 opt-level = "s"       # Optimize for size in stdlib
 
-# The realm generator runs in the perry-runtime and perry-realm-table build
-# scripts, which cargo compiles at opt-level 0 unless their package says
-# otherwise; unoptimized, each run takes ~17 s instead of ~3 s.
-[profile.release.package.perry-runtime-manifest]
-opt-level = 3
-
 # Staticlib wrapper crates (#5422). perry-runtime / perry-stdlib are now
 # rlib-only; these wrappers re-export their #[no_mangle] C API into
 # libperry_runtime.a / libperry_stdlib.a. Thin-LTO would otherwise internalize
@@ -214,6 +208,12 @@ codegen-units = 1
 [profile.release.package.perry-stdlib-static]
 strip = false
 codegen-units = 1
+
+# The realm generator runs in the perry-runtime and perry-realm-table build
+# scripts, which cargo compiles at opt-level 0 unless their package says
+# otherwise; unoptimized, each run takes ~17 s instead of ~5 s.
+[profile.release.package.perry-runtime-manifest]
+opt-level = 3
 
 # Issue #5928: well-known co-built wrapper crates (#507, the former "shared
 # tokio" set) are built in the SAME cargo invocation as perry-stdlib-static so
