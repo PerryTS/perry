@@ -248,6 +248,18 @@ pub(crate) fn try_lower(
     })
 }
 
+/// The guarded element read of [`try_lower`] for a receiver this module's
+/// declaration test did not select (a tracked byte view whose own tier wants
+/// an integer key): the brand/owner header test, the Number-key range and
+/// exactness tests, the live-length bounds test and the load. Every miss
+/// keeps the complete `[[Get]]`: another typed-array kind reads its own
+/// element, anything else (a string key, a lying receiver) `js_dyn_index_get`.
+/// Symbol keys never reach here (the callers route them to the symbol
+/// resolver first).
+pub(crate) fn emit_get_any_key(ctx: &mut FnCtx<'_>, object: &str, key: &str, kind: u8) -> String {
+    emit_get(ctx, object, key, kind, None, false, false)
+}
+
 fn emit_get(
     ctx: &mut FnCtx<'_>,
     object: &str,

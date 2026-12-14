@@ -56,13 +56,17 @@ use crate::types::{DOUBLE, I32};
 use super::FnCtx;
 
 /// Whether `object[index]` is an element of a receiver this lowering serves:
-/// a declared/inferred numeric typed array (or `Uint8Array`) indexed by a
-/// Number. Non-numeric keys (a Symbol, a property name) keep the generic
-/// lowering, mirroring the typed-array `IndexSet` arm.
+/// a declared/inferred numeric typed array (or `Uint8Array`). The key may be
+/// any value but a proven Symbol (which keeps the generic lowering). A key
+/// that is not a Number (`hist[buf[i]]++` past the end reads `undefined`; an
+/// object key; a string) misses the inline read and the inline store, and
+/// each miss runs its own complete `[[Get]]` / `[[Set]]` with its own
+/// `ToPropertyKey`: GetValue and PutValue each convert the reference's name
+/// (an object key's `toString` runs twice, as in node).
 fn eligible(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
     (super::index_set::is_width_tracked_typed_array_receiver(ctx, object)
         || super::index_set::is_uint8array_receiver(ctx, object))
-        && crate::type_analysis::is_numeric_expr(ctx, index)
+        && !super::compare::is_proven_symbol_expr(ctx, index)
 }
 
 /// Lower a typed-array element update, or return `None` for the generic path.
