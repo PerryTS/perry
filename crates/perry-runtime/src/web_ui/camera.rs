@@ -4,7 +4,7 @@ use super::Host;
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[cfg(test)]
 use self::sink::*;
@@ -24,6 +24,8 @@ unsafe extern "C" {
 struct Cameras {
     /// Tap handlers by camera; an unset one is `None`.
     taps: BTreeMap<i64, Option<Callback>>,
+    /// Cameras the host already reports taps for.
+    listening: BTreeSet<i64>,
     /// Started and not stopped, in order. `cameraSampleColor` reads the last,
     /// so stopping a second camera returns it to the first.
     live: Vec<i64>,
@@ -103,9 +105,8 @@ pub extern "C" fn perry_ui_camera_set_on_tap(node: i64, callback: f64) {
     let slot = web_state::slot(callback);
     let listen = cameras(|c| {
         let tap = c.taps.get_mut(&node)?;
-        let first = tap.is_none() && slot.is_some();
         *tap = slot;
-        Some(first)
+        Some(tap.is_some() && c.listening.insert(node))
     });
     if listen == Some(true) {
         let listener = web_state::listener(Control::Widget { widget: node });

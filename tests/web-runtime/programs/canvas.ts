@@ -9,6 +9,12 @@ canvas.strokeRect(30, 4, 20, 20)
 canvas.fillRect(60, 0, 20, 20)
 canvas.clearRect(65, 5, 10, 10)
 
+// A horizontal gradient drawn before the canvas is attached.
+canvas.beginPath()
+canvas.moveTo(0, 90)
+canvas.lineTo(200, 90)
+canvas.fillGradient(1, 0, 0, 1, 0, 0, 1, 1, 1)
+
 // An arc's disc, and the area under a line.
 canvas.setFillColor(0, 1, 0, 1)
 canvas.beginPath()

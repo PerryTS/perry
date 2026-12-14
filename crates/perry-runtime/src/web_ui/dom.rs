@@ -59,9 +59,9 @@ unsafe extern "C" {
     fn perry_ui_widget_add_child(parent: i64, child: i64);
 }
 
-// The host keeps these nodes in the `ui_dom.js` handle table, which counts from 1,
-// so IDs from here up stay disjoint while the page holds fewer widgets than this.
-// They must stay below `HANDLE_BAND_MAX`: a widget is a pointer-tagged value, and
+// The host keeps these nodes in the `ui_dom.js` handle table beside its own.
+// Rust takes even IDs and `web-dom.js` makes the host take odd ones, so the two
+// never meet. They must stay below `HANDLE_BAND_MAX`: a widget is a pointer-tagged value, and
 // printing one above the band reads it as a heap address.
 pub(super) const FIRST_NODE: i32 = 1 << 16;
 static NEXT_NODE: AtomicI32 = AtomicI32::new(FIRST_NODE);
@@ -76,7 +76,7 @@ pub(super) struct Dom;
 impl Dom {
     /// A new detached element.
     pub(super) fn element(tag: &str) -> i64 {
-        let node = NEXT_NODE.fetch_add(1, Ordering::Relaxed);
+        let node = NEXT_NODE.fetch_add(2, Ordering::Relaxed);
         unsafe { perry_dom_create(node, tag.as_ptr(), tag.len()) };
         i64::from(node)
     }

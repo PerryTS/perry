@@ -163,7 +163,8 @@ web-runtime writes its Rust widgets to the DOM through these imports. Only
 a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
 Rust also builds stacks and appends nodes with the `perry_ui_vstack_create`,
 `perry_ui_hstack_create` and `perry_ui_widget_add_child` imports. Rust allocates
-node IDs from 2^16, inside the small-handle band, and the host stores the element in the `ui_dom.js` handle
+even node IDs from 2^16, inside the small-handle band (the host takes the odd
+ones), and the host stores the element in the `ui_dom.js` handle
 table, so the shared style and child functions accept these widgets too.
 
 Widget behavior is in `crates/perry-runtime/src/web_ui/mod.rs`, written against

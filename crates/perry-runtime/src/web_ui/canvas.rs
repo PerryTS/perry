@@ -43,6 +43,8 @@ unsafe extern "C" {
 
 #[derive(Default)]
 struct Canvas {
+    /// The size in CSS pixels, known before the canvas has a box.
+    width: f64,
     height: f64,
     /// The current path's points, which `fillGradient` closes to the bottom
     /// edge; the context cannot be asked for them.
@@ -90,6 +92,7 @@ pub extern "C" fn perry_ui_canvas_create(width: f64, height: f64) -> i64 {
     Dom::set_style(node, "flex", "0 0 auto");
     CANVASES.with(|all| {
         let state = Canvas {
+            width,
             height,
             path: Vec::new(),
         };
@@ -216,7 +219,6 @@ pub extern "C" fn perry_ui_canvas_fill_gradient(
     a2: f64,
     direction: f64,
 ) {
-    let width = Dom::property(node, "clientWidth");
     let Some(args) = canvas(node, |c| {
         let [first, .., last, _] = c.path[..] else {
             return None;
@@ -227,7 +229,7 @@ pub extern "C" fn perry_ui_canvas_fill_gradient(
         let mut args = if direction < 0.5 {
             vec![0.0, 0.0, 0.0, c.height]
         } else {
-            vec![0.0, 0.0, width, 0.0]
+            vec![0.0, 0.0, c.width, 0.0]
         };
         args.extend_from_slice(&c.path);
         args.extend([last, c.height, first, c.height]);

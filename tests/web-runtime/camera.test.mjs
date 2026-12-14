@@ -11,7 +11,13 @@ function fakeCamera() {
     const context = canvas.getContext("2d");
     globalThis.paint = color => globalThis.color = color;
     globalThis.paint("#ff8000");
-    setInterval(() => { context.fillStyle = globalThis.color; context.fillRect(0, 0, 64, 64); }, 30);
+    setInterval(() => {
+        context.fillStyle = globalThis.color;
+        context.fillRect(0, 0, 64, 64);
+        // A 3x3 black speck under the sample point.
+        context.fillStyle = "#000000";
+        if (globalThis.speck) context.fillRect(31, 31, 3, 3);
+    }, 30);
     globalThis.tracks = [];
     Object.defineProperty(navigator, "mediaDevices", { value: { async getUserMedia() {
         const stream = canvas.captureStream(30);
@@ -50,6 +56,27 @@ describe("camera", () => {
             await until(() => /^tap 0\.0 0\.0 /.test(last()), true);
             assert.ok(near(last(), 0xff8000), last());
 
+            // The documented 5x5 average: 16 orange pixels of 25.
+            await page.evaluate(() => globalThis.speck = true);
+            await until(async () => near(await sample(), 0xa35100), true);
+            await page.evaluate(() => globalThis.speck = false);
+            await until(async () => near(await sample(), 0xff8000), true);
+
+            // Metadata alone is not a frame.
+            await page.locator("video").evaluate(v => Object.defineProperty(v, "readyState", { get: () => 1, configurable: true }));
+            assert.equal(await sample(), "sample none");
+            await page.locator("video").evaluate(v => delete v.readyState);
+
+            // Replacing the handler keeps one click listener.
+            await button(page, "retap").click();
+            await page.waitForTimeout(100);
+            const taps = () => page.printed().match(/^tap /gm).length;
+            const before = taps();
+            await page.locator("video").click({ position: { x: 1, y: 1 } });
+            await until(() => taps() > before, true);
+            await page.waitForTimeout(200);
+            assert.equal(taps(), before + 1);
+
             await button(page, "freeze").click();
             await until(() => page.locator("video").evaluate(v => v.paused), true);
             await page.evaluate(() => paint("#0000ff"));
@@ -62,6 +89,15 @@ describe("camera", () => {
             await button(page, "stop").click();
             await until(() => page.evaluate(() => tracks.every(track => track.readyState === "ended")), true);
             assert.equal(await sample(), "sample none");
+        });
+
+        test("stops the stream it could not play", async t => {
+            const { page } = await open(t, dir, { init: fakeCamera });
+            await button(page, "start").waitFor();
+            await page.evaluate(() => HTMLMediaElement.prototype.play = () => Promise.reject(new Error("blocked")));
+            await button(page, "start").click();
+            await until(() => page.evaluate(() => tracks.length > 0 && tracks.every(track => track.readyState === "ended")), true);
+            assert.equal(await page.locator("video").evaluate(v => v.srcObject), null);
         });
 
         test("runs the documented snippets", async t => {

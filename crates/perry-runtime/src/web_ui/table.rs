@@ -30,6 +30,8 @@ struct Table {
     selection: Selection,
     sort: Option<(usize, bool)>,
     filter: Vec<u8>,
+    /// Counts reloads: a cell renderer can start one inside another.
+    reloads: u64,
 }
 
 #[derive(Default)]
@@ -120,13 +122,14 @@ fn paint(node: i64) {
 /// Renders every row's cells, not only the visible ones.
 // shortcut: no virtualization; add it when a table of thousands of rows is slow.
 fn reload(node: i64) {
-    let Some((body, rows, columns, Some(render))) =
-        table(node, |t| (t.body, t.rows, t.columns, t.render.clone()))
-    else {
+    let Some((body, rows, columns, Some(render), current)) = table(node, |t| {
+        t.reloads += 1;
+        t.lines.clear();
+        (t.body, t.rows, t.columns, t.render.clone(), t.reloads)
+    }) else {
         return;
     };
     Dom::clear(body);
-    table(node, |t| t.lines.clear());
     for row in 0..rows {
         let line = element(body, "tr");
         Dom::set_attribute(line, "data-perry-pick", format!("{row}").as_bytes());
@@ -134,6 +137,10 @@ fn reload(node: i64) {
         for column in 0..columns {
             let cell = element(line, "td");
             let child = call2(&render, row as f64, column as f64);
+            // A newer reload has already rebuilt and painted the body.
+            if table(node, |t| t.reloads) != Some(current) {
+                return;
+            }
             let child = value::js_nanbox_get_pointer(child);
             if child != 0 {
                 Dom::append(cell, child);

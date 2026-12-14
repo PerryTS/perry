@@ -160,6 +160,14 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
     return context;
   }
 
+  // Rust allocates even handles in the same table: the host takes the odd ones.
+  uiAlloc = element => {
+    const handle = uiNextHandle;
+    uiNextHandle += 2;
+    uiHandles.set(handle, element);
+    return handle;
+  };
+
   async function loadImage(node, url) {
     const image = document.createElement("img");
     image.src = url;
@@ -182,8 +190,9 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
     if (cameras.has(video)) return;
     const request = {};
     cameras.set(video, request);
+    let stream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
       if (cameras.get(video) !== request) {
         for (const track of stream.getTracks()) track.stop();
         return;
@@ -193,23 +202,38 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
       video.srcObject = stream;
       await video.play();
     } catch (error) {
+      for (const track of stream?.getTracks() ?? []) track.stop();
+      if (stream && video.srcObject === stream) video.srcObject = null;
       if (cameras.get(video) === request) cameras.delete(video);
       console.warn(`cameraStart: ${error.message}`);
     }
   }
 
-  // The frame pixel that `object-fit: cover` shows at (x, y) of the view.
+  // The 5x5 average around the frame pixel that `object-fit: cover` shows at
+  // (x, y) of the view, clamped to the frame as natively.
   let sampler;
   function sampleColor(video, x, y) {
     const { videoWidth: width, videoHeight: height, clientWidth, clientHeight } = video;
-    if (!width || !height || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return -1;
+    // Metadata gives a size before there is a frame to read.
+    if (video.readyState < video.HAVE_CURRENT_DATA || !width || !height) return -1;
     const scale = Math.max(clientWidth / width, clientHeight / height) || 1;
-    const at = (position, view, frame) =>
-      Math.min(frame - 1, Math.max(0, Math.floor((position * view - (view - frame * scale) / 2) / scale)));
-    sampler ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
+    const around = (position, view, frame) => {
+      const shown = Math.min(1, Math.max(0, position)) * view - (view - frame * scale) / 2;
+      const at = Math.min(frame - 1, Math.max(0, Math.floor(shown / scale)));
+      const from = Math.max(0, at - 2);
+      return [from, Math.min(frame, at + 3) - from];
+    };
+    const [left, columns] = around(x, clientWidth || width, width);
+    const [top, rows] = around(y, clientHeight || height, height);
+    sampler ??= Object.assign(document.createElement("canvas"), { width: 5, height: 5 })
       .getContext("2d", { willReadFrequently: true });
-    sampler.drawImage(video, at(x, clientWidth || width, width), at(y, clientHeight || height, height), 1, 1, 0, 0, 1, 1);
-    const [r, g, b] = sampler.getImageData(0, 0, 1, 1).data;
+    sampler.drawImage(video, left, top, columns, rows, 0, 0, columns, rows);
+    const { data } = sampler.getImageData(0, 0, columns, rows);
+    const [r, g, b] = [0, 1, 2].map(channel => {
+      let sum = 0;
+      for (let i = channel; i < data.length; i += 4) sum += data[i];
+      return Math.floor(sum / (columns * rows));
+    });
     return r * 65536 + g * 256 + b;
   }
 
@@ -447,11 +471,13 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
       const element = uiGet(node);
       if (!element) return;
       const invoke = listen(listener, "Table");
+      element.dataset.perryPicker = "";
       element.addEventListener("click", event => {
         // A control inside a cell keeps its click.
         if (event.target.closest("button,input,select,textarea,a")) return;
         const picked = event.target.closest("[data-perry-pick]");
-        if (!picked || !element.contains(picked)) return;
+        // A nested table's rows are its own.
+        if (picked?.closest("[data-perry-picker]") !== element) return;
         element.focus({ preventScroll: true });
         invoke(`${picked.dataset.perryPick} ${modifiers(event)}`);
       });

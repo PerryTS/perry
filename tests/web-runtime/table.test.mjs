@@ -8,6 +8,7 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 
 describe("table", () => {
     const dir = compile(workspace(), program("table.ts"));
+    const nested = compile(workspace(), program("table-nested.ts"));
     const documented = compile(workspace(), example("table/snippets.ts"));
 
     eachEngine(({ open }) => {
@@ -59,6 +60,18 @@ describe("table", () => {
             await button(page, "shrink").click();
             await until(texts, ["ann"]);
             await report("selected 0 of [0]");
+        });
+
+        test("keeps a nested update and a nested table to themselves", async t => {
+            const { page } = await open(t, nested);
+            await exact(page, "item 2").waitFor();
+            await button(page, "shrink").click();
+            await until(() => page.getByText(/^item /).allTextContents(), ["item 0"]);
+
+            await exact(page, "inner 2").click();
+            await until(() => page.printed(), "inner 2\n");
+            await button(page, "report").click();
+            await until(() => page.printed(), "inner 2\nselected -1 2\n");
         });
 
         test("runs the documented snippets", async t => {

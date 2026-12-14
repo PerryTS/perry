@@ -23,6 +23,10 @@ describe("canvas", () => {
                 assert.deepEqual(await page.locator("canvas").evaluate(c => [c.width, c.clientWidth, c.clientHeight]),
                     [200 * deviceScaleFactor, 200, 100]);
 
+                const [left, right] = [await pixel(page, 60, 95), await pixel(page, 180, 95)];
+                assert.ok(left[0] > 150 && left[2] < 110, `left of the horizontal gradient ${left}`);
+                assert.ok(right[2] > 180 && right[0] < 80, `right of the horizontal gradient ${right}`);
+
                 assert.deepEqual(await pixel(page, 10, 10), red);
                 assert.deepEqual(await pixel(page, 30, 14), blue, "stroked edge");
                 assert.deepEqual(await pixel(page, 40, 14), clear, "stroked interior");
