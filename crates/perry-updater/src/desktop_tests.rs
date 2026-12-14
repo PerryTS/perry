@@ -1,4 +1,5 @@
 use super::*;
+use perry_runtime::js_string_from_bytes;
 
 fn make_str(s: &str) -> i64 {
     js_string_from_bytes(s.as_ptr(), s.len() as u32) as i64
