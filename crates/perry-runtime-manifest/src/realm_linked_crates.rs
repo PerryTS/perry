@@ -59,8 +59,29 @@ fn linked_dependencies<'a, V>(cargo: &str, packages: &'a BTreeMap<String, V>) ->
     let mut deps = BTreeSet::new();
     for line in cargo.lines().map(str::trim) {
         if line.starts_with('[') {
-            linked = line == "[dependencies]"
-                || line.starts_with("[target.") && line.ends_with(".dependencies]");
+            // Spacing and a trailing comment do not change the table; a dotted
+            // `[dependencies.<name>]` table names its dependency in the header.
+            let header: String = line
+                .split('#')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let table = header.trim_start_matches('[').trim_end_matches(']');
+            let (table, dotted) = match table.rsplit_once("dependencies.") {
+                Some((prefix, name)) => (format!("{prefix}dependencies"), Some(name)),
+                None => (table.to_string(), None),
+            };
+            linked = table == "dependencies"
+                || table.starts_with("target.") && table.ends_with(".dependencies");
+            if let Some((name, _)) = dotted
+                .filter(|_| linked)
+                .and_then(|n| packages.get_key_value(n))
+            {
+                deps.insert(name.as_str());
+            }
+            linked &= dotted.is_none();
         } else if linked {
             let key = line.split(['=', '.', ' ']).next().unwrap_or_default();
             if let Some((name, _)) = packages.get_key_value(key) {
@@ -139,6 +160,33 @@ mod tests {
         assert_eq!(
             linked,
             ["binding", "helper", "leaf", "perry-runtime", "shim"]
+                .map(String::from)
+                .into()
+        );
+    }
+
+    #[test]
+    fn header_spellings_and_dotted_tables_link() {
+        let root =
+            std::env::temp_dir().join(format!("perry-linked-headers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let write = |dir: &str, toml: &str| {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("Cargo.toml"), toml).unwrap();
+        };
+        write("perry-runtime", "[package]\nname = \"perry-runtime\"\n");
+        write("spaced", "[package]\nname = \"spaced\"\n[ dependencies ] # runtime\nperry-runtime.workspace = true\n");
+        write(
+            "dotted",
+            "[package]\nname = \"dotted\"\n[dependencies.perry-runtime]\nworkspace = true\n",
+        );
+        write("cfg-dotted", "[package]\nname = \"cfg-dotted\"\n[target.'cfg(unix)'.dependencies.perry-runtime]\nworkspace = true\n");
+        write("dev-dotted", "[package]\nname = \"dev-dotted\"\n[dev-dependencies.perry-runtime]\nworkspace = true\n");
+        let linked = names(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            linked,
+            ["cfg-dotted", "dotted", "perry-runtime", "spaced"]
                 .map(String::from)
                 .into()
         );
