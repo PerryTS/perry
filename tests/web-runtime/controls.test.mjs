@@ -2,7 +2,7 @@
 // A detached control keeps its callback, as on the native backends.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { compile, dispose, eachEngine, example, program, workspace } from "./harness.mjs";
+import { compile, dispose, eachEngine, example, program, workspace, until } from "./harness.mjs";
 
 // Takes a control out of the tree and, a task later, puts it back.
 const reattach = element => {
@@ -51,7 +51,6 @@ async function checkExample(page, toggle, detach) {
 }
 
 async function checkMixed(page, detach) {
-    const output = page.locator("#output");
     await exact(page, "OFF").waitFor();
     assert.equal(await page.getByRole("slider").getAttribute("max"), "0");
     // Queue the entire burst in one browser turn, before the guest can drain it.
@@ -75,7 +74,7 @@ async function checkMixed(page, detach) {
     await exact(page, "Recorded: 2").waitFor();
     const fifo = "toggle boolean true\nslider number -1.25\nrecord true -1.25\n"
         + "toggle boolean false\nslider number 0\nrecord false 0\n";
-    assert.equal(await output.textContent(), fifo);
+    await until(page.printed, fifo);
     await page.getByRole("checkbox").check();
     await exact(page, "ON").waitFor();
     let before = fifo + "toggle boolean true\n";
@@ -86,7 +85,7 @@ async function checkMixed(page, detach) {
         await exact(page, "Recorded: 4").waitFor();
         before += "toggle boolean false\nslider number -1\nrecord false -1\n"
             + "toggle boolean true\nslider number -1.5\nrecord true -1.5\n";
-        assert.equal(await output.textContent(), before);
+        await until(page.printed, before);
     }
     // An event still queued at disposal never reaches the guest.
     await page.evaluate(() => {
@@ -95,12 +94,11 @@ async function checkMixed(page, detach) {
     });
     await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
     await page.evaluate(() => window.record(-2));
-    assert.equal(await output.textContent(), before);
+    await until(page.printed, before);
     assert.equal(await exact(page, "ON").isVisible(), true);
 }
 
 async function checkBurst(page, detach) {
-    const output = page.locator("#output");
     await exact(page, "Value: 0").waitFor();
     await page.evaluate(detach => {
         const slider = document.querySelector('input[type="range"]');
@@ -132,11 +130,11 @@ async function checkBurst(page, detach) {
     if (detach) {
         // Input queued by a control that has since left the tree still runs.
         await exact(page, "Clicks: 1").waitFor();
-        assert.equal(await output.textContent(), lines(1, 150) + click);
+        await until(page.printed, lines(1, 150) + click);
     } else {
         await exact(page, "Clicks: 3").waitFor();
-        await page.waitForFunction(() => document.querySelector("#output").textContent.includes("typed t150"));
-        assert.equal(await output.textContent(),
+        await until(() => page.printed().includes("typed t150"), true);
+        await until(page.printed,
             [1, 51, 101].map(from => lines(from, from + 49) + click + `typed t${from + 49}\n`).join(""));
         assert.equal(await exact(page, "Value: 150").isVisible(), true);
         // The pump neither waits on a timer per event nor holds the page for the whole burst.

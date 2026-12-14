@@ -53,6 +53,25 @@ before changing the array, inserts every supplied item, and returns the removed
 elements. With no insertion items, it only deletes; omitting `deleteCount`
 deletes from `start` to the end.
 
+## The page on `--target web-runtime`
+
+In a browser, `perry-host.js` answers from the page:
+
+- `fetch` is the page's `fetch`, so CORS, cookies, TLS and forbidden headers are
+  the browser's. Timers and UI callbacks keep running while a request is
+  pending. A `redirect: "manual"` response is opaque (status 0), and the body is
+  buffered for a slow reader instead of pausing the request.
+- Local time follows the browser's time zone. `navigator.language` and the
+  default `Intl` locale follow the browser's language; `toLocaleString` without
+  a locale argument still formats as `en-US`.
+- `console.*`, `process.stdout` and `process.stderr` write to devtools, not to
+  the page. A line is shown once its newline is written, or at exit.
+- `localStorage` is the origin's `localStorage`. `sessionStorage` lasts for one
+  load.
+
+Under Node and Wasmtime none of this applies: output goes to stdio, local time is
+UTC, `localStorage` is in memory and `fetch` rejects.
+
 ## Filesystem on `--target web-runtime`
 
 The experimental [`web-runtime`](../cli/flags.md#experimental-web-runtime) target

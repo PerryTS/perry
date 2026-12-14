@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, describe, test } from "node:test";
 import { gzipSync } from "node:zlib";
-import { compile, dispose, eachEngine, example, program, workspace } from "./harness.mjs";
+import { compile, dispose, eachEngine, example, program, workspace, until } from "./harness.mjs";
 
 const counter = readFileSync(example("counter.ts"), "utf8");
 const ui = 'import { App, Text } from "perry/ui";\n';
@@ -160,7 +160,7 @@ describe("Unicode and JSON engine selection", () => {
                         assert.equal(await label.innerText(), text);
                     }
                     await dispose(page);
-                    assert.equal(await page.locator("#output").textContent(), expected.stdout);
+                    await until(page.printed, expected.stdout);
                 });
             });
         }

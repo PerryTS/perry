@@ -1,7 +1,7 @@
 // The documentation examples, compiled unchanged, and their computed styles.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { assertStyles, compile, eachEngine, example, program, workspace } from "./harness.mjs";
+import { assertStyles, compile, eachEngine, example, program, workspace, until } from "./harness.mjs";
 
 const examples = {
     async "layout/nesting"(page) {
@@ -72,7 +72,7 @@ const examples = {
         assert.equal(await save.getAttribute("title"), "Save the current document");
         assert.equal(await save.isEnabled(), true);
         await save.click();
-        await page.locator("#output", { hasText: "saved" }).waitFor({ state: "attached" });
+        await until(() => page.printed().includes("saved"), true);
     },
     async "styling/stack_inline_style"(page) {
         const stacks = page.locator("#perry-root > div > div");
@@ -90,8 +90,7 @@ const examples = {
         await assertStyles(button, { opacity: "0.5", pointerEvents: "none" });
         await button.evaluate(element => element.click());
         await page.getByRole("button", { name: "Report" }).click();
-        await page.locator("#output", { hasText: "reported" }).waitFor({ state: "attached" });
-        assert.equal((await page.locator("#output").textContent()).trim(), "reported");
+        await until(page.printed, "reported\n");
     },
 };
 

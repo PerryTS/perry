@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { compile, eachEngine, program, workspace } from "./harness.mjs";
+import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
 
 const run = (command, args) => {
     const result = spawnSync(command, args, { encoding: "utf8", timeout: 30000 });
@@ -52,9 +52,8 @@ describe("console bundle in a browser", () => {
         test("renders timer output and the exit status, fetching only the bundle", async t => {
             const { page, requested } = await open(t, dir);
             const exit = await page.locator("html[data-exit-code]").getAttribute("data-exit-code", { timeout: 30000 });
-            const output = page.locator("#output");
-            await output.waitFor();
-            assert.deepEqual({ text: await output.innerText(), exit }, { text: "start\ntimer\n", exit: "7" });
+            await until(page.printed, "start\ntimer\n");
+            assert.equal(exit, "7");
             assert.deepEqual(requested.filter(name => name !== "favicon.ico").sort(),
                 ["index.html", "loop.wasm", "perry-host.js"]);
         });

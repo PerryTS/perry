@@ -16,11 +16,15 @@ const PAGE: &str = r#"<!doctype html>
 <script type="module" src="./perry-host.js"></script>
 </html>
 "#;
-const HOST: &str = concat!(include_str!("perry-host.js"), include_str!("wasi-fs.js"));
+const HOST: &str = concat!(
+    include_str!("perry-host.js"),
+    include_str!("wasi-fs.js"),
+    include_str!("page-host.js")
+);
 
 fn with_dom(host: &str) -> String {
     let mut page = host.to_owned();
-    page.push_str("\nfunction createPerryDomSession(getGuest) {\n");
+    page.push_str("\nfunction createPerryDomSession(getGuest, page) {\n");
     page.push_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../perry-codegen-wasm/src/ui_dom.js"

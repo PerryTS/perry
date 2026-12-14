@@ -50,7 +50,7 @@ impl ClientError {
         }
     }
 
-    fn aborted(abort_reason: usize) -> Self {
+    pub(super) fn aborted(abort_reason: usize) -> Self {
         Self {
             code: "ABORT_ERR",
             message: "This operation was aborted".into(),

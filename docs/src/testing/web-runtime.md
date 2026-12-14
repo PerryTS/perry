@@ -39,7 +39,8 @@ error. Keep reports outside the snapshot tree. Do not use `--update` or
 
 `tests/web-runtime/*.test.mjs` compiles small programs and documentation examples
 with `--target web-runtime`, serves each bundle from `127.0.0.1` and drives it in
-Chromium and WebKit with `playwright-core`. It runs under `node --test`, with the
+Chromium and WebKit with `playwright-core`. A program's output is read from
+devtools (`page.printed()`), not from the page. It runs under `node --test`, with the
 environment above and `wasmtime` on `PATH` (or `WASMTIME`).
 
 ```sh
@@ -57,6 +58,7 @@ fetch nothing but its own bundle.
 | --- | --- |
 | `bundle.test.mjs` | emitted files, recompile, Node and Wasmtime hosts, event loop handoff, timers and exit status |
 | `dom-seam.test.mjs` | the DOM imports with a hand-written guest; needs no compiler |
+| `page.test.mjs` | what the page provides: `fetch`, time zone and locale, devtools output, `localStorage` |
 | `counter.test.mjs`, `layout.test.mjs`, `styles.test.mjs` | guest callbacks, stacks and spacers, computed styles of documented examples |
 | `controls.test.mjs`, `textfield.test.mjs`, `visibility.test.mjs` | event order, bursts, detach, bindings and disposal |
 | `unicode.test.mjs` | which engines the link installs, and that those programs behave |

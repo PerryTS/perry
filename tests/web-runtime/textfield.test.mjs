@@ -1,7 +1,7 @@
 // TextField typing and two-way binding against the guest.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { compile, dispose, eachEngine, program, workspace } from "./harness.mjs";
+import { compile, dispose, eachEngine, program, workspace, until } from "./harness.mjs";
 
 // Stands in for a guest with no memory left for an edit over 64 bytes.
 function refuseLongInput() {
@@ -20,9 +20,7 @@ describe("TextField", () => {
         test("keeps typing order, applies bound State and stops on disposal", async t => {
             const { page } = await open(t, dir);
             const input = page.getByPlaceholder("Name");
-            const log = page.locator("#output");
-            const logged = expected => page.waitForFunction(
-                want => document.querySelector("#output").textContent === want, expected);
+            const logged = expected => until(page.printed, expected);
             const value = expected => page.waitForFunction(
                 want => document.querySelector("input").value === want, expected);
             await input.waitFor();
@@ -49,7 +47,7 @@ describe("TextField", () => {
             const handle = await input.elementHandle();
             await dispose(page);
             await handle.evaluate(element => element.dispatchEvent(new Event("input")));
-            assert.equal(await log.textContent(), expected);
+            await logged(expected);
         });
 
         test("restores the field when an edit cannot reach the guest", async t => {
@@ -57,8 +55,8 @@ describe("TextField", () => {
             const errors = [];
             page.on("console", message => message.type() === "error" && errors.push(message.text()));
             const input = page.getByPlaceholder("Name");
-            const logged = expected => page.waitForFunction(
-                want => document.querySelector("#output").textContent === want, expected);
+            // The host's own complaint shares devtools with the program's output.
+            const logged = expected => until(() => page.printed().replace(/^Dropped a .*\n/gm, ""), expected);
             const value = expected => page.waitForFunction(
                 want => document.querySelector("input").value === want, expected);
             const long = "x".repeat(65);
