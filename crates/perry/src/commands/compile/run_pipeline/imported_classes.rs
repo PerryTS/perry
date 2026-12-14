@@ -123,16 +123,19 @@ pub(super) fn imported_class_from_hir(
             .collect(),
         setter_names: class.setters.iter().map(|(name, _)| name.clone()).collect(),
         parent_name: class.extends_name.clone(),
+        // The keys the definer's instances carry: a private name (`#p`) is
+        // no key (the definer's own keys global drops it), so an importer
+        // stub spells the definer's list and holds the definer's cell.
         field_names: class
             .fields
             .iter()
-            .filter(|field| field.key_expr.is_none())
+            .filter(|field| field.key_expr.is_none() && !field.is_private)
             .map(|field| field.name.clone())
             .collect(),
         field_types: class
             .fields
             .iter()
-            .filter(|field| field.key_expr.is_none())
+            .filter(|field| field.key_expr.is_none() && !field.is_private)
             .map(|field| field.ty.clone())
             .collect(),
         source_class_id: Some(class.id),

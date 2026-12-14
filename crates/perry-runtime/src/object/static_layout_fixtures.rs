@@ -86,6 +86,7 @@ pub(crate) fn fixture_object_shape_id_for_class_keys_static(
         class_id,
         &mut request,
         rep,
+        crate::object::canonical_keys::NO_NODE,
     )
 }
 

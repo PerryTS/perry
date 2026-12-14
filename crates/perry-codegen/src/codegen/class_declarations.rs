@@ -121,6 +121,9 @@ pub(super) fn class_declaration_globals(
     info_ref: &mut dyn FnMut(&str) -> String,
     layouts: &crate::layout_families::ProgramLayouts,
     fresh: &std::collections::HashSet<u32>,
+    // R-CLASS-KEY-CELL: per local class id, the seed list cell its keys
+    // global holds, that global's field count and the birth rep.
+    instance_cells: &std::collections::HashMap<u32, (String, u32, u64)>,
 ) -> Vec<ClassDeclarationGlobal> {
     let mut out = Vec::new();
     for &(cid, class) in local_classes {
@@ -338,8 +341,21 @@ pub(super) fn class_declaration_globals(
         }
         .unwrap_or_else(|| ("null".to_owned(), "null".to_owned()));
         let length = class_spec_length(class);
+        let (instance_fc, instance_keys, instance_rep, instance_node) =
+            match instance_cells.get(&cid) {
+                Some((cell, fc, rep)) => (
+                    *fc,
+                    format!(
+                        "getelementptr (i8, ptr @{cell}, i64 {})",
+                        crate::target_layout::GC_HEADER_SIZE_BYTES
+                    ),
+                    *rep as i64,
+                    format!("@{cell}_node"),
+                ),
+                None => (0, "null".to_owned(), 0, "null".to_owned()),
+            };
         let decl_global = format!(
-            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32 }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 0 }}",
+            "@{symbol} = private unnamed_addr constant {{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i64, ptr }} {{ ptr @{members_symbol}, i32 {}, i32 {birth_shape}, i32 {flags}, i32 {birth_layout_word}, ptr {layout}, ptr {variants}, ptr {initializer}, ptr {proto_keys}, ptr {proto_list}, i32 {length}, i32 {instance_fc}, ptr {instance_keys}, i64 {instance_rep}, ptr {instance_node} }}",
             members.len()
         );
         out.push(ClassDeclarationGlobal {

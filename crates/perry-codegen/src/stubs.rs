@@ -703,6 +703,7 @@ pub fn static_shape_seed_ll_with_plan(
     let mut fixups = Vec::new();
     // The key list cells this unit defined, one per key sequence.
     let mut lists: std::collections::BTreeSet<String> = Default::default();
+    let mut list_nodes: std::collections::BTreeSet<String> = Default::default();
     // R-SEED-IMAGE P3: the trie nodes linking the rows one by one creates,
     // `(parent ordinal, atom symbol)` -> ordinal, in first-use order, and one
     // `(node, flags)` entry per row.
@@ -728,13 +729,23 @@ pub fn static_shape_seed_ll_with_plan(
             // The declared empty ordinary layout is seeded by the runtime.
             continue;
         }
-        let word = plan
-            .identity_word(*id)
-            .expect("seed identity in image plan");
-        let request = crate::layout_ordinals::request_symbol(*id);
-        llmod.add_raw_global(format!(
-            "@{request} = weak_odr global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"
-        ));
+        // R-CLASS-KEY-CELL: a class content is a list-only row: its image
+        // list is linked first like every seed's, but it has no request and
+        // publishes no record (the class's mint names the class prototype).
+        let list_only = !matches!(shape.proto, crate::BirthProto::Literal);
+        let word = (!list_only).then(|| {
+            plan.identity_word(*id)
+                .expect("seed identity in image plan")
+        });
+        let request = if let Some(word) = word {
+            let request = crate::layout_ordinals::request_symbol(*id);
+            llmod.add_raw_global(format!(
+                "@{request} = weak_odr global {{ i32, i32 }} {{ i32 {id}, i32 {word} }}, align 4"
+            ));
+            format!("@{request}")
+        } else {
+            "null".to_string()
+        };
         let bytes: String = shape.keys.iter().map(|b| format!("\\{b:02X}")).collect();
         llmod.add_raw_global(format!(
             "@perry_static_seed_keys_{i} = private unnamed_addr constant [{} x i8] c\"{bytes}\"",
@@ -785,6 +796,7 @@ pub fn static_shape_seed_ll_with_plan(
         // leaves the seed to the by-names mint.
         let mut image = None;
         let mut seed_node = None;
+        let mut image_list: Option<String> = None;
         let mut seed_record = None;
         if image_keys {
             let names: Vec<&[u8]> = shape
@@ -825,6 +837,7 @@ pub fn static_shape_seed_ll_with_plan(
             if names.len() == shape.key_count as usize && atom_items.len() == names.len() {
                 let list = seed_list_symbol(shape)
                     .expect("an imaged seed list has a cell symbol (seed_list_symbol)");
+                image_list = Some(list.clone());
                 if lists.insert(list.clone()) {
                     fixups.extend(crate::codegen::realm_image::emit_key_list_cell(
                         &mut llmod,
@@ -882,11 +895,32 @@ pub fn static_shape_seed_ll_with_plan(
                         if *on_node < 3 && *in_bucket < 3 {
                             *on_node += 1;
                             *in_bucket += 1;
+                            // `seed_record_imageable`: a literal seed, which has its word.
+                            let word = word.expect("an imageable record is a literal seed's");
                             band_records.push((parent, row.0, word));
                             seed_record = Some(row);
                         }
                     }
                 }
+            }
+        }
+        assert!(
+            !list_only || image.is_some(),
+            "a class keys global holds this list's cell, so the seed unit must image it"
+        );
+        // R-CLASS-KEY-CELL: an image list names its trie node beside the
+        // cell: the node the seed image births it on (ordinal + 1), which
+        // every holder validates per use (`validated_node`), so a class's
+        // mint and allocations on the cell start from the node, not the
+        // content. Every imaged list has one: a class content can share its
+        // list with a literal seed's row.
+        if let Some(list) = image_list.as_ref() {
+            if list_nodes.insert(list.clone()) {
+                let node = seed_node.map_or(perry_abi::facts::NO_NODE, |(n, _)| n + 1);
+                llmod.add_raw_global(format!(
+                    "@{list}_node = constant i32 {}, align 4",
+                    node as i32
+                ));
             }
         }
         let (node, mut flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
@@ -907,7 +941,7 @@ pub fn static_shape_seed_ll_with_plan(
             store[1] as i64
         ));
         rows.push(format!(
-            "{SEED_TY} {{ i64 {}, ptr @{request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {} }}",
+            "{SEED_TY} {{ i64 {}, ptr {request}, ptr @perry_static_seed_keys_{i}, {}, {constfn}, i32 {}, i32 {}, i32 {}, i32 {} }}",
             shape.rep as i64,
             image.unwrap_or_else(|| "ptr null, ptr null".to_string()),
             shape.keys.len(),
@@ -1422,7 +1456,7 @@ mod tests {
         // the trie can never append into it in place (`append_at_tip`).
         for line in ll
             .lines()
-            .filter(|line| line.starts_with("@perry_seed_list_"))
+            .filter(|line| line.starts_with("@perry_seed_list_") && !line.contains("_node = "))
         {
             let init = line
                 .splitn(2, "{ i8 ")

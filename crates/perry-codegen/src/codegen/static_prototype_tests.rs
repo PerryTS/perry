@@ -354,8 +354,11 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
     ] {
         assert!(!ir.contains("@perry_proto_keys_"), "{what}: no records");
         let d = line(&ir, &decl).expect("declaration");
-        // No prototype key list (`proto_keys`, `proto_list`); the static
-        // record's fields (R-CLASS-RECORD-STATIC) follow it.
-        assert!(d.contains("ptr null, ptr null, i32 "), "{what}: {d}");
+        // No prototype key list (`proto_keys`, `proto_list`); the instance
+        // key list fields follow the length.
+        assert!(
+            d.contains("ptr null, ptr null, i32 ") && d.ends_with(", i64 0, ptr null }"),
+            "{what}: {d}"
+        );
     }
 }
