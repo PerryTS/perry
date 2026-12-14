@@ -159,6 +159,10 @@ if [[ "$OUTPUT" != *"perry-seed-image: atoms verified ("*", image storage)"* ]];
     echo "[1088] FAIL — the atom image was not taken in place"
     fail=1
 fi
+if [[ "$OUTPUT" != *"perry-seed-image: seeds verified ("*"born=true"* ]]; then
+    echo "[1088] FAIL — the static shape seed image was not taken"
+    fail=1
+fi
 if [[ "$OUTPUT" != *"wake_fired=1"* ]]; then
     echo "[1088] FAIL — perry_set_wake_callback didn't fire on notify"
     fail=1

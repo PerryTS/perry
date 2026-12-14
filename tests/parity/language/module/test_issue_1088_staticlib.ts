@@ -15,4 +15,8 @@
 // staticlib mode is that the *host* drives the event loop, so the TS
 // surface only needs to print on init to confirm `perry_module_init`
 // actually ran.
-console.log("[ts] module init: hello from staticlib");
+// An object literal gives the program a static shape seed, so the host run
+// also checks the seed image is taken (`seeds verified (... born=true`).
+const init = { from: "staticlib", seeded: [1] };
+console.log("[ts] module init: hello from " + init.from);
+console.log("[ts] seed: " + JSON.stringify(init));

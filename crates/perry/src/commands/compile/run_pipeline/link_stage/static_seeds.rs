@@ -58,16 +58,19 @@ pub(super) fn write_object(
 }
 
 /// R-SEED-IMAGE P3: emit the seed image (`perry_abi::PerrySeedImageV1`) in
-/// the seed unit, `Some(verify)`, only for a native executable with a
-/// permanent image: a dylib's weak image symbol could resolve to another
-/// image's in its host, and a wasm runtime keeps the computed link. A
-/// dynamic-layout image has no seed unit at all.
+/// the seed unit, `Some(verify)`, only for a native executable or staticlib
+/// with a permanent image: a dylib's weak image symbol could resolve to
+/// another image's in its host, and a wasm runtime keeps the computed link. A
+/// dynamic-layout image has no seed unit at all. SEEDSHAPE1: a staticlib host
+/// links the seed unit already (it defines the `perry_static_seeds` the
+/// layout image names, so even as an archive member it is pulled), and its
+/// image then replaces the runtime's weak fallback; no extra object.
 fn seed_image(args: &CompileArgs, target: &Option<String>) -> Option<bool> {
     let wasm = target
         .as_deref()
         .is_some_and(|t| t.starts_with("wasm") || t.contains("wasi"));
     if wasm
-        || args.output_type != "executable"
+        || !matches!(args.output_type.as_str(), "executable" | "staticlib")
         || !perry_codegen::CompileOptions::image_is_permanent(
             &args.output_type,
             args.unloadable_image,
