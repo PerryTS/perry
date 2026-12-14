@@ -1,0 +1,1 @@
+- The thread-local policy check (`scripts/check_thread_locals.py`) now covers every crate linked with the runtime, not only `perry-runtime`, and the pre-push hook runs it.
