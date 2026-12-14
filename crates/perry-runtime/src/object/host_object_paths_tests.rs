@@ -218,6 +218,8 @@ thread_local! {
     static SETS: Cell<u32> = const { Cell::new(0) };
     static ACCEPT: Cell<bool> = const { Cell::new(true) };
     static KEYS: Cell<u8> = const { Cell::new(0) };
+    static HASES: Cell<u32> = const { Cell::new(0) };
+    static HAS_ANSWER: Cell<bool> = const { Cell::new(true) };
 }
 unsafe extern "C" fn allocate(size: usize, align: usize, _kind: u8) -> *mut u8 {
     let align = align.max(crate::gc::GC_HEADER_SIZE).max(16);
@@ -251,6 +253,14 @@ extern "C" fn host_get(_: u64, _: u64, _: u64) -> HostObjectResult {
 extern "C" fn host_set(_: u64, _: u64, _: u64, _: u64) -> HostObjectResult {
     SETS.with(|n| n.set(n.get() + 1));
     returned(if ACCEPT.with(Cell::get) {
+        TAG_TRUE
+    } else {
+        TAG_FALSE
+    })
+}
+extern "C" fn host_has(_: u64, _: u64) -> HostObjectResult {
+    HASES.with(|n| n.set(n.get() + 1));
+    returned(if HAS_ANSWER.with(Cell::get) {
         TAG_TRUE
     } else {
         TAG_FALSE
@@ -309,6 +319,7 @@ unsafe fn host_object() -> u64 {
     assert_eq!(perry_gc_set_host(&table), 1);
     assert!(crate::object::host_objects::perry_host_object_install_get_v2(Some(host_get)));
     assert!(crate::object::host_mutation::perry_host_object_install_set_v1(Some(host_set)));
+    assert!(crate::object::host_mutation::perry_host_object_install_has_v1(Some(host_has)));
     assert!(
         crate::object::host_objects::perry_host_object_install_own_keys_v1(Some(host_own_keys))
     );
@@ -383,6 +394,95 @@ fn computed_and_site_miss_reads_reach_the_host_by_classification() {
             crate::object::field_get_set::get_field_by_name_after_site_miss(obj, key_ptr(key));
         assert_eq!(f64::from_bits(missed.bits()), 7.0);
         assert_eq!(GETS.with(Cell::get), before + 4);
+    });
+}
+
+/// `key in host` asks the host's [[HasProperty]], as `Reflect.has` and the
+/// `with` lookup do: the probe declines a NativeHost record by its kind
+/// (the own-slot leaf and the presence walk for an atom, the full probe for
+/// a key the leaf resolves nothing for), and the complete operation asks the
+/// host. A plain object whose [[Prototype]] is a host object asks the host
+/// at that hop.
+#[test]
+fn the_in_operator_asks_the_host_has() {
+    on_big_stack(|| unsafe {
+        let host = host_object();
+        let value = f64::from_bits(host);
+        let (key, _) = atom("hostHookedKey");
+        let key = f64::from_bits(key);
+        let index = f64::from_bits(
+            crate::value::STRING_TAG | crate::string::js_string_from_bytes(b"0".as_ptr(), 1) as u64,
+        );
+        let asked = || HASES.with(Cell::get);
+        // Reflect.has's entry.
+        assert_eq!(
+            crate::object::js_object_has_property(value, key).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 1);
+        // The leaf's miss: the presence walk for an atom.
+        assert_eq!(
+            crate::object::js_in_operator(value, key).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 2);
+        // A key the leaf resolves nothing for: the full probe.
+        assert_eq!(
+            crate::object::js_in_operator(value, index).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 3);
+        assert_eq!(
+            crate::object::js_in_operator(value, 0.0).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 4);
+        // A Symbol key: the walk's own arms take string keys only.
+        let symbol =
+            crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol("iterator") as i64);
+        assert_eq!(
+            crate::object::js_in_operator(value, symbol).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 5);
+        // The host's absence is the answer too.
+        HAS_ANSWER.with(|a| a.set(false));
+        assert_eq!(
+            crate::object::js_in_operator(value, key).to_bits(),
+            TAG_FALSE
+        );
+        assert_eq!(asked(), 6);
+        HAS_ANSWER.with(|a| a.set(true));
+        // A plain object on the host: its own miss asks the host at the hop.
+        let child = crate::object::js_object_create(value);
+        assert_eq!(
+            crate::object::js_in_operator(child, key).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 7);
+        assert_eq!(
+            crate::object::js_in_operator(child, index).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 8);
+        assert_eq!(
+            crate::object::property_ops::reflect::js_reflect_has(child, key).to_bits(),
+            TAG_TRUE
+        );
+        assert_eq!(asked(), 9);
+        HAS_ANSWER.with(|a| a.set(false));
+        assert_eq!(
+            crate::object::js_in_operator(child, key).to_bits(),
+            TAG_FALSE
+        );
+        assert_eq!(asked(), 10);
+        // A `with` binding lookup on the host.
+        HAS_ANSWER.with(|a| a.set(true));
+        assert_ne!(
+            crate::object::with_env::js_with_has_binding(value, key_ptr(key.to_bits())),
+            0
+        );
+        assert_eq!(asked(), 11);
     });
 }
 

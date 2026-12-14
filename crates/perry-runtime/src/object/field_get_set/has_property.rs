@@ -310,11 +310,6 @@ pub(crate) fn in_operator_generic(obj: f64, key: f64) -> f64 {
 /// This implements the JavaScript 'in' operator: "key" in obj
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_has_property(obj: f64, key: f64) -> f64 {
-    #[cfg(feature = "native-host-objects")]
-    if let Some(value) = crate::object::host_mutation::has(obj, key) {
-        return value;
-    }
-
     if let Some(result) =
         super::super::deferred_namespace::with_key_target(obj, key, object_has_property_generic)
     {
@@ -330,6 +325,13 @@ pub extern "C" fn js_object_has_property(obj: f64, key: f64) -> f64 {
 
 #[inline(never)]
 fn object_has_property_generic(obj: f64, key: f64) -> f64 {
+    // A host object answers its own [[HasProperty]]. The probe declines a
+    // NativeHost record by its kind (its probe word), so `in`, Reflect.has
+    // and the `with` lookup all reach the host here, past that declination.
+    #[cfg(feature = "native-host-objects")]
+    if let Some(value) = crate::object::host_mutation::has(obj, key) {
+        return value;
+    }
     let nanbox_false = f64::from_bits(0x7FFC_0000_0000_0003u64); // TAG_FALSE
     let nanbox_true = f64::from_bits(0x7FFC_0000_0000_0004u64); // TAG_TRUE
 
@@ -1347,6 +1349,18 @@ unsafe fn ordinary_has_property(
                 return true;
             }
         } else {
+            // A host object on the chain answers the rest of the walk: its
+            // [[HasProperty]] is the host's (ECMA-262 10.1.7.1 step 5), so
+            // its own list is not read. Its record's kind says so.
+            #[cfg(feature = "native-host-objects")]
+            if crate::object::shapes::object_shape_record(cur).is_some_and(|r| {
+                r.object_kind() == crate::object::shapes::ShapeObjectKind::NativeHost
+            }) && let Some(value) = crate::object::host_mutation::has(
+                crate::value::js_nanbox_pointer(cur as i64),
+                crate::value::js_nanbox_string(key as i64),
+            ) {
+                return crate::value::js_is_truthy(value) != 0;
+            }
             // #6743: wide objects answer own-key presence via the O(1) sidecar
             // the [[Set]]/define append paths maintain — the linear
             // `own_key_present` scan made `k in wideObj` O(N) per MISS, which
