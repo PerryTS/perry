@@ -76,6 +76,8 @@ pub fn body_forbidden(status: u16, request_method: &str) -> bool {
 ///
 /// `known_len` is `Some` for a fully buffered body and `None` while streaming,
 /// which is exactly Node's condition for falling back to chunked on HTTP/1.1.
+/// A body buffered after the head was committed keeps the committed framing,
+/// so it passes `None` like a streaming one.
 pub fn framing_for(
     headers: &[(String, String)],
     status: u16,
@@ -202,7 +204,48 @@ pub fn encode_head(
     })
 }
 
+/// Precomputed `HTTP/1.1 <code> <reason>\r\n` status line for the common
+/// codes, as the exact bytes `format!("HTTP/1.1 {} {}\r\n", code, reason)`
+/// would have produced for that code and its canonical reason phrase.
+///
+/// `None` for any code not listed: [`write_status_line`] then formats it.
+#[inline]
+fn status_line_bytes(code: u16) -> Option<&'static str> {
+    Some(match code {
+        200 => "HTTP/1.1 200 OK\r\n",
+        201 => "HTTP/1.1 201 Created\r\n",
+        202 => "HTTP/1.1 202 Accepted\r\n",
+        204 => "HTTP/1.1 204 No Content\r\n",
+        206 => "HTTP/1.1 206 Partial Content\r\n",
+        301 => "HTTP/1.1 301 Moved Permanently\r\n",
+        302 => "HTTP/1.1 302 Found\r\n",
+        303 => "HTTP/1.1 303 See Other\r\n",
+        304 => "HTTP/1.1 304 Not Modified\r\n",
+        307 => "HTTP/1.1 307 Temporary Redirect\r\n",
+        308 => "HTTP/1.1 308 Permanent Redirect\r\n",
+        400 => "HTTP/1.1 400 Bad Request\r\n",
+        401 => "HTTP/1.1 401 Unauthorized\r\n",
+        403 => "HTTP/1.1 403 Forbidden\r\n",
+        404 => "HTTP/1.1 404 Not Found\r\n",
+        405 => "HTTP/1.1 405 Method Not Allowed\r\n",
+        409 => "HTTP/1.1 409 Conflict\r\n",
+        410 => "HTTP/1.1 410 Gone\r\n",
+        429 => "HTTP/1.1 429 Too Many Requests\r\n",
+        500 => "HTTP/1.1 500 Internal Server Error\r\n",
+        502 => "HTTP/1.1 502 Bad Gateway\r\n",
+        503 => "HTTP/1.1 503 Service Unavailable\r\n",
+        504 => "HTTP/1.1 504 Gateway Timeout\r\n",
+        _ => return None,
+    })
+}
+
 fn write_status_line(out: &mut Vec<u8>, status: u16, message: Option<&str>) {
+    if message.is_none()
+        && let Some(line) = status_line_bytes(status)
+    {
+        out.extend_from_slice(line.as_bytes());
+        return;
+    }
     let reason = message
         .map(str::to_string)
         .or_else(|| {
@@ -232,6 +275,30 @@ fn patch_status_line(bytes: &mut Vec<u8>, status: u16, message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn head_and_no_content_statuses_forbid_a_body() {
+        assert!(body_forbidden(200, "HEAD"));
+        assert!(body_forbidden(204, "GET"));
+        assert!(body_forbidden(304, "GET"));
+        assert!(body_forbidden(100, "GET"));
+        assert!(!body_forbidden(200, "GET"));
+    }
+
+    #[test]
+    fn precomputed_status_lines_equal_the_formatted_ones() {
+        for code in 0u16..=999 {
+            let Some(fast) = status_line_bytes(code) else {
+                continue;
+            };
+            let reason = http::StatusCode::from_u16(code)
+                .ok()
+                .and_then(|s| s.canonical_reason())
+                .unwrap_or_else(|| panic!("status line {code} has no canonical reason"));
+            assert_eq!(fast, format!("HTTP/1.1 {code} {reason}\r\n"));
+        }
+        assert_eq!(status_line_bytes(418), None);
+    }
 
     #[test]
     fn sized_head_carries_the_handler_headers_verbatim() {

@@ -15,6 +15,7 @@ crate-type = ["staticlib", "rlib"]
 perry-ffi.workspace = true
 # Attached `WebSocketServer({ server })` and WebSocket upgrades.
 perry-ext-ws.workspace = true
+perry-http-server.workspace = true
 perry-ext-net.workspace = true
 # P5: the sans-I/O HTTP/1.1 codec that replaces hyper's parser and framer on
 # the turnloop server path (`server/turnloop_serve`). Default features only —

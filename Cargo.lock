@@ -5359,6 +5359,7 @@ dependencies = [
  "perry-ext-net",
  "perry-ext-ws",
  "perry-ffi",
+ "perry-http-server",
  "perry-runtime",
  "pkcs5",
  "ring",
