@@ -321,7 +321,7 @@ fn exp_v8(x: f64, fused: bool) -> f64 {
         } else {
             k = madd(fused, INV_LN2, x, HALF[xsb]) as i32;
             let t = k as f64;
-            hi = madd(fused, -t, LN2_HI[0], x); // t*ln2HI is exact here
+            hi = x - t * LN2_HI[0]; // t*ln2HI is exact here, so nothing to fuse
             lo = t * LN2_LO[0];
         }
         x = hi - lo;
@@ -373,14 +373,46 @@ fn exp_v8(x: f64, fused: bool) -> f64 {
 }
 
 /// `a * b + c` the way clang compiles it in V8 (`-ffp-contract=on`): one fused
-/// multiply-add where `fused` (arm64), else a multiply and an add. Where the
-/// target has no FMA instruction `mul_add` is libm's `fma`, which is exact.
+/// multiply-add where `fused` (arm64), else a multiply and an add.
 #[inline(always)]
 fn madd(fused: bool, a: f64, b: f64, c: f64) -> f64 {
-    if fused {
-        a.mul_add(b, c)
-    } else {
+    if !fused {
         a * b + c
+    } else if cfg!(target_arch = "wasm32") {
+        software_fma(a, b, c)
+    } else {
+        a.mul_add(b, c)
+    }
+}
+
+/// `a.mul_add(b, c)` without an FMA instruction, several times cheaper than
+/// libm's `fma`. The product and the sum are each split exactly into a head and
+/// an error (Dekker, Knuth); the head is the answer when adding the errors to it
+/// rounds the same from either side of their rounding error, and libm decides
+/// otherwise. Needs a product that neither overflows nor underflows, as all of
+/// [`js_math_exp`]'s are.
+#[inline(always)]
+fn software_fma(a: f64, b: f64, c: f64) -> f64 {
+    // Veltkamp's split into halves whose products are exact.
+    let split = |v: f64| {
+        let scaled = 134_217_729.0 * v; // 2**27 + 1
+        let high = scaled - (scaled - v);
+        (high, v - high)
+    };
+    let (ah, al) = split(a);
+    let (bh, bl) = split(b);
+    let product = a * b;
+    let product_error = ((ah * bh - product) + ah * bl + al * bh) + al * bl;
+    let sum = c + product;
+    let rounded = sum - c;
+    let sum_error = (c - (sum - rounded)) + (product - rounded);
+    let tail = sum_error + product_error;
+    let slack = tail.abs() * f64::EPSILON;
+    let low = sum + (tail - slack);
+    if low == sum + (tail + slack) {
+        low
+    } else {
+        a.mul_add(b, c)
     }
 }
 
@@ -617,6 +649,39 @@ mod tests {
     /// `js_math_exp` is Node's `Math.exp` bit for bit. The first three inputs
     /// are ones where arm64 and x86-64 Node disagree (FMA contraction in V8's
     /// build, see `js_math_exp`); the rest agree on both.
+    #[test]
+    fn software_fma_matches_mul_add() {
+        let ulp = f64::EPSILON;
+        // Sums on a rounding midpoint, which the cheap test cannot decide.
+        for (a, b, c) in [
+            (1.0, 1.0, ulp / 2.0),
+            (1.0 + ulp, 1.0, ulp / 2.0),
+            (1.0 + ulp, 1.0 - ulp, ulp),
+        ] {
+            assert_eq!(software_fma(a, b, c).to_bits(), a.mul_add(b, c).to_bits());
+        }
+        // The shapes exp fuses: a small product against a constant, and a
+        // product that nearly cancels it.
+        let mut rounded_twice = 0;
+        for i in 1..20_000 {
+            let a = (f64::from(i) * 0.618_033_988_749_895).fract() - 0.5;
+            let b = (f64::from(i) * 0.414_213_562_373_095).fract() * 0.17;
+            for c in [1.666_666_666_666_660_2e-1, -a * b, a] {
+                let want = a.mul_add(b, c);
+                assert_eq!(
+                    software_fma(a, b, c).to_bits(),
+                    want.to_bits(),
+                    "{a} {b} {c}"
+                );
+                rounded_twice += u32::from((a * b + c).to_bits() != want.to_bits());
+            }
+        }
+        assert!(
+            rounded_twice > 0,
+            "no case tells a fused sum from a plain one"
+        );
+    }
+
     #[test]
     fn js_math_exp_matches_node_bits() {
         let split: [(f64, f64, f64); 3] = [
