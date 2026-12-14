@@ -2,8 +2,8 @@
 //! the values it holds can reach an int consumer.
 //!
 //! An int consumer is an operand the language converts to an integer: an
-//! element key (`Expr::IndexGet` / `IndexSet` / `IndexUpdate` and the
-//! buffer forms), the operands of the bitwise operators and `Math.imul`, and
+//! element key (`Expr::IndexGet` / `IndexSet` / `IndexUpdate`, the key of a
+//! computed store `Expr::PutValueSet` and the buffer forms), the operands of the bitwise operators and `Math.imul`, and
 //! (N1, `compare_demand`) the operand a strict equality or a `switch` case
 //! tests against an int32 constant. The generator marks those operand nodes
 //! (`Node::int_use`). After the solve

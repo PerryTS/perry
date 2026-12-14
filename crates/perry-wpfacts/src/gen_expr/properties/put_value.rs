@@ -18,6 +18,12 @@ impl<'a> Gen<'a> {
             } => {
                 let t = self.expr(fx, target);
                 let k = self.expr_zs(fx, key);
+                // An element key is an int consumer (`demand`), as the key of
+                // `Expr::IndexSet`: demand only, the key's interval decides
+                // whether it is an integer at all.
+                if !matches!(key.as_ref(), Expr::String(_)) {
+                    self.m.nodes[k as usize].set_int_use(true);
+                }
                 self.to_property_key(k);
                 if let (
                     Expr::Array(v, _),
