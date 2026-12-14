@@ -126,14 +126,21 @@ pub(super) fn init_write_state_from_options(
 fn invalid_write_mode(options_value: f64) -> (&'static str, String) {
     let mode = unsafe { options_field_value(options_value, b"mode") };
     match mode.filter(|mode| mode.is_number()) {
-        // shortcut: Rust's float format, not node's `_`-grouped one for |n| >= 1000.
-        Some(mode) => (
-            "ERR_OUT_OF_RANGE",
-            format!(
-                "The value of \"mode\" is out of range. It must be an integer >= 0 && <= 4294967295. Received {}",
-                f64::from_bits(mode.bits())
-            ),
-        ),
+        Some(mode) => {
+            let n = f64::from_bits(mode.bits());
+            let range = if n.fract() == 0.0 {
+                ">= 0 && <= 4294967295"
+            } else {
+                "an integer"
+            };
+            (
+                "ERR_OUT_OF_RANGE",
+                format!(
+                    "The value of \"mode\" is out of range. It must be {range}. Received {}",
+                    crate::validators::format_range_received(n)
+                ),
+            )
+        }
         None => (
             "ERR_INVALID_ARG_VALUE",
             "The argument 'mode' must be a 32-bit unsigned integer or an octal string.".to_string(),

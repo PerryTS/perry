@@ -269,7 +269,12 @@ pub(crate) extern "C" fn thunk_fs_promises_mkdir(
     path: f64,
     options: f64,
 ) -> f64 {
-    promise_from_sync_value(|| crate::fs::js_fs_mkdir_sync_options(path, options))
+    promise_from_sync_value(|| unsafe {
+        match crate::fs::js_fs_mkdir_result(path, options, "mode") {
+            Ok(first) => crate::fs::mkdir_result_value(first),
+            Err(err) => crate::exception::throw_core(err),
+        }
+    })
 }
 
 pub(crate) extern "C" fn thunk_fs_promises_readdir(

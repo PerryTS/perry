@@ -143,7 +143,11 @@ pub(crate) unsafe fn fs_open_sync_result(
     path_value: f64,
     flags_value: f64,
 ) -> Result<i32, (std::io::Error, String)> {
-    fs_open_sync_mode_result(path_value, flags_value, None)
+    fs_open_sync_mode_result(
+        path_value,
+        flags_value,
+        f64::from_bits(crate::value::TAG_UNDEFINED),
+    )
 }
 
 /// Pass `mode` to `open(2)`: the umask applies, and only an open that
@@ -159,11 +163,11 @@ fn apply_open_mode(opts: &mut fs::OpenOptions, mode: Option<u32>) {
 }
 
 /// `fs.open*(path, flags, mode)`: `mode` is node's file mode (default
-/// `0o666`).
+/// `0o666`), validated after the path as node's `parseFileMode` does.
 pub(crate) unsafe fn fs_open_sync_mode_result(
     path_value: f64,
     flags_value: f64,
-    mode: Option<u32>,
+    mode_value: f64,
 ) -> Result<i32, (std::io::Error, String)> {
     crate::fs::validate::validate_path("path", path_value);
     let path_str = match decode_path_value(path_value) {
@@ -175,6 +179,7 @@ pub(crate) unsafe fn fs_open_sync_mode_result(
             ));
         }
     };
+    let mode = super::parse_file_mode(mode_value, "mode");
     if opens_read_only(flags_value) {
         if let Some(bytes) = crate::embedded::lookup(&path_str) {
             let entry = FdEntry::Embedded(std::io::Cursor::new(bytes));
@@ -248,7 +253,7 @@ crate::realm_decl! { "node:fs.openSync", effects = { path(arg(0)); stores(fresh)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_open_sync(path_value: f64, flags_value: f64, mode_value: f64) -> f64 {
     unsafe {
-        match fs_open_sync_mode_result(path_value, flags_value, super::mode_arg(mode_value)) {
+        match fs_open_sync_mode_result(path_value, flags_value, mode_value) {
             Ok(fd) => fd as f64,
             Err((err, path)) => crate::exception::throw_core(fs_error(&err, "open", &path)),
         }

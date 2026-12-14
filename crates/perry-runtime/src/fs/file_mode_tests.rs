@@ -47,14 +47,24 @@ fn open_sync_creates_with_the_mode_under_the_umask() {
         let fd = js_fs_open_sync(boxed(octal.to_str().unwrap()), boxed("w"), boxed("640"));
         js_fs_close_sync(fd);
         assert_eq!(mode_of(&octal), 0o640);
-        let out_of_range = dir.join("e");
-        let fd = js_fs_open_sync(
-            boxed(out_of_range.to_str().unwrap()),
-            boxed("w"),
-            4294967296.0,
-        );
-        js_fs_close_sync(fd);
-        assert_eq!(mode_of(&out_of_range), 0o644);
+        for (mode, code) in [
+            (4294967296.0, "ERR_OUT_OF_RANGE"),
+            (boxed("9"), "ERR_INVALID_ARG_VALUE"),
+        ] {
+            let rejected = dir.join("e");
+            let error = crate::exception::catch_js_throw(|| {
+                js_fs_open_sync(boxed(rejected.to_str().unwrap()), boxed("w"), mode)
+            })
+            .expect_err("an invalid mode throws");
+            let scope = crate::gc::RuntimeHandleScope::new();
+            let error = scope.root_nanbox_f64(error);
+            let code_key = boxed("code");
+            let thrown = unsafe {
+                crate::object::js_object_get_property_key(error.get_nanbox_f64(), code_key)
+            };
+            assert_eq!(string_value(thrown).as_deref(), Some(code));
+            assert!(!rejected.exists(), "an invalid mode creates nothing");
+        }
         let existing = dir.join("a");
         let fd = js_fs_open_sync(boxed(existing.to_str().unwrap()), boxed("w"), 0o777 as f64);
         js_fs_close_sync(fd);

@@ -1771,7 +1771,7 @@ pub(crate) unsafe fn js_fs_filehandle_open_result(
     flags_value: f64,
     mode_value: f64,
 ) -> Result<f64, crate::error::CoreError> {
-    match fs_open_sync_mode_result(path_value, flags_value, super::mode_arg(mode_value)) {
+    match fs_open_sync_mode_result(path_value, flags_value, mode_value) {
         Ok(fd) => Ok(build_filehandle_object(fd)),
         Err((err, path)) => Err(fs_error(&err, "open", &path)),
     }
