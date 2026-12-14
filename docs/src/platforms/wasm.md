@@ -95,7 +95,7 @@ reach less:
 | Recursion through | Chromium | WebKit |
 |-------------------|----------|--------|
 | a direct call | 8600 | 5700 |
-| `map`, `forEach`, `reduce` with a function or arrow written at the call | 2800 – 4000 | 2600 – 2900 |
+| `every`, `some`, `forEach`, `map`, `reduce` with a function or arrow written at the call | 2800 – 4000 | 2600 – 2900 |
 | `map` or `reduce` with a named function, or another array method such as `filter` | 950 – 1050 | 850 – 1000 |
 
 ## Filesystem on `--target web-runtime`
