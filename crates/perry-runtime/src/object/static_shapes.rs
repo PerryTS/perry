@@ -882,15 +882,19 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
 
 /// The seed image birth links from, if the program has one. Read through the
 /// address (the definition is weak: the program's replaces it at link time).
+///
+/// SEEDSHAPE1: taken under external-gc too. The image is perry-abi rows (no
+/// runtime struct is laid out in it), its list cells are static image cells
+/// the host never owns, and birth puts its nodes and records into the agent's
+/// trie and shape slab, never into the host heap. Only the static band
+/// depends on the runtime (its fingerprint) and on the GC mode:
+/// [`claim_static_band`] still refuses it under external-gc, so such an agent
+/// births its trie from the read-only rows, as a worker does.
 fn program_seed_image() -> Option<&'static crate::codegen_abi::PerrySeedImageV1> {
     #[cfg(target_family = "wasm")]
     return None;
     #[cfg(not(target_family = "wasm"))]
     {
-        // The external-gc build keeps the computed link, as for the atom image.
-        if cfg!(feature = "external-gc") {
-            return None;
-        }
         let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
         // SAFETY: the linker's definition of the symbol: an immutable image.
         let image = unsafe { &*image };
