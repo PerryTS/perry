@@ -170,6 +170,35 @@ await bootPerryWasm(wasmBase64, { bloom_init_window: ..., bloom_draw_rect: ... }
 
 **Auto-stub for missing imports.** The `ffi` namespace is wrapped in a `Proxy` so any FFI function the host doesn't provide is auto-stubbed with a no-op that returns `TAG_UNDEFINED`. This means apps that use native libraries (e.g. Hone Editor's 56 `hone_editor_*` functions) can still instantiate and run in the browser even without the native bindings — the relevant features are simply no-ops.
 
+### `declare function` on `--target web-runtime`
+
+A `declare function` becomes a WebAssembly import named `ffi.<name>`, which
+`perry-host.js` resolves on each call from the global `__ffiImports`. Set it before the
+host module runs, for example from a classic script in your own page:
+
+```html
+<script>
+  globalThis.__ffiImports = { bloom_init_window: (w, h, title, fullscreen) => { /* ... */ } };
+</script>
+<script type="module" src="./perry-host.js"></script>
+```
+
+Calling a function the object does not provide throws a `TypeError`, as a native build
+needs every symbol to link; `--target web` stubs it instead. There is no `bootPerryWasm`:
+the host starts itself.
+
+| Value | Perry to page | Page to Perry |
+| --- | --- | --- |
+| number, boolean, `null`, `undefined`, string | the same value | the same value |
+| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))` | |
+| any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
+
+Unlike `--target web`, the page cannot change the program's objects, the program cannot
+read a handle's properties, a function of the program arrives as `null`, and a
+`bigint` throws a `TypeError`. A `: void` function returns `undefined`. Names starting
+with `js_` or `perry_` and `perry.nativeLibrary` symbols are linked, not imported, and only
+calls in the declaring module reach the page.
+
 ## Module-Level Constants
 
 Top-level `const`/`let` declarations are promoted to dedicated WASM globals so functions in the same module can read them, and so two modules' identical `LocalId`s don't collide:

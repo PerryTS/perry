@@ -87,6 +87,8 @@ pub(crate) struct WebRuntime {
     pub(crate) event_loop: bool,
     /// The program draws through the DOM imports.
     pub(crate) dom: bool,
+    /// The program calls a `declare function` the host implements.
+    pub(crate) ffi: bool,
 }
 
 /// Optional host imports and exports for Preview 1. P2 ignores them.
@@ -421,6 +423,15 @@ pub(crate) fn link_wasi(
     } else {
         None
     };
+    if web.ffi && flavour == Flavour::P1 {
+        for symbol in [
+            "perry_web_ffi_text",
+            "perry_web_ffi_reserve",
+            "perry_web_ffi_string",
+        ] {
+            args.push(format!("--export={symbol}"));
+        }
+    }
     if optimizer.is_some() && flavour == Flavour::P2 {
         args.insert(0, "-Wl,--skip-wit-component".to_string());
     }
