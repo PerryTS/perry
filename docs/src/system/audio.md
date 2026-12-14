@@ -57,7 +57,10 @@ called **before** `audioStartRecording`.
 
 Begin writing captured microphone audio to the file set by
 `audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono,
-48 kHz on native platforms). Calling without a destination set is a no-op.
+48 kHz on native platforms). The destination is read when the recording stops:
+without one, nothing is written. On `--target web-runtime`, a second start during
+a recording keeps the current take, earlier audio included; native hosts restart
+it.
 
 ### `audioStopRecording()`
 
