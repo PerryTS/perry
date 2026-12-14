@@ -64,6 +64,10 @@ pub struct AppMetadata {
     /// `createRequire` — already reach the provider's export dispatcher.
     /// (#10428, #10429)
     pub native_provider_installs: Vec<String>,
+    /// The modules whose `const`s this module reads as literals
+    /// (R-IMPORT-CONST), each as its symbol prefix and the name of one such
+    /// binding. The module's start checks that they have finished.
+    pub imported_const_owners: Vec<(String, String)>,
 }
 
 impl Default for AppMetadata {
@@ -78,6 +82,7 @@ impl Default for AppMetadata {
             module_source_path: None,
             entry_declared_esm: None,
             native_provider_installs: Vec::new(),
+            imported_const_owners: Vec::new(),
         }
     }
 }

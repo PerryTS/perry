@@ -554,6 +554,10 @@ fn compute_object_cache_key_with_env(
         "native_provider_installs",
         &opts.app_metadata.native_provider_installs.join("|"),
     );
+    h.field(
+        "imported_const_owners",
+        &format!("{:?}", opts.app_metadata.imported_const_owners),
+    );
 
     // Ordered lists (order is significant — topological init, FFI index,
     // bundled extension order, etc.)

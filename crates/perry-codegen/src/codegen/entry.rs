@@ -23,6 +23,7 @@ mod event_loop;
 use event_loop::emit_event_loop_liveness;
 
 mod async_module;
+mod folded_owners;
 mod module_frame;
 mod module_init;
 mod ns_populate;

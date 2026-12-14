@@ -21,21 +21,93 @@
 
 use perry_hir::walker::walk_expr_children;
 use perry_hir::{Expr, Function, Module, Stmt};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-/// `(name, resolved_path)` pairs requested by admitted method candidates,
-/// grouped per source path.
+use super::MethodCandidate;
+
+/// What each import name means in a destination module and in the method bodies
+/// offered to it. An `ExternFuncRef` is resolved by its name alone, so a name
+/// can stand for one binding only: the `K` a body reads from `/a.ts` is not the
+/// `K` its new module imports from `/b.ts`. A name that means something else in
+/// the destination, or in another body offered to it, gets a name of its own.
+pub(crate) struct DestinationNames {
+    /// Name -> the `(path, imported name)` pairs it stands for.
+    bound: HashMap<String, BTreeSet<(String, String)>>,
+    /// The bindings the destination itself imports under the name required.
+    own: HashSet<(String, String)>,
+}
+
+impl DestinationNames {
+    pub(crate) fn new(
+        module: &Module,
+        candidates: &HashMap<(String, String), MethodCandidate>,
+    ) -> Self {
+        let mut names = Self {
+            bound: HashMap::new(),
+            own: HashSet::new(),
+        };
+        for import in &module.imports {
+            let path = import.resolved_path.as_deref().unwrap_or(&import.source);
+            for specifier in &import.specifiers {
+                let (local, imported) = match specifier {
+                    perry_hir::ImportSpecifier::Named { imported, local } => {
+                        (local, imported.as_str())
+                    }
+                    perry_hir::ImportSpecifier::Default { local } => (local, "default"),
+                    perry_hir::ImportSpecifier::Namespace { local } => (local, "*"),
+                };
+                names.bind(local, path, imported);
+                if local == imported {
+                    names.own.insert((local.clone(), path.to_string()));
+                }
+            }
+        }
+        for candidate in candidates.values() {
+            for (name, path) in &candidate.required_extern_imports {
+                names.bind(name, path, name);
+            }
+        }
+        names
+    }
+
+    fn bind(&mut self, name: &str, path: &str, imported: &str) {
+        self.bound
+            .entry(name.to_string())
+            .or_default()
+            .insert((path.to_string(), imported.to_string()));
+    }
+
+    /// The name `name` of `path` goes by in the destination, and whether the
+    /// destination needs a new import for it.
+    pub(crate) fn local_for(&self, name: &str, path: &str) -> (String, bool) {
+        if self.own.contains(&(name.to_string(), path.to_string())) {
+            return (name.to_string(), false);
+        }
+        let local = match self.bound.get(name) {
+            Some(meanings) if meanings.len() > 1 => {
+                let this = (path.to_string(), name.to_string());
+                let index = meanings.iter().position(|m| *m == this).unwrap_or(0);
+                format!("__perry_xmod_{name}_{index}")
+            }
+            _ => name.to_string(),
+        };
+        (local, true)
+    }
+}
+
+/// `(local, imported)` names requested by admitted method candidates, grouped
+/// per resolved source path.
 #[derive(Default)]
 pub(crate) struct PendingExternImports {
-    by_path: BTreeMap<String, BTreeSet<String>>,
+    by_path: BTreeMap<String, BTreeSet<(String, String)>>,
 }
 
 impl PendingExternImports {
-    pub(crate) fn queue(&mut self, name: &str, path: &str) {
+    pub(crate) fn queue(&mut self, local: &str, imported: &str, path: &str) {
         self.by_path
             .entry(path.to_string())
             .or_default()
-            .insert(name.to_string());
+            .insert((local.to_string(), imported.to_string()));
     }
 
     /// Add an import for every queued name that some body in `module` now
@@ -47,9 +119,9 @@ impl PendingExternImports {
         }
         let referenced = extern_func_ref_names(module);
         for (path, names) in self.by_path {
-            let names: Vec<String> = names
+            let names: Vec<(String, String)> = names
                 .into_iter()
-                .filter(|name| referenced.contains(name))
+                .filter(|(local, _)| referenced.contains(local))
                 .collect();
             if names.is_empty() {
                 continue;
@@ -59,9 +131,9 @@ impl PendingExternImports {
     }
 }
 
-/// Append `names` (bound under their own names) to the destination's import
+/// Append `names`, as `(local, imported)`, to the destination's import
 /// of `path`, creating that import if the module has none.
-fn add_named_imports(module: &mut Module, path: String, names: Vec<String>) {
+fn add_named_imports(module: &mut Module, path: String, names: Vec<(String, String)>) {
     let existing_idx = module.imports.iter().position(|imp| {
         imp.resolved_path
             .as_deref()
@@ -69,7 +141,7 @@ fn add_named_imports(module: &mut Module, path: String, names: Vec<String>) {
     });
     match existing_idx {
         Some(idx) => {
-            for name in names {
+            for (name, imported) in names {
                 let already = module.imports[idx].specifiers.iter().any(|s| {
                     matches!(s, perry_hir::ImportSpecifier::Named { local, .. } if local == &name)
                 });
@@ -77,7 +149,7 @@ fn add_named_imports(module: &mut Module, path: String, names: Vec<String>) {
                     module.imports[idx]
                         .specifiers
                         .push(perry_hir::ImportSpecifier::Named {
-                            imported: name.clone(),
+                            imported,
                             local: name,
                         });
                 }
@@ -103,10 +175,7 @@ fn add_named_imports(module: &mut Module, path: String, names: Vec<String>) {
                 source: path.clone(),
                 specifiers: names
                     .into_iter()
-                    .map(|name| perry_hir::ImportSpecifier::Named {
-                        imported: name.clone(),
-                        local: name,
-                    })
+                    .map(|(local, imported)| perry_hir::ImportSpecifier::Named { imported, local })
                     .collect(),
                 is_native: false,
                 module_kind: perry_hir::ModuleKind::NativeCompiled,
