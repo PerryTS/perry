@@ -718,6 +718,33 @@ pub struct PerryBandDescRowV1 {
 
 const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
 
+/// R-STATIC-BAND S3 (R-DESC-ROW): the prototype a startup descriptor whose
+/// identity is its section position links to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionProtoLink {
+    /// `%Object.prototype%`.
+    Default,
+    /// Its class family's class prototype.
+    Class,
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): the one rule for which startup descriptor
+/// installs at its section-position identity, read from its
+/// `PerryLayoutDesc.proto` tag (3 or 0: `%Object.prototype%`, 1: null,
+/// otherwise a prototype family) and whether it is a class family. `None`:
+/// a null link or a prototype family (those draw or allocate their id).
+/// The runtime's walk and band rows install by it; the driver emits a band
+/// row only for a descriptor it accepts.
+pub const fn section_proto_link(tag: usize, class_family: bool) -> Option<SectionProtoLink> {
+    match tag {
+        3 => Some(SectionProtoLink::Default),
+        1 => None,
+        _ if class_family => Some(SectionProtoLink::Class),
+        0 => Some(SectionProtoLink::Default),
+        _ => None,
+    }
+}
+
 // The band is claimed by one agent, once (an atomic swap); every other agent
 // never reads it.
 unsafe impl Send for PerryStaticBandV1 {}
