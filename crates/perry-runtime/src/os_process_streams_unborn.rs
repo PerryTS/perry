@@ -165,7 +165,10 @@ pub unsafe extern "C-unwind" fn js_process_stdout_write_call(
 /// # Safety
 /// `args` holds `argc` values.
 #[unsafe(no_mangle)]
-pub unsafe extern "C-unwind" fn js_process_stdout_write_unborn(args: *const f64, argc: usize) -> f64 {
+pub unsafe extern "C-unwind" fn js_process_stdout_write_unborn(
+    args: *const f64,
+    argc: usize,
+) -> f64 {
     let arg = |i: usize| {
         if i < argc && !args.is_null() {
             *args.add(i)

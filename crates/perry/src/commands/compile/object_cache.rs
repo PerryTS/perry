@@ -599,7 +599,11 @@ fn compute_object_cache_key_with_env(
     );
     h.field(
         "process_stdio_unlinked",
-        if opts.process_stdio_unlinked { "1" } else { "0" },
+        if opts.process_stdio_unlinked {
+            "1"
+        } else {
+            "0"
+        },
     );
     h.field(
         "performance_clock",
