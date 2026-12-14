@@ -85,7 +85,7 @@ enum TypedArrayProtoReceiver {
 /// these are not the shared no-op thunk, a `.call`/`.apply` on the value flows
 /// through the normal closure-dispatch path straight into the thunk, where the
 /// brand check runs.
-pub(super) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
+pub(crate) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
     // `TYPED_ARRAY_PROTO_METHODS` is in node's own-key order (`Reflect.ownKeys`).
     use super::global_this::install_proto_method as ipm;
     for &(name, arity) in TYPED_ARRAY_PROTO_METHODS {
@@ -924,6 +924,15 @@ unsafe fn uint8_slice_body(
 }
 
 pub(crate) unsafe fn dispatch_uint8_buffer_method(
+    addr: usize,
+    method: &str,
+    args: &[f64],
+) -> Option<f64> {
+    crate::typedarray_hook_slots::uint8_dispatch()(addr, method, args)
+}
+
+/// The body of [`dispatch_uint8_buffer_method`], reached through its install.
+pub(crate) unsafe fn dispatch_installed_uint8_method(
     addr: usize,
     method: &str,
     args: &[f64],

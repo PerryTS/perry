@@ -3,6 +3,13 @@
 use super::*;
 
 pub(crate) fn buffer_constructor_value() -> f64 {
+    use super::super::global_hooks;
+    global_hooks::BUFFER_CONSTRUCTOR
+        .get()
+        .map_or_else(global_hooks::undefined, |value| value())
+}
+
+pub(crate) fn installed_buffer_constructor() -> f64 {
     BUFFER_CONSTRUCTOR_VALUE.with(|slot| {
         let cached = slot.get();
         if cached != 0 {

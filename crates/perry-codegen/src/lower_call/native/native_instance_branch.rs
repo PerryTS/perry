@@ -7,6 +7,10 @@
         let blk = ctx.block();
         let handle = unbox_to_i64(blk, &recv_val);
         if let Some(sig) = perry_ui_instance_method_lookup(method) {
+            let expanded = (sig.method == "drawImage")
+                .then(|| crate::lower_call::ui_tables::draw_image_args(args))
+                .flatten();
+            let args = expanded.as_deref().unwrap_or(args);
             let uniform_padding =
                 sig.method == "setPadding" && args.len() == 1 && sig.args.len() == 4;
             if sig.method == "setPadding" && !uniform_padding && args.len() != sig.args.len() {

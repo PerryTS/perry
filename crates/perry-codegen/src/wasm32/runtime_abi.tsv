@@ -5624,8 +5624,14 @@ perry_system_share_url	void	i64,i64
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
 perry_ui_add_keyboard_shortcut	void	i64,f64,f64
+perry_ui_alert	void	i64,i64,f64,f64
+perry_ui_alert_simple	void	i64,i64
+perry_ui_app_on_activate	void	f64
+perry_ui_app_on_terminate	void	f64
+perry_ui_app_set_icon	void	i64
 perry_ui_app_set_on_key_down	void	f64
 perry_ui_app_set_on_key_up	void	f64
+perry_ui_app_set_timer	void	i64,f64,f64
 perry_ui_blur_widget	void	i64
 perry_ui_button_create	i64	i64,f64
 perry_ui_button_set_bordered	void	i64,f64
@@ -5650,13 +5656,31 @@ perry_ui_image_set_tint	void	i64,f64,f64,f64,f64
 perry_ui_is_key_down	i64	f64
 perry_ui_lazyvstack_create	i64	f64,f64
 perry_ui_lazyvstack_update	void	i64,i64
+perry_ui_link_create	i64	i64,i64
+perry_ui_menu_add_item	void	i64,i64,f64
+perry_ui_menu_add_item_with_shortcut	void	i64,i64,i64,f64
+perry_ui_menu_add_separator	void	i64
+perry_ui_menu_add_standard_action	void	i64,i64,i64,i64
+perry_ui_menu_add_submenu	void	i64,i64,i64
+perry_ui_menu_clear	void	i64
+perry_ui_menu_create	i64	
+perry_ui_menubar_add_menu	void	i64,i64,i64
+perry_ui_menubar_attach	void	i64
+perry_ui_menubar_create	i64	
 perry_ui_navstack_create	i64	
 perry_ui_navstack_pop	void	i64
 perry_ui_navstack_push	void	i64,i64,i64
+perry_ui_open_file_dialog	void	f64
+perry_ui_open_file_dialog_data	void	i64,f64
+perry_ui_open_folder_dialog	void	f64
 perry_ui_picker_add_item	void	i64,i64
 perry_ui_picker_create	i64	f64
 perry_ui_progressview_create	i64	
 perry_ui_register_global_hotkey	void	i64,f64,f64
+perry_ui_router_current_path	i64	
+perry_ui_router_navigate	void	i64
+perry_ui_router_on_change	void	f64
+perry_ui_save_file_dialog	void	f64,i64,i64
 perry_ui_scrollview_create	i64	
 perry_ui_scrollview_get_offset	f64	i64
 perry_ui_scrollview_scroll_to	void	i64,f64,f64
@@ -5664,6 +5688,9 @@ perry_ui_scrollview_set_child	void	i64,i64
 perry_ui_scrollview_set_offset	void	i64,f64,f64
 perry_ui_section_create	i64	i64
 perry_ui_securefield_create	i64	i64,f64
+perry_ui_sheet_create	i64	i64,f64,f64
+perry_ui_sheet_dismiss	void	i64
+perry_ui_sheet_present	void	i64
 perry_ui_slider_create	i64	f64,f64,f64
 perry_ui_splitview_add_child	void	i64,i64
 perry_ui_splitview_create	i64	
@@ -5690,13 +5717,24 @@ perry_ui_textarea_create	i64	i64,f64
 perry_ui_textfield_blur_all	void	
 perry_ui_textfield_create	i64	i64,f64
 perry_ui_textfield_focus	void	i64
+perry_ui_textfield_get_string	i64	i64
 perry_ui_textfield_set_background_color	void	i64,f64,f64,f64,f64
 perry_ui_textfield_set_borderless	void	i64,f64
 perry_ui_textfield_set_font_size	void	i64,f64
 perry_ui_textfield_set_on_focus	void	i64,f64
 perry_ui_textfield_set_on_submit	void	i64,f64
+perry_ui_textfield_set_string	void	i64,i64
 perry_ui_textfield_set_text_color	void	i64,f64,f64,f64,f64
 perry_ui_toggle_create	i64	i64,f64
+perry_ui_toolbar_add_item	void	i64,i64,i64,f64
+perry_ui_toolbar_attach	void	i64,i64
+perry_ui_toolbar_create	i64	
+perry_ui_tray_attach_menu	void	i64,i64
+perry_ui_tray_create	i64	i64
+perry_ui_tray_destroy	void	i64
+perry_ui_tray_on_click	void	i64,f64
+perry_ui_tray_set_icon	void	i64,i64
+perry_ui_tray_set_tooltip	void	i64,i64
 perry_ui_vstack_create_with_insets	i64	f64,f64,f64,f64,f64
 perry_ui_widget_add_child_at	void	i64,i64,f64
 perry_ui_widget_add_overlay	void	i64,i64
@@ -5709,6 +5747,7 @@ perry_ui_widget_remove_child	void	i64,i64
 perry_ui_widget_reorder_child	void	i64,f64,f64
 perry_ui_widget_set_accessibility_label	void	i64,i64
 perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_context_menu	void	i64,i64
 perry_ui_widget_set_control_size	void	i64,i64
 perry_ui_widget_set_dynamic_background_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
 perry_ui_widget_set_dynamic_border_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
@@ -5721,6 +5760,13 @@ perry_ui_widget_set_on_key_down	void	i64,f64
 perry_ui_widget_set_on_key_up	void	i64,f64
 perry_ui_widget_set_overlay_frame	void	i64,f64,f64,f64,f64
 perry_ui_widget_set_width	void	i64,f64
+perry_ui_window_close	void	i64
+perry_ui_window_create	i64	i64,f64,f64
+perry_ui_window_hide	void	i64
+perry_ui_window_on_focus_lost	void	i64,f64
+perry_ui_window_set_body	void	i64,i64
+perry_ui_window_set_size	void	i64,f64,f64
+perry_ui_window_show	void	i64
 perry_ui_zstack_create	i64	
 perry_update_notify_startup	void	ptr,i32s
 perry_updater_check_headers	ptr	f64

@@ -1,7 +1,7 @@
 // Imported callbacks carry registry IDs. Queue them until the guest has
 // unwound, including when a timer or another callback suspends in JSPI.
-const events = [];
-let timer, busy = false, disposed = false, ready = false;
+const events = [], terminators = [];
+let timer, busy = false, disposed = false, ready = false, hidden = false;
 let finish, fail;
 let invoke, invokeControl, invokeText, turn;
 const encoder = new TextEncoder();
@@ -22,6 +22,7 @@ const env = createWebDomImports({
         return callback;
     },
     reserveInput(length) { return getGuest().perry_web_input_reserve(length); },
+    onTerminate(id) { terminators.push(id); },
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
 });
 
@@ -33,11 +34,19 @@ function schedule(delay) {
 
 function stop(event) {
     if (event?.persisted) return;
+    hidden ||= Boolean(event);
     disposed = true;
     clearTimeout(timer);
     removeEventListener("pagehide", stop);
+    // A suspended guest is not re-entered: `pump` calls again once it returns.
     if (busy || !ready) return;
     ready = false;
+    if (hidden) {
+        // `onTerminate` runs now: nothing queued would outlive the page.
+        try {
+            for (const id of terminators.splice(0)) getGuest().perry_web_callback_invoke(id);
+        } catch (error) { console.error(error); }
+    }
     for (const element of uiHandles.values()) element._perryCallback = undefined;
     uiHandles.clear();
     events.length = 0;

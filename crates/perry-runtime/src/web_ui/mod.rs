@@ -8,8 +8,13 @@ use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+pub(crate) mod app;
+mod camera;
+mod canvas;
+pub(crate) mod chrome;
 mod dom;
 pub(crate) mod events;
+mod table;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +103,24 @@ fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
     }
     // SAFETY: every `write` here is a host call, which cannot reenter the guest.
     unsafe { text.with_string_bytes(write) };
+}
+
+/// A table or camera reports what was picked inside it as text.
+pub(crate) fn on_widget_event(widget: i64, event: &str) {
+    if !table::on_event(widget, event) {
+        camera::on_tap(widget, event);
+    }
+}
+
+/// A guest string's bytes, copied before anything can collect it.
+fn copy(text: i64) -> Vec<u8> {
+    if text == 0 {
+        return Vec::new();
+    }
+    // SAFETY: the UI ABI passes a live `StringHeader` for the call.
+    unsafe { crate::string::OwnedStringBytes::copy_from_header(text as *const StringHeader) }
+        .as_bytes()
+        .to_vec()
 }
 
 /// A widget that reports to a guest callback.
