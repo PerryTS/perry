@@ -51,7 +51,7 @@ type ExportBegin = fn(
     &'static str,
 ) -> ExportStep;
 /// Filled with `global_hooks`.
-static EXPORT_BEGIN: crate::feature_hooks::Hook<ExportBegin> = crate::feature_hooks::Hook::empty();
+static EXPORT_BEGIN: super::global_hooks::Slot<ExportBegin> = super::global_hooks::Slot::empty();
 
 pub(super) fn install_export_begin() {
     EXPORT_BEGIN.set(installed_export_begin);

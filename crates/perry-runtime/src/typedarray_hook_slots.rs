@@ -608,7 +608,11 @@ pub(crate) fn uint8_dispatch() -> Uint8Dispatch {
 }
 /// Runs while the realm is built, in every program.
 pub(crate) fn typed_array_proto_methods(proto: *mut crate::object::ObjectHeader) {
-    if let Some(install) = TYPED_ARRAY_PROTO.get() {
+    // Unit tests have no link step, and `Hook::get`'s fallback there installs
+    // every feature before the realm exists.
+    #[cfg(test)]
+    install_byte_dispatch();
+    if let Some(install) = TYPED_ARRAY_PROTO.peek() {
         install(proto);
     }
 }

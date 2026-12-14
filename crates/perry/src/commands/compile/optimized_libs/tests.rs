@@ -491,6 +491,22 @@ fn http_import_installs_the_external_adapters_of_the_prebuilt_stdlib() {
     );
 }
 
+#[test]
+fn a_prebuilt_link_keeps_the_value_groups() {
+    let _guard = env_lock();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let ctx = CompilationContext::new(dir.path().to_path_buf());
+    let libs = build_optimized_libs(&ctx, None, &[], OutputFormat::Json, 0);
+    let crate::commands::stdlib_installs::FeatureInstalls::Selected(installs) =
+        &libs.runtime_installs
+    else {
+        panic!("a prebuilt link selects its runtime installs");
+    };
+    for group in ["byte-dispatch", "promise-api", "native-globals"] {
+        assert!(installs.contains(group), "{group}: {installs:?}");
+    }
+}
+
 /// Regression: a program that references `WebAssembly.*` must get the
 /// `perry-runtime/wasm-host` cross feature so the runtime archive carries
 /// `js_webassembly_*` symbol definitions. Without it the link fails with
