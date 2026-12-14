@@ -14,7 +14,7 @@ pub(crate) struct IteratorRecordPlan {
     byte_offset: u32,
 }
 
-fn runtime(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
+pub(crate) fn runtime(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
     Expr::NativeMethodCall {
         byte_offset,
         module: "__perry_runtime".into(),

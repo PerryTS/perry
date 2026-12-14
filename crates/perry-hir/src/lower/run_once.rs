@@ -260,7 +260,7 @@ enum Iife<'e> {
     Arrow(&'e ast::ArrowExpr),
 }
 
-fn strip_parens(mut expr: &ast::Expr) -> &ast::Expr {
+pub(super) fn strip_parens(mut expr: &ast::Expr) -> &ast::Expr {
     while let ast::Expr::Paren(paren) = expr {
         expr = &paren.expr;
     }
