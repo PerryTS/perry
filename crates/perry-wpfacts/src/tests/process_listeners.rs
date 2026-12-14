@@ -30,14 +30,17 @@ fn stop_blocks(src: &str) -> Vec<String> {
 /// A request handler the host calls (its runtime errors are the host's to
 /// report: `JSON.parse` of the URL may throw a SyntaxError) and signal
 /// listeners registered by name: no ⊤. (The response methods are the next
-/// slice: `end` is not declared yet.)
+/// slice: `end` is not declared yet.) The listeners exit rather than call
+/// `server.close()`: `close` is a declared native whose connection teardown
+/// has no effects declaration, so the server escapes through it; that is
+/// `close`'s own ⊤, not the registration's this test is about.
 const SIGNAL_SERVER: &str = r#"
     import * as http from "node:http";
     let last: any = null;
     const server: any = http.createServer((req: any, res: any) => {
         last = JSON.parse(req.url);
     });
-    function shutdown(): void { server.close(); }
+    function shutdown(): void { process.exit(0); }
     process.on("SIGTERM", () => shutdown());
     process.on("SIGINT", () => shutdown());
     server.listen(0);
