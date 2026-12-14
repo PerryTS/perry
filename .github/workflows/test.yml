@@ -5558,6 +5558,14 @@ jobs:
       run: |
         chmod +x target/web-runtime-kit/perry
         PERRY_BIN="$PWD/target/web-runtime-kit/perry" PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" npm run test:web-runtime
+    # Gzip size of the shipped bundles against benchmarks/web_runtime_size_budget/.
+    - name: web-runtime bundle size budget
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        python3 scripts/web_runtime_size_budget.py --self-test
+        chmod +x target/web-runtime-kit/perry
+        PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" python3 scripts/web_runtime_size_budget.py --check --perry target/web-runtime-kit/perry
 
 
   wasi-components:
