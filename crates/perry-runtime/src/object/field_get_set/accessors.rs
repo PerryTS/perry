@@ -418,6 +418,11 @@ unsafe fn default_object_prototype_property_value(
     // rooted until the intrinsic address has been resolved. The existing hot
     // path stays intact once this thread has a realm global.
     if !super::super::global_this_is_materialized() {
+        // R-UNBORN-PROTO-MISS: an unborn prototype is unwritten, so a key its
+        // static layout does not list is absent without birthing it.
+        if crate::object::unborn_object_prototype_lacks(key) {
+            return None;
+        }
         let scope = crate::gc::RuntimeHandleScope::new();
         let receiver_h =
             scope.root_nanbox_f64(crate::value::js_nanbox_pointer(receiver_addr as i64));

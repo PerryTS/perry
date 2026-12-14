@@ -6,6 +6,7 @@ use super::*;
 #[path = "unborn.rs"]
 mod unborn;
 pub(super) use unborn::Past;
+pub(super) use unborn::past_object_default;
 
 #[cfg(test)]
 #[path = "class_store_tests.rs"]

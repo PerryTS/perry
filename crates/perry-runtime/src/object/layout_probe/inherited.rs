@@ -283,7 +283,9 @@ unsafe fn ordinary_chain<const ABSENT: bool>(
     match link_of_in::<false>(dir, obj, r) {
         Some(Next::Object(next)) => chain_from::<ABSENT>(dir, obj, next, key_bits, hash),
         Some(Next::End) => chain_absent::<ABSENT>(),
-        Some(Next::Unknown) => hole(),
+        Some(Next::Unknown) => {
+            super::own_store::past_object_default::<ABSENT>(dir, obj, r, key_bits, hash)
+        }
         None => chain_called::<ABSENT>(dir, obj, r, key_bits, hash),
     }
 }
@@ -407,7 +409,9 @@ pub(super) unsafe fn chain_loop<const ABSENT: bool>(
                 next = p;
             }
             Next::End => return chain_absent::<ABSENT>(),
-            Next::Unknown => return hole(),
+            Next::Unknown => {
+                return super::own_store::past_object_default::<ABSENT>(dir, next, rn, key_bits, hash)
+            }
         }
     }
     hole()
@@ -533,7 +537,7 @@ pub(super) unsafe fn inherited_walk<const ABSENT: bool>(
     key_bits: u64,
     hash: u64,
 ) -> f64 {
-    match walk_step::<ABSENT>(dir, obj, r) {
+    match walk_step::<ABSENT>(dir, obj, r, key_bits, hash) {
         Ok(next) => inherited_walk_at::<ABSENT>(dir, next, key_bits, hash),
         Err(v) => v,
     }
@@ -546,6 +550,8 @@ pub(super) unsafe fn walk_step<const ABSENT: bool>(
     dir: *const u8,
     cur: *const ObjectHeader,
     rc: *const ShapeRecord,
+    key_bits: u64,
+    hash: u64,
 ) -> Result<*const ObjectHeader, f64> {
     let absent = || {
         if ABSENT {
@@ -572,7 +578,9 @@ pub(super) unsafe fn walk_step<const ABSENT: bool>(
     match prototype_of(dir, cur, rc) {
         Next::Object(p) => Ok(p),
         Next::End => Err(absent()),
-        Next::Unknown => Err(hole()),
+        Next::Unknown => Err(super::own_store::past_object_default::<ABSENT>(
+            dir, cur, rc, key_bits, hash,
+        )),
     }
 }
 
@@ -622,7 +630,7 @@ pub(super) unsafe fn inherited_walk_at<const ABSENT: bool>(
             kind if listed(next, kind) => {}
             _ => return hole(),
         }
-        next = match walk_step::<ABSENT>(dir, next, rn) {
+        next = match walk_step::<ABSENT>(dir, next, rn, key_bits, hash) {
             Ok(p) => p,
             Err(v) => return v,
         };
