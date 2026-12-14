@@ -5287,6 +5287,15 @@ perry_array_buffer_validate_detach_key_v1	i32u	ptr,ptr,i64,i32u
 perry_array_element_kind	i32s	ptr
 perry_array_iteration_init	void	i32u
 perry_array_read_cold_shared	f64	f64,f64,i64
+perry_audio_create_bus	i64	i64,f64
+perry_audio_crossfade	void	f64,f64,f64
+perry_audio_load_sound	i64	i64,f64,f64
+perry_audio_mute_bus	void	f64,f64
+perry_audio_on_ended	void	f64,f64
+perry_audio_on_loaded	void	f64,f64
+perry_audio_play	i64	f64,f64,f64,f64,f64,f64
+perry_audio_set_master_volume	void	f64,f64
+perry_audio_solo_bus	void	f64,f64
 perry_bind_family_prototype	f64	ptr,f64,ptr,ptr,i32u
 perry_build_runtime_record	ptr	ptr,ptr
 perry_builtin_species_getter_info_v1	ptr	
@@ -5613,8 +5622,11 @@ perry_stub_warn_ffi	void	ptr,ptr,ptr
 perry_system_audio_get_level	f64	
 perry_system_audio_get_peak	f64	
 perry_system_audio_get_waveform	f64	f64
+perry_system_audio_set_output_filename	void	i64
 perry_system_audio_start	i64	
+perry_system_audio_start_recording	void	
 perry_system_audio_stop	void	
+perry_system_audio_stop_recording	void	
 perry_system_get_app_icon	i64	i64
 perry_system_get_device_model	i64	
 perry_system_get_locale	i64	
@@ -5900,6 +5912,8 @@ perry_web_callback_invoke	i32s	i32s
 perry_web_callback_retain	i32s	f64
 perry_web_control_invoke	i32s	i32s,f64
 perry_web_dispose	void	
+perry_web_ffi_count	i32u	i64
+perry_web_ffi_element	i64	i64,i32u
 perry_web_ffi_reserve	ptr	usize
 perry_web_ffi_string	i64	
 perry_web_ffi_text	i64	i64

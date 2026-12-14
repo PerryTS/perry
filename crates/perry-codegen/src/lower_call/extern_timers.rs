@@ -281,6 +281,13 @@ pub fn try_lower_extern_timer_call(
             })?;
             return Ok(Some(boxed));
         }
+        // As in Node, nothing to clear. The runtime symbols take an id, so a call
+        // with no argument must not reach them.
+        "clearTimeout" | "clearInterval" | "clearImmediate" if args.is_empty() => {
+            return Ok(Some(double_literal(f64::from_bits(
+                crate::nanbox::TAG_UNDEFINED,
+            ))));
+        }
         "clearTimeout" if args.len() == 1 => {
             // Pass the raw NaN-boxed arg so the runtime accepts both the
             // handle and its primitive numeric id (`clearTimeout(+t)`, #1213).

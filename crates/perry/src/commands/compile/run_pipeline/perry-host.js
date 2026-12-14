@@ -50,7 +50,7 @@ async function drainHostTurns(guest, page) {
 
 // `declare function` imports. Each word is a NaN-boxed value; strings, arrays and
 // objects cross as copies, and a host object stays here behind a handle.
-function createFfiImports(names, getGuest) {
+function createFfiImports(names, spreadNames, getGuest) {
     const view = new DataView(new ArrayBuffer(8));
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
     const handles = [null], ids = new Map();
@@ -110,7 +110,7 @@ function createFfiImports(names, getGuest) {
     }
 
     // As a native link needs the symbol, a call needs the function: there is no stub.
-    return Object.fromEntries(names.map(name => [name, (...words) => {
+    function invoke(name, words) {
         try {
             const call = globalThis.__ffiImports?.[name];
             if (typeof call !== "function") throw new TypeError("web-runtime: __ffiImports." + name + " is not a function");
@@ -118,7 +118,13 @@ function createFfiImports(names, getGuest) {
         } catch (error) {
             raise(error);
         }
-    }]));
+    }
+
+    // A spread call passes one array of the program's holding the arguments.
+    const elements = array => Array.from({ length: getGuest().perry_web_ffi_count(array) >>> 0 },
+        (_, index) => getGuest().perry_web_ffi_element(array, index));
+    const imports = (list, words) => Object.fromEntries(list.map(name => [name, (...args) => invoke(name, words(args))]));
+    return { ffi: imports(names, args => args), ffi_spread: imports(spreadNames, ([array]) => elements(array)) };
 }
 
 async function run() {
@@ -267,11 +273,11 @@ async function run() {
     };
     const dom = browser && typeof createPerryDomSession === "function"
         ? createPerryDomSession(() => instance.exports, page) : null;
-    const declared = [];
+    const declared = [], spread = [];
     for (const imp of WebAssembly.Module.imports(module)) {
         if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
-        if (imp.module === "ffi") {
-            declared.push(imp.name);
+        if (imp.module === "ffi" || imp.module === "ffi_spread") {
+            (imp.module === "ffi" ? declared : spread).push(imp.name);
             continue;
         }
         if (imp.module !== "wasi_snapshot_preview1") {
@@ -280,8 +286,8 @@ async function run() {
         if (!Object.hasOwn(wasi, imp.name)) wasi[imp.name] = () => NOSYS;
     }
     try {
-        const ffi = createFfiImports(declared, () => instance.exports);
-        instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ffi });
+        const ffi = createFfiImports(declared, spread, () => instance.exports);
+        instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ...ffi });
         // Preview 1 has no working directory and libc starts at "/".
         // crt1 calls the constructors itself, so wasm-ld wraps no export in
         // them: chdir and malloc run bare, and libc finds preopens on demand.

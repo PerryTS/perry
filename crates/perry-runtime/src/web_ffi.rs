@@ -46,6 +46,28 @@ pub unsafe extern "C" fn perry_web_ffi_text(bits: u64) -> u64 {
     held
 }
 
+/// The argument count of a spread call, whose arguments arrive as one array.
+///
+/// # Safety
+/// `array` must be a live array of this program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_web_ffi_count(array: u64) -> u32 {
+    crate::array::js_array_length(argument_array(array))
+}
+
+/// One argument of a spread call.
+///
+/// # Safety
+/// `array` must be a live array of this program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn perry_web_ffi_element(array: u64, index: u32) -> u64 {
+    crate::array::js_array_get_f64(argument_array(array), index).to_bits()
+}
+
+fn argument_array(bits: u64) -> *const crate::array::ArrayHeader {
+    crate::value::js_nanbox_get_pointer(f64::from_bits(bits)) as *const crate::array::ArrayHeader
+}
+
 /// Room for a `length`-byte string the host is about to return.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_reserve(length: usize) -> *mut u8 {

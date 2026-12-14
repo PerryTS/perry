@@ -20,4 +20,7 @@ try {
 } catch (e: any) {
     console.log(e instanceof TypeError, e.message);
 }
+const list: any[] = [2, "three"];
+console.log(host_count(...list), host_count(1, ...list, ...[], 4), host_count(...[]));
+console.log(host_over(...[5, 6]), host_count(...[{ a: 1 }, null, true]));
 console.log("after");
