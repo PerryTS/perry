@@ -166,6 +166,9 @@ pub(crate) fn object_alloc_created(
 pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
     born_class_prototype(class_id);
     let shape = shapes::branded_birth_layout(class_id);
+    // A seeded static record (external carrier, keyless): the raw stamps
+    // below have no keys array to log.
+    shapes::debug_assert_keyless_stamp(shape);
     let width = super::INLINE_SLOT_FLOOR;
     let size = meta_form_alloc_bytes(width);
     let fast = crate::arena::arena_alloc_gc_no_collect(size, 8, crate::gc::GC_TYPE_OBJECT)
@@ -184,7 +187,7 @@ pub(crate) fn object_alloc_branded(class_id: u32) -> *mut ObjectHeader {
     unsafe {
         if crate::arena::pointer_in_nursery(object as usize) {
             // GC_STORE_AUDIT(POINTER_FREE): the sole birth publication is a ShapeId.
-            // A seeded static record (external carrier, keyless): nothing to log.
+            // Keyless (asserted above): nothing to log.
             (*object).parent_class_id = shape;
         } else {
             shapes::stamp_object_shape_id_with_carrier_note(object, LayoutWord(shape));
