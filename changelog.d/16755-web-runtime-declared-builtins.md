@@ -1,0 +1,1 @@
+`--target web-runtime` no longer asks the page for a `declare function` the compiler implements itself: programs that declare `gc` collect instead of failing with `__ffiImports.gc is not a function`. A `DatePicker` can no longer be cleared, as on the native backends.
