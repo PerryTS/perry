@@ -827,10 +827,7 @@ unsafe fn encapsulate(key_val: f64) -> Result<*mut ObjectHeader, KemFailed> {
         set_object_value_field(obj, b"ciphertext", nanbox_buffer_from_slice(&ciphertext));
         return Ok(obj);
     }
-    let public = match parse_x25519_public_surrogate(&public_value) {
-        Some(public) => public,
-        None => return Ok(js_object_alloc(0, 0)),
-    };
+    let public = parse_x25519_public_surrogate(&public_value).ok_or(KemFailed)?;
     let mut seed = [0u8; 32];
     rand::rng().fill_bytes(&mut seed);
     let private = x25519_dalek::StaticSecret::from(seed);
@@ -890,10 +887,7 @@ unsafe fn decapsulate(
             .map(|shared| alloc_buffer_from_slice(&shared))
             .ok_or(KemFailed);
     }
-    let private = match parse_x25519_private_surrogate(&private_value) {
-        Some(private) => private,
-        None => return Ok(alloc_buffer_from_slice(&[])),
-    };
+    let private = parse_x25519_private_surrogate(&private_value).ok_or(KemFailed)?;
     let ciphertext = crypto_value_bytes(ciphertext_val);
     let ciphertext: [u8; 32] = ciphertext.as_slice().try_into().map_err(|_| KemFailed)?;
     let private = x25519_dalek::StaticSecret::from(private);

@@ -195,6 +195,32 @@ eLPFN5/v4txHJ4e1ql/KyCmycv80mfFP0CxHnfPkEzdW4+KlAI0=
 -----END PRIVATE KEY-----
 ";
 
+/// node fails an Ed25519 key, which no KEM accepts, with
+/// `ERR_CRYPTO_OPERATION_FAILED` instead of returning an empty result.
+const ED25519_PRIVATE_PEM: &str = "-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEILlu1yH8BuFN4k7CfED6aYrLAdvbFJZIXr6cUAFpgkC9
+-----END PRIVATE KEY-----
+";
+const ED25519_PUBLIC_PEM: &str = "-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAKYA0xiww4lLjc+tQwtFp8vsgzlBlOJHRooGpZyO27tc=
+-----END PUBLIC KEY-----
+";
+
+#[test]
+fn encapsulate_async_passes_a_non_kem_key_failure_to_the_callback() {
+    assert_one_deferred_failure(|callback| unsafe {
+        js_crypto_encapsulate_async(string_value(ED25519_PUBLIC_PEM), callback);
+    });
+}
+
+#[test]
+fn decapsulate_async_passes_a_non_kem_key_failure_to_the_callback() {
+    assert_one_deferred_failure(|callback| unsafe {
+        let ciphertext = buffer_value(&[9; 32]);
+        js_crypto_decapsulate_async(string_value(ED25519_PRIVATE_PEM), ciphertext, callback);
+    });
+}
+
 #[test]
 fn ml_kem_decapsulate_async_passes_a_failure_to_the_callback() {
     assert_one_deferred_failure(|callback| unsafe {
