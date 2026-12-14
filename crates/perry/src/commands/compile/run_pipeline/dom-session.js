@@ -86,12 +86,14 @@ async function pump() {
     } finally {
         busy = false;
         if (disposed || !guest.js_event_loop_host_driven()) stop();
-        else if (events.length) resume.port2.postMessage(null);
+        else if (events.length || page?.queued()) resume.port2.postMessage(null);
         else if (delay >= 0) schedule(delay);
     }
 }
 
 function start() {
+    // A response arriving between turns needs a turn of its own.
+    if (page) page.onEvent = () => schedule(0);
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return;
     invoke = WebAssembly.promising(guest.perry_web_callback_invoke);

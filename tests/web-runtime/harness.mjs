@@ -82,6 +82,12 @@ export function eachEngine(body) {
                 page.setDefaultTimeout(10000);
                 const errors = [];
                 page.on("pageerror", error => errors.push(error.message));
+                // What the program wrote to devtools, as a terminal would show it.
+                const lines = [];
+                page.on("console", message => {
+                    if (message.location().url.endsWith("/perry-host.js")) lines.push(message.text() + "\n");
+                });
+                page.printed = () => lines.join("");
                 t.after(async () => {
                     await context.close();
                     assert.deepEqual(errors, []);
@@ -90,11 +96,11 @@ export function eachEngine(body) {
             }
 
             /** Serves `dir` and returns `{ page, requested }` before or after navigating. */
-            async function open(t, dir, { csp, init } = {}) {
+            async function open(t, dir, { csp, init, context, routes = {} } = {}) {
                 const server = await serve(dir, csp);
                 servers.push(server);
                 const origin = "http://127.0.0.1:" + server.address().port;
-                const page = await newPage(t);
+                const page = await newPage(t, context);
                 const requested = [];
                 // Nothing but the bundle itself may be fetched.
                 await page.route("**/*", route => {
@@ -103,6 +109,8 @@ export function eachEngine(body) {
                     requested.push(url.pathname.slice(1));
                     return route.continue();
                 });
+                // Later routes win over the one above.
+                for (const [url, handler] of Object.entries(routes)) await page.route(url, handler);
                 if (init) await page.addInitScript(init);
                 await page.goto(origin + "/index.html");
                 return { page, requested };
@@ -111,6 +119,13 @@ export function eachEngine(body) {
             body({ newPage, open });
         });
     }
+}
+
+/** Waits until `read()` returns `expected`, then asserts it. */
+export async function until(read, expected, timeout = 10000) {
+    const deadline = Date.now() + timeout;
+    while (read() !== expected && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(read(), expected);
 }
 
 /** Ends the program as closing the tab would, and waits for its exit status. */

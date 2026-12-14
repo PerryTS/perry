@@ -23,15 +23,28 @@ function now(id) {
     return id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.floor(performance.now() * 1e6));
 }
 
+// Resolves after `ms`, or with `true` as soon as `early` settles.
+function sleep(ms, early) {
+    return new Promise(resolve => {
+        const timer = setTimeout(resolve, ms);
+        if (early) early.then(() => {
+            clearTimeout(timer);
+            resolve(true);
+        });
+    });
+}
+
 // Never re-enter a guest while its startup or a previous turn is suspended.
 // Even a zero deadline yields to the browser between immediate callbacks.
-async function drainHostTurns(guest) {
+async function drainHostTurns(guest, page) {
     if (!guest.js_event_loop_host_driven?.()) return;
     const turn = WebAssembly.promising(guest.perry_web_loop_turn);
     do {
         const delay = await turn();
-        if (delay < 0 || !guest.js_event_loop_host_driven()) return;
-        await new Promise(resolve => setTimeout(resolve, Math.min(Math.ceil(delay), 2147483647)));
+        if (!guest.js_event_loop_host_driven()) return;
+        if (page?.queued()) continue;
+        if (delay < 0 && !page?.pending()) return;
+        await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), page?.pending() && page.arrival());
     } while (guest.js_event_loop_host_driven());
 }
 
@@ -47,6 +60,34 @@ async function run() {
     const argv = [wasmFile, ...(browser ? [] : process.argv.slice(2))]
         .map(arg => new TextEncoder().encode(arg + "\0"));
     const decoders = [null, new TextDecoder(), new TextDecoder()];
+    const page = browser ? createPageHost() : null;
+    const environment = (page?.environment() ?? []).map(entry => new TextEncoder().encode(entry + "\0"));
+    const lines = [null, "", ""];
+    // devtools takes whole messages: hold an unfinished line back.
+    function log(fd, text, end) {
+        lines[fd] += text;
+        const at = end ? lines[fd].length : lines[fd].lastIndexOf("\n");
+        if (at < 0 || !lines[fd]) return;
+        const done = lines[fd].slice(0, at);
+        lines[fd] = lines[fd].slice(at + 1);
+        console[fd === 1 ? "log" : "error"](end ? done.replace(/\n$/, "") : done);
+    }
+    function strings(list, ptrs, buf) {
+        for (const item of list) {
+            memory().setUint32(ptrs, buf, true);
+            bytes(buf, item.length).set(item);
+            ptrs += 4;
+            buf += item.length;
+        }
+        return 0;
+    }
+    function sizes(list, count, size) {
+        memory().setUint32(count, list.length, true);
+        memory().setUint32(size, list.reduce((sum, item) => sum + item.length, 0), true);
+        return 0;
+    }
+    const chunks = (iovs, count) => Array.from({ length: count }, (_, i) =>
+        bytes(memory().getUint32(iovs + 8 * i, true), memory().getUint32(iovs + 8 * i + 4, true)));
 
     // WASI subscriptions are 48 bytes and events 32 bytes. Return the earliest
     // clock event, or report an unavailable descriptor without blocking the page.
@@ -72,7 +113,8 @@ async function run() {
         }
         while (wait > 0) {
             const delay = Math.min(wait, 2147483647);
-            await new Promise(resolve => setTimeout(resolve, delay));
+            // A response from the page cuts an idle wait short.
+            if (await sleep(delay, page?.pending() && page.arrival())) break;
             wait -= delay;
         }
         const result = memory();
@@ -85,26 +127,10 @@ async function run() {
     }
 
     const wasi = {
-        args_sizes_get(count, size) {
-            memory().setUint32(count, argv.length, true);
-            memory().setUint32(size, argv.reduce((sum, arg) => sum + arg.length, 0), true);
-            return 0;
-        },
-        args_get(ptrs, buf) {
-            for (const arg of argv) {
-                memory().setUint32(ptrs, buf, true);
-                bytes(buf, arg.length).set(arg);
-                ptrs += 4;
-                buf += arg.length;
-            }
-            return 0;
-        },
-        environ_sizes_get(count, size) {
-            memory().setUint32(count, 0, true);
-            memory().setUint32(size, 0, true);
-            return 0;
-        },
-        environ_get: () => 0,
+        args_sizes_get: (count, size) => sizes(argv, count, size),
+        args_get: (ptrs, buf) => strings(argv, ptrs, buf),
+        environ_sizes_get: (count, size) => sizes(environment, count, size),
+        environ_get: (ptrs, buf) => strings(environment, ptrs, buf),
         clock_time_get(id, precision, p) { memory().setBigUint64(p, now(id), true); return 0; },
         clock_res_get(id, p) { memory().setBigUint64(p, id === 0 ? 1000000n : 1000n, true); return 0; },
         poll_oneoff: new WebAssembly.Suspending(poll),
@@ -115,16 +141,14 @@ async function run() {
         },
         fd_write(fd, iovs, count, written) {
             if (fd !== 1 && fd !== 2) return BADF;
-            const view = memory();
-            let total = 0;
-            for (let i = 0; i < count; ++i) {
-                const addr = iovs + 8 * i;
-                const data = bytes(view.getUint32(addr, true), view.getUint32(addr + 4, true));
-                if (browser) output.append(decoders[fd].decode(data, { stream: true }));
+            let total = 0, text = "";
+            for (const data of chunks(iovs, count)) {
+                if (browser) text += decoders[fd].decode(data, { stream: true });
                 else (fd === 1 ? process.stdout : process.stderr).write(data.slice());
                 total += data.length;
             }
-            view.setUint32(written, total, true);
+            if (browser) log(fd, text);
+            memory().setUint32(written, total, true);
             return 0;
         },
         fd_fdstat_get(fd, p) {
@@ -150,8 +174,25 @@ async function run() {
         const stdio = wasi[name];
         wasi[name] = stdio ? (fd, ...args) => (fd < 3 ? stdio : call)(fd, ...args) : call;
     }
+    if (page) {
+        const { fd_read, fd_write } = wasi;
+        wasi.fd_write = (fd, iovs, count, written) => {
+            if (fd !== PAGE_FD) return fd_write(fd, iovs, count, written);
+            const request = new Uint8Array(chunks(iovs, count).flatMap(data => [...data]));
+            page.write(request);
+            memory().setUint32(written, request.length, true);
+            return 0;
+        };
+        wasi.fd_read = (fd, iovs, count, written) => {
+            if (fd !== PAGE_FD) return fd_read(fd, iovs, count, written);
+            let total = 0;
+            for (const into of chunks(iovs, count)) total += page.read(into);
+            memory().setUint32(written, total, true);
+            return 0;
+        };
+    }
     const dom = browser && typeof createPerryDomSession === "function"
-        ? createPerryDomSession(() => instance.exports) : null;
+        ? createPerryDomSession(() => instance.exports, page) : null;
     for (const imp of WebAssembly.Module.imports(module)) {
         if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
         if (imp.module !== "wasi_snapshot_preview1") {
@@ -175,14 +216,14 @@ async function run() {
         }
         await WebAssembly.promising(instance.exports._start)();
         if (dom) await dom.start();
-        else await drainHostTurns(instance.exports);
+        else await drainHostTurns(instance.exports, page);
         return 0;
     } catch (error) {
         if (error instanceof Exit) return error.code;
         throw error;
     } finally {
         dom?.stop();
-        if (browser) output.append(decoders[1].decode(), decoders[2].decode());
+        if (browser) for (const fd of [1, 2]) log(fd, decoders[fd].decode(), true);
     }
 }
 
