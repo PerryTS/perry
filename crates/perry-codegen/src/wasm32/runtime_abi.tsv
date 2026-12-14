@@ -221,7 +221,10 @@ js_array_m_toSorted1	f64	f64,f64
 js_array_m_values0	f64	f64
 js_array_m_with2	f64	f64,f64,f64
 js_array_map	ptr	ptr,ptr
+js_array_map_begin	i64	i64
 js_array_map_discard	void	ptr,ptr
+js_array_map_end	f64	i64
+js_array_map_put	void	i64,i32u,f64
 js_array_mark_arguments_object	ptr	ptr
 js_array_mark_numeric_f64_layout	i32s	ptr
 js_array_member_witness	i32s	f64,f64

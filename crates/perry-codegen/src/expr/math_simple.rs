@@ -508,6 +508,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // calls it for each element. The callback expression usually
         // lowers to a NaN-boxed closure value, which we unbox to i64.
         Expr::ArrayMap { array, callback } => {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::logical_collections::array_callback_loop::try_lower(ctx, expr)
+            )? {
+                return Ok(value);
+            }
             // #7615 slice 8: the receiver was lowered, then `callback` was
             // lowered, and only THEN was the receiver unboxed — so the unbox
             // sat *below* its own window and masked a stale box rather than

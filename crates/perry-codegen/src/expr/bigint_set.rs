@@ -635,6 +635,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             callback,
             initial,
         } => {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::logical_collections::array_callback_loop::try_lower(ctx, expr)
+            )? {
+                return Ok(value);
+            }
             // The initial value is evaluated after the callback and can
             // allocate. Validation is another collecting window: hold all
             // three operands and read each below its last collection point.

@@ -1057,6 +1057,45 @@ pub extern "C" fn js_array_callback_element(arr: i64, index: u32) -> f64 {
     crate::array::array_spec_get(rooted.arr(), index)
 }
 
+/// The result array of an inline `map` loop (codegen `array_callback_loop`), or
+/// 0 when creating it may run user code, which only `js_array_map` does.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_map_begin(arr: i64) -> i64 {
+    unsafe {
+        if !species::default_species_is_certain(crate::value::js_nanbox_pointer(arr)) {
+            return 0;
+        }
+        let length = (*(arr as *const ArrayHeader)).length;
+        js_array_alloc_with_length(length) as i64
+    }
+}
+
+/// Fill one slot of a `js_array_map_begin` result, which no other code has seen.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_map_put(result: i64, index: u32, value: f64) {
+    unsafe {
+        super::header_gc_slots::fill_resolved_array_slot(
+            result as *mut ArrayHeader,
+            index as usize,
+            value.to_bits(),
+        );
+    }
+}
+
+/// Publish a filled `js_array_map_begin` result.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_map_end(result: i64) -> f64 {
+    unsafe {
+        let arr = result as *mut ArrayHeader;
+        let slots = super::array_elements_ptr(arr) as *const u64;
+        let written = (0..(*arr).length)
+            .take_while(|&i| *slots.add(i as usize) != crate::value::TAG_HOLE)
+            .count();
+        crate::array::ek_birth_prefix(arr, written as u32);
+        crate::value::js_nanbox_pointer(result)
+    }
+}
+
 /// every - returns true if all elements match callback(element) => true
 /// Returns TAG_TRUE or TAG_FALSE as f64
 #[unsafe(no_mangle)]
