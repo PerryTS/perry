@@ -64,6 +64,20 @@
 //! `Function.prototype.call` (or `apply`, `bind`) and call it on their
 //! arguments: the constructor is never their receiver, so only the arguments
 //! are scanned (undici `webidl`'s `Function.call.bind(..)`).
+//!
+//! Also by name: a member access that cannot hand on the value it names is
+//! no reach, only its receiver and key are scanned ([`Scan::member_parts`]):
+//!
+//! - the target of a plain `=` store (`fn[k] = v`, `globalThis[k] = v`,
+//!   `this.eval = v`): [[Set]] never yields the old value, and the
+//!   assignment's value is its right side. A setter it may run receives the
+//!   receiver and the stored value, never the property's old value. Compound
+//!   and logical assignments (`+=`, `||=`, `??=`) and updates (`++`) read it
+//!   first, and destructuring targets are left as they are;
+//! - the operand of `typeof` and either side of `===` / `!==`: neither
+//!   converts its operand nor runs program code on it (`==`, `instanceof`
+//!   may: ToPrimitive, `Symbol.hasInstance`), and the result is a string or
+//!   a boolean.
 
 use std::collections::{HashMap, HashSet};
 use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
@@ -470,6 +484,16 @@ impl Scan {
             && calls.iter().all(|m| methods.contains(*m))
     }
 
+    /// A member access that hands on no value (a plain store's target, the
+    /// operand of `typeof`, a side of `===` / `!==`; module docs): only its
+    /// receiver and computed key run code that may reach the constructor.
+    fn member_parts(&mut self, m: &ast::MemberExpr) {
+        m.obj.visit_with(self);
+        if let ast::MemberProp::Computed(c) = &m.prop {
+            c.expr.visit_with(self);
+        }
+    }
+
     /// The bare name of a member of an enclosing enum, inside its body.
     fn is_enum_member(&self, name: &str) -> bool {
         self.enum_members.last().is_some_and(|m| m.contains(name))
@@ -723,10 +747,15 @@ impl Visit for Scan {
     }
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
-        if u.op == ast::UnaryOp::TypeOf
-            && (is_ident(&u.arg, "Function") || is_ident(&u.arg, "eval"))
-        {
-            return;
+        if u.op == ast::UnaryOp::TypeOf {
+            if is_ident(&u.arg, "Function") || is_ident(&u.arg, "eval") {
+                return;
+            }
+            // `typeof globalThis[name]`: the value is only typed.
+            if let ast::Expr::Member(m) = peel(&u.arg) {
+                self.member_parts(m);
+                return;
+            }
         }
         u.visit_children_with(self);
     }
@@ -740,8 +769,14 @@ impl Visit for Scan {
                 | ast::BinaryOp::EqEqEq
                 | ast::BinaryOp::NotEqEq
         ) {
+            let strict = matches!(b.op, ast::BinaryOp::EqEqEq | ast::BinaryOp::NotEqEq);
             for side in [&b.left, &b.right] {
                 if is_ident(side, "Function") {
+                    continue;
+                }
+                // `jsep[prop] === undefined`: strict equality only compares.
+                if let (true, ast::Expr::Member(m)) = (strict, peel(side)) {
+                    self.member_parts(m);
                     continue;
                 }
                 // `x.constructor === Y` compares the constructor, it does not
@@ -894,6 +929,14 @@ impl Visit for Scan {
     fn visit_ts_type(&mut self, _: &ast::TsType) {}
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
+        // `createDebug[key] = env[key]`: a plain store names no value.
+        if let (ast::AssignOp::Assign, ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m))) =
+            (a.op, &a.left)
+        {
+            self.member_parts(m);
+            a.right.visit_with(self);
+            return;
+        }
         if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(binding)) = &a.left {
             match peel(&a.right) {
                 ast::Expr::Fn(_) | ast::Expr::Arrow(_) | ast::Expr::Class(_) => {
@@ -1202,6 +1245,65 @@ mod tests {
     fn literal_constructor_arguments_are_still_scanned() {
         assert!(reaches("new Function(Function.bind(null), 'return 1');"));
         assert!(reaches("Function('a', (globalThis as any).Function);"));
+    }
+
+    /// PRESCAN2: the Storage rungs' false triggers. A plain store's target, a
+    /// `typeof` operand and a `===` / `!==` side hand on no value.
+    #[test]
+    fn stores_typeof_and_strict_compares_hand_on_no_value() {
+        for source in [
+            // debug src/common.js, protobufjs src/common.js, wrappy, ws.
+            "function createDebug() {} declare const env: any; \
+             Object.keys(env).forEach(key => { createDebug[key] = env[key]; });",
+            "function common(name: string, json: any) { common[name] = json; }",
+            "function wrappy(fn: any) { Object.keys(fn).forEach(function (k) { wrapper[k] = fn[k]; }); \
+             return wrapper; function wrapper() {} }",
+            "declare const k: string; let w; w = function () {}; w[k] = !!k; w[k] = 1;",
+            "declare const k: string; globalThis[k] = 1; (global as any)[k] = 2; (() => 0)[k] = 3;",
+            "declare const k: string; function f() {} const g = f[k] = 1;",
+            // jose deflate.js, otel RequireInTheMiddleSingleton.js.
+            "function supported(name: string) { if (typeof globalThis[name] === 'undefined') throw 1; }",
+            "const ok = ['it', 'describe'].every(fn => typeof (global as any)[fn] === 'function');",
+            // jsonpath-plus index-node-esm.js:1023.
+            "class Jsep {} const jsep = (e: any) => e; \
+             Object.getOwnPropertyNames(Jsep).filter(p => jsep[p] === undefined);",
+            "declare const k: string; function f() {} const d = f[k] !== null, t = typeof f.constructor;",
+            // A property named `eval` / `Function` stored, typed or compared.
+            "function J(this: any, opts: any) { this.eval = opts.eval === undefined ? 'safe' : 1; }",
+            "declare const o: any; o.Function = 1; const t = typeof o.eval, s = o.Function === o.eval;",
+        ] {
+            assert!(!reaches(source), "by name, must not reach: {source}");
+            assert_eq!(reach(source), super::Reach::No, "{source}");
+        }
+        for source in [
+            // The value is read and handed on: `common.get('constructor')`.
+            "function common() {} common.get = function (file: string) { return common[file] || null; };",
+            // jsonpath-plus :1024: the store is free, the read `Jsep[m]` is not.
+            "class Jsep {} const jsep = (e: any) => e; \
+             Object.getOwnPropertyNames(Jsep).forEach(m => { jsep[m] = Jsep[m]; });",
+            // jsonpath-plus :1535: `opts` may be the global object.
+            "function J(this: any, opts: any) { this.eval = opts.eval; }",
+            // Compound, logical and update stores read first.
+            "declare const k: string; function f() {} const v = (f[k] ||= 1);",
+            "declare const k: string; function f() {} const v = (f[k] ??= 1);",
+            "declare const k: string; function f() {} f[k] += 'x';",
+            "declare const k: string; function f() {} f[k]++;",
+            // A destructuring target is not exempted.
+            "declare const k: string; function f() {} [f[k]] = [1];",
+            // The key or the receiver of a store still runs.
+            "declare const k: string; const o: any = {}; o[(() => 0)[k]] = 1;",
+            "declare const k: string; (Function as any)[k] = 1;",
+            "declare const k: string; function f() {} const o: any = {}; o.x = f[k];",
+            // Loose equality and instanceof may run program code on the value.
+            "declare const k: string; function f() {} const e = f[k] == 'x';",
+            "declare const k: string, C: any; function f() {} const e = f[k] instanceof C;",
+            // `typeof` of a call of the read is a call.
+            "declare const k: string; function f() {} const t = typeof f[k]('return 1');",
+            "declare const name: string; const C = globalThis[name]; new C('return 1');",
+        ] {
+            assert!(reaches(source), "by name, must reach: {source}");
+            assert_eq!(reach(source), super::Reach::Yes, "{source}");
+        }
     }
 
     fn reach(source: &str) -> super::Reach {
