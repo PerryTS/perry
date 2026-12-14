@@ -456,9 +456,11 @@ pub(crate) fn why_not_synchronous(ctx: &CompilationContext) -> Option<String> {
     }
     for (path, module) in &ctx.native_modules {
         let declared = declared_constructor_names(module);
-        if let Some(reason) =
-            why_module_not_synchronous_with(&format!("{module:?}"), &|name| declared.contains(name))
-        {
+        if let Some(reason) = why_module_not_synchronous_with(
+            &format!("{module:?}"),
+            ctx.uses_computed_member_keys,
+            &|name| declared.contains(name),
+        ) {
             return Some(format!("{}: {reason}", path.display()));
         }
     }
@@ -541,13 +543,14 @@ fn new_class_name_context(before: &str) -> bool {
 /// and imports nothing.
 #[cfg(test)]
 pub(crate) fn why_module_not_synchronous(debug: &str) -> Option<String> {
-    why_module_not_synchronous_with(debug, &|_| false)
+    why_module_not_synchronous_with(debug, false, &|_| false)
 }
 
 /// The per-module half of the proof, over the HIR `Debug` text.
 /// `declares_constructor` answers [`declared_constructor_names`].
 pub(crate) fn why_module_not_synchronous_with(
     debug: &str,
+    computed_keys: bool,
     declares_constructor: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
     if debug.contains("is_async: true") {
@@ -613,6 +616,12 @@ pub(crate) fn why_module_not_synchronous_with(
         }
         if global_property_context(before) && !SYNC_GLOBAL_PROPS.contains(&lit.as_str()) {
             return Some(format!("global {lit}"));
+        }
+        // `Array.fromAsync` is the one async member of a synchronous global,
+        // and `Array[k]` can name it at run time.
+        if lit == "fromAsync" || computed_keys && global_property_context(before) && lit == "Array"
+        {
+            return Some(format!("{lit} can reach Array.fromAsync"));
         }
         if new_class_name_context(before)
             && !declares_constructor(lit)
@@ -762,6 +771,16 @@ mod tests {
     }
 
     #[test]
+    fn array_from_async_reached_by_name_keeps_the_loop() {
+        let named = r#"Module { init: [Expr(IndexGet { object: LocalGet(0), index: String("fromAsync") })] }"#;
+        assert!(why_module_not_synchronous(named).is_some());
+        let array = r#"Module { init: [Expr(PropertyGet { object: GlobalGet(0), property: "Array", byte_offset: 0 })] }"#;
+        assert_eq!(why_module_not_synchronous(array), None);
+        // `Array[k]` can spell the name at run time.
+        assert!(why_module_not_synchronous_with(array, true, &|_| false).is_some());
+    }
+
+    #[test]
     fn a_class_constructor_name_is_structure() {
         let hir = r#"Module { classes: [Class { constructor: Some(Function { id: 3, name: "constructor", is_async: false }) }] }"#;
         assert_eq!(why_module_not_synchronous(hir), None);
@@ -843,11 +862,11 @@ mod tests {
         let declares = |name: &str| name == "Stack" || name == "__AnonShape_1";
         for class in ["Stack", "__AnonShape_1"] {
             assert_eq!(
-                why_module_not_synchronous_with(&new(class), &declares),
+                why_module_not_synchronous_with(&new(class), false, &declares),
                 None
             );
         }
-        assert!(why_module_not_synchronous_with(&new("Promise"), &declares).is_some());
+        assert!(why_module_not_synchronous_with(&new("Promise"), false, &declares).is_some());
         // The class of another construct is not a constructor read.
         let brand = r#"Module { init: [Expr(PrivateBrandCheck { class_name: "Promise", object: LocalGet(0) })] }"#;
         assert_eq!(why_module_not_synchronous(brand), None);
@@ -872,7 +891,9 @@ mod tests {
         module.init = vec![new("Imported"), new("Promise")];
         let verdict = |module: &Module| {
             let declared = declared_constructor_names(module);
-            why_module_not_synchronous_with(&format!("{module:?}"), &|name| declared.contains(name))
+            why_module_not_synchronous_with(&format!("{module:?}"), false, &|name| {
+                declared.contains(name)
+            })
         };
         assert_eq!(verdict(&module), Some("constructor Imported".into()));
         let import = |type_only: bool| Import {

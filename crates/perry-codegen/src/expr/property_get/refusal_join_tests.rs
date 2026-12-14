@@ -272,11 +272,14 @@ fn shared_refusal_keeps_collection_and_binding_probe_semantics() {
 /// size load has no other way in.
 #[test]
 fn collection_size_storage_answer_requires_the_intrinsic_chain() {
-    for target in [
+    // wasm32 is the one 32-bit layout codegen emits, and only with its feature.
+    let wasm = cfg!(feature = "target-wasi").then_some("wasm32-wasip1");
+    let lp64 = [
         "x86_64-unknown-linux-gnu",
         "aarch64-apple-darwin",
         "x86_64-pc-windows-msvc",
-    ] {
+    ];
+    for target in lp64.into_iter().chain(wasm) {
         let ir = emit(&["size"], false, target);
         let b = blocks(&ir);
         let (_, kind) = block(&b, "pget.collection_kind.");
@@ -290,23 +293,23 @@ fn collection_size_storage_answer_requires_the_intrinsic_chain() {
             names(kind_exit, meta_label) && names(kind_exit, other_label),
             "{target}: the kind test reaches the meta test or the probe: {kind:?}"
         );
-        let meta_offset = format!(
-            "i64 {}, i64 {}",
-            super::super::generic_dispatch::MAP_HEADER_META_OFFSET,
-            super::super::generic_dispatch::SET_HEADER_META_OFFSET
-        );
+        let ilp32 = crate::target_layout::target_is_ilp32(target);
+        let (map_meta, set_meta) = super::super::generic_dispatch::collection_meta_offsets(ilp32);
+        let meta_offset = format!("i64 {map_meta}, i64 {set_meta}");
         assert!(
             meta.iter()
                 .any(|l| l.contains("select i1") && l.contains(&meta_offset)),
             "{target}: the meta word is the kind's: {meta:?}"
         );
+        // `meta` is a pointer, so its load is as wide as the target's.
+        let width = if ilp32 { "i32" } else { "i64" };
         assert!(
-            meta.iter().any(|l| l.contains("load i64")),
+            meta.iter().any(|l| l.contains(&format!("load {width}"))),
             "{target}: {meta:?}"
         );
         assert!(meta
             .iter()
-            .any(|l| l.contains("icmp eq i64") && l.ends_with(", 0")));
+            .any(|l| l.contains(&format!("icmp eq {width}")) && l.ends_with(", 0")));
         let meta_exit = meta.last().unwrap();
         assert!(
             names(meta_exit, intrinsic_label) && names(meta_exit, other_label),
@@ -340,18 +343,23 @@ fn collection_size_storage_answer_requires_the_intrinsic_chain() {
 /// pins with `offset_of!` (a reorder there must not leave these stale).
 #[test]
 fn collection_meta_offsets_match_the_runtime() {
-    fn pinned(src: &str, needle: &str) -> String {
-        let rest = src.split_once(needle).expect(needle).1;
-        rest.chars().take_while(char::is_ascii_digit).collect()
+    // Each runtime header asserts its 64-bit offset first, then its 32-bit one.
+    fn pinned(src: &str, needle: &str) -> Vec<String> {
+        src.split(needle)
+            .skip(1)
+            .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect())
+            .collect()
     }
     let map = include_str!("../../../../perry-runtime/src/map.rs");
     let set = include_str!("../../../../perry-runtime/src/set.rs");
+    let (map64, set64) = super::super::generic_dispatch::collection_meta_offsets(false);
+    let (map32, set32) = super::super::generic_dispatch::collection_meta_offsets(true);
     assert_eq!(
-        super::super::generic_dispatch::MAP_HEADER_META_OFFSET,
-        pinned(map, "offset_of!(MapHeader, meta) == ")
+        pinned(map, "offset_of!(MapHeader, meta) == "),
+        [map64, map32]
     );
     assert_eq!(
-        super::super::generic_dispatch::SET_HEADER_META_OFFSET,
-        pinned(set, "offset_of!(SetHeader, meta) == ")
+        pinned(set, "offset_of!(SetHeader, meta) == "),
+        [set64, set32]
     );
 }

@@ -3,10 +3,68 @@
 // a request to one descriptor and reads the reply from it.
 const PAGE_FD = 0x70657272;
 
+// `answer` returns a request's reply, or null when this host does not serve it.
+// The program then reads the reply in pieces.
+function replyChannel(answer) {
+    let reply = new Uint8Array(0);
+    return {
+        write(request) {
+            const data = answer(request);
+            if (data) reply = data;
+            return Boolean(data);
+        },
+        read(into) {
+            const n = Math.min(into.length, reply.length);
+            into.set(reply.subarray(0, n));
+            reply = reply.subarray(n);
+            return n;
+        },
+    };
+}
+
+function zoneName() {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function zoneOffset(data) {
+    const ms = Number(new DataView(data.buffer, data.byteOffset).getBigInt64(0, true)) * 1000;
+    let date = new Date(ms), seconds;
+    if (data[8]) {
+        // `ms` is a wall clock: read its fields back as local time.
+        const wall = date;
+        date = new Date(2000, 0, 1);
+        date.setFullYear(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate());
+        date.setHours(wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds());
+        seconds = (ms - date.getTime()) / 1000;
+    } else {
+        // From the calendar fields: `getTimezoneOffset` drops the seconds that
+        // historical zones have.
+        const wall = new Date(0);
+        wall.setUTCFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+        wall.setUTCHours(date.getHours(), date.getMinutes(), date.getSeconds());
+        seconds = (wall.getTime() - ms) / 1000;
+    }
+    return new Uint8Array(new Int32Array([seconds]).buffer);
+}
+
+// Node has no page, but its time zone is still the host's. Every other request
+// is refused, as on a host with no channel at all. The environment carries `TZ`
+// only when the host set it.
+function createZoneHost() {
+    const zone = {
+        1: zoneOffset,
+        19: () => new TextEncoder().encode(zoneName()),
+    };
+    return {
+        environment: () => process.env.TZ === undefined ? [] : ["TZ=" + process.env.TZ],
+        ...replyChannel(request => zone[request[0]]?.(request.subarray(1)) ?? null),
+    };
+}
+
 function createPageHost() {
     const encoder = new TextEncoder(), decoder = new TextDecoder();
     const requests = new Map();
-    let events = [], waiting = [], reply = new Uint8Array(0);
+    let events = [], waiting = [];
 
     const u32 = n => new Uint8Array([n, n >>> 8, n >>> 16, n >>> 24]);
     const string = value => {
@@ -32,22 +90,6 @@ function createPageHost() {
             return data.subarray(at, at += length);
         };
         return { next, bytes, text: () => decoder.decode(bytes()), byte: () => data[at++], rest: () => data.slice(at) };
-    }
-
-    function zoneOffset(data) {
-        const ms = Number(new DataView(data.buffer, data.byteOffset).getBigInt64(0, true)) * 1000;
-        let date = new Date(ms), seconds;
-        if (data[8]) {
-            // `ms` is a wall clock: read its fields back as local time.
-            const wall = date;
-            date = new Date(2000, 0, 1);
-            date.setFullYear(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate());
-            date.setHours(wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds());
-            seconds = (ms - date.getTime()) / 1000;
-        } else {
-            seconds = -date.getTimezoneOffset() * 60;
-        }
-        return u32(seconds | 0);
     }
 
     function push(id, kind, parts) {
@@ -155,19 +197,8 @@ function createPageHost() {
     const host = {
         ready,
         onEvent: null,
-        environment: () => [
-            "TZ=" + Intl.DateTimeFormat().resolvedOptions().timeZone,
-            "LANG=" + navigator.language,
-        ],
-        write(request) {
-            reply = operations[request[0]]?.(request.subarray(1)) ?? new Uint8Array(0);
-        },
-        read(into) {
-            const n = Math.min(into.length, reply.length);
-            into.set(reply.subarray(0, n));
-            reply = reply.subarray(n);
-            return n;
-        },
+        environment: () => ["TZ=" + zoneName(), "LANG=" + navigator.language],
+        ...replyChannel(request => operations[request[0]]?.(request.subarray(1)) ?? new Uint8Array(0)),
         pending: () => requests.size > 0 || events.length > 0,
         queued: () => events.length > 0,
         arrival: () => new Promise(resolve => waiting.push(resolve)),

@@ -49,8 +49,28 @@ pub(crate) fn local_wall_clock_to_utc(local_ms: f64) -> f64 {
     if let Some(offset) = native_zone_offset("", local_secs, true) {
         return local_ms - offset as f64 * 1000.0;
     }
-    let offset = timestamp_to_local_components_platform(local_secs).6;
-    local_ms - offset as f64 * 1000.0
+    local_ms - platform_wall_clock_offset(local_secs) as f64 * 1000.0
+}
+
+/// The platform's libc only converts instants, so try the offsets in force a
+/// day either side of the wall clock and keep the one that maps back onto it.
+fn platform_wall_clock_offset(local_secs: i64) -> i64 {
+    let offset_at = |secs: i64| timestamp_to_local_components_platform(secs).6;
+    let mut day_before = local_secs.saturating_sub(86_400);
+    // The UCRT refuses instants before 1970 and would report UTC for them.
+    if cfg!(windows) && local_secs >= 0 {
+        day_before = day_before.max(0);
+    }
+    let former = offset_at(day_before);
+    let latter = offset_at(local_secs.saturating_add(86_400));
+    if former != latter
+        && offset_at(local_secs.saturating_sub(former)) != former
+        && offset_at(local_secs.saturating_sub(latter)) == latter
+    {
+        latter
+    } else {
+        former
+    }
 }
 /// Convert a UTC timestamp (seconds) to local-time components.
 /// Returns (year, month [1-12], day, hour, minute, second, tz_offset_seconds).
@@ -197,6 +217,14 @@ pub fn host_time_zone_name() -> &'static str {
                         }
                         return s.to_string();
                     }
+                }
+                // WASI has no `/etc/localtime`: the host that serves the
+                // offsets names the zone.
+                #[cfg(target_os = "wasi")]
+                if let Some(name) = crate::web_host::call(crate::web_host::TIME_ZONE_NAME, &[])
+                    .filter(|name| !name.is_empty())
+                {
+                    return String::from_utf8_lossy(&name).into_owned();
                 }
                 #[cfg(unix)]
                 {
