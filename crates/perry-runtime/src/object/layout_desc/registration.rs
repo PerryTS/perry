@@ -560,17 +560,15 @@ unsafe fn install_desc_record(
 /// prototype family, a function constructor, a null-linked class family:
 /// those draw or allocate their id).
 fn requested_proto_id(d: &PerryLayoutDesc) -> Option<u64> {
-    let class_family = d.class_id != 0;
-    let proto_id = match d.proto.addr() {
-        3 => super::super::shapes::PROTO_ID_DEFAULT,
-        1 => super::super::shapes::PROTO_ID_NULL,
-        _ if class_family => super::super::shapes::class_proto_id(d.class_id),
-        0 => super::super::shapes::PROTO_ID_DEFAULT,
-        _ => return None,
-    };
-    (proto_id == super::super::shapes::PROTO_ID_DEFAULT
-        || (class_family && proto_id != super::super::shapes::PROTO_ID_NULL))
-        .then_some(proto_id)
+    match crate::codegen_abi::section_proto_link(d.proto.addr(), d.class_id != 0)? {
+        crate::codegen_abi::SectionProtoLink::Default => {
+            Some(super::super::shapes::PROTO_ID_DEFAULT)
+        }
+        crate::codegen_abi::SectionProtoLink::Class => {
+            Some(super::super::shapes::class_proto_id(d.class_id))
+                .filter(|&id| id != super::super::shapes::PROTO_ID_NULL)
+        }
+    }
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): install the startup descriptors that are

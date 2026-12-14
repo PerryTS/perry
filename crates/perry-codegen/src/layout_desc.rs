@@ -924,23 +924,30 @@ fn declared_proto_tag(class: &perry_hir::Class) -> u8 {
     }
 }
 
-/// One descriptor plus its keys and index tables. `keys` is the key sequence
-/// in enumeration order with each key's slot.
+/// R-STATIC-BAND S3 (R-DESC-ROW): a descriptor the startup walk installs at
+/// its section-position identity (the walked section, a carried word, no
+/// static identity, a prototype link `perry_abi::section_proto_link`
+/// accepts) whose key list is an image list of string atoms is a band row:
+/// the births pre-pass reports its key tuples, the seed unit lays its list
+/// out as band nodes. Every other descriptor (uncarried words the walk
+/// skips, null or family prototype links, literal first-birth families,
+/// symbol keys, seeded identities) has no row.
 #[allow(clippy::too_many_arguments)]
-/// R-STATIC-BAND S3 (R-DESC-ROW): a startup descriptor (the walked section,
-/// no static identity) whose key list is an image list of string atoms is a
-/// band row candidate: the births pre-pass reports its key tuples, the seed
-/// unit lays its list out as band nodes. Every other descriptor (literal
-/// first-birth families, symbol keys, seeded identities) stays computed.
 fn note_desc_band_row(
     triple: &str,
     sect: &str,
     desc_name: &str,
     image_keys: &str,
     identity: u32,
+    carried: bool,
+    proto: Option<(u64, bool)>,
     keys: Vec<(String, u64, u8, u32)>,
 ) {
     if identity != 0
+        || !carried
+        || !proto.is_some_and(|(tag, class_family)| {
+            perry_abi::section_proto_link(tag as usize, class_family).is_some()
+        })
         || image_keys == "null"
         || keys.is_empty()
         || sect
@@ -964,6 +971,9 @@ fn note_desc_band_row(
     });
 }
 
+/// One descriptor plus its keys and index tables. `keys` is the key sequence
+/// in enumeration order with each key's slot.
+#[allow(clippy::too_many_arguments)]
 fn emit_desc(
     llmod: &mut LlModule,
     sect: &str,
@@ -1057,7 +1067,16 @@ fn emit_desc(
         &key_tuples,
         &desc_name,
     );
-    note_desc_band_row(&triple, sect, desc_name, &image_keys, 0, key_tuples);
+    note_desc_band_row(
+        &triple,
+        sect,
+        desc_name,
+        &image_keys,
+        0,
+        true,
+        Some((proto as u64, class.0 != 0)),
+        key_tuples,
+    );
     llmod.insert_raw_global(mark, format!(
         "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 0, ptr inttoptr (i64 {} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 {}, i32 {}, ptr {methods}, i32 0, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
         word as i32,
@@ -1714,7 +1733,16 @@ fn emit_descriptor(
             &key_tuples,
             &desc_name,
         );
-        note_desc_band_row(&triple, sect, desc_name, &image_keys, identity, key_tuples);
+        note_desc_band_row(
+            &triple,
+            sect,
+            desc_name,
+            &image_keys,
+            identity,
+            layout_id != 0,
+            proto.parse::<u64>().ok().map(|tag| (tag, false)),
+            key_tuples,
+        );
         llmod.insert_raw_global(mark, format!(
             "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 {}, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
             word as i32,
