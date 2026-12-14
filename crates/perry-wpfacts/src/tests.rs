@@ -364,6 +364,7 @@ mod proxy_late_site;
 mod proxy_new_value;
 mod proxy_receiver;
 mod psym_absent;
+mod pts_radix_sort;
 mod pure_reads;
 mod px1;
 mod pxtrap;
