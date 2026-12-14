@@ -141,6 +141,81 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
     },
   ];
 
+  // A Rust slice of f64, valid only during the import.
+  const readNumbers = (pointer, count) =>
+    Array.from(new Float64Array(getMemory().buffer, pointer >>> 0, count >>> 0));
+
+  // A canvas draws in CSS pixels on a backing store at the screen's density.
+  const contexts = new WeakMap();
+  function context2d(canvas) {
+    let context = contexts.get(canvas);
+    if (!context) {
+      const ratio = globalThis.devicePixelRatio || 1;
+      canvas.width *= ratio;
+      canvas.height *= ratio;
+      context = canvas.getContext("2d");
+      context.scale(ratio, ratio);
+      contexts.set(canvas, context);
+    }
+    return context;
+  }
+
+  async function loadImage(node, url) {
+    const image = document.createElement("img");
+    image.src = url;
+    try { await image.decode(); } catch { return 0; }
+    uiHandles.set(node, image);
+    return 1;
+  }
+
+  // A camera's pending or live stream; stopping drops the request too.
+  const cameras = new WeakMap();
+  async function camera(video, action) {
+    if (action === 2) return video.pause();
+    if (action === 3) return video.play().catch(() => {});
+    if (action === 0) {
+      cameras.delete(video);
+      for (const track of video.srcObject?.getTracks() ?? []) track.stop();
+      video.srcObject = null;
+      return;
+    }
+    if (cameras.has(video)) return;
+    const request = {};
+    cameras.set(video, request);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      if (cameras.get(video) !== request) {
+        for (const track of stream.getTracks()) track.stop();
+        return;
+      }
+      // The attribute does not mute a video that is not parsed from HTML.
+      video.muted = true;
+      video.srcObject = stream;
+      await video.play();
+    } catch (error) {
+      if (cameras.get(video) === request) cameras.delete(video);
+      console.warn(`cameraStart: ${error.message}`);
+    }
+  }
+
+  // The frame pixel that `object-fit: cover` shows at (x, y) of the view.
+  let sampler;
+  function sampleColor(video, x, y) {
+    const { videoWidth: width, videoHeight: height, clientWidth, clientHeight } = video;
+    if (!width || !height || !(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return -1;
+    const scale = Math.max(clientWidth / width, clientHeight / height) || 1;
+    const at = (position, view, frame) =>
+      Math.min(frame - 1, Math.max(0, Math.floor((position * view - (view - frame * scale) / 2) / scale)));
+    sampler ??= Object.assign(document.createElement("canvas"), { width: 1, height: 1 })
+      .getContext("2d", { willReadFrequently: true });
+    sampler.drawImage(video, at(x, clientWidth || width, width), at(y, clientHeight || height, height), 1, 1, 0, 0, 1, 1);
+    const [r, g, b] = sampler.getImageData(0, 0, 1, 1).data;
+    return r * 65536 + g * 256 + b;
+  }
+
+  // Perry's modifier bits.
+  const modifiers = event => event.metaKey | event.shiftKey << 1 | event.altKey << 2 | event.ctrlKey << 3;
+
   // perry-dispatch's Text, textSetString and widgetAddChild take raw Str
   // pointers and Widget handles. Native lowering expands App and stacks
   // into positional calls, not the legacy options/children forms.
@@ -323,8 +398,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
     perry_dom_on_keys(listener) {
       const invoke = listen(listener, "Key");
       for (const phase of ["down", "up"]) document.addEventListener("key" + phase, event => {
-        const modifiers = event.metaKey | event.shiftKey << 1 | event.altKey << 2 | event.ctrlKey << 3;
-        invoke(`${phase} ${event.code} ${modifiers} ${Number(event.repeat)}`);
+        invoke(`${phase} ${event.code} ${modifiers(event)} ${Number(event.repeat)}`);
       });
     },
     perry_dom_focus(node, focus) {
@@ -338,6 +412,74 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
     // Without JSPI the host refuses to start the program before any import runs.
     perry_dom_clipboard_read: WebAssembly.Suspending
       ? new WebAssembly.Suspending(readClipboard) : () => -1,
+    perry_dom_canvas(node, name, nameLength, text, textLength, args, count) {
+      const element = uiGet(node);
+      if (!element) return;
+      const context = context2d(element), member = readSlice(name, nameLength);
+      const string = readSlice(text, textLength), numbers = readNumbers(args, count);
+      if (typeof context[member] !== "function") context[member] = count ? numbers[0] : string;
+      else if (textLength) context[member](string, ...numbers);
+      else context[member](...numbers);
+    },
+    perry_dom_canvas_gradient(node, args, count, colors, colorsLength) {
+      const element = uiGet(node);
+      if (!element) return;
+      const context = context2d(element);
+      const [x0, y0, x1, y1, ...points] = readNumbers(args, count);
+      const gradient = context.createLinearGradient(x0, y0, x1, y1);
+      readSlice(colors, colorsLength).split(";").forEach((color, stop) => gradient.addColorStop(stop, color));
+      // A separate path: the context's current one stays as the program left it.
+      const area = new Path2D();
+      for (let i = 0; i < points.length; i += 2) area.lineTo(points[i], points[i + 1]);
+      context.save();
+      context.fillStyle = gradient;
+      context.fill(area);
+      context.restore();
+    },
+    perry_dom_canvas_image(node, image, args, count) {
+      const element = uiGet(node), source = uiGet(image);
+      if (element && source) context2d(element).drawImage(source, ...readNumbers(args, count));
+    },
+    perry_dom_load_image: WebAssembly.Suspending
+      ? new WebAssembly.Suspending((node, url, length) => loadImage(node, readSlice(url, length)))
+      : () => 0,
+    perry_dom_on_pick(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const invoke = listen(listener, "Table");
+      element.addEventListener("click", event => {
+        // A control inside a cell keeps its click.
+        if (event.target.closest("button,input,select,textarea,a")) return;
+        const picked = event.target.closest("[data-perry-pick]");
+        if (!picked || !element.contains(picked)) return;
+        element.focus({ preventScroll: true });
+        invoke(`${picked.dataset.perryPick} ${modifiers(event)}`);
+      });
+      element.addEventListener("keydown", event => {
+        if (event.target !== element || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+        event.preventDefault();
+        invoke(`${event.key} ${modifiers(event)}`);
+      });
+      // A shift-click would otherwise select the text of the rows.
+      element.addEventListener("mousedown", event => { if (event.shiftKey) event.preventDefault(); });
+    },
+    perry_dom_camera(node, action) {
+      const video = uiGet(node);
+      if (video) camera(video, action);
+    },
+    perry_dom_camera_sample(node, x, y) {
+      const video = uiGet(node);
+      return video ? sampleColor(video, x, y) : -1;
+    },
+    perry_dom_on_tap(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const invoke = listen(listener, "Camera");
+      element.addEventListener("click", event => {
+        const box = element.getBoundingClientRect();
+        invoke(`${(event.clientX - box.left) / box.width} ${(event.clientY - box.top) / box.height}`);
+      });
+    },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_dom_listen(node, kind, listener) {
       const listened = listenerKinds[kind];

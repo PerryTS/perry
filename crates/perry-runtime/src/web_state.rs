@@ -7,7 +7,8 @@ use std::rc::Rc;
 #[cfg(test)]
 mod tests;
 
-type Callback = Rc<Cell<f64>>;
+/// A rooted closure: the collector rewrites the cell while anything else holds it.
+pub(crate) type Callback = Rc<Cell<f64>>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Control {
@@ -22,6 +23,10 @@ pub(crate) enum Control {
     },
     /// The document's raw key events, which have no callback of their own.
     Keys,
+    /// A table's or camera's picks, which have no callback of their own either.
+    Widget {
+        widget: i64,
+    },
 }
 
 #[derive(Default)]
@@ -225,6 +230,15 @@ pub(crate) fn listener(control: Control) -> i32 {
     })
 }
 
+/// Roots a closure the runtime calls itself, for as long as the slot is held.
+pub(crate) fn slot(callback: f64) -> Option<Callback> {
+    if !is_callback(callback) {
+        return None;
+    }
+    register();
+    Some(with_registry_mut(|ui| ui.retain(callback)))
+}
+
 pub(crate) fn callback(id: i32) -> Option<f64> {
     lookup(id).map(|(_, callback)| callback)
 }
@@ -298,6 +312,10 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
         Control::Text { widget } => widget,
         Control::Keys => {
             crate::web_ui::events::on_key(typed);
+            return 1;
+        }
+        Control::Widget { widget } => {
+            crate::web_ui::on_widget_event(widget, typed);
             return 1;
         }
         _ => return 0,

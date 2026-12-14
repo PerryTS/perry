@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { after, before, describe } from "node:test";
 
 // require, not import: NODE_PATH can then supply an install outside the worktree.
@@ -124,8 +125,8 @@ export function eachEngine(body) {
 /** Waits until `read()` returns `expected`, then asserts it. */
 export async function until(read, expected, timeout = 10000) {
     const deadline = Date.now() + timeout;
-    while (read() !== expected && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
-    assert.equal(read(), expected);
+    while (!isDeepStrictEqual(await read(), expected) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+    assert.deepStrictEqual(await read(), expected);
 }
 
 /** Ends the program as closing the tab would, and waits for its exit status. */

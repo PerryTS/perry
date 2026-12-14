@@ -76,6 +76,7 @@ unchanged afterwards.
 | Platform | Implementation | Status |
 |----------|---------------|--------|
 | Web | HTML5 Canvas | Wired |
+| web-runtime | HTML5 Canvas; round path caps and joins as on macOS and Linux; `loadImage` suspends until the image decodes | Wired |
 | WASM | HTML5 Canvas via JS bridge | Wired |
 | macOS | Core Graphics (CGContext) | Wired |
 | iOS, tvOS, visionOS | Core Graphics (CGContext) | Wired |

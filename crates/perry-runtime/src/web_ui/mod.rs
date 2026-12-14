@@ -8,8 +8,11 @@ use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+mod camera;
+mod canvas;
 mod dom;
 pub(crate) mod events;
+mod table;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +101,13 @@ fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
     }
     // SAFETY: every `write` here is a host call, which cannot reenter the guest.
     unsafe { text.with_string_bytes(write) };
+}
+
+/// A table or camera reports what was picked inside it as text.
+pub(crate) fn on_widget_event(widget: i64, event: &str) {
+    if !table::on_event(widget, event) {
+        camera::on_tap(widget, event);
+    }
 }
 
 /// A widget that reports to a guest callback.

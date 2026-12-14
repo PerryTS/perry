@@ -128,7 +128,8 @@ separately. Rust owns State and sends updated text through
 ## DOM primitives
 
 web-runtime writes its Rust widgets to the DOM through these imports. Only
-`perry_dom_get_property` and `perry_dom_clipboard_read` return a value:
+`perry_dom_get_property`, `perry_dom_clipboard_read`, `perry_dom_load_image` and
+`perry_dom_camera_sample` return a value:
 
 | Import | Effect |
 |---|---|
@@ -148,6 +149,12 @@ web-runtime writes its Rust widgets to the DOM through these imports. Only
 | `perry_dom_on_keys(listener)` | Passes every key event of the document as text. |
 | `perry_dom_focus(node, focus)` | Focuses or blurs; node 0 blurs the focused element. |
 | `perry_dom_clipboard_write(text)` | Writes the clipboard. |
+| `perry_dom_canvas(node, name, text, args)` | Calls a 2D context method, or assigns the property. The backing store follows the screen's density. |
+| `perry_dom_canvas_gradient(node, args, colors)`, `perry_dom_canvas_image(node, image, args)` | Fills a polygon with a linear gradient; draws an image. |
+| `perry_dom_load_image(node, url)` | Suspends until the image decodes; 0 when it cannot. |
+| `perry_dom_on_pick(node, listener)` | Passes clicks in `data-perry-pick` elements and up and down arrow keys as text. |
+| `perry_dom_camera(node, action)`, `perry_dom_camera_sample(node, x, y)` | Stops, starts, pauses or resumes a `getUserMedia` stream; reads one pixel of it. |
+| `perry_dom_on_tap(node, listener)` | Passes the normalized position of each click as text. |
 
 `perry_dom_clipboard_read()` suspends the guest, lends the text through
 `perry_web_input_reserve` and returns its length, or -1.
@@ -156,7 +163,7 @@ web-runtime writes its Rust widgets to the DOM through these imports. Only
 a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
 Rust also builds stacks and appends nodes with the `perry_ui_vstack_create`,
 `perry_ui_hstack_create` and `perry_ui_widget_add_child` imports. Rust allocates
-node IDs from 2^30 and the host stores the element in the `ui_dom.js` handle
+node IDs from 2^16, inside the small-handle band, and the host stores the element in the `ui_dom.js` handle
 table, so the shared style and child functions accept these widgets too.
 
 Widget behavior is in `crates/perry-runtime/src/web_ui/mod.rs`, written against
