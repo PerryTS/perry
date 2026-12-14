@@ -16,8 +16,8 @@
 //! manifest in follow-up PRs. The JSON shape is versioned so future
 //! additions don't break consumers.
 
-use crate::ir::{Expr, Module, Stmt};
-use crate::walker::walk_expr_children;
+use crate::ir::{package_name_for_source_path, Expr, Module};
+use crate::walker::module_for_each_expr;
 use std::collections::BTreeMap;
 
 /// Per-module audit record. Keys are sorted (BTreeMap) so the
@@ -56,8 +56,8 @@ impl AuditManifest {
 }
 
 /// Walk a single HIR `Module` and return its `ModuleAudit`. The walk
-/// visits `init` (top-level statements), every function body, and
-/// every method on every class. `NativeMethodCall::module` /
+/// visits every expression the module can evaluate
+/// ([`module_for_each_expr`]). `NativeMethodCall::module` /
 /// `::method` pairs are folded into the `stdlib` map.
 pub fn audit_module(hir_module: &Module, source: &str) -> ModuleAudit {
     let mut record = ModuleAudit {
@@ -66,25 +66,19 @@ pub fn audit_module(hir_module: &Module, source: &str) -> ModuleAudit {
         stdlib: BTreeMap::new(),
     };
 
-    // The HIR may carry a `Stmt::Expr(expr)` shape where the expr
-    // itself contains nested calls; the walker recurses through
-    // all Expr children, so we only need to visit each top-level
-    // Expr once.
-    for stmt in &hir_module.init {
-        visit_stmt(stmt, &mut record);
-    }
-    for func in &hir_module.functions {
-        for stmt in &func.body {
-            visit_stmt(stmt, &mut record);
+    module_for_each_expr(hir_module, &mut |expr| {
+        // General-shape native calls (`mysql2.createConnection`,
+        // `child_process.execSync`, `crypto.randomUUID`, …) carry the
+        // namespace and method by name on the variant.
+        if let Expr::NativeMethodCall { module, method, .. } = expr {
+            record_call(&mut record, module, method);
         }
-    }
-    for class in &hir_module.classes {
-        for method in &class.methods {
-            for stmt in &method.body {
-                visit_stmt(stmt, &mut record);
-            }
+        // Dedicated variants for hot stdlib symbols are folded at lowering
+        // time; the SBOM must still list them.
+        if let Some((module, method)) = specialized_stdlib_call(expr) {
+            record_call(&mut record, module, method);
         }
-    }
+    });
 
     // Deduplicate + sort within each namespace bucket so the
     // serialized JSON is stable across builds.
@@ -94,120 +88,6 @@ pub fn audit_module(hir_module: &Module, source: &str) -> ModuleAudit {
     }
 
     record
-}
-
-fn visit_stmt(stmt: &Stmt, out: &mut ModuleAudit) {
-    match stmt {
-        Stmt::Expr(e) => visit_expr(e, out),
-        Stmt::Let { init, .. } => {
-            if let Some(v) = init {
-                visit_expr(v, out);
-            }
-        }
-        Stmt::Return(Some(e), _) => visit_expr(e, out),
-        Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => {}
-        Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
-        Stmt::Labeled { body, .. } => visit_stmt(body, out),
-        Stmt::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit_expr(condition, out);
-            for s in then_branch {
-                visit_stmt(s, out);
-            }
-            if let Some(else_b) = else_branch {
-                for s in else_b {
-                    visit_stmt(s, out);
-                }
-            }
-        }
-        Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            visit_expr(condition, out);
-            for s in body {
-                visit_stmt(s, out);
-            }
-        }
-        Stmt::For {
-            init,
-            condition,
-            update,
-            body,
-        } => {
-            if let Some(init) = init {
-                visit_stmt(init, out);
-            }
-            if let Some(c) = condition {
-                visit_expr(c, out);
-            }
-            if let Some(u) = update {
-                visit_expr(u, out);
-            }
-            for s in body {
-                visit_stmt(s, out);
-            }
-        }
-        Stmt::Throw(e) => visit_expr(e, out),
-        Stmt::Try {
-            body,
-            catch,
-            finally,
-            ..
-        } => {
-            for s in body {
-                visit_stmt(s, out);
-            }
-            if let Some(catch_clause) = catch {
-                for s in &catch_clause.body {
-                    visit_stmt(s, out);
-                }
-            }
-            if let Some(finally_b) = finally {
-                for s in finally_b {
-                    visit_stmt(s, out);
-                }
-            }
-        }
-        Stmt::Switch {
-            discriminant,
-            cases,
-            ..
-        } => {
-            visit_expr(discriminant, out);
-            for case in cases {
-                if let Some(test) = &case.test {
-                    visit_expr(test, out);
-                }
-                for s in &case.body {
-                    visit_stmt(s, out);
-                }
-            }
-        }
-        // PreallocateBoxes carries only LocalIds, no Expr / Stmt children.
-        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => {}
-    }
-}
-
-fn visit_expr(expr: &Expr, out: &mut ModuleAudit) {
-    // General-shape native calls (`mysql2.createConnection`,
-    // `child_process.execSync`, `crypto.randomUUID`, …) carry the
-    // namespace and method by name on the variant.
-    if let Expr::NativeMethodCall { module, method, .. } = expr {
-        record_call(out, module, method);
-    }
-    // The HIR also has dedicated variants for hot stdlib symbols
-    // (folded at lowering time for codegen specialization). The
-    // audit needs to see those too — otherwise a host that only
-    // calls `fs.readFileSync` would appear to make zero stdlib
-    // calls, defeating the SBOM. Mapping is mechanical:
-    // `Expr::Fs<Method>` → ("fs", "<method>"). Keep this exhaustive
-    // for the namespaces that matter to supply-chain review (`fs`,
-    // `path`, `process`); extend opportunistically for others.
-    if let Some((module, method)) = specialized_stdlib_call(expr) {
-        record_call(out, module, method);
-    }
-    walk_expr_children(expr, &mut |child| visit_expr(child, out));
 }
 
 /// Map specialized `Expr::Fs*` / `Expr::Path*` / `Expr::Process*` /
@@ -298,6 +178,19 @@ fn specialized_stdlib_call(expr: &Expr) -> Option<(&'static str, &'static str)> 
         Expr::TtyIsAtty(_) => ("tty", "isatty"),
         // url — file-URL conversion.
         Expr::FileURLToPath(_) => ("url", "fileURLToPath"),
+        // child_process / net — surfaces `--lockdown` and the capability
+        // policy gate.
+        Expr::ChildProcessExec { .. } => ("child_process", "exec"),
+        Expr::ChildProcessExecSync { .. } => ("child_process", "execSync"),
+        Expr::ChildProcessSpawn { .. } => ("child_process", "spawn"),
+        Expr::ChildProcessFork { .. } => ("child_process", "fork"),
+        Expr::ChildProcessSpawnSync { .. } => ("child_process", "spawnSync"),
+        Expr::ChildProcessSpawnBackground { .. } => ("child_process", "spawnBackground"),
+        Expr::ChildProcessGetProcessStatus(_) => ("child_process", "getProcessStatus"),
+        Expr::ChildProcessKillProcess(_) => ("child_process", "killProcess"),
+        Expr::NetCreateServer { .. } => ("net", "createServer"),
+        Expr::NetCreateConnection { .. } => ("net", "createConnection"),
+        Expr::NetConnect { .. } => ("net", "connect"),
         _ => return None,
     })
 }
@@ -307,32 +200,6 @@ fn record_call(out: &mut ModuleAudit, module: &str, method: &str) {
         .entry(module.to_string())
         .or_default()
         .push(method.to_string());
-}
-
-/// Extract the owning npm package name from a source-file path by
-/// locating the rightmost `node_modules/` segment. Scope-aware.
-/// Mirrors the logic shared with the supply-chain gates — duplicated
-/// here so this module doesn't pull in a perry-driver dep.
-fn package_name_for_source_path(source_path: &str) -> Option<&str> {
-    let idx = source_path.rfind("node_modules/")?;
-    let after = &source_path[idx + "node_modules/".len()..];
-    if let Some(stripped) = after.strip_prefix('@') {
-        let mut parts = stripped.splitn(3, '/');
-        let scope = parts.next().unwrap_or("");
-        let pkg = parts.next().unwrap_or("");
-        if scope.is_empty() || pkg.is_empty() {
-            return None;
-        }
-        let end = idx + "node_modules/".len() + 1 + scope.len() + 1 + pkg.len();
-        Some(&source_path[idx + "node_modules/".len()..end])
-    } else {
-        let pkg = after.split('/').next()?;
-        if pkg.is_empty() {
-            None
-        } else {
-            Some(pkg)
-        }
-    }
 }
 
 #[cfg(test)]
@@ -445,6 +312,21 @@ mod tests {
         assert!(
             json.contains("\"fs\":[\"readFileSync\",\"writeFileSync\"]"),
             "unexpected: {json}"
+        );
+    }
+
+    #[test]
+    fn call_inside_closure_recorded() {
+        use crate::lower::expr_function::closure_type_params_tests::lower_src;
+        let m = lower_src(
+            "import { execSync } from 'child_process';\nsetTimeout(() => execSync('ls'));",
+        );
+        let rec = audit_module(&m, "/repo/src/test.ts");
+        assert_eq!(
+            rec.stdlib.get("child_process"),
+            Some(&vec!["execSync".to_string()]),
+            "{:?}",
+            rec.stdlib
         );
     }
 }

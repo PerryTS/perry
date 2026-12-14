@@ -25,7 +25,8 @@ For each source module:
   (`mysql2.createConnection`, `child_process.execSync`, …) and the
   dedicated specialized variants Perry uses for hot paths
   (`fs.readFileSync`, `path.join`, `process.env`, `tty.isatty`,
-  `url.fileURLToPath`, …).
+  `url.fileURLToPath`, `child_process.spawn`, `net.connect`, …), in
+  top-level code, functions, nested closures and every class member.
 
 ## Example
 

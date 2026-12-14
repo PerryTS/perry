@@ -38,8 +38,8 @@
 //!   (correct for the common case where deps live under
 //!   `node_modules/<pkg>/`).
 
-use crate::ir::{Expr, Module, Stmt};
-use crate::walker::walk_expr_children;
+use crate::ir::{package_name_for_source_path, Expr, Module};
+use crate::walker::module_for_each_expr;
 use std::collections::BTreeMap;
 
 /// One refused stdlib call site under the capability policy. The
@@ -104,141 +104,23 @@ pub fn audit_module_capabilities(
     if allowed.contains(&"*") {
         return Vec::new();
     }
-    let mut ctx = WalkCtx {
-        source: source.to_string(),
-        package: pkg_name,
-        allowed,
-        violations: Vec::new(),
-    };
-    for stmt in &hir_module.init {
-        visit_stmt(stmt, &mut ctx);
-    }
-    for func in &hir_module.functions {
-        for stmt in &func.body {
-            visit_stmt(stmt, &mut ctx);
-        }
-    }
-    for class in &hir_module.classes {
-        for method in &class.methods {
-            for stmt in &method.body {
-                visit_stmt(stmt, &mut ctx);
-            }
-        }
-    }
-    ctx.violations
-}
-
-struct WalkCtx<'a> {
-    source: String,
-    package: Option<String>,
-    allowed: Vec<&'a str>,
-    violations: Vec<CapabilityViolation>,
-}
-
-fn visit_stmt(stmt: &Stmt, ctx: &mut WalkCtx) {
-    match stmt {
-        Stmt::Expr(e) => visit_expr(e, ctx),
-        Stmt::Let { init, .. } => {
-            if let Some(v) = init {
-                visit_expr(v, ctx);
-            }
-        }
-        Stmt::Return(Some(e), _) => visit_expr(e, ctx),
-        Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => {}
-        Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
-        Stmt::Labeled { body, .. } => visit_stmt(body, ctx),
-        Stmt::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit_expr(condition, ctx);
-            for s in then_branch {
-                visit_stmt(s, ctx);
-            }
-            if let Some(else_b) = else_branch {
-                for s in else_b {
-                    visit_stmt(s, ctx);
-                }
-            }
-        }
-        Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            visit_expr(condition, ctx);
-            for s in body {
-                visit_stmt(s, ctx);
-            }
-        }
-        Stmt::For {
-            init,
-            condition,
-            update,
-            body,
-        } => {
-            if let Some(init) = init {
-                visit_stmt(init, ctx);
-            }
-            if let Some(c) = condition {
-                visit_expr(c, ctx);
-            }
-            if let Some(u) = update {
-                visit_expr(u, ctx);
-            }
-            for s in body {
-                visit_stmt(s, ctx);
-            }
-        }
-        Stmt::Throw(e) => visit_expr(e, ctx),
-        Stmt::Try {
-            body,
-            catch,
-            finally,
-            ..
-        } => {
-            for s in body {
-                visit_stmt(s, ctx);
-            }
-            if let Some(c) = catch {
-                for s in &c.body {
-                    visit_stmt(s, ctx);
-                }
-            }
-            if let Some(f) = finally {
-                for s in f {
-                    visit_stmt(s, ctx);
-                }
-            }
-        }
-        Stmt::Switch {
-            discriminant,
-            cases,
-            ..
-        } => {
-            visit_expr(discriminant, ctx);
-            for case in cases {
-                if let Some(test) = &case.test {
-                    visit_expr(test, ctx);
-                }
-                for s in &case.body {
-                    visit_stmt(s, ctx);
-                }
-            }
-        }
-        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => {}
-    }
-}
-
-fn visit_expr(expr: &Expr, ctx: &mut WalkCtx) {
-    if let Some((cap, kind)) = required_capability(expr) {
-        if !ctx.allowed.contains(&cap) {
-            ctx.violations.push(CapabilityViolation {
-                source: ctx.source.clone(),
-                package: ctx.package.clone(),
+    let mut violations = Vec::new();
+    module_for_each_expr(hir_module, &mut |expr| {
+        if let Some((cap, kind)) =
+            required_capability(expr).filter(|(cap, _)| !allowed.contains(cap))
+        {
+            let v = CapabilityViolation {
+                source: source.to_string(),
+                package: pkg_name.clone(),
                 required: cap,
                 kind,
-            });
+            };
+            if !violations.contains(&v) {
+                violations.push(v);
+            }
         }
-    }
-    walk_expr_children(expr, &mut |child| visit_expr(child, ctx));
+    });
+    violations
 }
 
 /// Map a single HIR expression to the `(capability_token, kind)`
@@ -305,35 +187,10 @@ fn required_capability(expr: &Expr) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// Extract the owning npm package name from a source-file path by
-/// locating the rightmost `node_modules/` segment. Scope-aware:
-/// `node_modules/@scope/pkg/...` returns `@scope/pkg`. Returns
-/// `None` for host-source files outside `node_modules/`.
-fn package_name_for_source_path(source_path: &str) -> Option<&str> {
-    let idx = source_path.rfind("node_modules/")?;
-    let after = &source_path[idx + "node_modules/".len()..];
-    if let Some(stripped) = after.strip_prefix('@') {
-        let mut parts = stripped.splitn(3, '/');
-        let scope = parts.next().unwrap_or("");
-        let pkg = parts.next().unwrap_or("");
-        if scope.is_empty() || pkg.is_empty() {
-            return None;
-        }
-        let end = idx + "node_modules/".len() + 1 + scope.len() + 1 + pkg.len();
-        Some(&source_path[idx + "node_modules/".len()..end])
-    } else {
-        let pkg = after.split('/').next()?;
-        if pkg.is_empty() {
-            None
-        } else {
-            Some(pkg)
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::Stmt;
 
     fn empty_module() -> Module {
         Module::new("test")
@@ -560,5 +417,17 @@ mod tests {
         );
         assert_eq!(v.len(), 1);
         assert_eq!(v[0].required, "crypto");
+    }
+
+    #[test]
+    fn call_inside_closure_is_checked() {
+        use crate::lower::expr_function::closure_type_params_tests::lower_src;
+        let m = lower_src(
+            "import { execSync } from 'child_process';\nsetTimeout(() => execSync('ls'));",
+        );
+        let mut policy = CapabilityPolicy::new();
+        policy.insert("*".into(), vec![]);
+        let v = audit_module_capabilities(&m, "/repo/node_modules/pkg/index.js", &policy, None);
+        assert!(v.iter().any(|v| v.required == "proc:exec"), "{v:?}");
     }
 }

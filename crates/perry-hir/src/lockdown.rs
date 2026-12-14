@@ -35,8 +35,8 @@
 //!   today; the `#503` dynamic-dispatch refusal already blocks the
 //!   common obfuscation shapes.
 
-use crate::ir::{Expr, Module, Stmt};
-use crate::walker::walk_expr_children;
+use crate::ir::{Expr, Module};
+use crate::walker::module_for_each_expr;
 
 /// One refused call site under `--lockdown` mode. The driver
 /// collects these across every module and emits a single combined
@@ -57,133 +57,19 @@ pub struct LockdownViolation {
 /// analyser — returns the list and lets the driver decide how to
 /// surface them.
 pub fn audit_module_lockdown(hir_module: &Module, source: &str) -> Vec<LockdownViolation> {
-    let mut ctx = WalkCtx {
-        source: source.to_string(),
-        violations: Vec::new(),
-    };
-    for stmt in &hir_module.init {
-        visit_stmt(stmt, &mut ctx);
-    }
-    for func in &hir_module.functions {
-        for stmt in &func.body {
-            visit_stmt(stmt, &mut ctx);
-        }
-    }
-    for class in &hir_module.classes {
-        for method in &class.methods {
-            for stmt in &method.body {
-                visit_stmt(stmt, &mut ctx);
+    let mut violations = Vec::new();
+    module_for_each_expr(hir_module, &mut |expr| {
+        if let Some(kind) = forbidden_call(expr) {
+            let v = LockdownViolation {
+                source: source.to_string(),
+                kind,
+            };
+            if !violations.contains(&v) {
+                violations.push(v);
             }
         }
-    }
-    ctx.violations
-}
-
-struct WalkCtx {
-    source: String,
-    violations: Vec<LockdownViolation>,
-}
-
-fn visit_stmt(stmt: &Stmt, ctx: &mut WalkCtx) {
-    match stmt {
-        Stmt::Expr(e) => visit_expr(e, ctx),
-        Stmt::Let { init, .. } => {
-            if let Some(v) = init {
-                visit_expr(v, ctx);
-            }
-        }
-        Stmt::Return(Some(e), _) => visit_expr(e, ctx),
-        Stmt::Return(None, _) | Stmt::Break | Stmt::Continue => {}
-        Stmt::LabeledBreak(_) | Stmt::LabeledContinue(_) => {}
-        Stmt::Labeled { body, .. } => visit_stmt(body, ctx),
-        Stmt::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            visit_expr(condition, ctx);
-            for s in then_branch {
-                visit_stmt(s, ctx);
-            }
-            if let Some(else_b) = else_branch {
-                for s in else_b {
-                    visit_stmt(s, ctx);
-                }
-            }
-        }
-        Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            visit_expr(condition, ctx);
-            for s in body {
-                visit_stmt(s, ctx);
-            }
-        }
-        Stmt::For {
-            init,
-            condition,
-            update,
-            body,
-        } => {
-            if let Some(init) = init {
-                visit_stmt(init, ctx);
-            }
-            if let Some(c) = condition {
-                visit_expr(c, ctx);
-            }
-            if let Some(u) = update {
-                visit_expr(u, ctx);
-            }
-            for s in body {
-                visit_stmt(s, ctx);
-            }
-        }
-        Stmt::Throw(e) => visit_expr(e, ctx),
-        Stmt::Try {
-            body,
-            catch,
-            finally,
-            ..
-        } => {
-            for s in body {
-                visit_stmt(s, ctx);
-            }
-            if let Some(c) = catch {
-                for s in &c.body {
-                    visit_stmt(s, ctx);
-                }
-            }
-            if let Some(f) = finally {
-                for s in f {
-                    visit_stmt(s, ctx);
-                }
-            }
-        }
-        Stmt::Switch {
-            discriminant,
-            cases,
-            ..
-        } => {
-            visit_expr(discriminant, ctx);
-            for case in cases {
-                if let Some(test) = &case.test {
-                    visit_expr(test, ctx);
-                }
-                for s in &case.body {
-                    visit_stmt(s, ctx);
-                }
-            }
-        }
-        Stmt::PreallocateBoxes(_) | Stmt::PreallocateTdzBoxes(_) | Stmt::ReleaseBoxes(_) => {}
-    }
-}
-
-fn visit_expr(expr: &Expr, ctx: &mut WalkCtx) {
-    if let Some(kind) = forbidden_call(expr) {
-        ctx.violations.push(LockdownViolation {
-            source: ctx.source.clone(),
-            kind,
-        });
-    }
-    walk_expr_children(expr, &mut |child| visit_expr(child, ctx));
+    });
+    violations
 }
 
 /// Recognise the HIR variants that constitute a `child_process.*`
@@ -220,6 +106,7 @@ fn forbidden_call(expr: &Expr) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::Stmt;
 
     fn empty_module() -> Module {
         Module::new("test")
@@ -359,5 +246,36 @@ mod tests {
         }));
         let v = audit_module_lockdown(&m, "/repo/x.ts");
         assert!(v.is_empty());
+    }
+
+    #[test]
+    fn calls_in_closures_and_every_class_member_recorded() {
+        use crate::lower::expr_function::closure_type_params_tests::lower_src;
+        let cases = [
+            "setTimeout(() => execSync('ls'));",
+            "function f() { [1].forEach(function () { execSync('ls'); }); }",
+            "class A { constructor() { execSync('ls'); } }",
+            "class A { static s() { execSync('ls'); } }",
+            "class A { get g() { return execSync('ls'); } }",
+            "class A { set g(v: string) { execSync(v); } }",
+            "class A { f = execSync('ls'); }",
+            "class A { static f = execSync('ls'); }",
+            "class A { ['k' + execSync('ls')]() {} }",
+            "function f(x = execSync('ls')) { return x; }",
+            "const g = (x = execSync('ls')) => x;",
+            "class A { m(x = execSync('ls')) { return x; } }",
+            "class A { constructor(x = execSync('ls')) {} }",
+            "const C = class { static f = execSync('ls'); };",
+            "const C = class { ['k' + execSync('ls')] = 1; };",
+            "function f() { class A { static f = execSync('ls'); } return A; }",
+            "function f() { class A { ['k' + execSync('ls')]() {} } return A; }",
+            "class A { ['k' + execSync('ls')] = 1; }",
+            "class A { static ['k' + execSync('ls')] = 1; }",
+        ];
+        for body in cases {
+            let src = format!("import {{ execSync }} from 'child_process';\n{body}");
+            let v = audit_module_lockdown(&lower_src(&src), "/repo/main.ts");
+            assert_eq!(v.len(), 1, "violations for: {body}: {v:?}");
+        }
     }
 }
