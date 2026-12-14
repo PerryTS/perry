@@ -126,6 +126,7 @@ mod dce_reach;
 mod dead_arm;
 mod dead_dynamic_import;
 mod dead_fn;
+mod dead_region;
 mod declared_effects;
 mod declared_getter_results;
 mod decls;

@@ -543,6 +543,10 @@ pub struct Gen<'a> {
     /// BOOLVAL (`gen/bool_value.rs`): the operand node of the `typeof`
     /// `expr` walked last; a compare of it with "undefined" takes it.
     pub(crate) typeof_operand: Option<NodeId>,
+    /// R-DEAD-REGION (B): the test of the `if` statement walked last
+    /// (`Gen::if_stmt`): its node, the then and else tests, and whether it
+    /// is a plain-async step arm. `Gen::stmts` takes it after an `if`.
+    pub(crate) last_if_test: Option<(NodeId, u8, u8, bool)>,
     /// The compound `o.k op= v` read being walked (13.15.3 step 2): the
     /// PropertySet's value's `PropertyGet` of the same key at the store's
     /// offset. It is the compound's `UpdateGet` site, not a read site.
@@ -1045,6 +1049,7 @@ impl<'a> Gen<'a> {
             conv_here: false,
             conv_wrap: false,
             typeof_operand: None,
+            last_if_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
             jumps: 0,
