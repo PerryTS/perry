@@ -2,7 +2,7 @@
 
 use crate::array::{js_array_alloc, js_array_get_f64, js_array_length, js_array_push_f64};
 use crate::string::{js_string_from_bytes, js_string_from_wtf8_bytes, str_bytes_from_jsvalue};
-use crate::value::{JSValue, POINTER_MASK};
+use crate::value::JSValue;
 
 #[derive(Clone)]
 struct DiffToken {
@@ -15,41 +15,8 @@ struct DiffInput {
     source: Option<String>,
 }
 
-fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    let jsval = JSValue::from_bits(bits);
-    if jsval.is_pointer() || jsval.is_string() || jsval.is_bigint() {
-        return (bits & POINTER_MASK) as usize;
-    }
-    0
-}
-
-unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
-    if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return None;
-    }
-    let header = (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    let gc_type = (*header).obj_type;
-    if gc_type <= crate::gc::GC_TYPE_MAX {
-        Some(gc_type)
-    } else {
-        None
-    }
-}
-
 fn array_ptr_from_value(value: f64) -> Option<*const crate::array::ArrayHeader> {
-    let raw = raw_ptr_from_value(value);
-    if raw < 0x10000 || crate::buffer::is_registered_buffer(raw) {
-        return None;
-    }
-    unsafe {
-        match gc_type_for_ptr(raw) {
-            Some(crate::gc_array_type_pat!() | crate::gc::GC_TYPE_LAZY_ARRAY) => {
-                Some(raw as *const crate::array::ArrayHeader)
-            }
-            _ => None,
-        }
-    }
+    crate::object::property_ops::set::array_ptr_from_value(value).map(|p| p as *const _)
 }
 
 fn read_js_string(value: f64) -> Option<String> {

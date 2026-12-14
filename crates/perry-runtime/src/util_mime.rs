@@ -69,15 +69,7 @@ fn optional_string(value: f64) -> Option<String> {
 }
 
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
-    let js = JSValue::from_bits(value.to_bits());
-    if !js.is_pointer() {
-        return None;
-    }
-    let ptr = js.as_pointer::<u8>();
-    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr as *const u8) {
-        return None;
-    }
-    Some(ptr as *mut ObjectHeader)
+    unsafe { crate::object::native_call_method::object_ptr_from_value(value) }
 }
 
 fn ptr_from_stored_array(value: f64) -> *mut ArrayHeader {

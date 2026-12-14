@@ -4,12 +4,6 @@
 //!
 //! Extracted from `mod.rs` so the parent module stays under the file-size
 //! gate. Pure code movement — no logic changes.
-//!
-//! NOTE: this module keeps its own copies of `raw_ptr_from_value` /
-//! `gc_type_for_ptr` / `object_ptr_from_value` (here returning `*const
-//! ObjectHeader`). The stream/promises module has near-identical helpers with
-//! slightly different signatures; they intentionally live in separate module
-//! scopes so the names don't collide at module root.
 
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -174,16 +168,8 @@ unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
 }
 
 fn object_ptr_from_value(value: f64) -> Option<*const ObjectHeader> {
-    let raw = raw_ptr_from_value(value);
-    if raw < 0x10000 || crate::buffer::is_registered_buffer(raw) {
-        return None;
-    }
-    unsafe {
-        if !matches!(gc_type_for_ptr(raw), Some(crate::gc_object_type_pat!())) {
-            return None;
-        }
-    }
-    Some(raw as *const ObjectHeader)
+    unsafe { crate::object::native_call_method::object_ptr_from_value(value) }
+        .map(|p| p as *const ObjectHeader)
 }
 
 fn named_key(bytes: &[u8]) -> *const StringHeader {

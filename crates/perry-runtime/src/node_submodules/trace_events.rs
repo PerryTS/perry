@@ -89,16 +89,7 @@ unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
 }
 
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
-    let raw = raw_ptr_from_value(value);
-    if raw < 0x10000 || crate::buffer::is_registered_buffer(raw) {
-        return None;
-    }
-    unsafe {
-        if !matches!(gc_type_for_ptr(raw), Some(crate::gc_object_type_pat!())) {
-            return None;
-        }
-    }
-    Some(raw as *mut ObjectHeader)
+    unsafe { crate::object::native_call_method::object_ptr_from_value(value) }
 }
 
 fn array_ptr_from_value(value: f64) -> Option<*const ArrayHeader> {

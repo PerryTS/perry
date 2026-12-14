@@ -264,21 +264,7 @@ fn value_to_wtf8(value: f64) -> Vec<u8> {
 }
 
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
-    let js = JSValue::from_bits(value.to_bits());
-    if !js.is_pointer() {
-        return None;
-    }
-    let ptr = js.as_pointer::<u8>();
-    if ptr.is_null() || !object::is_valid_obj_ptr(ptr as *const u8) {
-        return None;
-    }
-    unsafe {
-        let gc = ptr.sub(gc::GC_HEADER_SIZE) as *const gc::GcHeader;
-        if crate::gc_type_is_not_object!((*gc).obj_type) {
-            return None;
-        }
-    }
-    Some(ptr as *mut ObjectHeader)
+    unsafe { crate::object::native_call_method::object_ptr_from_value(value) }
 }
 
 fn array_ptr_from_value(value: f64) -> Option<*const crate::ArrayHeader> {

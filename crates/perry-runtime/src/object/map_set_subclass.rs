@@ -43,20 +43,8 @@ pub(crate) enum CollectionBacking {
     Set(*mut SetHeader),
 }
 
-fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    let jsval = JSValue::from_bits(bits);
-    if jsval.is_pointer() {
-        return (bits & POINTER_MASK) as usize;
-    }
-    0
-}
-
 unsafe fn instance_object_ptr(this: f64) -> Option<*mut ObjectHeader> {
-    let raw = raw_ptr_from_value(this);
-    if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return None;
-    }
+    let raw = crate::object::property_ops::set::raw_ptr_from_value(this)?;
     // `this` can be a raw, header-less collection/buffer handle (a real Map/Set,
     // a Buffer, or a typed array) when this runs before raw collection dispatch.
     // Those allocations carry no `GcHeader`, so reading `raw - GC_HEADER_SIZE`
