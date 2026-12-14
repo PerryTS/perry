@@ -1729,6 +1729,10 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     assert!(selects("perry-runtime/string-dispatch", |ctx| {
         ctx.uses_computed_member_keys = true
     }));
+    // `s[Symbol.iterator]` is a dynamic string method.
+    assert!(selects("perry-runtime/string-dispatch", |ctx| {
+        ctx.uses_iterators = true
+    }));
     assert!(selects("perry-runtime/collection-dispatch", |ctx| {
         ctx.uses_collections = true
     }));

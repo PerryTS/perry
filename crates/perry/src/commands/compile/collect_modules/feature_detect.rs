@@ -2021,6 +2021,10 @@ mod tests {
                 assert!(detect_for_source(&source).uses_string_methods, "{source}");
             }
         }
+        assert!(
+            detect_for_source("function f(s: any) { return s[Symbol.iterator](); } f('a');")
+                .uses_iterators
+        );
         assert!(detect_for_source("Object.getOwnPropertyDescriptors(String.prototype);")
             .uses_string_methods);
         assert!(!detect_for_source(

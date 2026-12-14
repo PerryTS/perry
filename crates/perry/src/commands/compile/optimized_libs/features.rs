@@ -577,7 +577,12 @@ pub(crate) fn auto_optimized_cross_features(
     if ctx.uses_iterators || ctx.uses_computed_member_keys || values_from_outside(ctx) {
         cross_features.push("perry-runtime/iterator-helpers".to_string());
     }
-    if ctx.uses_string_methods || ctx.uses_computed_member_keys || values_from_outside(ctx) {
+    if ctx.uses_string_methods
+        // `s[Symbol.iterator]` is a dynamic string method.
+        || ctx.uses_iterators
+        || ctx.uses_computed_member_keys
+        || values_from_outside(ctx)
+    {
         cross_features.push("perry-runtime/string-dispatch".to_string());
     }
     if ctx.uses_collections || values_from_outside(ctx) {
