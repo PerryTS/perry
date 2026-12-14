@@ -1,5 +1,6 @@
 // @ts-check
-// This code is derived from the SOM benchmarks, see AUTHORS.md file.
+// This code is derived from the SOM benchmarks, see AUTHORS.md in
+// github.com/smarr/are-we-fast-yet.
 //
 // Copyright (c) 2015-2016 Stefan Marr <git@stefan-marr.de>
 //
