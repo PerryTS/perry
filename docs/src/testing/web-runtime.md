@@ -124,6 +124,6 @@ p95 across runs; times are milliseconds.
 | `wasmMemoryBytes` | linear memory after the interactions |
 | `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `web-runtime` only |
 
-`bytes` sums raw, gzip and br over every emitted file, as
+`bytes` sums raw, gzip and br over every emitted file (not the `.br` copies), as
 `scripts/web_runtime_size.py` defines them. A browser without JSPI fails the run.
 

@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { brotliDecompressSync } from "node:zlib";
 import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
 
 const run = (command, args) => {
@@ -17,11 +18,20 @@ describe("console bundle", () => {
     const root = workspace();
     const ok = { status: 0, stdout: "start\nmicrotask 1\ntimer\n", stderr: "" };
 
-    test("holds three files, survives a recompile and runs under Node and Wasmtime", () => {
+    test("holds three files and their brotli copies, survives a recompile and runs under Node and Wasmtime", () => {
         const dir = compile(root, program("console.ts"));
-        assert.deepEqual(readdirSync(dir).sort(), ["console.wasm", "index.html", "perry-host.js"]);
+        const bundle = ["console.wasm", "index.html", "perry-host.js"];
+        const brotli = () => {
+            assert.deepEqual(readdirSync(dir).sort(), bundle.flatMap(name => [name, name + ".br"]));
+            for (const name of bundle)
+                assert.deepEqual(brotliDecompressSync(readFileSync(join(dir, name + ".br"))),
+                    readFileSync(join(dir, name)), name);
+        };
+        brotli();
         unlinkSync(join(dir, "perry-host.js"));
+        writeFileSync(join(dir, "console.wasm.br"), "stale");
         compile(root, program("console.ts"));
+        brotli();
         const wasmtime = process.env.WASMTIME || "wasmtime";
         assert.deepEqual(run(wasmtime, ["run", "-W", "exceptions=y", join(dir, "console.wasm")]), ok);
         assert.deepEqual(run(process.execPath, [join(dir, "perry-host.js")]), ok);

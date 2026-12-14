@@ -176,7 +176,7 @@ function build(compiler, root) {
             execFileSync(compiler, ["compile", "--no-cache", "app.ts", "--target", arm,
                 "-o", arm === "web" ? join(out, "index.html") : out],
             { cwd, timeout: 300000, stdio: ["ignore", 2, 2] });
-            const paths = readdirSync(out).map(file => {
+            const paths = readdirSync(out).filter(file => !file.endsWith(".br")).map(file => {
                 files.set(`/${name}/${arm}/${file}`, join(out, file));
                 return join(out, file);
             });

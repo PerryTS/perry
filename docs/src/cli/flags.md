@@ -161,8 +161,9 @@ python3 -m http.server 8000 --directory dist --bind 127.0.0.1
 Open `http://127.0.0.1:8000/` in a browser with WebAssembly JavaScript Promise
 Integration (JSPI). Serve the files over HTTP rather than opening a file URL.
 The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
-`app.wasm`. The module name follows the input filename. Use a separate directory
-per application: the compiler refuses to replace modified HTML or JavaScript.
+`app.wasm`, each with a [precompressed `.br` copy](#precompressed-output). The
+module name follows the input filename. Use a separate directory per application:
+the compiler refuses to replace modified HTML or JavaScript.
 Rebuilding an unchanged module needs no replacement. For a changed module,
 Perry uses atomic file exchange on supported macOS and Linux filesystems.
 If safe exchange is unavailable, choose a new output directory with `-o`;
@@ -190,6 +191,25 @@ returned by the Rust runtime. A negative delay means idle. If the adapter
 is no longer in control when a wait ends, the pending wake does not run another turn.
 Programs proven synchronous omit these exports. Use a matching Preview 1
 runtime archive.
+
+### Precompressed output
+
+Every build writes `index.html.br`, `perry-host.js.br` and `app.wasm.br`
+(Brotli quality 11, 16 MB window) and replaces the ones from the previous build.
+To send them, a static host must answer a request whose `Accept-Encoding`
+includes `br` with the `.br` file and these headers, and any other request with
+the plain file:
+
+| Requested file | `Content-Type` |
+|----------------|----------------|
+| `app.wasm` | `application/wasm` |
+| `perry-host.js` | `text/javascript` |
+| `index.html` | `text/html; charset=utf-8` |
+
+Add `Content-Encoding: br` and `Vary: Accept-Encoding` to the compressed
+response. The `Content-Type` is that of the plain file: a browser refuses to
+stream-compile a module sent as anything but `application/wasm`. If you edit a
+file after the build, recompress it or delete its `.br` copy.
 
 ## Output Types
 

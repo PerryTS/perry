@@ -278,6 +278,19 @@ fn publication_lock(dir: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
+// Quality 11 and the 16 MB window, the largest a browser accepts.
+fn brotli_copy(mut plain: &[u8]) -> io::Result<Vec<u8>> {
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 11,
+        lgwin: 24,
+        size_hint: plain.len(),
+        ..Default::default()
+    };
+    let mut packed = Vec::new();
+    brotli::BrotliCompress(&mut plain, &mut packed, &params)?;
+    Ok(packed)
+}
+
 fn publish(
     dir: &Path,
     stage: &Path,
@@ -285,9 +298,16 @@ fn publish(
     host: &str,
     initial: Destination<'_>,
 ) -> Result<()> {
-    let _publishing = publication_lock(dir)?;
     let source = stage.join(wasm);
     let module = dir.join(wasm);
+    // Compress before taking the lock: quality 11 is slow.
+    let compressed = [
+        (wasm, brotli_copy(&fs::read(&source)?)?),
+        ("perry-host.js", brotli_copy(host.as_bytes())?),
+        ("index.html", brotli_copy(PAGE.as_bytes())?),
+    ]
+    .map(|(name, bytes)| (format!("{name}.br"), bytes));
+    let _publishing = publication_lock(dir)?;
     if check_destination(dir, wasm, initial.host.unwrap_or(host))? != initial {
         bail!(
             "web-runtime output changed during compilation: {}",
@@ -299,6 +319,17 @@ fn publish(
             "web-runtime will not overwrite {}; choose an empty output directory",
             module.display()
         );
+    }
+
+    // A server prefers the `.br` copy, so none may outlive the file it copies:
+    // drop the old ones first and write the new ones only after publication.
+    for (name, _) in &compressed {
+        match fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {name}"));
+            }
+            _ => {}
+        }
     }
 
     // Install the module last so a failed companion write cannot strand it.
@@ -352,7 +383,13 @@ fn publish(
         restore_host(backup, &dir.join("perry-host.js"), old, host, exchange)
             .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
     }
-    result
+    result?;
+    for (name, bytes) in &compressed {
+        let path = stage.join(name);
+        fs::write(&path, bytes)?;
+        fs::rename(&path, dir.join(name)).with_context(|| format!("publishing {name}"))?;
+    }
+    Ok(())
 }
 
 fn switch_host(
@@ -536,6 +573,33 @@ mod tests {
             std::io::ErrorKind::AlreadyExists
         );
         assert_eq!(fs::read(&output).unwrap(), b"edited");
+    }
+
+    #[test]
+    fn publication_replaces_brotli_copies_and_drops_them_on_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stage = tempfile::tempdir_in(root).unwrap();
+        fs::write(root.join("app.wasm.br"), b"stale").unwrap();
+        fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        publish(root, stage.path(), "app.wasm", HOST, initial).unwrap();
+        for name in ["app.wasm", "perry-host.js", "index.html"] {
+            let packed = fs::read(root.join(format!("{name}.br"))).unwrap();
+            let mut plain = Vec::new();
+            brotli::BrotliDecompress(&mut &packed[..], &mut plain).unwrap();
+            assert_eq!(plain, fs::read(root.join(name)).unwrap(), "{name}");
+        }
+
+        // A copy of the previous build must not outlive a failed publication.
+        fs::write(stage.path().join("app.wasm"), b"next").unwrap();
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        fs::remove_file(stage.path().join("index.html")).ok();
+        fs::create_dir(stage.path().join("index.html")).unwrap();
+        assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
+        for name in ["app.wasm", "perry-host.js", "index.html"] {
+            assert!(!root.join(format!("{name}.br")).exists(), "{name}");
+        }
     }
 
     #[test]
