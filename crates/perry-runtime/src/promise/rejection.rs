@@ -172,7 +172,7 @@ fn rejection_diag(stage: &str, promise: *mut Promise) {
         reason.to_bits(),
         describe_rejection_reason(reason),
     );
-    eprintln!("{}", std::backtrace::Backtrace::force_capture());
+    eprintln!("{}", crate::diagnostic_backtrace());
 }
 
 /// Tag-class + preview description of a rejection reason for the

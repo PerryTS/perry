@@ -71,6 +71,44 @@ pub(super) mod sink {
         record(Op::Style(node, name, value));
     }
 
+    pub(crate) unsafe fn perry_dom_set_property(_: i32, _: *const u8, _: usize, _: f64) {}
+
+    pub(crate) unsafe fn perry_dom_get_property(_: i32, _: *const u8, _: usize) -> f64 {
+        0.0
+    }
+
+    pub(crate) unsafe fn perry_dom_insert(_: i32, _: i32, _: f64) {}
+    pub(crate) unsafe fn perry_dom_remove(_: i32, _: i32) {}
+    pub(crate) unsafe fn perry_dom_move(_: i32, _: f64, _: f64) {}
+    pub(crate) unsafe fn perry_dom_clear(_: i32) {}
+    pub(crate) unsafe fn perry_dom_restack(_: i32) {}
+    pub(crate) unsafe fn perry_dom_push_page(_: i32, _: i32) {}
+    pub(crate) unsafe fn perry_dom_pop_page(_: i32) {}
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) unsafe fn perry_dom_animate(
+        _: i32,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        _: f64,
+    ) {
+    }
+
+    pub(crate) unsafe fn perry_dom_scroll_into_view(_: i32) {}
+    pub(crate) unsafe fn perry_dom_toast(_: *const u8, _: usize) {}
+
+    pub(crate) unsafe fn perry_ui_vstack_create(_: f64) -> i64 {
+        1
+    }
+
+    pub(crate) unsafe fn perry_ui_hstack_create(_: f64) -> i64 {
+        2
+    }
+
     pub(crate) unsafe fn perry_ui_widget_add_child(parent: i64, child: i64) {
         record(Op::Append(parent, child));
     }

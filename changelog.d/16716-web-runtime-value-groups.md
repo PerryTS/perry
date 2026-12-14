@@ -1,0 +1,1 @@
+perf: `--target web-runtime` links Buffer/TypedArray dispatch, the Promise surface and the Node builtin module tables only when the program can reach them (counter example about 134 kB smaller gzip, hello about 66 kB). Native binaries are unchanged.

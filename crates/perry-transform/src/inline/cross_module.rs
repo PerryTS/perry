@@ -682,8 +682,15 @@ pub(crate) fn localize_cross_module_functions(
     }
 
     for (path, specifiers) in pending_imports {
+        // The host must be an import that binds at runtime. A declaration of
+        // per-specifier type imports only (`import { type T } from "./a"`,
+        // `runtime_erased`) binds nothing: a specifier added to it is never
+        // declared, and the inlined body's call links against a missing
+        // `__perry_xmod_*` symbol.
         if let Some(import) = module.imports.iter_mut().find(|import| {
-            !import.type_only && import.resolved_path.as_deref() == Some(path.as_str())
+            !import.type_only
+                && !import.runtime_erased
+                && import.resolved_path.as_deref() == Some(path.as_str())
         }) {
             for (imported, local) in specifiers {
                 if !import.specifiers.iter().any(|specifier| {

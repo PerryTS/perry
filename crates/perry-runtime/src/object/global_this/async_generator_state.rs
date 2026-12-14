@@ -273,6 +273,18 @@ pub extern "C" fn js_async_generator_create(step: f64, owner: *const ClosureHead
 /// `%AsyncGeneratorPrototype%.{next,return,throw}` on a branded receiver:
 /// AsyncGeneratorEnqueue, then resume at once when the generator is idle.
 pub(crate) fn async_generator_request(record: *const ClosureHeader, op: u32, arg: f64) -> f64 {
+    REQUEST.installed()(record, op, arg)
+}
+
+/// Filled with the rest of the promise surface (`promise::api_hooks`).
+static REQUEST: crate::feature_hooks::Hook<fn(*const ClosureHeader, u32, f64) -> f64> =
+    crate::feature_hooks::Hook::empty();
+
+pub(crate) fn install_async_generator_requests() {
+    REQUEST.set(installed_request);
+}
+
+fn installed_request(record: *const ClosureHeader, op: u32, arg: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let rec = root_rec(&scope, record);
     let arg = scope.root_nanbox_f64(arg);

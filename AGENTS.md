@@ -38,14 +38,16 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 ```bash
 cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static
 scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
-RUST_TEST_THREADS=1 cargo test --release -p perry-runtime
+RUST_TEST_THREADS=1 cargo test --profile perry-dev -p perry-runtime   # CI runs it with --release
 export PERRY_BIN=target/perry-dev/perry   # parity.py defaults to target/release/perry
 python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
 cargo run --profile perry-dev -- file.ts --trace hir --focus fnName   # one function's HIR
 cargo run --profile perry-dev -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
 ```
 
-- Iterate with `perry-dev`: after a runtime edit it rebuilds the archives in about 30 s, where `--release` takes about 95 s because it is not incremental and re-runs thin LTO. Programs print the same output. Measure performance with `--release` or `prod`; `perry-dev` builds the runtime at `opt-level = 1`.
+- Iterate with `perry-dev`: after a runtime edit it rebuilds the archives in about 25 s and the runtime test binary in about 65 s, where `--release` takes about 95 s and 140 s because it is not incremental and re-runs thin LTO. Programs print the same output. Run the suite once with `--release` before the PR, as CI does, and measure performance with `--release` or `prod`; `perry-dev` builds the runtime at `opt-level = 1`.
+- Some rebuilds are wider than the edit, by design: editing `perry-stdlib` or a `perry-ext-*` crate also rebuilds `perry-runtime`, and editing `perry-runtime` also rebuilds `perry-codegen`, `perry-wpfacts` and `perry`, because the realm generator, run by the build scripts of `perry-runtime` and `perry-realm-table` (which `perry-codegen` and `perry-wpfacts` depend on), reads the sources of every crate linked with the runtime.
+- A worktree nested inside another checkout also loads that checkout's `.cargo/config.toml`, and Cargo concatenates arrays across the two: `cargo build-perry` then fails with `unexpected argument 'build' found`, and `rustflags` carries the outer copy too. Pass the alias's `-p` list by hand there.
 - `perry-runtime` and `perry-stdlib` are rlib-only. The `.a` archives that `perry compile` links come only from the `*-static` wrapper crates.
 - `perry-runtime` tests share process-global state. Run them single-threaded; a fixture-precondition failure under parallel threads is interference, not a regression.
 - `crates/*/tests/*.rs` suites run on a PR only when the diff names them. Put acceptance coverage in unit tests.

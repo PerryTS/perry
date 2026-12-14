@@ -273,7 +273,7 @@ pub(crate) fn iter_bt_dump(tag: &str, value: f64) {
     eprintln!(
         "[PERRY_ITER_BT] site={tag} bits={bits:#018x} kind={kind} raw={raw:#x} handle_band={in_handle_band}",
     );
-    let bt = std::backtrace::Backtrace::force_capture();
+    let bt = crate::diagnostic_backtrace();
     eprintln!("{bt}");
 }
 

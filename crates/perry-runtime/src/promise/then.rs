@@ -1878,6 +1878,14 @@ pub unsafe fn js_promise_bound_method(_promise: *mut Promise, property: &str) ->
 /// Called with the upstream fulfilled `value`.
 extern "C" fn finally_fulfill_wrapper(
     closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    super::api_hooks::FINALLY_FULFILL.installed()(closure, this, value)
+}
+
+pub(super) extern "C" fn finally_fulfill_installed(
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
@@ -1888,6 +1896,14 @@ extern "C" fn finally_fulfill_wrapper(
 /// Captures [on_finally, next_promise].
 /// Called with the upstream rejection `reason`.
 extern "C" fn finally_reject_wrapper(
+    closure: *const crate::closure::ClosureHeader,
+    this: crate::closure::JsThis,
+    reason: f64,
+) -> f64 {
+    super::api_hooks::FINALLY_REJECT.installed()(closure, this, reason)
+}
+
+pub(super) extern "C" fn finally_reject_installed(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     reason: f64,

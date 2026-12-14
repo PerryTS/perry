@@ -39,6 +39,11 @@ async function useControls(page) {
     await page.getByRole("button", { name: "Fill" }).click();
     await page.waitForFunction(() => document.querySelector('input[placeholder="Note"]').value === "bound");
 }
+const groups = readFileSync(program("closed-groups.ts"), "utf8");
+async function useGroups(page) {
+    await page.getByRole("button", { name: "Run" }).click();
+    await page.getByText("lazy 1", { exact: true }).waitFor();
+}
 // The same widgets must not discharge a producer inside their callbacks.
 const toggleOpen = body => `
     import { App, Text, Toggle, VStack, textSetString } from "perry/ui";
@@ -82,6 +87,7 @@ const cases = [
     // Over 1 kB an array parses lazily; indexing it reads through the tape hooks.
     ["json-lazy", parse("JSON.parse(inputs[1])[250]"), parsing],
     ["controls", controls, { unicode: false, json: false, label: "Level: 3", stdout: "", act: useControls }],
+    ["groups", groups, { unicode: false, json: false, label: "Mounted", stdout: "", act: useGroups }],
     ["toggle-regexp", toggleOpen(String.raw`
         const re = new RegExp("\\p{Letter}", "u");
         textSetString(result, "Result: " + re.test("Ω") + " " + re.test("9"));

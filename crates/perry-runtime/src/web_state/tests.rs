@@ -47,7 +47,7 @@ use crate::closure::{js_closure_alloc, ClosureHeader, JsFunctionInfo, JsThis};
 use crate::codegen_abi::{JsBody0, JsBody1};
 use std::cell::{Cell, RefCell};
 
-pub(super) fn set_value(handle: i64, ptr: i64) {
+pub(crate) fn set_value(handle: i64, ptr: i64) {
     let text = string::string_as_str(ptr as *const _);
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}= {text}")));
 }
@@ -63,7 +63,7 @@ pub(super) fn set_text(handle: i64, ptr: i64) {
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}: {text}")));
 }
 
-pub(super) fn set_hidden(handle: i64, hidden: i64) {
+pub(crate) fn set_hidden(handle: i64, hidden: i64) {
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}: hidden={hidden}")));
     if let Some(action) = ON_HIDDEN.take() {
         action();
@@ -314,4 +314,32 @@ fn text_events_are_guest_owned_and_drive_bound_fields() {
     assert_eq!(perry_ui_state_get(bound), 5.0);
     perry_web_dispose();
     assert_eq!(type_into(field, b"late"), 0);
+}
+
+#[test]
+fn completed_file_and_choice_controls_release_their_callbacks() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let picked = callback(&CLICK);
+    let file = retain(picked, Control::File { data: false });
+    assert_eq!(perry_web_text_invoke(file), 1);
+    assert_eq!(roots(picked), 0);
+    assert_eq!(perry_web_text_invoke(file), 0);
+
+    let chosen = callback(&CLICK);
+    let buttons = [0, 1].map(|index| retain(chosen, Control::Choice { dialog: 7, index }));
+    let other = retain(
+        chosen,
+        Control::Choice {
+            dialog: 8,
+            index: 0,
+        },
+    );
+    assert_eq!(perry_web_callback_invoke(buttons[0]), 1);
+    assert_eq!(perry_web_callback_invoke(buttons[0]), 0);
+    assert_eq!(perry_web_callback_invoke(buttons[1]), 0);
+    assert_eq!(perry_web_callback_invoke(other), 1);
+    assert_eq!(roots(chosen), 0);
 }

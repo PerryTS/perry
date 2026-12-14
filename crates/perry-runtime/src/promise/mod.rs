@@ -18,6 +18,7 @@ use crate::async_context::{
 };
 
 mod all_slot;
+pub(crate) mod api_hooks;
 pub mod assimilate;
 pub mod async_step;
 mod await_reaction;

@@ -22,6 +22,7 @@ mod callable_export_check;
 mod callable_export_table;
 pub(crate) mod callable_exports;
 pub(crate) mod constant_getters;
+pub(crate) mod global_hooks;
 mod perf_instance_bind;
 mod static_exports;
 pub(crate) use perf_instance_bind::instance_bound_perf_method;
@@ -894,6 +895,14 @@ pub extern "C" fn js_create_native_module_namespace(
     module_name_ptr: *const u8,
     module_name_len: usize,
 ) -> f64 {
+    global_hooks::NAMESPACE
+        .get()
+        .map_or_else(global_hooks::undefined, |create| {
+            create(module_name_ptr, module_name_len)
+        })
+}
+
+fn installed_namespace(module_name_ptr: *const u8, module_name_len: usize) -> f64 {
     // Install the vtable the moment the first namespace exists — the only
     // static reference to the dispatch/table machinery in the crate.
     install_native_module_vtable();
@@ -1059,6 +1068,25 @@ pub unsafe extern "C" fn js_native_module_property_by_name(
 }
 
 unsafe fn native_module_property_by_name_impl(
+    module_name_ptr: *const u8,
+    module_name_len: usize,
+    property_name_ptr: *const u8,
+    property_name_len: usize,
+    consult_overrides: bool,
+) -> f64 {
+    match global_hooks::PROPERTY.get() {
+        Some(read) => read(
+            module_name_ptr,
+            module_name_len,
+            property_name_ptr,
+            property_name_len,
+            consult_overrides,
+        ),
+        None => global_hooks::undefined(),
+    }
+}
+
+unsafe fn installed_property_by_name(
     module_name_ptr: *const u8,
     module_name_len: usize,
     property_name_ptr: *const u8,

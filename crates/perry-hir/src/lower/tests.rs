@@ -1278,6 +1278,7 @@ mod nullish_over_optional_chain;
 mod subclass_ctor_inherited_method;
 mod ui_widget_add_child;
 
+mod async_resource_parent_binding;
 mod issue_10623_require_destructured_native_super;
 mod issue_10745_passthrough_heritage;
 mod issue_11139_member_heritage_builtin_name;

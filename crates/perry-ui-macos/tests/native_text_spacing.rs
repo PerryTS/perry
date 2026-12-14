@@ -30,6 +30,10 @@ fn main() {
     assert_eq!(number_attribute(field, "NSKern"), Some(2.5));
     assert!((line_height(field).unwrap() - 1.4).abs() < 0.001);
 
+    widgets::text::set_text_str(handle, "Changed");
+    assert_eq!(field.stringValue().to_string(), "Changed");
+    assert_eq!(number_attribute(field, "NSKern"), Some(2.5));
+
     widgets::text::set_color(handle, 1.0, 0.0, 0.0, 1.0);
     let color = attribute(field, "NSColor").expect("attributed label has a color");
     let red: f64 = unsafe { msg_send![&*color, redComponent] };

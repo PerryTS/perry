@@ -122,3 +122,20 @@ pub(super) fn may_escape(module: &Module) -> bool {
                     .any(|d| d.args.iter().any(|e| expression(e, false)))
         })
 }
+
+/// Whether the module imports or re-exports anything but local files and
+/// `perry/ui`, so values it never names by kind can reach it.
+pub(super) fn has_opaque_imports(module: &Module) -> bool {
+    let local = |source: &str| source.starts_with('.') || source.starts_with('/');
+    let opaque = |source: &str| !local(source) && source != "perry/ui";
+    module
+        .imports
+        .iter()
+        .any(|i| !i.type_only && opaque(&i.source))
+        || module.exports.iter().any(|export| match export {
+            perry_hir::Export::ReExport { source, .. }
+            | perry_hir::Export::ExportAll { source }
+            | perry_hir::Export::NamespaceReExport { source, .. } => opaque(source),
+            perry_hir::Export::Named { .. } => false,
+        })
+}

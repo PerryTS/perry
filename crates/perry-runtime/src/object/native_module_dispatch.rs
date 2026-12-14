@@ -309,6 +309,19 @@ pub(crate) unsafe fn dispatch_native_module_method(
     args_ptr: *const f64,
     args_len: usize,
 ) -> f64 {
+    use super::native_module::global_hooks;
+    match global_hooks::DISPATCH.get() {
+        Some(dispatch) => dispatch(obj, method_name, args_ptr, args_len),
+        None => global_hooks::undefined(),
+    }
+}
+
+pub(crate) unsafe fn installed_dispatch(
+    obj: *const ObjectHeader,
+    method_name: &str,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> f64 {
     // Extract the module name from field 0 of the namespace object
     let module_field = js_object_get_field(obj as *mut _, 0);
     let module_name = if module_field.is_string() {

@@ -25,6 +25,10 @@ pub fn gc_diag_enabled() -> bool {
 /// the `PERRY_GC_TRACE` JSON it needs no instrumented runtime, so a release
 /// module can count its collections per request.
 pub(crate) fn gc_log_enabled() -> bool {
+    #[cfg(test)]
+    if GC_LOG_TEST_FORCED.with(std::cell::Cell::get) {
+        return true;
+    }
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *crate::once_init::get_or_init(&ENABLED, || env_flag_enabled("PERRY_GC_LOG"))
 }
@@ -72,6 +76,8 @@ pub(super) fn log_collection(
     if !gc_log_enabled() {
         return;
     }
+    #[cfg(test)]
+    GC_LOG_TEST_LINES.with(|c| c.set(c.get() + 1));
     let why = OLD_RECLAIM_WHY.with(|c| c.replace(""));
     // Only a full's line takes the note: a minor's line between the note and
     // the full's done line must leave it there.
@@ -120,6 +126,39 @@ thread_local! {
     /// libtest thread (see `env_knob_parse.rs`), so a test that needs the
     /// diagnostic paths live arms them here instead.
     static GC_DIAG_TEST_FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only per-thread override of `PERRY_GC_LOG`, and the number of
+    /// collection lines `log_collection` reached on this thread.
+    static GC_LOG_TEST_FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static GC_LOG_TEST_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only RAII: force `gc_log_enabled()` ON for this thread.
+#[cfg(test)]
+pub(crate) struct GcLogTestGuard {
+    previous: bool,
+}
+
+#[cfg(test)]
+impl GcLogTestGuard {
+    pub(crate) fn force_on() -> Self {
+        let previous = GC_LOG_TEST_FORCED.with(|c| c.replace(true));
+        GC_LOG_TEST_LINES.with(|c| c.set(0));
+        Self { previous }
+    }
+    pub(crate) fn lines(&self) -> usize {
+        GC_LOG_TEST_LINES.with(std::cell::Cell::get)
+    }
+}
+
+#[cfg(test)]
+impl Drop for GcLogTestGuard {
+    fn drop(&mut self) {
+        GC_LOG_TEST_FORCED.with(|c| c.set(self.previous));
+    }
 }
 
 /// Test-only RAII: force `gc_diag_enabled()` ON for this thread.

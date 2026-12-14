@@ -4111,14 +4111,13 @@ fn lower_numeric_binary_value(
     let Some(left) = lower_numeric_operand_value(ctx, left)? else {
         return Ok(None);
     };
-    let Some(right) = lower_numeric_operand_value(ctx, right)? else {
-        return Ok(None);
-    };
-    let Some(left_value) = native_number_to_f64(ctx, &left) else {
-        return Ok(None);
-    };
-    let Some(right_value) = native_number_to_f64(ctx, &right) else {
-        return Ok(None);
+    // The left operand is emitted: finish here (an `Ok(None)` would make the
+    // generic lowering evaluate it again). Both operands are proven Numbers
+    // (not declared-only, checked above), so a JS value of either is its f64.
+    let left_value = proven_number_f64(ctx, left);
+    let right_value = match lower_numeric_operand_value(ctx, right)? {
+        Some(right) => proven_number_f64(ctx, right),
+        None => lower_expr(ctx, right)?,
     };
 
     let value = match op {
@@ -4173,6 +4172,37 @@ fn lower_numeric_operand_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
         return Ok(Some(lowered));
     }
     lower_expr_value(ctx, expr)
+}
+
+/// The f64 of an operand proven a Number whose native value is already
+/// emitted: the native conversion, else its JS value (a Number's JS value is
+/// its f64).
+fn proven_number_f64(ctx: &mut FnCtx<'_>, lowered: LoweredValue) -> String {
+    match native_number_to_f64(ctx, &lowered) {
+        Some(value) => value,
+        None => materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi),
+    }
+}
+
+/// `rep` is a native scalar [`native_number_to_f64`] converts.
+fn native_number_rep(rep: &NativeRep) -> bool {
+    matches!(
+        rep,
+        NativeRep::F64
+            | NativeRep::F32
+            | NativeRep::I8
+            | NativeRep::I16
+            | NativeRep::I32
+            | NativeRep::U8
+            | NativeRep::U16
+            | NativeRep::U32
+            | NativeRep::BufferLen
+            | NativeRep::I64
+            | NativeRep::ISize
+            | NativeRep::U64
+            | NativeRep::USize
+            | NativeRep::HandleId
+    )
 }
 
 fn native_number_to_f64(ctx: &mut FnCtx<'_>, lowered: &LoweredValue) -> Option<String> {
@@ -4366,8 +4396,27 @@ fn lower_bitwise_binary_value(
     let Some(left_i32) = lower_bitwise_operand_i32(ctx, left)? else {
         return Ok(None);
     };
+    // The left operand is emitted, and its effects with it: from here this
+    // lowering finishes the operator. An `Ok(None)` now sends the caller to
+    // the generic lowering, which evaluates `left` a second time
+    // (`b | (s[p++] << k)` read two bytes and advanced `p` by 2).
     let Some(right_i32) = lower_bitwise_operand_i32(ctx, right)? else {
-        return Ok(None);
+        let right_value = lower_expr(ctx, right)?;
+        let value = binary::lower_bitwise_i32_left(ctx, op, &left_i32, &right_value);
+        let lowered = LoweredValue::f64(value);
+        ctx.record_lowered_value(
+            "Binary",
+            None,
+            "ordinary_expr_value.bitwise_i32_left_value_right",
+            &lowered,
+            None,
+            None,
+            None,
+            false,
+            false,
+            vec![format!("op={op:?}")],
+        );
+        return Ok(Some(lowered));
     };
 
     let value = match op {
@@ -4412,6 +4461,56 @@ fn lower_bitwise_binary_value(
         vec![format!("op={op:?}")],
     );
     Ok(Some(lowered))
+}
+
+/// `left <op> right` once both operands are evaluated: `left` as its native
+/// value, `right` as a JS value. Nothing is evaluated again; the comparison
+/// is the generic one on the two JS values (two plain Numbers compare
+/// inline, everything else through the runtime helper).
+fn compare_emitted_operands(
+    ctx: &mut FnCtx<'_>,
+    op: CompareOp,
+    left: LoweredValue,
+    right: String,
+) -> LoweredValue {
+    let l = materialize_js_value(ctx, left, MaterializationReason::RuntimeApi);
+    let boxed = compare::lower_js_values(ctx, op, &l, &right);
+    let lowered = LoweredValue::js_value(boxed);
+    ctx.record_lowered_value(
+        "Compare",
+        None,
+        "ordinary_expr_value.compare_emitted_operands",
+        &lowered,
+        None,
+        None,
+        None,
+        false,
+        false,
+        vec![format!("op={op:?}")],
+    );
+    lowered
+}
+
+/// `left <op> right` when `left` is emitted and `right` has no native
+/// value: `right`'s generic value, then [`compare_emitted_operands`]. A left
+/// held as a JS value (it may be a reference) is rooted across `right`,
+/// which can collect; a native scalar needs no root.
+fn compare_emitted_left(
+    ctx: &mut FnCtx<'_>,
+    op: CompareOp,
+    left: LoweredValue,
+    right: &Expr,
+) -> Result<LoweredValue> {
+    if native_number_rep(&left.rep) || matches!(left.rep, NativeRep::I1) {
+        let r = lower_expr(ctx, right)?;
+        return Ok(compare_emitted_operands(ctx, op, left, r));
+    }
+    let l = materialize_js_value(ctx, left, MaterializationReason::RuntimeApi);
+    crate::rooting::with_scoped_values(ctx, &[(l.as_str(), None)], |ctx, reads| {
+        let r = lower_expr(ctx, right)?;
+        let l = lower_expr(ctx, &reads[0])?;
+        Ok(compare_emitted_operands(ctx, op, LoweredValue::js_value(l), r))
+    })
 }
 
 fn lower_compare_value(
@@ -4521,8 +4620,10 @@ fn lower_compare_value(
         let Some(left) = lower_expr_value(ctx, left)? else {
             return Ok(None);
         };
-        let Some(right) = lower_expr_value(ctx, right)? else {
-            return Ok(None);
+        // The left operand is emitted: finish here (see the numeric arm).
+        let right = match lower_expr_value(ctx, right)? {
+            Some(right) => right,
+            None => return compare_emitted_left(ctx, op, left, right).map(Some),
         };
         if matches!(left.rep, NativeRep::I1) && matches!(right.rep, NativeRep::I1) {
             let value = if matches!(op, CompareOp::Ne) {
@@ -4545,7 +4646,8 @@ fn lower_compare_value(
             );
             return Ok(Some(lowered));
         }
-        return Ok(None);
+        let r = materialize_js_value(ctx, right, MaterializationReason::RuntimeApi);
+        return Ok(Some(compare_emitted_operands(ctx, op, left, r)));
     }
 
     if !is_numeric_expr(ctx, left) || !is_numeric_expr(ctx, right) {
@@ -4554,11 +4656,16 @@ fn lower_compare_value(
     let Some(left) = lower_expr_value(ctx, left)? else {
         return Ok(None);
     };
-    let Some(right) = lower_expr_value(ctx, right)? else {
-        return Ok(None);
+    // The left operand is emitted: from here this lowering finishes the
+    // comparison. An `Ok(None)` would make the generic lowering evaluate the
+    // left operand again (`s[p++] < k` advanced `p` by 2).
+    let right = match lower_expr_value(ctx, right)? {
+        Some(right) => right,
+        None => return compare_emitted_left(ctx, op, left, right).map(Some),
     };
     if !matches!(left.rep, NativeRep::F64) || !matches!(right.rep, NativeRep::F64) {
-        return Ok(None);
+        let r = materialize_js_value(ctx, right, MaterializationReason::RuntimeApi);
+        return Ok(Some(compare_emitted_operands(ctx, op, left, r)));
     }
     let predicate = match op {
         CompareOp::Eq | CompareOp::LooseEq => "oeq",

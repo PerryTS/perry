@@ -7,14 +7,37 @@ use std::rc::Rc;
 #[cfg(test)]
 mod tests;
 
-type Callback = Rc<Cell<f64>>;
+/// A rooted closure: the collector rewrites the cell while anything else holds it.
+pub(crate) type Callback = Rc<Cell<f64>>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Control {
     Button,
     Toggle,
-    Slider { min: f64, max: f64 },
-    Text { widget: i64 },
+    Slider {
+        min: f64,
+        max: f64,
+    },
+    Text {
+        widget: i64,
+    },
+    /// The document's raw key events, which have no callback of their own.
+    Keys,
+    /// A table's or camera's picks, which have no callback of their own either.
+    Widget {
+        widget: i64,
+    },
+    /// Back, forward and link navigation; no callback of its own.
+    Route,
+    /// A file dialog's answer; `data` adds the file's contents.
+    File {
+        data: bool,
+    },
+    /// A button of the alert `dialog`.
+    Choice {
+        dialog: i64,
+        index: u32,
+    },
 }
 
 #[derive(Default)]
@@ -23,6 +46,7 @@ struct State {
     listeners: Vec<Callback>,
     labels: Vec<Rc<Label>>,
     visibility: Vec<Visibility>,
+    rows: Vec<Rows>,
 }
 
 #[derive(Default)]
@@ -30,6 +54,8 @@ struct Registry {
     last_id: i32,
     states: BTreeMap<i64, State>,
     controls: BTreeMap<i32, (Control, Callback)>,
+    // Each lazy list's row renderer, by container.
+    lists: BTreeMap<i64, Callback>,
     callbacks: Vec<Callback>,
     // Filled by the host, which invokes the text event before any other guest call.
     input: Vec<u8>,
@@ -115,12 +141,13 @@ pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
-    let Some((labels, visibility, listeners)) = with_registry_mut(|ui| {
+    let Some((labels, visibility, rows, listeners)) = with_registry_mut(|ui| {
         let state = ui.states.get_mut(&handle)?;
         state.value = value;
         Some((
             state.labels.len(),
             state.visibility.len(),
+            state.rows.len(),
             state.listeners.len(),
         ))
     }) else {
@@ -137,6 +164,9 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     for index in 0..visibility {
         render_visibility(handle, index);
     }
+    for index in 0..rows {
+        render_rows(handle, index);
+    }
     for index in 0..listeners {
         let Some(callback) =
             with_registry(|ui| Some(ui.states.get(&handle)?.listeners.get(index)?.get()))
@@ -147,11 +177,11 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     }
 }
 
-fn is_callback(callback: f64) -> bool {
+pub(crate) fn is_callback(callback: f64) -> bool {
     value::js_nanbox_is_pointer(callback) != 0 && closure::is_closure_bits(callback.to_bits())
 }
 
-fn invoke(callback: f64, arg: Option<f64>) {
+pub(crate) fn invoke(callback: f64, arg: Option<f64>) {
     let scope = gc::RuntimeHandleScope::new();
     let active = scope.root_nanbox_f64(callback);
     let ptr =
@@ -162,6 +192,11 @@ fn invoke(callback: f64, arg: Option<f64>) {
     } else {
         closure::js_closure_call0(ptr, this);
     }
+}
+
+pub(crate) fn invoke2(callback: f64, first: f64, second: f64) {
+    let ptr = value::js_nanbox_get_pointer(callback) as *const closure::ClosureHeader;
+    closure::js_closure_call2(ptr, closure::plain_call_receiver(), first, second);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -201,6 +236,34 @@ pub(crate) fn retain(callback: f64, control: Control) -> i32 {
     })
 }
 
+/// A listener ID whose events the runtime handles itself.
+pub(crate) fn listener(control: Control) -> i32 {
+    with_registry_mut(|ui| {
+        let Some(id) = ui.issue() else { return 0 };
+        let slot = Rc::new(Cell::new(f64::from_bits(value::TAG_UNDEFINED)));
+        ui.controls.insert(id, (control, slot));
+        id
+    })
+}
+
+/// Roots a closure the runtime calls itself, for as long as the slot is held.
+pub(crate) fn slot(callback: f64) -> Option<Callback> {
+    if !is_callback(callback) {
+        return None;
+    }
+    register();
+    Some(with_registry_mut(|ui| ui.retain(callback)))
+}
+
+pub(crate) fn callback(id: i32) -> Option<f64> {
+    lookup(id).map(|(_, callback)| callback)
+}
+
+/// The bytes the host wrote to `perry_web_input_reserve`.
+pub(crate) fn take_input() -> Vec<u8> {
+    with_registry_mut(|ui| std::mem::take(&mut ui.input))
+}
+
 /// Records the DOM widget of a text control, which bound states are matched by.
 pub(crate) fn attach(id: i32, handle: i64) {
     with_registry_mut(|ui| {
@@ -210,16 +273,28 @@ pub(crate) fn attach(id: i32, handle: i64) {
     });
 }
 
+/// Drops listeners that have fired for the last time, and the callbacks only they held.
+fn release(done: impl Fn(i32, Control) -> bool) {
+    with_registry_mut(|ui| {
+        ui.controls.retain(|&id, (control, _)| !done(id, *control));
+        ui.prune();
+    });
+}
+
 fn lookup(id: i32) -> Option<(Control, f64)> {
     with_registry(|ui| ui.controls.get(&id).map(|(kind, slot)| (*kind, slot.get())))
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
-    let Some((Control::Button, callback)) = lookup(id) else {
-        return 0;
-    };
-    invoke(callback, None);
+    match lookup(id) {
+        Some((Control::Button, callback)) => invoke(callback, None),
+        Some((Control::Choice { dialog, index }, callback)) => {
+            release(|_, c| matches!(c, Control::Choice { dialog: closed, .. } if closed == dialog));
+            crate::web_ui::chrome::choose(dialog, index, callback)
+        }
+        _ => return 0,
+    }
     1
 }
 
@@ -254,13 +329,35 @@ pub extern "C" fn perry_web_input_reserve(len: usize) -> *mut u8 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
-    let input = with_registry_mut(|ui| std::mem::take(&mut ui.input));
-    let Some((Control::Text { widget }, _)) = lookup(id) else {
+    let input = take_input();
+    let Some((control, callback)) = lookup(id) else {
         return 0;
     };
-    if std::str::from_utf8(&input).is_err() {
+    let Ok(typed) = std::str::from_utf8(&input) else {
         return 0;
-    }
+    };
+    let widget = match control {
+        Control::Text { widget } => widget,
+        Control::Keys => {
+            crate::web_ui::events::on_key(typed);
+            return 1;
+        }
+        Control::Widget { widget } => {
+            crate::web_ui::on_widget_event(widget, typed);
+            return 1;
+        }
+        Control::Route => {
+            crate::web_ui::app::on_route();
+            return 1;
+        }
+        Control::File { data } => {
+            // `on_file` roots the callback before it can collect.
+            release(|other, _| other == id);
+            crate::web_ui::app::on_file(callback, typed, data);
+            return 1;
+        }
+        _ => return 0,
+    };
     let scope = gc::RuntimeHandleScope::new();
     let text = string::js_string_from_builder_bytes(&input);
     let text = scope.root_nanbox_f64(value::js_nanbox_string(text as i64));
@@ -292,6 +389,66 @@ pub extern "C" fn perry_web_dispose() {
     });
 }
 
+/// Replaces a container's children with the rows `state` counts.
+type RenderRows = extern "C" fn(i64, f64, f64);
+
+#[derive(Clone)]
+struct Rows {
+    container: i64,
+    render: Callback,
+    emit: RenderRows,
+}
+
+/// Renders a state-bound list now and after every write.
+pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRows) {
+    if !is_callback(render) {
+        return;
+    }
+    register();
+    let index = with_registry_mut(|ui| {
+        if !ui.states.contains_key(&handle) {
+            return None;
+        }
+        let render = ui.retain(render);
+        let rows = &mut ui.states.get_mut(&handle)?.rows;
+        rows.push(Rows {
+            container,
+            render,
+            emit,
+        });
+        Some(rows.len() - 1)
+    });
+    if let Some(index) = index {
+        render_rows(handle, index);
+    }
+}
+
+/// Keeps a list's row renderer alive for a later `lazyvstackUpdate`.
+pub(crate) fn retain_rows(container: i64, render: f64) {
+    if is_callback(render) {
+        register();
+        with_registry_mut(|ui| {
+            let slot = ui.retain(render);
+            ui.lists.insert(container, slot);
+        });
+    }
+}
+
+pub(crate) fn rows(container: i64) -> Option<f64> {
+    with_registry(|ui| Some(ui.lists.get(&container)?.get()))
+}
+
+fn render_rows(handle: i64, index: usize) {
+    let Some((rows, render, current)) = with_registry(|ui| {
+        let state = ui.states.get(&handle)?;
+        let rows = state.rows.get(index)?;
+        Some((rows.clone(), rows.render.get(), state.value))
+    }) else {
+        return;
+    };
+    (rows.emit)(rows.container, render, current);
+}
+
 #[derive(Clone, Copy)]
 struct Visibility {
     widget: i64,
@@ -300,7 +457,7 @@ struct Visibility {
 }
 
 #[cfg(not(test))]
-fn set_hidden(widget: i64, hidden: i64) {
+pub(crate) fn set_hidden(widget: i64, hidden: i64) {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         fn perry_ui_set_widget_hidden(handle: i64, hidden: i64);
@@ -309,7 +466,7 @@ fn set_hidden(widget: i64, hidden: i64) {
 }
 
 #[cfg(test)]
-use tests::set_hidden;
+pub(crate) use tests::set_hidden;
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_bind_visibility(handle: i64, show: i64, hide: i64) {
@@ -357,7 +514,7 @@ struct Label {
 }
 
 #[cfg(not(test))]
-fn set_value(widget: i64, text: i64) {
+pub(crate) fn set_value(widget: i64, text: i64) {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         fn perry_web_textfield_set_string(handle: i64, text_ptr: i64);
@@ -366,7 +523,7 @@ fn set_value(widget: i64, text: i64) {
 }
 
 #[cfg(test)]
-use tests::set_value;
+pub(crate) use tests::set_value;
 
 #[cfg(not(test))]
 fn set_text(widget: i64, text: i64) {

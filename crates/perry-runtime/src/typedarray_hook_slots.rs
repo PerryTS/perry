@@ -593,6 +593,38 @@ pub(crate) fn written_buffer_dispatch() -> crate::object::BufferDispatch {
         .get()
         .unwrap_or(crate::object::dispatch_builtin_buffer_method)
 }
+/// Method dispatch over Buffers and typed arrays. perry leaves these out only
+/// when no byte value can exist (`optimized_libs::features`), so a dispatch
+/// that finds its slot empty is a compiler defect.
+static BUFFER_DISPATCH: Hook<crate::object::BufferDispatch> = Hook::empty();
+static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
+static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
+type Uint8Dispatch = unsafe fn(usize, &str, &[f64]) -> Option<f64>;
+pub(crate) fn buffer_dispatch() -> crate::object::BufferDispatch {
+    BUFFER_DISPATCH.installed()
+}
+pub(crate) fn uint8_dispatch() -> Uint8Dispatch {
+    UINT8_DISPATCH.installed()
+}
+/// Runs while the realm is built, in every program.
+pub(crate) fn typed_array_proto_methods(proto: *mut crate::object::ObjectHeader) {
+    // Unit tests have no link step, and `Hook::get`'s fallback there installs
+    // every feature before the realm exists.
+    #[cfg(test)]
+    install_byte_dispatch();
+    if let Some(install) = TYPED_ARRAY_PROTO.peek() {
+        install(proto);
+    }
+}
+pub(crate) fn install_byte_dispatch() {
+    crate::perry_install_once!({
+        BUFFER_DISPATCH.set(crate::object::dispatch_installed_buffer_method);
+        UINT8_DISPATCH
+            .set(crate::object::typed_array_proto_thunks::dispatch_installed_uint8_method);
+        TYPED_ARRAY_PROTO
+            .set(crate::object::typed_array_proto_thunks::install_typed_array_proto_methods);
+    });
+}
 pub(crate) fn install() {
     crate::perry_install_once!({
         BUFFER_WRITTEN_MEMBER.set(crate::object::buffer_written_member_lookup);

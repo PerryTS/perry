@@ -476,6 +476,27 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         ],
     },
     RuntimeFamily {
+        id: "byte_dispatch",
+        requires: &[],
+        holders: &[],
+        members: &[],
+        modules: &[],
+    },
+    RuntimeFamily {
+        id: "promise_api",
+        requires: &[],
+        holders: &[],
+        members: &[],
+        modules: &[],
+    },
+    RuntimeFamily {
+        id: "native_globals",
+        requires: &[],
+        holders: &[],
+        members: &[],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "global_reflect",
         requires: &[],
         holders: &["Reflect"],
