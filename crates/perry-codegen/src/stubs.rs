@@ -398,7 +398,7 @@ fn static_shape_seed_ll_impl(
             .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
     )
     .expect("standalone seed plan");
-    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, true, None, None)
+    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, true, None, &[], None)
 }
 
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
@@ -505,6 +505,8 @@ fn emit_static_band(
     published: &[Option<(bool, String)>],
     records: &[(u32, u64, u32)],
     seeds: usize,
+    desc_nodes: u32,
+    desc_rows: &[(String, u32, u32, u32)],
 ) {
     use perry_abi::facts::NO_NODE;
     const NODE_TY: &str = "{ ptr, i64, i32, i32, i32, i32, i32, i8, i8, i8, i8 }";
@@ -659,13 +661,44 @@ fn emit_static_band(
         "@perry_static_band_edges = internal global [{cap} x {EDGE_TY}] [{}], align 8",
         edges.join(", ")
     ));
+    // R-STATIC-BAND S3 (R-DESC-ROW): `perry_abi::PerryBandDescRowV1` rows,
+    // band node ids (image ordinal + 1). A descriptor is named weakly: a
+    // descriptor whose object is not linked reads as null and the runtime
+    // refuses the band.
+    const DESC_ROW_TY: &str = "{ ptr, i32, i32, i32, i32 }";
+    let mut declared: std::collections::BTreeSet<&str> = Default::default();
+    let desc_items: Vec<String> = desc_rows
+        .iter()
+        .map(|(symbol, node, first, end)| {
+            if declared.insert(symbol) {
+                llmod.add_raw_global(format!("@{symbol} = extern_weak global i8"));
+            }
+            format!(
+                "{DESC_ROW_TY} {{ ptr @{symbol}, i32 {}, i32 {}, i32 {}, i32 0 }}",
+                node + 1,
+                first + 1,
+                end + 1
+            )
+        })
+        .collect();
+    let desc_table = if desc_items.is_empty() {
+        "null".to_owned()
+    } else {
+        llmod.add_raw_global(format!(
+            "@perry_static_band_desc_rows = internal constant [{} x {DESC_ROW_TY}] [{}], align 8",
+            desc_items.len(),
+            desc_items.join(", ")
+        ));
+        "@perry_static_band_desc_rows".to_owned()
+    };
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts }}, align 8",
+        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table} }}, align 8",
         perry_abi::PROGRAM_STATIC_BAND_SYMBOL,
         perry_abi::static_band_fingerprint() as i64,
         items.len(),
         heads.len(),
-        buckets.len()
+        buckets.len(),
+        desc_rows.len()
     ));
 }
 
@@ -676,6 +709,7 @@ pub fn static_shape_seed_ll_with_plan(
     triple: Option<&str>,
     permanent_image: bool,
     layouts: Option<&crate::layout_families::ProgramLayouts>,
+    desc_rows: &[crate::layout_ordinals::DescBandRow],
     seed_image: Option<bool>,
 ) -> String {
     assert!(
@@ -1040,12 +1074,63 @@ pub fn static_shape_seed_ll_with_plan(
             family_lists[1]
         ));
         if !triple.starts_with("wasm") {
+            // R-STATIC-BAND S3 (R-DESC-ROW): the startup descriptors' key
+            // lists as band nodes past the image's (attributed edges hash as
+            // the runtime's link hashes them), one row per descriptor. Only
+            // the primary's adopted band carries them; every other agent
+            // links them computed, as before.
+            let mut desc_band: Vec<(String, u32, u32, u32)> = Vec::new();
+            let image_nodes = band_rows.len();
+            if image_keys && !triple.contains("windows") {
+                let mut desc_trie: std::collections::HashMap<(u32, String, u64), u32> =
+                    Default::default();
+                for row in desc_rows {
+                    let mapped = row
+                        .keys
+                        .iter()
+                        .enumerate()
+                        .any(|(i, key)| key.3 as usize != i);
+                    let first_new = band_rows.len() as u32;
+                    let mut parent = perry_abi::SEED_IMAGE_NO_NODE;
+                    for (depth, (atom, hash, attrs, slot)) in row.keys.iter().enumerate() {
+                        let entry = perry_abi::facts::edge_entry(*attrs, *slot, mapped);
+                        if entry == 0 {
+                            if let Some(&id) = trie.get(&(parent, atom.clone())) {
+                                parent = id;
+                                continue;
+                            }
+                        }
+                        let from = parent;
+                        parent =
+                            *desc_trie
+                                .entry((from, atom.clone(), entry))
+                                .or_insert_with(|| {
+                                    band_rows.push((
+                                        from,
+                                        depth as u32 + 1,
+                                        perry_abi::facts::edge_hash_with_entry(*hash, entry),
+                                        "null".to_owned(),
+                                    ));
+                                    band_published.push(None);
+                                    (band_rows.len() - 1) as u32
+                                });
+                    }
+                    desc_band.push((
+                        row.symbol.clone(),
+                        parent,
+                        first_new,
+                        band_rows.len() as u32,
+                    ));
+                }
+            }
             emit_static_band(
                 &mut llmod,
                 &band_rows,
                 &band_published,
                 &band_records,
                 entries.len(),
+                (band_rows.len() - image_nodes) as u32,
+                &desc_band,
             );
         }
     }
@@ -1088,6 +1173,7 @@ pub fn generate_static_shape_seed_object_with_plan(
     target: Option<&str>,
     permanent_image: bool,
     layouts: &crate::layout_families::ProgramLayouts,
+    desc_rows: &[crate::layout_ordinals::DescBandRow],
     seed_image: Option<bool>,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
@@ -1099,6 +1185,7 @@ pub fn generate_static_shape_seed_object_with_plan(
             triple.as_deref(),
             permanent_image,
             Some(layouts),
+            desc_rows,
             seed_image,
         ),
         triple.as_deref(),
@@ -1570,6 +1657,7 @@ mod tests {
             Some("x86_64-unknown-linux-gnu"),
             true,
             None,
+            &[],
             Some(false),
         );
         let line = |prefix: &str| {

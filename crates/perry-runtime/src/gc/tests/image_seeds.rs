@@ -913,6 +913,9 @@ fn band_for(
             .into_boxed_slice(),
         )
         .as_mut_ptr(),
+        desc_nodes: 0,
+        desc_row_count: 0,
+        desc_rows: std::ptr::null(),
     }))
 }
 

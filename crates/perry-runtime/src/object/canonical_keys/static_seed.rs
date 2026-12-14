@@ -347,6 +347,38 @@ pub(crate) unsafe fn seed_image_node_keys(
     })
 }
 
+/// R-STATIC-BAND S3 (R-DESC-ROW): a band descriptor row's list on its band
+/// node `id` (adopted with the band; its `addr` is a list of the same keys):
+/// published with `cell` as [`link_image_list`] publishes a list it reaches,
+/// or the list already published there. `None` (nothing changed) when the
+/// node is not a list of `count` keys or `cell` is not an image list.
+///
+/// # Safety
+/// `cell` is the descriptor's image key list; GC is suppressed.
+pub(crate) unsafe fn band_desc_node_keys(
+    id: u32,
+    cell: *mut ArrayHeader,
+    count: u32,
+) -> Option<CanonicalKeys> {
+    debug_assert!(crate::gc::gc_is_suppressed());
+    if !crate::value::addr_class::realm::is_image_object(cell as usize) || (*cell).length != count {
+        return None;
+    }
+    with_table_or(None, |t| {
+        if id == ROOT_NODE || id as usize >= t.nodes.len() || t.nodes[id as usize].len != count {
+            return None;
+        }
+        if t.nodes[id as usize].published {
+            let existing = weak_hit(t.nodes[id as usize].addr, count, id);
+            t.note_reached(id);
+            return Some(existing);
+        }
+        // The cell is image data: no backing was allocated for it.
+        t.publish(id, cell as usize, true);
+        Some(CanonicalKeys::new(cell, count, id))
+    })
+}
+
 /// Test-only breakages of the born node rows, each with a test that must
 /// fail under it (the sabotage twins).
 #[cfg(test)]

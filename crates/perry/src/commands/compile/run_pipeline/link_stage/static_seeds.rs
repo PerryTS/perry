@@ -10,6 +10,7 @@ pub(super) fn write_object(
     program_layout_ordinals: &std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
+    desc_rows: &[perry_codegen::layout_ordinals::DescBandRow],
     target: &Option<String>,
     verbose: u8,
 ) -> Result<Option<PathBuf>> {
@@ -43,6 +44,7 @@ pub(super) fn write_object(
                 args.unloadable_image,
             ),
             &program_layouts,
+            desc_rows,
             seed_image(args, program_layout_ordinals.dynamic_layouts, target),
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");

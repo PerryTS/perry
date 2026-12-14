@@ -617,7 +617,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 2;
+pub const STATIC_BAND_ABI: u64 = 3;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -688,7 +688,35 @@ pub struct PerryStaticBandV1 {
     /// Occupied exact-facts slots (one bucket per distinct key).
     pub facts_len: u32,
     pub facts: *mut PerryBandFactsV1,
+    /// R-STATIC-BAND S3 (R-DESC-ROW): node rows past the seed image's, at
+    /// the end of `nodes` (`node_count` = image nodes + 1 + `desc_nodes`):
+    /// the key lists of the startup descriptors that are band rows. Their
+    /// `addr` is 0 in the data; adoption fills it from the rows' descriptors
+    /// (each node with the image list of the first row through it).
+    pub desc_nodes: u32,
+    /// Descriptor rows at `desc_rows`.
+    pub desc_row_count: u32,
+    pub desc_rows: *const PerryBandDescRowV1,
 }
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
+/// is compile-time known: its key list is the band node `node`, and the
+/// band nodes `first_new..end_new` are the ones its list added past the
+/// nodes before it (their `addr` is the descriptor's image list). The
+/// descriptor's identity is its section position (run time: one subtract).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryBandDescRowV1 {
+    /// The descriptor (`PerryLayoutDesc`); null when its object is not linked
+    /// (an `extern_weak` reference): the band is then refused.
+    pub desc: *const u8,
+    pub node: u32,
+    pub first_new: u32,
+    pub end_new: u32,
+    pub _pad: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
 
 // The band is claimed by one agent, once (an atomic swap); every other agent
 // never reads it.
@@ -710,7 +738,19 @@ impl PerryStaticBandV1 {
         facts_cap: 0,
         facts_len: 0,
         facts: core::ptr::null_mut(),
+        desc_nodes: 0,
+        desc_row_count: 0,
+        desc_rows: core::ptr::null(),
     };
+
+    /// # Safety
+    /// `self` is a static band: `desc_row_count` rows at `desc_rows`.
+    pub unsafe fn desc_rows(&self) -> &[PerryBandDescRowV1] {
+        if self.desc_rows.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.desc_rows, self.desc_row_count as usize) }
+    }
 }
 
 /// R-STATIC-BAND S1: one canonical trie node row, as the runtime stores it

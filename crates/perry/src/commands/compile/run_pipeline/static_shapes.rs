@@ -82,6 +82,9 @@ pub(super) struct StaticShapes<'a> {
     pub(super) program_layout_ordinals: std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
     pub(super) class_final_shapes: BTreeMap<u32, Vec<(perry_codegen::BirthShape, u32)>>,
     pub(super) program_class_shape_ids: perry_codegen::ProgramClassShapeIds,
+    /// R-STATIC-BAND S3: the startup descriptors' band row candidates, one
+    /// per descriptor symbol, in symbol order.
+    pub(super) desc_rows: Vec<perry_codegen::layout_ordinals::DescBandRow>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -111,6 +114,7 @@ pub(super) fn assign<'a>(
     layout_bands: &super::super::layout_bands::Mode,
 ) -> Result<StaticShapes<'a>> {
     let descriptor_inputs = std::sync::Mutex::new(Vec::new());
+    let desc_rows = std::sync::Mutex::new(Vec::new());
     let module_births: Vec<(&PathBuf, Vec<perry_codegen::ModuleBirth>)> = module_pool
         .install(|| {
             ctx.native_modules
@@ -140,6 +144,10 @@ pub(super) fn assign<'a>(
                         .lock()
                         .unwrap()
                         .extend(perry_codegen::layout_ordinals::take_module_layout_inputs());
+                    desc_rows
+                        .lock()
+                        .unwrap()
+                        .extend(perry_codegen::layout_ordinals::take_module_desc_rows());
                     Ok((path, births))
                 })
                 .collect::<Result<Vec<_>, String>>()
@@ -246,5 +254,11 @@ pub(super) fn assign<'a>(
         program_layout_ordinals,
         class_final_shapes,
         program_class_shape_ids,
+        desc_rows: {
+            let mut rows = desc_rows.into_inner().unwrap();
+            rows.sort();
+            rows.dedup_by(|a, b| a.symbol == b.symbol);
+            rows
+        },
     })
 }
