@@ -7,12 +7,13 @@
 //! then calls out, so a callee that re-enters state code cannot panic.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use crate::binding::label_text;
 use perry_ffi::copy_string_from_raw as str_from_header;
 
+pub mod owner;
 mod update;
 pub use update::{
     for_each_init, foreach_render_handler, has_deferred_rebuilds, replay_deferred_rebuilds,
@@ -97,6 +98,17 @@ struct ForEachBinding {
     render_closure: f64,
 }
 
+/// Bindings of one state, keyed by creation order so `state_set` visits them
+/// in the order they were made and a cleanup removes exactly its own.
+type Bindings<T> = HashMap<i64, BTreeMap<u64, T>>;
+
+/// The row owners of one `forEach` host.
+struct Rows {
+    /// Owner current when the host was first painted; rows are its children.
+    parent: Option<owner::OwnerId>,
+    owners: Vec<owner::OwnerId>,
+}
+
 /// A `forEach` rebuild postponed by `NativeOps::defer_foreach`, coalesced per
 /// container so repeated triggers replay once with the freshest state.
 struct DeferredRebuild {
@@ -108,16 +120,18 @@ struct DeferredRebuild {
 #[derive(Default)]
 struct Core {
     states: Vec<f64>,
-    text: HashMap<i64, Vec<TextBinding>>,
-    slider: HashMap<i64, Vec<i64>>,
-    toggle: HashMap<i64, Vec<i64>>,
-    textfield: HashMap<i64, Vec<Rc<TextFieldBinding>>>,
+    next_binding: u64,
+    text: Bindings<TextBinding>,
+    slider: Bindings<i64>,
+    toggle: Bindings<i64>,
+    textfield: Bindings<Rc<TextFieldBinding>>,
     textfield_by_handle: HashMap<i64, Rc<TextFieldBinding>>,
-    multi_text: Vec<MultiTextBinding>,
-    multi_text_index: HashMap<i64, Vec<usize>>,
-    visibility: HashMap<i64, Vec<VisibilityBinding>>,
-    for_each: HashMap<i64, Vec<ForEachBinding>>,
-    on_change: HashMap<i64, Vec<f64>>,
+    multi_text: BTreeMap<u64, MultiTextBinding>,
+    multi_text_index: HashMap<i64, BTreeSet<u64>>,
+    visibility: Bindings<VisibilityBinding>,
+    for_each: Bindings<ForEachBinding>,
+    on_change: Bindings<f64>,
+    rows: HashMap<i64, Rows>,
     deferred: Vec<DeferredRebuild>,
 }
 
@@ -141,6 +155,36 @@ fn with_core<R>(f: impl FnOnce(&mut Core) -> R) -> R {
     CORE.with(|c| f(&mut c.borrow_mut()))
 }
 
+/// Add a binding to one of the per-state stores and register its removal
+/// with the current owner. Returns the binding's id.
+fn add_binding<T: 'static>(
+    store: fn(&mut Core) -> &mut Bindings<T>,
+    state_handle: i64,
+    binding: T,
+) -> u64 {
+    let id = with_core(|core| {
+        let id = core.next_binding;
+        core.next_binding += 1;
+        store(core)
+            .entry(state_handle)
+            .or_default()
+            .insert(id, binding);
+        id
+    });
+    owner::on_cleanup(move || {
+        with_core(|core| {
+            let map = store(core);
+            if let Some(bindings) = map.get_mut(&state_handle) {
+                bindings.remove(&id);
+                if bindings.is_empty() {
+                    map.remove(&state_handle);
+                }
+            }
+        });
+    });
+    id
+}
+
 const UNDEFINED_BITS: u64 = 0x7FFC_0000_0000_0001;
 
 /// Rewrites the GC-managed slots the core retains: state values, `forEach`
@@ -150,10 +194,10 @@ pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
         for value in &mut core.states {
             visitor.visit_nanbox_f64_slot(value);
         }
-        for binding in core.for_each.values_mut().flatten() {
+        for binding in core.for_each.values_mut().flat_map(BTreeMap::values_mut) {
             visitor.visit_nanbox_f64_slot(&mut binding.render_closure);
         }
-        for callback in core.on_change.values_mut().flatten() {
+        for callback in core.on_change.values_mut().flat_map(BTreeMap::values_mut) {
             visitor.visit_nanbox_f64_slot(callback);
         }
         for rebuild in &mut core.deferred {
@@ -195,12 +239,7 @@ fn multi_text(core: &Core, parts: &[TextPart]) -> String {
 
 /// Register an `onChange` callback (a NaN-boxed closure).
 pub fn state_on_change(state_handle: i64, callback: f64) {
-    with_core(|core| {
-        core.on_change
-            .entry(state_handle)
-            .or_default()
-            .push(callback)
-    });
+    add_binding(|core| &mut core.on_change, state_handle, callback);
 }
 
 /// Bind a text widget to a state cell with prefix and suffix strings.
@@ -215,34 +254,20 @@ pub unsafe fn bind_text_numeric(
 ) {
     let prefix = unsafe { str_from_header(prefix_ptr) }.to_string();
     let suffix = unsafe { str_from_header(suffix_ptr) }.to_string();
-    with_core(|core| {
-        core.text
-            .entry(state_handle)
-            .or_default()
-            .push(TextBinding {
-                text_handle,
-                prefix,
-                suffix,
-            });
-    });
+    let binding = TextBinding {
+        text_handle,
+        prefix,
+        suffix,
+    };
+    add_binding(|core| &mut core.text, state_handle, binding);
 }
 
 pub fn bind_slider(state_handle: i64, slider_handle: i64) {
-    with_core(|core| {
-        core.slider
-            .entry(state_handle)
-            .or_default()
-            .push(slider_handle)
-    });
+    add_binding(|core| &mut core.slider, state_handle, slider_handle);
 }
 
 pub fn bind_toggle(state_handle: i64, toggle_handle: i64) {
-    with_core(|core| {
-        core.toggle
-            .entry(state_handle)
-            .or_default()
-            .push(toggle_handle)
-    });
+    add_binding(|core| &mut core.toggle, state_handle, toggle_handle);
 }
 
 /// Bind a textfield to a state cell. Seeding the field with the current value
@@ -253,13 +278,19 @@ pub fn bind_textfield(state_handle: i64, textfield_handle: i64) -> Rc<TextFieldB
         textfield_handle,
         suppress: Cell::new(false),
     });
+    add_binding(|core| &mut core.textfield, state_handle, binding.clone());
     with_core(|core| {
-        core.textfield
-            .entry(state_handle)
-            .or_default()
-            .push(binding.clone());
         core.textfield_by_handle
             .insert(textfield_handle, binding.clone());
+    });
+    let registered = binding.clone();
+    owner::on_cleanup(move || {
+        with_core(|core| {
+            let current = core.textfield_by_handle.get(&textfield_handle);
+            if current.is_some_and(|b| Rc::ptr_eq(b, &registered)) {
+                core.textfield_by_handle.remove(&textfield_handle);
+            }
+        });
     });
     binding
 }
@@ -299,28 +330,42 @@ pub unsafe fn bind_text_template(
             parts.push(TextPart::StateRef(part_value));
         }
     }
-    with_core(|core| {
-        let idx = core.multi_text.len();
+    let id = with_core(|core| {
+        let id = core.next_binding;
+        core.next_binding += 1;
         core.multi_text
-            .push(MultiTextBinding { text_handle, parts });
-        for sh in state_handles {
-            core.multi_text_index.entry(sh).or_default().push(idx);
+            .insert(id, MultiTextBinding { text_handle, parts });
+        for sh in &state_handles {
+            core.multi_text_index.entry(*sh).or_default().insert(id);
         }
+        id
+    });
+    owner::on_cleanup(move || {
+        with_core(|core| {
+            core.multi_text.remove(&id);
+            for sh in state_handles {
+                if let Some(ids) = core.multi_text_index.get_mut(&sh) {
+                    ids.remove(&id);
+                    if ids.is_empty() {
+                        core.multi_text_index.remove(&sh);
+                    }
+                }
+            }
+        });
     });
 }
 
 /// Bind widget visibility to a state cell and apply the current value.
 pub fn bind_visibility(state_handle: i64, show_handle: i64, hide_handle: i64) {
-    let value = with_core(|core| {
-        core.visibility
-            .entry(state_handle)
-            .or_default()
-            .push(VisibilityBinding {
-                show_handle,
-                hide_handle,
-            });
-        state_value(core, state_handle)
-    });
+    add_binding(
+        |core| &mut core.visibility,
+        state_handle,
+        VisibilityBinding {
+            show_handle,
+            hide_handle,
+        },
+    );
+    let value = with_core(|core| state_value(core, state_handle));
     let truthy = crate::binding::is_truthy(value);
     let ops = ops();
     (ops.set_hidden)(show_handle, !truthy);

@@ -1,11 +1,16 @@
 //! `state_set` propagation, `forEach` rendering and `onChange` dispatch.
 
-use super::{ops, state_value, with_core, DeferredRebuild, ForEachBinding, NativeOps};
+use super::{
+    add_binding, ops, owner, state_value, with_core, Bindings, DeferredRebuild, ForEachBinding,
+    NativeOps, Rows,
+};
 use crate::binding::{is_truthy, label_text};
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     pub(super) fn js_nanbox_get_pointer(value: f64) -> i64;
+    /// Drops the runtime's path-(b) `ForEach` registrations for one host.
+    fn js_foreach_unregister_container(container_handle: i64);
 }
 
 /// Set a state cell and update every bound widget, in the order backends have
@@ -30,7 +35,7 @@ pub fn state_set(handle: i64, value: f64) {
             .get(&handle)
             .map(|bindings| {
                 bindings
-                    .iter()
+                    .values()
                     .map(|b| {
                         (
                             b.text_handle,
@@ -48,10 +53,9 @@ pub fn state_set(handle: i64, value: f64) {
     let multi: Vec<(i64, String)> = with_core(|core| {
         core.multi_text_index
             .get(&handle)
-            .map(|indices| {
-                indices
-                    .iter()
-                    .filter_map(|&bi| core.multi_text.get(bi))
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(|bi| core.multi_text.get(bi))
                     .map(|b| (b.text_handle, super::multi_text(core, &b.parts)))
                     .collect()
             })
@@ -75,7 +79,7 @@ pub fn state_set(handle: i64, value: f64) {
     let visibility: Vec<(i64, i64)> = with_core(|core| {
         core.visibility
             .get(&handle)
-            .map(|v| v.iter().map(|b| (b.show_handle, b.hide_handle)).collect())
+            .map(|v| v.values().map(|b| (b.show_handle, b.hide_handle)).collect())
             .unwrap_or_default()
     });
     for (show, hide) in visibility {
@@ -85,19 +89,27 @@ pub fn state_set(handle: i64, value: f64) {
         }
     }
 
-    let for_each: Vec<(i64, f64)> = with_core(|core| {
+    let for_each: Vec<(u64, i64, f64)> = with_core(|core| {
         core.for_each
             .get(&handle)
             .map(|v| {
                 v.iter()
-                    .map(|b| (b.container_handle, b.render_closure))
+                    .map(|(id, b)| (*id, b.container_handle, b.render_closure))
                     .collect()
             })
             .unwrap_or_default()
     });
     if !for_each.is_empty() {
         let deferred = ops.defer_foreach.is_some_and(|defer| defer());
-        for (container, closure) in for_each {
+        for (id, container, closure) in for_each {
+            // An earlier rebuild may have disposed this host's owner.
+            if !with_core(|core| {
+                core.for_each
+                    .get(&handle)
+                    .is_some_and(|m| m.contains_key(&id))
+            }) {
+                continue;
+            }
             if deferred {
                 defer_rebuild(container, closure, handle);
             } else {
@@ -107,7 +119,17 @@ pub fn state_set(handle: i64, value: f64) {
         }
     }
 
-    for callback in snapshot(handle, |core| &core.on_change) {
+    let callback_ids: Vec<u64> = with_core(|core| {
+        core.on_change
+            .get(&handle)
+            .map(|v| v.keys().copied().collect())
+            .unwrap_or_default()
+    });
+    for id in callback_ids {
+        // Re-read each: an earlier callback may have disposed this one's owner
+        // or moved its closure.
+        let live = with_core(|core| core.on_change.get(&handle)?.get(&id).copied());
+        let Some(callback) = live else { continue };
         let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
         unsafe { js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, value) };
     }
@@ -117,11 +139,13 @@ pub fn state_set(handle: i64, value: f64) {
     }
 }
 
-fn snapshot<T: Clone>(
-    handle: i64,
-    pick: impl FnOnce(&super::Core) -> &std::collections::HashMap<i64, Vec<T>>,
-) -> Vec<T> {
-    with_core(|core| pick(core).get(&handle).cloned().unwrap_or_default())
+fn snapshot<T: Clone>(handle: i64, pick: impl FnOnce(&super::Core) -> &Bindings<T>) -> Vec<T> {
+    with_core(|core| {
+        pick(core)
+            .get(&handle)
+            .map(|v| v.values().cloned().collect())
+            .unwrap_or_default()
+    })
 }
 
 fn write_textfields(ops: &NativeOps, handle: i64, formatted: &str) {
@@ -139,17 +163,62 @@ fn write_textfields(ops: &NativeOps, handle: i64, formatted: &str) {
     }
 }
 
-/// Call `closure(i)` for each `i in 0..count` and append the returned widgets.
-/// `guarded` (the path-(b) handler) also skips a null closure and a zero child.
+/// Dispose the owners of the rows previously rendered into `container`,
+/// newest first, keeping the host's entry.
+fn dispose_rows(container: i64) {
+    let previous = with_core(|core| {
+        core.rows
+            .get_mut(&container)
+            .map(|rows| std::mem::take(&mut rows.owners))
+            .unwrap_or_default()
+    });
+    for row in previous.into_iter().rev() {
+        owner::dispose(row);
+    }
+}
+
+/// Drop everything the core and the runtime keep for a discarded host.
+fn forget_container(container: i64, runtime_registered: bool) {
+    dispose_rows(container);
+    with_core(|core| {
+        core.rows.remove(&container);
+        core.deferred.retain(|d| d.container_handle != container);
+    });
+    if runtime_registered {
+        unsafe { js_foreach_unregister_container(container) };
+    }
+}
+
+/// Dispose the previous rows, then call `closure(i)` for each `i in 0..count`
+/// inside a fresh row owner and append the returned widgets. The owner is a
+/// child of the one current when the host was first painted. `guarded` (the
+/// path-(b) handler) also skips a null closure and a zero child.
 fn render_children(ops: &NativeOps, container: i64, closure: f64, count: f64, guarded: bool) {
+    dispose_rows(container);
     let n = count as i64;
+    let parent = with_core(|core| {
+        core.rows
+            .entry(container)
+            .or_insert_with(|| Rows {
+                parent: owner::current(),
+                owners: Vec::new(),
+            })
+            .parent
+    });
     let closure_ptr = (ops.closure_ptr)(closure);
     if guarded && closure_ptr.is_null() {
         return;
     }
     for i in 0..n {
-        let child =
-            unsafe { js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, i as f64) };
+        let row = owner::create(parent);
+        with_core(|core| {
+            if let Some(rows) = core.rows.get_mut(&container) {
+                rows.owners.push(row);
+            }
+        });
+        let child = owner::with_owner(row, || unsafe {
+            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, i as f64)
+        });
         let child_handle = (ops.child_handle)(child);
         if guarded && child_handle == 0 {
             continue;
@@ -162,23 +231,27 @@ fn render_children(ops: &NativeOps, container: i64, closure: f64, count: f64, gu
 pub fn for_each_init(container_handle: i64, state_handle: i64, render_closure: f64) {
     let count = with_core(|core| state_value(core, state_handle));
     render_children(ops(), container_handle, render_closure, count, false);
-    with_core(|core| {
-        core.for_each
-            .entry(state_handle)
-            .or_default()
-            .push(ForEachBinding {
-                container_handle,
-                render_closure,
-            });
-    });
+    add_binding(
+        |core| &mut core.for_each,
+        state_handle,
+        ForEachBinding {
+            container_handle,
+            render_closure,
+        },
+    );
+    owner::on_cleanup(move || forget_container(container_handle, false));
 }
 
 /// Handler for the runtime's `forEach` re-render path: clear the host, then
 /// render `count` children. NaN, negative and zero counts render none.
 pub fn foreach_render_handler(container_handle: i64, render_closure: f64, count: f64) {
     let ops = ops();
+    let first_paint = with_core(|core| !core.rows.contains_key(&container_handle));
     (ops.clear_children)(container_handle);
     render_children(ops, container_handle, render_closure, count, true);
+    if first_paint {
+        owner::on_cleanup(move || forget_container(container_handle, true));
+    }
 }
 
 fn defer_rebuild(container: i64, closure: f64, state_handle: i64) {
@@ -211,6 +284,16 @@ pub fn replay_deferred_rebuilds() {
     let pending = with_core(|core| std::mem::take(&mut core.deferred));
     let ops = ops();
     for item in pending {
+        // An earlier replay may have disposed this host with its row.
+        let live = with_core(|core| {
+            core.for_each.get(&item.state_handle).is_some_and(|m| {
+                m.values()
+                    .any(|b| b.container_handle == item.container_handle)
+            })
+        });
+        if !live {
+            continue;
+        }
         let value = with_core(|core| state_value(core, item.state_handle));
         (ops.clear_children)(item.container_handle);
         render_children(

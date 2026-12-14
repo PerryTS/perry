@@ -1,0 +1,1 @@
+perry/ui: bindings, `onChange` callbacks and nested ForEach registrations created while a ForEach row renders are removed when a re-render discards the row, instead of accumulating and re-running on every later `set`. A list whose rows bind to state no longer slows down each time it re-renders.
