@@ -967,3 +967,14 @@ fn sabotaged_prune_killing_image_lists_retires_a_band_node() {
         "the twin must go red: the band node is gone and the walk mints"
     );
 }
+
+/// GC review (S1-rest, item 2): a snapshot restore rewrites every node row,
+/// so it refuses an adopted band instead of writing run-time rows into band
+/// rows (C4/C5). Production restores run on a fresh replay thread's trie.
+#[test]
+#[should_panic(expected = "snapshot restore on an adopted band")]
+fn a_snapshot_restore_refuses_an_adopted_band() {
+    let _list = hold_list();
+    adopt_value_done();
+    crate::object::canonical_keys::band::snapshot_reset_for_test();
+}
