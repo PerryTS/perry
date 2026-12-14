@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 // =============================================================================
@@ -420,18 +420,31 @@ pub fn unregister_audio_callback() {
     *AUDIO_CALLBACK.lock().unwrap() = None;
 }
 
+/// Buffers posted to the main thread whose callback has not run yet. Capture
+/// drops a buffer rather than queue past `MAX_PENDING_CALLBACKS` (about 170 ms
+/// of audio), so a slow callback cannot grow delay and memory without bound.
+static PENDING_CALLBACKS: AtomicUsize = AtomicUsize::new(0);
+const MAX_PENDING_CALLBACKS: usize = 8;
+
 /// Called on the capture thread. The callback runs on the GTK main thread,
 /// the program's JS thread: run here, it would execute JS concurrently with
 /// that thread and allocate what it schedules in the capture thread's arena,
-/// which is freed when capture stops (#12145). The samples are copied, since
-/// `samples_ptr` is reused by the next read; the pointer the callback receives
-/// is valid for the duration of the call.
+/// which is freed when capture stops (#12145). `idle_add_once`, not
+/// `MainContext::invoke`: `invoke` runs inline on this thread while no thread
+/// owns the default context, as before the GTK loop starts. The samples are
+/// copied, since `samples_ptr` is reused by the next read; the pointer the
+/// callback receives is valid for the duration of the call.
 pub fn invoke_audio_callback(samples_ptr: *const f32, num_samples: usize) {
     if AUDIO_CALLBACK.lock().unwrap().is_none() {
         return;
     }
+    if PENDING_CALLBACKS.fetch_add(1, Ordering::AcqRel) >= MAX_PENDING_CALLBACKS {
+        PENDING_CALLBACKS.fetch_sub(1, Ordering::AcqRel);
+        return;
+    }
     let samples = unsafe { std::slice::from_raw_parts(samples_ptr, num_samples) }.to_vec();
-    gtk4::glib::MainContext::default().invoke(move || {
+    gtk4::glib::idle_add_once(move || {
+        PENDING_CALLBACKS.fetch_sub(1, Ordering::AcqRel);
         let Some(callback) = *AUDIO_CALLBACK.lock().unwrap() else {
             return;
         };
