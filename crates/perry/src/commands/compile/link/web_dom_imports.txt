@@ -50,3 +50,14 @@ perry_dom_focus
 perry_dom_on
 perry_dom_on_keys
 perry_dom_on_shortcut
+perry_dom_link
+perry_dom_location
+perry_dom_modal
+perry_dom_mount
+perry_dom_on_route
+perry_dom_pick_file
+perry_dom_popup
+perry_dom_prompt
+perry_dom_push_url
+perry_dom_value
+perry_dom_every
