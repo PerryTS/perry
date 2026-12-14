@@ -50,7 +50,7 @@ use perry_ffi::turnloop_net as tl;
 
 mod conn;
 mod receive_timeout;
-pub(crate) mod wire;
+pub(crate) use perry_http_server::wire;
 
 #[cfg(test)]
 #[path = "tests.rs"]
