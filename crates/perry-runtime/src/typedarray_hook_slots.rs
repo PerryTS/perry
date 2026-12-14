@@ -600,12 +600,11 @@ static BUFFER_DISPATCH: Hook<crate::object::BufferDispatch> = Hook::empty();
 static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
 static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
 type Uint8Dispatch = unsafe fn(usize, &str, &[f64]) -> Option<f64>;
-const BYTE_DISPATCH_MISSING: &str = "perry: byte dispatch reached without its install";
 pub(crate) fn buffer_dispatch() -> crate::object::BufferDispatch {
-    BUFFER_DISPATCH.get().expect(BYTE_DISPATCH_MISSING)
+    BUFFER_DISPATCH.installed()
 }
 pub(crate) fn uint8_dispatch() -> Uint8Dispatch {
-    UINT8_DISPATCH.get().expect(BYTE_DISPATCH_MISSING)
+    UINT8_DISPATCH.installed()
 }
 /// Runs while the realm is built, in every program.
 pub(crate) fn typed_array_proto_methods(proto: *mut crate::object::ObjectHeader) {

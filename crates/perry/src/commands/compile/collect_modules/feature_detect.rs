@@ -835,6 +835,16 @@ fn detect_optional_feature_usage_with_capabilities(
     // `perry.dynamicCode.exclude` can leave it out.
     ctx.global_object_escapes |= global_object::may_escape(hir_module);
     ctx.has_opaque_imports |= global_object::has_opaque_imports(hir_module);
+    ctx.uses_promises |= [
+        "Promise",
+        "is_async: true",
+        "was_plain_async: true",
+        "Await(",
+        "fromAsync",
+        "DynamicImport",
+    ]
+    .iter()
+    .any(|name| hir_debug.contains(name));
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",

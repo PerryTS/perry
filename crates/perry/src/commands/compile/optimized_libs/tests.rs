@@ -1662,18 +1662,25 @@ fn dynamic_groups_name_runtime_features_with_installs() {
 }
 
 #[test]
-fn byte_dispatch_is_left_out_only_when_no_byte_value_can_arrive() {
+fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     let dir = tempfile::tempdir().unwrap();
-    let selected = |edit: fn(&mut CompilationContext)| {
+    let selects = |feature: &str, edit: fn(&mut CompilationContext)| {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
         edit(&mut ctx);
         auto_optimized_cross_features(&ctx, &BTreeSet::new(), &[])
             .iter()
-            .any(|f| f == "perry-runtime/byte-dispatch")
+            .any(|f| f == feature)
     };
-    assert!(!selected(|_| {}));
-    assert!(selected(|ctx| ctx.uses_typedarray = true));
-    assert!(selected(|ctx| ctx.has_opaque_imports = true));
-    assert!(selected(|ctx| ctx.uses_fetch = true));
-    assert!(selected(|ctx| ctx.needs_ui = true));
+    for feature in ["perry-runtime/byte-dispatch", "perry-runtime/promise-api"] {
+        assert!(!selects(feature, |_| {}), "{feature}");
+        assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
+        assert!(selects(feature, |ctx| ctx.uses_fetch = true));
+        assert!(selects(feature, |ctx| ctx.needs_ui = true));
+    }
+    assert!(selects("perry-runtime/byte-dispatch", |ctx| {
+        ctx.uses_typedarray = true
+    }));
+    assert!(selects("perry-runtime/promise-api", |ctx| {
+        ctx.uses_promises = true
+    }));
 }
