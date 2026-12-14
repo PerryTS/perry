@@ -32,6 +32,7 @@ const root = workspace();
 const bundle = compile(root, program("ffi.ts"));
 const calls = compile(root, program("ffi-calls.ts"));
 const builtins = compile(root, program("ffi-builtins.ts"));
+const metadata = compile(root, program("ffi-metadata.ts"));
 
 const CALLS = `[] [1,2,3]
 [1,2] [3]
@@ -70,7 +71,13 @@ eachEngine(({ open }) => {
         const init = () => { globalThis.__ffiImports = { gc: () => { throw new Error("asked the page"); } }; };
         const { page } = await open(t, builtins, { init });
         await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
-        await until(page.printed, "function undefined\ncollected\n");
+        await until(page.printed, "function undefined\ncollected\ngc argument\n");
+    });
+
+    test("a metadata call evaluates its arguments", async t => {
+        const { page } = await open(t, metadata);
+        await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+        await until(page.printed, "metadata argument\nstring\n");
     });
 
     test("declare function calls the page's __ffiImports", async t => {
