@@ -22,27 +22,6 @@ use crate::value::JSValue;
 /// message.
 const MAX_LENGTH: f64 = 9_007_199_254_740_991.0;
 
-/// Format a finite/non-finite number the way Node renders the `Received …`
-/// clause of an `ERR_OUT_OF_RANGE` message.
-fn format_received_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
-    }
-}
-
 /// True if `value` is a plain `Array` (a `GC_TYPE_ARRAY` heap pointer).
 /// Mirrors the array detection in `fs::validate::describe_received`.
 fn is_array(value: f64) -> bool {
@@ -79,7 +58,7 @@ pub extern "C" fn js_buffer_validate_size(value: f64) -> i32 {
     if !(0.0..=MAX_LENGTH).contains(&n) {
         let msg = format!(
             "The value of \"size\" is out of range. It must be >= 0 && <= 9007199254740991. Received {}",
-            format_received_number(n)
+            crate::validators::format_range_received(n)
         );
         crate::fs::validate::throw_range_error_with_code(&msg);
     }

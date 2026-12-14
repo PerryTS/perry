@@ -17,31 +17,11 @@
 //! codegen can call it by symbol, mirroring the Buffer factory validators.
 
 use crate::fs::validate::{
-    describe_received, is_numeric, throw_error_with_code, throw_range_error_named,
-    throw_type_error_with_code,
+    describe_received, format_received_number, is_numeric, throw_error_with_code,
+    throw_range_error_named, throw_type_error_with_code,
 };
+use crate::validators::format_range_received;
 use crate::value::JSValue;
-
-/// Render a finite/non-finite number the way Node prints the bare `Received …`
-/// clause of an `ERR_OUT_OF_RANGE` message (no `type number (...)` wrapper).
-fn format_received_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
-    }
-}
 
 /// Node's `validatePort`: a numeric `port` must be an integer in `[0, 65535]`
 /// (`>= 0 && < 65536`); `NaN`, negatives, out-of-range, and non-integers throw
@@ -104,7 +84,7 @@ pub extern "C" fn js_net_validate_socket_timeout(value: f64) {
     if !(n.is_finite() && n >= 0.0) {
         let message = format!(
             "The value of \"msecs\" is out of range. It must be a non-negative finite number. Received {}",
-            format_received_number(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
@@ -131,14 +111,14 @@ pub extern "C" fn js_net_validate_tos(value: f64) -> i32 {
     if !(n.is_finite() && n.fract() == 0.0) {
         let message = format!(
             "The value of \"tos\" is out of range. It must be an integer. Received {}",
-            format_received_number(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
     if !(0.0..=255.0).contains(&n) {
         let message = format!(
             "The value of \"tos\" is out of range. It must be >= 0 && <= 255. Received {}",
-            format_received_number(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
@@ -159,7 +139,7 @@ pub extern "C" fn js_net_validate_block_list_prefix(prefix: f64, max: f64) -> i3
     if !(n.is_finite() && n.fract() == 0.0) {
         let message = format!(
             "The value of \"prefix\" is out of range. It must be an integer. Received {}",
-            format_received_number(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
@@ -167,7 +147,7 @@ pub extern "C" fn js_net_validate_block_list_prefix(prefix: f64, max: f64) -> i3
         let message = format!(
             "The value of \"prefix\" is out of range. It must be >= 0 && <= {}. Received {}",
             format_received_number(max),
-            format_received_number(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
@@ -212,24 +192,6 @@ pub extern "C" fn js_net_validate_connect_attempt_timeout(value: f64) -> i32 {
     validate_attempt_timeout(value, &format!("\"{name}\" property"), name)
 }
 
-/// `ERR_OUT_OF_RANGE`'s `Received` clause: an integer beyond 2^32 is
-/// grouped with `_`, as Node's `addNumericalSeparator` writes it.
-fn out_of_range_received(n: f64) -> String {
-    let text = format_received_number(n);
-    if n.fract() != 0.0 || n.abs() <= 4_294_967_296.0 || !n.is_finite() {
-        return text;
-    }
-    let (sign, digits) = text.split_at(usize::from(n < 0.0));
-    let mut grouped = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
-            grouped.push('_');
-        }
-        grouped.push(digit);
-    }
-    format!("{sign}{grouped}")
-}
-
 fn validate_attempt_timeout(value: f64, subject: &str, name: &str) -> i32 {
     let jv = JSValue::from_bits(value.to_bits());
     if !is_numeric(jv) {
@@ -243,14 +205,14 @@ fn validate_attempt_timeout(value: f64, subject: &str, name: &str) -> i32 {
     if !(n.is_finite() && n.fract() == 0.0) {
         let message = format!(
             "The value of \"{name}\" is out of range. It must be an integer. Received {}",
-            out_of_range_received(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
     if !(1.0..=2147483647.0).contains(&n) {
         let message = format!(
             "The value of \"{name}\" is out of range. It must be >= 1 && <= 2147483647. Received {}",
-            out_of_range_received(n)
+            format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }

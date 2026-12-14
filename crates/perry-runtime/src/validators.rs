@@ -568,6 +568,23 @@ mod http_tests {
     use super::*;
 
     #[test]
+    fn range_received_matches_node_err_out_of_range() {
+        for (n, want) in [
+            (5.0, "5"),
+            (-0.0, "-0"),
+            (0.5, "0.5"),
+            (1e-7, "1e-7"),
+            (4_294_967_296.0, "4294967296"),
+            (1_099_511_627_776.0, "1_099_511_627_776"),
+            (-5e9, "-5_000_000_000"),
+            (1e20, "100_000_000_000_000_000_000"),
+            (f64::NEG_INFINITY, "-Infinity"),
+        ] {
+            assert_eq!(format_range_received(n), want, "{n}");
+        }
+    }
+
+    #[test]
     fn parser_mode_error_slices_inspection_in_utf16() {
         let scope = crate::gc::RuntimeHandleScope::new();
         let value =

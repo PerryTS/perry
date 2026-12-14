@@ -20,25 +20,6 @@ pub(super) fn set_stream_max_listeners(stream: f64, value: f64) -> f64 {
     stream.get_nanbox_f64()
 }
 
-pub(super) fn format_max_listeners_received(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
-    }
-}
-
 pub(super) fn throw_max_listeners_invalid_type(value: f64) -> ! {
     let message = format!(
         "The \"setMaxListeners\" argument must be of type number. Received {}",
@@ -50,7 +31,7 @@ pub(super) fn throw_max_listeners_invalid_type(value: f64) -> ! {
 pub(super) fn throw_max_listeners_out_of_range(n: f64) -> ! {
     let message = format!(
         "The value of \"setMaxListeners\" is out of range. It must be >= 0. Received {}",
-        format_max_listeners_received(n)
+        crate::validators::format_range_received(n)
     );
     crate::fs::validate::throw_range_error_with_code(&message)
 }

@@ -345,47 +345,6 @@ fn uv_internal() -> &'static [(i32, &'static str, &'static str)] {
     ]
 }
 
-fn group_decimal_digits(digits: &str) -> String {
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    let first = digits.len() % 3;
-    if first != 0 {
-        out.push_str(&digits[..first]);
-        if digits.len() > first {
-            out.push('_');
-        }
-    }
-    for (idx, chunk) in digits[first..].as_bytes().chunks(3).enumerate() {
-        if idx > 0 {
-            out.push('_');
-        }
-        out.push_str(std::str::from_utf8(chunk).unwrap_or_default());
-    }
-    out
-}
-
-fn format_out_of_range_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() <= i64::MAX as f64 {
-        let sign = if n.is_sign_negative() { "-" } else { "" };
-        let digits = format!("{}", n.abs() as i64);
-        if n.abs() > MAX_SAFE_INTEGER {
-            return format!("{sign}{}", group_decimal_digits(&digits));
-        }
-        return format!("{sign}{digits}");
-    }
-    format!("{n}")
-}
-
 fn throw_invalid_err_type(value: f64) -> ! {
     let message = format!(
         "The \"err\" argument must be of type number. Received {}",
@@ -397,7 +356,7 @@ fn throw_invalid_err_type(value: f64) -> ! {
 fn throw_err_out_of_range(n: f64) -> ! {
     let message = format!(
         "The value of \"err\" is out of range. It must be a negative integer. Received {}",
-        format_out_of_range_number(n)
+        crate::validators::format_range_received(n)
     );
     crate::fs::validate::throw_range_error_named(&message, "ERR_OUT_OF_RANGE")
 }
@@ -609,10 +568,11 @@ mod tests {
 
     #[test]
     fn range_number_format_matches_node() {
-        assert_eq!(format_out_of_range_number(f64::NAN), "NaN");
-        assert_eq!(format_out_of_range_number(f64::INFINITY), "Infinity");
+        use crate::validators::format_range_received;
+        assert_eq!(format_range_received(f64::NAN), "NaN");
+        assert_eq!(format_range_received(f64::INFINITY), "Infinity");
         assert_eq!(
-            format_out_of_range_number(-9_007_199_254_740_992.0),
+            format_range_received(-9_007_199_254_740_992.0),
             "-9_007_199_254_740_992"
         );
     }

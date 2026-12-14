@@ -13,22 +13,6 @@ fn value_addr(value: f64) -> usize {
     }
 }
 
-fn format_received_number(n: f64) -> String {
-    if n.is_nan() {
-        "NaN".to_string()
-    } else if n.is_infinite() {
-        if n.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        }
-    } else if n.fract() == 0.0 && n.abs() < 1e21 && n >= i64::MIN as f64 && n <= i64::MAX as f64 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
-    }
-}
-
 fn optional_index(value: f64, name: &str) -> Option<usize> {
     let js_value = JSValue::from_bits(value.to_bits());
     if js_value.is_undefined() {
@@ -47,7 +31,7 @@ fn optional_index(value: f64, name: &str) -> Option<usize> {
         let message = format!(
             "The value of \"{}\" is out of range. It must be an integer. Received {}",
             name,
-            format_received_number(number)
+            crate::validators::format_range_received(number)
         );
         crate::fs::validate::throw_range_error_with_code(&message);
     }
@@ -55,7 +39,7 @@ fn optional_index(value: f64, name: &str) -> Option<usize> {
         let message = format!(
             "The value of \"{}\" is out of range. It must be >= 0 && <= 9007199254740991. Received {}",
             name,
-            format_received_number(number)
+            crate::validators::format_range_received(number)
         );
         crate::fs::validate::throw_range_error_with_code(&message);
     }
