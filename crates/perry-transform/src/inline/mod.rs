@@ -1974,6 +1974,103 @@ mod tests {
     }
 
     #[test]
+    fn cross_module_runtime_import_does_not_reuse_runtime_erased_import() {
+        let mut root = function(
+            1,
+            vec![Stmt::Return(
+                Some(Expr::Call {
+                    byte_end: 0,
+                    callee: Box::new(Expr::ExternFuncRef {
+                        name: "sourcePredicate".to_string(),
+                        param_types: Vec::new(),
+                        return_type: Type::Any,
+                    }),
+                    args: Vec::new(),
+                    type_args: Vec::new(),
+                    byte_offset: 0,
+                    callee_text: None,
+                }),
+                0,
+            )],
+        );
+        root.name = "operation".to_string();
+        let candidate = FunctionCandidate {
+            source_module: "source".into(),
+            native_function_kinds: HashMap::new(),
+            native_function_sources: HashMap::new(),
+            source_texts: HashMap::new(),
+            root_id: 1,
+            functions: vec![root],
+            required_extern_imports: vec![RequiredExternImport {
+                local: "sourcePredicate".to_string(),
+                imported: "predicate".to_string(),
+                resolved_path: "/src/predicate.ts".to_string(),
+            }],
+        };
+
+        let mut destination = Module::new("/src/main.ts");
+        destination.imports.push(perry_hir::Import {
+            source: "./ops".to_string(),
+            specifiers: vec![ImportSpecifier::Named {
+                imported: "operation".to_string(),
+                local: "runOperation".to_string(),
+            }],
+            is_native: false,
+            module_kind: ModuleKind::NativeCompiled,
+            resolved_path: Some("/src/ops.ts".to_string()),
+            type_only: false,
+            runtime_erased: false,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+        destination.imports.push(perry_hir::Import {
+            source: "./predicate".to_string(),
+            specifiers: vec![ImportSpecifier::Named {
+                imported: "Predicate".to_string(),
+                local: "Predicate".to_string(),
+            }],
+            is_native: false,
+            module_kind: ModuleKind::NativeCompiled,
+            resolved_path: Some("/src/predicate.ts".to_string()),
+            type_only: false,
+            runtime_erased: true,
+            is_dynamic: false,
+            is_deferred: false,
+            is_dynamic_target: false,
+            is_deferred_require: false,
+            is_adopted_require: false,
+        });
+        let mut candidates = HashMap::new();
+        candidates.insert(
+            ("/src/ops.ts".to_string(), "operation".to_string()),
+            candidate,
+        );
+
+        cross_module::localize_cross_module_functions(&mut destination, &candidates);
+
+        let predicate_imports: Vec<_> = destination
+            .imports
+            .iter()
+            .filter(|import| import.resolved_path.as_deref() == Some("/src/predicate.ts"))
+            .collect();
+        assert_eq!(predicate_imports.len(), 2);
+        assert!(predicate_imports.iter().any(|import| import.runtime_erased
+            && import.specifiers.len() == 1
+            && matches!(
+                &import.specifiers[0],
+                ImportSpecifier::Named { imported, local }
+                    if imported == "Predicate" && local == "Predicate"
+            )));
+        assert!(predicate_imports.iter().any(|import| !import.runtime_erased
+            && import.specifiers.iter().any(|specifier| {
+                matches!(specifier, ImportSpecifier::Named { imported, .. } if imported == "predicate")
+            })));
+    }
+
+    #[test]
     fn inlines_record_call_hidden_by_destructure_coercion() {
         let record = |value| Expr::New {
             byte_end: 0,
