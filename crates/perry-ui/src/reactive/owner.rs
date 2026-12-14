@@ -5,7 +5,7 @@
 //! generation, so a stale [`OwnerId`] reads as dead. The top level has no
 //! owner and never disposes. No `RefCell` borrow is held while a cleanup runs.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 /// Handle to an owner; dead once its slot's generation moves on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,29 @@ struct Arena {
 
 thread_local! {
     static ARENA: RefCell<Arena> = RefCell::new(Arena::default());
-    static CURRENT: Cell<Option<OwnerId>> = const { Cell::new(None) };
+}
+
+// The current owner lives in the runtime, which pops the scopes of frames a
+// JS throw abandoned; no Rust destructor runs on that unwind.
+unsafe extern "C" {
+    fn js_ui_owner_push(owner: u64);
+    fn js_ui_owner_pop();
+    fn js_ui_owner_current() -> u64;
+}
+
+impl OwnerId {
+    /// Nonzero encoding; 0 is "no owner".
+    fn bits(self) -> u64 {
+        (u64::from(self.generation) << 32) | (u64::from(self.index) + 1)
+    }
+
+    fn from_bits(bits: u64) -> Option<Self> {
+        let index = (bits as u32).checked_sub(1)?;
+        Some(Self {
+            index,
+            generation: (bits >> 32) as u32,
+        })
+    }
 }
 
 impl Arena {
@@ -44,7 +66,7 @@ impl Arena {
 
 /// The owner new bindings attach to; `None` at the top level.
 pub fn current() -> Option<OwnerId> {
-    CURRENT.with(Cell::get)
+    OwnerId::from_bits(unsafe { js_ui_owner_current() })
 }
 
 /// Whether `id` names a live owner that is not being disposed.
@@ -98,10 +120,16 @@ pub fn create(parent: Option<OwnerId>) -> OwnerId {
 
 /// Run `f` with `id` as the current owner, restoring the previous one after.
 pub fn with_owner<R>(id: OwnerId, f: impl FnOnce() -> R) -> R {
-    let previous = CURRENT.with(|c| c.replace(Some(id)));
+    unsafe { js_ui_owner_push(id.bits()) };
     let result = f();
-    CURRENT.with(|c| c.set(previous));
+    unsafe { js_ui_owner_pop() };
     result
+}
+
+/// Enter `id` without leaving, as a frame a throw abandoned would.
+#[cfg(test)]
+pub(super) fn enter_for_test(id: OwnerId) {
+    unsafe { js_ui_owner_push(id.bits()) };
 }
 
 /// Register `cleanup` with the current owner. At the top level it is dropped
@@ -133,14 +161,14 @@ pub fn dispose(id: OwnerId) {
         ))
     });
     let Some((children, cleanups)) = taken else { return };
-    let previous = CURRENT.with(|c| c.replace(None));
+    unsafe { js_ui_owner_push(0) };
     for child in children.into_iter().rev() {
         dispose(child);
     }
     for cleanup in cleanups.into_iter().rev() {
         cleanup();
     }
-    CURRENT.with(|c| c.set(previous));
+    unsafe { js_ui_owner_pop() };
     ARENA.with(|a| {
         let mut arena = a.borrow_mut();
         let parent = arena.node_mut(id).and_then(|n| n.parent);

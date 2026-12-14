@@ -544,17 +544,56 @@ pub extern "C" fn js_foreach_register(
     // Initial paint — match current state value (set by __state_init
     // earlier in the same module init order, so always populated by the
     // time ForEach registration fires).
-    let current_value = with_state_values(|m| m.get(&synth_id).copied());
-    if let Some(value_f64) = current_value {
-        #[cfg(not(feature = "ohos-napi"))]
-        {
-            let raw = FOREACH_RENDER_HANDLER.load(Ordering::Acquire);
-            if !raw.is_null() {
-                let func: ForEachRenderHandler = unsafe { std::mem::transmute(raw) };
-                func(container_handle, render_closure, value_f64);
-            }
+    // The handler runs even with no value yet (NaN paints no rows), because
+    // its first paint is what ties the host to the row that created it.
+    let value_f64 = with_state_values(|m| m.get(&synth_id).copied()).unwrap_or(f64::NAN);
+    #[cfg(not(feature = "ohos-napi"))]
+    {
+        let raw = FOREACH_RENDER_HANDLER.load(Ordering::Acquire);
+        if !raw.is_null() {
+            let func: ForEachRenderHandler = unsafe { std::mem::transmute(raw) };
+            func(container_handle, render_closure, value_f64);
         }
     }
+    #[cfg(feature = "ohos-napi")]
+    let _ = value_f64;
+}
+
+crate::perry_thread_local! {
+    /// The UI owner scopes entered by frames still running, newest last.
+    /// A landing pad pops the entries of the frames a throw abandoned, so a
+    /// row render that throws cannot leave its owner current.
+    static UI_OWNERS: std::cell::RefCell<crate::exception::marks::CatchStack<u64>> =
+        const { std::cell::RefCell::new(crate::exception::marks::CatchStack::new()) };
+}
+
+/// Make `owner` (0 = none) the current UI owner for the calling frame. The
+/// entry belongs to the caller, so its landing pads keep it and its callers'
+/// pads pop it.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub extern "C" fn js_ui_owner_push(owner: u64) {
+    let mark = crate::exception::caller_frame_mark();
+    UI_OWNERS.with(|s| s.borrow_mut().push(mark, owner));
+}
+
+/// Leave the scope opened by the matching [`js_ui_owner_push`].
+#[unsafe(no_mangle)]
+pub extern "C" fn js_ui_owner_pop() {
+    UI_OWNERS.with(|s| s.borrow_mut().pop());
+}
+
+/// The current UI owner's bits; 0 when none.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_ui_owner_current() -> u64 {
+    UI_OWNERS.with(|s| s.borrow().last().copied().unwrap_or(0))
+}
+
+/// Landing pad at stack pointer `sp`: drop the scopes of abandoned frames.
+pub(crate) fn ui_owners_unwind_to(sp: usize) {
+    UI_OWNERS.with(|s| {
+        s.borrow_mut().unwind_to(sp);
+    });
 }
 
 /// Removes every `ForEach` registration painting into `container_handle`;
@@ -589,7 +628,19 @@ fn foreach_dispatch_state_change(synth_id: &str, new_value: f64) {
     }
     let func: ForEachRenderHandler = unsafe { std::mem::transmute(raw) };
     for b in &bindings {
-        func(b.container_handle, b.render_closure, new_value);
+        // An earlier handler call may have disposed this host's row and
+        // unregistered it; painting it again would resurrect a dead host.
+        let live = {
+            let guard = crate::gc::lock_gc_root_registry(&FOREACH_REGISTRY);
+            guard
+                .as_ref()
+                .and_then(|m| m.get(synth_id))
+                .and_then(|v| v.iter().find(|c| c.container_handle == b.container_handle))
+                .map(|c| c.render_closure)
+        };
+        if let Some(render_closure) = live {
+            func(b.container_handle, render_closure, new_value);
+        }
     }
 }
 

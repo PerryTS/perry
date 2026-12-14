@@ -179,7 +179,10 @@ fn dispose_rows(container: i64) {
 /// Drop everything the core and the runtime keep for a discarded host.
 fn forget_container(container: i64, runtime_registered: bool) {
     dispose_rows(container);
-    with_core(|core| core.rows.remove(&container));
+    with_core(|core| {
+        core.rows.remove(&container);
+        core.deferred.retain(|d| d.container_handle != container);
+    });
     if runtime_registered {
         unsafe { js_foreach_unregister_container(container) };
     }
@@ -280,6 +283,15 @@ pub fn replay_deferred_rebuilds() {
     let pending = with_core(|core| std::mem::take(&mut core.deferred));
     let ops = ops();
     for item in pending {
+        // An earlier replay may have disposed this host with its row.
+        let live = with_core(|core| {
+            core.for_each.get(&item.state_handle).is_some_and(|m| {
+                m.values().any(|b| b.container_handle == item.container_handle)
+            })
+        });
+        if !live {
+            continue;
+        }
         let value = with_core(|core| state_value(core, item.state_handle));
         (ops.clear_children)(item.container_handle);
         render_children(ops, item.container_handle, item.render_closure, value, false);

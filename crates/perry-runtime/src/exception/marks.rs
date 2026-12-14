@@ -369,6 +369,7 @@ macro_rules! catch_stacks {
                     }
                 }
             )*
+            crate::ui_text_registry::ui_owners_unwind_to(sp);
             if eh_check_enabled() {
                 $( $(#[$attr])* $check(sp); )*
             }

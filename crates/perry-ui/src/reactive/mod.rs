@@ -342,6 +342,9 @@ pub unsafe fn bind_text_template(
             for sh in state_handles {
                 if let Some(ids) = core.multi_text_index.get_mut(&sh) {
                     ids.remove(&id);
+                    if ids.is_empty() {
+                        core.multi_text_index.remove(&sh);
+                    }
                 }
             }
         });
