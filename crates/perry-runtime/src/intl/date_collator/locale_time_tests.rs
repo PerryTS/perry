@@ -69,7 +69,7 @@ fn format_and_parts(locale: &str, options: &str, ms: f64) -> (String, String) {
     (text, parts)
 }
 
-fn check(cases: &[(&str, &str, f64, &str, &str)]) {
+pub(super) fn check(cases: &[(&str, &str, f64, &str, &str)]) {
     let mut failures = Vec::new();
     for &(locale, options, ms, format, parts) in cases {
         let got = format_and_parts(locale, options, ms);
@@ -278,7 +278,7 @@ fn time_zone_name_follows_the_locale_time() {
 
 /// `formatRange` / `formatRangeToParts` text of a fresh DateTimeFormat over
 /// `[0, end]`, parts as `source:type=value`.
-fn range_and_parts(locale: &str, options: &str, end: f64) -> (String, String) {
+pub(super) fn range_and_parts(locale: &str, options: &str, end: f64) -> (String, String) {
     let global = crate::object::js_get_global_this();
     let scope = crate::gc::RuntimeHandleScope::new();
     let ctor = get(get(global, "Intl"), "DateTimeFormat");

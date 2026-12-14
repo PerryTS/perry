@@ -100,6 +100,15 @@ pub(super) fn dtf_icu_parts(
     {
         return None;
     }
+    // A component time beside no date or a numeric Y/M/D takes the same
+    // CLDR patterns as in every `intl-datetime` build: the `yMd`/`yMMdd`
+    // date, the short date-time glue, the `a` day period and a `2-digit`
+    // hour in every clock. A time-zone name keeps the composer below.
+    if get_string_field(obj, KEY_TIME_ZONE_NAME).is_none() {
+        if let Some(parts) = super::icu_numeric_time_parts(obj, ms, temporal_kind) {
+            return Some(parts);
+        }
+    }
     let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
     let time_zone = get_string_field(obj, KEY_TIME_ZONE)
         .unwrap_or_else(|| crate::date::host_time_zone_name().to_string());
