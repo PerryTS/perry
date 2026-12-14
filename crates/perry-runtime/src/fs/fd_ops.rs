@@ -236,13 +236,7 @@ pub(crate) fn fs_open_path_str_mode_result(
     mode: Option<u32>,
 ) -> Result<i32, std::io::Error> {
     let (mut opts, append_mode) = open_options_from_flag_str(flags);
-    #[cfg(unix)]
-    if let Some(mode) = mode {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(mode & 0o7777);
-    }
-    #[cfg(not(unix))]
-    let _ = (&mut opts, mode);
+    apply_open_mode(&mut opts, mode);
     let file = opts.open(crate::agent_state::os_path_str(path_str))?;
     Ok(register_opened_file(file, path_str, append_mode))
 }

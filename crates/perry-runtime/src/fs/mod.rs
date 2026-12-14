@@ -835,12 +835,13 @@ fn parse_mode_string(s: &str) -> Option<u32> {
         .or_else(|| s.parse::<u32>().ok())
 }
 
-/// A bare `mode` argument: a number or an octal string; anything else is
-/// the default.
+/// A bare `mode` argument: a uint32 or an octal string; anything else is
+/// the default, so a saturating cast never hands `open(2)` extra bits.
 fn mode_arg(mode_value: f64) -> Option<u32> {
     let value = crate::value::JSValue::from_bits(mode_value.to_bits());
-    if value.is_number() && mode_value.is_finite() {
-        return Some(mode_value as u32);
+    if value.is_number() {
+        let integral = mode_value.fract() == 0.0 && (0.0..=u32::MAX as f64).contains(&mode_value);
+        return integral.then_some(mode_value as u32);
     }
     string_value(mode_value).and_then(|s| parse_mode_string(&s))
 }

@@ -47,6 +47,14 @@ fn open_sync_creates_with_the_mode_under_the_umask() {
         let fd = js_fs_open_sync(boxed(octal.to_str().unwrap()), boxed("w"), boxed("640"));
         js_fs_close_sync(fd);
         assert_eq!(mode_of(&octal), 0o640);
+        let out_of_range = dir.join("e");
+        let fd = js_fs_open_sync(
+            boxed(out_of_range.to_str().unwrap()),
+            boxed("w"),
+            4294967296.0,
+        );
+        js_fs_close_sync(fd);
+        assert_eq!(mode_of(&out_of_range), 0o644);
         let existing = dir.join("a");
         let fd = js_fs_open_sync(boxed(existing.to_str().unwrap()), boxed("w"), 0o777 as f64);
         js_fs_close_sync(fd);
