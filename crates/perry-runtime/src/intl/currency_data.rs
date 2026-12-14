@@ -1,11 +1,16 @@
-//! CLDR currency plural names, display names and fraction digits from ICU4X
-//! `icu_experimental` compiled data, symbols from the generated CLDR table
-//! (`intl-display-names`; symbols, plural names and digits with `intl-full-data`).
+//! CLDR currency display names, symbols and currency patterns from ICU4X
+//! `icu_experimental` compiled data (`intl-display-names`), and with
+//! `intl-full-data` plural names, fraction digits and the generated CLDR
+//! table's symbols.
 
+use icu_experimental::dimension::currency::CurrencyType;
 use icu_experimental::dimension::provider::currency::displayname::CurrencyDisplaynameV1;
 #[cfg(feature = "intl-full-data")]
+use icu_experimental::dimension::provider::currency::extended::CurrencyExtendedDataV1;
+#[cfg(feature = "intl-full-data")]
+use icu_experimental::dimension::provider::currency::fractions::CurrencyFractionsV1;
 use icu_experimental::dimension::provider::currency::{
-    extended::CurrencyExtendedDataV1, fractions::CurrencyFractionsV1,
+    essentials::CurrencyEssentialsV1, symbols::CurrencySymbolsV1,
 };
 use icu_experimental::provider::Baked;
 use icu_provider::{
@@ -71,8 +76,123 @@ pub(crate) fn display_name(locale: &str, code: &str) -> Option<String> {
 #[cfg(feature = "intl-full-data")]
 pub(crate) fn fraction_digits(code: &str) -> Option<u32> {
     let response = DataProvider::<CurrencyFractionsV1>::load(&Baked, Default::default()).ok()?;
-    let lower = code.to_ascii_lowercase();
-    let currency =
-        icu_experimental::dimension::currency::CurrencyType::try_from_str(&lower).ok()?;
+    let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
     Some(response.payload.get().resolve(currency).digits as u32)
+}
+
+/// The `(group, decimal)` pair a currency amount takes where CLDR's
+/// `currencyGroup`/`currencyDecimal` or a per-currency override differ from the
+/// locale's decimal separators; ICU4X's decimal data carries neither, so this
+/// mirrors ICU 78 as V8 renders it (`de-AT` `€ 1.234,50`, `en-DE` `€1,234.50`).
+pub(crate) fn monetary_separators(locale: &str, code: &str) -> Option<(char, char)> {
+    let locale: icu_locale_core::Locale = locale.parse().ok()?;
+    let id = &locale.id;
+    let region = id.region.as_ref().map(|r| r.as_str()).unwrap_or("");
+    match (id.language.as_str(), region) {
+        ("de", "AT") => Some(('.', ',')),
+        ("fr", "CH") => Some(('\'', '.')),
+        (
+            "en",
+            "BE" | "DE" | "EE" | "ES" | "FI" | "FR" | "IT" | "LT" | "LV" | "NL" | "PT" | "SI"
+            | "SK",
+        ) => Some((',', '.')),
+        ("en", "CH" | "CZ" | "DK" | "HU" | "NO" | "PL" | "RO" | "SE" | "UA") if code == "EUR" => {
+            Some((',', '.'))
+        }
+        _ => None,
+    }
+}
+
+/// `number` (the formatted magnitude, without its sign) placed with the
+/// currency on the locale's CLDR currency pattern, standard or `accounting`:
+/// `display` is `currencyDisplay` (`symbol`, `narrowSymbol` or `code`). An
+/// explicit negative pattern takes `sign` at its `-` (none in `(¤#,##0.00)`);
+/// otherwise `sign` precedes the positive pattern, as UTS #35 forms the
+/// implicit negative.
+pub(crate) fn pattern_parts(
+    locale: &str,
+    code: &str,
+    display: &str,
+    accounting: bool,
+    sign: Vec<(&'static str, String)>,
+    number: Vec<(&'static str, String)>,
+) -> Option<Vec<(&'static str, String)>> {
+    const NUMBER: char = '\u{e000}';
+    const CURRENCY: char = '\u{e001}';
+    let loc = data_locale(locale)?;
+    let currency = CurrencyType::try_from_str(&code.to_ascii_lowercase()).ok()?;
+    let mut buffer = tinystr::TinyAsciiStr::EMPTY;
+    let mut load_symbol = |width| {
+        let attributes = CurrencySymbolsV1::make_attributes(currency, width, &mut buffer);
+        DataProvider::<CurrencySymbolsV1>::load(&Baked, request(attributes, &loc))
+            .ok()
+            .map(|response| {
+                let symbol = response.payload.get();
+                (
+                    symbol.as_str().to_string(),
+                    symbol.starts_with_letter(),
+                    symbol.ends_with_letter(),
+                )
+            })
+    };
+    let (symbol, starts_alpha, ends_alpha) = match display {
+        "code" => None,
+        "narrowSymbol" => {
+            load_symbol(CurrencySymbolsV1::NARROW).or_else(|| load_symbol(CurrencySymbolsV1::SHORT))
+        }
+        _ => load_symbol(CurrencySymbolsV1::SHORT),
+    }
+    .unwrap_or_else(|| (code.to_ascii_uppercase(), true, true));
+    // Where English money keeps `,`/`.` in a region that does not, ICU also
+    // keeps the `en` standard pattern, for accounting too (`en-DE` `-€1,234.50`).
+    let (pattern_loc, accounting) = match monetary_separators(locale, code) {
+        Some((',', '.')) => (data_locale("en")?, false),
+        _ => (loc, accounting),
+    };
+    let essentials = DataProvider::<CurrencyEssentialsV1>::load(
+        &Baked,
+        request(DataMarkerAttributes::empty(), &pattern_loc),
+    )
+    .ok()?;
+    let essentials = essentials.payload.get();
+    let negative = sign.iter().any(|(kind, _)| *kind == "minusSign");
+    let explicit = match (negative, accounting) {
+        (false, _) => None,
+        (true, false) => essentials.get_negative(starts_alpha, ends_alpha),
+        (true, true) => essentials.get_negative_accounting(starts_alpha, ends_alpha),
+    };
+    let positive = if accounting {
+        essentials.get_positive_accounting(starts_alpha, ends_alpha)
+    } else {
+        essentials.get_positive(starts_alpha, ends_alpha)
+    };
+    let text = explicit
+        .unwrap_or(positive)
+        .interpolate_to_string((NUMBER.to_string(), CURRENCY.to_string()));
+    let (mut number, mut symbol) = (Some(number), Some(symbol));
+    let mut parts = Vec::new();
+    let mut sign = Some(sign);
+    if explicit.is_none() {
+        parts.extend(sign.take()?);
+    }
+    let mut literal = String::new();
+    for ch in text.chars() {
+        let placeholder = ch == NUMBER || ch == CURRENCY || (ch == '-' && sign.is_some());
+        if !placeholder {
+            literal.push(ch);
+            continue;
+        }
+        if !literal.is_empty() {
+            parts.push(("literal", std::mem::take(&mut literal)));
+        }
+        match ch {
+            NUMBER => parts.extend(number.take()?),
+            CURRENCY => parts.push(("currency", symbol.take()?)),
+            _ => parts.extend(sign.take()?),
+        }
+    }
+    if !literal.is_empty() {
+        parts.push(("literal", literal));
+    }
+    (number.is_none() && symbol.is_none()).then_some(parts)
 }
