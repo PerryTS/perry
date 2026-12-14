@@ -39,7 +39,7 @@ pub(crate) use perry_codegen::is_nextjs_runtime_module;
 /// V8-free refusal gate. Both promotion sites — the import walk and the
 /// re-export walk — ask this, so the boundary cannot drift between them.
 pub(super) fn aot_promotion_is_authorized(resolved_path: &Path, ctx: &CompilationContext) -> bool {
-    super::super::audit_manifest::package_name_for_path(&resolved_path.to_string_lossy())
+    perry_hir::package_name_for_source_path(&resolved_path.to_string_lossy())
         .is_none_or(|package| {
             super::super::allowlist_matches(&package, &ctx.allow_compile_packages)
                 // Automatic whole-package routing deliberately omits Node

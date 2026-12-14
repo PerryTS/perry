@@ -471,31 +471,59 @@ pub fn current_module_has_allow_dynamic_at(byte_offset: u32) -> bool {
     })
 }
 
-/// #503: extract the package name from a source file path, if any. The
-/// path is searched for the rightmost `node_modules/` segment; the
-/// segment(s) immediately following it form the package name
-/// (scope-aware). Returns `None` for user-source files (no
-/// `node_modules/` in the path).
-pub fn package_name_for_source_path(source_path: &str) -> Option<&str> {
-    let idx = source_path.rfind("node_modules/")?;
-    let after = &source_path[idx + "node_modules/".len()..];
+/// The npm package that owns a source file: the segment(s) after the
+/// rightmost `node_modules/` (scope-aware: `@scope/pkg`). `None` for a file
+/// outside `node_modules/` or a malformed segment. Either path separator is
+/// accepted, since a Windows path keeps its backslashes.
+pub fn package_name_for_source_path(source_path: &str) -> Option<String> {
+    let normalized = source_path.replace('\\', "/");
+    let idx = normalized.rfind("node_modules/")?;
+    let after = &normalized[idx + "node_modules/".len()..];
     if let Some(stripped) = after.strip_prefix('@') {
-        // Scoped: `@scope/pkg/...` → `@scope/pkg`
         let mut parts = stripped.splitn(3, '/');
         let scope = parts.next().unwrap_or("");
         let pkg = parts.next().unwrap_or("");
         if scope.is_empty() || pkg.is_empty() {
-            return None;
-        }
-        let end = idx + "node_modules/".len() + 1 + scope.len() + 1 + pkg.len();
-        Some(&source_path[idx + "node_modules/".len()..end])
-    } else {
-        let pkg = after.split('/').next()?;
-        if pkg.is_empty() {
             None
         } else {
-            Some(pkg)
+            Some(format!("@{scope}/{pkg}"))
         }
+    } else {
+        let pkg = after.split('/').next()?;
+        (!pkg.is_empty()).then(|| pkg.to_string())
+    }
+}
+
+#[cfg(test)]
+mod package_name_tests {
+    use super::package_name_for_source_path as name;
+
+    #[test]
+    fn package_name_from_either_separator() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            name("/repo/node_modules/lodash/lib/index.js"),
+            some("lodash")
+        );
+        assert_eq!(
+            name("/repo/node_modules/@scope/pkg/src/index.js"),
+            some("@scope/pkg")
+        );
+        assert_eq!(
+            name("/repo/node_modules/outer/node_modules/inner/x.js"),
+            some("inner")
+        );
+        assert_eq!(
+            name(r"C:\repo\node_modules\connected-domain\index.js"),
+            some("connected-domain")
+        );
+        assert_eq!(
+            name(r"C:\repo\node_modules\@scope\pkg\index.js"),
+            some("@scope/pkg")
+        );
+        assert_eq!(name("/repo/src/main.ts"), None);
+        assert_eq!(name("/repo/node_modules/@/foo/index.js"), None);
+        assert_eq!(name("/repo/node_modules/"), None);
     }
 }
 

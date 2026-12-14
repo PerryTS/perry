@@ -314,16 +314,16 @@ fn package_name_extraction() {
     use perry_hir::package_name_for_source_path;
     assert_eq!(
         package_name_for_source_path("/repo/node_modules/lodash/lib/x.ts"),
-        Some("lodash")
+        Some("lodash".to_string())
     );
     assert_eq!(
         package_name_for_source_path("/repo/node_modules/@scope/pkg/src/x.ts"),
-        Some("@scope/pkg")
+        Some("@scope/pkg".to_string())
     );
     // Nested node_modules → rightmost wins (matches package resolution).
     assert_eq!(
         package_name_for_source_path("/repo/node_modules/outer/node_modules/inner/lib/x.ts"),
-        Some("inner")
+        Some("inner".to_string())
     );
     assert_eq!(package_name_for_source_path("/repo/src/main.ts"), None);
 }
