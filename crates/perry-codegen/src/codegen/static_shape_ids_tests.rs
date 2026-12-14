@@ -1084,6 +1084,7 @@ fn the_keys_cell_form_follows_the_target_triple() {
 /// cell, so module init stores it as a constant-expression operand. A split
 /// build reads that body back through the in-process reader, which must build
 /// the same constant (typescript.js failed with `bad integer add (…)`).
+#[cfg(feature = "llvm-inprocess")]
 #[test]
 fn an_apple_keys_cell_store_survives_the_split_reader() {
     let content = BirthShape {
