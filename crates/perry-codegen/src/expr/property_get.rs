@@ -85,6 +85,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     }
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     // I32 at rest (PR C): a read of a key some class keeps in an I32 lane.
     if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower(ctx, expr))? {
         return Ok(value);

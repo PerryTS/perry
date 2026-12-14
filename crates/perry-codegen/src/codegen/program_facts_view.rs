@@ -584,6 +584,12 @@ pub struct ElisionFacts {
     /// `[0, length)` of the Array read; `true` when the slot is a present
     /// element too (`index_get::proven_array::RepRead::kept`).
     pub inbounds_reads: std::collections::BTreeMap<u32, bool>,
+    /// The read and call sites the solve judges dead (wpfacts
+    /// `Verdict::Dead`: no value reaches the receiver, so the site never
+    /// runs), as (SWC 1-based start, key). Only `PERRY_VERIFY_FACTS=1` reads
+    /// it: each such site reports and exits when reached
+    /// (`verify_facts::dead_site`).
+    pub dead_sites: std::collections::BTreeSet<(u32, String)>,
     /// I32 at rest, PR B (wpfacts `ModuleBindings::rest_reads` /
     /// `rest_writes` / `rest_births`; `expr::rest_elems`): element reads and
     /// stores (by `element_offset`) whose every receiver is an at-rest
