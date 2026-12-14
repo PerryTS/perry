@@ -15,7 +15,10 @@ impl Model {
             // PXCHAIN, `solve/proxy.rs`). The closure holds every link, so
             // its ordinary links add nothing.
             Cons::HasProp { key, idx, dst } => {
-                if !self.chain_has_nodes.contains(&n) {
+                // The shared (observation) body answers only (rule R-OBS-IN,
+                // `sum_skip`): the trap runs in the runs.
+                let obs = self.sum.ready && self.nodes[n as usize].obs;
+                if !obs && !self.chain_has_nodes.contains(&n) {
                     for &t in toks {
                         if t != TOP && self.chain_has_done.insert((t, key, idx)) {
                             let cp = self.cp(t);
