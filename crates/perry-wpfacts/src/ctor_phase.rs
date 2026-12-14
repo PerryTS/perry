@@ -225,8 +225,8 @@ fn own_callees(c: &Class) -> BTreeMap<String, &perry_hir::Function> {
             && !f.is_async
             && !f.is_generator
             && !has_return(&f.body)
-            && !c.getters.iter().any(|(k, _)| k == name)
-            && !c.setters.iter().any(|(k, _)| k == name)
+            && !c.proto_getters().any(|(k, _)| k == name)
+            && !c.proto_setters().any(|(k, _)| k == name)
             && !c.fields.iter().any(|x| &x.name == name)
     });
     out

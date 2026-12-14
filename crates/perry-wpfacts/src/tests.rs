@@ -175,6 +175,7 @@ mod field_truthy_filter;
 mod fill_births;
 mod finreg1;
 mod first_store_order;
+mod static_name;
 mod fn_birth;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;

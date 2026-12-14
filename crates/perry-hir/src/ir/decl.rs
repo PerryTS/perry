@@ -353,6 +353,18 @@ impl Class {
         self.static_accessor_fn_ids.contains(&f.id)
     }
 
+    /// The getters on the prototype: `getters` less the static ones. An
+    /// instance's [[Get]] / [[Set]] meets these; a static accessor is a key
+    /// of the class object, another object (15.7.14 step 27-28).
+    pub fn proto_getters(&self) -> impl Iterator<Item = &(String, Function)> {
+        self.getters.iter().filter(|(_, f)| !self.is_static_accessor(f))
+    }
+
+    /// The setters on the prototype (`proto_getters`).
+    pub fn proto_setters(&self) -> impl Iterator<Item = &(String, Function)> {
+        self.setters.iter().filter(|(_, f)| !self.is_static_accessor(f))
+    }
+
     /// Some member's key is evaluated by ClassDefinitionEvaluation: the one
     /// question "does this class have keys the compiler cannot name". A member
     /// keyed by a known symbol is an ordinary member and does not count.
