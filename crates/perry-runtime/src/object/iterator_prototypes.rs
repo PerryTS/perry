@@ -324,7 +324,7 @@ extern "C" fn iterator_helper_next_thunk(
         if (*obj).class_id != crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID {
             return brand_type_error("next");
         }
-        crate::iterator_helpers::iterator_helper_next_builtin(obj)
+        crate::iterator_helpers::hooks::NEXT.installed()(obj)
     }
 }
 
@@ -429,10 +429,13 @@ fn build_iterator_prototypes() {
         "Iterator Helper",
         shared,
     );
-    crate::iterator_helpers::install_prototype_methods(shared, iterator_helper_proto);
-    crate::iterator_helpers::install_dispose(shared);
     let wrap_proto = js_object_alloc(0, 0);
-    crate::iterator_helpers::install_wrap_prototype_methods(wrap_proto);
+    // `peek`, not `get`: the towers are built while the realm initializes.
+    #[cfg(test)]
+    crate::iterator_helpers::hooks::install();
+    if let Some(install) = crate::iterator_helpers::hooks::PROTOTYPES.peek() {
+        install(shared, iterator_helper_proto, wrap_proto);
+    }
     chain_to(wrap_proto, shared);
 
     ITERATOR_PROTOTYPE_PTR.store(shared as i64, Ordering::Release);

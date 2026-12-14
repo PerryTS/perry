@@ -196,6 +196,7 @@ pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_typedarray();
     js_runtime_install_byte_dispatch();
     js_runtime_install_promise_api();
+    js_runtime_install_iterator_helpers();
     js_runtime_install_native_globals();
     #[cfg(feature = "dyn-eval")]
     js_runtime_install_dyn_eval();
@@ -669,6 +670,11 @@ pub extern "C" fn js_runtime_install_byte_dispatch() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_promise_api() {
     crate::promise::api_hooks::install();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_iterator_helpers() {
+    crate::iterator_helpers::hooks::install();
 }
 
 #[unsafe(no_mangle)]

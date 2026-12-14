@@ -389,14 +389,12 @@ pub(super) unsafe fn dispatch_raw_pointer(
             // enter the iterator-helper dispatcher before their protocol-only
             // class-id dispatchers return `undefined` for the method name.
             if crate::array::is_builtin_iterator_class_id(obj as usize) {
-                if let Some(result) =
-                    crate::iterator_helpers::maybe_dispatch_helper_on_builtin_iterator(
-                        obj as *mut ObjectHeader,
-                        method_name,
-                        args_ptr,
-                        args_len,
-                    )
-                {
+                if let Some(result) = crate::iterator_helpers::hooks::on_builtin(
+                    obj as *mut ObjectHeader,
+                    method_name,
+                    args_ptr,
+                    args_len,
+                ) {
                     return Some(result);
                 }
             }
@@ -452,7 +450,7 @@ pub(super) unsafe fn dispatch_raw_pointer(
             }
             // #2874: lazy iterator-helper objects, same as the NaN-boxed path.
             if (*obj).class_id == crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID {
-                return Some(crate::iterator_helpers::dispatch_iterator_helper_method(
+                return Some(crate::iterator_helpers::hooks::DISPATCH.installed()(
                     obj as *mut ObjectHeader,
                     method_name,
                     args_ptr,

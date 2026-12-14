@@ -1690,7 +1690,11 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
             .iter()
             .any(|f| f == feature)
     };
-    for feature in ["perry-runtime/byte-dispatch", "perry-runtime/promise-api"] {
+    for feature in [
+        "perry-runtime/byte-dispatch",
+        "perry-runtime/promise-api",
+        "perry-runtime/iterator-helpers",
+    ] {
         assert!(!selects(feature, |_| {}), "{feature}");
         assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
         assert!(selects(feature, |ctx| ctx.uses_fetch = true));
@@ -1708,6 +1712,13 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     // `Array[k]` can name `fromAsync`.
     assert!(selects("perry-runtime/promise-api", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/iterator-helpers", |ctx| {
+        ctx.uses_iterators = true
+    }));
+    // `array[k]` can name `values`.
+    assert!(selects("perry-runtime/iterator-helpers", |ctx| {
         ctx.uses_computed_member_keys = true
     }));
 }

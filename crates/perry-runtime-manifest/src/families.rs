@@ -490,6 +490,13 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[],
     },
     RuntimeFamily {
+        id: "iterator_helpers",
+        requires: &[],
+        holders: &[],
+        members: &[],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "native_globals",
         requires: &[],
         holders: &[],

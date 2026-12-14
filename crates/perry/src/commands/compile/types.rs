@@ -801,6 +801,9 @@ pub struct CompilationContext {
     pub(crate) has_opaque_imports: bool,
     /// The source names `Promise` or has an `async` form, `await` or `import()`.
     pub(crate) uses_promises: bool,
+    /// The source can obtain an iterator object: a generator, or a member or
+    /// global that returns one.
+    pub(crate) uses_iterators: bool,
     /// `new URL("<script>", import.meta.url)` targets not yet accepted.
     pub(crate) worker_url_candidates: Vec<super::collect_modules::worker_url::WorkerUrlCandidate>,
     /// Accepted URL-literal targets, linked once collection ends.
@@ -1623,6 +1626,7 @@ impl CompilationContext {
             uses_typedarray: false,
             has_opaque_imports: false,
             uses_promises: false,
+            uses_iterators: false,
             worker_url_candidates: Vec::new(),
             worker_url_accepted: Vec::new(),
             worker_url_entries: Vec::new(),

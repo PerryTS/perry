@@ -573,6 +573,10 @@ pub(crate) fn auto_optimized_cross_features(
     {
         cross_features.push("perry-runtime/promise-api".to_string());
     }
+    // `array[k]` can name `values`.
+    if ctx.uses_iterators || ctx.uses_computed_member_keys || values_from_outside(ctx) {
+        cross_features.push("perry-runtime/iterator-helpers".to_string());
+    }
     // Only the closed-DOM proof rules out every read of a global.
     if !ctx.web_dom_is_closed {
         cross_features.push("perry-runtime/native-globals".to_string());
