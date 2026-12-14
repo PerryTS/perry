@@ -117,8 +117,8 @@ mod iterator_record;
 pub mod dynamic_code;
 pub mod method_call;
 pub mod realm_reach;
-pub mod stdio_reach;
 pub mod static_dynamic_code;
+pub mod stdio_reach;
 
 // Build-time schema shared with codegen; the runtime producer stays dependency-free.
 #[path = "../../perry-runtime-manifest/src/realm.rs"]

@@ -206,7 +206,15 @@ pub(super) fn try_emit_data_view_accessor(
                 call_byte_offset,
             )
         }
-        None => emit_direct_call(ctx, &recv, &lowered, is_set, kind_code, args.len(), call_byte_offset),
+        None => emit_direct_call(
+            ctx,
+            &recv,
+            &lowered,
+            is_set,
+            kind_code,
+            args.len(),
+            call_byte_offset,
+        ),
     };
     group.release(ctx);
     Ok(Some(result))
@@ -300,8 +308,7 @@ fn emit_inline(
             );
             let blk = ctx.block();
             let pristine = crate::proto_constants::emit_word_unshadowed(blk, &word);
-            let link_addr =
-                blk.add(I64, &cell.raw, &crate::runtime_abi::BYTES_LINK.to_string());
+            let link_addr = blk.add(I64, &cell.raw, &crate::runtime_abi::BYTES_LINK.to_string());
             let link_ptr = blk.inttoptr(I64, &link_addr);
             let link = blk.load(I64, &link_ptr);
             let own = blk.icmp_eq(I64, &link, &cell.owner);
@@ -434,7 +441,15 @@ fn emit_inline(
         "DataView accessor guard declined; complete GetViewValue/SetViewValue required",
         "receiver brand/bag/offset/order/value admissibility",
     );
-    let slow_value = emit_direct_call(ctx, recv, lowered, is_set, kind_code, argc, call_byte_offset);
+    let slow_value = emit_direct_call(
+        ctx,
+        recv,
+        lowered,
+        is_set,
+        kind_code,
+        argc,
+        call_byte_offset,
+    );
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
 

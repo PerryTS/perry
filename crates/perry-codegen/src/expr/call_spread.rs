@@ -245,7 +245,12 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let host = ctx.ffi_aliases.get(name);
                 if let Some(import) = host.and_then(|alias| crate::web_ffi::parse_alias(alias)) {
                     let import = import.to_string();
-                    return crate::lower_call::web_ffi::lower_spread(ctx, &import, args, return_type);
+                    return crate::lower_call::web_ffi::lower_spread(
+                        ctx,
+                        &import,
+                        args,
+                        return_type,
+                    );
                 }
             }
 
