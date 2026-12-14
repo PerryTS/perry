@@ -1,5 +1,5 @@
 
-// What the program asks its host (`perry_runtime::web_host`): the program writes
+// What only a browser page can answer (`perry_runtime::web_host`): the program writes
 // a request to one descriptor and reads the reply from it.
 const PAGE_FD = 0x70657272;
 
@@ -47,18 +47,17 @@ function zoneOffset(data) {
     return new Uint8Array(new Int32Array([seconds]).buffer);
 }
 
-// Node has no page, but its time zone and CPU are still the host's. Every other
-// request is refused, as on a host with no channel at all. The environment
-// carries `TZ` only when the host set it.
-function createNodeHost() {
-    const operations = {
+// Node has no page, but its time zone is still the host's. Every other request
+// is refused, as on a host with no channel at all. The environment carries `TZ`
+// only when the host set it.
+function createZoneHost() {
+    const zone = {
         1: zoneOffset,
         19: () => new TextEncoder().encode(zoneName()),
-        20: () => new TextEncoder().encode(process.arch),
     };
     return {
         environment: () => process.env.TZ === undefined ? [] : ["TZ=" + process.env.TZ],
-        ...replyChannel(request => operations[request[0]]?.(request.subarray(1)) ?? null),
+        ...replyChannel(request => zone[request[0]]?.(request.subarray(1)) ?? null),
     };
 }
 
@@ -159,15 +158,10 @@ function createPageHost() {
         else Notification.requestPermission().then(permission => permission === "granted" && show());
     }
 
-    // Only Android browsers name a model and only Chromium names the CPU, both
-    // asynchronously: ask up front.
-    let model = "", arch = "";
-    const ready = navigator.userAgentData?.getHighEntropyValues?.(["model", "architecture", "bitness"])
-        .then(values => {
-            model = values.model;
-            // Named as Node's `process.arch` does.
-            if (values.architecture === "arm" && values.bitness === "64") arch = "arm64";
-        }, () => {});
+    // Only Android browsers name a model, and only asynchronously: ask up front.
+    let model = "";
+    const ready = navigator.userAgentData?.getHighEntropyValues?.(["model"])
+        .then(values => { model = values.model; }, () => {});
     const audio = createPageAudio({ emit: (listener, event) => host.emit?.(listener, event) });
 
     const operations = {
@@ -198,7 +192,6 @@ function createPageHost() {
         16: () => encoder.encode(model || navigator.userAgentData?.platform || navigator.platform),
         17: data => encoder.encode(audio.ask(decoder.decode(data))),
         18: () => audio.recorded(),
-        20: () => encoder.encode(arch),
     };
 
     const host = {

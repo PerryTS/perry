@@ -135,8 +135,8 @@ async function run() {
     const decoders = [null, new TextDecoder(), new TextDecoder()];
     const page = browser ? createPageHost() : null;
     await page?.ready;
-    // What answers the program's requests: the page, or Node.
-    const answers = page ?? createNodeHost();
+    // What answers the program's requests: the page, or Node for its time zone.
+    const answers = page ?? createZoneHost();
     const environment = answers.environment().map(entry => new TextEncoder().encode(entry + "\0"));
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.

@@ -227,10 +227,6 @@ describe("audio", () => {
             await press(page, "record", "recording");
             await page.waitForTimeout(500);
             await press(page, "save", "saved RIFF 1 16 true");
-            // Only Chromium names the CPU; elsewhere the result is x86-64's.
-            const named = page.context().browser().browserType().name() === "chromium";
-            const exp = named ? Math.exp(-0.27762589510530233) : 0.7575801829621505;
-            assert.ok(lines(page)().includes("exp " + exp), page.printed());
             await press(page, "stop", "stopped 0 0");
             assert.deepEqual(await page.evaluate(() => globalThis.tracks.map(track => track.readyState)), ["ended"]);
         });

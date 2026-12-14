@@ -237,36 +237,13 @@ pub extern "C" fn js_math_clz32(x: f64) -> f64 {
 /// V8 itself is not one function across architectures: clang builds it with
 /// `-ffp-contract=on`, so on aarch64 every `a * b + c` in that source is one
 /// fused multiply-add, while baseline x86-64 has no FMA and rounds twice. The
-/// two Nodes disagree in the last bit for about 1 in 4000 inputs.
-/// [`fused_madd`] makes the same choice (Rust never contracts on its own), which
+/// two Nodes disagree in the last bit for about 1 in 4000 inputs. [`madd`]
+/// makes the same choice per target (Rust never contracts on its own), which
 /// matches Node bit for bit on both: 3,000,000 inputs over the whole domain
 /// (both reduction branches, tiny, subnormal and overflowing results) against
 /// Node 26 on arm64 macOS and on x86-64 Linux.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_exp(x: f64) -> f64 {
-    exp_v8(x, fused_madd())
-}
-
-/// Whether the Node this program must match fuses `a * b + c`.
-fn fused_madd() -> bool {
-    #[cfg(not(target_os = "wasi"))]
-    {
-        cfg!(target_arch = "aarch64")
-    }
-    // One wasm module runs on either CPU, so the host names it, once. A host
-    // that does not is taken for x86-64.
-    #[cfg(target_os = "wasi")]
-    {
-        static ARM64: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *crate::once_init::get_or_init(&ARM64, || {
-            crate::web_host::call(crate::web_host::HOST_ARCH, &[])
-                .is_some_and(|arch| arch == b"arm64")
-        })
-    }
-}
-
-#[inline(always)]
-fn exp_v8(x: f64, fused: bool) -> f64 {
     const HALF: [f64; 2] = [0.5, -0.5];
     const O_THRESHOLD: f64 = 7.09782712893383973096e+02; // 0x40862E42 FEFA39EF
     const U_THRESHOLD: f64 = -7.45133219101941108420e+02; // 0xC0874910 D52D3051
@@ -319,9 +296,9 @@ fn exp_v8(x: f64, fused: bool) -> f64 {
             lo = LN2_LO[xsb];
             k = 1 - xsb as i32 - xsb as i32;
         } else {
-            k = madd(fused, INV_LN2, x, HALF[xsb]) as i32;
+            k = madd(INV_LN2, x, HALF[xsb]) as i32;
             let t = k as f64;
-            hi = x - t * LN2_HI[0]; // t*ln2HI is exact here, so nothing to fuse
+            hi = madd(-t, LN2_HI[0], x); // t*ln2HI is exact here
             lo = t * LN2_LO[0];
         }
         x = hi - lo;
@@ -348,14 +325,8 @@ fn exp_v8(x: f64, fused: bool) -> f64 {
     };
     // x - t*(P1 + t*(P2 + t*(P3 + t*(P4 + t*P5)))), contracted as clang does.
     let c = madd(
-        fused,
         -t,
-        madd(
-            fused,
-            t,
-            madd(fused, t, madd(fused, t, madd(fused, t, P5, P4), P3), P2),
-            P1,
-        ),
+        madd(t, madd(t, madd(t, madd(t, P5, P4), P3), P2), P1),
         x,
     );
     if k == 0 {
@@ -373,46 +344,17 @@ fn exp_v8(x: f64, fused: bool) -> f64 {
 }
 
 /// `a * b + c` the way clang compiles it in V8 (`-ffp-contract=on`): one fused
-/// multiply-add where `fused` (arm64), else a multiply and an add.
+/// multiply-add on aarch64, a multiply and an add on targets without a
+/// baseline FMA. See [`js_math_exp`].
 #[inline(always)]
-fn madd(fused: bool, a: f64, b: f64, c: f64) -> f64 {
-    if !fused {
-        a * b + c
-    } else if cfg!(target_arch = "wasm32") {
-        software_fma(a, b, c)
-    } else {
+fn madd(a: f64, b: f64, c: f64) -> f64 {
+    #[cfg(target_arch = "aarch64")]
+    {
         a.mul_add(b, c)
     }
-}
-
-/// `a.mul_add(b, c)` without an FMA instruction, several times cheaper than
-/// libm's `fma`. The product and the sum are each split exactly into a head and
-/// an error (Dekker, Knuth); the head is the answer when adding the errors to it
-/// rounds the same from either side of their rounding error, and libm decides
-/// otherwise. Needs a product that neither overflows nor underflows, as all of
-/// [`js_math_exp`]'s are.
-#[inline(always)]
-fn software_fma(a: f64, b: f64, c: f64) -> f64 {
-    // Veltkamp's split into halves whose products are exact.
-    let split = |v: f64| {
-        let scaled = 134_217_729.0 * v; // 2**27 + 1
-        let high = scaled - (scaled - v);
-        (high, v - high)
-    };
-    let (ah, al) = split(a);
-    let (bh, bl) = split(b);
-    let product = a * b;
-    let product_error = ((ah * bh - product) + ah * bl + al * bh) + al * bl;
-    let sum = c + product;
-    let rounded = sum - c;
-    let sum_error = (c - (sum - rounded)) + (product - rounded);
-    let tail = sum_error + product_error;
-    let slack = tail.abs() * f64::EPSILON;
-    let low = sum + (tail - slack);
-    if low == sum + (tail + slack) {
-        low
-    } else {
-        a.mul_add(b, c)
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        a * b + c
     }
 }
 
@@ -650,39 +592,6 @@ mod tests {
     /// are ones where arm64 and x86-64 Node disagree (FMA contraction in V8's
     /// build, see `js_math_exp`); the rest agree on both.
     #[test]
-    fn software_fma_matches_mul_add() {
-        let ulp = f64::EPSILON;
-        // Sums on a rounding midpoint, which the cheap test cannot decide.
-        for (a, b, c) in [
-            (1.0, 1.0, ulp / 2.0),
-            (1.0 + ulp, 1.0, ulp / 2.0),
-            (1.0 + ulp, 1.0 - ulp, ulp),
-        ] {
-            assert_eq!(software_fma(a, b, c).to_bits(), a.mul_add(b, c).to_bits());
-        }
-        // The shapes exp fuses: a small product against a constant, and a
-        // product that nearly cancels it.
-        let mut rounded_twice = 0;
-        for i in 1..20_000 {
-            let a = (f64::from(i) * 0.618_033_988_749_895).fract() - 0.5;
-            let b = (f64::from(i) * 0.414_213_562_373_095).fract() * 0.17;
-            for c in [1.666_666_666_666_660_2e-1, -a * b, a] {
-                let want = a.mul_add(b, c);
-                assert_eq!(
-                    software_fma(a, b, c).to_bits(),
-                    want.to_bits(),
-                    "{a} {b} {c}"
-                );
-                rounded_twice += u32::from((a * b + c).to_bits() != want.to_bits());
-            }
-        }
-        assert!(
-            rounded_twice > 0,
-            "no case tells a fused sum from a plain one"
-        );
-    }
-
-    #[test]
     fn js_math_exp_matches_node_bits() {
         let split: [(f64, f64, f64); 3] = [
             // (x, arm64 Node, x86-64 Node)
@@ -695,15 +604,12 @@ mod tests {
             ),
         ];
         for (x, arm64, x86) in split {
-            // Both paths run on every target: a wasm module picks at run time.
-            assert_eq!(exp_v8(x, true).to_bits(), arm64.to_bits(), "exp({x})");
-            assert_eq!(exp_v8(x, false).to_bits(), x86.to_bits(), "exp({x})");
-            let host = if cfg!(target_arch = "aarch64") {
+            let want = if cfg!(target_arch = "aarch64") {
                 arm64
             } else {
                 x86
             };
-            assert_eq!(js_math_exp(x).to_bits(), host.to_bits(), "exp({x})");
+            assert_eq!(js_math_exp(x).to_bits(), want.to_bits(), "exp({x})");
         }
         let common: [(f64, f64); 8] = [
             // three.js BloomNode's 22-tap Gaussian weight: libm gives ...564.

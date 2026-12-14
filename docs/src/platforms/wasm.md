@@ -77,9 +77,10 @@ functions use the same storage under a `__pk_` prefix: **it is not encrypted**.
 The other notification and audio functions, `getLocale`, `getDeviceModel` and
 `getAppIcon` link and do nothing.
 
-`Math.exp` rounds as Node does on the same CPU: Node, and Chromium through
-`navigator.userAgentData`, say when it is arm64; any other host gets the x86-64
-result.
+`Math.exp` gives x86-64 Node's result on every host. Node on arm64 differs in
+the last bit for about 1 in 4000 inputs, because V8 fuses a multiply-add there
+and WebAssembly's baseline has no such instruction, so
+`test_gap_math_exp_node_exact` differs on an arm64 host.
 
 Under Node and Wasmtime there is no page: output goes to stdio, `localStorage` is
 in memory, `fetch` rejects and `perry/system` sees no page. Under Node local time
