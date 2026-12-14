@@ -307,6 +307,92 @@ fn declared_methods_are_born_builtins() {
         .unwrap();
 }
 
+fn word_of(value: f64) -> u32 {
+    let ptr = crate::value::js_nanbox_get_pointer(value) as *const ObjectHeader;
+    // SAFETY: a live prototype of this thread's realm.
+    unsafe { (*ptr).parent_class_id }
+}
+
+/// DECLBIRTH1: a typed-array prototype (and Map/Set's) the realm reaches is
+/// born on its declared layout and keeps the layout's word through its
+/// population and seal, so the builtin-method proof is one compare per link
+/// (`typed_array_chain::on_declared_layout`). A program write moves the word:
+/// a replaced `%TypedArray%.prototype.subarray` (the shadow bit) and a
+/// replaced kind `constructor`; the other kinds keep theirs.
+#[test]
+fn born_prototypes_carry_declared_words() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            js_get_global_this();
+            let mut failures = Vec::new();
+            for (name, kind) in KINDS {
+                let (word, desc) = rl::typed_array_kind_prototype_layout(kind).expect("a kind");
+                let defined = desc.is_some();
+                let got = word_of(builtin_prototype_value(name));
+                if defined && got != word {
+                    failures.push(format!(
+                        "{name}.prototype word {got:#x} != declared {word:#x}"
+                    ));
+                }
+            }
+            let ta = crate::value::js_nanbox_pointer(typed_array_intrinsic() as i64);
+            if rl::TYPED_ARRAY_PROTOTYPE::defined()
+                && word_of(ta) != rl::TYPED_ARRAY_PROTOTYPE::WORD
+            {
+                failures.push(format!("%TypedArray%.prototype word {:#x}", word_of(ta)));
+            }
+            for (name, word, defined) in [
+                ("Map", rl::MAP_PROTOTYPE::WORD, rl::MAP_PROTOTYPE::defined()),
+                ("Set", rl::SET_PROTOTYPE::WORD, rl::SET_PROTOTYPE::defined()),
+            ] {
+                let got = word_of(builtin_prototype_value(name));
+                if defined && got != word {
+                    failures.push(format!(
+                        "{name}.prototype word {got:#x} != declared {word:#x}"
+                    ));
+                }
+            }
+            // Program writes move the word.
+            let replacement = field(builtin_prototype_value("Map"), "get");
+            let set = |object: f64, name: &str| {
+                let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+                let ptr = crate::value::js_nanbox_get_pointer(object) as *mut ObjectHeader;
+                crate::object::js_object_set_field_by_name(ptr, key, replacement);
+            };
+            if rl::TYPED_ARRAY_PROTOTYPE::defined() {
+                set(ta, "subarray");
+                if word_of(ta) == rl::TYPED_ARRAY_PROTOTYPE::WORD {
+                    failures
+                        .push("a replaced subarray left %TypedArray%.prototype on its word".into());
+                }
+            }
+            let (word, desc) =
+                rl::typed_array_kind_prototype_layout(crate::typedarray::KIND_INT32).unwrap();
+            if desc.is_some() {
+                set(builtin_prototype_value("Int32Array"), "constructor");
+                if word_of(builtin_prototype_value("Int32Array")) == word {
+                    failures.push(
+                        "a replaced constructor left Int32Array.prototype on its word".into(),
+                    );
+                }
+                let w8 =
+                    rl::typed_array_kind_prototype_word(crate::typedarray::KIND_UINT8).unwrap();
+                if word_of(builtin_prototype_value("Uint8Array")) != w8 {
+                    failures.push("Uint8Array.prototype moved with Int32Array's write".into());
+                }
+            }
+            for failure in &failures {
+                eprintln!("DECLBIRTH-PREMISE {failure}");
+            }
+            assert!(failures.is_empty(), "{} failures", failures.len());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// A call through an unborn typed-array chain and a collection constructor's
 /// adder on an unborn prototype birth nothing; declared accessors, read-only
 /// data and `constructor` are not answered; a born prototype is read as
@@ -419,11 +505,41 @@ fn calls_through_unborn_declared_prototypes_birth_nothing() {
                     b"fill",
                 )
             });
-            assert!(!crate::collection_iter::constructor_adder_declared(
+            // Born on its declared layout and unwritten: the adder is proven by
+            // the family prototype's shadow bit alone (DECLBIRTH1).
+            assert!(crate::collection_iter::constructor_adder_declared(
                 I::Map,
                 map,
                 b"set"
             ));
+            // What "unwritten" reads: bit 30 of the born prototype's own word
+            // (`layout_desc::LAYOUT_SHADOW_BIT`). Every program write on a sealed
+            // intrinsic (a value stored in place, `defineProperty`, an add or a
+            // delete) reaches `builtin_proto::note_family_write`, which sets it,
+            // and no restamp clears it. DEC 250 refuses an image member before
+            // that today; the write the lock would let through is that call.
+            let map_proto = crate::array::intrinsic_prototype_addr_if_bound(I::Map)
+                as *mut crate::object::ObjectHeader;
+            // SAFETY: the realm's born Map.prototype.
+            assert_eq!(
+                unsafe { (*map_proto).parent_class_id },
+                rl::MAP_PROTOTYPE::WORD,
+                "premise: born on MAP_PROTOTYPE and unwritten"
+            );
+            crate::object::builtin_proto::note_family_write_for_tests(
+                crate::object::builtin_proto::BuiltinProto::Map,
+            );
+            // SAFETY: as above.
+            assert_ne!(
+                unsafe { (*map_proto).parent_class_id }
+                    & crate::object::layout_desc::LAYOUT_SHADOW_BIT,
+                0,
+                "a write sets the shadow bit"
+            );
+            assert!(
+                !crate::collection_iter::constructor_adder_declared(I::Map, map, b"set"),
+                "a written Map.prototype proves no adder"
+            );
         })
         .unwrap()
         .join()
