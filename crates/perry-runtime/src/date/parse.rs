@@ -32,10 +32,12 @@ use super::{local_wall_clock_to_utc, make_utc_ms, time_clip};
 ///     "2026/9/1", "09/01/2026", with an optional trailing clock and zone.
 ///     These are LOCAL time, not UTC (see `parse_slash_date`).
 pub(super) fn parse_date_string(s: &str) -> f64 {
-    // Padding takes a date out of the ISO grammar in V8, so a date-only form
-    // then reads as local time.
-    let padded = s.trim().len() != s.len();
-    let s = s.trim();
+    // Padding takes a date out of the ISO grammar in V8, which then reads it as
+    // local time with two-digit year values windowed. JavaScript's white space
+    // includes the byte order mark; Rust's does not.
+    let trimmed = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let padded = trimmed.len() != s.len();
+    let s = trimmed;
     if s.is_empty() {
         return f64::NAN;
     }
@@ -386,6 +388,11 @@ fn parse_iso8601(s: &str, padded: bool) -> Option<f64> {
             tz_minutes_east = parsed_tz;
         }
     }
+    let year = match year {
+        0..=49 if padded => year + 2000,
+        50..=99 if padded => year + 1900,
+        _ => year,
+    };
     let base = make_utc_ms(year, month1 as i64 - 1, day, hour, minute, second, millis);
     let adjusted = match tz_minutes_east {
         // An explicit `Z` / `±HH:MM` always wins: a clock with offset +HH:MM
