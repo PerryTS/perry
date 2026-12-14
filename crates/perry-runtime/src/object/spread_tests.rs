@@ -258,6 +258,48 @@ fn spread_tail_room_is_part_of_the_copy_layout_bound() {
     }
 }
 
+/// `st = {...st, a: i, b: i}` in a loop (SPREADQ): the tail keys redefine
+/// keys the source already has, so the room the result reserves for them is
+/// still free on the next copy. The bound is `max(source bound, keys + tail)`:
+/// the first copy mints the word with room for the tail, every later copy
+/// reuses that word at the same width. A source wider than its keys plus the
+/// tail keeps its width and its word (no shrink, no publish).
+#[test]
+fn self_spread_loop_keeps_one_bound_and_one_word() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _suppress = crate::gc::GcSuppressScope::new();
+    unsafe {
+        let mut s = object_of(&keyed("self_loop_", 4));
+        let mut step_one = None;
+        for i in 0..1000 {
+            s = js_object_spread_fresh_leading(empty_prefix(), s, 2);
+            js_object_set_field_by_name(receiver(s), key_ptr("self_loop_0"), i as f64);
+            js_object_set_field_by_name(receiver(s), key_ptr("self_loop_1"), -(i as f64));
+            assert_eq!(object_inline_capacity(receiver(s)), 6, "step {i}");
+            let word = shapes::object_shape_stamp(receiver(s));
+            match step_one {
+                None => step_one = Some(word),
+                Some(first) => assert_eq!(word, first, "step {i} minted a new word"),
+            }
+        }
+        assert_eq!(object_keys(receiver(s)).count(), 4);
+        assert_eq!(get(s, "self_loop_0"), 999.0);
+        assert_eq!(get(s, "self_loop_1"), -999.0);
+        assert_eq!(get(s, "self_loop_3"), 3.0);
+        // The wide source (bound 6, 4 keys) with tail 1: same width, same word.
+        let narrow = js_object_spread_fresh_leading(empty_prefix(), s, 1);
+        assert_eq!(object_inline_capacity(receiver(narrow)), 6);
+        assert_eq!(
+            shapes::object_shape_stamp(receiver(narrow)),
+            shapes::object_shape_stamp(receiver(s))
+        );
+        js_object_set_field_by_name(receiver(narrow), key_ptr("self_loop_x"), 7.0);
+        assert!(!has_meta(narrow), "the tail key spilled");
+        assert_eq!(get(narrow, "self_loop_x"), 7.0);
+        assert_eq!(get(narrow, "self_loop_2"), 2.0);
+    }
+}
+
 /// `Object.assign({}, src)`: the fresh target is born at the source's key
 /// count, so the copy spills nothing; a source the shape does not answer for
 /// (a number) gets the empty literal's width and copies nothing.

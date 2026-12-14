@@ -1,0 +1,1 @@
+A self-spread loop such as `st = {...st, step: i}` now runs in linear time and constant memory per step: each copy keeps the source width instead of reserving room for the literal keys again on every step.
