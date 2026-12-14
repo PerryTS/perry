@@ -884,6 +884,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cap-fs-ext"
+version = "4.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "56ff379b70af8e08307a8f65e7040c7301cb4a572538ade16b4984f0da77847f"
+dependencies = [
+ "cap-primitives 4.0.3",
+ "cap-std 4.0.3",
+ "io-lifetimes 3.0.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cap-primitives"
 version = "3.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -961,6 +973,20 @@ checksum = "b54c289326c70f1c697ebf0a31842a480932e5942b5fac92fcc46e87286b48e2"
 dependencies = [
  "ambient-authority",
  "cap-primitives 3.4.6",
+ "iana-time-zone",
+ "once_cell",
+ "rustix 1.1.6",
+ "winx",
+]
+
+[[package]]
+name = "cap-time-ext"
+version = "4.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ab9b548c53d864d2ff245e84b3c7380cc424eed233d0b0b56129da897087fdb"
+dependencies = [
+ "ambient-authority",
+ "cap-primitives 4.0.3",
  "iana-time-zone",
  "once_cell",
  "rustix 1.1.6",
@@ -5164,9 +5190,9 @@ name = "perry-component-host"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
- "cap-fs-ext",
+ "cap-fs-ext 4.0.3",
  "cap-std 4.0.3",
- "cap-time-ext",
+ "cap-time-ext 4.0.3",
  "fs-set-times",
  "futures-channel",
  "futures-lite",
@@ -5990,7 +6016,7 @@ dependencies = [
 name = "perry-wasm-host"
 version = "0.5.1663"
 dependencies = [
- "cap-std 4.0.3",
+ "cap-std 3.4.6",
  "perry-abi",
  "serde",
  "serde_json",
@@ -7913,7 +7939,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "793c129dc854011ec12edd57e4c4e9cecb950534c6708539ba81eb82b308bf47"
 dependencies = [
  "bitflags 2.13.2",
- "cap-fs-ext",
+ "cap-fs-ext 3.4.6",
  "cap-std 3.4.6",
  "fd-lock",
  "io-lifetimes 2.0.4",
@@ -7978,7 +8004,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -8674,10 +8700,10 @@ checksum = "10551d530c906794782fc49b6388e9fb688089bf74e55d1d6f4f70c2bc206e41"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
- "cap-fs-ext",
+ "cap-fs-ext 3.4.6",
  "cap-rand",
  "cap-std 3.4.6",
- "cap-time-ext",
+ "cap-time-ext 3.4.6",
  "fs-set-times",
  "io-extras 0.18.4",
  "io-lifetimes 2.0.4",
