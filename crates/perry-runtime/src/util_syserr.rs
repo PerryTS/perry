@@ -363,29 +363,6 @@ fn group_decimal_digits(digits: &str) -> String {
     out
 }
 
-fn format_out_of_range_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() <= i64::MAX as f64 {
-        let sign = if n.is_sign_negative() { "-" } else { "" };
-        let digits = format!("{}", n.abs() as i64);
-        if n.abs() > MAX_SAFE_INTEGER {
-            return format!("{sign}{}", group_decimal_digits(&digits));
-        }
-        return format!("{sign}{digits}");
-    }
-    format!("{n}")
-}
-
 fn throw_invalid_err_type(value: f64) -> ! {
     let message = format!(
         "The \"err\" argument must be of type number. Received {}",
@@ -397,7 +374,7 @@ fn throw_invalid_err_type(value: f64) -> ! {
 fn throw_err_out_of_range(n: f64) -> ! {
     let message = format!(
         "The value of \"err\" is out of range. It must be a negative integer. Received {}",
-        format_out_of_range_number(n)
+        crate::validators::format_range_received(n)
     );
     crate::fs::validate::throw_range_error_named(&message, "ERR_OUT_OF_RANGE")
 }
@@ -609,10 +586,11 @@ mod tests {
 
     #[test]
     fn range_number_format_matches_node() {
-        assert_eq!(format_out_of_range_number(f64::NAN), "NaN");
-        assert_eq!(format_out_of_range_number(f64::INFINITY), "Infinity");
+        use crate::validators::format_range_received;
+        assert_eq!(format_range_received(f64::NAN), "NaN");
+        assert_eq!(format_range_received(f64::INFINITY), "Infinity");
         assert_eq!(
-            format_out_of_range_number(-9_007_199_254_740_992.0),
+            format_range_received(-9_007_199_254_740_992.0),
             "-9_007_199_254_740_992"
         );
     }

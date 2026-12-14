@@ -202,9 +202,7 @@ fn invalidate_agent_client(handle: Handle) {
 // Validation
 // ------------------------------------------------------------------
 
-/// Throw `RangeError [ERR_OUT_OF_RANGE]` with Node's exact message
-/// shape. Reaches into perry-runtime directly — ext-http already depends
-/// on it for the GC scanner registration, so no new dep.
+/// Throw `RangeError [ERR_OUT_OF_RANGE]` with Node's exact message shape.
 fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
     let received_str = format_received_number(received);
     let message = format!(
@@ -214,20 +212,32 @@ fn throw_out_of_range(name: &str, bound: &str, received: f64) -> ! {
     perry_ffi::throw_with_code(&message, "ERR_OUT_OF_RANGE", ErrorKind::RangeError)
 }
 
+/// `perry_runtime::validators::format_range_received` for a crate that links
+/// `perry-ffi` rather than the runtime: Node's `ERR_OUT_OF_RANGE` clause groups
+/// an integer beyond 2^32 with `_` and keeps the sign of `-0`.
 fn format_received_number(n: f64) -> String {
     if n.is_nan() {
-        "NaN".to_string()
-    } else if n.is_infinite() {
-        if n.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        }
-    } else if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
+        return "NaN".to_string();
     }
+    if n.is_infinite() {
+        return if n < 0.0 { "-Infinity" } else { "Infinity" }.to_string();
+    }
+    if n == 0.0 && n.is_sign_negative() {
+        return "-0".to_string();
+    }
+    let text = format!("{n}");
+    if n.fract() != 0.0 || n.abs() <= 4_294_967_296.0 || n.abs() >= 1e21 {
+        return text;
+    }
+    let (sign, digits) = text.split_at(usize::from(n < 0.0));
+    let mut grouped = String::from(sign);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            grouped.push('_');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
 
 /// Validate that a `> 0` numeric option (e.g. `maxSockets`) is sane.
@@ -1837,6 +1847,13 @@ mod tests {
         assert_eq!(format_received_number(f64::NEG_INFINITY), "-Infinity");
         assert_eq!(format_received_number(-1.0), "-1");
         assert_eq!(format_received_number(0.5), "0.5");
+        assert_eq!(format_received_number(-0.0), "-0");
+        assert_eq!(
+            format_received_number(1_099_511_627_776.0),
+            "1_099_511_627_776"
+        );
+        assert_eq!(format_received_number(-5e9), "-5_000_000_000");
+        assert_eq!(format_received_number(1e20), "100_000_000_000_000_000_000");
     }
 
     #[test]

@@ -256,14 +256,14 @@ fn parse_umask_mask(mask: f64) -> u32 {
     if !(n.is_finite() && n.fract() == 0.0) {
         let message = format!(
             "The value of \"mask\" is out of range. It must be an integer. Received {}",
-            format_out_of_range_number(n)
+            crate::validators::format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
     if n < 0.0 || n > u32::MAX as f64 {
         let message = format!(
             "The value of \"mask\" is out of range. It must be >= 0 && <= 4294967295. Received {}",
-            format_out_of_range_number(n)
+            crate::validators::format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }

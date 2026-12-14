@@ -688,25 +688,6 @@ pub(crate) fn number_value(value: f64) -> Option<f64> {
     }
 }
 
-pub(crate) fn format_received_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
-    }
-}
-
 pub(crate) fn port_from_value(value: f64, allow_zero: bool) -> u16 {
     let Some(n) = number_value(value) else {
         throw_bad_port(value, allow_zero);
@@ -720,7 +701,10 @@ pub(crate) fn port_from_value(value: f64, allow_zero: bool) -> u16 {
 
 pub(crate) fn throw_bad_port(value: f64, allow_zero: bool) -> ! {
     let received = if let Some(n) = number_value(value) {
-        format!("type number ({})", format_received_number(n))
+        format!(
+            "type number ({})",
+            crate::fs::validate::format_received_number(n)
+        )
     } else {
         crate::fs::validate::describe_received(value)
     };

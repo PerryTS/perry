@@ -1719,27 +1719,6 @@ pub extern "C" fn js_process_memory_usage() -> f64 {
     f64::from_bits(JSValue::pointer(obj.finish() as *const u8).bits())
 }
 
-/// Render a number the way Node prints the `Received …` clause of an
-/// `ERR_OUT_OF_RANGE` message (no `type number (...)` wrapper).
-pub(crate) fn format_out_of_range_number(n: f64) -> String {
-    if n.is_nan() {
-        return "NaN".to_string();
-    }
-    if n.is_infinite() {
-        return if n.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .to_string();
-    }
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
-    } else {
-        format!("{}", n)
-    }
-}
-
 /// Read a JS string (heap `StringHeader` or inline SSO) into a Rust `String`.
 pub(super) fn read_js_string_lossy(value: f64) -> String {
     let ptr = crate::value::js_get_string_pointer_unified(value) as *const StringHeader;

@@ -4,7 +4,6 @@
 //! `process.rs` to keep that file under the file-size limit. On non-unix
 //! targets the accessors return 0 and the setters are no-ops.
 
-use super::format_out_of_range_number;
 #[cfg(unix)]
 use crate::string::StringHeader;
 use crate::value::JSValue;
@@ -194,14 +193,14 @@ fn validate_credential_id(value: f64) -> Option<u32> {
     if !(n.is_finite() && n.fract() == 0.0) {
         let message = format!(
             "The value of \"id\" is out of range. It must be an integer. Received {}",
-            format_out_of_range_number(n)
+            crate::validators::format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
     if n < 0.0 || n > u32::MAX as f64 {
         let message = format!(
             "The value of \"id\" is out of range. It must be >= 0 && <= 4294967295. Received {}",
-            format_out_of_range_number(n)
+            crate::validators::format_range_received(n)
         );
         throw_range_error_named(&message, "ERR_OUT_OF_RANGE");
     }
