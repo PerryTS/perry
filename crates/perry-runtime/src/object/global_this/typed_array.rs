@@ -656,6 +656,9 @@ fn install_typed_array_proto_accessors(proto_obj: *mut ObjectHeader) {
 /// `static [Symbol.hasInstance]` was the only way to reach the protocol. The
 /// method is keyed by the real well-known `Symbol.hasInstance` (not an
 /// `@@`-string own property, which would leak into `getOwnPropertyNames`).
+/// The property is `{ writable: false, enumerable: false, configurable: false }`
+/// (ECMA-262 20.2.3.6), so no program can replace the default
+/// OrdinaryHasInstance that `instanceof` falls back to.
 pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;
@@ -668,14 +671,13 @@ pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader)
         }
         super::super::native_module::set_bound_native_closure_name(closure, "[Symbol.hasInstance]");
         super::super::native_module::set_builtin_closure_length(closure as usize, 1);
-        let sym = crate::symbol::well_known_symbol("hasInstance");
-        if sym.is_null() {
-            return;
-        }
-        let proto_value = crate::value::js_nanbox_pointer(proto_obj as i64);
-        let sym_value = f64::from_bits(crate::value::JSValue::pointer(sym as *const u8).bits());
         let fn_value = f64::from_bits(crate::value::js_nanbox_pointer(closure as i64).to_bits());
-        crate::symbol::js_object_set_symbol_property(proto_value, sym_value, fn_value);
+        super::proto_methods::install_builtin_well_known_symbol_value(
+            proto_obj,
+            "hasInstance",
+            fn_value,
+            crate::object::PropertyAttrs::new(false, false, false),
+        );
     }
 }
 
@@ -892,9 +894,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
 #[cold]
 #[inline(never)]
 pub(super) fn alias_to_string_late() {
-    let global =
-        crate::value::js_nanbox_get_pointer(fetch_globals::realm_core()) as *mut ObjectHeader;
-    super::populate::alias_typed_array_proto_to_string(global);
+    super::populate::alias_typed_array_proto_to_string();
 }
 
 /// Public accessor for the `%TypedArray%.prototype` object. Returns the cached

@@ -98,7 +98,7 @@ impl Model {
             return true;
         };
         let n = &self.nodes[k as usize];
-        n.dropped || !n.pts.is_empty() || n.prim & (prim::STR | prim::SYMBOL) != 0
+        n.dropped() || !n.pts.is_empty() || n.prim & (prim::STR | prim::SYMBOL) != 0
     }
 
     /// Record a write under `key` (`None`: a definition or prototype change
@@ -369,11 +369,16 @@ impl Model {
         }
         let a = self.fresh_atom(label);
         self.internal_atoms.insert(label.to_owned(), a);
+        let i = a as usize;
+        if self.atom_internal.len() <= i {
+            self.atom_internal.resize(i + 1, false);
+        }
+        self.atom_internal[i] = true;
         a
     }
 
     pub(crate) fn is_internal_atom(&self, a: Atom) -> bool {
-        self.internal_atoms.get(&self.atoms[a as usize]) == Some(&a)
+        self.atom_internal.get(a as usize).copied().unwrap_or(false)
     }
 
     fn fresh_atom(&mut self, s: &str) -> Atom {
@@ -612,7 +617,7 @@ impl Model {
         }
         if let Some(k) = shared {
             self.native_site_nodes.insert(k, id);
-            self.nodes[id as usize].native_shared = true;
+            self.nodes[id as usize].set_native_shared(true);
         }
         id
     }
@@ -680,7 +685,7 @@ impl Model {
     /// caller's run).
     pub(crate) fn set_native_frame(&mut self, n: NodeId, frame: u32) {
         let node = &mut self.nodes[n as usize];
-        if !node.native_shared {
+        if !node.native_shared() {
             node.frame = frame;
         }
     }
@@ -835,7 +840,7 @@ impl Model {
         {
             self.packet_scope = scope;
         }
-        self.nodes[n as usize].const_src = true;
+        self.nodes[n as usize].set_const_src(true);
         n
     }
 
@@ -846,7 +851,7 @@ impl Model {
     /// other reader of that value shares.
     pub(crate) fn own_call_operands(&mut self, mut cs: CallSite) -> CallSite {
         let own = |m: &mut Self, n: &mut NodeId| {
-            if m.nodes[*n as usize].const_src {
+            if m.nodes[*n as usize].const_src() {
                 let r = m.node_l("call-operand");
                 m.edge(*n, r);
                 *n = r;
@@ -966,6 +971,8 @@ impl Model {
             key_value: None,
             proto_named: false,
             assign: false,
+            copy_define: false,
+            proto_checked: false,
             proto_of: None,
             in_loop: None,
             define_attrs: None,
@@ -988,6 +995,8 @@ impl Model {
             key_value: None,
             proto_named: false,
             assign: false,
+            copy_define: false,
+            proto_checked: false,
             proto_of: None,
             in_loop: None,
             define_attrs: None,

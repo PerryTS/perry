@@ -65,6 +65,9 @@ pub(super) fn fix_imported_enums(
 ) {
     let mut module_enums: BTreeMap<PathBuf, BTreeMap<String, Vec<(String, perry_hir::EnumValue)>>> =
         BTreeMap::new();
+    // #10421: the import bindings of each module bound to another module's
+    // exported symbol const.
+    let mut module_symbols: BTreeMap<PathBuf, std::collections::BTreeSet<String>> = BTreeMap::new();
     for (path, hir_module) in &ctx.native_modules {
         let mut imported_enums_for_module: BTreeMap<String, Vec<(String, perry_hir::EnumValue)>> =
             BTreeMap::new();
@@ -84,6 +87,14 @@ pub(super) fn fix_imported_enums(
                     perry_hir::ImportSpecifier::Default { local } => (local.clone(), local.clone()),
                     perry_hir::ImportSpecifier::Namespace { .. } => continue,
                 };
+                if matches!(spec, perry_hir::ImportSpecifier::Named { .. })
+                    && perry_hir::eval_classifier::is_symbol_export(&resolved_path, &exported_name)
+                {
+                    module_symbols
+                        .entry(path.clone())
+                        .or_default()
+                        .insert(local_name.clone());
+                }
                 let key = (resolved_path.clone(), exported_name.clone());
                 if let Some(members) = exported_enums.get(&key) {
                     imported_enums_for_module.insert(local_name, members.clone());
@@ -100,12 +111,20 @@ pub(super) fn fix_imported_enums(
         }
     }
     // #10421: an `E.Function` read reaches the `Function` constructor
-    // unless `E` is an enum; the pre-scan deferred the imported ones.
-    perry_hir::eval_classifier::resolve_enum_member_receivers(|path, local| {
-        module_enums
-            .get(std::path::Path::new(path))
-            .is_some_and(|enums| enums.contains_key(local))
-    });
+    // unless `E` is an enum, and `globalThis[k]` unless `k` is a symbol; the
+    // pre-scan deferred the imported ones.
+    perry_hir::eval_classifier::resolve_deferred_import_bindings(
+        |path, local| {
+            module_enums
+                .get(std::path::Path::new(path))
+                .is_some_and(|enums| enums.contains_key(local))
+        },
+        |path, local| {
+            module_symbols
+                .get(std::path::Path::new(path))
+                .is_some_and(|symbols| symbols.contains(local))
+        },
+    );
 }
 
 pub(super) fn resolve_imported_type_aliases(ctx: &mut CompilationContext) {

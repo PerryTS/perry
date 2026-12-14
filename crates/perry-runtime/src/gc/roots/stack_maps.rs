@@ -1508,9 +1508,10 @@ mod unwind {
         // `PERRY_GC_STACKMAP_TRACE=0` ENABLE the trace, which is the opposite of
         // what every other GC knob does and what anyone typing `=0` means. The
         // shared parser fails toward the knob's documented default (OFF here).
-        *crate::once_init::get_or_init(&ON, || {
-            crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
-        })
+        cfg!(perry_diagnostics)
+            && *crate::once_init::get_or_init(&ON, || {
+                crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
+            })
     }
 
     unsafe extern "C" fn walk_frame<F: FnMut(ResolvedRoot)>(

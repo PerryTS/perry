@@ -985,6 +985,7 @@ unsafe fn ensure_capacity(set: *mut SetHeader) -> bool {
     true
 }
 
+crate::cteval!(pure);
 /// Allocate a new empty set with the given initial capacity
 #[unsafe(no_mangle)]
 pub extern "C" fn js_set_alloc(capacity: u32) -> *mut SetHeader {
@@ -1124,6 +1125,7 @@ crate::entry_contracts::kind_entry! {
     }
 }
 
+crate::cteval!(pure);
 /// Add a value to the set
 /// Returns the set pointer (always the same, stable address)
 #[unsafe(no_mangle)]
@@ -1821,6 +1823,7 @@ pub extern "C" fn js_set_from_array(arr: *const crate::array::ArrayHeader) -> *m
     set_handle.get_raw_mut_ptr::<SetHeader>()
 }
 
+crate::cteval!(pure);
 /// Create a Set from any iterable JS value (for `new Set(iter)`).
 ///
 /// Takes a NaN-boxed value and dispatches by tag:
@@ -1856,15 +1859,26 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
     let scope = crate::gc::RuntimeHandleScope::new();
     let value_handle = scope.root_nanbox_f64(value);
     let set_handle = scope.root_raw_mut_ptr(set);
-    let adder = crate::collection_iter::require_callable(
-        set_handle.with_mut_ptr::<SetHeader, _>(|set| {
-            crate::collection_iter::constructor_adder(
-                "add",
-                crate::value::js_nanbox_pointer(set as i64),
-            )
-        }),
-        "Set.prototype.add",
+    // R-UNBORN-CALL: an unborn `%Set.prototype%` holds its declared `add`,
+    // which runs natively below; no `Get`, so no birth.
+    let declared = crate::collection_iter::constructor_adder_declared(
+        crate::object::BuiltinConstructorIdentity::Set,
+        set_handle.get_raw_mut_ptr::<SetHeader>() as usize,
+        b"add",
     );
+    let adder = if declared {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        crate::collection_iter::require_callable(
+            set_handle.with_mut_ptr::<SetHeader, _>(|set| {
+                crate::collection_iter::constructor_adder(
+                    "add",
+                    crate::value::js_nanbox_pointer(set as i64),
+                )
+            }),
+            "Set.prototype.add",
+        )
+    };
     let adder = crate::collection_iter::normalize_callable_value(adder);
     let adder_handle = scope.root_nanbox_f64(adder);
 
@@ -1872,7 +1886,7 @@ pub(crate) fn set_init_iterable(set: *mut SetHeader, value: f64) -> *mut SetHead
         let args = [element];
         let adder = adder_handle.get_nanbox_f64();
         let set = set_handle.get_raw_mut_ptr::<SetHeader>();
-        let result = if crate::object::is_builtin_set_add_value(adder) {
+        let result = if declared || crate::object::is_builtin_set_add_value(adder) {
             crate::set::js_set_add(set, element);
             Ok(f64::from_bits(crate::value::TAG_UNDEFINED))
         } else {

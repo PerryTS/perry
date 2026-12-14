@@ -332,6 +332,7 @@ pub(crate) fn run(
             Ok("0") | Ok("off") | Ok("false")
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
+        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
         host,
@@ -1575,30 +1576,44 @@ pub(crate) fn namespace_pair_inactive(
 /// shadow-unwritten` claims every class the solver saw unwritten.
 pub(crate) fn shadow_writes(
     pf: Option<&perry_wpfacts::ProgramFacts>,
-) -> Option<std::collections::BTreeMap<u32, perry_codegen::ClassShadowWrites>> {
+) -> Option<perry_codegen::ProgramShadowWrites> {
     let pf = pf?;
     if !elide_enabled() || pf.stats.aborted {
         return None;
     }
-    let sabotage = pf.sabotage.as_deref() == Some("shadow-unwritten");
-    Some(
-        pf.shadow_writes
-            .iter()
-            .map(|(&cid, w)| {
-                let w = match sabotage {
-                    true => perry_codegen::ClassShadowWrites::default(),
-                    false => perry_codegen::ClassShadowWrites {
-                        inst_names: w.inst_names.clone(),
-                        inst_any: w.inst_any.clone(),
-                        proto_names: w.proto_names.clone(),
-                        proto_any: w.proto_any.clone(),
-                        proto_relinked: w.proto_relinked.clone(),
-                    },
-                };
-                (cid, w)
-            })
-            .collect(),
-    )
+    if pf.sabotage.as_deref() == Some("shadow-unwritten") {
+        return Some(perry_codegen::ProgramShadowWrites {
+            classes: pf
+                .shadow_writes
+                .keys()
+                .map(|&cid| (cid, Default::default()))
+                .collect(),
+            ..Default::default()
+        });
+    }
+    let classes = pf
+        .shadow_writes
+        .iter()
+        .map(|(&cid, w)| {
+            let w = perry_codegen::ClassShadowWrites {
+                inst_names: w.inst_names.clone(),
+                inst_top: w.inst_top,
+                inst_num: w.inst_num,
+                inst_any: w.inst_any.clone(),
+                proto_names: w.proto_names.clone(),
+                proto_top: w.proto_top,
+                proto_num: w.proto_num,
+                proto_any: w.proto_any.clone(),
+                proto_relinked: w.proto_relinked.clone(),
+            };
+            (cid, w)
+        })
+        .collect();
+    Some(perry_codegen::ProgramShadowWrites {
+        classes,
+        top: pf.shadow_lists.top.clone(),
+        num: pf.shadow_lists.num.clone(),
+    })
 }
 
 /// GUARDS1 class 2: the program-wide array chain facts codegen's inline
@@ -1819,6 +1834,7 @@ pub(crate) fn activation(
             Ok("0") | Ok("off") | Ok("false")
         ),
         optimistic_json_key: std::env::var("PERRY_FACTS_OPTIMISTIC_JSON_KEY").as_deref() == Ok("1"),
+        computed_proto_writes: perry_codegen::proto_guard_flag::allowed(),
         json_positions: std::env::var("PERRY_FACTS_JSON_POSITIONS").as_deref() == Ok("1"),
         node_addons,
         sabotage: std::env::var("PERRY_FACTS_SABOTAGE")

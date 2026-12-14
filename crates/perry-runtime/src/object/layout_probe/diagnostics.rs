@@ -7,7 +7,8 @@ pub(crate) fn diag_enabled() -> bool {
     per_test_global! {
         static ON: OnceLock<bool> = OnceLock::new();
     }
-    *ON.get_or_init(|| std::env::var("PERRY_PROBE_DIAG").as_deref() == Ok("1"))
+    cfg!(perry_diagnostics)
+        && *ON.get_or_init(|| std::env::var("PERRY_PROBE_DIAG").as_deref() == Ok("1"))
 }
 
 /// See [`diag_enabled`]: one `PROBE_ACC <key>` stderr line per read whose

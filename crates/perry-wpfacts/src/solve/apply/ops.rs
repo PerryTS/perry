@@ -24,8 +24,8 @@ impl Model {
                     let iv = crate::model::range::eval(RangeOp::Clip(k), l, r);
                     if crate::solve::grow_crange(&mut self.nodes[dst as usize], iv) {
                         let d = &mut self.nodes[dst as usize];
-                        if !d.in_wl {
-                            d.in_wl = true;
+                        if !d.in_wl() {
+                            d.set_in_wl(true);
                             self.wl.push_back(dst);
                         }
                     }
@@ -103,15 +103,15 @@ impl Model {
                 } else {
                     crate::solve::grow_range(d, iv)
                 };
-                if frac && !d.frac {
-                    d.frac = true;
-                    d.drange = true;
+                if frac && !d.frac() {
+                    d.set_frac(true);
+                    d.set_drange(true);
                     grew = true;
                 }
                 if grew {
                     let d = &mut self.nodes[dst as usize];
-                    if !d.in_wl {
-                        d.in_wl = true;
+                    if !d.in_wl() {
+                        d.set_in_wl(true);
                         self.wl.push_back(dst);
                     }
                 }

@@ -422,6 +422,7 @@ pub(crate) fn class_declaration(class_id: u32) -> Option<&'static ClassDeclarati
     CLASS_DECLARATIONS.read().ok()?.get(class_id)
 }
 
+crate::cteval!(static);
 /// Register class `class_id`'s declaration: module init calls this once per
 /// class declaration with the address of the class's image constant (a
 /// native class with a Rust `static`).

@@ -566,6 +566,53 @@ impl ShapeRecord {
         self.flags_and_kind = (self.flags_and_kind & !RECORD_BIRTHS_MASK) | bits;
     }
 
+    /// SEEDLINK S3: the record every plain seed is born from: `Ordinary`,
+    /// generation 0, no hole, the default prototype (no identity cell),
+    /// summary 0, no special lane, an external carrier as a static
+    /// publication is (`ShapeSlab::publish_static`).
+    pub(super) fn plain_seed_template() -> ShapeRecord {
+        let mut record = ShapeRecord::new(0, 0, 0, 0, ShapeObjectKind::Ordinary, 0)
+            .with_proto_id(super::PROTO_ID_DEFAULT)
+            .with_summary(0);
+        record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+        record
+    }
+
+    /// SEEDLINK S3: [`Self::plain_seed_template`] carrying one imaged seed:
+    /// its image list `keys` (proved plain, `ListFacts::PLAIN`) on `node`,
+    /// `count` keys, `live` inline slots, `rep`, the static `id` and `word`
+    /// of its request, and its colour masks. Every field `write_record`
+    /// derives from the list is derived here by the record's own refreshes;
+    /// the prototype cell and runtime base stay 0 (a default prototype, a
+    /// list with no symbol key).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn with_seed_row(
+        mut self,
+        keys: u64,
+        count: u32,
+        live: u32,
+        rep: u64,
+        node: u32,
+        id: ShapeId,
+        word: LayoutWord,
+        colour_mask: [u64; 2],
+        colour_store_mask: [u64; 2],
+    ) -> ShapeRecord {
+        self.keys = keys;
+        self.logical_key_count = count;
+        self.live_inline_slot_count = live;
+        self.rep = rep;
+        self.set_keys_node(node);
+        self.shape_id = id;
+        self.layout_word = word;
+        self.refresh_positional();
+        self.refresh_key_list_facts(&ListFacts::PLAIN);
+        self.colour_mask = colour_mask;
+        self.colour_store_mask = colour_store_mask;
+        self
+    }
+
     /// A fresh, facts-indexed record with every liveness bit clear.
     pub(super) fn new(
         keys: u64,
@@ -1151,14 +1198,7 @@ pub(crate) fn brand_lists_equal(a: &[u64], b: &[u64]) -> bool {
 /// The empty list (the trie root) is 0, as a keyless shape always folded.
 #[inline(always)]
 pub(super) fn list_identity(node: u32, keys: u64) -> u64 {
-    const LIST_NODE_DOMAIN: u64 = 0x4c4e_4f44 << 32;
-    if node == crate::object::canonical_keys::NO_NODE {
-        keys
-    } else if node == crate::object::canonical_keys::ROOT_NODE {
-        0
-    } else {
-        LIST_NODE_DOMAIN | u64::from(node)
-    }
+    perry_abi::facts::list_identity(node, keys)
 }
 
 /// Extended exact-facts hash. Old shapes take the wrapper above and get the
@@ -1180,33 +1220,20 @@ pub(super) fn facts_key_proto_with_special(
     infos: &[ConstFnSlotInfo],
     brands: &[u64],
 ) -> u64 {
-    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    let mut h = fold(FNV_OFFSET_BASIS, list);
-    h = fold(h, u64::from(logical_key_count));
-    h = fold(h, u64::from(live_inline_slot_count));
-    h = fold(h, semantic_generation);
-    h = fold(h, u64::from(hole_count));
-    // The DISCRIMINANT, not `== Class`: folding a bool would give Ordinary
-    // and Dictionary the same hash contribution. `facts_match` re-checks the
-    // full enum on every hit, so that was never a wrong answer — but it is a
-    // silent hash-quality loss, and the two kinds differ in every consumer.
-    h = fold(h, object_kind.code());
-    h = fold(h, proto_id);
-    // Folded only when nonzero, so every attribute-free shape keeps the key
-    // it had before the summary existed.
-    if summary != 0 {
-        h = fold(h, 0x5_0000 | u64::from(summary));
-    }
-    // The same rule for the field representation: an all-`Any` shape keeps
-    // the key it had before the word existed. The deprecated state is not
-    // identity, so it is masked here as it is in `facts_match_proto`.
-    let rep = crate::object::field_rep::identity_with_special(rep);
-    if rep != 0 {
-        h = fold(h, 0x6_0000);
-        h = fold(h, rep);
-    }
+    // SEEDLINK S3: the scalar facts fold with the driver's seed image rows
+    // (`perry_abi::facts`); the kind folds as its DISCRIMINANT (`code`), so
+    // every kind hashes apart, and `facts_match` re-checks the enum anyway.
+    let mut h = perry_abi::facts::facts_fold_scalars(
+        list,
+        logical_key_count,
+        live_inline_slot_count,
+        semantic_generation,
+        object_kind.code(),
+        hole_count,
+        proto_id,
+        summary,
+        rep,
+    );
     if !infos.is_empty() {
         h = fold_constfn_infos(h, infos);
     }
@@ -1215,9 +1242,7 @@ pub(super) fn facts_key_proto_with_special(
     if !brands.is_empty() {
         h = fold_brands(h, brands);
     }
-    // Final avalanche: FNV keeps most of its entropy in the high bits and
-    // hashbrown's probe sequence starts from the LOW bits.
-    h ^ (h >> 32)
+    perry_abi::facts::facts_finish(h)
 }
 
 /// The ConstFn half of [`facts_key_proto_with_special`], out of line: a body
@@ -2084,6 +2109,9 @@ pub(super) use transitions::integrity_facts_key;
 #[cfg(test)]
 #[path = "shapes_store/dense_tests.rs"]
 mod dense_tests;
+#[cfg(test)]
+#[path = "shapes_store/facts_fold_tests.rs"]
+mod facts_fold_tests;
 
 /// Dynamic rows per chunk: one 4 KiB page of 128-byte records.
 pub(crate) const DYNAMIC_CHUNK_ROWS: u32 = 4096 / 128;

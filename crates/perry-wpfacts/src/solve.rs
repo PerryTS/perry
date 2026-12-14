@@ -51,6 +51,7 @@ mod json_pos;
 pub(crate) mod json_rt;
 mod shaped_keys;
 pub(crate) mod strs;
+pub(crate) mod strs_span;
 mod virt;
 
 // Property-key ranges come from value deltas, not source annotations. Keep
@@ -166,6 +167,30 @@ impl Model {
         }
         self.add_tokens_v(n, Tokens::Slice(toks), prim, strs, syms);
     }
+
+    /// `add_sy` for a delivery along a copy edge: `sdelta` as in
+    /// `add_tokens_vd`.
+    #[track_caller]
+    #[inline(always)]
+    pub(crate) fn add_syd(
+        &mut self,
+        n: NodeId,
+        toks: &[Tok],
+        prim: u16,
+        strs: StrSet,
+        sdelta: Option<&[Atom]>,
+        syms: StrSet,
+    ) {
+        #[cfg(test)]
+        if self.packet_emit(crate::summary::packet::Emission::Seed(
+            n,
+            toks.to_vec(),
+            prim,
+        )) {
+            return;
+        }
+        self.add_tokens_vd(n, Tokens::Slice(toks), prim, strs, sdelta, syms);
+    }
     /// Past one of the solve's explicit deterministic limits (default none):
     /// work, nodes or points-to entries. The compile then fails
     /// (`Model::bound_error`); there is no cheaper mode.
@@ -267,9 +292,24 @@ impl Model {
         strs: StrSet,
         syms: StrSet,
     ) {
+        self.add_tokens_vd(n, toks, prim, strs, None, syms);
+    }
+
+    /// `add_tokens_v`; `sdelta`: the atoms `strs` gained since the source's
+    /// last delivery to `n` (`Model::join_strs_delta`).
+    #[track_caller]
+    pub(super) fn add_tokens_vd(
+        &mut self,
+        n: NodeId,
+        toks: Tokens<'_>,
+        prim: u16,
+        strs: StrSet,
+        sdelta: Option<&[Atom]>,
+        syms: StrSet,
+    ) {
         #[cfg(any(test, debug_assertions))]
         assert!(
-            !self.nodes[n as usize].const_src,
+            !self.nodes[n as usize].const_src(),
             "R-CONST-SRC: a value added into constant source node {n} ({})",
             self.labels[n as usize]
         );
@@ -306,7 +346,7 @@ impl Model {
                             v.push(t);
                         }
                     }
-                    self.nodes[n as usize].dropped = true;
+                    self.nodes[n as usize].set_dropped(true);
                     Some(v)
                 }
                 false => None,
@@ -363,7 +403,7 @@ impl Model {
         // out, it never floods the unit. Without ⊤ it is delivered as before.
         if !later.is_empty() {
             if top_new || node.pts.contains_tok(TOP) {
-                node.dropped = true;
+                node.set_dropped(true);
                 if self.ledger.is_some() || self.k3_held.is_some() {
                     ledger_gone = std::mem::take(&mut later);
                 }
@@ -387,6 +427,7 @@ impl Model {
         // ⊤ arrived: a member listed before it and escaped since is that ⊤
         // now, and leaves the set (rebuilt) and the node's delta.
         if top_new {
+            self.set_top_holder(n);
             if self.ledger.is_some() || self.k3_held.is_some() {
                 let gone: Vec<Tok> = self.nodes[n as usize]
                     .pts
@@ -413,7 +454,7 @@ impl Model {
             self.pending
                 .retain(&mut node.delta, |t| !escaped_beside_top(esc, pm, ab, t));
             if node.pts.len() != before {
-                node.dropped = true;
+                node.set_dropped(true);
                 self.charge_work(before as u64);
             }
         }
@@ -465,28 +506,28 @@ impl Model {
         }
         // A Number brings its interval: the delivering edge's, else ⊤. A
         // rule's result takes its interval from the rule only.
-        if prim & prim::NUM != 0 && !node.ruled {
+        if prim & prim::NUM != 0 && !node.ruled() {
             changed |= grow_range(node, iv.num);
-            if iv.frac && !node.frac {
-                node.frac = true;
-                node.drange = true;
+            if iv.frac && !node.frac() {
+                node.set_frac(true);
+                node.set_drange(true);
                 changed = true;
             }
         }
         // A String brings its code interval the same way.
-        if prim & prim::STR != 0 && !node.cruled {
+        if prim & prim::STR != 0 && !node.cruled() {
             changed |= grow_crange(node, iv.chr);
         }
         if prim & prim::STR != 0 {
             let strs = if strs == STRS_NONE { STRS_TOP } else { strs };
-            if self.prov.is_some() {
-                let old = self.nodes[n as usize].strs;
-                if self.join_strs(n, strs) {
-                    changed = true;
-                    self.why_strs(n, old, std::panic::Location::caller());
-                }
-            } else {
-                changed |= self.join_strs(n, strs);
+            let old = self.nodes[n as usize].strs;
+            let grew = match sdelta {
+                Some(d) => self.join_strs_delta(n, strs, d),
+                None => self.join_strs(n, strs),
+            };
+            changed |= grew;
+            if grew && self.prov.is_some() {
+                self.why_strs(n, old, std::panic::Location::caller());
             }
         }
         // Rule SYM-ID: a Symbol brings its identities (none known: any).
@@ -495,8 +536,8 @@ impl Model {
             changed |= self.join_syms(n, syms);
         }
         let node = &mut self.nodes[n as usize];
-        if changed && !node.in_wl {
-            node.in_wl = true;
+        if changed && !node.in_wl() {
+            node.set_in_wl(true);
             self.wl.push_back(n);
         }
     }
@@ -1152,13 +1193,13 @@ impl Model {
             // seeds) is subsumed.
             let d = &mut self.nodes[dst as usize];
             if matches!(op, RangeOp::SClip(_)) {
-                if !d.cruled {
-                    d.cruled = true;
+                if !d.cruled() {
+                    d.set_cruled(true);
                     d.crange = Iv::EMPTY;
                     d.csteps = 0;
                 }
-            } else if !d.ruled {
-                d.ruled = true;
+            } else if !d.ruled() {
+                d.set_ruled(true);
                 d.range = Iv::EMPTY;
                 d.rsteps = 0;
             }

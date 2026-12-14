@@ -1552,6 +1552,7 @@ pub(crate) unsafe fn refresh_array_numeric_layout_resolved(arr: *mut ArrayHeader
     }
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_mark_numeric_f64_layout(arr: *mut ArrayHeader) -> i32 {
     let arr = clean_arr_ptr_mut(arr);
@@ -1590,6 +1591,7 @@ unsafe fn demote_probed_raw_f64_array(arr: *mut ArrayHeader) {
     crate::typed_feedback::invalidate_representation_change(arr as usize);
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_note_numeric_write(arr: *mut ArrayHeader, value_bits: u64) {
     // A Number never downgrades the raw-f64 layout: nothing to clear, so do

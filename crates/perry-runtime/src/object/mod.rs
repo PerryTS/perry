@@ -134,6 +134,7 @@ pub(crate) use census::object_tables_census;
 #[cfg(test)]
 mod bound_method_receiver_tests;
 mod collection_proto_thunks;
+pub(crate) mod decl_fill_members;
 mod data_view_registry;
 mod dataview_proto_thunks;
 pub(crate) mod date_proto_thunks;
@@ -162,7 +163,7 @@ pub(crate) mod store_key;
 #[cfg(feature = "dyn-eval")]
 pub(crate) use global_this::install_dyn_eval;
 pub(crate) use global_this::{
-    birth_lazy_family, birth_unborn_family_of, unborn_declared_statics_of,
+    birth_lazy_family, birth_unborn_family_of, birth_without_realm_global, bind_without_realm_global, namespace_without_realm_global, unborn_declared_statics_of,
 };
 #[cfg(feature = "temporal")]
 pub(crate) use global_this::{
@@ -178,6 +179,8 @@ mod builtin_proto_entries;
 #[cfg(feature = "native-host-objects")]
 pub mod builtin_proto_host;
 pub(crate) mod chain_desc;
+#[path = "runtime_layouts/builtin_chain_image.rs"]
+pub(crate) mod builtin_chain_image;
 pub mod handle_expando;
 pub(crate) mod http_handle_prototype;
 pub(crate) mod owned_state_bag;
@@ -1434,6 +1437,15 @@ fn transition_edge_places_key(
 /// insert so repeated row-object builders get valid cache targets;
 /// larger shapes stay lazy to avoid O(N²) prefix cloning for one-off
 /// dictionaries and are validated on lookup.
+///
+/// The cache holds `next_keys` weakly and a hit hands that list out with no
+/// read barrier (unlike the canonical-keys trie's `weak_hit`). That is sound
+/// only because every consumer installs the hit's target by stamping a shape
+/// through `stamp_object_shape_id_with_carrier_note` (or its birth, same-keys
+/// and key-add forms), whose SATB log of the new shape's keys slot keeps the
+/// list for the cycle that is marking. A consumer that publishes the target
+/// any other way must keep the list itself (`closure_shape_key_added` takes
+/// only a target naming the list its bag already carries).
 #[inline(always)]
 fn transition_cache_lookup(
     prev_shape_id: LayoutWord,

@@ -53,6 +53,7 @@
 //! mirroring `#503`'s `PERRY_ALLOW_DYNAMIC_STDLIB`.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -648,35 +649,78 @@ pub fn note_dynamic_function_reachable() {
     DYNAMIC_FUNCTION_REACHABLE.store(true, Ordering::Relaxed);
 }
 
-/// `X.Function` / `X.eval` reads whose receiver `X` is an import binding of
-/// the module at the recorded source path. Such a read reaches the
-/// constructor unless `X` is an imported TypeScript enum: an enum object
-/// holds the values of its members and nothing else. Only the driver knows
-/// the other modules' enums ([`resolve_enum_member_receivers`]); until it has
-/// resolved them they count as a reach ([`has_deferred_dynamic_code_sites`]).
-static ENUM_MEMBER_RECEIVERS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+/// Import bindings the pre-scan of the module at the recorded source path
+/// left to the driver, which alone knows the other modules:
+///
+/// - `X.Function` / `X.eval` receivers `X`. Such a read reaches the
+///   constructor unless `X` is an imported TypeScript enum: an enum object
+///   holds the values of its members and nothing else.
+/// - computed keys `k` of `globalThis[k]` / `f[k]` (`f` a function). Such a
+///   read may be `f.constructor` unless `k` is bound to another module's
+///   exported `const` symbol ([`note_symbol_exports`]): a symbol never equals
+///   the string `"constructor"`.
+///
+/// Until the driver has resolved them ([`resolve_deferred_import_bindings`])
+/// they count as a reach ([`has_deferred_dynamic_code_sites`]).
+static DEFERRED_IMPORT_BINDINGS: Mutex<Vec<(String, DeferredImports)>> = Mutex::new(Vec::new());
 
-/// The pre-scan of the module at `path` found `X.Function` reads on its
-/// import bindings `names`, and nothing else that reaches the constructor.
-pub(crate) fn defer_enum_member_receivers(path: &str, names: Vec<String>) {
-    if let Ok(mut v) = ENUM_MEMBER_RECEIVERS.lock() {
-        v.push((path.to_string(), names));
+/// What one module's pre-scan deferred ([`DEFERRED_IMPORT_BINDINGS`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeferredImports {
+    /// Local names of the `X.Function` / `X.eval` receivers.
+    pub(crate) enum_receivers: Vec<String>,
+    /// Local names of the computed keys.
+    pub(crate) symbol_keys: Vec<String>,
+}
+
+/// `(module path, exported name)` of every exported binding that holds a
+/// symbol for the whole run: a module-scope `const` initialized by a direct
+/// `Symbol(..)` / `Symbol.for(..)` call that lowers to the symbol intrinsic
+/// (`function_ctor_reach::symbol_exports`). An import binding of one is the
+/// same symbol (ES import bindings are immutable, and a `const` never changes).
+static SYMBOL_EXPORTS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
+
+/// The pre-scan of the module at `path` found import bindings that reach the
+/// constructor unless the driver resolves them, and nothing else that does.
+pub(crate) fn defer_import_bindings(path: &str, deferred: DeferredImports) {
+    if let Ok(mut v) = DEFERRED_IMPORT_BINDINGS.lock() {
+        v.push((path.to_string(), deferred));
     }
 }
 
-/// The driver resolves the deferred receivers once every module's imported
-/// enums are known: `is_imported_enum(path, local)` holds when `local` in the
-/// module at `path` is bound to another module's enum. Any other receiver may
-/// hold the constructor (`context.Function`).
-pub fn resolve_enum_member_receivers(is_imported_enum: impl Fn(&str, &str) -> bool) {
-    let pending = ENUM_MEMBER_RECEIVERS
+/// The module at `path` exports the symbol consts `names`.
+pub(crate) fn note_symbol_exports(path: &str, names: Vec<String>) {
+    if let Ok(mut s) = SYMBOL_EXPORTS.lock() {
+        s.extend(names.into_iter().map(|n| (path.to_string(), n)));
+    }
+}
+
+/// Does the module at `path` export `name` as a symbol const
+/// ([`SYMBOL_EXPORTS`])?
+pub fn is_symbol_export(path: &str, name: &str) -> bool {
+    SYMBOL_EXPORTS
+        .lock()
+        .is_ok_and(|s| s.contains(&(path.to_string(), name.to_string())))
+}
+
+/// The driver resolves the deferred bindings once every module is known:
+/// `is_imported_enum(path, local)` holds when `local` in the module at `path`
+/// is bound to another module's enum, `is_imported_symbol(path, local)` when
+/// it is bound to another module's symbol export ([`is_symbol_export`]). Any
+/// other receiver may hold the constructor (`context.Function`), any other
+/// key may be `"constructor"`.
+pub fn resolve_deferred_import_bindings(
+    is_imported_enum: impl Fn(&str, &str) -> bool,
+    is_imported_symbol: impl Fn(&str, &str) -> bool,
+) {
+    let pending = DEFERRED_IMPORT_BINDINGS
         .lock()
         .map(|mut v| std::mem::take(&mut *v))
         .unwrap_or_default();
-    if pending
-        .iter()
-        .any(|(path, names)| names.iter().any(|n| !is_imported_enum(path, n)))
-    {
+    if pending.iter().any(|(path, d)| {
+        d.enum_receivers.iter().any(|n| !is_imported_enum(path, n))
+            || d.symbol_keys.iter().any(|n| !is_imported_symbol(path, n))
+    }) {
         note_dynamic_function_reachable();
     }
 }
@@ -690,8 +734,11 @@ pub(crate) fn function_ctor_reach_found() -> bool {
 /// compile. Called by the driver to render the end-of-compile notice.
 pub fn take_deferred_eval_sites() -> Vec<DeferredEvalSite> {
     DYNAMIC_FUNCTION_REACHABLE.store(false, Ordering::Relaxed);
-    if let Ok(mut v) = ENUM_MEMBER_RECEIVERS.lock() {
+    if let Ok(mut v) = DEFERRED_IMPORT_BINDINGS.lock() {
         v.clear();
+    }
+    if let Ok(mut s) = SYMBOL_EXPORTS.lock() {
+        s.clear();
     }
     EVAL_DEFERRED_SITES
         .lock()
@@ -709,7 +756,7 @@ pub fn take_deferred_eval_sites() -> Vec<DeferredEvalSite> {
 /// [`note_dynamic_function_reachable`].
 pub fn has_deferred_dynamic_code_sites() -> bool {
     DYNAMIC_FUNCTION_REACHABLE.load(Ordering::Relaxed)
-        || ENUM_MEMBER_RECEIVERS
+        || DEFERRED_IMPORT_BINDINGS
             .lock()
             .map(|v| !v.is_empty())
             .unwrap_or(true)
@@ -805,22 +852,54 @@ mod tests {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    fn enums(names: &[&str]) -> DeferredImports {
+        DeferredImports {
+            enum_receivers: names.iter().map(|n| n.to_string()).collect(),
+            symbol_keys: Vec::new(),
+        }
+    }
+
     /// Deferred `X.Function` receivers count as a reach until the driver
     /// resolves them; an imported enum is none, anything else is one.
     #[test]
     fn deferred_enum_receivers_reach_until_resolved_as_enums() {
         let _guard = lock_eval_sink();
         let _ = take_deferred_eval_sites();
-        defer_enum_member_receivers("/m.ts", vec!["SymbolFlags".into()]);
+        defer_import_bindings("/m.ts", enums(&["SymbolFlags"]));
         assert!(has_deferred_dynamic_code_sites());
-        resolve_enum_member_receivers(|p, n| p == "/m.ts" && n == "SymbolFlags");
+        resolve_deferred_import_bindings(|p, n| p == "/m.ts" && n == "SymbolFlags", |_, _| false);
         assert!(!has_deferred_dynamic_code_sites());
 
-        defer_enum_member_receivers("/m.ts", vec!["SymbolFlags".into(), "root".into()]);
-        resolve_enum_member_receivers(|_, n| n == "SymbolFlags");
+        defer_import_bindings("/m.ts", enums(&["SymbolFlags", "root"]));
+        resolve_deferred_import_bindings(|_, n| n == "SymbolFlags", |_, _| false);
         assert!(has_deferred_dynamic_code_sites());
         let _ = take_deferred_eval_sites();
         assert!(!has_deferred_dynamic_code_sites());
+    }
+
+    /// Deferred computed keys count as a reach until the driver finds each
+    /// bound to another module's symbol export.
+    #[test]
+    fn deferred_symbol_keys_reach_until_resolved_as_symbol_exports() {
+        let _guard = lock_eval_sink();
+        let _ = take_deferred_eval_sites();
+        note_symbol_exports("/symbols.js", vec!["kRetry".into()]);
+        assert!(is_symbol_export("/symbols.js", "kRetry"));
+        assert!(!is_symbol_export("/symbols.js", "kOther"));
+        let keys = |names: &[&str]| DeferredImports {
+            enum_receivers: Vec::new(),
+            symbol_keys: names.iter().map(|n| n.to_string()).collect(),
+        };
+        defer_import_bindings("/m.js", keys(&["kRetry"]));
+        assert!(has_deferred_dynamic_code_sites());
+        resolve_deferred_import_bindings(|_, _| false, |_, n| is_symbol_export("/symbols.js", n));
+        assert!(!has_deferred_dynamic_code_sites());
+
+        defer_import_bindings("/m.js", keys(&["kRetry", "kOther"]));
+        resolve_deferred_import_bindings(|_, _| false, |_, n| is_symbol_export("/symbols.js", n));
+        assert!(has_deferred_dynamic_code_sites());
+        let _ = take_deferred_eval_sites();
+        assert!(!is_symbol_export("/symbols.js", "kRetry"));
     }
 
     fn str_lit(s: &str) -> ast::Expr {

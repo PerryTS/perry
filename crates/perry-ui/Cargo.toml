@@ -18,3 +18,7 @@ url.workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 dirs.workspace = true
 tempfile.workspace = true
+
+[dev-dependencies]
+# Unit tests call the runtime's value predicates.
+perry-ffi = { workspace = true, features = ["runtime-link"] }

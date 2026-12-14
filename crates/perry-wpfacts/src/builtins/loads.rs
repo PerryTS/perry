@@ -1978,9 +1978,7 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 Some(n) if hostval_global(m, t, key, n, dst) => {}
                 // REALMVAL: every member %Global% owns has a value side
                 // (RealmManifest::validate) that an arm above reads.
-                Some(n) if !m.unit_mode => {
-                    unreachable!("REALMVAL: %Global% member `{n}` has no modelled value")
-                }
+                Some(n) if !m.unit_mode => unmodelled_member(m, "%Global%", n, dst),
                 _ => {
                     // A host global, or under a computed key any global: the
                     // Function constructor only under a key that may be
@@ -2042,10 +2040,9 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // REALMVAL: every member the `require` declaration gives has a
             // value side (RealmManifest::validate) that an arm above reads.
             _ if require_function_member(m, t, key, name.as_deref(), dst) => {}
-            _ if !m.unit_mode => unreachable!(
-                "REALMVAL: require member `{}` has no modelled value",
-                name.as_deref().unwrap_or("[computed]")
-            ),
+            _ if !m.unit_mode => {
+                unmodelled_member(m, "require", name.as_deref().unwrap_or("[computed]"), dst)
+            }
             _ => {
                 let bf = builtin_fn(m, "require.<x>");
                 m.add_tok(dst, bf);
@@ -2061,6 +2058,12 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             if m.key_may_name_str(key, "mainModule") {
                 let main = m.cjs_main;
                 m.edge(main, dst);
+            }
+            // The namespace object of `node:process` is this token too
+            // (`node_module_ns`): its `default` export is the process object
+            // itself, which has no such key (`undefined`, below).
+            if !m.unit_mode && m.key_may_name_str(key, "default") {
+                m.add_tok(dst, t);
             }
             // A key the realm declares as a host array of strings (`argv`,
             // `execArgv`) holds the one array the runtime made (or what the
@@ -2105,10 +2108,9 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
                 _ if hostval_load(m, t, "process", key, name.as_deref(), dst) => {}
                 _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
                 // REALMVAL: as `require` above, for the process declaration.
-                _ if !m.unit_mode => unreachable!(
-                    "REALMVAL: process member `{}` has no modelled value",
-                    name.as_deref().unwrap_or("[computed]")
-                ),
+                _ if !m.unit_mode => {
+                    unmodelled_member(m, "process", name.as_deref().unwrap_or("[computed]"), dst)
+                }
                 _ => {
                     m.add_top(dst, |_| {
                         format!("process.{}", name.as_deref().unwrap_or("[computed]"))
@@ -2154,10 +2156,9 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             _ if pn151_ruleb_load(m, t, key, name.as_deref(), dst) => {}
             // REALMVAL: as `require` above, for the module's namespace
             // declaration.
-            _ if !m.unit_mode => unreachable!(
-                "REALMVAL: {module} member `{}` has no modelled value",
-                name.as_deref().unwrap_or("[computed]")
-            ),
+            _ if !m.unit_mode => {
+                unmodelled_member(m, module, name.as_deref().unwrap_or("[computed]"), dst)
+            }
             _ => {
                 m.add_top(dst, |_| {
                     format!(

@@ -682,7 +682,7 @@ pub(crate) fn solver_state(m: &crate::model::Model) -> String {
             out,
             "node {i} prim={} dropped={} pts={:?}",
             n.prim,
-            n.dropped,
+            n.dropped(),
             n.pts.to_sorted()
         )
         .unwrap();

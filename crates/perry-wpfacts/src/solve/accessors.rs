@@ -757,28 +757,43 @@ impl Model {
         let numeric = self.numeric_accessor_key(key);
         let num = self.atom(NUM_KEY);
         let nk = Key::Any(self.number_key_shape());
-        let mut pending = Vec::new();
-        for (&t, visits) in &self.visits {
-            for &(origin, k, act) in visits {
-                let numeric_read = k == Key::Named(num) && numeric;
-                if !matches!(act, ChainAct::Lookup { .. })
-                    && (wildcard || k.is_any() || k == Key::Named(key) || numeric_read)
-                {
-                    pending.push((origin, t, if numeric_read { nk } else { k }, act));
+        // The visits other than descriptor queries under a computed key, under
+        // `key` (every key: STAR), and a number-key read under a numeric key
+        // (walked with the number-key shape): `visits_any` and `visits_named`
+        // hold exactly those entries of `visits`.
+        let mut pending: Vec<_> = self
+            .visits_any
+            .iter()
+            .map(|&(t, origin, k, act)| (origin, t, k, act))
+            .collect();
+        let named_key = |a: Atom| if a == num && numeric { nk } else { Key::Named(a) };
+        let mut take = |a: Atom, v: &[(Tok, Tok, ChainAct)]| {
+            let k = named_key(a);
+            pending.extend(v.iter().map(|&(t, origin, act)| (origin, t, k, act)));
+        };
+        if wildcard {
+            for (&a, v) in &self.visits_named {
+                take(a, v);
+            }
+        } else {
+            for a in [Some(key), (numeric && key != num).then_some(num)].into_iter().flatten() {
+                if let Some(v) = self.visits_named.get(&a) {
+                    take(a, v);
                 }
             }
         }
-        // Hash-map order must not choose the worklist's first-arrival path.
+        // Hash-map order must not choose the worklist's first-arrival path:
+        // the order is a function of the entries alone.
         pending.sort_unstable_by_key(|&(origin, t, k, act)| {
             let k = match k {
                 Key::Named(a) => (0, a),
                 Key::Any(s) => (1, s),
             };
             let act = match act {
-                ChainAct::Load(n, _) => (0, n),
-                ChainAct::Store(n, _) => (1, n),
-                ChainAct::Call(c) => (2, c),
-                ChainAct::Lookup { dst, setter } => (3 + u8::from(setter), dst),
+                ChainAct::Load(n, r) => (0, n, r),
+                ChainAct::Store(n, r) => (1, n, r),
+                ChainAct::Call(c) => (2, c, 0),
+                ChainAct::Lookup { dst, setter } => (3 + u8::from(setter), dst, 0),
             };
             (origin, t, k, act)
         });

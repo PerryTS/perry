@@ -68,7 +68,7 @@ mod rest_fields;
 mod rooted;
 mod shadow_writes;
 mod ta_elements;
-pub use shadow_writes::ShadowWrites;
+pub use shadow_writes::{ShadowLists, ShadowWrites};
 pub mod signatures;
 mod solve;
 mod summary;
@@ -193,6 +193,12 @@ pub struct FactsConfig {
     /// OPTIMISTIC rule, default off, measurement only (owner 2026-11-12;
     /// `PERRY_FACTS_OPTIMISTIC_JSON_KEY=1`): `Model::json_key_optimistic`.
     pub optimistic_json_key: bool,
+    /// DECISIONS 217: `--allow-computed-proto-writes`
+    /// (`PERRY_ALLOW_COMPUTED_PROTO_WRITES=1`). On: a [[Set]] whose key is
+    /// computed or copied may name `"__proto__"` where the key's values say so
+    /// (the Node treatment, no runtime guard). Off (default): only the source
+    /// literal `__proto__` stores under it; codegen guards the rest.
+    pub computed_proto_writes: bool,
     /// ASSUMED (owner 2026-11-16, "Assume it for now", interim until an
     /// exact link-time check of the library's imports): a native-library
     /// extern whose manifest signature (`perry.nativeLibrary.functions`) has
@@ -509,6 +515,10 @@ pub struct ProgramFacts {
     /// or its prototype (`shadow_writes`): the shadow-test proof codegen
     /// reads. Empty when the solve aborted.
     pub shadow_writes: std::collections::BTreeMap<u32, ShadowWrites>,
+    /// GUARDS3: the program-wide name lists a class's `shadow_writes` entry
+    /// includes by its `*_top`/`*_num` bits (`ShadowWrites::inst_named`,
+    /// `proto_named`), held once. Empty when the solve aborted.
+    pub shadow_lists: ShadowLists,
     module_digests: Vec<u64>,
     /// FRAMECL S0: the closure literals passed as arguments, judged by the
     /// whole-program parameter fates (`frame_closures`). Census only.
@@ -728,6 +738,7 @@ fn generate<'a>(
     g.guard_ranges = g.int_ranges && !cfg.no_guard_ranges;
     g.guard_presence = !cfg.no_guard_presence;
     g.m.optimistic_json_key = cfg.optimistic_json_key;
+    g.m.computed_proto_writes = cfg.computed_proto_writes;
     g.m.native_externs = cfg.native_externs.clone();
     g.m.json_positions = cfg.json_positions;
     g.m.node_addons = cfg.node_addons;
@@ -1734,7 +1745,7 @@ fn compute_act<'a>(
             })
             .collect()
     };
-    let shadow_writes = if stats.aborted {
+    let (shadow_writes, shadow_lists) = if stats.aborted {
         Default::default()
     } else {
         shadow_writes::shadow_writes(&g.m)
@@ -1846,6 +1857,7 @@ fn compute_act<'a>(
         typed_metadata_written,
         array_methods_written,
         shadow_writes,
+        shadow_lists,
         fnproto_borrow_written,
         module_paths: sorted.iter().map(|(p, _)| p.to_string()).collect(),
         templates,

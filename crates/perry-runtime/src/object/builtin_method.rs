@@ -711,6 +711,7 @@ pub unsafe extern "C-unwind" fn js_bm_every1(
     slow(site, recv, key, method_id, &args, callee_text)
 }
 
+crate::cteval!(dispatch);
 /// `recv.filter(a0)` (families A).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_filter1(
@@ -1356,6 +1357,7 @@ pub unsafe extern "C-unwind" fn js_bm_pop0(
     slow(site, recv, key, method_id, &args, callee_text)
 }
 
+crate::cteval!(dispatch);
 /// `recv.push(a0)` (families A).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_push1(
@@ -2088,6 +2090,7 @@ const FAMILY_SET: u64 = 8;
 const FAMILY_FUNCTION: u64 = 16;
 const FAMILY_BYTES: u64 = 32;
 
+crate::cteval!(dispatch);
 /// The lookup half of a split method call (#11910) whose key names a builtin
 /// method of the families in `families`: a receiver of one of them that the
 /// family's pristine prototype answers reads nothing observable, so the

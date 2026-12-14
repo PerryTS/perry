@@ -46,3 +46,34 @@ fn cjs_callable(m: &mut Model, specifier: &str) -> Option<Tok> {
         holder: None,
     })))
 }
+
+/// The module object `require_builtin_value(name)` returns when it is a
+/// namespace other than the module's own (`process::builtin_module_value`,
+/// `cjs_default::cjs_default_export_value`): the fixed arms
+/// (`CJS_FIXED_NAMESPACES`: `wasi`, `cluster`) and the `<m>.default`
+/// namespace of every module in the runtime's CJS-default table
+/// (`perry_dispatch::cjs_default_namespace_name`). A submodule spec and a
+/// callable export (`CJS_CALLABLES`) resolve before them, as
+/// `builtin_resolver_result` models.
+pub(crate) fn cjs_default_module_tok(m: &mut Model, specifier: &str) -> Option<Tok> {
+    let name = perry_realm_table::supported_builtin_module_name(specifier)?;
+    if perry_realm_table::builtin_submodule_key(name).is_some()
+        || perry_realm_table::CJS_CALLABLES
+            .iter()
+            .any(|&(module, _)| module == name)
+    {
+        return None;
+    }
+    let ns = match perry_realm_table::CJS_FIXED_NAMESPACES
+        .iter()
+        .find(|&&(module, _)| module == name)
+    {
+        Some(&(_, ns)) => ns,
+        None => perry_dispatch::cjs_default_namespace_name(name)?,
+    };
+    if ns == name {
+        return None;
+    }
+    let ns = node_module(&format!("node:{ns}"))?;
+    Some(m.tok(TokKind::Builtin(ns)))
+}

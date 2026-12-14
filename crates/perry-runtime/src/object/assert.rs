@@ -66,10 +66,6 @@ fn gc_type_of(value: f64) -> Option<u8> {
     }
 }
 
-fn is_error_value(value: f64) -> bool {
-    gc_type_of(value) == Some(crate::gc::GC_TYPE_ERROR)
-}
-
 fn regexp_ptr(pattern: f64) -> Option<*const crate::regex::RegExpHeader> {
     let jv = crate::value::JSValue::from_bits(pattern.to_bits());
     if !jv.is_pointer() {
@@ -250,7 +246,7 @@ fn constructor_name_matches_builtin_error(thrown: f64, expected: f64) -> bool {
         let thrown_name = read_property(thrown, "name");
         return !is_null_or_undefined(thrown_name) && value_to_string(thrown_name) == expected_name;
     };
-    if expected_name == "Error" && is_error_value(thrown) {
+    if expected_name == "Error" && crate::error::is_error_instance(thrown) {
         return true;
     }
     let thrown_name = read_property(thrown, "name");
@@ -890,7 +886,7 @@ pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
     if crate::value::js_is_truthy(value) != 0 {
         return undefined_f64();
     }
-    if is_error_value(message) {
+    if crate::error::is_error_like(message) {
         // The program's own error passed as the message is thrown as is.
         crate::exception::throw_program_value(message);
     }
@@ -907,7 +903,7 @@ pub extern "C" fn js_assert_ok(value: f64, message: f64) -> f64 {
 crate::fn_info!(#[realm(throws = passes(0))] declare
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_fail(message: f64) -> f64 {
-    if is_error_value(message) {
+    if crate::error::is_error_like(message) {
         // The program's own error passed as the message is thrown as is.
         crate::exception::throw_program_value(message);
     }

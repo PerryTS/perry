@@ -45,7 +45,7 @@
 use inkwell::module::Module;
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::{LLVMIntPredicate, LLVMOpcode};
+use llvm_sys::LLVMIntPredicate;
 use std::collections::HashMap;
 
 /// `PERRY_PROLOGUE_COST` (default on). `=0`/`off`/`false` keeps every check.
@@ -155,8 +155,7 @@ fn drop_dominated(module: &Module<'_>, fewest: usize) -> Recognized {
                     let first = LLVMGetFirstInstruction(block);
                     !first.is_null()
                         && first == LLVMGetBasicBlockTerminator(block)
-                        && LLVMGetInstructionOpcode(first) == LLVMOpcode::LLVMBr
-                        && LLVMIsConditional(first) == 0
+                        && super::branch::is_uncond_br(first)
                 })
                 .collect();
             let mut checks = Vec::new();
@@ -252,10 +251,7 @@ unsafe fn lookup_is_the_checks_own(
 unsafe fn stack_check_branch(block: LLVMBasicBlockRef) -> Option<LLVMValueRef> {
     unsafe {
         let branch = LLVMGetBasicBlockTerminator(block);
-        if branch.is_null()
-            || LLVMGetInstructionOpcode(branch) != LLVMOpcode::LLVMBr
-            || LLVMIsConditional(branch) == 0
-        {
+        if branch.is_null() || !super::branch::is_cond_br(branch) {
             return None;
         }
         let deep = LLVMGetCondition(branch);
@@ -340,10 +336,7 @@ unsafe fn unpublished_tests(
                 while !user.is_null() {
                     let br = LLVMGetUser(user);
                     user = LLVMGetNextUse(user);
-                    if LLVMIsABranchInst(br).is_null()
-                        || LLVMIsConditional(br) == 0
-                        || LLVMGetCondition(br) != test
-                    {
+                    if !super::branch::is_cond_br(br) || LLVMGetCondition(br) != test {
                         continue;
                     }
                     let block = index.get(&LLVMGetInstructionParent(br));

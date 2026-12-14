@@ -1133,6 +1133,22 @@ fn push_executable_relative_host_candidates(
     }
 }
 
+/// The resolved binary, then the invoked path when that is a symlink to it:
+/// `current_exe()` on macOS returns the link, and the archives ship beside
+/// the real binary. Resolved first so a link's directory holding another
+/// install's archives cannot shadow the ones built with this binary. Only a
+/// symlink is resolved: `canonicalize` on Windows always yields a `\\?\`
+/// path, which must not replace an ordinary install's candidates.
+fn executable_paths(exe: Option<&Path>) -> Vec<PathBuf> {
+    let Some(exe) = exe else {
+        return Vec::new();
+    };
+    match std::fs::canonicalize(exe) {
+        Ok(real) if exe.is_symlink() && real != exe => vec![real, exe.to_path_buf()],
+        _ => vec![exe.to_path_buf()],
+    }
+}
+
 include!(concat!(env!("OUT_DIR"), "/archive_kinds.rs"));
 
 /// Archive ownership comes from npm/archive-kinds.rules. Cross-target bundles
@@ -1328,7 +1344,7 @@ pub(super) fn collect_library_candidates_from(
             candidates.push(PathBuf::from(format!("target/debug/{}", name)));
         }
         // Also check directories relative to the perry executable.
-        if let Some(exe) = exe {
+        for exe in &executable_paths(exe) {
             if let Some(dir) = exe.parent() {
                 // #872: WinGet extracts the package zip into a single
                 // `PerryTS.Perry_<hash>` directory under
@@ -1417,7 +1433,7 @@ pub(super) fn collect_library_candidates_from(
         // Host build: search host directories
         candidates.push(PathBuf::from(format!("target/release/{}", name)));
         candidates.push(PathBuf::from(format!("target/debug/{}", name)));
-        if let Some(exe) = exe {
+        for exe in &executable_paths(exe) {
             push_executable_relative_host_candidates(&mut candidates, exe, name);
         }
         // When cargo install'd, check the original source tree's target dir
@@ -1892,6 +1908,9 @@ mod macos_host_candidate_tests;
 
 #[cfg(all(test, target_os = "linux"))]
 mod linux_host_candidate_tests;
+
+#[cfg(all(test, unix))]
+mod symlinked_exe_candidate_tests;
 
 #[cfg(all(test, target_os = "windows"))]
 mod windows_toolchain_tests;

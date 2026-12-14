@@ -153,6 +153,7 @@ fn raw_addr_from_value(value: f64) -> usize {
     crate::value::addr_class::object_ref_addr(value)
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_native_buffer_data_ptr(value: f64) -> *const u8 {
     let addr = raw_addr_from_value(value);

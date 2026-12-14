@@ -957,6 +957,54 @@ pub(crate) fn begin_global_accessor(ctx: &mut FnCtx<'_>, property: &str) -> Opti
     })
 }
 
+/// The unbuilt-realm arm of a static read of a declared core data global
+/// (`perry_abi::realm_core_global`), lowered where the read's binding slot
+/// missed, ahead of the core entry's call:
+///
+/// ```text
+/// v = js_global_unbuilt_get(pos); v == HOLE -> the ordinary read; else v
+/// ```
+///
+/// Before the thread's realm global exists the runtime answers the binding
+/// from the declared realm table without building it (a family with its own
+/// birth point: its constructor; a namespace the realm builds: that object),
+/// and the realm global adopts the same object later. Otherwise it declines,
+/// and the core entry builds phase A as before. Only a two-phase realm has a
+/// core to skip; a native host's global is the host's.
+pub(crate) fn begin_global_unbuilt(ctx: &mut FnCtx<'_>, property: &str) -> Option<LayoutRead> {
+    if cfg!(feature = "native-frontend-host")
+        || !crate::expr::property_get::globalget::realm_two_phase()
+        || !perry_abi::realm_core_global(property)
+    {
+        return None;
+    }
+    let position = perry_abi::realm_data_global(property)?;
+    crate::expr::note_site("global-unbuilt");
+    let hit_idx = ctx.new_block("gunb.hit");
+    let miss_idx = ctx.new_block("gunb.miss");
+    let merge_idx = ctx.new_block("gunb.merge");
+    let hit_label = ctx.block_label(hit_idx);
+    let miss_label = ctx.block_label(miss_idx);
+    let blk = ctx.block();
+    let value = blk.call(DOUBLE, "js_global_unbuilt_get", &[(I32, &position.to_string())]);
+    let bits = blk.bitcast_double_to_i64(&value);
+    let hole = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
+    blk.cond_br(&hole, &miss_label, &hit_label);
+
+    ctx.current_block = hit_idx;
+    let merge_label = ctx.block_label(merge_idx);
+    ctx.block().br(&merge_label);
+    let hit_label_now = ctx.block_label(ctx.current_block);
+
+    ctx.current_block = miss_idx;
+    Some(LayoutRead {
+        hit_value: value,
+        hit_label: hit_label_now,
+        merge_idx,
+        run: None,
+    })
+}
+
 /// Join the 2c hit with the ordinary site's value `generic` (produced in the
 /// current block).
 pub(crate) fn finish(ctx: &mut FnCtx<'_>, arm: LayoutRead, generic: &str) -> String {

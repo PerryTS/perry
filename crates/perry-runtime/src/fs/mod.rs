@@ -229,6 +229,9 @@ mod embedded_fd_tests;
 #[cfg(all(test, unix))]
 #[path = "fd_adopt_tests.rs"]
 mod fd_adopt_tests;
+#[cfg(all(test, unix))]
+#[path = "file_mode_tests.rs"]
+mod file_mode_tests;
 
 pub(crate) fn scan_fs_handle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     scan_filehandle_roots_mut(visitor);
@@ -832,28 +835,37 @@ fn parse_mode_string(s: &str) -> Option<u32> {
         .or_else(|| s.parse::<u32>().ok())
 }
 
-fn mkdir_mode_from_options(options_value: f64) -> Option<u32> {
-    let value = crate::value::JSValue::from_bits(options_value.to_bits());
-    if value.is_number() && options_value.is_finite() {
-        return Some(options_value as u32);
+/// node `parseFileMode(value, name)`: nullish is the default, an octal
+/// string or a uint32 is the mode, and anything else throws node's error.
+fn parse_file_mode(value: f64, name: &str) -> Option<u32> {
+    let jv = crate::value::JSValue::from_bits(value.to_bits());
+    if jv.is_undefined() || jv.is_null() {
+        return None;
     }
-    if let Some(s) = string_value(options_value) {
-        return parse_mode_string(&s);
+    let Some(s) = string_value(value) else {
+        return Some(crate::validators::validate_uint32(value, name));
+    };
+    if s.is_empty() || !s.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+        crate::validators::throw_invalid_arg_value(
+            name,
+            "must be a 32-bit unsigned integer or an octal string",
+            &format!("'{s}'"),
+        );
     }
-    unsafe {
-        if let Some(mode) = options_field_value(options_value, b"mode") {
-            let bits = mode.bits();
-            let mode_value = crate::value::JSValue::from_bits(bits);
-            let v = f64::from_bits(bits);
-            if mode_value.is_number() && v.is_finite() {
-                return Some(v as u32);
-            }
-            if let Some(s) = options_string_field(options_value, b"mode") {
-                return parse_mode_string(&s);
-            }
-        }
+    let octal = s.bytes().fold(0.0, |n, b| n * 8.0 + f64::from(b - b'0'));
+    Some(crate::validators::validate_uint32(octal, name))
+}
+
+/// node mkdir: a bare number or string is the `mode` argument; an options
+/// object carries it as `field_name` (`options.mode`, or `mode` for
+/// `fs.promises.mkdir`).
+fn mkdir_mode_from_options(options_value: f64, field_name: &str) -> Option<u32> {
+    let jv = crate::value::JSValue::from_bits(options_value.to_bits());
+    if jv.is_number() || string_value(options_value).is_some() {
+        return parse_file_mode(options_value, "mode");
     }
-    None
+    let mode = unsafe { options_field_value(options_value, b"mode") }?;
+    parse_file_mode(f64::from_bits(mode.bits()), field_name)
 }
 
 /// `mode` for a `writeFile` / `appendFile` options argument.
@@ -902,21 +914,6 @@ pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
     }
 }
 
-fn apply_dir_mode(path: &str, mode: Option<u32>) {
-    let Some(mode) = mode else {
-        return;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o777));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, mode);
-    }
-}
-
 /// Create a directory synchronously (no options: never recursive, so the
 /// result is always undefined; codegen discards the status).
 #[unsafe(no_mangle)]
@@ -957,6 +954,7 @@ fn mkdirp_first_created(path: &str) -> Option<String> {
 pub(crate) unsafe fn js_fs_mkdir_result(
     path_value: f64,
     options_value: f64,
+    mode_field_name: &str,
 ) -> Result<Option<String>, crate::error::CoreError> {
     validate::validate_path("path", path_value);
     validate::validate_mkdir_options(options_value);
@@ -965,18 +963,23 @@ pub(crate) unsafe fn js_fs_mkdir_result(
         None => validate::throw_invalid_path_arg("path", path_value),
     };
     let recursive = options_bool_field(options_value, b"recursive");
-    let mode = mkdir_mode_from_options(options_value);
-    let (result, first) = if recursive {
-        let first = mkdirp_first_created(&path_str);
-        (fs::create_dir_all(&path_str), first)
+    let mode = mkdir_mode_from_options(options_value, mode_field_name);
+    let first = if recursive {
+        mkdirp_first_created(&path_str)
     } else {
-        (fs::create_dir(&path_str), None)
+        None
     };
-    match result {
-        Ok(_) => {
-            apply_dir_mode(&path_str, mode);
-            Ok(first)
-        }
+    // `mkdir(2)` takes the mode, so the umask applies and every directory a
+    // recursive call creates gets it; an existing directory keeps its own.
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(mode & 0o7777);
+    }
+    match builder.create(crate::agent_state::os_path_str(&path_str)) {
+        Ok(()) => Ok(first),
         Err(err) => Err(fs_error(&err, "mkdir", &path_str)),
     }
 }
@@ -997,7 +1000,7 @@ crate::realm_decl! { "node:fs.mkdirSync", effects = { path(arg(0)); reads(field(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdir_sync_options(path_value: f64, options_value: f64) -> f64 {
     unsafe {
-        match js_fs_mkdir_result(path_value, options_value) {
+        match js_fs_mkdir_result(path_value, options_value, "options.mode") {
             Ok(first) => mkdir_result_value(first),
             Err(err) => crate::exception::throw_core(err),
         }

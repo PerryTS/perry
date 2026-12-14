@@ -932,21 +932,22 @@ fn pfx_certificate_and_key(
     Ok((certificates, private_key))
 }
 
-/// Invoke `checkServerIdentity(host, cert)` and return the message of a
-/// returned Error. The callback contract exercised by Node's Agent tests only
-/// depends on the host and on whether the callback returns an Error.
-pub(crate) unsafe fn check_server_identity_error(
+/// Run `checkServerIdentity(host, cert)` and return the value that refuses the
+/// peer. As in Node's `onConnectSecure`, every truthy result refuses, whatever
+/// its type, and that value is what the program's `'error'` listener gets.
+/// `Err` is what the callback threw. The value is unrooted: store it before the
+/// next allocation.
+pub(crate) unsafe fn check_server_identity_refusal(
     options: &TlsOptions,
     host: &str,
-) -> Option<String> {
+) -> Option<Result<f64, f64>> {
     unsafe {
         let callback = options.check_server_identity_callback;
         if callback == 0 {
             return None;
         }
         unsafe extern "C" {
-            fn js_error_is_error(value: f64) -> f64;
-            fn js_error_get_message(error: *mut u8) -> *mut perry_ffi::StringHeader;
+            fn js_is_truthy(value: f64) -> i32;
         }
         let scope = perry_ffi::TransientRootScope::enter();
         let callback = scope.root_addr(callback);
@@ -956,14 +957,13 @@ pub(crate) unsafe fn check_server_identity_error(
         let cert = scope.root_nanbox(f64::from_bits(perry_ffi::alloc_object().bits()));
         let closure =
             perry_ffi::JsClosure::from_raw(callback.get() as *const perry_ffi::RawClosureHeader);
-        let result = closure.call2(perry_ffi::JsThis::UNDEFINED, host.get(), cert.get());
-        let is_error = perry_ffi::JsValue::from_bits(js_error_is_error(result).to_bits());
-        if !is_error.is_bool() || !is_error.to_bool() {
-            return None;
+        let called = crate::server::call_catching(|| {
+            closure.call2(perry_ffi::JsThis::UNDEFINED, host.get(), cert.get())
+        });
+        match called.thrown {
+            Some(thrown) => Some(Err(thrown)),
+            None => (js_is_truthy(called.value) != 0).then_some(Ok(called.value)),
         }
-        let result_value = perry_ffi::JsValue::from_bits(result.to_bits());
-        let message = js_error_get_message(result_value.as_pointer::<u8>());
-        perry_ffi::read_string(perry_ffi::JsString::from_raw(message)).map(String::from)
     }
 }
 
