@@ -1,0 +1,1 @@
+- Typed arrays: length accessor calls, subclass and new.target method overrides, own subarray, and @@iterator === values follow the spec; typed-array iterators are live (#16688).
