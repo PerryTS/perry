@@ -221,13 +221,18 @@
         let host_d = arg_values[1].clone();
         let host_i64 = unbox_to_i64(ctx.block(), &host_d);
         let render_d = arg_values[2].clone();
+        let register = if crate::target_layout::wasm32_lowering(ctx.target_triple) {
+            "perry_web_foreach_register"
+        } else {
+            "js_foreach_register"
+        };
         ctx.pending_declares.push((
-            "js_foreach_register".to_string(),
+            register.to_string(),
             crate::types::VOID,
             vec![DOUBLE, I64, DOUBLE],
         ));
         ctx.block().call_void(
-            "js_foreach_register",
+            register,
             &[(DOUBLE, &synth_id_d), (I64, &host_i64), (DOUBLE, &render_d)],
         );
         let result = double_literal(f64::from_bits(0x7FFC_0000_0000_0001));

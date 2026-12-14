@@ -148,4 +148,37 @@ mod tests {
         let object = crate::linker::compile_ll_to_object(&ir, Some("wasm32-wasip2")).unwrap();
         assert!(object.starts_with(b"\0asm"));
     }
+
+    #[test]
+    fn wasm_eh_keeps_locals_written_in_a_try_in_memory() {
+        use perry_hir::{CatchClause, Expr, Stmt};
+        let mut module = perry_hir::Module::new("wasm_eh_locals");
+        module.init.push(Stmt::Let {
+            lexical: false,
+            byte_offset: 0,
+            id: 1,
+            name: "done".into(),
+            ty: perry_hir::types::Type::Any,
+            mutable: true,
+            init: Some(Expr::Bool(true)),
+        });
+        module.init.push(Stmt::Try {
+            byte_offset: 0,
+            body: vec![Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::Bool(false))))],
+            catch: Some(CatchClause {
+                param: None,
+                body: vec![],
+            }),
+            finally: None,
+            forof_completion: None,
+        });
+        let opts = crate::CompileOptions {
+            emit_ir_only: true,
+            is_entry_module: true,
+            target: Some("wasm32-wasip2".into()),
+            ..Default::default()
+        };
+        let ir = String::from_utf8(crate::compile_module(&module, opts).unwrap()).unwrap();
+        assert!(ir.contains("load volatile double"), "{ir}");
+    }
 }
