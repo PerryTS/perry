@@ -74,29 +74,39 @@ fn run_on_main(f: impl FnOnce() + Send + 'static) {
 pub(in crate::widgets) fn load(url: String, apply: impl FnOnce(*mut AnyObject) + Send + 'static) {
     static POOL: OnceLock<Pool> = OnceLock::new();
     POOL.get_or_init(|| Pool::new(WORKERS)).submit(move || {
-        let Some(rep) = autoreleasepool(|_| unsafe { fetch_decode(&url) }) else {
+        let Some((data, rep)) = autoreleasepool(|_| unsafe { fetch_decode(&url) }) else {
             return;
         };
-        let rep = SendBox(rep);
+        let (data, rep) = (SendBox(data), rep.map(SendBox));
         run_on_main(move || unsafe {
-            let rep = rep;
-            let size: objc2_core_foundation::CGSize = msg_send![&*rep.0, size];
+            let (data, rep) = (data, rep);
             let Some(img_cls) = AnyClass::get(c"NSImage") else {
                 return;
             };
             let img: *mut AnyObject = msg_send![img_cls, alloc];
-            let img: *mut AnyObject = msg_send![img, initWithSize: size];
+            let img: *mut AnyObject = match &rep {
+                Some(rep) => {
+                    let size: objc2_core_foundation::CGSize = msg_send![&*rep.0, size];
+                    let img: *mut AnyObject = msg_send![img, initWithSize: size];
+                    if !img.is_null() {
+                        let _: () = msg_send![img, addRepresentation: &*rep.0];
+                    }
+                    img
+                }
+                // Vector formats (PDF, EPS, SVG) have no bitmap rep; NSImage decodes them here.
+                None => msg_send![img, initWithData: &*data.0],
+            };
             if img.is_null() {
                 return;
             }
-            let _: () = msg_send![img, addRepresentation: &*rep.0];
             apply(img);
             let _: () = msg_send![img, release];
         });
     });
 }
 
-unsafe fn fetch_decode(url: &str) -> Option<Retained<AnyObject>> {
+/// The fetched bytes, and their bitmap rep already decoded when the data is raster.
+unsafe fn fetch_decode(url: &str) -> Option<(Retained<AnyObject>, Option<Retained<AnyObject>>)> {
     unsafe {
         let ns = NSString::from_str(url);
         let nsurl: *mut AnyObject = msg_send![AnyClass::get(c"NSURL")?, URLWithString: &*ns];
@@ -118,10 +128,11 @@ unsafe fn fetch_decode(url: &str) -> Option<Retained<AnyObject>> {
         let data = data?;
         let rep: Option<Retained<AnyObject>> =
             msg_send![AnyClass::get(c"NSBitmapImageRep")?, imageRepWithData: &*data];
-        let rep = rep?;
-        // Touching the pixel buffer forces the decode onto this thread.
-        let _: *const u8 = msg_send![&*rep, bitmapData];
-        Some(rep)
+        if let Some(rep) = &rep {
+            // Touching the pixel buffer forces the decode onto this thread.
+            let _: *const u8 = msg_send![&**rep, bitmapData];
+        }
+        Some((data, rep))
     }
 }
 
