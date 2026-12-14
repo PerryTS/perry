@@ -1129,33 +1129,57 @@ pub(crate) unsafe fn canonical_keys_for_names(names: &[&[u8]]) -> super::ObjectK
 /// # Safety
 /// The agent's shape table exists; collection is suppressed.
 pub(crate) unsafe fn function_family_keys(constructing: bool) -> Option<super::ObjectKeys> {
-    use super::key_attrs::{ENTRY_NON_ENUMERABLE, ENTRY_NON_WRITABLE};
+    use super::key_attrs::{ENTRY_NON_CONFIGURABLE, ENTRY_NON_ENUMERABLE, ENTRY_NON_WRITABLE};
     use super::layout_desc::{layout_key_off, PerryLayoutKey, StaticAtom};
-    const ATTRS: u8 = ENTRY_NON_WRITABLE | ENTRY_NON_ENUMERABLE;
+    use perry_abi::FUNCTION_FAMILY_KEYS as KEYS;
+    // `length` and `name`: non-writable, non-enumerable; a constructing
+    // family's `prototype`: writable, non-enumerable, non-configurable
+    // (`closure::shape::FAMILY_PROTOTYPE_POS`).
+    const _: () = assert!(
+        KEYS[0].1 == ENTRY_NON_WRITABLE | ENTRY_NON_ENUMERABLE
+            && KEYS[1].1 == ENTRY_NON_WRITABLE | ENTRY_NON_ENUMERABLE
+            && KEYS[2].1 == ENTRY_NON_ENUMERABLE | ENTRY_NON_CONFIGURABLE
+    );
     let key = |atom: *const StaticAtom, slot: u32| PerryLayoutKey {
         atom,
         slot,
-        attrs: ATTRS,
+        attrs: KEYS[slot as usize].1,
         _pad: 0,
         off: layout_key_off(slot),
     };
     let keys = [
         key(&raw const super::runtime_layouts::FAMILY_ATOM_LENGTH, 0),
         key(&raw const super::runtime_layouts::FAMILY_ATOM_NAME, 1),
-        // A constructing family's `prototype`: writable, non-enumerable,
-        // non-configurable (`closure::shape::FAMILY_PROTOTYPE_POS`).
-        PerryLayoutKey {
-            attrs: ENTRY_NON_ENUMERABLE | super::key_attrs::ENTRY_NON_CONFIGURABLE,
-            ..key(&raw const super::runtime_layouts::BP_ATOM_PROTOTYPE, 2)
-        },
+        key(&raw const super::runtime_layouts::BP_ATOM_PROTOTYPE, 2),
     ];
     let keys = if constructing { &keys[..] } else { &keys[..2] };
-    super::canonical_keys::static_seed::from_static_layout(
-        &super::canonical_keys::SharedLayout::shape_cache_entry(),
-        keys,
-        false,
-    )
-    .map(|c| c.view())
+    let shared = super::canonical_keys::SharedLayout::shape_cache_entry();
+    // R-STATIC-BAND S3 (R-FAMILY-CELLS): the program's image cell of this
+    // list, linked without allocating; a program without one (or a cell the
+    // link refuses) builds the list.
+    if let Some(cell) = program_family_list(constructing) {
+        if let Some(linked) =
+            super::canonical_keys::static_seed::link_image_list(&shared, keys, cell)
+        {
+            return Some(linked.view());
+        }
+    }
+    super::canonical_keys::static_seed::from_static_layout(&shared, keys, false).map(|c| c.view())
+}
+
+/// R-STATIC-BAND S3: the program's function family key list cell (with
+/// `prototype` when `constructing`), if its seed image names one. Read
+/// whatever the seed count, as [`program_empty_list`].
+fn program_family_list(constructing: bool) -> Option<*mut ArrayHeader> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
+        // SAFETY: the linker's definition of the symbol: an immutable image.
+        let list = unsafe { (*image).family_lists[usize::from(constructing)] };
+        (!list.is_null()).then_some(list as *mut ArrayHeader)
+    }
 }
 
 #[cfg(feature = "keepalive-anchors")]
