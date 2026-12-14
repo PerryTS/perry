@@ -34,6 +34,7 @@ use std::collections::{BTreeMap, HashMap};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};
 
+use super::run_once::strip_parens;
 use crate::ir::{EnumValue, Expr};
 use crate::types::Type;
 
@@ -379,13 +380,6 @@ impl Visit for Walk {
         }
         stmt.visit_children_with(self);
     }
-}
-
-fn strip_parens(mut expr: &ast::Expr) -> &ast::Expr {
-    while let ast::Expr::Paren(paren) = expr {
-        expr = &paren.expr;
-    }
-    expr
 }
 
 /// The IIFE's single parameter and body statements: a plain arrow or

@@ -116,7 +116,7 @@ pub(crate) use for_head::{
 };
 pub(crate) mod for_of_guard;
 pub(crate) use for_of_guard::{lower_body_literal_for_of, lower_stmt_for_of};
-mod stmt_loops;
+pub(crate) mod stmt_loops;
 pub(crate) use stmt_loops::{
     async_iterator_close_driver, iterator_next_method_call, iterator_step_call,
     lazy_iter_for_stmts, lazy_or_index_elem, lower_stmt_for_in, record_iterator_loop_label,

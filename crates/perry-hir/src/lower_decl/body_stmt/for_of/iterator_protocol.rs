@@ -1,8 +1,8 @@
 use super::*;
-use crate::lower::{lazy_iter_for_stmts, wrap_lazy_for_of_body_close_on_throw};
-use crate::lower_decl::body_stmt::detect::{
+use crate::lower::stmt_loops::for_await_targets::{
     is_fs_dir_for_await_target, is_node_readable_expr, is_readline_interface_for_await_target,
 };
+use crate::lower::{lazy_iter_for_stmts, wrap_lazy_for_of_body_close_on_throw};
 use crate::lower_decl::helpers::{
     async_iterator_method_call, is_filehandle_readlines_for_await_target,
 };

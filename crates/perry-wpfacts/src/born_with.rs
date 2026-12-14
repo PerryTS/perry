@@ -49,7 +49,8 @@ pub(crate) struct Run {
     pub calls: Vec<(u32, String, bool)>,
 }
 
-fn literal(e: &Expr) -> bool {
+/// A literal: evaluating it runs no code.
+pub(crate) fn literal(e: &Expr) -> bool {
     matches!(
         e,
         Expr::Undefined

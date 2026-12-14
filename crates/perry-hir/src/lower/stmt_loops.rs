@@ -20,7 +20,7 @@ use crate::ir::*;
 
 mod async_iterator_close;
 pub(crate) use async_iterator_close::emit_driver as async_iterator_close_driver;
-mod for_await_targets;
+pub(crate) mod for_await_targets;
 use for_await_targets::{
     is_filehandle_readlines_for_await_target, is_fs_dir_for_await_target,
     is_fs_promises_glob_for_await_target, is_node_readable_for_await_target,
