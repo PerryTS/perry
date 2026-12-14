@@ -42,7 +42,7 @@ for (const mode of [-1, 384.5]) {
   const bad = ROOT + "/bad.bin";
   await new Promise<void>((resolve) => {
     fs.createWriteStream(bad, { flags: "wx", mode }).on("error", (e: any) => {
-      console.log("bad mode", mode, e.name, e.code, fs.existsSync(bad));
+      console.log("bad mode", mode, e.name, e.code, e.message, fs.existsSync(bad));
       resolve();
     });
   });

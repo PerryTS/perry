@@ -235,7 +235,7 @@ pub extern "C" fn js_fs_mkdir_callback(path_value: f64, arg1: f64, arg2: f64) ->
     };
     let cb = callback_or_arg2(arg1, arg2);
     unsafe {
-        match js_fs_mkdir_result(path_value, options) {
+        match js_fs_mkdir_result(path_value, options, "options.mode") {
             Ok(None) => call_cb0(cb),
             Ok(first) => defer_fs_callback(
                 cb,
@@ -776,7 +776,14 @@ pub extern "C" fn js_fs_open_callback(path_value: f64, arg1: f64, arg2: f64, arg
     } else {
         arg1
     };
-    let fd = match unsafe { fs_open_sync_result(path_value, flags) } {
+    // `open(path, flags, mode, callback)`: the mode precedes a callback in
+    // the fourth slot.
+    let mode = if extract_closure_ptr(arg3).is_null() {
+        f64::from_bits(TAG_UNDEFINED)
+    } else {
+        arg2
+    };
+    let fd = match unsafe { fs_open_sync_mode_result(path_value, flags, mode) } {
         Ok(fd) => fd as f64,
         Err((err, path)) => unsafe {
             call_cb_err2(cb, build_fs_error_value(&err, "open", &path));
