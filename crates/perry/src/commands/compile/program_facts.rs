@@ -1390,6 +1390,19 @@ fn elision_for(
     // parameter no binding fact covers, so every prefix-stable class's
     // layout facts are visible, not only those of classes some binding holds.
     for (&cid, &t) in &stable {
+        // LAYOUT2: the parent chain every template of the class has (a
+        // family's direct access checks its family chain against it).
+        let mut ancestors = t.ancestors.clone();
+        if pf
+            .templates
+            .iter()
+            .any(|o| o.class_id == Some(cid) && o.ancestors != t.ancestors)
+        {
+            ancestors.push(u32::MAX);
+        }
+        if !ancestors.is_empty() {
+            out.class_ancestors.insert(cid, ancestors);
+        }
         let fields = t
             .fields
             .iter()
