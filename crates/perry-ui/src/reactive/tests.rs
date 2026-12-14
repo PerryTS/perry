@@ -945,6 +945,29 @@ mod keyed_rows {
         assert_eq!(model, vec![103, 101, 104], "{model:?}");
     }
 
+    /// Two hosts on one state: a `set` made while the first reconciles reaches
+    /// the second, which must not then fall back to the older array.
+    #[test]
+    fn a_second_host_reconciles_with_the_latest_items() {
+        let (s, _) = start(&[10.0, 20.0, 30.0]);
+        for_each_keyed_init(91, s, key_closure(), row_closure());
+        let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(chg, 1), 0);
+        state_on_change(2, boxed(change));
+        MODE.with(|m| m.set(1));
+        TARGET.with(|t| t.set(s));
+        NEXT.with(|n| n.set(array(&[30.0, 15.0, 40.0])));
+        FIRED.with(|f| f.set(0));
+        let mut second = vec![101, 102, 103];
+        take_log();
+        state_set(s, array(&[11.0, 30.0, 20.0]));
+        let log: Vec<String> = take_log()
+            .into_iter()
+            .filter(|l| l.contains(" 91 "))
+            .collect();
+        children_from(&log, &mut second);
+        assert_eq!(second, vec![103, 101, 104], "{log:?}");
+    }
+
     /// A throw from a kept row's onChange during the pass removes the rows,
     /// and the next `set` renders them afresh.
     #[test]

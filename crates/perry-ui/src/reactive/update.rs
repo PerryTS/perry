@@ -113,7 +113,8 @@ pub fn state_set(handle: i64, value: f64) {
             if deferred {
                 defer_rebuild(container, closure, handle);
             } else if keyed {
-                super::keyed::reconcile(container, value);
+                // Re-read: an earlier host's render may have let a GC move the array.
+                super::keyed::reconcile(container, super::state_get(handle));
             } else {
                 (ops.clear_children)(container);
                 render_children(ops, container, closure, value, false);
