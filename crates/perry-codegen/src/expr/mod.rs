@@ -260,6 +260,7 @@ pub(crate) use write_barrier::{
     emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
     emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
     emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_scalar_aware_on_block,
+    emit_jsvalue_slot_store_value_tested, StoredValue,
     emit_jsvalue_slot_store_with_value_bits_on_block, emit_layout_note_slot_on_block,
     emit_may_carry_heap_pointer_check, emit_root_nanbox_store_for_expr,
     emit_root_nanbox_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
@@ -286,6 +287,8 @@ mod array_push_receiver_tests;
 mod barrier_stem_census_tests;
 #[cfg(test)]
 mod bounded_array_hole_tests;
+#[cfg(test)]
+mod barrier1_tests;
 #[cfg(test)]
 mod class_evaluation_owner_tests;
 #[cfg(test)]
