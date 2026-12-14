@@ -388,6 +388,21 @@ mod tests {
     }
 
     #[test]
+    fn jsx_modules_are_analyzed_with_jsx() {
+        let source = "const el = <div />;\nconst fs = require(\"fs\");\n";
+        let mut messages = Vec::new();
+        let sites = super::deferred_require_specs_for_path(
+            source,
+            std::path::Path::new("/app/view.jsx"),
+            &mut messages,
+            None,
+        );
+        assert!(messages.is_empty(), "{messages:?}");
+        assert_eq!(sites.calls.len(), 1);
+        assert_eq!(sites.calls[0].2, "fs");
+    }
+
+    #[test]
     fn literal_only_modules_skip_scoped_diagnostic_analysis() {
         for (source, expected) in [
             (
