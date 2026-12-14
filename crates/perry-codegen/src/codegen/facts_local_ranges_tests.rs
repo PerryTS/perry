@@ -49,7 +49,13 @@ fn let_id(m: &Module, name: &str) -> u32 {
 
 /// The IR of `f` with `k` proven int32, and its interval `range` when given.
 fn ir_of_f(range: Option<(i64, i64)>) -> String {
-    let m = lower(SRC);
+    ir_of(SRC, "perry_fn_lr__f", range)
+}
+
+/// The IR of function `name` of `src` with its `k` proven int32, and its
+/// interval `range` when given.
+fn ir_of(src: &str, name: &str, range: Option<(i64, i64)>) -> String {
+    let m = lower(src);
     let mut elision = ElisionFacts::default();
     let k = let_id(&m, "k");
     elision.int32_inputs.insert(k);
@@ -68,8 +74,8 @@ fn ir_of_f(range: Option<(i64, i64)>) -> String {
     let ir = String::from_utf8(compile_module(&m, opts).expect("compiles")).expect("UTF-8");
     let start = ir
         .lines()
-        .position(|l| l.starts_with("define") && l.contains("perry_fn_lr__f"))
-        .expect("f defined");
+        .position(|l| l.starts_with("define") && l.contains(name))
+        .expect("function defined");
     ir.lines()
         .skip(start)
         .take_while(|l| *l != "}")
@@ -109,4 +115,36 @@ fn an_interval_whose_chain_leaves_int32_is_no_i32_key() {
     // double (a wrapped i32 would name another element).
     let f = ir_of_f(Some((0, i64::from(i32::MAX))));
     assert_eq!(normalizer_calls(&f), baseline(), "{f}");
+}
+
+/// `g`'s receiver has no static type: its store takes the dynamic element
+/// store (the typed-array tier, then the plain-Array tier, then the runtime
+/// `[[Set]]`), which hands its key to the same index split.
+const STORE_SRC: &str = "export function g(t: any, u: number[], i: number): void {\n\
+                         const k = u[i];\n\
+                         t[k * 2 + 1] = 0;\n\
+                         }\n";
+
+fn store_baseline() -> usize {
+    let n = normalizer_calls(&ir_of(STORE_SRC, "perry_fn_lr__g", None));
+    assert!(n >= 1, "the store key `k * 2 + 1` is normalized without an interval");
+    n
+}
+
+#[test]
+fn a_ranged_int32_store_key_on_an_untyped_receiver_is_an_i32_key() {
+    // `k` in [-3, 12]: the key `k * 2 + 1` is an int32 of either sign, so
+    // the dynamic store gets it as its i32 (no normalizer call); a negative
+    // one still takes the runtime arm with its exact double.
+    let g = ir_of(STORE_SRC, "perry_fn_lr__g", Some((-3, 12)));
+    assert_eq!(normalizer_calls(&g) + 1, store_baseline(), "{g}");
+    assert!(g.contains("mul i32") || g.contains("shl i32"), "{g}");
+}
+
+#[test]
+fn a_store_key_whose_chain_may_leave_int32_keeps_its_double() {
+    // `k * 2 + 1` may pass 2^31 - 1: a wrapped i32 would name another
+    // property, so the key stays the double and goes through the normalizer.
+    let g = ir_of(STORE_SRC, "perry_fn_lr__g", Some((0, i64::from(i32::MAX))));
+    assert_eq!(normalizer_calls(&g), store_baseline(), "{g}");
 }

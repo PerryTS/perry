@@ -952,6 +952,37 @@ fn lower_unguarded(
                     write_barrier_needed: array_store_needs_write_barrier(ctx, value),
                     value_is_numeric: is_numeric_expr(ctx, value),
                 };
+                // A key the range proofs bound to int32 is lowered as that
+                // i32 (`int32_key`), before the value as before: the split
+                // takes it as a native key, with no normalizer call, and the
+                // runtime arm gets its exact double.
+                if super::int32_key::proven(ctx, index) {
+                    return rooting::with_operands_rooted_across(
+                        ctx,
+                        &[object],
+                        &[index, value],
+                        |ctx| {
+                            let key = super::int32_key::lower(ctx, index)?;
+                            let (val_double, _val_bits) = lower_value_for_dynamic_index_set(
+                                ctx,
+                                value,
+                                "index_set.dynamic_value_bits",
+                                "polymorphic_index_set_helper_edge",
+                            )?;
+                            Ok((key, val_double))
+                        },
+                        |ctx, vals, (key, val_double)| {
+                            lower_inline_dyn_typed_array_set(
+                                ctx,
+                                &vals[0],
+                                &key,
+                                &val_double,
+                                strict,
+                                Some(array_facts),
+                            )
+                        },
+                    );
+                }
                 return rooting::with_operands_rooted_across(
                     ctx,
                     &[object, index],
