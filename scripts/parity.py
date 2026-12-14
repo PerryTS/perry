@@ -82,7 +82,7 @@ WASM = re.compile(r"WebAssembly|\.wasm\b")
 # compiles share nothing, so `compiles_ahead` batches run in the pool first.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
-    "stream", "child_process", "worker_threads", "inspector", "inspector-promises",
+    "child_process", "worker_threads", "inspector", "inspector-promises",
     "repl", "diagnostics_channel", "timers", "perf_hooks", "fetch", "v8", "trace_events",
 )
 SERIAL_IMPORT = re.compile(
