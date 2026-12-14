@@ -184,7 +184,7 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
 
         for (const [name, text, bundle] of examples) {
             test(`documented example ${name}`, async t => {
-                const { page } = await open(t, bundle, { init: systemClipboard });
+                const { page } = await open(t, bundle);
                 await page.getByText(text, { exact: true }).first().waitFor();
             });
         }
