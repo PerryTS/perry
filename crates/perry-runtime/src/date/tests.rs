@@ -50,6 +50,10 @@ fn utc_getters_ignore_process_timezone() {
         assert_eq!(js_date_get_utc_full_year(timestamp), 2025.0);
         assert_eq!(js_date_get_utc_month(timestamp), 5.0);
         assert_eq!(js_date_get_utc_date(timestamp), 20.0);
+        // Padding takes a date out of the ISO grammar: local time, as in Node.
+        assert_eq!(parse_date_string("2025-06-20"), timestamp);
+        assert_eq!(parse_date_string(" 2025-06-20"), timestamp + 25_200_000.0);
+        assert_eq!(parse_date_string("2025-06-20 "), timestamp + 25_200_000.0);
         return;
     }
 
