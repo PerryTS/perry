@@ -296,15 +296,18 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
         } else {
             Vec::new()
         };
-        let closed_methods = s.is_call
-            && matches!(verdict, Verdict::T0Mono | Verdict::T0Set)
-            && closed_methods(
-                g,
-                &by_id,
-                &receiver_set(m, &element::with_copies(&copies, recvs)).toks,
-                &key,
-                s.key,
-            );
+        let (closed_methods, class_targets) =
+            if s.is_call && matches!(verdict, Verdict::T0Mono | Verdict::T0Set) {
+                closed_methods(
+                    g,
+                    &by_id,
+                    &receiver_set(m, &element::with_copies(&copies, recvs)).toks,
+                    &key,
+                    s.key,
+                )
+            } else {
+                (false, Vec::new())
+            };
         let mut t: Vec<String> = targets.into_values().collect();
         t.sort();
         t.dedup();
@@ -344,6 +347,7 @@ pub(in crate::derive) fn site_facts(g: &mut Gen, tfs: &[TemplateFacts]) -> Vec<S
             target_fns,
             target_bodies,
             closed_methods,
+            class_targets,
             holder_class,
         });
     }

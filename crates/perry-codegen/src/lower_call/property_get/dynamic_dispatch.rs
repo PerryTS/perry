@@ -311,6 +311,11 @@ pub(crate) fn try_lower_instance_method_spread_call(
     )
 }
 
+/// POLYCALL2: the most classes a proven switch admitted by the solver's
+/// per-class bodies lists (each is one compare of the receiver's class id;
+/// the site it replaces is a method lookup of ~420 instructions).
+const PROVEN_SET_CLASSES: usize = 4;
+
 fn lower_instance_method_call(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -501,7 +506,7 @@ fn lower_instance_method_call(
         // census proves written once). Receivers of any other class keep
         // the universal method site, and a site with no case is that
         // generic arm alone.
-        let cased: Vec<bool> = implementors
+        let mut cased: Vec<bool> = implementors
             .iter()
             .zip(&impl_class)
             .map(|((_, f), class)| select::cased(ctx, class, property, f))
@@ -518,12 +523,12 @@ fn lower_instance_method_call(
             || crate::expr::wpfacts_access::closed_methods(ctx, member, property);
         // GUARDS3: or the solver saw no write that gives a receiver class's
         // instance or chain the name, or relinks one.
-        let proven: Option<(Vec<(u32, usize)>, bool)> =
+        let proven_over = |cased: &[bool]| -> Option<(Vec<(u32, usize)>, bool)> {
             crate::expr::wpfacts_access::proven_receiver_classes(ctx, object)
                 .filter(|(cids, _)| {
                     unshadowed
                         || cids.iter().all(|&cid| {
-                            implementors.iter().zip(&impl_class).zip(&cased).any(
+                            implementors.iter().zip(&impl_class).zip(cased).any(
                                 |(((c, _), class), &k)| {
                                     k && *c == cid
                                         && crate::proto_constants::class_unshadowed(
@@ -538,13 +543,58 @@ fn lower_instance_method_call(
                         .map(|&cid| {
                             implementors
                                 .iter()
-                                .zip(&cased)
+                                .zip(cased)
                                 .position(|((c, _), &k)| k && *c == cid)
                                 .map(|i| (cid, i))
                         })
                         .collect::<Option<Vec<_>>>()
                         .map(|m| (m, nullable))
-                });
+                })
+        };
+        let mut proven = proven_over(&cased);
+        let mut via_facts = false;
+        // POLYCALL2: where no static prototype names a proven class's method
+        // (a class declared inside a bundler module wrapper has none), the
+        // solver may: `class_method_calls` gives, per receiver class, the
+        // body every receiver of the class resolves the key to (one holder,
+        // no own value, no prototype write on the way). An implementor whose
+        // body is exactly that one is a case of the PROVEN switch only; the
+        // unproven selection keeps `select::cased`. Up to
+        // `PROVEN_SET_CLASSES` classes: a switch case is one compare.
+        if proven.is_none() {
+            let facts_cased: Vec<bool> = implementors
+                .iter()
+                .zip(&cased)
+                .map(|((cid, f), &k)| {
+                    k || (!f.starts_with("perry_static_")
+                        && crate::expr::wpfacts_access::class_method_target(
+                            ctx, member, property, *cid,
+                        ) == Some(f.as_str()))
+                })
+                .collect();
+            if let Some(p) =
+                proven_over(&facts_cased).filter(|(map, _)| map.len() <= PROVEN_SET_CLASSES)
+            {
+                cased = facts_cased;
+                proven = Some(p);
+                via_facts = true;
+            }
+        }
+        // Classes that inherit one body call it from one arm: each proven
+        // class id selects the first implementor of its body. A class that
+        // declares the body keeps its own arm (it may take its layout clone).
+        if let Some((map, _)) = proven.as_mut() {
+            let reps: Vec<usize> = map.iter().map(|&(_, i)| i).collect();
+            for (_, i) in map.iter_mut() {
+                if impl_owner[*i].is_none() {
+                    if let Some(&r) = reps.iter().find(|&&r| {
+                        impl_owner[r].is_none() && implementors[r].1 == implementors[*i].1
+                    }) {
+                        *i = r;
+                    }
+                }
+            }
+        }
         // A typed receiver takes this route only when the facts close the
         // site over cased implementors; otherwise the guarded typed path
         // below is unchanged.
@@ -689,7 +739,13 @@ fn lower_instance_method_call(
             let case_idxs: Vec<(usize, usize)> = implementors
                 .iter()
                 .enumerate()
-                .filter(|&(i, _)| cased[i] && arms.as_ref().map_or(true, |a| a.contains(&i)))
+                .filter(|&(i, _)| {
+                    cased[i]
+                        && arms.as_ref().map_or(true, |a| a.contains(&i))
+                        && proven
+                            .as_ref()
+                            .map_or(true, |(map, _)| map.iter().any(|&(_, j)| j == i))
+                })
                 .map(|(i, _)| (i, ctx.new_block(&format!("idispatch.case{i}"))))
                 .collect();
             let switch = match &proven {
@@ -731,6 +787,28 @@ fn lower_instance_method_call(
             };
             ctx.block().emit_raw(switch);
             ctx.block().mark_terminated();
+            if let (Some((map, nullable)), Some(_)) =
+                (&proven, std::env::var_os("PERRY_FACTS_REPORT"))
+            {
+                let mut bodies: Vec<&str> = map
+                    .iter()
+                    .map(|&(_, i)| implementors[i].1.as_str())
+                    .collect();
+                bodies.sort_unstable();
+                bodies.dedup();
+                eprintln!(
+                    "# proven_set_method_call module={} offset={} key={property} via={} classes={} arms={} bodies={} nullable={nullable}",
+                    ctx.module_slug,
+                    match member {
+                        Expr::PropertyGet { byte_offset, .. } => *byte_offset,
+                        _ => 0,
+                    },
+                    if via_facts { "facts" } else { "proto" },
+                    map.len(),
+                    case_idxs.len(),
+                    bodies.len(),
+                );
+            }
             // The bodies the facts closed this site over: a direct call of
             // one may be flattened by the early inliner
             // (`codegen/closed_targets.rs`).
