@@ -338,7 +338,8 @@ impl Serializer {
             self.write_regexp(raw as *const crate::regex::RegExpHeader);
             return true;
         }
-        if crate::error::js_error_is_error(value).to_bits() == TAG_TRUE_F64.to_bits() {
+        // `write_error` reads `ErrorHeader` fields: an error cell only.
+        if unsafe { crate::error::ptr_is_native_error(raw) } {
             if self.depth >= MAX_DEPTH {
                 self.out.push(TAG_UNDEFINED);
                 return true;

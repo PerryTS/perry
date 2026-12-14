@@ -27,6 +27,9 @@
 //! Installed onto each per-kind typed-array `.prototype` by
 //! `global_this::populate_builtin_prototype_methods`.
 
+// CTEVAL: filling the receiver view is a value of its operands.
+crate::cteval!(pure: %TypedArray%.prototype.fill);
+
 use super::*;
 
 enum TypedArrayProtoReceiver {

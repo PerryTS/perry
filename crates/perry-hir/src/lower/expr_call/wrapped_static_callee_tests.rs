@@ -54,3 +54,18 @@ fn an_unwrapped_static_call_keeps_its_intrinsic() {
     assert!(hir("export const r = Array.isArray([]);").contains("ArrayIsArray"));
     assert!(hir("(console.log as any)(1);").contains("object: GlobalGet(0), property: \"log\""));
 }
+
+/// `Math.parseInt` is no static of `Math`: the collapsed callee would name the
+/// global `parseInt`, so the call keeps its receiver.
+#[test]
+fn a_global_name_called_on_a_namespace_keeps_the_namespace() {
+    for (call, namespace) in [
+        ("Math.parseInt(\"1\")", "Math"),
+        ("JSON.isNaN(1)", "JSON"),
+        ("Reflect.parseInt(\"1\")", "Reflect"),
+    ] {
+        assert!(keeps_receiver(call, namespace), "{call}");
+    }
+    let number = hir("export const r = Number.parseInt(\"1\");");
+    assert!(!number.contains("property: \"Number\""), "{number}");
+}

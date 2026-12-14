@@ -43,11 +43,14 @@
 # Native UI
 
 - [Overview](ui/overview.md)
+- [Cross-Platform Semantics](ui/semantics.md)
 - [Widgets](ui/widgets.md)
 - [Layout](ui/layout.md)
 - [Styling](ui/styling.md)
   - [Styling Support Matrix](ui/styling-matrix.md)
 - [State Management](ui/state.md)
+  - [Web Runtime State and Listener Lifetime](ui/web-state.md)
+  - [Web Runtime DOM Adapter](ui/web-dom.md)
 - [Events](ui/events.md)
 - [Canvas](ui/canvas.md)
 - [Menus](ui/menus.md)
@@ -155,6 +158,7 @@
 # Testing
 
 - [Test Structure](testing/test-structure.md)
+- [Web-runtime Parity and Browser Smoke Tests](testing/web-runtime.md)
 - [Test Registration (dark tests)](testing/test-registration.md)
 - [Geisterhand (UI Fuzzer)](testing/geisterhand.md)
 - [Node Compatibility Matrix](testing/node-compat-matrix.md)

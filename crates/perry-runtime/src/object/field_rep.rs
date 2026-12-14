@@ -24,12 +24,12 @@ pub(crate) const REP_SLOTS: u32 = 32;
 pub(crate) const REP_ANY: u64 = 0b00;
 pub(crate) const REP_F64: u64 = 0b01;
 pub(crate) const REP_F64_DEPRECATED: u64 = 0b10;
-pub(crate) const REP_SPECIAL: u64 = 0b11;
+pub(crate) const REP_SPECIAL: u64 = perry_abi::facts::LANE_SPECIAL;
 
 /// The low bit of every 2-bit lane.
 const LANE_LOW: u64 = 0x5555_5555_5555_5555;
 /// The high bit of every 2-bit lane.
-const LANE_HIGH: u64 = 0xAAAA_AAAA_AAAA_AAAA;
+const LANE_HIGH: u64 = perry_abi::facts::LANE_HIGH;
 
 /// The representation of `slot` in `rep`.
 #[inline(always)]
@@ -160,8 +160,7 @@ pub(crate) fn identity(rep: u64) -> u64 {
 /// interner. This keeps every pre-SPECIAL F64 hash byte-identical.
 #[inline]
 pub(crate) fn identity_with_special(rep: u64) -> u64 {
-    let deprecated = rep & LANE_HIGH & !(rep << 1);
-    (rep & !deprecated) | (deprecated >> 1)
+    perry_abi::facts::identity_with_special(rep)
 }
 
 /// The slots whose lane is exactly `F64` (`01`), one bit per slot: the

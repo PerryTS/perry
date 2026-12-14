@@ -27,7 +27,7 @@ use inkwell::module::Module;
 use inkwell::values::{AsValueRef, InstructionOpcode};
 use llvm_sys::core::*;
 use llvm_sys::prelude::*;
-use llvm_sys::{LLVMAttributeFunctionIndex, LLVMOpcode};
+use llvm_sys::LLVMAttributeFunctionIndex;
 use std::collections::HashSet;
 
 /// LLVM's own `llvm.expect` weights (`-likely-branch-weight`,
@@ -90,9 +90,7 @@ fn mark(module: &Module<'_>) -> (usize, usize) {
             }
             let branch = |block: LLVMBasicBlockRef| {
                 let terminator = LLVMGetBasicBlockTerminator(block);
-                (!terminator.is_null()
-                    && LLVMGetInstructionOpcode(terminator) == LLVMOpcode::LLVMBr)
-                    .then_some(terminator)
+                (!terminator.is_null() && super::branch::is_br(terminator)).then_some(terminator)
             };
             // A block whose every way on leads into a cold block cannot avoid
             // the call either.
@@ -118,7 +116,7 @@ fn mark(module: &Module<'_>) -> (usize, usize) {
                     continue;
                 }
                 let Some(br) = branch(block) else { continue };
-                if LLVMIsConditional(br) == 0 || !LLVMGetMetadata(br, prof_kind).is_null() {
+                if !super::branch::is_cond_br(br) || !LLVMGetMetadata(br, prof_kind).is_null() {
                     continue;
                 }
                 let taken = cold.contains(&LLVMGetSuccessor(br, 0));

@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // Object.create(null) objects are born ordinary with no [[Prototype]]: keyed
 // and named adds skip the chain walk. Every spec observable of a
 // prototype-less object must hold, before and after it takes keys, and after

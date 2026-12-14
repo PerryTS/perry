@@ -642,6 +642,7 @@ pub extern "C" fn js_closure_alloc_init(
     ptr
 }
 
+crate::cteval!(pure);
 /// Compiler-proven fixed-layout birth. `header` packs the capture count/flags
 /// in its low word and the intrinsic ShapeId in its high word. At most three
 /// capture words arrive in registers and are stored directly in the payload.
@@ -1009,6 +1010,7 @@ pub extern "C" fn js_closure_alloc(
     closure_alloc_empty(info, capture_count, shape_id)
 }
 
+crate::cteval!(pure);
 /// A non-capturing literal: the compiler supplies its intrinsic ShapeId.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_closure_alloc_empty(
@@ -1085,6 +1087,7 @@ pub static CLOSURE_CAP_SINGLETON_HIT: std::sync::atomic::AtomicU64 =
 pub static CLOSURE_CAP_SINGLETON_MISS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
+crate::cteval!(pure);
 /// Singleton-cached closure allocation for non-capturing closures and FuncRef
 /// wrappers. The same body info always yields the SAME ClosureHeader, so a
 /// hot loop like `arr.filter(x => x.kind === 'foo')` doesn't allocate (and

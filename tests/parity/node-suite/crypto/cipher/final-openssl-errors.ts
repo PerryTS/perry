@@ -55,3 +55,12 @@ report("bad-iv", () => crypto.createDecipheriv("aes-128-cbc", key, Buffer.alloc(
 report("bad-key", () => crypto.createDecipheriv("aes-128-cbc", Buffer.alloc(15), iv));
 report("bad-key-and-iv", () => crypto.createCipheriv("aes-128-cbc", Buffer.alloc(15), Buffer.alloc(15)));
 report("ecb-with-iv", () => crypto.createDecipheriv("aes-128-ecb", key, iv));
+
+for (const [label, data] of [["stream-bad-padding", Buffer.alloc(16, 3)], ["stream-empty", Buffer.alloc(0)]] as const) {
+  const d = crypto.createDecipheriv("aes-128-cbc", key, iv);
+  d.on("error", (err: any) => {
+    console.log(label, "err", err.code, Object.keys(err).join(","), err.reason, JSON.stringify(err.opensslErrorStack));
+  });
+  d.resume();
+  d.end(data);
+}

@@ -838,6 +838,16 @@ bool _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   }
   return false;
 }
+
+bool _mi_prim_env_may_have_options(void) {
+  char** env = mi_get_environ();
+  if (env == NULL) return false;
+  // same bound as _mi_prim_getenv
+  for (int i = 0; i < 10000 && env[i] != NULL; i++) {
+    if (_mi_strnicmp(env[i], "mimalloc_", 9) == 0) return true;
+  }
+  return false;
+}
 #else
 // fallback: use standard C `getenv` but this cannot be used while initializing the C runtime
 bool _mi_prim_getenv(const char* name, char* result, size_t result_size) {
@@ -856,6 +866,10 @@ bool _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   }
   if (s == NULL || _mi_strnlen(s,result_size) >= result_size)  return false;
   _mi_strlcpy(result, s, result_size);
+  return true;
+}
+
+bool _mi_prim_env_may_have_options(void) {
   return true;
 }
 #endif  // !MI_USE_ENVIRON

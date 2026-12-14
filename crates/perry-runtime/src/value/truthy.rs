@@ -2,6 +2,7 @@
 
 use super::*;
 
+crate::cteval!(pure);
 /// Check if a JavaScript value is truthy.
 /// In JavaScript, the following values are falsy:
 /// - false

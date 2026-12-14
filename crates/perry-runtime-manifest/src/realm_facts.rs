@@ -382,13 +382,15 @@ pub(super) fn parse(ts: &[Token<'_>]) -> Result<Facts, String> {
 
 /// The one primitive type a runtime value is declared to have
 /// (`runtime(process.execPath, string)`): the provider returns only values of
-/// that type (ECMA-262 6.1: String, Number, Boolean).
+/// that type (ECMA-262 6.1: String, Number, Boolean). `any` declares that the
+/// provider's value has no one type (`process.permission`: an object under
+/// `--permission`, else `undefined`): a read of it is a named unknown value.
 pub(super) fn runtime_type(ts: &[Token<'_>]) -> Option<&'static str> {
     let n = ts.len();
     if n < 7 || !matches!(ts[0].text, "runtime" | "target") || ts[n - 3].text != "," {
         return None;
     }
-    ["string", "number", "boolean"]
+    ["string", "number", "boolean", "any"]
         .into_iter()
         .find(|&k| ts[n - 2].text == k)
 }

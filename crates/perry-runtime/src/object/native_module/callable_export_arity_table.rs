@@ -100,7 +100,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
         ("crypto", "parsePKCS12") => Some(1),
         ("url", "Url") => Some(0),
         ("url", "resolveObject") => Some(2),
-        ("process", "binding" | "_linkedBinding") => Some(1),
+        ("process", "binding" | "_linkedBinding" | "getBuiltinModule") => Some(1),
         (
             "process",
             "dlopen"
@@ -596,6 +596,7 @@ fn native_callable_export_arity_reference(module: &str, prop: &str) -> Option<u3
             ("binding", realm_native_process_binding_metadata!(length)),
             ("dlopen", 0),
             ("execve", realm_native_process_execve_metadata!(length)),
+            ("getBuiltinModule", 1),
             ("hasUncaughtExceptionCaptureCallback", 0),
             ("openStdin", 0),
             ("reallyExit", 0),

@@ -30,6 +30,7 @@ use crate::types::{DOUBLE, I64, I8, VOID};
 #[cfg(test)]
 pub(crate) mod arrays;
 pub(crate) mod atoms;
+pub(crate) mod captured;
 #[cfg(test)]
 pub(crate) mod functions;
 #[cfg(test)]
@@ -70,6 +71,19 @@ pub(crate) fn section(triple: &str) -> &'static str {
         ".perryrealm$m"
     } else {
         "perry_realm"
+    }
+}
+
+/// The CTEVAL program image's section per object format (perry-runtime
+/// `value::addr_class::program_image`): build-time module values, which the
+/// program writes and grows, kept apart from the static realm cells.
+pub(crate) fn program_section(triple: &str) -> &'static str {
+    if triple.contains("apple") {
+        "__DATA,__perry_program"
+    } else if triple.contains("windows") {
+        ".perryprog$m"
+    } else {
+        "perry_program"
     }
 }
 
@@ -118,7 +132,7 @@ fn pointer_slots(triple: &str) -> PointerSlots {
     }
 }
 
-fn llvm_identifier(name: &str) -> String {
+pub(crate) fn llvm_identifier(name: &str) -> String {
     if !name.is_empty()
         && !name.as_bytes()[0].is_ascii_digit()
         && name
@@ -199,6 +213,14 @@ fn slot_init(triple: &str, slot: &Slot) -> (&'static str, String, Option<u64>) {
             (tag != 0).then_some(tag),
         ),
     }
+}
+
+/// A module global holding an image word (CTEVAL): `(llvm type, initializer)`
+/// under the slot rule. Only targets whose relocations carry the tag.
+pub(crate) fn global_word(triple: &str, slot: &Slot) -> (&'static str, String) {
+    let (ty, init, tag) = slot_init(triple, slot);
+    assert!(tag.is_none(), "a module global word needs no startup tag");
+    (ty, init)
 }
 
 /// All mutable fields of a function cell are born with the function. Its

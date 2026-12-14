@@ -160,7 +160,7 @@ pub(super) fn track_unhandled_rejection(promise: *mut Promise) {
 /// #6660; same opt-in pattern as `PERRY_BIGINT_MIX_DIAG`). Only consulted on
 /// the already-cold unhandled-rejection paths.
 fn rejection_diag_enabled() -> bool {
-    std::env::var_os("PERRY_REJECTION_DIAG").is_some()
+    cfg!(perry_diagnostics) && std::env::var_os("PERRY_REJECTION_DIAG").is_some()
 }
 
 #[cold]

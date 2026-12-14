@@ -386,6 +386,7 @@ pub extern "C" fn js_array_flat(arr: *const ArrayHeader) -> *mut ArrayHeader {
     js_array_flat_depth(arr, 1.0)
 }
 
+crate::cteval!(pure);
 /// Spread (`[...x]`) entry point: spec-mandated `GetIterator(x)` throws
 /// `TypeError` when `x` is `null` or `undefined`. `js_array_clone` below
 /// silently returns `[]` for those inputs (kept for back-compat with

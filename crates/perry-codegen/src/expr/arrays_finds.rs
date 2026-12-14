@@ -276,6 +276,22 @@ pub(crate) fn lower_uint8array_get_i32(
         return Ok(LoweredValue::js_value(result));
     }
 
+    // A numeric key without an integer-index proof can be fractional or
+    // negative (`u8[1.5]`, `u8[k]` with `k` a `number` parameter): it is not
+    // an integer index, so the element read is `undefined`, but its ToInt32
+    // below read byte `trunc(k)` (`u8[1.5] | 0` was `u8[1]`). Such a key
+    // takes the value consumer's lowering of this node (`lower_expr` of
+    // `Uint8ArrayGet`: the checked element read, else the integer-indexed
+    // [[Get]]), so `u8[k] | 0` and `u8[k]` agree; the ToInt32 bridge is the
+    // caller's.
+    if !numeric_index_has_integer_array_index_proof(ctx, index) {
+        let read = Expr::Uint8ArrayGet {
+            array: Box::new(array.clone()),
+            index: Box::new(index.clone()),
+        };
+        return Ok(LoweredValue::js_value(lower_expr(ctx, &read)?));
+    }
+
     let idx_i32 = lower_index_i32(ctx, index)?;
     let a = lower_expr(ctx, array)?;
     // #10515: admitted owning byte views load inline; misses (and priming)

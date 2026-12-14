@@ -1,0 +1,3 @@
+replace Cannot replace built-in member Function.prototype.call: built-in objects are read-only in a compiled program
+q 5 5
+same true true

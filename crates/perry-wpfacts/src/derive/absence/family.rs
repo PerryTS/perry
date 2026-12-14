@@ -18,7 +18,7 @@ pub(in crate::derive) fn array_absent(m: &Model, t: Tok, key: &str, a: Atom) -> 
     let holds_nothing = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     let TokKind::Obj(tm, _) = m.toks[t as usize] else {
@@ -150,7 +150,7 @@ pub(in crate::derive) fn native_own_free(
     let empty = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     match fam {

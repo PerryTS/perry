@@ -219,7 +219,7 @@ pub(in crate::derive) fn proto_data_sets(m: &Model, t: Tok, key: &str, a: Atom) 
     let has = |n: Option<&NodeId>| {
         n.is_some_and(|&n| {
             let nd = &m.nodes[n as usize];
-            nd.dropped || !nd.pts.is_empty() || nd.prim != 0
+            nd.dropped() || !nd.pts.is_empty() || nd.prim != 0
         })
     };
     let (mut held, mut ends) = (false, false);
@@ -229,7 +229,7 @@ pub(in crate::derive) fn proto_data_sets(m: &Model, t: Tok, key: &str, a: Atom) 
         let Some(protos) = m.proto_node.get(&h).map(|&pn| &m.nodes[pn as usize]) else {
             return false;
         };
-        if protos.prim != 0 || protos.dropped || protos.pts.is_empty() {
+        if protos.prim != 0 || protos.dropped() || protos.pts.is_empty() {
             return false;
         }
         for p in protos.pts.to_sorted() {

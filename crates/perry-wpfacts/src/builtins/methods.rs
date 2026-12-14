@@ -54,6 +54,26 @@ pub fn tok_store(m: &mut Model, t: Tok, _key: Key, src: NodeId) {
     {
         return;
     }
+    // An internal slot is no property: no code reads it by a key. Its
+    // readers are the declarations that name it (`islot(.., k)`) and the
+    // model's own cells, whatever object holds it. The stores that can reach
+    // a builtin object: `[[ProcessEvent]]` of the process object (read by the
+    // `warning` and `worker` listeners, `process_host_args`, and by unknown
+    // code once it holds the realm, `native_protocol`); the EventTarget
+    // slots, on an object whose `constructor` carries the EventTarget mark
+    // (perry-runtime `is_event_target`), which only `dispatchEvent` and
+    // `emit` call, both declared (the runtime dispatches by itself only on
+    // the ports, sockets and signals it made). Every other declared slot
+    // store belongs to an interface (streams, AbortSignal, AsyncLocalStorage,
+    // FinalizationRegistry, the fs watchers) whose slot the runtime reads
+    // only in that interface's declared methods, or whose brand check a
+    // builtin object fails first. A store there is the slot's write, no E20
+    // sink.
+    if matches!(_key, Key::Named(a) if m.is_internal_atom(a))
+        && matches!(m.toks[t as usize], TokKind::Builtin(_))
+    {
+        return;
+    }
     // R-GLOBAL-NAME: a named global the runtime never reads by name is the
     // program's own property of the global object (its field, written by
     // the store); no E20 sink. The self keys (`globalThis`, `global`) are
@@ -502,7 +522,7 @@ pub(super) fn realm_born_method(
                             ) => {}
                     _ => unknown_method(m, call, why),
                 },
-                RealmOwnValue::Accessor { .. } | RealmOwnValue::Other => {
+                RealmOwnValue::Accessor { .. } | RealmOwnValue::Any | RealmOwnValue::Other => {
                     unknown_method(m, call, why)
                 }
             }

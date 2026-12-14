@@ -64,6 +64,8 @@ fn site(m: &mut Model) -> u32 {
         key_value: None,
         proto_named: false,
         assign: false,
+        copy_define: false,
+        proto_checked: false,
         proto_of: None,
         in_loop: None,
         define_attrs: None,
