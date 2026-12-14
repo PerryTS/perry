@@ -86,9 +86,13 @@ fn arena_alloc_slow(size: usize, align: usize) -> *mut u8 {
             if quantum_tripped(
                 offset,
                 size,
-                (*inline_ptr).size,
+                super::alloc_sample::quantum_trip_limit(
+                    (*inline_ptr).data as usize,
+                    (*inline_ptr).size,
+                ),
                 arena.blocks[current].bump_end,
             ) {
+                super::alloc_sample::quantum_trip_taken();
                 crate::gc::gc_assist_quantum_trip();
             }
         }
