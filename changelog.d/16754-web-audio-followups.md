@@ -1,0 +1,1 @@
+- `--target web-runtime`: `getPosition` wraps on a looping voice, `loadSound` returns `0` for a bus that does not exist, and `audioStopRecording` consumes the output filename, as on native.
