@@ -339,8 +339,8 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
     );
     let d = line(&image, &decl).expect("declaration");
     assert!(
-        d.ends_with(&format!(
-            "ptr @perry_proto_keys_{cid}, ptr getelementptr (i8, ptr @perry_proto_keys_{cid}_image_keys, i64 8) }}"
+        d.contains(&format!(
+            "ptr @perry_proto_keys_{cid}, ptr getelementptr (i8, ptr @perry_proto_keys_{cid}_image_keys, i64 8), "
         )),
         "{d}"
     );
@@ -354,6 +354,8 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
     ] {
         assert!(!ir.contains("@perry_proto_keys_"), "{what}: no records");
         let d = line(&ir, &decl).expect("declaration");
-        assert!(d.ends_with("ptr null, ptr null }"), "{what}: {d}");
+        // No prototype key list (`proto_keys`, `proto_list`); the static
+        // record's fields (R-CLASS-RECORD-STATIC) follow it.
+        assert!(d.contains("ptr null, ptr null, i32 "), "{what}: {d}");
     }
 }
