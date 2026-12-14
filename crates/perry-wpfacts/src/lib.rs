@@ -1952,3 +1952,12 @@ fn throw_extent_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("PERRY_FACTS_THROWEXT").map_or(true, |v| v != "0"))
 }
+
+/// R-UNSTATED (UNMODEL3): what a builtin description does not state is
+/// unknown. `dst` reads a key a wpfacts description calls absent that no
+/// self-checked realm declaration confirms absent: it holds ⊤ and every
+/// primitive beside `undefined`, as the unknown-member arm does.
+pub(crate) fn unstated_value(m: &mut model::Model, dst: model::NodeId, what: &str) {
+    m.add_top(dst, |_| format!("unstated absent key {what}"));
+    m.add_prim(dst, model::prim::ALL);
+}

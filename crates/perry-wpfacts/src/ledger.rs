@@ -439,6 +439,10 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("native module ref")
             // A declared member no arm models (`unmodelled_member`).
             || starts("undescribed realm member")
+            // R-UNSTATED: an absence no self-checked realm declaration
+            // confirms, a parameter past a model-made call's arguments.
+            || starts("unstated absent key")
+            || starts("parameter past a model-made call")
             || starts("result of native module")
             // What a registered native handle's property dispatcher returns.
             || starts("registered native handle property result")

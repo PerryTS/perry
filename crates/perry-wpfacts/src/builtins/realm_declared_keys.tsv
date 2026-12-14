@@ -1476,6 +1476,7 @@ native	Array	bind	Function.prototype.bind
 native	Array	call	Function.prototype.call
 native	Array	constructor	Function
 native	Array	from	Array.from
+native	Array	fromAsync	Array.fromAsync
 native	Array	hasOwnProperty	Object.prototype.hasOwnProperty
 native	Array	isArray	Array.isArray
 native	Array	isPrototypeOf	Object.prototype.isPrototypeOf
@@ -3662,6 +3663,7 @@ native	URL	hasOwnProperty	Object.prototype.hasOwnProperty
 native	URL	isPrototypeOf	Object.prototype.isPrototypeOf
 native	URL	parse	URL.parse
 native	URL	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	URL	revokeObjectURL	URL.revokeObjectURL
 native	URL	toLocaleString	Object.prototype.toLocaleString
 native	URL	toString	Function.prototype.toString
 native	URL	valueOf	Object.prototype.valueOf
@@ -9244,6 +9246,11 @@ native	node:test.snapshot	setResolveSnapshotPath	node:test.snapshot.setResolveSn
 native	node:test.snapshot	toLocaleString	Object.prototype.toLocaleString
 native	node:test.snapshot	toString	Object.prototype.toString
 native	node:test.snapshot	valueOf	Object.prototype.valueOf
+native	node:test/reporters	dot	node:test/reporters.default.dot
+native	node:test/reporters	junit	node:test/reporters.default.junit
+native	node:test/reporters	lcov	node:test/reporters.default.lcov
+native	node:test/reporters	spec	node:test/reporters.default.spec
+native	node:test/reporters	tap	node:test/reporters.default.tap
 native	node:test/reporters.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:test/reporters.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:test/reporters.default	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -9355,6 +9362,8 @@ native	node:tls.default	setDefaultCACertificates	node:tls.setDefaultCACertificat
 native	node:tls.default	toLocaleString	Object.prototype.toLocaleString
 native	node:tls.default	toString	Object.prototype.toString
 native	node:tls.default	valueOf	Object.prototype.valueOf
+native	node:trace_events	createTracing	node:trace_events.default.createTracing
+native	node:trace_events	getEnabledCategories	node:trace_events.default.getEnabledCategories
 native	node:trace_events.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:trace_events.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:trace_events.default	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10630,6 +10639,7 @@ ns	AggregateError	length
 ns	AggregateError	name
 ns	AggregateError	prototype
 ns	Array	from
+ns	Array	fromAsync
 ns	Array	isArray
 ns	Array	length
 ns	Array	name
@@ -11089,6 +11099,7 @@ ns	URL	length
 ns	URL	name
 ns	URL	parse
 ns	URL	prototype
+ns	URL	revokeObjectURL
 ns	URLPattern	length
 ns	URLPattern	name
 ns	URLPattern	prototype
