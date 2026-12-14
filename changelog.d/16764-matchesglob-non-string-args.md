@@ -1,0 +1,1 @@
+fix(runtime): `path.matchesGlob` and `path.win32.matchesGlob` throw `TypeError [ERR_INVALID_ARG_TYPE]` for a non-string `path` (checked first) or `pattern`, as Node does, instead of matching it as `""` (#16285).
