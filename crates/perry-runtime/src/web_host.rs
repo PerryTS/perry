@@ -1,9 +1,9 @@
 //! Requests from a `--target web-runtime` program to the page running it.
 //!
-//! The channel is one descriptor that only `perry-host.js` serves in a browser:
-//! write a request, read the reply. It adds no import, so the same archive still
-//! links a plain WASI module; every other host answers `EBADF` and [`call`]
-//! returns `None`.
+//! The channel is one descriptor that only `perry-host.js` serves, everything
+//! in a browser and [`HOST_ARCH`] under Node: write a request, read the reply.
+//! It adds no import, so the same archive still links a plain WASI module; every
+//! other host answers `EBADF` and [`call`] returns `None`.
 //!
 //! Strings and byte arrays travel as a little-endian `u32` length and the bytes.
 
@@ -26,6 +26,7 @@ pub const SHARE_URL: u8 = 13;
 pub const NOTIFY: u8 = 14;
 pub const LOCALE: u8 = 15;
 pub const DEVICE_MODEL: u8 = 16;
+pub const HOST_ARCH: u8 = 18;
 pub const AUDIO: u8 = 17;
 pub const AUDIO_DATA: u8 = 18;
 

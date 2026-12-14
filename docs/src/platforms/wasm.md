@@ -77,7 +77,11 @@ functions use the same storage under a `__pk_` prefix: **it is not encrypted**.
 The other notification and audio functions, `getLocale`, `getDeviceModel` and
 `getAppIcon` link and do nothing.
 
-Under Node and Wasmtime none of this applies: output goes to stdio, local time is
+`Math.exp` rounds as Node does on the same CPU: Node, and Chromium through
+`navigator.userAgentData`, say when it is arm64; any other host gets the x86-64
+result.
+
+Under Node and Wasmtime none of the page features apply: output goes to stdio, local time is
 UTC, `localStorage` is in memory, `fetch` rejects and `perry/system` sees no page.
 
 ## Filesystem on `--target web-runtime`

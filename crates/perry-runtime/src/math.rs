@@ -237,13 +237,36 @@ pub extern "C" fn js_math_clz32(x: f64) -> f64 {
 /// V8 itself is not one function across architectures: clang builds it with
 /// `-ffp-contract=on`, so on aarch64 every `a * b + c` in that source is one
 /// fused multiply-add, while baseline x86-64 has no FMA and rounds twice. The
-/// two Nodes disagree in the last bit for about 1 in 4000 inputs. [`madd`]
-/// makes the same choice per target (Rust never contracts on its own), which
+/// two Nodes disagree in the last bit for about 1 in 4000 inputs.
+/// [`fused_madd`] makes the same choice (Rust never contracts on its own), which
 /// matches Node bit for bit on both: 3,000,000 inputs over the whole domain
 /// (both reduction branches, tiny, subnormal and overflowing results) against
 /// Node 26 on arm64 macOS and on x86-64 Linux.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_exp(x: f64) -> f64 {
+    exp_v8(x, fused_madd())
+}
+
+/// Whether the Node this program must match fuses `a * b + c`.
+fn fused_madd() -> bool {
+    #[cfg(not(target_os = "wasi"))]
+    {
+        cfg!(target_arch = "aarch64")
+    }
+    // One wasm module runs on either CPU, so the host names it, once. A host
+    // that does not is taken for x86-64.
+    #[cfg(target_os = "wasi")]
+    {
+        static ARM64: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *crate::once_init::get_or_init(&ARM64, || {
+            crate::web_host::call(crate::web_host::HOST_ARCH, &[])
+                .is_some_and(|arch| arch == b"arm64")
+        })
+    }
+}
+
+#[inline(always)]
+fn exp_v8(x: f64, fused: bool) -> f64 {
     const HALF: [f64; 2] = [0.5, -0.5];
     const O_THRESHOLD: f64 = 7.09782712893383973096e+02; // 0x40862E42 FEFA39EF
     const U_THRESHOLD: f64 = -7.45133219101941108420e+02; // 0xC0874910 D52D3051
@@ -296,9 +319,9 @@ pub extern "C" fn js_math_exp(x: f64) -> f64 {
             lo = LN2_LO[xsb];
             k = 1 - xsb as i32 - xsb as i32;
         } else {
-            k = madd(INV_LN2, x, HALF[xsb]) as i32;
+            k = madd(fused, INV_LN2, x, HALF[xsb]) as i32;
             let t = k as f64;
-            hi = madd(-t, LN2_HI[0], x); // t*ln2HI is exact here
+            hi = madd(fused, -t, LN2_HI[0], x); // t*ln2HI is exact here
             lo = t * LN2_LO[0];
         }
         x = hi - lo;
@@ -325,8 +348,14 @@ pub extern "C" fn js_math_exp(x: f64) -> f64 {
     };
     // x - t*(P1 + t*(P2 + t*(P3 + t*(P4 + t*P5)))), contracted as clang does.
     let c = madd(
+        fused,
         -t,
-        madd(t, madd(t, madd(t, madd(t, P5, P4), P3), P2), P1),
+        madd(
+            fused,
+            t,
+            madd(fused, t, madd(fused, t, madd(fused, t, P5, P4), P3), P2),
+            P1,
+        ),
         x,
     );
     if k == 0 {
@@ -344,16 +373,13 @@ pub extern "C" fn js_math_exp(x: f64) -> f64 {
 }
 
 /// `a * b + c` the way clang compiles it in V8 (`-ffp-contract=on`): one fused
-/// multiply-add on aarch64, a multiply and an add on targets without a
-/// baseline FMA. See [`js_math_exp`].
+/// multiply-add where `fused` (arm64), else a multiply and an add. Where the
+/// target has no FMA instruction `mul_add` is libm's `fma`, which is exact.
 #[inline(always)]
-fn madd(a: f64, b: f64, c: f64) -> f64 {
-    #[cfg(target_arch = "aarch64")]
-    {
+fn madd(fused: bool, a: f64, b: f64, c: f64) -> f64 {
+    if fused {
         a.mul_add(b, c)
-    }
-    #[cfg(not(target_arch = "aarch64"))]
-    {
+    } else {
         a * b + c
     }
 }
@@ -604,12 +630,15 @@ mod tests {
             ),
         ];
         for (x, arm64, x86) in split {
-            let want = if cfg!(target_arch = "aarch64") {
+            // Both paths run on every target: a wasm module picks at run time.
+            assert_eq!(exp_v8(x, true).to_bits(), arm64.to_bits(), "exp({x})");
+            assert_eq!(exp_v8(x, false).to_bits(), x86.to_bits(), "exp({x})");
+            let host = if cfg!(target_arch = "aarch64") {
                 arm64
             } else {
                 x86
             };
-            assert_eq!(js_math_exp(x).to_bits(), want.to_bits(), "exp({x})");
+            assert_eq!(js_math_exp(x).to_bits(), host.to_bits(), "exp({x})");
         }
         let common: [(f64, f64); 8] = [
             // three.js BloomNode's 22-tap Gaussian weight: libm gives ...564.

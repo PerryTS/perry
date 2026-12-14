@@ -135,6 +135,8 @@ async function run() {
     const decoders = [null, new TextDecoder(), new TextDecoder()];
     const page = browser ? createPageHost() : null;
     await page?.ready;
+    // What answers the program's requests: the page, or Node.
+    const answers = page ?? createNodeHost();
     const environment = (page?.environment() ?? []).map(entry => new TextEncoder().encode(entry + "\0"));
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.
@@ -248,23 +250,21 @@ async function run() {
         const stdio = wasi[name];
         wasi[name] = stdio ? (fd, ...args) => (fd < 3 ? stdio : call)(fd, ...args) : call;
     }
-    if (page) {
-        const { fd_read, fd_write } = wasi;
-        wasi.fd_write = (fd, iovs, count, written) => {
-            if (fd !== PAGE_FD) return fd_write(fd, iovs, count, written);
-            const request = new Uint8Array(chunks(iovs, count).flatMap(data => [...data]));
-            page.write(request);
-            memory().setUint32(written, request.length, true);
-            return 0;
-        };
-        wasi.fd_read = (fd, iovs, count, written) => {
-            if (fd !== PAGE_FD) return fd_read(fd, iovs, count, written);
-            let total = 0;
-            for (const into of chunks(iovs, count)) total += page.read(into);
-            memory().setUint32(written, total, true);
-            return 0;
-        };
-    }
+    const { fd_read, fd_write } = wasi;
+    wasi.fd_write = (fd, iovs, count, written) => {
+        if (fd !== PAGE_FD) return fd_write(fd, iovs, count, written);
+        const request = new Uint8Array(chunks(iovs, count).flatMap(data => [...data]));
+        if (!answers.write(request)) return BADF;
+        memory().setUint32(written, request.length, true);
+        return 0;
+    };
+    wasi.fd_read = (fd, iovs, count, written) => {
+        if (fd !== PAGE_FD) return fd_read(fd, iovs, count, written);
+        let total = 0;
+        for (const into of chunks(iovs, count)) total += answers.read(into);
+        memory().setUint32(written, total, true);
+        return 0;
+    };
     const dom = browser && typeof createPerryDomSession === "function"
         ? createPerryDomSession(() => instance.exports, page) : null;
     const declared = [];

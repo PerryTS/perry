@@ -1,12 +1,37 @@
 
-// What only a browser page can answer (`perry_runtime::web_host`): the program writes
+// What the program asks its host (`perry_runtime::web_host`): the program writes
 // a request to one descriptor and reads the reply from it.
 const PAGE_FD = 0x70657272;
+
+// `answer` returns a request's reply, or null when this host does not serve it.
+// The program then reads the reply in pieces.
+function replyChannel(answer) {
+    let reply = new Uint8Array(0);
+    return {
+        write(request) {
+            const data = answer(request);
+            if (data) reply = data;
+            return Boolean(data);
+        },
+        read(into) {
+            const n = Math.min(into.length, reply.length);
+            into.set(reply.subarray(0, n));
+            reply = reply.subarray(n);
+            return n;
+        },
+    };
+}
+
+// Node has no page; it only names its CPU. Every other request is refused, as on
+// a host with no channel at all.
+function createNodeHost() {
+    return replyChannel(request => request[0] === 18 ? new TextEncoder().encode(process.arch) : null);
+}
 
 function createPageHost() {
     const encoder = new TextEncoder(), decoder = new TextDecoder();
     const requests = new Map();
-    let events = [], waiting = [], reply = new Uint8Array(0);
+    let events = [], waiting = [];
 
     const u32 = n => new Uint8Array([n, n >>> 8, n >>> 16, n >>> 24]);
     const string = value => {
@@ -116,10 +141,15 @@ function createPageHost() {
         else Notification.requestPermission().then(permission => permission === "granted" && show());
     }
 
-    // Only Android browsers name a model, and only asynchronously: ask up front.
-    let model = "";
-    const ready = navigator.userAgentData?.getHighEntropyValues?.(["model"])
-        .then(values => { model = values.model; }, () => {});
+    // Only Android browsers name a model and only Chromium names the CPU, both
+    // asynchronously: ask up front.
+    let model = "", arch = "";
+    const ready = navigator.userAgentData?.getHighEntropyValues?.(["model", "architecture", "bitness"])
+        .then(values => {
+            model = values.model;
+            // Named as Node's `process.arch` does.
+            if (values.architecture === "arm" && values.bitness === "64") arch = "arm64";
+        }, () => {});
     const audio = createPageAudio({ emit: (listener, event) => host.emit?.(listener, event) });
 
     const operations = {
@@ -148,6 +178,7 @@ function createPageHost() {
         14: notify,
         15: () => encoder.encode(navigator.language),
         16: () => encoder.encode(model || navigator.userAgentData?.platform || navigator.platform),
+        18: () => encoder.encode(arch),
         17: data => encoder.encode(audio.ask(decoder.decode(data))),
         18: () => audio.recorded(),
     };
@@ -159,15 +190,7 @@ function createPageHost() {
             "TZ=" + Intl.DateTimeFormat().resolvedOptions().timeZone,
             "LANG=" + navigator.language,
         ],
-        write(request) {
-            reply = operations[request[0]]?.(request.subarray(1)) ?? new Uint8Array(0);
-        },
-        read(into) {
-            const n = Math.min(into.length, reply.length);
-            into.set(reply.subarray(0, n));
-            reply = reply.subarray(n);
-            return n;
-        },
+        ...replyChannel(request => operations[request[0]]?.(request.subarray(1)) ?? new Uint8Array(0)),
         pending: () => requests.size > 0 || events.length > 0,
         queued: () => events.length > 0,
         arrival: () => new Promise(resolve => waiting.push(resolve)),
