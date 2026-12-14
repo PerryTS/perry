@@ -253,7 +253,7 @@ pub(crate) unsafe fn birth_seed_nodes(rows: &[crate::codegen_abi::PerryTrieNodeI
 }
 
 impl CanonicalTable {
-    fn birth_image_nodes(&mut self, rows: &[crate::codegen_abi::PerryTrieNodeImageV2]) -> bool {
+    pub(super) fn birth_image_nodes(&mut self, rows: &[crate::codegen_abi::PerryTrieNodeImageV2]) -> bool {
         if self.nodes.len() != 1 || self.free != NO_NODE || !self.edges.is_empty() {
             return false;
         }
@@ -285,7 +285,7 @@ impl CanonicalTable {
             let next = if skip_edge {
                 NO_NODE
             } else {
-                let head = self.edges.entry((parent, row.edge_hash)).or_insert(NO_NODE);
+                let head = self.edges.head_mut((parent, row.edge_hash));
                 std::mem::replace(head, id)
             };
             self.nodes.push(Node {
