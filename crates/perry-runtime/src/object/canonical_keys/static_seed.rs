@@ -30,14 +30,7 @@ pub(crate) unsafe fn from_static_layout(
     }) {
         return None;
     }
-    let token = |key: &PerryLayoutKey| {
-        u64::from(key.attrs)
-            | if mapped {
-                (u64::from(key.slot) + 1) << 8
-            } else {
-                0
-            }
-    };
+    let token = |key: &PerryLayoutKey| edge_entry(key.attrs, key.slot, mapped);
     let count = keys.len() as u32;
     let fresh = crate::object::key_attrs::alloc_canonical_key_list(
         count,
@@ -144,12 +137,7 @@ pub(crate) unsafe fn link_image_list(
         if *slots.add(i) != expected {
             return None;
         }
-        let entry = u64::from(key.attrs)
-            | if mapped {
-                (u64::from(key.slot) + 1) << 8
-            } else {
-                0
-            };
+        let entry = edge_entry(key.attrs, key.slot, mapped);
         if crate::object::key_attrs::token_of_word(crate::object::key_attrs::key_word(
             cell, i as u32,
         )) != entry
@@ -164,12 +152,7 @@ pub(crate) unsafe fn link_image_list(
             let mut missing = false;
             for (i, key) in keys.iter().enumerate() {
                 let atom = &*key.atom;
-                let entry = u64::from(key.attrs)
-                    | if mapped {
-                        (u64::from(key.slot) + 1) << 8
-                    } else {
-                        0
-                    };
+                let entry = edge_entry(key.attrs, key.slot, mapped);
                 let appended = if atom.kind == crate::codegen_abi::ATOM_KIND_STRING {
                     Appended::Key(atom.string)
                 } else {

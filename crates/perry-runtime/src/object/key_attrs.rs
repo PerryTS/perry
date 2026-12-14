@@ -118,6 +118,8 @@ pub(crate) const SUMMARY_KEY_BITS: u8 = SUMMARY_ACCESSOR
     | SUMMARY_NON_CONFIGURABLE
     | SUMMARY_PRIVATE
     | SUMMARY_HOLES;
+// The driver folds an attributed list's summary with perry-abi's reader.
+const _: () = assert!(SUMMARY_KEY_BITS == perry_abi::facts::SUMMARY_KEY_BITS);
 /// Attribute-word bit, not a shape summary bit: some key up to here keeps a
 /// storage slot other than its position. Such a list comes from a layout
 /// descriptor whose slots are a permutation of its key positions. A key
@@ -560,7 +562,13 @@ pub(crate) unsafe fn keys_summary(keys: *const ArrayHeader, count: u32) -> u8 {
     if attrs.is_null() {
         return 0;
     }
-    prefix_word(attrs, count).summary & SUMMARY_KEY_BITS
+    let (w, len) = words(attrs);
+    let last = (count as usize).min(len);
+    if last == 0 {
+        0
+    } else {
+        perry_abi::facts::attribute_word_summary(*w.add(last - 1))
+    }
 }
 
 /// Does some key among the first `count` keep its own storage slot? Such a
