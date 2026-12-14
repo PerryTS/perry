@@ -551,6 +551,7 @@ pub extern "C" fn js_yoga_calculate_layout(
     // closure resolves each one from the handle at measure time. The tree is
     // taken out of its cell for the pass so measure callbacks (which re-enter
     // JS and may call yoga functions) never see a held borrow.
+    let avail = available(width, height);
     let Some((mut taffy, pending)) = with_tree_store(|store| {
         if store.in_layout {
             return None;
@@ -559,23 +560,76 @@ pub extern "C" fn js_yoga_calculate_layout(
         let tree = store.tree.take().unwrap_or_else(TaffyTree::new);
         Some((tree, std::mem::take(&mut store.pending_remove)))
     }) else {
-        // A measure callback re-entered `calculateLayout`; the outer pass owns the tree.
-        return f64::from_bits(TAG_UNDEFINED);
+        // A measure callback re-entered `calculateLayout`; the outer pass owns
+        // the persistent tree, so this pass lays out on a throwaway one.
+        return nested_layout(root_id, avail);
     };
     for tid in pending {
         let _ = taffy.remove(tid);
     }
 
     let built = with_nodes(|m| sync_taffy(m, &mut taffy, root_id));
-    let root_taffy = match built {
-        Some(id) => id,
-        None => {
-            return_tree(taffy);
-            return f64::from_bits(TAG_UNDEFINED);
-        }
+    let Some(root_taffy) = built else {
+        return_tree(taffy);
+        return f64::from_bits(TAG_UNDEFINED);
     };
 
-    let avail = Size {
+    // A throw out of a measure callback abandons the solver's frames without
+    // cleanup, so the tree may be half-written: drop it and every node's id
+    // into it, hand the store back, then let the throw continue.
+    if let Err(caught) = crate::exception::catch_thrown(|| compute(&mut taffy, root_taffy, avail)) {
+        with_nodes(|m| m.values_mut().for_each(|n| n.tid = None));
+        with_tree_store(|store| store.pending_remove.clear());
+        return_tree(TaffyTree::new());
+        crate::exception::rethrow_caught(caught);
+    }
+
+    // Phase 3: write computed layouts back onto each node.
+    with_nodes(|m| {
+        store_layout(m, &taffy, root_id);
+    });
+    return_tree(taffy);
+
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Lay `root_id` out on a fresh tree that leaves every node's persistent id alone.
+fn nested_layout(root_id: u32, avail: Size<AvailableSpace>) -> f64 {
+    let mut taffy = TaffyTree::new();
+    let mut ids = HashMap::new();
+    if let Some(root) = with_nodes(|m| build_fresh(m, &mut taffy, root_id, &mut ids)) {
+        compute(&mut taffy, root, avail);
+        with_nodes(|m| {
+            for (handle, tid) in &ids {
+                if let (Some(node), Ok(l)) = (m.get_mut(handle), taffy.layout(*tid)) {
+                    node.layout = *l;
+                }
+            }
+        });
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+fn build_fresh(
+    m: &HashMap<u32, YogaNode>,
+    taffy: &mut TaffyTree<u32>,
+    handle: u32,
+    ids: &mut HashMap<u32, NodeId>,
+) -> Option<NodeId> {
+    let node = m.get(&handle)?;
+    let kids: Vec<NodeId> = node
+        .children
+        .iter()
+        .filter_map(|c| build_fresh(m, taffy, *c, ids))
+        .collect();
+    let tid = taffy.new_with_children(node.style.clone(), &kids).ok()?;
+    taffy.set_node_context(tid, Some(handle)).ok()?;
+    ids.insert(handle, tid);
+    Some(tid)
+}
+
+fn available(width: f64, height: f64) -> Size<AvailableSpace> {
+    Size {
         width: if width.is_finite() {
             AvailableSpace::Definite(width as f32)
         } else {
@@ -586,12 +640,12 @@ pub extern "C" fn js_yoga_calculate_layout(
         } else {
             AvailableSpace::MaxContent
         },
-    };
+    }
+}
 
-    let _ = taffy.compute_layout_with_measure(
-        root_taffy,
-        avail,
-        |inputs, _node_id, node_context, style| {
+fn compute(taffy: &mut TaffyTree<u32>, root: NodeId, avail: Size<AvailableSpace>) {
+    let _ =
+        taffy.compute_layout_with_measure(root, avail, |inputs, _node_id, node_context, style| {
             let handle = node_context.map(|yid| *yid);
             compute_leaf_layout(
                 inputs,
@@ -620,16 +674,7 @@ pub extern "C" fn js_yoga_calculate_layout(
                     measure_leaf(known_dims, available_space, cb)
                 },
             )
-        },
-    );
-
-    // Phase 3: write computed layouts back onto each node.
-    with_nodes(|m| {
-        store_layout(m, &taffy, root_id);
-    });
-    return_tree(taffy);
-
-    f64::from_bits(TAG_UNDEFINED)
+        });
 }
 
 fn return_tree(tree: TaffyTree<u32>) {
@@ -1050,5 +1095,18 @@ mod tests {
         js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
         assert_eq!(tree_node_count(), before - 1);
         assert_eq!(js_yoga_child_count(root), 2.0);
+    }
+
+    #[test]
+    fn a_layout_nested_in_a_pass_lays_out_its_own_root() {
+        let (outer, _) = grow_row(2);
+        js_yoga_calculate_layout(outer, f64::NAN, f64::NAN, 0.0);
+        let persistent = tree_node_count();
+        let (inner, kids) = grow_row(4);
+        with_tree_store(|store| store.in_layout = true);
+        js_yoga_calculate_layout(inner, f64::NAN, f64::NAN, 0.0);
+        with_tree_store(|store| store.in_layout = false);
+        assert_eq!(lefts(&kids), [0.0, 25.0, 50.0, 75.0]);
+        assert_eq!(tree_node_count(), persistent);
     }
 }
