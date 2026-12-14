@@ -4,11 +4,13 @@ use std::collections::HashMap;
 /// A registered class identity; method registration also publishes it here.
 pub fn is_class_id_registered(class_id: u32) -> bool {
     class_id != 0
-        && REGISTERED_CLASS_IDS
+        && (REGISTERED_CLASS_IDS
             .read()
             .ok()
             .and_then(|g| g.as_ref().map(|set| set.contains(&class_id)))
             .unwrap_or(false)
+            || super::declarations::class_declaration(class_id)
+                .is_some_and(|decl| decl.is_record()))
 }
 
 /// An unbuilt holder is a CLASS identity fact. Registration precedes
@@ -24,6 +26,28 @@ pub(super) fn publish_unbuilt_holder(class_id: u32, has_surface: bool) {
         .insert(class_id);
 }
 
+/// The string member order class `class_id`'s static record declares for
+/// `name` (instance methods only; static members keep their registrations).
+pub(crate) fn record_string_member_order(class_id: u32, is_static: bool, name: &[u8]) -> Option<u32> {
+    if is_static {
+        return None;
+    }
+    super::declarations::class_declaration(class_id)?.record_method_order(name)
+}
+
+/// A class's string member order: the run-time entry (a change: a computed
+/// key, a retirement), else its static record's.
+pub(crate) fn class_string_member_order(
+    orders: Option<&crate::object::class_image::StringMemberOrderTable>,
+    class_id: u32,
+    is_static: bool,
+    name: &[u8],
+) -> Option<u32> {
+    orders
+        .and_then(|map| crate::object::class_image::string_member_order(map, class_id, is_static, name))
+        .or_else(|| record_string_member_order(class_id, is_static, name))
+}
+
 pub(crate) fn record_class_string_member_order(
     class_id: u32,
     name: Vec<u8>,
@@ -33,6 +57,9 @@ pub(crate) fn record_class_string_member_order(
     if class_id == 0 {
         return;
     }
+    // The record's order is the entry module init used to write: the first
+    // run-time entry for the key merges with it (R-CLASS-RECORD-STATIC).
+    let declared = record_string_member_order(class_id, is_static, &name);
     let mut guard = match CLASS_STRING_MEMBER_ORDERS.write() {
         Ok(guard) => guard,
         Err(_) => return,
@@ -47,7 +74,7 @@ pub(crate) fn record_class_string_member_order(
         // A later getter/setter or duplicate method redefines the existing
         // property without moving it in [[OwnPropertyKeys]].
         .and_modify(|order| *order = (*order).min(definition_order))
-        .or_insert(definition_order);
+        .or_insert(declared.map_or(definition_order, |d| d.min(definition_order)));
     drop(guard);
 }
 
