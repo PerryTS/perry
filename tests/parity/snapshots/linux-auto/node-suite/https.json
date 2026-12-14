@@ -127,13 +127,6 @@
       "reason": "",
       "status": "parity_fail"
     },
-    "node-suite/https/server/construction-overloads": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
     "node-suite/https/server/default-state": {
       "added": "2026-11-03",
       "category": "untriaged",
@@ -142,13 +135,6 @@
       "status": "parity_fail"
     },
     "node-suite/https/server/options-validation": {
-      "added": "2026-11-03",
-      "category": "untriaged",
-      "issue": null,
-      "reason": "",
-      "status": "parity_fail"
-    },
-    "node-suite/https/test_issue_4971_tls_connect_options": {
       "added": "2026-11-03",
       "category": "untriaged",
       "issue": null,
