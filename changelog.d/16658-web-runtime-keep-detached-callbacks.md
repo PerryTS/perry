@@ -1,0 +1,1 @@
+- `--target web-runtime` keeps the callbacks of detached widgets, so `ScrollView` content swapped out and restored responds again, as on the native backends. The unused `perry_web_callback_release` export is removed.

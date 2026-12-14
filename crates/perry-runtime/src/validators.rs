@@ -360,6 +360,7 @@ unsafe fn read_arg_name(name_ptr: *const u8, name_len: u32, fallback: &str) -> S
     }
 }
 
+crate::cteval!(pure);
 /// Codegen-callable `validateString`. Throws `TypeError
 /// [ERR_INVALID_ARG_TYPE]` (`The "<name>" argument must be of type string.
 /// Received …`) when `value` is not a string; no-op otherwise.

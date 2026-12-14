@@ -3881,8 +3881,6 @@
   "language/statements/function/S13.2.2_A18_T1.js",
   "language/statements/function/S13.2.2_A18_T2.js",
   "language/statements/function/S13.2.2_A19_T7.js",
-  "language/statements/function/S13_A17_T1.js",
-  "language/statements/function/S13_A17_T2.js",
   "language/statements/function/dstr/ary-init-iter-get-err-array-prototype.js",
   "language/statements/function/dstr/dflt-ary-init-iter-get-err-array-prototype.js",
   "language/statements/generators/dstr/ary-init-iter-get-err-array-prototype.js",

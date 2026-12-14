@@ -11,6 +11,7 @@ struct ColdArgs {
     source: f64,
 }
 
+crate::cteval!(dispatch);
 /// Boxed inputs preserve exact receivers and keys. Small controls 0/2 retain
 /// claimed/typed dispatch; 4 proves an absent own slot with a signed key.
 /// A pointer control is the existing live-array guard's handle and proves an
@@ -69,6 +70,36 @@ pub unsafe extern "C" fn perry_array_read_cold_shared(
     control: u64,
 ) -> f64 {
     read_cold_entry(receiver, key, control)
+}
+
+/// The CTEVAL dispatch gate's question (runtime `cteval_gate`): can a cold
+/// element read of `receiver` run code? Not when nothing indexed sits on the
+/// default chain and the receiver is a number, a string, a plain array (no
+/// own `[[Prototype]]`, no element descriptor) or a byte view.
+pub(crate) unsafe fn cteval_read_runs_no_code(receiver: f64) -> bool {
+    if PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.load(Ordering::Relaxed) & super::INDEX_INVALIDATED != 0 {
+        return false;
+    }
+    let bits = receiver.to_bits();
+    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+        return crate::value::JSValue::from_bits(bits).is_number()
+            || bits & crate::value::TAG_MASK == crate::value::STRING_TAG;
+    }
+    let addr = (bits & crate::value::POINTER_MASK) as usize;
+    let Some(h) = crate::value::addr_class::try_read_gc_header(addr) else {
+        return false;
+    };
+    match h.obj_type {
+        crate::gc_array_type_pat!() => {
+            let arr = addr as *const ArrayHeader;
+            array_object_flags_resolved(arr) & crate::gc::GC_ARRAY_CUSTOM_PROTO == 0
+                && !array_has_element_descriptors_resolved(arr)
+        }
+        t => matches!(
+            t & !crate::codegen_abi::BYTES_TYPE_VIEW,
+            crate::gc::GC_TYPE_BUFFER_UINT8ARRAY | crate::gc::GC_TYPE_BUFFER
+        ),
+    }
 }
 
 #[cold]

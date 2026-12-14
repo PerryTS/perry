@@ -932,13 +932,26 @@ fn emit_fs_watch_error(
     });
 }
 
-fn start_promise_watcher(id: usize, state: &mut PromiseWatchState) {
-    if state.active || state.closed {
+/// Starts the backend with `PROMISE_WATCHERS` released: the WASI poller
+/// allocates and arms a timer, and both read the watcher maps.
+fn start_promise_watcher(id: usize) {
+    let Some((path, recursive)) = PROMISE_WATCHERS.with(|watchers| {
+        watchers
+            .borrow()
+            .get(&id)
+            .filter(|state| !state.active && !state.closed && state.abort_reason.is_none())
+            .map(|state| (state.path.clone(), state.recursive))
+    }) else {
         return;
-    }
+    };
     ensure_pump_registered();
-    state.backend = Some(Backend::start(id, &state.path, state.recursive));
-    state.active = true;
+    let backend = Backend::start(id, &path, recursive);
+    PROMISE_WATCHERS.with(|watchers| {
+        if let Some(state) = watchers.borrow_mut().get_mut(&id) {
+            state.backend = Some(backend);
+            state.active = true;
+        }
+    });
 }
 
 extern "C" fn watch_file_poll_impl(
@@ -1269,6 +1282,7 @@ extern "C" fn promise_watcher_next_impl(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let id = js_closure_get_capture_f64(closure, 0) as usize;
+    start_promise_watcher(id);
     let action = PROMISE_WATCHERS.with(|watchers| {
         let mut watchers = watchers.borrow_mut();
         let Some(state) = watchers.get_mut(&id) else {
@@ -1280,7 +1294,6 @@ extern "C" fn promise_watcher_next_impl(
         if state.closed {
             return PromiseNextAction::Done;
         }
-        start_promise_watcher(id, state);
         if let Some(event) = state.queue.pop_front() {
             return PromiseNextAction::Event(event, state.encoding.clone());
         }

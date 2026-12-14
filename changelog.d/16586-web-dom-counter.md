@@ -1,0 +1,1 @@
+`perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/` now builds an interactive browser counter using App, VStack, Text, Button and Rust-backed State. Serve the directory over HTTP in a browser with JSPI support.

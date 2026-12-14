@@ -62,7 +62,7 @@ fn verdict_of(pf: &ProgramFacts, key: &str) -> Verdict {
 /// No prototype was given to a runtime object: `box`'s members keep their
 /// facts.
 fn no_give(extra: &str) -> bool {
-    let pf = facts(&src(extra));
+    let pf = facts_allow_proto(&src(extra));
     ["svc", "size"]
         .iter()
         .all(|k| !matches!(verdict_of(&pf, k), Verdict::No(_)))
@@ -174,7 +174,7 @@ fn chain_reads_box(extra: &str) -> bool {
         "{extra}\nconst viaChain = (recv as any).svc; console.log(viaChain.size);"
     ));
     let at = s.find("viaChain.size").expect("marker") as u32;
-    let pf = facts(&s);
+    let pf = facts_allow_proto(&s);
     let site = pf
         .sites
         .iter()

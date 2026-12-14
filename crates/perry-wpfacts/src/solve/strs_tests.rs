@@ -150,14 +150,14 @@ fn base64_parts_avoid_quadratic_coverage() {
 fn coverage_preserves_top_empty_and_primitive_duplicate() {
     let mut m = Model::default();
     let empty = m.node_l("empty");
-    assert_eq!(m.excl_parts(empty), Some((vec![], false)));
+    assert_eq!(m.excl_parts_text(empty), Some((vec![], false)));
     m.nodes[empty as usize].prim = prim::STR;
     m.nodes[empty as usize].strs = STRS_TOP;
-    assert_eq!(m.excl_parts(empty), None);
+    assert_eq!(m.excl_parts_text(empty), None);
     let atom = m.atom("undefined");
     let duplicate = model_node(&mut m, vec![atom], prim::STR | prim::UNDEF);
     assert_eq!(
-        m.excl_parts(duplicate),
+        m.excl_parts_text(duplicate),
         Some((vec![Ok("undefined".into())], false))
     );
 }
@@ -344,4 +344,218 @@ fn named_primitive_parts_are_their_texts() {
     assert!(texts(&m, s)
         .iter()
         .all(|t| m.atom_is_mark(m.atoms.iter().position(|x| x == t).unwrap() as Atom)));
+}
+
+/// The galloping union and the chunked shared-run walk give what a merge
+/// step by step gives, on lists that share long runs and on disjoint ones.
+#[test]
+fn union_and_shared_run_match_the_step_merge() {
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    let mut next = |m: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % m
+    };
+    for round in 0..2000 {
+        let span = 1 + next(if round % 2 == 0 { 40 } else { 400 });
+        let mut a: Vec<Atom> = (0..span)
+            .filter(|_| next(3) != 0)
+            .map(|v| v as Atom)
+            .collect();
+        let b: Vec<Atom> = (0..span)
+            .filter(|_| next(5) == 0)
+            .map(|v| v as Atom)
+            .collect();
+        let mut want: Vec<Atom> = a.iter().chain(&b).copied().collect();
+        want.sort_unstable();
+        want.dedup();
+        let mut got = Vec::new();
+        let added = sorted_union_into(&a, &b, &mut got);
+        assert_eq!(got, want);
+        let hash = |v: &[Atom]| {
+            v.iter()
+                .fold(0u64, |h, &t| h.wrapping_add(crate::pts::mix(t)))
+        };
+        assert_eq!(hash(&a).wrapping_add(added), hash(&got));
+        let n = common_prefix(&a, &want);
+        let step = a.iter().zip(&want).take_while(|(p, q)| p == q).count();
+        assert_eq!(n, step);
+        a.truncate(next(a.len() as u64 + 1) as usize);
+        assert_eq!(
+            common_prefix(&a, &want),
+            a.iter().zip(&want).take_while(|(p, q)| p == q).count()
+        );
+    }
+}
+
+/// R-SUBSTR-SPAN oracle: for every receiver, operand interval pair and
+/// `undefined` mix, the span set KEY2b makes stands for exactly the
+/// substrings one per pair (ECMA-262 22.1.3.25 clamp and swap), and each
+/// reader answers on the span as on the listed set (`flat_strs`).
+#[test]
+fn substring_span_is_the_listed_set_for_every_reader() {
+    use crate::model::Iv;
+    let recvs = ["ab%o#c", "x.y:z", "q@@__perry_z", "Ab_$-9", ""];
+    let ivs: Vec<Option<(i64, i64)>> = vec![
+        None,
+        Some((-3, -1)),
+        Some((1, 1)),
+        Some((0, 2)),
+        Some((1, 3)),
+        Some((-2, 9)),
+    ];
+    let set = |v: &mut Vec<String>| {
+        v.sort();
+        v.dedup();
+    };
+    let mut cases = 0;
+    for r in recvs {
+        for &ia in &ivs {
+            for &ib in &ivs {
+                for (ua, ub) in [(false, false), (true, false), (false, true), (true, true)] {
+                    if (ia.is_none() && !ua) || (ib.is_none() && !ub) {
+                        continue;
+                    }
+                    let mut m = Model::default();
+                    let ra = m.atom(r);
+                    let recv = model_node(&mut m, vec![ra], prim::STR);
+                    let len = r.len() as i64;
+                    let mk =
+                        |m: &mut Model, iv: Option<(i64, i64)>, u: bool, name: &'static str| {
+                            let n = m.node_l(name);
+                            let mut p = 0;
+                            if let Some((lo, hi)) = iv {
+                                p |= prim::NUM;
+                                m.nodes[n as usize].range = Iv::int(lo, hi);
+                            }
+                            if u {
+                                p |= prim::UNDEF;
+                            }
+                            m.nodes[n as usize].prim = p;
+                            n
+                        };
+                    let start = mk(&mut m, ia, ua, "start");
+                    let end = mk(&mut m, ib, ub, "end");
+                    // The listed set, one substring per pair.
+                    let vals = |iv: Option<(i64, i64)>, u: bool, d: i64| {
+                        let mut v: Vec<i64> = Vec::new();
+                        if u {
+                            v.push(d);
+                        }
+                        if let Some((lo, hi)) = iv {
+                            v.extend(lo.clamp(0, len)..=hi.clamp(0, len));
+                        }
+                        v
+                    };
+                    let mut want = Vec::new();
+                    let mut top = false;
+                    for x in vals(ia, ua, 0) {
+                        for y in vals(ib, ub, len) {
+                            let t = &r[x.min(y) as usize..x.max(y) as usize];
+                            if perry_hir::realm_manifest::representable_string_literal(t) {
+                                want.push(t.to_string());
+                            } else {
+                                top = true;
+                            }
+                        }
+                    }
+                    set(&mut want);
+                    let dst = m.node_l("substring-result");
+                    m.str_substring(dst, recv, start, end);
+                    let got = m.nodes[dst as usize].strs;
+                    cases += 1;
+                    if top {
+                        assert_eq!(got, STRS_ALL, "{r:?} {ia:?}/{ua} {ib:?}/{ub}");
+                        continue;
+                    }
+                    let flat = m.flat_strs(got);
+                    assert_eq!(texts(&m, flat), want, "{r:?} {ia:?}/{ua} {ib:?}/{ub}");
+                    assert_eq!(flat & STRS_RUN, got & STRS_RUN);
+                    let fl = model_node(&mut m, vec![], prim::STR);
+                    m.nodes[fl as usize].strs = flat;
+                    // Membership and containment.
+                    let mut probes: Vec<String> = Vec::new();
+                    for i in 0..=r.len() {
+                        for j in i..=r.len() {
+                            probes.push(r[i..j].to_string());
+                        }
+                    }
+                    probes.extend(["zz", "prototype", "%", "%o", "."].map(String::from));
+                    for p in &probes {
+                        assert_eq!(
+                            m.strs_can_spell(got, p),
+                            want.contains(p),
+                            "{r:?} spell {p:?}"
+                        );
+                    }
+                    let (s1, s2) = (m.suffix_strs(dst), m.suffix_strs(fl));
+                    assert_eq!(s1.is_none(), s2.is_none(), "{r:?} M4");
+                    if let (Some(s1), Some(s2)) = (s1, s2) {
+                        for p in &probes {
+                            let q = format!("Q{p}");
+                            assert_eq!(
+                                m.strs_can_spell(s1, &q),
+                                m.strs_can_spell(s2, &q),
+                                "{r:?} M4 {q:?}"
+                            );
+                        }
+                    }
+                    assert_eq!(m.may_hold_percent(dst), m.may_hold_percent(fl), "{r:?} %");
+                    assert_eq!(m.may_hold_pct_o(dst), m.may_hold_pct_o(fl), "{r:?} %o");
+                    assert_eq!(m.strs_any(got), m.strs_any(flat));
+                    assert_eq!(m.const_str_key(dst), m.const_str_key(fl));
+                    // K7, the case maps and `+` give the same set.
+                    let (k1, k2) = (m.infix_strs(dst), m.infix_strs(fl));
+                    assert_eq!(k1, k2, "{r:?} {ia:?}/{ua} {ib:?}/{ub} K7");
+                    for upper in [false, true] {
+                        let c1 = m.case_map_strs(dst, upper);
+                        let c2 = m.case_map_strs(fl, upper);
+                        let (c1, c2) = (m.flat_strs(c1), m.flat_strs(c2));
+                        assert_eq!(texts(&m, c1), texts(&m, c2), "{r:?} case {upper}");
+                    }
+                    let k = m.atom("k");
+                    let kn = model_node(&mut m, vec![k], prim::STR);
+                    for (l, rr, l2, r2) in
+                        [(dst, kn, fl, kn), (kn, dst, kn, fl), (dst, dst, fl, fl)]
+                    {
+                        let (p1, g1) = m.plus_strs(l, rr);
+                        let (p2, g2) = m.plus_strs(l2, r2);
+                        let (p1, p2) = (m.flat_strs(p1), m.flat_strs(p2));
+                        assert_eq!(g1, g2);
+                        if p1 < STRS_SET0 || p2 < STRS_SET0 {
+                            assert_eq!(p1, p2, "{r:?} plus");
+                        } else {
+                            assert_eq!(texts(&m, p1), texts(&m, p2), "{r:?} plus");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(cases > 300, "{cases}");
+}
+
+/// The 4-line AWFY fixture's step: a counter start over a long constant
+/// gives one span, no listed substring.
+#[test]
+fn substring_of_a_long_constant_by_a_counter_is_one_entry() {
+    use crate::model::Iv;
+    let mut m = Model::default();
+    let long = "{\"ab\":[1,\"x\"],\"c\":true}".repeat(1000);
+    let ra = m.atom(&long);
+    let recv = model_node(&mut m, vec![ra], prim::STR);
+    let (start, end) = (m.node_l("start"), m.node_l("end"));
+    for (n, lo) in [(start, -1), (end, 0)] {
+        m.nodes[n as usize].prim = prim::NUM;
+        m.nodes[n as usize].range = Iv::int(lo, 1_i64 << 40);
+    }
+    let atoms = m.atoms.len();
+    let dst = m.node_l("substring-result");
+    m.str_substring(dst, recv, start, end);
+    let got = m.nodes[dst as usize].strs;
+    assert_eq!(m.str_atoms(got).len(), 1);
+    assert_eq!(m.atoms.len(), atoms + 1);
+    assert!(m.strs_can_spell(got, "\"x\""));
+    assert!(!m.strs_can_spell(got, "\"y\""));
 }

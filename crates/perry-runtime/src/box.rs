@@ -31,7 +31,7 @@ enum Extra {
 #[cold]
 #[inline(never)]
 fn warn_invalid_box(count: &AtomicU64, accessor: &str, ptr: usize, extra: Extra) {
-    if !crate::raw_stderr::env_is_set(c"PERRY_DEBUG") {
+    if !cfg!(perry_diagnostics) || !crate::raw_stderr::env_is_set(c"PERRY_DEBUG") {
         return;
     }
     let n = count.fetch_add(1, Ordering::Relaxed);

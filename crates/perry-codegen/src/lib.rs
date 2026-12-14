@@ -42,6 +42,22 @@ pub mod function_order;
 pub(crate) mod function_spool;
 pub(crate) mod gc_call_effects;
 pub mod verify_facts;
+/// DECISIONS 217 switch: `--allow-computed-proto-writes`.
+pub mod proto_guard_flag {
+    /// The environment form of `--allow-computed-proto-writes` (a build-cache
+    /// input: `compile_env`).
+    pub const ENV: &str = "PERRY_ALLOW_COMPUTED_PROTO_WRITES";
+
+    /// The user turned the computed-key `__proto__` assumption off: no
+    /// runtime guard, and the facts keep the Node treatment of a computed or
+    /// copied key `"__proto__"`.
+    pub fn allowed() -> bool {
+        matches!(
+            std::env::var(ENV).as_deref(),
+            Ok("1") | Ok("on") | Ok("true")
+        )
+    }
+}
 pub use gc_call_effects::GcEffects;
 pub mod gc_map;
 #[cfg(feature = "llvm-inprocess")]
@@ -175,7 +191,7 @@ pub use layout_desc::create_families::{
 };
 pub use proto_constants::{
     program_proto_census_key, program_shadow_writes_key, set_program_proto_census,
-    set_program_shadow_writes, ClassShadowWrites,
+    set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
 };
 // #11394: whole-program set of methods written onto a builtin prototype.
 pub use lower_call::property_get::patched_proto::{

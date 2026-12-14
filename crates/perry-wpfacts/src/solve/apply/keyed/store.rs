@@ -109,6 +109,8 @@ impl Model {
                 // key, not the one its spelling is.
                 let ks = self.nodes[n as usize].strs;
                 if !self.key_nodes.contains_key(&n) && self.const_str_key(n) {
+                    // R-SUBSTR-SPAN: each member (listed).
+                    let ks = self.flat_strs(ks);
                     for i in 0..self.str_atoms(ks).len() {
                         let a = self.str_atoms(ks)[i];
                         if self.keyed_named.insert((n, src, a)) {

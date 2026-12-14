@@ -4,40 +4,18 @@
 //! not closed: the body reach is incomplete, no body is called inactive and
 //! the solve claims no fact (it solved without what the missed body does).
 //!
-//! R-FB-WALK-SUM: the finite fallback's activation pass summarizes only the
-//! bodies generation walked. A summary of a body not walked yet is an empty
-//! snapshot: its `this` and parameters are observation nodes that apply no
-//! rule, so the `super(...)` of a derived constructor (and a call on `this`
-//! or a parameter) attached by the later walk ran in no run, and the pass
-//! left the parent constructor inactive. The lexical ancestors of such a
-//! body are not summarized either: the late walk records the closure's
-//! captures of their variables only then. R-FB-SEED: the fallback pass starts
-//! from the stopped precise pass's set (walked before the summaries, so
-//! those bodies keep theirs).
-//!
 //! R-ACT-CLOSE-ITER: a final solve over the fixed set that misses bodies
 //! solves again with them active, until it misses none (each round adds a
-//! classified key not yet active: finitely many rounds). A precise solve past
-//! its bound is not repeated: the D2 fallback replaces it, which generates
-//! every body (inactive ones inert until they run) and so cannot miss.
+//! classified key not yet active: finitely many rounds). A solve stopped at
+//! an explicit limit is not repeated: the compile fails (owner 2026-12-12).
 
 use super::*;
 
-/// Facts of `src` solved past a work bound of 1 (the finite fallback).
-fn fallback(src: &str, sabotage: Option<&str>) -> ProgramFacts {
-    fallback_at(src, sabotage, 1)
-}
-
-/// Facts of `src` solved past a work bound of `max_work`.
-fn fallback_at(src: &str, sabotage: Option<&str>, max_work: u64) -> ProgramFacts {
+/// Facts of `src` through the compile's two passes, unlimited.
+fn precise(src: &str) -> ProgramFacts {
     let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
-    let cfg = FactsConfig {
-        max_work: Some(max_work),
-        sabotage: sabotage.map(str::to_string),
-        ..FactsConfig::default()
-    };
-    two_pass(&hir, &cfg)
+    two_pass(&hir, &FactsConfig::default())
 }
 
 /// The compile's two passes: the activation pass, then the facts solve
@@ -216,60 +194,6 @@ console.log(run(new K()));
 ];
 
 #[test]
-fn fallback_activation_runs_what_super_and_this_calls_run() {
-    for (what, src, bodies) in FIXTURES {
-        let pf = fallback(src, None);
-        assert!(
-            pf.stats.widened,
-            "{what}: the fallback ran\n{}",
-            pf.dump_text()
-        );
-        assert_eq!(pf.activation_missed, Some(0), "{what}\n{}", pf.dump_text());
-        assert!(pf.body_reach.complete, "{what}: reach complete");
-        for b in *bodies {
-            assert!(
-                !inactive(&pf, src, b),
-                "{what}: {b} runs\n{}",
-                pf.dump_text()
-            );
-        }
-    }
-}
-
-/// The negative control of R-FB-WALK-SUM: the fallback activation pass with
-/// the summaries of unwalked bodies leaves the parent constructor of f3
-/// inactive; the final solve reaches it and R-ACT-CLOSED says so (with
-/// R-ACT-CLOSE-ITER off: `close-iter`).
-#[test]
-fn fallback_summaries_control_fires_the_detector() {
-    let pf = fallback(F3, Some("activation:fallback-summaries+close-iter"));
-    assert!(
-        pf.activation_missed.is_some_and(|n| n > 0),
-        "{}",
-        pf.dump_text()
-    );
-    assert!(!pf.body_reach.complete);
-    assert!(!inactive(&pf, F3, "Base::constructor"));
-    assert!(
-        pf.stats.aborted && pf.sites.is_empty(),
-        "{}",
-        pf.dump_text()
-    );
-}
-
-/// The negative control of R-ACT-CLOSED: with the summaries control and the
-/// detector off (`act-closed` names no activation path) the fallback f3
-/// calls the running parent constructor inactive.
-#[test]
-fn act_closed_control_calls_the_parent_inactive() {
-    let pf = fallback(F3, Some("activation:fallback-summaries+act-closed"));
-    assert_eq!(pf.activation_missed, Some(0));
-    assert!(inactive(&pf, F3, "Base::constructor"), "{}", pf.dump_text());
-}
-
-/// A closed set: the precise pass of f3 never misses, and its reach is
-/// complete.
-#[test]
 fn precise_f3_never_misses() {
     let module = perry_parser::parse_typescript(F3, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
@@ -281,9 +205,8 @@ fn precise_f3_never_misses() {
 /// The witness for a late closure nested in a summarized parent: the
 /// closure is walked after the summaries are built (it activates late) and
 /// writes or reads a captured variable of its parent. Its captures are
-/// recorded only when it is walked. Over a range of stop points of the
-/// precise pass (so the parent is seeded and summarized at some of them),
-/// the set stays closed and the constructors that run stay active.
+/// recorded only when it is walked. The set stays closed and the
+/// constructors that run stay active.
 #[test]
 fn late_closure_in_a_summarized_parent_stays_closed() {
     const LATE: &str = r#"
@@ -312,59 +235,24 @@ function call(k: any) { k(); }
 call(late);
 console.log(f().tag, g().tag, h().tag, cb().tag);
 "#;
-    for max_work in [1, 10, 30, 100, 300, 1000, 3000] {
-        let pf = fallback_at(LATE, None, max_work);
-        let what = format!("max_work={max_work} widened={}", pf.stats.widened);
-        assert_eq!(pf.activation_missed, Some(0), "{what}\n{}", pf.dump_text());
-        assert!(pf.body_reach.complete, "{what}");
-        for b in ["Base::constructor", "D::constructor"] {
-            assert!(
-                !inactive(&pf, LATE, b),
-                "{what}: {b} runs\n{}",
-                pf.dump_text()
-            );
-        }
+    let pf = precise(LATE);
+    assert_eq!(pf.activation_missed, Some(0), "{}", pf.dump_text());
+    assert!(pf.body_reach.complete);
+    for b in ["Base::constructor", "D::constructor"] {
+        assert!(!inactive(&pf, LATE, b), "{b} runs\n{}", pf.dump_text());
     }
 }
 
-/// R-ACT-CLOSE-ITER over the fallback activation pass with the summaries of
-/// unwalked bodies (`fallback-summaries`, the pass that misses the bodies
-/// `super()` and calls on `this` or a parameter run): the final solve adds
-/// what it reached and solves again until it reaches nothing outside the set.
-/// The facts are kept, the reach is complete, and the bodies that run are
-/// active. The rounds end (at most one per classified body).
-#[test]
-fn close_iter_solves_again_until_closed() {
-    let mut multi = Vec::new();
-    for (what, src, bodies) in FIXTURES {
-        let pf = fallback(src, Some("activation:fallback-summaries"));
-        let dump = pf.dump_text();
-        assert_eq!(pf.activation_missed, Some(0), "{what}\n{dump}");
-        assert!(pf.body_reach.complete, "{what}: reach complete\n{dump}");
-        assert!(!pf.stats.aborted, "{what}: facts kept\n{dump}");
-        assert!(
-            pf.activation_rounds >= 1 && pf.activation_rounds <= 1 + pf.body_reach.seen.len(),
-            "{what}: rounds {}\n{dump}",
-            pf.activation_rounds
-        );
-        for b in *bodies {
-            assert!(!inactive(&pf, src, b), "{what}: {b} runs\n{dump}");
-        }
-        eprintln!("close-iter {what}: rounds {}", pf.activation_rounds);
-        if pf.activation_rounds > 2 {
-            multi.push(*what);
-        }
-    }
-    // A body reached only from a missed body is missed one round later.
-    assert!(!multi.is_empty(), "a fixture needs more than two rounds");
-}
-
-/// The fixtures over the fixed fallback activation pass: the first round
-/// closes.
+/// The fixtures over the fixed activation pass: the first round closes,
+/// and the bodies that run are active.
 #[test]
 fn close_iter_one_round_when_closed() {
-    for (what, src, _) in FIXTURES {
-        let pf = fallback(src, None);
+    for (what, src, bodies) in FIXTURES {
+        let pf = precise(src);
+        assert!(pf.body_reach.complete, "{what}: reach complete");
+        for b in *bodies {
+            assert!(!inactive(&pf, src, b), "{what}: {b} runs\n{}", pf.dump_text());
+        }
         assert_eq!(pf.activation_rounds, 1, "{what}\n{}", pf.dump_text());
     }
 }
@@ -378,9 +266,8 @@ console.log(run(new K()));
 
 /// The compile's two passes with the activation pass leaving the bodies a
 /// `call` reaches inactive (sabotage `activation:call` in that pass only),
-/// and the facts solve bounded by `max_work` (`compute`: the sabotage of
-/// the facts solve).
-fn call_missed(max_work: u64, compute: Option<&str>) -> ProgramFacts {
+/// and the facts solve limited by `max_work` (`None`: unlimited).
+fn call_missed(max_work: Option<u64>) -> ProgramFacts {
     let module = perry_parser::parse_typescript(PARAM, "t.ts").expect("parses");
     let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
     let list = [("t.ts".to_string(), &hir)];
@@ -389,68 +276,31 @@ fn call_missed(max_work: u64, compute: Option<&str>) -> ProgramFacts {
         ..FactsConfig::default()
     };
     let mut given = crate::activation(&list, &pass);
-    assert!(!given.finite_fallback);
+    assert!(given.bound_error().is_none());
     given.act.as_mut().expect("a set").sabotage = None;
     let cfg = FactsConfig {
-        max_work: Some(max_work),
-        sabotage: compute.map(str::to_string),
+        max_work,
         ..FactsConfig::default()
     };
     crate::compute_with(&list, &cfg, Some(given))
 }
 
-/// A precise facts solve that misses and is past its bound (SUPA10, the
-/// supabase runner): the miss goes with that solve, and the D2 fallback that
-/// replaces it generates every body, the missed one included: it is active,
-/// nothing is missed, the facts are kept. Within the bound the rounds close
-/// the set instead. Over a range of bounds both happen.
+/// A facts solve that misses closes the set by rounds (R-ACT-CLOSE-ITER):
+/// nothing is missed, the facts are kept. Under an explicit limit it stops
+/// and names it (the compile fails; owner 2026-12-12: no D2 fallback).
 #[test]
-fn precise_miss_past_the_bound_falls_back_to_d2() {
-    let (mut abandoned, mut iterated) = (false, false);
-    let bounds = [1, 10, 100]
-        .into_iter()
-        .chain((300..1000).step_by(20))
-        .chain([3000, 100_000]);
-    for max_work in bounds {
-        let pf = call_missed(max_work, None);
-        let dump = pf.dump_text();
-        let what = format!(
-            "max_work={max_work} widened={} rounds={} abandoned={}",
-            pf.stats.widened, pf.activation_rounds, pf.missed_abandoned
-        );
-        eprintln!("d2 {what}");
-        assert_eq!(pf.activation_missed, Some(0), "{what}\n{dump}");
-        assert!(pf.body_reach.complete, "{what}\n{dump}");
-        assert!(!pf.stats.aborted, "{what}: facts kept\n{dump}");
-        for b in ["K::go", "hit"] {
-            assert!(!inactive(&pf, PARAM, b), "{what}: {b} runs\n{dump}");
-        }
-        abandoned |= pf.stats.widened && pf.missed_abandoned > 0;
-        iterated |= !pf.stats.widened && pf.activation_rounds > 1;
+fn precise_miss_closes_by_rounds_or_fails_at_a_limit() {
+    let pf = call_missed(None);
+    let dump = pf.dump_text();
+    assert_eq!(pf.activation_missed, Some(0), "{dump}");
+    assert!(pf.body_reach.complete && !pf.stats.aborted, "{dump}");
+    assert!(pf.activation_rounds > 1, "rounds {}", pf.activation_rounds);
+    assert!(pf.bound_error.is_none());
+    for b in ["K::go", "hit"] {
+        assert!(!inactive(&pf, PARAM, b), "{b} runs\n{dump}");
     }
-    assert!(abandoned, "a precise solve missed past its bound");
-    assert!(
-        iterated,
-        "a precise solve missed within its bound and closed"
-    );
-}
-
-/// The negative control of the D2 argument: a D2 fallback whose transfers
-/// activate nothing (every activation path sabotaged in the facts solve)
-/// leaves the bodies `run` reaches inert and calls them inactive; the check
-/// above catches that.
-#[test]
-fn d2_skip_control_calls_the_body_inactive() {
-    let mut seen = false;
-    for max_work in [1, 3, 10] {
-        let pf = call_missed(
-            max_work,
-            Some("activation:call+this+instance+composed+escape+accessor+for-in"),
-        );
-        if pf.stats.widened {
-            seen = true;
-            assert!(inactive(&pf, PARAM, "hit"), "{}", pf.dump_text());
-        }
-    }
-    assert!(seen, "the D2 fallback ran");
+    let cut = call_missed(Some(10));
+    assert!(cut.stats.aborted && cut.sites.is_empty());
+    let e = cut.bound_error.as_deref().unwrap_or_default();
+    assert!(e.contains("precise solve") && e.contains("PERRY_FACTS_MAX_WORK"), "{e}");
 }

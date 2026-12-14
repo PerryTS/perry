@@ -857,6 +857,7 @@ js_class_evaluation_object_with_prototype	i64	i32u,i32u,i32u,ptr,f64,f64
 js_class_evaluation_parent_prototype	f64	i32u,f64
 js_class_field_add	f64	f64,f64,f64
 js_class_field_set_fallback	void	i64,i64,i64,f64
+js_class_heritage_unborn_global	i32s	i32u,ptr,i32u
 js_class_lexical_binding_get	f64	f64
 js_class_lexical_binding_set	f64	f64,f64
 js_class_method_bind	f64	f64,ptr,usize
@@ -1185,6 +1186,11 @@ js_crypto_verify_rsa_sha256	f64	i64,i64,f64,i64
 js_crypto_x25519_keypair	ptr	
 js_crypto_x25519_shared_secret	ptr	ptr,ptr
 js_crypto_x509_new	f64	i64
+js_cteval_begin	bool	ptr,ptr,usize
+js_cteval_cut	void	ptr,usize,ptr,usize
+js_cteval_declare	void	ptr,usize
+js_cteval_enter	void	ptr
+js_cteval_run	void	ptr,ptr,usize
 js_ctor_return_override	f64	f64,f64,i32s
 js_custom_event_new	ptr	f64,f64,i32u
 js_data_view_get_direct	f64	f64,f64,f64,i32s,i32s
@@ -1813,12 +1819,14 @@ js_get_property	f64	f64,i64,i64
 js_get_string_pointer_unified	i64	f64
 js_getenv	ptr	ptr
 js_getenv_value	f64	ptr
+js_global_accessor_get	f64	i32u,i64,ptr
 js_global_assign_existing_or_throw	f64	f64,f64
 js_global_binding_probe	f64	i64,i64
 js_global_get_field_slow	f64	i64,ptr
 js_global_get_optional	f64	f64
 js_global_get_or_throw_unresolved	f64	f64
 js_global_or_console_property_by_name	f64	ptr
+js_global_unbuilt_get	f64	i32u
 js_global_update	f64	f64,f64,f64
 js_globalthis_seed_async_local_storage	void	
 js_gt	i64	i64,i64
@@ -2848,6 +2856,7 @@ js_object_alloc_class_inline_keys_stamped	ptr	i32u,i32u,i32u,ptr,i32u,i64
 js_object_alloc_class_with_keys	ptr	i32u,i32u,i32u,ptr,i32u
 js_object_alloc_fast	ptr	i32u,i32u
 js_object_alloc_fast_with_parent	ptr	i32u,i32u,i32u
+js_object_alloc_literal_key_attrs	ptr	ptr,i32u,ptr,i32u
 js_object_alloc_null_proto	ptr	i32u,i32u
 js_object_alloc_null_proto_entries	ptr	ptr,ptr,ptr,i32u
 js_object_alloc_null_proto_ordinary	ptr	i32u
@@ -2929,6 +2938,7 @@ js_object_literal_prototype_birth	f64
 js_object_literal_set_computed	f64	f64,f64,f64
 js_object_literal_set_prototype	f64	f64,f64
 js_object_literal_spread	f64	f64,f64
+js_object_literal_store_accessor	void	ptr,i32u,f64,f64
 js_object_literal_to_property_key	f64	f64
 js_object_live_slot_count	i32u	ptr
 js_object_lookup_getter	f64	f64,f64
@@ -3463,6 +3473,8 @@ js_promise_with_resolvers	ptr
 js_promise_with_resolvers_spec	f64	f64
 js_proto_constant_contract_check	void	f64,i64,i32s,i64
 js_proto_holder_contract_check	void	f64,f64,i64
+js_proto_key_guard	void	f64
+js_proto_key_guard_arm	void	
 js_proto_shadow_contract_check	void	i32s,f64,i64
 js_proxy_apply	f64	f64,f64,f64
 js_proxy_construct	f64	f64,f64,f64
@@ -3593,6 +3605,7 @@ js_reflect_is_extensible	f64	f64
 js_reflect_own_keys	f64	f64
 js_reflect_prevent_extensions	f64	f64
 js_reflect_set	f64	f64,f64,f64,f64
+js_reflect_set_literal_key	f64	f64,f64,f64,f64
 js_reflect_set_prototype_of	f64	f64,f64
 js_regexp_compile_value	f64	ptr,f64,f64
 js_regexp_construct	ptr	f64,f64
@@ -4398,8 +4411,8 @@ js_timer_validate_callback	i64	f64,i32s
 js_tls_check_server_identity	f64	f64,f64
 js_tls_client_attach_socket_prototype	void	i64
 js_tls_client_certificate	f64	i64,i32s,f64
-js_tls_client_check_identity	f64	i64,f64
-js_tls_client_check_identity_from_metadata	f64	i64
+js_tls_client_check_identity	f64	i64,f64,ptr
+js_tls_client_check_identity_from_metadata	f64	i64,ptr
 js_tls_client_is_connected	i32s	i64
 js_tls_client_preflight	i32s	f64,ptr,usize,f64
 js_tls_client_record_closed	void	i64
@@ -5584,6 +5597,32 @@ perry_string_header_abi_revision	i32u
 perry_stub_warn_ffi	void	ptr,ptr,ptr
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
+perry_ui_button_create	i64	i64,f64
+perry_ui_button_set_bordered	void	i64,f64
+perry_ui_image_create_symbol	i64	i64
+perry_ui_picker_add_item	void	i64,i64
+perry_ui_picker_create	i64	f64
+perry_ui_progressview_create	i64	
+perry_ui_scrollview_create	i64	
+perry_ui_scrollview_set_child	void	i64,i64
+perry_ui_section_create	i64	i64
+perry_ui_securefield_create	i64	i64,f64
+perry_ui_slider_create	i64	f64,f64,f64
+perry_ui_state_bind_text_numeric	void	i64,i64,i64,i64
+perry_ui_state_bind_textfield	void	i64,i64
+perry_ui_state_bind_visibility	void	i64,i64,i64
+perry_ui_state_create	i64	f64
+perry_ui_state_get	f64	i64
+perry_ui_state_on_change	void	i64,f64
+perry_ui_state_set	void	i64,f64
+perry_ui_text_set_decoration	void	i64,i64
+perry_ui_textarea_create	i64	i64,f64
+perry_ui_textfield_create	i64	i64,f64
+perry_ui_toggle_create	i64	i64,f64
+perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_height	void	i64,f64
+perry_ui_widget_set_width	void	i64,f64
+perry_ui_zstack_create	i64	
 perry_update_notify_startup	void	ptr,i32s
 perry_updater_check_headers	ptr	f64
 perry_updater_check_url	ptr	f64
@@ -5607,6 +5646,14 @@ perry_verify_facts_record_identity	i32s	f64,f64,i64,i64
 perry_verify_facts_tick	void	
 perry_vfs_read_file_v1	i32s	ptr,usize,ptr,ptr
 perry_watchos_classes_registered	void	
+perry_web_callback_invoke	i32s	i32s
+perry_web_callback_retain	i32s	f64
+perry_web_control_invoke	i32s	i32s,f64
+perry_web_dispose	void	
+perry_web_input_reserve	ptr	usize
+perry_web_loop_turn	f64	
+perry_web_state_release	i32s	i64
+perry_web_text_invoke	i32s	i32s
 perry_wpfacts_check_call	ptr	f64,i64,i64
 perry_wpfacts_check_call_miss	i32s	ptr,i64
 perry_wpfacts_check_field	i32s	f64,f64,i64,i64,i64,i32s,i32s,i32s,i32s,i64

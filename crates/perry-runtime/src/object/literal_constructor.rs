@@ -2,6 +2,7 @@
 //! still implements strict property assignment, including descriptor/prototype
 //! changes. Constant literal sites normally bypass it via a descriptor.
 
+crate::cteval!(static);
 /// `values` is an immediately consumed compiler stack buffer. Root every
 /// operand before the first assignment, since a setter may enter user code
 /// and collect. The keys address names an existing registered JSValue module root.

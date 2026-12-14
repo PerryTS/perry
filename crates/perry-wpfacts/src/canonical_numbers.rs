@@ -83,7 +83,7 @@ pub(crate) fn collect(
     for (mi, offset, n) in nodes {
         let node = &g.m.nodes[n as usize];
         let h = held.entry((mi, offset)).or_insert((0, 0));
-        if !node.dropped && node.prim == 0 && node.pts.is_empty() {
+        if !node.dropped() && node.prim == 0 && node.pts.is_empty() {
             h.1 += 1;
             continue;
         }

@@ -353,7 +353,7 @@ pub(super) fn solve_counters(m: &model::Model) -> Vec<String> {
         m.index_slot_merges
     )];
     // NATIVE-SITE: nodes the widened builtin runs share, and those of a run.
-    let shared = m.nodes.iter().filter(|n| n.native_shared);
+    let shared = m.nodes.iter().filter(|n| n.native_shared());
     let framed = shared.clone().filter(|n| n.frame != 0).count();
     v.push(format!(
         "# native-site shared={} framed={}",

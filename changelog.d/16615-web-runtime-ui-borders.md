@@ -1,0 +1,1 @@
+`--target web-runtime` supports `widgetSetBorderColor`, `widgetSetBorderWidth`, `widgetSetOpacity`, `widgetSetEnabled` and `widgetSetTooltip`, sharing the DOM implementations with the legacy web backend.

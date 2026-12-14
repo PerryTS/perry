@@ -202,7 +202,7 @@ impl Model {
             for i in 0..self.funcs[f].params.len() {
                 let p = self.funcs[f].params[i];
                 if p != NO_NODE {
-                    self.nodes[p as usize].param = true;
+                    self.nodes[p as usize].set_param(true);
                     self.param_at.insert(p, (f as FnIdx, i as u32));
                 }
             }

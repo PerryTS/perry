@@ -9,11 +9,6 @@ unsafe extern "C" {
     fn js_get_string_pointer_unified(value: f64) -> *const u8;
 }
 
-/// Safe wrapper for js_get_string_pointer_unified callable from other modules.
-pub fn js_get_string_pointer_unified_safe(value: f64) -> *const u8 {
-    unsafe { js_get_string_pointer_unified(value) }
-}
-
 use perry_ffi::copy_string_from_raw as str_from_header;
 
 fn prefs_path() -> PathBuf {

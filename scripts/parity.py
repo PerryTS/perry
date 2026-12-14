@@ -2,9 +2,9 @@
 """Run Perry's program cases against Node and gate them on per-subject snapshots.
 
     parity.py run [SELECTOR ...] [--suite test-files|node-suite|all] [--filter S]
-                  [--shard N/M] [--jobs N] [--mode fast|auto|web] [--update]
+                  [--shard N/M] [--jobs N] [--mode fast|auto|web|web-runtime] [--update]
                   [--report PATH] [--unpinned-oracle]
-    parity.py accept REPORT [REPORT ...] [--mode fast|auto|web] [--platform P]
+    parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-runtime] [--platform P]
 
 Runnable formats are .ts, .cts, .mts and test_*.cjs in every root. Keep the
 extension to preserve Node's module mode; case ids omit TS-family suffixes
@@ -18,6 +18,8 @@ profile of scripts/parity_normalize.py.
 
 `--mode web` compiles with `--target web` and runs the emitted page under Node
 through scripts/parity_web_host.cjs; it links no native archive.
+`--mode web-runtime` compiles a page directory with `--target web-runtime`
+and runs its generated perry-host.js under Node against the WASIP1 module.
 
 A subject's snapshot, tests/parity/snapshots/<platform>-<mode>/<subject>.json,
 lists its cases that do not pass; an unlisted case must pass. The check runs
@@ -54,7 +56,7 @@ SCRIPTS = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 
-MODES = ("fast", "auto", "web")
+MODES = ("fast", "auto", "web", "web-runtime")
 STATUSES = ("pass", "parity_fail", "compile_fail", "crash", "node_fail", "skipped")
 TRIAGE_FIELDS = ("issue", "added", "category", "reason")
 # One 30s run budget for every case: cases share the machine with parallel
@@ -326,19 +328,28 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
         env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
         if name.startswith("test_parity_") or cid.startswith("node-suite/"):
             env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
-        ext_routed, web = bool(EXT_ROUTED.search(text)), mode == "web"
+        ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-runtime")
         # A test-files case routed to an ext wrapper cannot be served by one
         # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
         auto = not web and name not in FORCE_NO_AUTO and (
             mode == "auto" or (ext_routed and not cid.startswith("node-suite/")))
         if not auto:
             env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
-        flags, target = [], ["--target", "web"] if web else []
-        if not web and re.match(r"node-suite/[^/]+/.*(webassembly|wasm)", cid):
-            flags.append("--enable-wasm-runtime")
+        flags, target = [], ["--target", mode] if web else []
         budget = compile_budget(name, text, auto, ext_routed)
-        binary = work / ("case.html" if web else f"case{EXE}")
-        compile_line = [ctx["perry"], *compile_cmd, *flags, str(source), *target, "-o", str(binary)]
+        if mode == "web-runtime":
+            flags.append("--no-cache")
+            output = work / "page"
+            program = [ctx["node"], str(output / "perry-host.js")]
+        elif mode == "web":
+            output = work / "case.html"
+            program = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs"), str(output)]
+        else:
+            if re.match(r"node-suite/[^/]+/.*(webassembly|wasm)", cid):
+                flags.append("--enable-wasm-runtime")
+            output = work / f"case{EXE}"
+            program = [str(output)]
+        compile_line = [ctx["perry"], *compile_cmd, *flags, str(source), *target, "-o", str(output)]
         code = run(compile_line, budget, root, env, work / "compile")
         if code != 0 and not web and "perry-jsruntime" in read_capped(work / "compile"):
             compile_line.insert(-3, "--enable-js-runtime")
@@ -351,9 +362,11 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
             return "compile_fail", "compile error" + tail
 
         run_env = {**base, "PERRY_STUB_DIAG": "off", **hdr["env"]}
+        if mode == "web-runtime" and not WINDOWS:
+            # Without a grant the host keeps files in memory; cases read the tree.
+            run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
-        host = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs")] if web else []
-        perry_exit = run([*prefix, *host, str(binary), *hdr["argv"]], RUN_TIMEOUT, root, run_env,
+        perry_exit = run([*prefix, *program, *hdr["argv"]], RUN_TIMEOUT, root, run_env,
                          work / "perry")
         perry_out = read_capped(work / "perry")
         if perry_exit == 125 and FORK_CAP_FAILED in perry_out:
@@ -653,7 +666,8 @@ def main(argv=None, root: Path = ROOT) -> int:
     run_p.add_argument("--filter", action="append")
     run_p.add_argument("--shard")
     run_p.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-    run_p.add_argument("--mode", choices=MODES, default="fast")
+    run_p.add_argument("--mode", choices=MODES, default="fast",
+                       help="web runs the legacy HTML host; web-runtime runs the generated WASIP1 host under Node")
     run_p.add_argument("--update", action="store_true")
     run_p.add_argument("--report", default=str(root / "tests/parity" / "reports" / "latest.json"))
     run_p.add_argument("--unpinned-oracle", action="store_true")

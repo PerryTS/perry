@@ -12,8 +12,26 @@ use anyhow::Result;
 use perry_base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use perry_hir::ir::Module;
 
-/// Embedded WASM runtime JavaScript (bridge between WASM and browser APIs)
-const WASM_RUNTIME_JS: &str = include_str!("wasm_runtime.js");
+/// DOM widgets shared with the web-runtime loader, without legacy value or state handling.
+pub const UI_DOM_JS: &str = include_str!("ui_dom.js");
+
+// Keep the legacy script's initialization order and bytes, including before minification.
+static WASM_RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    const MARKER: &str = "// @dom ";
+    let mut sections = UI_DOM_JS.split(MARKER).skip(1);
+    let mut runtime = include_str!("wasm_runtime.js").split(MARKER);
+    let mut js = runtime.next().unwrap().to_owned();
+    for slot in runtime {
+        let (name, rest) = slot.split_once('\n').unwrap();
+        let section = sections.next().expect("missing ui_dom.js section");
+        let (key, body) = section.split_once('\n').unwrap();
+        assert_eq!(name, key, "mismatched ui_dom.js section");
+        js.push_str(body);
+        js.push_str(rest);
+    }
+    assert!(sections.next().is_none(), "unused ui_dom.js section");
+    js
+});
 
 /// Compile multiple HIR modules into a self-contained HTML file with embedded WASM.
 pub fn compile_modules_to_wasm_html(
@@ -25,7 +43,7 @@ pub fn compile_modules_to_wasm_html(
     let wasm_b64 = BASE64.encode(&output.wasm_bytes);
 
     let runtime_js = if minify {
-        perry_codegen_js::minify::minify_js(WASM_RUNTIME_JS)
+        perry_codegen_js::minify::minify_js(&WASM_RUNTIME_JS)
     } else {
         WASM_RUNTIME_JS.to_string()
     };

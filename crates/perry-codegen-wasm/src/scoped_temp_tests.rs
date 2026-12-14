@@ -26,7 +26,7 @@ await bootPerryWasm("{b64}");
 await new Promise(resolve => setImmediate(resolve));
 }})().catch(e => {{ console.error(e); process.exitCode = 1; }});
 "#,
-        runtime = WASM_RUNTIME_JS,
+        runtime = WASM_RUNTIME_JS.as_str(),
         async_js = output.async_js
     );
     let mut child = Command::new("node")

@@ -7,6 +7,10 @@ use perry_ffi::turnloop_net as tl;
 use perry_ffi::{JsValue, TransientRootScope};
 use std::collections::VecDeque;
 
+unsafe extern "C" {
+    fn js_is_truthy(value: f64) -> i32;
+}
+
 impl p::TlsSessionOps for crate::turnloop_tls::TlsSession {
     fn retained_bytes(&self) -> usize {
         Self::retained_bytes(self)
@@ -59,11 +63,82 @@ impl p::TlsAcceptor for ServerTls {
 }
 
 /// The client socket's `checkServerIdentity`, run once the handshake is done.
-fn check_peer_identity(owner: f64) -> f64 {
+/// An HTTPS request ran it before dialling and left only its refusal.
+fn check_peer_identity(owner: f64) -> Result<f64, f64> {
     unsafe extern "C" {
-        fn js_tls_client_check_identity_from_metadata(owner: i64) -> f64;
+        fn js_tls_client_check_identity_from_metadata(owner: i64, threw: &mut i32) -> f64;
     }
-    unsafe { js_tls_client_check_identity_from_metadata(p::raw_owner(owner)) }
+    let scope = TransientRootScope::enter();
+    let owner = scope.root_nanbox(owner);
+    let state = scope.root_nanbox(socket::state(owner.get()));
+    let refusal = scope.root_nanbox(p::record_get(state.get(), "identityRefusal"));
+    if !JsValue::from_bits(refusal.get().to_bits()).is_undefined() {
+        p::record_set(state.get(), "identityRefusal", p::undefined());
+        return Ok(refusal.get());
+    }
+    let mut threw = 0;
+    let result = unsafe {
+        js_tls_client_check_identity_from_metadata(p::raw_owner(owner.get()), &mut threw)
+    };
+    if threw != 0 {
+        Err(result)
+    } else {
+        Ok(result)
+    }
+}
+
+/// `socket.authorizationError` of a peer `checkServerIdentity` refused: Node's
+/// `verifyError.code || verifyError.message`. A chain that already failed
+/// keeps its own error.
+fn record_refusal(owner: f64, refusal: f64) {
+    let scope = TransientRootScope::enter();
+    let refusal = scope.root_nanbox(refusal);
+    let state = scope.root_nanbox(socket::state(owner));
+    let code = p::own_get(refusal.get(), "code");
+    let reason = if unsafe { js_is_truthy(code) } != 0 {
+        code
+    } else {
+        p::own_get(refusal.get(), "message")
+    };
+    p::record_set(state.get(), "authorizationError", reason);
+    p::record_set(
+        state.get(),
+        "authorized",
+        f64::from_bits(JsValue::FALSE.bits()),
+    );
+}
+
+/// Write `output`, then a requested shutdown. False when the socket failed.
+fn transmit(
+    owner: f64,
+    link: OwnerLink,
+    snapshot: &tl::HandleSnapshot,
+    output: &[u8],
+    end: Option<u64>,
+    closing: bool,
+) -> bool {
+    let sent = unsafe {
+        let Ok(core) = p::socket_core(link) else {
+            return false;
+        };
+        if !tl::link_handle_matches(&mut *core, link, snapshot) {
+            return false;
+        }
+        let written = if output.is_empty() {
+            Ok(())
+        } else {
+            tl::link_write(&mut *core, link, output, 0).map(drop)
+        };
+        written.and_then(|()| match end {
+            Some(user) => tl::link_shutdown(&mut *core, link, user).map(drop),
+            None => Ok(()),
+        })
+    };
+    if let Err(error) = sent {
+        fail(owner, &error.message(), closing);
+        return false;
+    }
+    true
 }
 
 fn attach_tls_prototype(owner: f64) {
@@ -142,6 +217,8 @@ pub(crate) fn install_client_config(
             pending: VecDeque::new(),
             pending_shutdown: None,
             secure_emitted: false,
+            verifying: false,
+            held: Vec::new(),
             closing: false,
             server: false,
         }));
@@ -182,6 +259,8 @@ pub(crate) fn install_server(
             pending: VecDeque::new(),
             pending_shutdown: None,
             secure_emitted: false,
+            verifying: false,
+            held: Vec::new(),
             closing: false,
             server: true,
         }));
@@ -416,6 +495,20 @@ pub(crate) fn wrote(owner: f64, len: usize) {
     }
 }
 
+/// What may go to the transport now: the withheld ciphertext and the shutdown
+/// that follows it, or nothing while the peer's identity is being checked.
+fn released(layer: &mut TlsLayer) -> (Vec<u8>, Option<u64>) {
+    if layer.verifying {
+        return (Vec::new(), None);
+    }
+    let end = if layer.session.close_sent() {
+        layer.pending_shutdown.take()
+    } else {
+        None
+    };
+    (std::mem::take(&mut layer.held), end)
+}
+
 /// Complete every native borrow before publishing facts or emitting JS.
 fn drive(owner: f64) {
     let scope = TransientRootScope::enter();
@@ -440,11 +533,6 @@ fn drive(owner: f64) {
                     write.mark = Some(layer.cipher_written);
                 }
             }
-            let end = if layer.session.close_sent() {
-                layer.pending_shutdown.take()
-            } else {
-                None
-            };
             let facts = if progress.handshake_done && !layer.secure_emitted {
                 layer.secure_emitted = true;
                 Some(layer.session.handshake_facts(
@@ -455,6 +543,11 @@ fn drive(owner: f64) {
             } else {
                 None
             };
+            layer.verifying |= facts
+                .as_ref()
+                .is_some_and(|facts| facts.check_identity.is_some());
+            layer.held.extend(output);
+            let (output, end) = released(layer);
             layer.closing |= progress.peer_closed;
             Some((
                 output,
@@ -465,39 +558,17 @@ fn drive(owner: f64) {
                 progress.peer_closed,
                 layer.session.failure().map(str::to_owned),
                 layer.closing,
+                layer.verify,
             ))
         })
     };
-    let Some((output, end, facts, server, plain, eof, failure, closing)) = driven else {
+    let Some((output, end, facts, server, plain, eof, failure, closing, verify)) = driven else {
         return;
     };
-    if !output.is_empty() {
-        if let Err(error) = unsafe {
-            let Ok(core) = p::socket_core(link) else {
-                return;
-            };
-            if !tl::link_handle_matches(&mut *core, link, &snapshot) {
-                return;
-            }
-            tl::link_write(&mut *core, link, &output, 0)
-        } {
-            fail(owner.get(), &error.message(), closing);
-            return;
-        }
-    }
-    if let Some(user) = end {
-        if let Err(error) = unsafe {
-            let Ok(core) = p::socket_core(link) else {
-                return;
-            };
-            if !tl::link_handle_matches(&mut *core, link, &snapshot) {
-                return;
-            }
-            tl::link_shutdown(&mut *core, link, user)
-        } {
-            fail(owner.get(), &error.message(), closing);
-            return;
-        }
+    if (!output.is_empty() || end.is_some())
+        && !transmit(owner.get(), link, &snapshot, &output, end, closing)
+    {
+        return;
     }
     if let Some(message) = failure {
         fail(owner.get(), &message, closing);
@@ -506,13 +577,43 @@ fn drive(owner: f64) {
     if let Some(facts) = facts {
         publish(owner.get(), &facts);
         if let Some(check_identity) = facts.check_identity {
-            let failure = scope.root_nanbox(check_identity(owner.get()));
+            let checked = check_identity(owner.get());
+            let threw = checked.is_err();
+            let refusal = scope.root_nanbox(checked.unwrap_or_else(|thrown| thrown));
+            if threw {
+                // Node raises it uncaught and never reports the socket secure.
+                events::uncaught(refusal.get());
+            }
             if !io::matches(link, &snapshot) {
                 return;
             }
-            if !JsValue::from_bits(failure.get().to_bits()).is_undefined() {
-                settle_upgrade(owner.get(), Some("TLS identity callback rejected the peer"));
-                socket::destroy(owner.get(), failure.get());
+            if threw {
+                settle_upgrade(owner.get(), Some("TLS identity callback threw"));
+                socket::destroy(owner.get(), p::undefined());
+                return;
+            }
+            // Node's `if (verifyError)`: any truthy result refuses the peer.
+            if unsafe { js_is_truthy(refusal.get()) } != 0 {
+                if facts.authorized {
+                    record_refusal(owner.get(), refusal.get());
+                }
+                if verify {
+                    settle_upgrade(owner.get(), Some("TLS identity callback rejected the peer"));
+                    socket::destroy(owner.get(), refusal.get());
+                    return;
+                }
+            }
+            let (output, end) = unsafe {
+                let Some(layer) = p::socket_ptr(link)
+                    .ok()
+                    .and_then(|payload| (*payload).ext.tls.as_mut())
+                else {
+                    return;
+                };
+                layer.verifying = false;
+                released(layer)
+            };
+            if !transmit(owner.get(), link, &snapshot, &output, end, closing) {
                 return;
             }
         }

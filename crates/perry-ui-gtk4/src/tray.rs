@@ -31,9 +31,9 @@
 //! KSNI invokes `activate()` and menu-item `activate` callbacks from
 //! its own executor thread. Perry's runtime is largely thread-local —
 //! `js_closure_call0` must run on the GTK main thread where the JS heap
-//! lives. We marshal via
-//! `glib::MainContext::default().invoke(move || ...)`, identical to
-//! the location.rs pattern.
+//! lives. We marshal via `glib::idle_add_once(move || ...)`, identical
+//! to the location.rs pattern; `MainContext::invoke` would run inline on
+//! the KSNI thread while no thread owns the default context.
 //!
 //! Tested DEs
 //! ==========
@@ -172,7 +172,7 @@ impl ksni::Tray for PerryTray {
 /// to call from any thread; the call site is the KSNI executor thread.
 fn invoke_callback_on_main(callback: f64) {
     use gtk4::glib;
-    glib::MainContext::default().invoke(move || {
+    glib::idle_add_once(move || {
         let ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
         if !ptr.is_null() {
             unsafe {

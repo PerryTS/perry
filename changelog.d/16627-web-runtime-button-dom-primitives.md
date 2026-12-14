@@ -1,0 +1,1 @@
+refactor: web-runtime builds `Button` in Rust from generic DOM primitives (`perry_dom_create`, `perry_dom_set_text`, `perry_dom_listen`) behind a small host interface in `perry-runtime`'s `web_ui` module, replacing the `perry_web_button_create` host import. No user-visible change; legacy `--target web` output is unchanged.

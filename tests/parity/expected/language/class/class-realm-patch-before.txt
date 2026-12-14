@@ -1,0 +1,4 @@
+patch Cannot replace built-in member Function.prototype.toString: built-in objects are read-only in a compiled program
+static 2
+same toString true
+proto true

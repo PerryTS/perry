@@ -20,6 +20,15 @@ pub(super) fn census(ctx: &CompilationContext) -> Cow<'_, perry_hir::ProtoCensus
     Cow::Owned(census)
 }
 
+/// Install the program's census for lowering as [`census`] reads it, without
+/// copying it per module. True when an installed answer changed.
+pub(super) fn install_for_lowering(ctx: &CompilationContext) -> bool {
+    perry_hir::install_lowering_proto_census_linked(
+        &ctx.proto_census,
+        links_foreign_native_code(ctx),
+    )
+}
+
 pub(super) fn report(census: &perry_hir::ProtoCensus) {
     if std::env::var_os("PERRY_PROTO_CENSUS_REPORT").is_some() {
         eprintln!("{}", census.summary());

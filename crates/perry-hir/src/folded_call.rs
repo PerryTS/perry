@@ -851,6 +851,20 @@ pub fn folded_call(expr: &Expr) -> Option<FoldedCall<'_>> {
     Some(call)
 }
 
+/// `performance.now()` on the unshadowed global with no arguments: the one
+/// use of `performance` that names only the clock. When no module of the
+/// program reads `performance` any other way and the perf_hooks family is not
+/// linked, nothing can observe or replace the object's members, so the call is
+/// the monotonic clock (`js_performance_now`). Feature detection counts these
+/// sites and codegen lowers them from this one predicate.
+pub fn global_performance_now(callee: &Expr, args: &[Expr]) -> bool {
+    args.is_empty()
+        && matches!(callee, Expr::PropertyGet { object, property, .. }
+            if property == "now"
+                && matches!(object.as_ref(), Expr::PropertyGet { object, property, .. }
+                    if property == "performance" && matches!(object.as_ref(), Expr::GlobalGet(0))))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{folded_call, native_array_push, Receiver};

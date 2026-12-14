@@ -106,6 +106,7 @@ macro_rules! concat_parts_fixed_entry {
     )*};
 }
 
+crate::cteval!(pure: js_string_concat_parts_3, js_string_concat_parts_4);
 concat_parts_fixed_entry! {
     js_string_concat_parts_2 = 2,
     js_string_concat_parts_3 = 3,

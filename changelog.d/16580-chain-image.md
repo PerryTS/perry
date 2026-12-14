@@ -1,0 +1,1 @@
+- Builtin prototypes are filled on their declared layouts from a build-time template (R-DECL-FILL) (#16580).
