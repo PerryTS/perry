@@ -1,0 +1,1 @@
+Recursion through `arr.map` and `arr.reduce` with an arrow callback now reaches a greater depth than Node on web-runtime (about 3000 levels, up from 1000), and a greater depth than before on native builds.
