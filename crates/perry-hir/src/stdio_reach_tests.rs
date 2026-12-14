@@ -15,6 +15,7 @@ fn write_only_sites_hold_no_stream() {
         "const n = process.stdout.columns; const t = process.stdout.isTTY; console.log(n, t, process.argv.length);",
         "function f(s: string) { process.stdout.write(s); } f('x');",
         "console.log(process.platform, process.pid);",
+        "console.log(globalThis.process.platform);",
     ] {
         assert!(!reaches(source), "{source}");
     }
