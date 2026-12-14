@@ -58,6 +58,27 @@ web-runtime also builds these, following the [shared semantics](semantics.md):
   ignored), `widgetSetBackgroundGradient`, `buttonSetBordered` and
   `textSetDecoration`.
 
+It also builds the layout, widget-tree, style, animation and navigation calls:
+
+- `VStackWithInsets`, `HStackWithInsets`, `LazyVStack` and `lazyvstackUpdate`
+  (every row is rendered at once), `SplitView`, `frameSplitCreate`, `ImageFile`,
+  `imageSetSize` and `imageSetTint`.
+- `widgetAddChildAt`, `widgetRemoveChild`, `widgetReorderChild`,
+  `widgetClearChildren`, `widgetAddOverlay`, `widgetSetOverlayFrame`,
+  `widgetMatchParentWidth`/`Height`, `widgetSetHugging`, `stackSetAlignment`,
+  `stackSetDistribution`, the `scrollview` offset and scroll calls, and
+  `ForEach` over a `State`.
+- The `textSet*`, `textfieldSet*` and `buttonSet*` setters,
+  `widgetSetControlSize`, `widgetSetAccessibilityLabel`,
+  `Text(content, id)` with `setText`, and `showToast`.
+- `widgetAnimateOpacity`, `widgetAnimatePosition`, `NavStack`, `navstackPush`
+  and `navstackPop`.
+
+As on `--target web`, the appearance colour setters, `buttonSetImage`,
+`buttonSetImagePosition` and `stackSetDetachesHidden` do nothing. Unlike it,
+`ForEach` over a `State` renders its rows, and `SplitView`, `NavStack`,
+`ImageFile` and `widgetAddChildAt` work.
+
 `--target web` differs in three of them: its `ZStack` places the children side
 by side, its gradient runs left to right only for a direction of exactly `1`,
 and its fixed height can shrink. web-runtime follows the shared semantics.
@@ -91,8 +112,8 @@ separately. Rust owns State and sends updated text through
 
 ## DOM primitives
 
-web-runtime writes its Rust widgets to the DOM through imports that return
-nothing:
+web-runtime writes its Rust widgets to the DOM through these imports. Only
+`perry_dom_get_property` returns a value:
 
 | Import | Effect |
 |---|---|
@@ -101,10 +122,17 @@ nothing:
 | `perry_dom_set_attribute(node, name, value)` | Sets an HTML attribute. |
 | `perry_dom_set_style(node, name, value)` | Sets an inline CSS property; an empty value removes it. |
 | `perry_dom_listen(node, kind, listener)` | Calls callback ID `listener` on an event. Kind 0 is a click, 1 a text input (passes the value), 2 a selection change (passes the index); ID 0 fails. |
+| `perry_dom_set_property(node, name, value)`, `perry_dom_get_property(node, name)` | Writes or reads a numeric element property. |
+| `perry_dom_insert(parent, child, index)`, `perry_dom_remove(parent, child)`, `perry_dom_move(parent, from, to)`, `perry_dom_clear(parent)` | Edits the children; a section or disclosure title is not counted. |
+| `perry_dom_restack(node)` | Sizes the children again for the stack's distribution. |
+| `perry_dom_push_page(node, page)`, `perry_dom_pop_page(node)` | Swaps the children for a page and back. |
+| `perry_dom_animate(node, name, from, to, seconds)` | Transitions a style from its current value, or `from` when unset. |
+| `perry_dom_scroll_into_view(node)`, `perry_dom_toast(text)` | Scrolls to an element; queues a toast. |
 
 `node`, `kind` and `listener` are i32. `tag`, `text`, `name` and `value` are each
 a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
-Rust also appends nodes with the `perry_ui_widget_add_child` import. Rust allocates
+Rust also builds stacks and appends nodes with the `perry_ui_vstack_create`,
+`perry_ui_hstack_create` and `perry_ui_widget_add_child` imports. Rust allocates
 node IDs from 2^30 and the host stores the element in the `ui_dom.js` handle
 table, so the shared style and child functions accept these widgets too.
 

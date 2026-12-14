@@ -63,7 +63,7 @@ pub(super) fn set_text(handle: i64, ptr: i64) {
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}: {text}")));
 }
 
-pub(super) fn set_hidden(handle: i64, hidden: i64) {
+pub(crate) fn set_hidden(handle: i64, hidden: i64) {
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}: hidden={hidden}")));
     if let Some(action) = ON_HIDDEN.take() {
         action();
