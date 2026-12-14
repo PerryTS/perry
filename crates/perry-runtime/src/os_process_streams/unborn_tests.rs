@@ -2,7 +2,9 @@
 //! and births nothing; any written `write` (own, or on the prototype the
 //! stream links) is the ordinary read's.
 
-use super::super::{js_process_stdout, process_stdio_prototype_bits, string_key, STDOUT_STREAM_SINGLETON};
+use super::super::{
+    js_process_stdout, process_stdio_prototype_bits, string_key, STDOUT_STREAM_SINGLETON,
+};
 use super::{js_process_stdout_write_callee, stdout_write_is_builtin};
 
 const HOLE: u64 = crate::value::TAG_HOLE;

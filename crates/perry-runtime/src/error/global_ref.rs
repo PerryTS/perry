@@ -342,7 +342,9 @@ pub extern "C-unwind" fn js_global_accessor_get(
         AccessorGlobal::Untouched(value) => value,
         AccessorGlobal::Pair(obj, pair) => unsafe {
             match crate::object::accessor_pair::pair_of_value(pair) {
-                Some(acc) => crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined),
+                Some(acc) => {
+                    crate::object::field_get_set::call_getter(obj, acc).unwrap_or(declined)
+                }
                 None => declined,
             }
         },
@@ -414,7 +416,6 @@ fn accessor_global_slot(
         AccessorGlobal::Pair(obj, pair)
     }
 }
-
 
 /// R-PERF-NOW-UNBORN: a compiled `performance.now()` whose `performance` is
 /// the unshadowed declared accessor global (the site [`js_global_accessor_get`]

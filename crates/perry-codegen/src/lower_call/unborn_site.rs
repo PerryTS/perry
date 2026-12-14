@@ -28,7 +28,11 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 const TAG_HOLE_I64: &str = "9222246136947933200";
 
 /// One of the two sites, lowered; `None` for every other call.
-pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Result<Option<String>> {
+pub(crate) fn try_lower(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<Option<String>> {
     let Expr::PropertyGet {
         object, property, ..
     } = callee
@@ -36,10 +40,16 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Re
         return Ok(None);
     };
     match (object.as_ref(), property.as_str()) {
-        (Expr::PropertyGet { object: global, property: name, .. }, "now")
-            if args.is_empty()
-                && name == "performance"
-                && matches!(global.as_ref(), Expr::GlobalGet(_)) =>
+        (
+            Expr::PropertyGet {
+                object: global,
+                property: name,
+                ..
+            },
+            "now",
+        ) if args.is_empty()
+            && name == "performance"
+            && matches!(global.as_ref(), Expr::GlobalGet(_)) =>
         {
             lower_performance_now(ctx, callee, args)
         }
@@ -51,7 +61,11 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Re
 
 /// R-PERF-NOW-UNBORN. The hit is the runtime's answer; the miss is the
 /// ordinary call (the accessor read, the method read, the call).
-fn lower_performance_now(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Result<Option<String>> {
+fn lower_performance_now(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[Expr],
+) -> Result<Option<String>> {
     // Under a native host the entered realm's global is the host's.
     if cfg!(feature = "native-frontend-host") {
         return Ok(None);
@@ -139,7 +153,12 @@ fn lower_stdout_write(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<String> {
         Ok(ctx.block().call(
             DOUBLE,
             "js_process_stdout_write_call",
-            &[(DOUBLE, &callee), (PTR, &args_ptr), (I64, &argc), (PTR, &text)],
+            &[
+                (DOUBLE, &callee),
+                (PTR, &args_ptr),
+                (I64, &argc),
+                (PTR, &text),
+            ],
         ))
     })
 }

@@ -88,7 +88,11 @@ fn performance_now_tries_the_direct_entry_and_keeps_the_ordinary_call() {
 
 #[test]
 fn now_on_another_receiver_is_the_ordinary_call() {
-    let ir = compile(vec![Stmt::Expr(member_call(Expr::Undefined, "now", vec![]))]);
+    let ir = compile(vec![Stmt::Expr(member_call(
+        Expr::Undefined,
+        "now",
+        vec![],
+    ))]);
     assert!(!calls(build_body(&ir), "js_performance_now_site"));
     // An argument is no `performance.now()` this site answers.
     let ir = compile(vec![Stmt::Expr(member_call(

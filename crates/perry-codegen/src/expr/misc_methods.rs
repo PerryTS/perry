@@ -1478,7 +1478,11 @@ pub(crate) fn lower_process_stdout_on(
     } else {
         "js_process_stdout_on"
     };
-    let rooted_result = blk.call(DOUBLE, entry, &[(I64, &event_handle), (I64, &handler_handle)]);
+    let rooted_result = blk.call(
+        DOUBLE,
+        entry,
+        &[(I64, &event_handle), (I64, &handler_handle)],
+    );
     rooted_group.release(ctx);
     Ok(rooted_result)
 }
