@@ -249,7 +249,8 @@ fn born_performance_now_is_read_from_its_chain() {
         let performance = crate::perf_hooks::performance_namespace();
         assert!(crate::perf_hooks::performance_now_is_builtin());
         // An own `now` on the object is its read.
-        let obj = crate::value::js_nanbox_get_pointer(performance) as *mut crate::object::ObjectHeader;
+        let obj =
+            crate::value::js_nanbox_get_pointer(performance) as *mut crate::object::ObjectHeader;
         let key = crate::string::js_string_from_bytes(b"now".as_ptr(), 3);
         crate::object::js_object_set_field_by_name(obj, key, 1.0);
         assert!(!crate::perf_hooks::performance_now_is_builtin());

@@ -64,7 +64,10 @@ fn first_write(sabotaged: bool) -> (usize, usize, Vec<u8>, u64) {
             let chunk = crate::string::js_string_from_bytes(TEXT.as_ptr(), TEXT.len() as u32);
             let chunk = f64::from_bits(string_bits(chunk as usize));
             let before = (chunk.to_bits() & POINTER_MASK) as usize;
-            assert!(crate::arena::pointer_in_nursery(before), "premise: the argument is young");
+            assert!(
+                crate::arena::pointer_in_nursery(before),
+                "premise: the argument is young"
+            );
             // A minor with forced evacuation at the start of the birth moves
             // every unrooted young cell.
             let _ = &triggers;
@@ -81,7 +84,9 @@ fn first_write(sabotaged: bool) -> (usize, usize, Vec<u8>, u64) {
             crate::os::process_streams::unborn::SABOTAGE_UNROOTED.with(|s| s.set(false));
             assert!(stdout_born(), "the non-builtin callee births the stream");
             let ran = gc_total_collection_count() - collections;
-            let (seen, bytes) = SEEN.with(|s| s.borrow().last().cloned()).expect("the callee ran");
+            let (seen, bytes) = SEEN
+                .with(|s| s.borrow().last().cloned())
+                .expect("the callee ran");
             (before, seen, bytes, ran)
         })
         .unwrap()
@@ -92,7 +97,10 @@ fn first_write(sabotaged: bool) -> (usize, usize, Vec<u8>, u64) {
 #[test]
 fn the_first_stdout_write_survives_the_collection_inside_its_birth() {
     let (before, seen, bytes, ran) = first_write(false);
-    assert!(ran > 0, "a minor ran inside the birth (else the check is vacuous)");
+    assert!(
+        ran > 0,
+        "a minor ran inside the birth (else the check is vacuous)"
+    );
     assert_ne!(before, seen, "the argument moved during the birth");
     assert_eq!(bytes, TEXT);
 }
@@ -100,7 +108,10 @@ fn the_first_stdout_write_survives_the_collection_inside_its_birth() {
 #[test]
 fn the_unrooted_twin_of_the_first_stdout_write_goes_red() {
     let (before, seen, bytes, ran) = first_write(true);
-    assert!(ran > 0, "a minor ran inside the birth (else the twin is vacuous)");
+    assert!(
+        ran > 0,
+        "a minor ran inside the birth (else the twin is vacuous)"
+    );
     let intact = seen != 0 && seen != before && bytes == TEXT;
     assert!(
         !intact,

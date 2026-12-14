@@ -61,8 +61,6 @@ mod console_rooting_tests;
 #[cfg(test)]
 mod console_site_facts_tests;
 #[cfg(test)]
-mod dataview_intrinsic_tests;
-#[cfg(test)]
 mod ctor_prologue_store_tests;
 mod ctor_prologue_stores;
 /// #8648: what a standalone `<Class>_constructor` symbol RETURNS — see the
@@ -70,6 +68,8 @@ mod ctor_prologue_stores;
 #[cfg(test)]
 mod ctor_return_publish_tests;
 mod dataview_intrinsic;
+#[cfg(test)]
+mod dataview_intrinsic_tests;
 mod early_branches;
 pub(crate) use early_branches::lower_computed_key_call;
 mod extern_func;
