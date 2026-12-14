@@ -23,6 +23,7 @@ struct State {
     listeners: Vec<Callback>,
     labels: Vec<Rc<Label>>,
     visibility: Vec<Visibility>,
+    rows: Vec<Rows>,
 }
 
 #[derive(Default)]
@@ -30,6 +31,8 @@ struct Registry {
     last_id: i32,
     states: BTreeMap<i64, State>,
     controls: BTreeMap<i32, (Control, Callback)>,
+    // Each lazy list's row renderer, by container.
+    lists: BTreeMap<i64, Callback>,
     callbacks: Vec<Callback>,
     // Filled by the host, which invokes the text event before any other guest call.
     input: Vec<u8>,
@@ -115,12 +118,13 @@ pub extern "C" fn perry_ui_state_get(handle: i64) -> f64 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
-    let Some((labels, visibility, listeners)) = with_registry_mut(|ui| {
+    let Some((labels, visibility, rows, listeners)) = with_registry_mut(|ui| {
         let state = ui.states.get_mut(&handle)?;
         state.value = value;
         Some((
             state.labels.len(),
             state.visibility.len(),
+            state.rows.len(),
             state.listeners.len(),
         ))
     }) else {
@@ -136,6 +140,9 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     }
     for index in 0..visibility {
         render_visibility(handle, index);
+    }
+    for index in 0..rows {
+        render_rows(handle, index);
     }
     for index in 0..listeners {
         let Some(callback) =
@@ -292,6 +299,66 @@ pub extern "C" fn perry_web_dispose() {
     });
 }
 
+/// Replaces a container's children with the rows `state` counts.
+type RenderRows = extern "C" fn(i64, f64, f64);
+
+#[derive(Clone)]
+struct Rows {
+    container: i64,
+    render: Callback,
+    emit: RenderRows,
+}
+
+/// Renders a state-bound list now and after every write.
+pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRows) {
+    if !is_callback(render) {
+        return;
+    }
+    register();
+    let index = with_registry_mut(|ui| {
+        if !ui.states.contains_key(&handle) {
+            return None;
+        }
+        let render = ui.retain(render);
+        let rows = &mut ui.states.get_mut(&handle)?.rows;
+        rows.push(Rows {
+            container,
+            render,
+            emit,
+        });
+        Some(rows.len() - 1)
+    });
+    if let Some(index) = index {
+        render_rows(handle, index);
+    }
+}
+
+/// Keeps a list's row renderer alive for a later `lazyvstackUpdate`.
+pub(crate) fn retain_rows(container: i64, render: f64) {
+    if is_callback(render) {
+        register();
+        with_registry_mut(|ui| {
+            let slot = ui.retain(render);
+            ui.lists.insert(container, slot);
+        });
+    }
+}
+
+pub(crate) fn rows(container: i64) -> Option<f64> {
+    with_registry(|ui| Some(ui.lists.get(&container)?.get()))
+}
+
+fn render_rows(handle: i64, index: usize) {
+    let Some((rows, render, current)) = with_registry(|ui| {
+        let state = ui.states.get(&handle)?;
+        let rows = state.rows.get(index)?;
+        Some((rows.clone(), rows.render.get(), state.value))
+    }) else {
+        return;
+    };
+    (rows.emit)(rows.container, render, current);
+}
+
 #[derive(Clone, Copy)]
 struct Visibility {
     widget: i64,
@@ -300,7 +367,7 @@ struct Visibility {
 }
 
 #[cfg(not(test))]
-fn set_hidden(widget: i64, hidden: i64) {
+pub(crate) fn set_hidden(widget: i64, hidden: i64) {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         fn perry_ui_set_widget_hidden(handle: i64, hidden: i64);
@@ -309,7 +376,7 @@ fn set_hidden(widget: i64, hidden: i64) {
 }
 
 #[cfg(test)]
-use tests::set_hidden;
+pub(crate) use tests::set_hidden;
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_bind_visibility(handle: i64, show: i64, hide: i64) {

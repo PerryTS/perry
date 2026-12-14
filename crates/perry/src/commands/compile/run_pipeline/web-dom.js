@@ -15,6 +15,37 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
 
+  // One toast at a time, queued, three seconds each.
+  const toasts = [];
+  let toast, toasting = false;
+  function showToast(message) {
+    toasts.push(message);
+    if (toasting) return;
+    toasting = true;
+    const drain = () => {
+      const next = toasts.shift();
+      if (next === undefined) { toasting = false; return; }
+      if (!toast) {
+        toast = document.createElement("div");
+        toast.setAttribute("data-perry-toast", "");
+        toast.style.cssText =
+          "position:fixed;left:50%;bottom:32px;transform:translateX(-50%);" +
+          "background:rgba(28,28,30,0.92);color:#fff;padding:10px 18px;" +
+          "border-radius:18px;font:14px -apple-system,system-ui,Segoe UI,Roboto,sans-serif;" +
+          "max-width:80vw;box-shadow:0 6px 24px rgba(0,0,0,0.25);" +
+          "opacity:0;transition:opacity .18s ease;pointer-events:none;z-index:2147483647;";
+        document.body.appendChild(toast);
+      }
+      toast.textContent = next;
+      requestAnimationFrame(() => { toast.style.opacity = "1"; });
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        setTimeout(drain, 200);
+      }, 3000);
+    };
+    drain();
+  }
+
   // perry_dom_listen's kinds: the DOM event, the widget an error names, the payload.
   const listenerKinds = [
     ["click", "Button", () => []],
@@ -35,6 +66,23 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
   // A Rust (ptr, len) UTF-8 slice, valid only during the import.
   function readSlice(pointer, length) {
     return decoder.decode(new Uint8Array(getMemory().buffer, pointer >>> 0, length >>> 0));
+  }
+
+  // The widgets added to `element`: a section's legend or a disclosure's summary is its title.
+  const children = element => Array.from(element.children).filter(
+    child => child.tagName !== "LEGEND" && child.tagName !== "SUMMARY");
+
+  // What appending to `parent` also does: stack sizing, and one grid cell in a ZStack.
+  function adopt(parent, child) {
+    uiStackItem(parent, child);
+    // Not a stylesheet: a Content-Security-Policy can refuse one.
+    if (parent.dataset.perryZstack !== undefined) child.style.setProperty("grid-area", "1 / 1");
+  }
+
+  function addChild(parent, child) {
+    perry_ui_widget_add_child(parent, child);
+    const stack = uiGet(parent), element = uiGet(child);
+    if (stack && element) adopt(stack, element);
   }
 
   // perry-dispatch's Text, textSetString and widgetAddChild take raw Str
@@ -108,12 +156,7 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       }
     },
     perry_ui_widget_add_child(parent, child) {
-      perry_ui_widget_add_child(Number(parent), Number(child));
-      // A ZStack layers its children, so each one takes the same grid cell. Not a
-      // stylesheet: a Content-Security-Policy can refuse one.
-      if (uiGet(Number(parent))?.dataset.perryZstack !== undefined) {
-        uiGet(Number(child))?.style.setProperty("grid-area", "1 / 1");
-      }
+      addChild(Number(parent), Number(child));
     },
     perry_ui_vstack_create(spacing) {
       return BigInt(perry_ui_vstack_create(spacing));
@@ -136,10 +179,71 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
       if (element) element.textContent = readSlice(text, length);
     },
     perry_dom_set_attribute(node, name, nameLength, value, valueLength) {
-      uiGet(node)?.setAttribute(readSlice(name, nameLength), readSlice(value, valueLength));
+      const element = uiGet(node);
+      // A Toggle's checkbox is its control: a screen reader ignores the wrapper.
+      (element?._inp || element)?.setAttribute(readSlice(name, nameLength), readSlice(value, valueLength));
     },
     perry_dom_set_style(node, name, nameLength, value, valueLength) {
       uiGet(node)?.style.setProperty(readSlice(name, nameLength), readSlice(value, valueLength));
+    },
+    perry_dom_set_property(node, name, length, value) {
+      const element = uiGet(node);
+      if (element) element[readSlice(name, length)] = value;
+    },
+    perry_dom_get_property(node, name, length) {
+      return Number(uiGet(node)?.[readSlice(name, length)] ?? 0);
+    },
+    perry_dom_insert(parent, child, index) {
+      const stack = uiGet(parent), element = uiGet(child);
+      if (!stack || !element) return;
+      stack.insertBefore(element, children(stack)[Math.max(0, index)] ?? null);
+      adopt(stack, element);
+    },
+    perry_dom_remove(parent, child) {
+      const stack = uiGet(parent), element = uiGet(child);
+      if (stack && element && stack.contains(element)) element.remove();
+    },
+    perry_dom_move(parent, from, to) {
+      const stack = uiGet(parent);
+      if (!stack) return;
+      const items = children(stack);
+      if (from < 0 || from >= items.length) return;
+      const [item] = items.splice(from, 1);
+      item.remove();
+      stack.insertBefore(item, items[to] ?? null);
+    },
+    perry_dom_clear(parent) {
+      const element = uiGet(parent);
+      if (element) for (const child of children(element)) child.remove();
+    },
+    perry_dom_restack(node) {
+      const stack = uiGet(node);
+      if (stack) for (const child of children(stack)) uiStackItem(stack, child);
+    },
+    perry_dom_push_page(node, page) {
+      const stack = uiGet(node), element = uiGet(page);
+      if (!stack || !element) return;
+      (stack._navStack ??= []).push(Array.from(stack.children));
+      stack.replaceChildren(element);
+    },
+    perry_dom_pop_page(node) {
+      const stack = uiGet(node);
+      if (stack?._navStack?.length) stack.replaceChildren(...stack._navStack.pop());
+    },
+    perry_dom_animate(node, name, nameLength, from, fromLength, to, toLength, seconds) {
+      const element = uiGet(node);
+      if (!element) return;
+      const property = readSlice(name, nameLength), target = readSlice(to, toLength);
+      const style = element.style;
+      style.setProperty(property, style.getPropertyValue(property) || readSlice(from, fromLength));
+      style.transition = `${property} ${seconds}s ease`;
+      requestAnimationFrame(() => style.setProperty(property, target));
+    },
+    perry_dom_scroll_into_view(node) {
+      uiGet(node)?.scrollIntoView({ behavior: "smooth" });
+    },
+    perry_dom_toast(text, length) {
+      showToast(readSlice(text, length));
     },
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_dom_listen(node, kind, listener) {
