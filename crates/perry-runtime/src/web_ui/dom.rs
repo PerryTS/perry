@@ -71,6 +71,17 @@ pub(super) fn rgba([r, g, b, a]: [f64; 4]) -> String {
 
 pub(super) struct Dom;
 
+/// A new detached element with inline styles.
+pub(super) fn element(tag: &str, styles: &[(&str, &str)]) -> i64 {
+    let node = NEXT_NODE.fetch_add(1, Ordering::Relaxed);
+    unsafe { perry_dom_create(node, tag.as_ptr(), tag.len()) };
+    let node = i64::from(node);
+    for (name, value) in styles {
+        Dom::set_style(node, name, value);
+    }
+    node
+}
+
 impl Host for Dom {
     fn create(kind: Kind) -> i64 {
         let (tag, styles): (&str, &[(&str, &str)]) = match kind {
@@ -127,12 +138,7 @@ impl Host for Dom {
             ),
             Kind::Image => ("img", &[("object-fit", "cover")]),
         };
-        let node = NEXT_NODE.fetch_add(1, Ordering::Relaxed);
-        unsafe { perry_dom_create(node, tag.as_ptr(), tag.len()) };
-        let node = i64::from(node);
-        for (name, value) in styles {
-            Self::set_style(node, name, value);
-        }
+        let node = element(tag, styles);
         match kind {
             Kind::SecureField => Self::set_attribute(node, "type", b"password"),
             Kind::ZStack => Self::set_attribute(node, "data-perry-zstack", b""),

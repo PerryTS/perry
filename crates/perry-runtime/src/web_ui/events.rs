@@ -26,7 +26,7 @@ unsafe extern "C" {
 
 /// `perry_dom_on`'s events.
 #[derive(Clone, Copy)]
-enum On {
+pub(super) enum On {
     DoubleClick = 0,
     /// The payload is 1 on enter and 0 on leave.
     Hover = 1,
@@ -35,6 +35,12 @@ enum On {
     Focus = 3,
     /// A click, plus what makes a plain element a keyboard-operable button.
     Activate = 4,
+    /// A press or focus outside a node that had them.
+    FocusLost = 5,
+    /// The page, node 0, became visible.
+    Active = 6,
+    /// The page, node 0, is going away.
+    Terminate = 7,
 }
 
 #[derive(Default)]
@@ -58,7 +64,7 @@ fn keyboard<T>(f: impl FnOnce(&mut Keyboard) -> T) -> T {
     KEYBOARD.with(|k| f(&mut k.borrow_mut()))
 }
 
-fn on(widget: i64, event: On, callback: f64) {
+pub(super) fn on(widget: i64, event: On, callback: f64) {
     // A hover callback takes the boolean that a toggle's does.
     let control = match event {
         On::Hover => Control::Toggle,
@@ -67,6 +73,14 @@ fn on(widget: i64, event: On, callback: f64) {
     let listener = web_state::retain(callback, control);
     if listener != 0 && widget != 0 {
         unsafe { perry_dom_on(widget as i32, event as i32, listener) }
+    }
+}
+
+/// An event of the page itself.
+pub(super) fn on_app(event: On, callback: f64) {
+    let listener = web_state::retain(callback, Control::Button);
+    if listener != 0 {
+        unsafe { perry_dom_on(0, event as i32, listener) }
     }
 }
 
@@ -97,6 +111,10 @@ pub extern "C" fn perry_ui_textfield_set_on_focus(widget: i64, callback: f64) {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_textfield_focus(widget: i64) {
+    focus(widget);
+}
+
+pub(super) fn focus(widget: i64) {
     unsafe { perry_dom_focus(widget as i32, 1) }
 }
 
@@ -109,13 +127,15 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
 pub extern "C" fn perry_ui_add_keyboard_shortcut(key: i64, modifiers: f64, callback: f64) {
     let scope = gc::RuntimeHandleScope::new();
     let key = scope.root_string_ptr(key as *const StringHeader);
+    with_text(&key, |key| shortcut(key, modifiers as i32, callback));
+}
+
+/// `key` must not point into the guest heap across a collection.
+pub(super) fn shortcut(key: &[u8], modifiers: i32, callback: f64) {
     let listener = web_state::retain(callback, Control::Button);
-    if listener == 0 {
-        return;
+    if listener != 0 {
+        unsafe { perry_dom_on_shortcut(key.as_ptr(), key.len(), modifiers, listener) }
     }
-    with_text(&key, |key| unsafe {
-        perry_dom_on_shortcut(key.as_ptr(), key.len(), modifiers as i32, listener)
-    });
 }
 
 /// A page cannot hear keys while another application has the keyboard.

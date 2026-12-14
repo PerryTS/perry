@@ -22,6 +22,17 @@ pub(crate) enum Control {
     },
     /// The document's raw key events, which have no callback of their own.
     Keys,
+    /// Back, forward and link navigation; no callback of its own.
+    Route,
+    /// A file dialog's answer; `data` adds the file's contents.
+    File {
+        data: bool,
+    },
+    /// A button of the alert `dialog`.
+    Choice {
+        dialog: i64,
+        index: u32,
+    },
 }
 
 #[derive(Default)]
@@ -161,11 +172,11 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
     }
 }
 
-fn is_callback(callback: f64) -> bool {
+pub(crate) fn is_callback(callback: f64) -> bool {
     value::js_nanbox_is_pointer(callback) != 0 && closure::is_closure_bits(callback.to_bits())
 }
 
-fn invoke(callback: f64, arg: Option<f64>) {
+pub(crate) fn invoke(callback: f64, arg: Option<f64>) {
     let scope = gc::RuntimeHandleScope::new();
     let active = scope.root_nanbox_f64(callback);
     let ptr =
@@ -176,6 +187,11 @@ fn invoke(callback: f64, arg: Option<f64>) {
     } else {
         closure::js_closure_call0(ptr, this);
     }
+}
+
+pub(crate) fn invoke2(callback: f64, first: f64, second: f64) {
+    let ptr = value::js_nanbox_get_pointer(callback) as *const closure::ClosureHeader;
+    closure::js_closure_call2(ptr, closure::plain_call_receiver(), first, second);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -249,10 +265,13 @@ fn lookup(id: i32) -> Option<(Control, f64)> {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
-    let Some((Control::Button, callback)) = lookup(id) else {
-        return 0;
-    };
-    invoke(callback, None);
+    match lookup(id) {
+        Some((Control::Button, callback)) => invoke(callback, None),
+        Some((Control::Choice { dialog, index }, callback)) => {
+            crate::web_ui::chrome::choose(dialog, index, callback)
+        }
+        _ => return 0,
+    }
     1
 }
 
@@ -288,7 +307,7 @@ pub extern "C" fn perry_web_input_reserve(len: usize) -> *mut u8 {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
     let input = take_input();
-    let Some((control, _)) = lookup(id) else {
+    let Some((control, callback)) = lookup(id) else {
         return 0;
     };
     let Ok(typed) = std::str::from_utf8(&input) else {
@@ -298,6 +317,14 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
         Control::Text { widget } => widget,
         Control::Keys => {
             crate::web_ui::events::on_key(typed);
+            return 1;
+        }
+        Control::Route => {
+            crate::web_ui::app::on_route();
+            return 1;
+        }
+        Control::File { data } => {
+            crate::web_ui::app::on_file(callback, typed, data);
             return 1;
         }
         _ => return 0,
@@ -458,7 +485,7 @@ struct Label {
 }
 
 #[cfg(not(test))]
-fn set_value(widget: i64, text: i64) {
+pub(crate) fn set_value(widget: i64, text: i64) {
     #[link(wasm_import_module = "env")]
     unsafe extern "C" {
         fn perry_web_textfield_set_string(handle: i64, text_ptr: i64);
@@ -467,7 +494,7 @@ fn set_value(widget: i64, text: i64) {
 }
 
 #[cfg(test)]
-use tests::set_value;
+pub(crate) use tests::set_value;
 
 #[cfg(not(test))]
 fn set_text(widget: i64, text: i64) {

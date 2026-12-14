@@ -47,7 +47,7 @@ use crate::closure::{js_closure_alloc, ClosureHeader, JsFunctionInfo, JsThis};
 use crate::codegen_abi::{JsBody0, JsBody1};
 use std::cell::{Cell, RefCell};
 
-pub(super) fn set_value(handle: i64, ptr: i64) {
+pub(crate) fn set_value(handle: i64, ptr: i64) {
     let text = string::string_as_str(ptr as *const _);
     EVENTS.with_borrow_mut(|events| events.push(format!("{handle}= {text}")));
 }
