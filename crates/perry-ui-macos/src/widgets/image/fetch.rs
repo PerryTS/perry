@@ -62,7 +62,7 @@ fn run_on_main(f: impl FnOnce() + Send + 'static) {
     let job: Box<Job> = Box::new(Box::new(f));
     unsafe {
         dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
+            &_dispatch_main_q as *const _,
             Box::into_raw(job) as *mut std::ffi::c_void,
             trampoline,
         );
