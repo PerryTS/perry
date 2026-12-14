@@ -402,8 +402,8 @@ mod tests {
 
     #[test]
     fn internal_analyses_parse_a_typescript_module_as_typescript() {
-        // `x as const` is recoverable as JavaScript, with a TS1005 warning
-        // the compile printed for every TypeScript module that used it.
+        // As JavaScript, `x as const` parses only with a recoverable TS1005
+        // warning, which the compile prints.
         let source = "const o = { a: \"x\" } as const;\nmodule.exports = o;\n";
         let warnings = |path: &str, stem: &str| {
             let mut w = Vec::new();

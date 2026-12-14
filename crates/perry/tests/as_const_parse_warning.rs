@@ -1,9 +1,9 @@
 //! Compiling TypeScript that uses `x as const` prints no parse warning.
 //!
 //! The compile's internal re-parses (the CommonJS require analysis, the class
-//! family syntax census, the CJS-END exports scan) parsed every module as
-//! JavaScript, which recovers from `as const` with a TS1005 error that the
-//! compile printed as "Parse warning: ...".
+//! family syntax census, the CJS-END exports scan) parse a TypeScript module as
+//! TypeScript: as JavaScript, `as const` recovers with a TS1005 error that the
+//! compile prints as "Parse warning: ...".
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
