@@ -596,7 +596,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 1;
+pub const STATIC_BAND_ABI: u64 = 2;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -607,7 +607,33 @@ pub const fn static_band_fingerprint() -> u64 {
         | (core::mem::align_of::<PerryBandNodeV1>() as u64) << 8;
     let edge = core::mem::size_of::<PerryBandEdgeV1>() as u64
         | (core::mem::align_of::<PerryBandEdgeV1>() as u64) << 8;
-    0x5342_0000_0000_0000 | STATIC_BAND_ABI << 32 | node << 16 | edge
+    let facts = core::mem::size_of::<PerryBandFactsV1>() as u64
+        | (core::mem::align_of::<PerryBandFactsV1>() as u64) << 8;
+    let shapes = core::mem::size_of::<PerryBandNodeShapesV1>() as u64
+        | (core::mem::align_of::<PerryBandNodeShapesV1>() as u64) << 8;
+    // Two row sizes per 16-bit lane; the lanes never collide for rows
+    // below 256 bytes.
+    0x5342_0000_0000_0000
+        ^ STATIC_BAND_ABI << 56
+        ^ (node << 16 | edge)
+        ^ (facts << 16 | shapes) << 32
+}
+
+/// R-STATIC-BAND: the open-addressed band tables (edge index, exact-facts
+/// index) hold at most `cap * BAND_LOAD_NUM / BAND_LOAD_DEN` entries; the
+/// driver sizes a table to the smallest power of two that holds its
+/// entries at that load, the runtime grows a table past it.
+pub const BAND_LOAD_NUM: usize = 1;
+pub const BAND_LOAD_DEN: usize = 2;
+
+/// The smallest power-of-two capacity (at least 16) holding `len` entries
+/// at the band load.
+pub const fn band_table_cap(len: usize) -> usize {
+    let mut cap = 16;
+    while len * BAND_LOAD_DEN > cap * BAND_LOAD_NUM {
+        cap *= 2;
+    }
+    cap
 }
 
 /// R-STATIC-BAND S1: the program's static band, laid out by the driver in
@@ -633,6 +659,14 @@ pub struct PerryStaticBandV1 {
     pub published_words: u64,
     pub nodes: *mut PerryBandNodeV1,
     pub edges: *mut PerryBandEdgeV1,
+    /// The node-shape column: `node_count` rows beside `nodes`, same ids.
+    pub node_shapes: *mut PerryBandNodeShapesV1,
+    /// Exact-facts slots at `facts` (a power of two, [`band_table_cap`] of
+    /// `facts_len`).
+    pub facts_cap: u32,
+    /// Occupied exact-facts slots (one bucket per distinct key).
+    pub facts_len: u32,
+    pub facts: *mut PerryBandFactsV1,
 }
 
 // The band is claimed by one agent, once (an atomic swap); every other agent
@@ -651,6 +685,10 @@ impl PerryStaticBandV1 {
         published_words: 0,
         nodes: core::ptr::null_mut(),
         edges: core::ptr::null_mut(),
+        node_shapes: core::ptr::null_mut(),
+        facts_cap: 0,
+        facts_len: 0,
+        facts: core::ptr::null_mut(),
     };
 }
 
@@ -697,6 +735,52 @@ impl PerryBandEdgeV1 {
 }
 
 const _: () = assert!(core::mem::size_of::<PerryBandEdgeV1>() == 16);
+
+/// R-STATIC-BAND S1: a list of layout words as the runtime stores it inline
+/// (`shapes_store::IdList`, asserted): `len` words in `ids`. A band list is
+/// always inline (`len <= 3`); `len == u32::MAX` is the runtime's spilled
+/// form, never written by the driver.
+#[repr(C, align(8))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandIdListV1 {
+    pub len: u32,
+    pub ids: [u32; 3],
+}
+
+impl PerryBandIdListV1 {
+    pub const EMPTY: Self = Self {
+        len: 0,
+        ids: [0; 3],
+    };
+}
+
+/// R-STATIC-BAND S1: one slot of the open-addressed exact-facts index: the
+/// facts key -> the layout words indexed under it, first-wins order. Home
+/// slot `key & (cap - 1)` (the key is a finished hash), linear probe; an
+/// empty list is an empty slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandFactsV1 {
+    pub key: u64,
+    pub ids: PerryBandIdListV1,
+}
+
+/// R-STATIC-BAND S1: one row of the trie's node-shape column
+/// (`canonical_keys::NodeShapes`, asserted): the node's backing owner and
+/// its list's family of layout words; `index` (the runtime's boxed slot
+/// index) is always null in the band.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandNodeShapesV1 {
+    pub backing_owner: u32,
+    pub _pad: u32,
+    pub family: PerryBandIdListV1,
+    pub index: *const u8,
+}
+
+const _: () = assert!(core::mem::size_of::<PerryBandIdListV1>() == 16);
+const _: () = assert!(core::mem::size_of::<PerryBandFactsV1>() == 24);
+const _: () = assert!(core::mem::size_of::<PerryBandNodeShapesV1>() == 32);
 
 /// The program's table, named by [`PerryLayoutImageV1::program`]: `count`
 /// static seeds follow the header. The header also names the program's lazy

@@ -103,6 +103,8 @@ pub(crate) use shapes_linked_birth::{
 pub(crate) mod layout_probe;
 #[path = "shapes_evaluation_brand.rs"]
 mod shapes_evaluation_brand;
+#[path = "shapes_facts_index.rs"]
+mod shapes_facts_index;
 #[path = "shapes_slot_list.rs"]
 mod shapes_slot_list;
 #[path = "shapes_store.rs"]
@@ -157,7 +159,11 @@ pub(crate) use shapes_worker_seed::{install_worker_shape_seed, worker_shape_seed
 /// What one canonical key list owns in the shape table (CKI S2), held on the
 /// list's trie node (`canonical_keys::with_list_shapes`), so no table keyed by
 /// the list's address is consulted to reach it.
+///
+/// R-STATIC-BAND S1: `repr(C)`, inside the band's node-shape row
+/// (`perry_abi::PerryBandNodeShapesV1`, asserted in `canonical_keys::band`).
 #[derive(Default)]
+#[repr(C)]
 pub(crate) struct ListShapes {
     /// Every descriptor id minted on this list (see `ShapeTableInner`'s
     /// owned-family note for the order contract: a set).
@@ -167,12 +173,18 @@ pub(crate) struct ListShapes {
     index: Option<Box<ShapeIndex>>,
 }
 
+/// R-STATIC-BAND S1: where the band's node-shape row finds the family and
+/// the index inside a `ListShapes` (asserted against the band row).
+pub(crate) const LIST_SHAPES_FAMILY_OFFSET: usize = std::mem::offset_of!(ListShapes, family);
+pub(crate) const LIST_SHAPES_INDEX_OFFSET: usize = std::mem::offset_of!(ListShapes, index);
+const _: () = assert!(std::mem::size_of::<ListShapes>() == 24);
+
 impl ListShapes {
     /// Does this state own heap memory (a spilled family or an index)? The
     /// trie drops only the pages holding such nodes.
     #[inline]
     pub(crate) fn owns_heap(&self) -> bool {
-        self.index.is_some() || matches!(self.family, IdList::Spill(_))
+        self.index.is_some() || self.family.is_spilled()
     }
 
     /// No descriptor and no index.
@@ -1038,7 +1050,7 @@ struct ShapeTableInner {
     /// The fold names a canonical list by its trie node and an owned list by
     /// its heap address, never an image address (CKI S2), so the buckets do
     /// not depend on the link layout.
-    by_facts: crate::fast_hash::PtrHashMap<u64, IdList>,
+    by_facts: shapes_facts_index::FactsIndex,
     /// OWNED keys-array address -> every descriptor id currently indexed
     /// under it. A canonical list's family is on its trie node
     /// ([`ListShapes::family`]): its backing never moves, and its address may
@@ -1245,24 +1257,24 @@ impl ShapeTableInner {
 
     #[inline]
     fn facts_push_back(&mut self, facts: u64, id: LayoutWord) {
-        self.by_facts.entry(facts).or_default().push_back(id);
+        self.by_facts.entry_or_default(facts).push_back(id);
     }
 
     /// Fresh-id twin of [`ShapeTableInner::facts_push_back`]; same argument.
     #[inline(always)]
     fn facts_append_fresh(&mut self, facts: u64, id: LayoutWord) {
-        self.by_facts.entry(facts).or_default().append_unchecked(id);
+        self.by_facts.entry_or_default(facts).append_unchecked(id);
     }
 
     #[inline]
     fn facts_push_front(&mut self, facts: u64, id: LayoutWord) {
-        self.by_facts.entry(facts).or_default().push_front(id);
+        self.by_facts.entry_or_default(facts).push_front(id);
     }
 
     /// [`ShapeTableInner::facts_push_front`] for a freshly published word.
     #[inline(always)]
     fn facts_push_front_fresh(&mut self, facts: u64, id: LayoutWord) {
-        self.by_facts.entry(facts).or_default().push_front_fresh(id);
+        self.by_facts.entry_or_default(facts).push_front_fresh(id);
     }
 
     /// Drop `id` from the accelerator bucket `facts`, removing it if emptied.
@@ -1304,7 +1316,7 @@ impl ShapeTable {
         (&raw mut (*slot).slab).write(std::cell::UnsafeCell::new(ShapeSlab::new_agent()));
         (&raw mut (*slot).inner).write(RefCell::new(ShapeTableInner {
             owned_indices: crate::fast_hash::new_ptr_hash_map(),
-            by_facts: crate::fast_hash::new_ptr_hash_map(),
+            by_facts: shapes_facts_index::FactsIndex::new(),
             owned_families: crate::fast_hash::new_ptr_hash_map(),
             keyless_family: IdList::default(),
             young_keys: crate::gc::young_log::YoungLog::new(),
@@ -1331,6 +1343,42 @@ impl ShapeTable {
     /// Capacity only.
     pub(crate) fn reserve_facts(&self, records: usize) {
         self.inner.borrow_mut().by_facts.reserve(records);
+    }
+
+    /// R-STATIC-BAND S1: can this agent's exact-facts index adopt `band`'s
+    /// (a power-of-two array within the band load)?
+    pub(crate) fn band_facts_adoptable(
+        &self,
+        band: &crate::codegen_abi::PerryStaticBandV1,
+    ) -> bool {
+        let cap = band.facts_cap as usize;
+        !band.facts.is_null()
+            && cap.is_power_of_two()
+            && band.facts_len as usize * perry_abi::BAND_LOAD_DEN <= cap * perry_abi::BAND_LOAD_NUM
+    }
+
+    /// R-STATIC-BAND S1: adopt `band`'s exact-facts array in place as this
+    /// agent's index ([`ShapeTable::band_facts_adoptable`] held).
+    ///
+    /// # Safety
+    /// `band` is the program's static band, claimed by this agent alone.
+    pub(crate) unsafe fn adopt_band_facts(
+        &self,
+        band: &crate::codegen_abi::PerryStaticBandV1,
+    ) -> bool {
+        self.inner.borrow_mut().by_facts.adopt(
+            band.facts,
+            band.facts_cap as usize,
+            band.facts_len as usize,
+        )
+    }
+
+    /// The exact-facts index: (buckets, slots, image storage, total probe
+    /// distance), for the band measurements and tests.
+    pub(crate) fn facts_index_stats(&self) -> (usize, usize, bool, usize) {
+        let inner = self.inner.borrow();
+        let f = &inner.by_facts;
+        (f.len(), f.slot_count(), f.is_image(), f.probe_distance())
     }
 
     /// The exact-facts map's capacity.

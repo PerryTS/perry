@@ -217,7 +217,11 @@ struct Node {
 /// The shape-table half of a node's record (CKI S2), stored as the trie's
 /// second column under the same node id: the trie walk touches only the
 /// `Node` column, and only family and index operations touch this one.
+///
+/// R-STATIC-BAND S1: `repr(C)`, the band's node-shape row
+/// (`perry_abi::PerryBandNodeShapesV1`, asserted in `band`).
 #[derive(Default)]
+#[repr(C)]
 struct NodeShapes {
     /// The node whose list first published this node's backing, or `NO_NODE`
     /// when that is this node itself. Only a tip append publishes a list on
@@ -253,9 +257,19 @@ impl NodeShapes {
 /// The trie's shape column, in fixed pages that never move. An id is its
 /// ordinal (page, slot); growth adds a page and copies nothing, and only the
 /// pages holding an entry that owns heap memory are visited on drop.
+///
+/// R-STATIC-BAND S1: an adopted band's node-shape rows are the column's
+/// first `band_len` ids, in place in the band array; the pages hold the ids
+/// above them (id `band_len + k` is page slot `k`). The band array is never
+/// freed and never moves.
 struct PagedColumn<T> {
+    band: *mut T,
+    band_len: usize,
+    /// A band row may own heap memory (drop visits the band rows).
+    band_heap: bool,
     pages: Vec<Box<[std::mem::MaybeUninit<T>; NODE_PAGE]>>,
-    /// Nodes `0..len` are initialized; every page is full but the last.
+    /// Nodes `0..len` are initialized (band rows first); every page is full
+    /// but the last.
     len: usize,
     /// Pages that hold a node whose shape state owns heap memory: only these
     /// need their nodes dropped (every other node is plain data).
@@ -268,6 +282,9 @@ const NODE_PAGE: usize = 1 << NODE_PAGE_SHIFT;
 impl<T: ShapeColumnEntry> PagedColumn<T> {
     fn with_root(root: T) -> Self {
         let mut store = PagedColumn {
+            band: std::ptr::null_mut(),
+            band_len: 0,
+            band_heap: false,
             pages: Vec::new(),
             len: 0,
             heap_pages: Vec::new(),
@@ -276,9 +293,25 @@ impl<T: ShapeColumnEntry> PagedColumn<T> {
         store
     }
 
+    /// Adopt `len` band rows as ids `0..len`, replacing the column's root.
+    ///
+    /// # Safety
+    /// `rows` names `len >= 1` initialized rows this column owns from now
+    /// on (the program's band, claimed once), none owning heap memory; the
+    /// column holds only its root, which owns none.
+    unsafe fn adopt_band(&mut self, rows: *mut T, len: usize) {
+        debug_assert!(self.len == 1 && self.band_len == 0 && len >= 1);
+        debug_assert!(!self.heap_pages.iter().any(|&h| h));
+        self.pages.clear();
+        self.heap_pages.clear();
+        self.band = rows;
+        self.band_len = len;
+        self.len = len;
+    }
+
     #[inline]
     fn push(&mut self, node: T) {
-        let slot = self.len & (NODE_PAGE - 1);
+        let slot = (self.len - self.band_len) & (NODE_PAGE - 1);
         if slot == 0 {
             self.new_page();
         }
@@ -298,16 +331,24 @@ impl<T: ShapeColumnEntry> PagedColumn<T> {
     /// Node `id`'s shape state may now own heap memory.
     #[inline]
     fn note_heap(&mut self, id: usize) {
-        self.heap_pages[id >> NODE_PAGE_SHIFT] = true;
+        if id < self.band_len {
+            self.band_heap = true;
+        } else {
+            self.heap_pages[(id - self.band_len) >> NODE_PAGE_SHIFT] = true;
+        }
     }
 
     /// # Safety
     /// `id < self.len`.
     #[inline(always)]
     unsafe fn slot(&self, id: usize) -> &T {
+        if id < self.band_len {
+            return &*self.band.add(id);
+        }
+        let k = id - self.band_len;
         self.pages
-            .get_unchecked(id >> NODE_PAGE_SHIFT)
-            .get_unchecked(id & (NODE_PAGE - 1))
+            .get_unchecked(k >> NODE_PAGE_SHIFT)
+            .get_unchecked(k & (NODE_PAGE - 1))
             .assume_init_ref()
     }
 
@@ -315,21 +356,38 @@ impl<T: ShapeColumnEntry> PagedColumn<T> {
     /// `id < self.len`.
     #[inline(always)]
     unsafe fn slot_mut(&mut self, id: usize) -> &mut T {
+        if id < self.band_len {
+            return &mut *self.band.add(id);
+        }
+        let k = id - self.band_len;
         self.pages
-            .get_unchecked_mut(id >> NODE_PAGE_SHIFT)
-            .get_unchecked_mut(id & (NODE_PAGE - 1))
+            .get_unchecked_mut(k >> NODE_PAGE_SHIFT)
+            .get_unchecked_mut(k & (NODE_PAGE - 1))
             .assume_init_mut()
+    }
+
+    /// Is the column's prefix an adopted band array?
+    fn has_band(&self) -> bool {
+        self.band_len != 0
     }
 }
 
 impl<T> Drop for PagedColumn<T> {
     fn drop(&mut self) {
+        if self.band_heap {
+            for id in 0..self.band_len {
+                // SAFETY: an initialized band row, dropped once; the band
+                // array itself is never freed and never read again.
+                unsafe { std::ptr::drop_in_place(self.band.add(id)) };
+            }
+        }
         for (page, &heap) in self.heap_pages.iter().enumerate() {
             if !heap {
                 continue;
             }
             let first = page << NODE_PAGE_SHIFT;
-            for id in first..self.len.min(first + NODE_PAGE) {
+            let base = self.band_len;
+            for id in first..(self.len - base).min(first + NODE_PAGE) {
                 // SAFETY: initialized and dropped exactly once.
                 unsafe { std::ptr::drop_in_place(self.pages[page][id - first].as_mut_ptr()) };
             }
@@ -370,7 +428,7 @@ impl ShapeColumnEntry for NodeShapes {
 
 /// The canonical trie for one agent.
 pub(crate) struct CanonicalTable {
-    nodes: band::BandVec<Node>,
+    nodes: band::BandColumn<Node>,
     /// The nodes' shape-table column, indexed by the same node id.
     shapes: PagedColumn<NodeShapes>,
     free: u32,
@@ -393,7 +451,7 @@ pub(crate) struct CanonicalTable {
 impl CanonicalTable {
     fn new() -> Self {
         Self {
-            nodes: band::BandVec::from_vec(vec![Node {
+            nodes: band::BandColumn::from_vec(vec![Node {
                 addr: 0,
                 published: false,
                 parent: NO_NODE,

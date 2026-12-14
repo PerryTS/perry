@@ -657,9 +657,9 @@ fn id_list_keeps_order_across_the_inline_to_spill_boundary() {
         list.as_slice(),
         &[LayoutWord(1), LayoutWord(2), LayoutWord(3)]
     );
-    assert!(matches!(list, IdList::Inline { .. }));
+    assert!(!list.is_spilled());
     list.push_back(LayoutWord(4));
-    assert!(matches!(list, IdList::Spill(_)));
+    assert!(list.is_spilled());
     assert_eq!(
         list.as_slice(),
         &[LayoutWord(1), LayoutWord(2), LayoutWord(3), LayoutWord(4)]
@@ -730,7 +730,7 @@ fn unordered_removal_moves_o1_elements_and_scans_o1_entries() {
         list.append_unchecked(LayoutWord(id));
     }
     assert_eq!(list.len(), N as usize);
-    assert!(matches!(list, IdList::Spill(_)));
+    assert!(list.is_spilled());
 
     // Remove every id from the FRONT of the list, in insertion order.
     for id in 1..=N {
@@ -823,14 +823,11 @@ fn a_short_spilled_list_builds_no_index() {
     for id in 1..=8u32 {
         list.append_unchecked(LayoutWord(id));
     }
-    assert!(matches!(list, IdList::Spill(_)));
-    match &list {
-        IdList::Spill(v) => assert!(
-            !v.indexed(),
-            "a list of 8 built an index; SPILL_INDEX_MIN is {SPILL_INDEX_MIN}"
-        ),
-        IdList::Inline { .. } => unreachable!(),
-    }
+    assert!(list.is_spilled());
+    assert!(
+        !list.spilled().expect("spilled").indexed(),
+        "a list of 8 built an index; SPILL_INDEX_MIN is {SPILL_INDEX_MIN}"
+    );
     // Still correct without one.
     assert!(list.remove_unordered(LayoutWord(4)));
     assert!(!list.contains(LayoutWord(4)));

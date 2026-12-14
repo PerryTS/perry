@@ -688,7 +688,8 @@ pub(crate) fn debug_assert_static_row_born(word: u32) {
 /// list shares the nodes of its prefixes, so this bounds what the links add).
 /// The atom table is already born at its full size (`AtomTable::born`).
 pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1], nodes: bool) {
-    // An adopted band brings its node column and edge index at their size.
+    // An adopted band brings its node column, edge index and exact-facts
+    // index at their size.
     if nodes {
         let nodes: usize = seeds
             .iter()
@@ -696,8 +697,8 @@ pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1],
             .map(|seed| seed.key_count as usize)
             .sum();
         super::canonical_keys::reserve_nodes(nodes);
+        crate::state::state().shapes.reserve_facts(seeds.len());
     }
-    crate::state::state().shapes.reserve_facts(seeds.len());
 }
 
 fn install_image_seeds(
@@ -730,9 +731,20 @@ fn install_image_seeds(
                     // GC review C1: only the primary's claimed band is adopted;
                     // a worker (or a refused adoption) births its own trie
                     // from the read-only image rows `nodes`.
+                    // The exact-facts index is adopted with the trie or not
+                    // at all (checked first, so a refusal changes nothing).
+                    let shapes = &crate::state::state().shapes;
                     let adopted = band.is_some_and(|band| {
-                        super::canonical_keys::band::adopt_static_band(band, nodes.len())
+                        shapes.band_facts_adoptable(band)
+                            && super::canonical_keys::band::adopt_static_band(band, nodes.len())
                     });
+                    if let (true, Some(band)) = (adopted, band) {
+                        if !shapes.adopt_band_facts(band) {
+                            super::canonical_keys::broken_seed_image(
+                                "the band's exact-facts index was refused after its trie was adopted",
+                            );
+                        }
+                    }
                     if adopted && verify {
                         if let Some(what) =
                             super::canonical_keys::band::adopted_band_differs(nodes, entries, seeds)
@@ -742,14 +754,15 @@ fn install_image_seeds(
                             ));
                         }
                         eprintln!(
-                            "perry-static-band: verified ({} nodes, {} edges, image storage)",
+                            "perry-static-band: verified ({} nodes, {} edges, {} facts buckets, image storage)",
                             nodes.len(),
-                            band.map_or(0, |band| band.edge_len)
+                            band.map_or(0, |band| band.edge_len),
+                            band.map_or(0, |band| band.facts_len)
                         );
                     }
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
-                        shapes::birth_seed_records(seeds, entries, &mut born_rows)
+                        shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
                     } else {
                         0
                     };
@@ -765,6 +778,15 @@ fn install_image_seeds(
                     continue;
                 }
                 install_seed(seed, born.then_some(*entry));
+            }
+            if verify && band.is_some() && born {
+                let (edges, edge_slots, edge_dist) =
+                    super::canonical_keys::band::edge_index_stats();
+                let (facts, facts_slots, facts_image, facts_dist) =
+                    crate::state::state().shapes.facts_index_stats();
+                eprintln!(
+                    "perry-static-band: records verified (edges {edges}/{edge_slots} probe {edge_dist}, facts {facts}/{facts_slots} probe {facts_dist} image={facts_image})"
+                );
             }
             if verify {
                 eprintln!(
