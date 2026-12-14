@@ -42,6 +42,8 @@ mod imports;
 mod info;
 #[path = "realm_layout_birth.rs"]
 mod layout_birth;
+#[path = "realm_linked_crates.rs"]
+mod linked_crates;
 #[path = "realm_module_namespace.rs"]
 mod module_namespace;
 #[path = "realm_namespace.rs"]
@@ -1147,13 +1149,8 @@ pub fn read(runtime_src: &Path) -> Result<Value, String> {
         .parent()
         .and_then(Path::parent)
         .ok_or("runtime source has no crates parent")?;
-    let mut roots = std::fs::read_dir(crates)
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
-    roots.sort_by_key(|e| e.file_name());
-    for entry in roots {
-        let src = entry.path().join("src");
+    for name in linked_crates::linked_crates(crates)? {
+        let src = crates.join(name).join("src");
         if src.is_dir() {
             println!("cargo:rerun-if-changed={}", src.display());
             source_files(&src, &mut files).map_err(|e| e.to_string())?;
