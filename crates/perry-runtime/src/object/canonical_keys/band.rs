@@ -199,6 +199,9 @@ impl<T: Copy> BandColumn<T> {
 
     #[inline]
     pub(super) fn push(&mut self, value: T) {
+        // `get`/`index` read heap row `id - band_cap`: the heap chunk holds
+        // rows only while the band chunk is full.
+        debug_assert!(self.heap.is_empty() || self.band_len == self.band_cap);
         if self.band_len < self.band_cap {
             // SAFETY: below the band array's length; the heap chunk is empty.
             unsafe { self.band.add(self.band_len).write(value) };
@@ -622,6 +625,16 @@ pub(crate) fn band_nodes() -> u32 {
 /// index still the band array (`.1`)?
 pub(crate) fn band_storage_is_image() -> (bool, bool) {
     with_table_or((false, false), |t| (t.nodes.is_image(), t.edges.is_image()))
+}
+
+/// A snapshot restore (`snap_image::reset_to`) on this thread's trie with
+/// its own baseline (tests: it must refuse an adopted band).
+#[cfg(test)]
+pub(crate) fn snapshot_reset_for_test() {
+    with_table_or((), |t| {
+        let b = super::snap_image::baseline_of(t);
+        super::snap_image::reset_to(t, &b);
+    })
 }
 
 /// Node rows in the heap chunk behind the band array.
