@@ -88,7 +88,11 @@ pub fn state_set(handle: i64, value: f64) {
     let for_each: Vec<(i64, f64)> = with_core(|core| {
         core.for_each
             .get(&handle)
-            .map(|v| v.iter().map(|b| (b.container_handle, b.render_closure)).collect())
+            .map(|v| {
+                v.iter()
+                    .map(|b| (b.container_handle, b.render_closure))
+                    .collect()
+            })
             .unwrap_or_default()
     });
     if !for_each.is_empty() {
@@ -209,6 +213,12 @@ pub fn replay_deferred_rebuilds() {
     for item in pending {
         let value = with_core(|core| state_value(core, item.state_handle));
         (ops.clear_children)(item.container_handle);
-        render_children(ops, item.container_handle, item.render_closure, value, false);
+        render_children(
+            ops,
+            item.container_handle,
+            item.render_closure,
+            value,
+            false,
+        );
     }
 }

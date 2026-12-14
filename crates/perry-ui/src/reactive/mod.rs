@@ -195,7 +195,12 @@ fn multi_text(core: &Core, parts: &[TextPart]) -> String {
 
 /// Register an `onChange` callback (a NaN-boxed closure).
 pub fn state_on_change(state_handle: i64, callback: f64) {
-    with_core(|core| core.on_change.entry(state_handle).or_default().push(callback));
+    with_core(|core| {
+        core.on_change
+            .entry(state_handle)
+            .or_default()
+            .push(callback)
+    });
 }
 
 /// Bind a text widget to a state cell with prefix and suffix strings.
@@ -211,20 +216,33 @@ pub unsafe fn bind_text_numeric(
     let prefix = unsafe { str_from_header(prefix_ptr) }.to_string();
     let suffix = unsafe { str_from_header(suffix_ptr) }.to_string();
     with_core(|core| {
-        core.text.entry(state_handle).or_default().push(TextBinding {
-            text_handle,
-            prefix,
-            suffix,
-        });
+        core.text
+            .entry(state_handle)
+            .or_default()
+            .push(TextBinding {
+                text_handle,
+                prefix,
+                suffix,
+            });
     });
 }
 
 pub fn bind_slider(state_handle: i64, slider_handle: i64) {
-    with_core(|core| core.slider.entry(state_handle).or_default().push(slider_handle));
+    with_core(|core| {
+        core.slider
+            .entry(state_handle)
+            .or_default()
+            .push(slider_handle)
+    });
 }
 
 pub fn bind_toggle(state_handle: i64, toggle_handle: i64) {
-    with_core(|core| core.toggle.entry(state_handle).or_default().push(toggle_handle));
+    with_core(|core| {
+        core.toggle
+            .entry(state_handle)
+            .or_default()
+            .push(toggle_handle)
+    });
 }
 
 /// Bind a textfield to a state cell. Seeding the field with the current value
@@ -283,7 +301,8 @@ pub unsafe fn bind_text_template(
     }
     with_core(|core| {
         let idx = core.multi_text.len();
-        core.multi_text.push(MultiTextBinding { text_handle, parts });
+        core.multi_text
+            .push(MultiTextBinding { text_handle, parts });
         for sh in state_handles {
             core.multi_text_index.entry(sh).or_default().push(idx);
         }
