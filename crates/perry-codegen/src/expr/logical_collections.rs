@@ -45,18 +45,18 @@ pub(crate) mod for_in_live;
 pub(crate) mod for_in_slot;
 
 use anyhow::{bail, Result};
-use perry_hir::types::Type as HirType;
 use perry_hir::{Expr, ObjectPart};
 
 use crate::lower_conditional::lower_logical;
 use crate::nanbox::{double_literal, POINTER_MASK_I64, TAG_UNDEFINED};
 use crate::rooting::{self, Arg, Repr};
-use crate::type_analysis::{map_static_type_args, string_value_is_runtime_guaranteed};
+use crate::type_analysis::string_value_is_runtime_guaranteed;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 #[path = "array_callback_loop.rs"]
 pub(super) mod array_callback_loop;
 
+use super::math_simple::{is_static_number_key_map, is_static_string_key_map};
 use super::{
     emit_string_literal_global, i32_bool_to_nanbox, lower_expr, lower_js_args_array,
     nanbox_pointer_inline, nanbox_string_inline, record_collection_number_key_fallback,
@@ -187,20 +187,6 @@ pub(crate) fn emit_private_site_guard(
     ctx.current_block = join_idx;
     ctx.block()
         .phi(DOUBLE, &[(obj, &probe_l), (&slow, &slow_end)])
-}
-
-fn is_static_string_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
-    matches!(
-        map_static_type_args(ctx, map),
-        Some([HirType::String | HirType::StringLiteral(_), _])
-    )
-}
-
-fn is_static_number_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
-    matches!(
-        map_static_type_args(ctx, map),
-        Some([HirType::Number | HirType::Int32, _])
-    )
 }
 
 fn guarded_map_number_key_delete(ctx: &mut FnCtx<'_>, map_handle: &str, key_box: &str) -> String {

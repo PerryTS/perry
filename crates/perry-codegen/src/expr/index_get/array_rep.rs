@@ -46,7 +46,7 @@ use perry_hir::Expr;
 use super::guarded_array::{
     emit_array_guard_word, HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64,
 };
-use super::FnCtx;
+use super::{branch, FnCtx};
 use crate::codegen::{FactsArrRep, FactsElemRep, FactsRep};
 use crate::nanbox::{POINTER_MASK_I64, TAG_HOLE_I64};
 use crate::types::{DOUBLE, I1, I32, I64, I8};
@@ -471,15 +471,6 @@ pub(in crate::expr) fn witness_in_bounds_store(
     ctx.block().unreachable();
     ctx.current_block = next;
     Ok(())
-}
-
-/// `cond` goes on to a new block `name`, else to `other`; the new block is
-/// current.
-fn branch(ctx: &mut FnCtx<'_>, cond: &str, name: &str, other: &str) {
-    let on = ctx.new_block(name);
-    let on_l = ctx.block_label(on);
-    ctx.block().cond_br(cond, &on_l, other);
-    ctx.current_block = on;
 }
 
 /// The miss block's report, then `next` is current.
