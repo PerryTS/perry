@@ -1215,6 +1215,10 @@ pub struct CompilationContext {
     /// `lookup` / `resolve*` / `reverse`; programs without it keep those FFIs
     /// out of the link (see `js_dns_install_exports`).
     pub uses_dns: bool,
+    /// Unresolved static imports the module walk found, one line each
+    /// (specifier, importing `file:line`, places searched). The walk fails
+    /// with all of them at its end (`collect_modules::unresolved`).
+    pub unresolved_imports: std::collections::BTreeSet<String>,
     /// Whether `perry/thread` is imported. When true, the runtime must
     /// keep `panic = "unwind"` so that worker-thread panics translate to
     /// promise rejections via `catch_unwind` in `perry-runtime/src/thread.rs`
@@ -1741,6 +1745,7 @@ impl CompilationContext {
             uses_dynamic_native_constants: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,
+            unresolved_imports: Default::default(),
             needs_thread: false,
             cross_module_class_field_types: Default::default(),
             patched_builtins: Default::default(),
