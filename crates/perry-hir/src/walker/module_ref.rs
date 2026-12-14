@@ -4,8 +4,8 @@ use super::*;
 
 /// Visit every expression a module can evaluate: top-level code, global
 /// initializers, every function and class member (constructor, accessors,
-/// static members, field initializers, computed keys, decorators, heritage)
-/// and the bodies of nested closures. Each expression is visited before its
+/// static and computed members, instance field initializers, decorators,
+/// heritage) and the bodies of nested closures. Each expression is visited before its
 /// children.
 pub fn module_for_each_expr<'a>(module: &'a Module, f: &mut impl FnMut(&'a Expr)) {
     let f: &mut dyn FnMut(&'a Expr) = f;
@@ -24,8 +24,10 @@ pub fn module_for_each_expr<'a>(module: &'a Module, f: &mut impl FnMut(&'a Expr)
 fn class_exprs<'a>(class: &'a Class, f: &mut dyn FnMut(&'a Expr)) {
     opt(class.extends_expr.as_deref(), f);
     decorators(&class.decorators, f);
-    for field in class.fields.iter().chain(&class.static_fields) {
-        opt(field.key_expr.as_ref(), f);
+    // Computed keys and static field initializers are also lowered into
+    // statements at the class's position (`lower_decl/static_init.rs`), so
+    // only instance field initializers are walked here.
+    for field in &class.fields {
         opt(field.init.as_ref(), f);
     }
     let accessors = class.getters.iter().chain(&class.setters).map(|(_, g)| g);
@@ -39,22 +41,17 @@ fn class_exprs<'a>(class: &'a Class, f: &mut dyn FnMut(&'a Expr)) {
         function(func, f);
     }
     for member in &class.computed_members {
-        expr(&member.key_expr, f);
         function(&member.function, f);
     }
 }
 
+// Parameter defaults are also lowered into the function body, which is walked.
 fn function<'a>(func: &'a Function, f: &mut dyn FnMut(&'a Expr)) {
     decorators(&func.decorators, f);
-    params(&func.params, f);
-    stmts(&func.body, f);
-}
-
-fn params<'a>(params: &'a [Param], f: &mut dyn FnMut(&'a Expr)) {
-    for param in params {
+    for param in &func.params {
         decorators(&param.decorators, f);
-        opt(param.default.as_ref(), f);
     }
+    stmts(&func.body, f);
 }
 
 fn decorators<'a>(decorators: &'a [Decorator], f: &mut dyn FnMut(&'a Expr)) {
@@ -82,9 +79,14 @@ fn opt<'a>(e: Option<&'a Expr>, f: &mut dyn FnMut(&'a Expr)) {
 
 fn expr<'a>(e: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
     f(e);
-    // `walk_expr_children` visits closure parameter defaults, not the body.
-    if let Expr::Closure { body, .. } = e {
+    // A closure's only `walk_expr_children` children are its parameter
+    // defaults, which lowering also places in the body.
+    if let Expr::Closure { params, body, .. } = e {
+        for param in params {
+            decorators(&param.decorators, f);
+        }
         stmts(body, f);
+        return;
     }
     walk_expr_children(e, &mut |child| expr(child, f));
 }

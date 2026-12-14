@@ -257,11 +257,16 @@ mod tests {
             "class A { set g(v: string) { execSync(v); } }",
             "class A { f = execSync('ls'); }",
             "class A { static f = execSync('ls'); }",
+            "class A { ['k' + execSync('ls')]() {} }",
+            "function f(x = execSync('ls')) { return x; }",
+            "const g = (x = execSync('ls')) => x;",
+            "class A { ['k' + execSync('ls')] = 1; }",
+            "class A { static ['k' + execSync('ls')] = 1; }",
         ];
         for body in cases {
             let src = format!("import {{ execSync }} from 'child_process';\n{body}");
             let v = audit_module_lockdown(&lower_src(&src), "/repo/main.ts");
-            assert!(!v.is_empty(), "no violation for: {body}");
+            assert_eq!(v.len(), 1, "violations for: {body}: {v:?}");
         }
     }
 }

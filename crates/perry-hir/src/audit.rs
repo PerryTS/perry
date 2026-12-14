@@ -322,6 +322,11 @@ mod tests {
             "import { execSync } from 'child_process';\nsetTimeout(() => execSync('ls'));",
         );
         let rec = audit_module(&m, "/repo/src/test.ts");
-        assert!(rec.stdlib.contains_key("child_process"), "{:?}", rec.stdlib);
+        assert_eq!(
+            rec.stdlib.get("child_process"),
+            Some(&vec!["execSync".to_string()]),
+            "{:?}",
+            rec.stdlib
+        );
     }
 }
