@@ -10,7 +10,7 @@ function callWasmClosure(callback, ...args) {
 // The shared font-weight conversion uses the legacy runtime's Math alias.
 const __Math = Math;
 
-function createWebDomImports({ getMemory, resolveCallback, onRun }) {
+function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
@@ -84,6 +84,62 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     const stack = uiGet(parent), element = uiGet(child);
     if (stack && element) adopt(stack, element);
   }
+
+  const appleKeys = /Mac|iP/.test(globalThis.navigator?.platform ?? "");
+
+  function listen(listener, widget) {
+    const invoke = resolveCallback(listener, widget);
+    if (typeof invoke !== "function") throw new TypeError("Expected a callable handler");
+    return invoke;
+  }
+
+  // Lends `text` to the guest's input buffer and returns its length, or -1.
+  function lend(text) {
+    const bytes = new TextEncoder().encode(text);
+    const at = reserveInput(bytes.length) >>> 0;
+    if (!at) return -1;
+    new Uint8Array(getMemory().buffer, at, bytes.length).set(bytes);
+    return bytes.length;
+  }
+
+  // A browser asks the user before a page reads the clipboard, so a read with
+  // neither a gesture nor a grant would hold the program on that prompt.
+  async function readClipboard() {
+    try {
+      if (!navigator.userActivation?.isActive
+          && (await navigator.permissions.query({ name: "clipboard-read" })).state !== "granted") return -1;
+      const text = await navigator.clipboard.readText();
+      return text ? lend(text) : -1;
+    } catch {
+      return -1;
+    }
+  }
+
+  // perry_dom_on's events, in the order of the Rust host's `On`.
+  const domEvents = [
+    (element, invoke) => element.addEventListener("dblclick", () => invoke()),
+    (element, invoke) => {
+      element.addEventListener("mouseenter", () => invoke(1));
+      element.addEventListener("mouseleave", () => invoke(0));
+    },
+    (element, invoke) => element.addEventListener("keydown", event => {
+      if (event.key === "Enter" && !event.isComposing) invoke();
+    }),
+    (element, invoke) => element.addEventListener("focus", () => invoke()),
+    // A Toggle's checkbox is the control; its wrapper would hear each click twice.
+    (element, invoke) => {
+      (element._inp || element).addEventListener("click", () => invoke());
+      if (element._inp || element.tagName === "BUTTON") return;
+      element.style.cursor = "pointer";
+      if (!element.hasAttribute("tabindex")) element.tabIndex = 0;
+      if (!element.hasAttribute("role")) element.setAttribute("role", "button");
+      element.addEventListener("keydown", event => {
+        if (event.target !== element || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        invoke();
+      });
+    },
+  ];
 
   // perry-dispatch's Text, textSetString and widgetAddChild take raw Str
   // pointers and Widget handles. Native lowering expands App and stacks
@@ -245,6 +301,43 @@ function createWebDomImports({ getMemory, resolveCallback, onRun }) {
     perry_dom_toast(text, length) {
       showToast(readSlice(text, length));
     },
+    perry_dom_on(node, event, listener) {
+      const element = uiGet(node);
+      if (element) domEvents[event](element, listen(listener, "Event"));
+    },
+    perry_dom_on_shortcut(key, length, modifiers, listener) {
+      const name = readSlice(key, length).toLowerCase();
+      const invoke = listen(listener, "Shortcut");
+      const primary = modifiers & 1;
+      document.addEventListener("keydown", event => {
+        // Exactly these modifiers, as a native menu accelerator matches.
+        if (event.key.toLowerCase() !== name
+            || event.metaKey !== Boolean(primary && appleKeys)
+            || event.ctrlKey !== Boolean(modifiers & 8 || (primary && !appleKeys))
+            || event.shiftKey !== Boolean(modifiers & 2)
+            || event.altKey !== Boolean(modifiers & 4)) return;
+        event.preventDefault();
+        invoke();
+      });
+    },
+    perry_dom_on_keys(listener) {
+      const invoke = listen(listener, "Key");
+      for (const phase of ["down", "up"]) document.addEventListener("key" + phase, event => {
+        const modifiers = event.metaKey | event.shiftKey << 1 | event.altKey << 2 | event.ctrlKey << 3;
+        invoke(`${phase} ${event.code} ${modifiers} ${Number(event.repeat)}`);
+      });
+    },
+    perry_dom_focus(node, focus) {
+      const element = node ? uiGet(node) : document.activeElement;
+      if (focus) element?.focus();
+      else element?.blur();
+    },
+    perry_dom_clipboard_write(text, length) {
+      navigator.clipboard?.writeText(readSlice(text, length)).catch(() => {});
+    },
+    // Without JSPI the host refuses to start the program before any import runs.
+    perry_dom_clipboard_read: WebAssembly.Suspending
+      ? new WebAssembly.Suspending(readClipboard) : () => -1,
     // The guest retains the closure and forwards only an opaque i32 ID.
     perry_dom_listen(node, kind, listener) {
       const listened = listenerKinds[kind];

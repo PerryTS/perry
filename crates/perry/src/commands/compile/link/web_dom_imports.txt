@@ -44,3 +44,9 @@ perry_web_slider_create
 perry_web_textfield_create
 perry_web_textfield_set_string
 perry_web_toggle_create
+perry_dom_clipboard_read
+perry_dom_clipboard_write
+perry_dom_focus
+perry_dom_on
+perry_dom_on_keys
+perry_dom_on_shortcut

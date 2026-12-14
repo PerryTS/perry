@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 mod dom;
+pub(crate) mod events;
 #[cfg(test)]
 mod tests;
 

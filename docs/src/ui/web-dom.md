@@ -83,6 +83,21 @@ As on `--target web`, the appearance colour setters, `buttonSetImage`,
 by side, its gradient runs left to right only for a direction of exactly `1`,
 and its fixed height can shrink. web-runtime follows the shared semantics.
 
+It also implements [events](events.md) and the clipboard:
+
+- `widgetSetOnClick`, `widgetSetOnHover` (the callback gets `true` on enter and
+  `false` on leave) and `widgetSetOnDoubleClick`.
+- `textfieldFocus`, `textfieldBlurAll`, `textfieldSetOnSubmit` and
+  `textfieldSetOnFocus`.
+- `addKeyboardShortcut`, which takes exactly the modifiers given. Modifier `1`
+  is Cmd on Apple platforms and Ctrl elsewhere. `registerGlobalHotkey` does
+  nothing: a page cannot hear keys while another application has the keyboard.
+- `onKeyDown`, `onKeyUp`, `onAppKeyDown`, `onAppKeyUp`, `focus`, `blur`,
+  `isKeyDown` and `currentModifiers`. Focus is logical and only routes keys.
+- `clipboardWrite` and `clipboardRead`. The read waits for the browser and
+  returns `undefined` when it is refused, or without a user gesture or a granted
+  permission. WebKit refuses reads from event callbacks.
+
 The shared source is
 `crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
 matching slot in `wasm_runtime.js` before minification. Keep the two sets of
@@ -113,7 +128,7 @@ separately. Rust owns State and sends updated text through
 ## DOM primitives
 
 web-runtime writes its Rust widgets to the DOM through these imports. Only
-`perry_dom_get_property` returns a value:
+`perry_dom_get_property` and `perry_dom_clipboard_read` return a value:
 
 | Import | Effect |
 |---|---|
@@ -128,8 +143,16 @@ web-runtime writes its Rust widgets to the DOM through these imports. Only
 | `perry_dom_push_page(node, page)`, `perry_dom_pop_page(node)` | Swaps the children for a page and back. |
 | `perry_dom_animate(node, name, from, to, seconds)` | Transitions a style from its current value, or `from` when unset. |
 | `perry_dom_scroll_into_view(node)`, `perry_dom_toast(text)` | Scrolls to an element; queues a toast. |
+| `perry_dom_on(node, event, listener)` | Adds a pointer, submit or focus listener. |
+| `perry_dom_on_shortcut(key, modifiers, listener)` | Listens for one key combination on the document. |
+| `perry_dom_on_keys(listener)` | Passes every key event of the document as text. |
+| `perry_dom_focus(node, focus)` | Focuses or blurs; node 0 blurs the focused element. |
+| `perry_dom_clipboard_write(text)` | Writes the clipboard. |
 
-`node`, `kind` and `listener` are i32. `tag`, `text`, `name` and `value` are each
+`perry_dom_clipboard_read()` suspends the guest, lends the text through
+`perry_web_input_reserve` and returns its length, or -1.
+
+`node`, `kind`, `event` and `listener` are i32. `tag`, `key`, `text`, `name` and `value` are each
 a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
 Rust also builds stacks and appends nodes with the `perry_ui_vstack_create`,
 `perry_ui_hstack_create` and `perry_ui_widget_add_child` imports. Rust allocates

@@ -5623,6 +5623,10 @@ perry_system_preferences_set	void	i64,f64
 perry_system_share_url	void	i64,i64
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
+perry_ui_add_keyboard_shortcut	void	i64,f64,f64
+perry_ui_app_set_on_key_down	void	f64
+perry_ui_app_set_on_key_up	void	f64
+perry_ui_blur_widget	void	i64
 perry_ui_button_create	i64	i64,f64
 perry_ui_button_set_bordered	void	i64,f64
 perry_ui_button_set_content_tint_color	void	i64,f64,f64,f64,f64
@@ -5631,6 +5635,10 @@ perry_ui_button_set_image	void	i64,i64,f64
 perry_ui_button_set_image_position	void	i64,i64
 perry_ui_button_set_text_color	void	i64,f64,f64,f64,f64
 perry_ui_button_set_title	void	i64,i64
+perry_ui_clipboard_read	f64	
+perry_ui_clipboard_write	void	i64
+perry_ui_current_modifiers	i64	
+perry_ui_focus_widget	void	i64
 perry_ui_for_each_init	void	i64,i64,f64
 perry_ui_frame_split_add_child	void	i64,i64
 perry_ui_frame_split_create	i64	f64
@@ -5639,6 +5647,7 @@ perry_ui_image_create_file	i64	i64
 perry_ui_image_create_symbol	i64	i64
 perry_ui_image_set_size	void	i64,f64,f64
 perry_ui_image_set_tint	void	i64,f64,f64,f64,f64
+perry_ui_is_key_down	i64	f64
 perry_ui_lazyvstack_create	i64	f64,f64
 perry_ui_lazyvstack_update	void	i64,i64
 perry_ui_navstack_create	i64	
@@ -5647,6 +5656,7 @@ perry_ui_navstack_push	void	i64,i64,i64
 perry_ui_picker_add_item	void	i64,i64
 perry_ui_picker_create	i64	f64
 perry_ui_progressview_create	i64	
+perry_ui_register_global_hotkey	void	i64,f64,f64
 perry_ui_scrollview_create	i64	
 perry_ui_scrollview_get_offset	f64	i64
 perry_ui_scrollview_scroll_to	void	i64,f64,f64
@@ -5677,10 +5687,14 @@ perry_ui_text_set_selectable	void	i64,f64
 perry_ui_text_set_text_alignment	void	i64,i64
 perry_ui_text_set_wraps	void	i64,f64
 perry_ui_textarea_create	i64	i64,f64
+perry_ui_textfield_blur_all	void	
 perry_ui_textfield_create	i64	i64,f64
+perry_ui_textfield_focus	void	i64
 perry_ui_textfield_set_background_color	void	i64,f64,f64,f64,f64
 perry_ui_textfield_set_borderless	void	i64,f64
 perry_ui_textfield_set_font_size	void	i64,f64
+perry_ui_textfield_set_on_focus	void	i64,f64
+perry_ui_textfield_set_on_submit	void	i64,f64
 perry_ui_textfield_set_text_color	void	i64,f64,f64,f64,f64
 perry_ui_toggle_create	i64	i64,f64
 perry_ui_vstack_create_with_insets	i64	f64,f64,f64,f64,f64
@@ -5700,6 +5714,11 @@ perry_ui_widget_set_dynamic_background_color	void	i64,f64,f64,f64,f64,f64,f64,f6
 perry_ui_widget_set_dynamic_border_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
 perry_ui_widget_set_height	void	i64,f64
 perry_ui_widget_set_hugging	void	i64,f64
+perry_ui_widget_set_on_click	void	i64,f64
+perry_ui_widget_set_on_double_click	void	i64,f64
+perry_ui_widget_set_on_hover	void	i64,f64
+perry_ui_widget_set_on_key_down	void	i64,f64
+perry_ui_widget_set_on_key_up	void	i64,f64
 perry_ui_widget_set_overlay_frame	void	i64,f64,f64,f64,f64
 perry_ui_widget_set_width	void	i64,f64
 perry_ui_zstack_create	i64	
