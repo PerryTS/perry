@@ -1,5 +1,6 @@
 //! Widget semantics over a small host interface. `dom` is the web host.
-use crate::{builtins, gc, value, web_state, StringHeader};
+use crate::ui_text_registry::{js_foreach_register, js_register_foreach_render_handler};
+use crate::{array, builtins, closure, gc, value, web_state, StringHeader};
 
 mod dom;
 #[cfg(test)]
@@ -243,4 +244,42 @@ pub extern "C" fn perry_ui_button_set_bordered(button: i64, bordered: f64) {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_text_set_decoration(text: i64, decoration: i64) {
     Web::set_decoration(text, decoration);
+}
+
+/// The row count of a `ForEach` state: a number, or the length of an array.
+fn row_count(state: f64) -> u32 {
+    if array::js_array_is_array(state).to_bits() == value::TAG_TRUE {
+        array::js_array_length(value::js_nanbox_get_pointer(state) as *const array::ArrayHeader)
+    } else {
+        // The cast saturates, so NaN and negative counts render nothing.
+        builtins::js_number_coerce(state) as u32
+    }
+}
+
+/// Replaces the container's children with `render(0..count)`.
+extern "C" fn render_foreach(container: i64, render: f64, state: f64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let render = scope.root_nanbox_f64(render);
+    let count = row_count(state);
+    Web::set_text(container, b"");
+    for index in 0..count {
+        let callee = value::js_nanbox_get_pointer(render.get_nanbox_f64());
+        let child = closure::js_closure_call1(
+            callee as *const closure::ClosureHeader,
+            closure::plain_call_receiver(),
+            f64::from(index),
+        );
+        let child = value::js_nanbox_get_pointer(child);
+        if child != 0 {
+            Web::append(container, child);
+        }
+    }
+}
+
+/// `js_foreach_register` for the web: native hosts install their render handler
+/// at app startup, which the web has no hook for.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_web_foreach_register(synth_id: f64, container: i64, render: f64) {
+    js_register_foreach_render_handler(render_foreach);
+    js_foreach_register(synth_id, container, render);
 }
