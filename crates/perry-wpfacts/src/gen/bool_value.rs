@@ -14,6 +14,15 @@
 //!   Symbol test of `x` (`guard::IS_SYMBOL`). A get trap's
 //!   `if (typeof key === "symbol") return v;` then returns `v` only from
 //!   the runs whose key may be a Symbol (rule PXGET runs the trap per key).
+//! - Rule R-DEAD-REGION (A): `typeof x` compared with "object" or
+//!   "function": "object" exactly for `null` and an object without [[Call]],
+//!   "function" exactly for an object with [[Call]] (13.5.3 table), so the
+//!   compare is decided by `guard::TYPEOF_OBJ` / `guard::TYPEOF_FN` on `x`.
+//!   An object whose callability is not sure (a Proxy, a parameter marker,
+//!   ⊤, a module namespace) passes both tests. auth-js `polyfillGlobalThis`:
+//!   `if (typeof globalThis === 'object') return;` then decides from the
+//!   values `globalThis` reads, and the rest after it (`Gen::stmts`) never
+//!   runs while every value is the global object.
 //!
 //! Both are `Cons::Guard`s on `x` (a value only adds the Boolean it
 //! selects), so the DEADARM gate of an `if (!x)` arm and the falsy half of
@@ -79,16 +88,59 @@ impl<'a> Gen<'a> {
 
 /// One side `typeof o`, the other a String whose `typeof` result one
 /// guard test decides (either order): its (equal, not equal) tests.
-/// "undefined": `undefined` only; "symbol": a Symbol only.
+/// "undefined": `undefined` only; "symbol": a Symbol only; "object":
+/// `null` or an object that is no function; "function": a function.
 pub(crate) fn typeof_decided(left: &Expr, right: &Expr) -> Option<(u8, u8)> {
-    use crate::model::guard::{IS_SYMBOL, NOT_SYMBOL, NOT_UNDEF, UNDEF};
-    let ((Expr::TypeOf(_), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(_))) = (left, right)
+    use crate::model::guard::{
+        IS_SYMBOL, NOT_SYMBOL, NOT_TYPEOF_FN, NOT_TYPEOF_OBJ, NOT_UNDEF, TYPEOF_FN, TYPEOF_OBJ,
+        UNDEF,
+    };
+    let ((Expr::TypeOf(o), Expr::String(s)) | (Expr::String(s), Expr::TypeOf(o))) = (left, right)
     else {
         return None;
     };
     match s.as_str() {
         "undefined" => Some((UNDEF, NOT_UNDEF)),
         "symbol" => Some((IS_SYMBOL, NOT_SYMBOL)),
+        "object" if context_free(o) => Some((TYPEOF_OBJ, NOT_TYPEOF_OBJ)),
+        "function" if context_free(o) => Some((TYPEOF_FN, NOT_TYPEOF_FN)),
         _ => None,
+    }
+}
+
+/// Rule R-DEAD-REGION: `e` reads no binding of a function frame or of a
+/// closure context: only literals, global names (the global object's
+/// properties, `globalThis`, module globals) and the operators `typeof`,
+/// unary, compare and logical over them. Its values are then the same in
+/// every run and closure context of the body it is in, so a region it
+/// decides is dead or live for all of them at once: a summary instantiated
+/// per run or per context bakes in nothing one context alone decided, and
+/// no per-run test node enters the body (rules REQLIT, M3, the nested site
+/// runs and the generator protocol key on the body's own nodes). `typeof`
+/// with "object" or "function" (A) and the rest after an exiting `if` (B)
+/// apply to such tests only.
+pub(crate) fn context_free(e: &Expr) -> bool {
+    match e {
+        Expr::Undefined
+        | Expr::Null
+        | Expr::Bool(_)
+        | Expr::Number(_)
+        | Expr::Integer(_)
+        | Expr::String(_)
+        | Expr::GlobalGet(_)
+        | Expr::GlobalThisExpr => true,
+        Expr::PropertyGet { object, .. } => context_free(object),
+        Expr::TypeOf(x) | Expr::Unary { operand: x, .. } => context_free(x),
+        Expr::Compare { left, right, .. } | Expr::Logical { left, right, .. } => {
+            context_free(left) && context_free(right)
+        }
+        // An unresolved global name (`typeof NAME`: `js_global_get_optional`;
+        // `js_global_get_or_throw_unresolved`).
+        Expr::Call { callee, args, .. } => {
+            matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
+                if name == "js_global_get_optional" || name == "js_global_get_or_throw_unresolved")
+                && args.iter().all(|a| matches!(a, Expr::String(_)))
+        }
+        _ => false,
     }
 }

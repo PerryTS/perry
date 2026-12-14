@@ -326,6 +326,19 @@ impl Model {
                                 t != c
                             } else if test == guard::NOT_CALLABLE {
                                 !crate::builtins::surely_callable(self, t)
+                            } else if matches!(test, guard::TYPEOF_OBJ | guard::NOT_TYPEOF_FN) {
+                                // R-DEAD-REGION (A): any object but a sure
+                                // function may give "object". A Proxy's
+                                // [[Call]] is found during the solve: it
+                                // admits both sides, so no edge waits on a
+                                // fact that may still change.
+                                matches!(self.toks[t as usize], TokKind::Proxy(_))
+                                    || !self.typeof_function_tok(t)
+                            } else if matches!(test, guard::NOT_TYPEOF_OBJ | guard::TYPEOF_FN) {
+                                // Any object but a sure non-callable one
+                                // may give "function".
+                                matches!(self.toks[t as usize], TokKind::Proxy(_))
+                                    || !crate::builtins::never_callable(self, t)
                             } else {
                                 guard::objects(test)
                             }
