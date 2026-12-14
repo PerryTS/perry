@@ -27,6 +27,8 @@ const fn fake(textfield: TextfieldSync, defer_foreach: Option<fn() -> bool>) -> 
         set_hidden: |h, hidden| log(format!("hidden {h} {hidden}")),
         clear_children: |h| log(format!("clear {h}")),
         add_child: |p, c| log(format!("add {p} {c}")),
+        insert_child: |p, c, i| log(format!("insert {p} {c} {i}")),
+        remove_child: |p, c| log(format!("remove {p} {c}")),
         closure_ptr: nanboxed_closure_ptr,
         child_handle: nanboxed_child_handle,
         defer_foreach,
@@ -559,4 +561,281 @@ fn disposed_template_binding_leaves_no_index_entry() {
     assert!(with_core(|core| core.multi_text_index.contains_key(&a)));
     owner::dispose(row);
     assert!(with_core(|core| core.multi_text_index.is_empty()));
+}
+
+mod keyed_rows {
+    use super::*;
+
+    thread_local! {
+        static RENDERS: Cell<u32> = const { Cell::new(0) };
+        static ROW_CHANGE: Cell<bool> = const { Cell::new(false) };
+        static THROW_KEY: Cell<i64> = const { Cell::new(-1) };
+    }
+
+    /// Items are numbers; the key is `floor(item / 10)`, so 10 -> 11 keeps
+    /// the row. The row's widget is `100 + key`, its text is `300 + key`.
+    fn key_closure() -> f64 {
+        unsafe extern "C" fn body(_: *const ClosureHeader, _: JsThis, item: f64, _: f64) -> f64 {
+            (item / 10.0).floor()
+        }
+        boxed(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(body, 2),
+            0,
+        ))
+    }
+
+    fn row_closure() -> f64 {
+        unsafe extern "C" fn body(
+            _: *const ClosureHeader,
+            _: JsThis,
+            item: f64,
+            index: f64,
+        ) -> f64 {
+            RENDERS.with(|r| r.set(r.get() + 1));
+            let (item_h, index_h) = (handle_id(item), handle_id(index));
+            let key = (state_get(item_h) / 10.0).floor() as i64;
+            if THROW_KEY.with(Cell::get) == key {
+                unsafe { js_throw_program_value(7.0) };
+            }
+            unsafe { bind_text_numeric(item_h, 300 + key, string_ptr(""), string_ptr("")) };
+            unsafe { bind_text_numeric(index_h, 400 + key, string_ptr("#"), string_ptr("")) };
+            if ROW_CHANGE.with(Cell::get) {
+                let change =
+                    perry_ffi::alloc_closure(perry_ffi::js_function_info!(log_change, 1), 0);
+                state_on_change(item_h, boxed(change));
+            }
+            f64::from_bits(POINTER_TAG | (100 + key as u64))
+        }
+        boxed(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(body, 2),
+            0,
+        ))
+    }
+
+    fn handle_id(value: f64) -> i64 {
+        assert!(perry_ffi::JsValue::from_bits(value.to_bits()).is_handle());
+        (value.to_bits() & 0x0000_FFFF_FFFF_FFFF) as i64
+    }
+
+    fn array(items: &[f64]) -> f64 {
+        let mut arr = unsafe { perry_ffi::js_array_alloc(items.len() as u32) };
+        for item in items {
+            arr = unsafe {
+                perry_ffi::js_array_push(arr, perry_ffi::JsValue::from_bits(item.to_bits()))
+            };
+        }
+        boxed(arr as *const ClosureHeader)
+    }
+
+    fn start(items: &[f64]) -> (i64, i64) {
+        setup(&PLAIN);
+        RENDERS.with(|r| r.set(0));
+        ROW_CHANGE.with(|c| c.set(false));
+        THROW_KEY.with(|t| t.set(-1));
+        let s = state_create(array(items));
+        for_each_keyed_init(90, s, key_closure(), row_closure());
+        (s, 90)
+    }
+
+    #[test]
+    fn initial_paint_renders_each_row_once_in_order() {
+        let (_, _) = start(&[10.0, 20.0, 30.0]);
+        assert_eq!(
+            take_log(),
+            ["insert 90 101 0", "insert 90 102 1", "insert 90 103 2"]
+        );
+        assert_eq!(RENDERS.with(Cell::get), 3);
+    }
+
+    #[test]
+    fn deleting_the_first_item_removes_one_view_and_renders_nothing() {
+        let (s, _) = start(&[10.0, 20.0, 30.0]);
+        take_log();
+        state_set(s, array(&[20.0, 30.0]));
+        assert_eq!(
+            take_log(),
+            ["remove 90 101", "text 402 #0", "text 403 #1"].map(String::from)
+        );
+        assert_eq!(RENDERS.with(Cell::get), 3);
+    }
+
+    #[test]
+    fn reorder_keeps_widgets_and_moves_only_non_increasing_rows() {
+        let (s, _) = start(&[10.0, 20.0, 30.0, 40.0]);
+        take_log();
+        state_set(s, array(&[10.0, 30.0, 20.0, 40.0]));
+        let log = take_log();
+        let structural: Vec<_> = log
+            .iter()
+            .filter(|l| l.starts_with("insert") || l.starts_with("remove"))
+            .collect();
+        assert_eq!(structural, ["insert 90 103 1"]);
+        assert_eq!(RENDERS.with(Cell::get), 4);
+    }
+
+    #[test]
+    fn changed_item_updates_the_row_without_rendering() {
+        let (s, _) = start(&[10.0, 20.0]);
+        take_log();
+        state_set(s, array(&[10.0, 25.0]));
+        assert_eq!(take_log(), ["text 302 25"]);
+        assert_eq!(RENDERS.with(Cell::get), 2);
+    }
+
+    #[test]
+    fn removed_rows_release_their_bindings_and_item_states() {
+        let (s, _) = start(&[10.0, 20.0]);
+        ROW_CHANGE.with(|c| c.set(true));
+        state_set(s, array(&[10.0, 20.0, 30.0]));
+        take_log();
+        state_set(s, array(&[10.0]));
+        take_log();
+        state_set(2, 11.0);
+        assert_eq!(take_log(), ["text 301 11"]);
+        assert_eq!(
+            state_get(6).to_bits(),
+            UNDEFINED_BITS,
+            "disposed row's item is cleared"
+        );
+        assert_eq!(state_get(4).to_bits(), UNDEFINED_BITS);
+        state_set(6, 1.0);
+        assert_eq!(
+            take_log(),
+            Vec::<String>::new(),
+            "row 30's states have no bindings left"
+        );
+    }
+
+    #[test]
+    fn appending_renders_only_the_new_row() {
+        let (s, _) = start(&[10.0]);
+        take_log();
+        state_set(s, array(&[10.0, 20.0]));
+        assert_eq!(take_log(), ["insert 90 102 1"]);
+        assert_eq!(RENDERS.with(Cell::get), 2);
+    }
+
+    #[test]
+    fn non_array_value_is_an_empty_list() {
+        let (s, _) = start(&[10.0]);
+        take_log();
+        state_set(s, 3.0);
+        assert_eq!(take_log(), ["remove 90 101"]);
+    }
+
+    #[test]
+    fn modal_defers_a_keyed_rebuild_until_replayed() {
+        setup(&DEFERRING);
+        RENDERS.with(|r| r.set(0));
+        let s = state_create(array(&[10.0]));
+        for_each_keyed_init(91, s, key_closure(), row_closure());
+        take_log();
+        MODAL.with(|m| m.set(true));
+        state_set(s, array(&[10.0, 20.0]));
+        assert!(take_log().is_empty());
+        MODAL.with(|m| m.set(false));
+        replay_deferred_rebuilds();
+        assert_eq!(take_log(), ["insert 91 102 1"]);
+    }
+
+    unsafe extern "C-unwind" {
+        fn js_throw_program_value(value: f64) -> !;
+    }
+
+    unsafe extern "C" {
+        fn js_trap_call(
+            body: unsafe extern "C-unwind" fn(*mut std::ffi::c_void),
+            ctx: *mut std::ffi::c_void,
+        ) -> i32;
+        fn js_get_exception() -> f64;
+        fn js_clear_exception();
+    }
+
+    /// A render that throws mid-pass propagates the throw, drops every row the
+    /// pass held, and leaves the host able to reconcile again.
+    #[test]
+    fn a_throwing_render_propagates_and_the_host_recovers() {
+        let (s, _) = start(&[10.0, 20.0, 30.0]);
+        take_log();
+        THROW_KEY.with(|t| t.set(4));
+        struct Set(i64, f64);
+        unsafe extern "C-unwind" fn body(raw: *mut std::ffi::c_void) {
+            let set = unsafe { &*raw.cast::<Set>() };
+            state_set(set.0, set.1);
+        }
+        let mut set = Set(s, array(&[10.0, 40.0, 20.0]));
+        let threw = unsafe { js_trap_call(body, (&raw mut set).cast()) };
+        assert_eq!(threw, 1);
+        assert_eq!(unsafe { js_get_exception() }, 7.0);
+        unsafe { js_clear_exception() };
+        let mut removed: Vec<_> = take_log()
+            .into_iter()
+            .filter(|l| l.starts_with("remove"))
+            .collect();
+        removed.sort();
+        assert_eq!(removed, ["remove 90 101", "remove 90 102", "remove 90 103"]);
+        THROW_KEY.with(|t| t.set(-1));
+        state_set(s, array(&[10.0, 20.0]));
+        assert_eq!(take_log(), ["insert 90 101 0", "insert 90 102 1"]);
+    }
+
+    unsafe extern "C" {
+        fn js_foreach_keyed_register(id: f64, container: i64, key: f64, render: f64);
+        fn js_register_foreach_keyed_handler(handler: extern "C" fn(i64, f64, f64, f64));
+    }
+
+    /// A `ForEach` in the `App` body registers before `App` installs the
+    /// handler: installing it paints the host, and installing it again does
+    /// nothing more.
+    #[test]
+    fn installing_the_handler_paints_hosts_registered_before_it() {
+        extern "C" fn absent(_: i64, _: f64, _: f64, _: f64) {}
+        extern "C" fn handler(container: i64, key: f64, render: f64, items: f64) {
+            foreach_keyed_handler(container, key, render, items);
+        }
+        setup(&PLAIN);
+        RENDERS.with(|r| r.set(0));
+        ROW_CHANGE.with(|c| c.set(false));
+        THROW_KEY.with(|t| t.set(-1));
+        unsafe {
+            js_register_foreach_keyed_handler(absent);
+            js_state_init(string_value("early_items"), array(&[10.0, 20.0]));
+            js_foreach_keyed_register(
+                string_value("early_items"),
+                93,
+                key_closure(),
+                row_closure(),
+            );
+        }
+        assert_eq!(take_log(), Vec::<String>::new());
+        unsafe { js_register_foreach_keyed_handler(handler) };
+        assert_eq!(take_log(), ["insert 93 101 0", "insert 93 102 1"]);
+        unsafe { js_register_foreach_keyed_handler(handler) };
+        assert_eq!(take_log(), Vec::<String>::new());
+        assert_eq!(RENDERS.with(Cell::get), 2);
+    }
+
+    #[test]
+    fn runtime_registration_paints_and_follows_state_sets() {
+        extern "C" fn handler(container: i64, key: f64, render: f64, items: f64) {
+            foreach_keyed_handler(container, key, render, items);
+        }
+        setup(&PLAIN);
+        RENDERS.with(|r| r.set(0));
+        ROW_CHANGE.with(|c| c.set(false));
+        unsafe {
+            js_register_foreach_keyed_handler(handler);
+            js_state_init(string_value("keyed_items"), array(&[10.0, 20.0]));
+            js_foreach_keyed_register(
+                string_value("keyed_items"),
+                92,
+                key_closure(),
+                row_closure(),
+            );
+        }
+        assert_eq!(take_log(), ["insert 92 101 0", "insert 92 102 1"]);
+        unsafe { js_state_set(string_value("keyed_items"), array(&[20.0])) };
+        assert_eq!(take_log(), ["remove 92 101", "text 402 #0"]);
+        assert_eq!(RENDERS.with(Cell::get), 2);
+    }
 }

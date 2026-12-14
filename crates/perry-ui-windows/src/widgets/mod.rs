@@ -722,6 +722,20 @@ pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
     crate::app::request_layout();
 }
 
+/// Put a child at a final index of its parent: reorder it when it is already
+/// a child (keeping its window and layout metadata), otherwise insert it.
+pub fn insert_child(parent_handle: i64, child_handle: i64, index: usize) {
+    let from = WIDGETS.with(|w| {
+        let widgets = w.borrow();
+        let parent = widgets.get(usize::try_from(parent_handle - 1).ok()?)?;
+        parent.children.iter().position(|&c| c == child_handle)
+    });
+    match from {
+        Some(from) => reorder_child(parent_handle, from as i64, index as i64),
+        None => add_child_at(parent_handle, child_handle, index as i64),
+    }
+}
+
 /// Move an existing child without changing its native window or layout metadata.
 pub fn reorder_child(parent_handle: i64, from_index: i64, to_index: i64) {
     if parent_handle <= 0 {

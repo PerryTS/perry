@@ -22,6 +22,8 @@ static OPS: NativeOps = NativeOps {
     set_hidden: widgets::set_hidden,
     clear_children: widgets::clear_children,
     add_child: widgets::add_child,
+    insert_child: |h, c, i| widgets::add_child_at(h, c, i as i64),
+    remove_child: widgets::remove_child,
     closure_ptr: reactive::nanboxed_closure_ptr,
     child_handle: reactive::nanboxed_child_handle,
     defer_foreach: None,
@@ -82,6 +84,16 @@ pub fn bind_visibility(state_handle: i64, show_handle: i64, hide_handle: i64) {
 pub fn for_each_init(container_handle: i64, state_handle: i64, render_closure: f64) {
     ready();
     reactive::for_each_init(container_handle, state_handle, render_closure);
+}
+
+pub fn for_each_keyed_init(
+    container_handle: i64,
+    state_handle: i64,
+    key_closure: f64,
+    render_closure: f64,
+) {
+    ready();
+    reactive::for_each_keyed_init(container_handle, state_handle, key_closure, render_closure);
 }
 
 pub fn on_change(state_handle: i64, callback: f64) {

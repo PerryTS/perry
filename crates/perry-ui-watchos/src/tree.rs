@@ -242,6 +242,15 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
     });
 }
 
+/// Put a child at a final index of a parent node, moving it when present.
+pub fn insert_child(parent_handle: i64, child_handle: i64, index: usize) {
+    with_node_mut(parent_handle, |parent| {
+        parent.children.retain(|&c| c != child_handle);
+        let at = index.min(parent.children.len());
+        parent.children.insert(at, child_handle);
+    });
+}
+
 /// Remove a child from a parent node.
 pub fn remove_child(parent_handle: i64, child_handle: i64) {
     with_node_mut(parent_handle, |parent| {

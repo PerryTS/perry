@@ -62,6 +62,26 @@ fruits.set(fruits.value.filter((_, i) => i !== 1))
 fruitCount.set(fruitCount.value - 1)
 // ANCHOR_END: foreach-mutate
 
+// ANCHOR: foreach-keyed
+type Todo = { id: number; title: string }
+const todos = State<Todo[]>([
+    { id: 1, title: "Write docs" },
+    { id: 2, title: "Ship it" },
+])
+
+const todoList = VStack(8, [
+    ForEach(
+        todos,
+        (todo: Todo) => todo.id,
+        (todo: State<Todo>, index: State<number>) =>
+            Text(`${index.value + 1}. ${todo.value.title}`),
+    ),
+])
+
+// Deleting one todo removes only its row; the others keep their views.
+todos.set(todos.value.filter((t) => t.id !== 1))
+// ANCHOR_END: foreach-keyed
+
 // ANCHOR: conditional
 const showDetails = State(false)
 const detailsLabel: number = showDetails.value

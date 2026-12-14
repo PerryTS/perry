@@ -537,7 +537,9 @@
     // in dispatch table" warning and returns 0/undefined — the outer VStack
     // then tries to add_child with an invalid handle, AppKit silently fails
     // to attach the window body, and the process runs but no window shows.
-    if module == "perry/ui" && method == "ForEach" && object.is_none() && args.len() == 2 {
+    if module == "perry/ui" && method == "ForEach" && object.is_none() && matches!(args.len(), 2 | 3) {
+        // The keyed form is `ForEach(items, key, render)`.
+        let keyed = args.len() == 3;
         ctx.pending_declares
             .push(("perry_ui_vstack_create".to_string(), I64, vec![DOUBLE]));
         ctx.pending_declares.push((
@@ -545,6 +547,13 @@
             crate::types::VOID,
             vec![I64, I64, DOUBLE],
         ));
+        if keyed {
+            ctx.pending_declares.push((
+                "perry_ui_for_each_keyed_init".to_string(),
+                crate::types::VOID,
+                vec![I64, I64, DOUBLE, DOUBLE],
+            ));
+        }
 
         let spacing = "8.0".to_string();
         let blk = ctx.block();
@@ -552,25 +561,35 @@
         let container_slot = ctx.func.alloca_entry(I64);
         ctx.block().store(I64, &container, &container_slot);
 
-        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, args)?;
         // args[0]: State handle — NaN-boxed pointer, unbox to i64.
         let state_box = arg_values[0].clone();
         let blk = ctx.block();
         let state_handle = unbox_to_i64(blk, &state_box);
 
-        // args[1]: render closure — stays as a NaN-boxed f64.
-        let closure_d = arg_values[1].clone();
-
+        // The key and render closures stay NaN-boxed f64s.
         let blk = ctx.block();
         let container_reload = blk.load(I64, &container_slot);
-        blk.call_void(
-            "perry_ui_for_each_init",
-            &[
-                (I64, &container_reload),
-                (I64, &state_handle),
-                (DOUBLE, &closure_d),
-            ],
-        );
+        if keyed {
+            blk.call_void(
+                "perry_ui_for_each_keyed_init",
+                &[
+                    (I64, &container_reload),
+                    (I64, &state_handle),
+                    (DOUBLE, &arg_values[1]),
+                    (DOUBLE, &arg_values[2]),
+                ],
+            );
+        } else {
+            blk.call_void(
+                "perry_ui_for_each_init",
+                &[
+                    (I64, &container_reload),
+                    (I64, &state_handle),
+                    (DOUBLE, &arg_values[1]),
+                ],
+            );
+        }
 
         let blk = ctx.block();
         let container_final = blk.load(I64, &container_slot);

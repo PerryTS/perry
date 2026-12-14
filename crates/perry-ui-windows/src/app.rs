@@ -1881,6 +1881,9 @@ unsafe extern "C" {
     fn js_register_foreach_render_handler(
         f: extern "C" fn(container_handle: i64, render_closure: f64, count: f64),
     );
+    fn js_register_foreach_keyed_handler(
+        f: extern "C" fn(container_handle: i64, key_closure: f64, render_closure: f64, items: f64),
+    );
 }
 
 extern "C" fn navstack_set_widget_hidden(widget_handle: i64, hidden: i32) {
@@ -1894,5 +1897,6 @@ fn register_cross_platform_text_handlers() {
         js_register_text_id_handler(crate::widgets::text_registry::register_text_id_handler);
         js_register_widget_hidden_handler(navstack_set_widget_hidden);
         js_register_foreach_render_handler(crate::widgets::foreach_registry::render_handler);
+        js_register_foreach_keyed_handler(crate::widgets::foreach_registry::keyed_handler);
     }
 }

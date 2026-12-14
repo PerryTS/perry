@@ -13,8 +13,10 @@ use std::rc::Rc;
 use crate::binding::label_text;
 use perry_ffi::copy_string_from_raw as str_from_header;
 
+mod keyed;
 pub mod owner;
 mod update;
+pub use keyed::{for_each_keyed_init, foreach_keyed_handler};
 pub use update::{
     for_each_init, foreach_render_handler, has_deferred_rebuilds, replay_deferred_rebuilds,
     state_set,
@@ -32,6 +34,11 @@ pub struct NativeOps {
     pub set_hidden: fn(i64, bool),
     pub clear_children: fn(i64),
     pub add_child: fn(i64, i64),
+    /// Put `child` at final child number `index` of `host`: insert it, or
+    /// move it when it is already a child, keeping its layout metadata.
+    pub insert_child: fn(i64, i64, usize),
+    /// Remove a discarded `child` from `host`.
+    pub remove_child: fn(i64, i64),
     /// Closure pointer behind a `forEach` render closure value.
     pub closure_ptr: fn(f64) -> *const u8,
     /// Widget handle behind the value a render closure returned.
@@ -96,6 +103,9 @@ struct VisibilityBinding {
 struct ForEachBinding {
     container_handle: i64,
     render_closure: f64,
+    /// Keyed form: the state holds the items array and the rows live in
+    /// `Core::keyed`.
+    keyed: bool,
 }
 
 /// Bindings of one state, keyed by creation order so `state_set` visits them
@@ -132,6 +142,7 @@ struct Core {
     for_each: Bindings<ForEachBinding>,
     on_change: Bindings<f64>,
     rows: HashMap<i64, Rows>,
+    keyed: HashMap<i64, keyed::Host>,
     deferred: Vec<DeferredRebuild>,
 }
 
@@ -199,6 +210,9 @@ pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
         }
         for callback in core.on_change.values_mut().flat_map(BTreeMap::values_mut) {
             visitor.visit_nanbox_f64_slot(callback);
+        }
+        for host in core.keyed.values_mut() {
+            keyed::scan(host, visitor);
         }
         for rebuild in &mut core.deferred {
             visitor.visit_nanbox_f64_slot(&mut rebuild.render_closure);

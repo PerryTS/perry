@@ -80,6 +80,37 @@ Render a list from numeric state (the index count):
 {{#include ../../examples/ui/state/snippets.ts:foreach-mutate}}
 ```
 
+### Keyed ForEach
+
+When the rows come from an array, pass the array state and a key function.
+Rows are matched by key, so a change to the array touches only the rows that
+changed:
+
+```typescript
+{{#include ../../examples/ui/state/snippets.ts:foreach-keyed}}
+```
+
+- `key(item, index)` returns a string or a number that is unique in the list.
+  Numbers compare by value (`-0` equals `0`, `NaN` equals `NaN`) and strings by
+  content. A key that appears twice makes its later occurrence a new row, so
+  keep keys unique. Any other key type compares by identity.
+- `render(item, index)` runs once per new key. `item` and `index` are
+  `State` values: when a key stays but its item (`!==`) or position changes,
+  the row's states are set and the bindings inside the row update; `render`
+  does not run again.
+  Annotate both parameters as `State<...>`: an unannotated parameter is read
+  as a plain value, so `.value` on it is `undefined`.
+- A kept row keeps its native view, so focus, scroll position and input text
+  survive inserts, removals and reorders around it. Rows that leave the list
+  are removed and their bindings disposed; only the rows that must change
+  position move.
+- A value that is not an array renders no rows.
+- A throw from `key` or `render` reaches the `set` that started the update. A
+  throwing `key` leaves the rows as they were; a throwing `render` removes the
+  rows, and the next change renders the list afresh.
+- Use the count form for a plain repeat of `n` rows. The keyed form is not
+  available on the web target yet.
+
 ### Binding lifetime
 
 Bindings created inside a `ForEach` row (text and input bindings, `onChange`

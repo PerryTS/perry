@@ -1594,6 +1594,7 @@ js_for_in_keys_value	ptr	f64
 js_for_in_loop_fact	i64	f64,ptr
 js_for_of_next	f64	f64
 js_for_of_to_array	f64	f64
+js_foreach_keyed_register	void	f64,i64,f64,f64
 js_foreach_register	void	f64,i64,f64
 js_foreach_unregister_container	void	i64
 js_form_data_append	f64	f64,f64,f64,f64
@@ -3663,6 +3664,7 @@ js_register_ext_pump	void	ptr
 js_register_fetch_handle_kind_probe	void	ptr
 js_register_ffi_handle_exists_probe	void	ptr
 js_register_filehandle_readable_web_stream_factory	void	ptr
+js_register_foreach_keyed_handler	void	ptr
 js_register_foreach_render_handler	void	ptr
 js_register_foreign_promise_adapter	void	ptr
 js_register_function_metadata	void	ptr,i32s

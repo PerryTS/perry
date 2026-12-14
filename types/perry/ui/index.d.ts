@@ -848,6 +848,21 @@ export function State<T>(initial: T): State<T>;
  */
 export function ForEach(count: State<number>, render: (index: number) => Widget): Widget;
 
+/**
+ * Render a keyed list from an array state.
+ *
+ * Rows are matched by `key(item, index)`, a string or number that is unique
+ * within the list. A kept row keeps its native view (focus, scroll, input
+ * text): only its `item` and `index` states are set. `render` is called once
+ * per new key; the bindings inside a row die with it. A key seen twice makes
+ * the later occurrence a new row. A non-array value renders no rows.
+ */
+export function ForEach<T>(
+  items: State<T[]>,
+  key: (item: T, index: number) => string | number,
+  render: (item: State<T>, index: State<number>) => Widget,
+): Widget;
+
 // ---------------------------------------------------------------------------
 // Text setters
 // ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@
 // inventory into behavioral tests as each area gets deeper compatibility
 // coverage.
 //
-// Inventory entries: 44 unique FFI names, 49 declarations.
+// Inventory entries: 46 unique FFI names, 51 declarations.
 
 const testFfiSurfaceRuntimeUiVersion = 1;
 if (testFfiSurfaceRuntimeUiVersion !== 1) {
@@ -52,8 +52,10 @@ crates/perry-runtime/src/ios_game_loop.rs:
   - perry_ios_classes_registered
   - perry_ios_get_connected_scene
 crates/perry-runtime/src/ui_text_registry.rs:
+  - js_foreach_keyed_register
   - js_foreach_register
   - js_navstack_register_route
+  - js_register_foreach_keyed_handler
   - js_register_foreach_render_handler
   - js_register_set_text_handler
   - js_register_show_toast_handler

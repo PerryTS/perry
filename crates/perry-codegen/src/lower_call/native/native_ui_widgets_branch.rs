@@ -240,6 +240,36 @@
         return Ok(result);
     }
 
+    // `__foreach_keyed_register(synth_id, host, key, render)` is the keyed
+    // counterpart, emitted by state_desugar for `ForEach(items, key, render)`.
+    if module == "perry/ui" && method == "__foreach_keyed_register" && object.is_none() {
+        if args.len() != 4 {
+            return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
+        }
+        if ctx.target_triple.starts_with("wasm32") {
+            bail!("keyed ForEach is not supported on --target web-runtime yet");
+        }
+        let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..4])?;
+        let host_i64 = unbox_to_i64(ctx.block(), &arg_values[1]);
+        ctx.pending_declares.push((
+            "js_foreach_keyed_register".to_string(),
+            crate::types::VOID,
+            vec![DOUBLE, I64, DOUBLE, DOUBLE],
+        ));
+        ctx.block().call_void(
+            "js_foreach_keyed_register",
+            &[
+                (DOUBLE, &arg_values[0]),
+                (I64, &host_i64),
+                (DOUBLE, &arg_values[2]),
+                (DOUBLE, &arg_values[3]),
+            ],
+        );
+        let result = double_literal(f64::from_bits(0x7FFC_0000_0000_0001));
+        arg_group.release(ctx);
+        return Ok(result);
+    }
+
     // Issue #535 Layer 2 — `__navstack_register_route(synth_id, name, body)`
     // synthetic method emitted by state_desugar's NavStack(state, routes)
     // rewrite. Lowers `body` to a widget handle (NaN-boxed pointer →

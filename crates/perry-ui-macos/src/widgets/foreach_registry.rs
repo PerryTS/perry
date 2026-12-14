@@ -27,3 +27,15 @@ pub extern "C" fn render_handler(container_handle: i64, render_closure: f64, cou
     crate::state::ready();
     perry_ui::reactive::foreach_render_handler(container_handle, render_closure, count);
 }
+
+/// Keyed counterpart of [`render_handler`]; registered with
+/// `js_register_foreach_keyed_handler`.
+pub extern "C" fn keyed_handler(
+    container_handle: i64,
+    key_closure: f64,
+    render_closure: f64,
+    items: f64,
+) {
+    crate::state::ready();
+    perry_ui::reactive::foreach_keyed_handler(container_handle, key_closure, render_closure, items);
+}
