@@ -1,0 +1,1 @@
+perf: the `--target web-runtime` bundle is about a sixth smaller (counter example 2,041,036 -> 1,705,160 bytes gzip). The `wasm32-wasip1` runtime archive is built with `opt-level="s"`, and the fs write paths and the Rust symbol demangler are no longer linked into programs that do not use them.

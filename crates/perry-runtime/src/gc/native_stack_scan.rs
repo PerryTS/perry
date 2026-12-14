@@ -41,7 +41,7 @@ pub(super) fn run_native_stack_scan() {
     }
 
     // Capture the backtrace so we can attribute stack slots to frames.
-    let bt = std::backtrace::Backtrace::force_capture();
+    let bt = crate::diagnostic_backtrace();
 
     // Walk the frame pointer chain to get frame boundaries. On arm64/x86_64
     // macOS, FP (x29 / rbp) points to [prev_fp, return_addr]. We walk

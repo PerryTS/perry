@@ -1563,6 +1563,20 @@ mod interp_proto_guard;
 
 mod family_never;
 pub(crate) mod proto_key_guard;
+
+/// The Rust stack for a diagnostic report. wasm32 has no unwinder, and naming
+/// `Backtrace` there still links the symbol demangler into every module; the
+/// wasm arm is the text std prints for a backtrace it cannot capture.
+#[cfg(not(target_family = "wasm"))]
+#[inline(always)]
+pub(crate) fn diagnostic_backtrace() -> std::backtrace::Backtrace {
+    std::backtrace::Backtrace::force_capture()
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn diagnostic_backtrace() -> &'static str {
+    "unsupported backtrace"
+}
 pub mod snap_census;
 
 #[cfg_attr(
