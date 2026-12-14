@@ -2365,7 +2365,9 @@ pub struct Model {
     /// R9BIRTH3 rule M: per class, the methods its constructor's followed
     /// `this.m()` calls name (`CtorPhase::m_calls`), checked against the
     /// solved prototypes (`derive::rule_m_problem`).
-    pub rule_m: FxHashMap<TmplId, Vec<Atom>>,
+    /// RULEM1: with the class on the chain that declares the method
+    /// (`None`: not resolved: a problem).
+    pub rule_m: FxHashMap<TmplId, Vec<(Atom, Option<TmplId>)>>,
     /// R9STORE3 rule S (`CtorPhase::s_calls`): per class, the keys whose
     /// construction-phase store its constructor followed into a setter, with
     /// the class that declares that setter (`None`: not resolved: a problem);

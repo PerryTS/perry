@@ -56,22 +56,39 @@ impl<'a> Gen<'a> {
             }
         }
         self.m.eval_deps = (0..modules.len()).map(|mi| self.eval_deps_of(mi)).collect();
-        // Constructor phase analysis first (needs every class).
+        // Constructor phase analysis first (needs every class). Parents
+        // first: rule M's callees through the chain (RULEM1
+        // `chain_callees`) read the parents' phases.
+        let mut order: Vec<(usize, TmplId, &'a perry_hir::Class)> = Vec::new();
         for mi in 0..modules.len() {
-            let shapes = crate::ctor_phase::plain_shapes(&modules[mi].1.classes);
             for c in self.classes_of(mi) {
-                let tm = self.mods[mi].classes[&c.name];
-                let setters = self.chain_setters(tm);
-                let ph = crate::ctor_phase::analyze_in_present_ms(
-                    c,
-                    &shapes,
-                    &Default::default(),
-                    true,
-                    &setters,
-                    self.m.ns_pairs,
-                );
-                self.ctor_phase.insert(tm, ph);
+                order.push((mi, self.mods[mi].classes[&c.name], c));
             }
+        }
+        let depth = |m: &crate::model::Model, tm: TmplId| {
+            let (mut d, mut cur) = (0usize, m.tmpls[tm as usize].parent);
+            while let Some(p) = cur {
+                d += 1;
+                cur = m.tmpls[p as usize].parent;
+            }
+            d
+        };
+        order.sort_by_key(|&(mi, tm, _)| (depth(&self.m, tm), mi, tm));
+        let shapes: Vec<_> = (0..modules.len())
+            .map(|mi| crate::ctor_phase::plain_shapes(&modules[mi].1.classes))
+            .collect();
+        for (mi, tm, c) in order {
+            let setters = self.chain_setters(tm);
+            let callees = self.chain_callees(tm);
+            let ph = crate::ctor_phase::analyze_in_present_ms(
+                c,
+                &shapes[mi],
+                &Default::default(),
+                &callees,
+                &setters,
+                self.m.ns_pairs,
+            );
+            self.ctor_phase.insert(tm, ph);
         }
         self.settle_rule_m(&modules, None);
         self.ctor_phase_present(&modules, None);
