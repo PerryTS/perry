@@ -71,3 +71,29 @@ const late: any = [1, 2];
 console.log(late.reduce((s: number, x: number) => s + x, install(late)));
 const lateTyped = [1, 2];
 console.log(lateTyped.reduce((s, x) => s + x, install(lateTyped)));
+
+// Function expressions: their own `this`, `new.target` and name.
+console.log([1, 2].map(function (x) { return this === undefined ? x : -x; }));
+console.log([3, 4].map(function fact(n: number): number { return n <= 1 ? 1 : n * fact(n - 1); }));
+console.log([1, 2].map(function (x) { return x + arguments.length; }));
+console.log([1, 2].map(function (this: any, x) { return this.base + x; }, { base: 10 }));
+function Ctor() {
+    [1].forEach(function () { console.log(new.target === undefined); });
+}
+new (Ctor as any)();
+let seen = 0;
+[1, 2].forEach(function (x, i, all) { seen += x * i + all.length; });
+console.log(seen, [1, 2].some(function (x) { return x > 1; }), [1, 2].every(function (x) { return x > 1; }));
+console.log([1, 2, 3].reduce(function (acc, x) { return acc + x; }, 10));
+
+// `reduce` without an initial value starts from the first present element.
+console.log([5].reduce((a, x) => a + x), [1, 2, 3].reduce((a, x, i) => a * 10 + x + i));
+console.log([, , 4, , 5].reduce((a, x) => a! + x!), ["a", "b"].reduce(function (a, x) { return a + x; }));
+console.log([undefined, 1].reduce((a: any, x: any) => String(a) + x));
+for (const empty of [[], new Array(3)]) {
+    try {
+        (empty as number[]).reduce((a, x) => a + x);
+    } catch (e: any) {
+        console.log(e.constructor.name, e.message);
+    }
+}

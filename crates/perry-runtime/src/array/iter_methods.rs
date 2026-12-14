@@ -1096,6 +1096,16 @@ pub extern "C" fn js_array_map_end(result: i64) -> f64 {
     }
 }
 
+/// The answer of an inline `reduce` without an initial value, whose accumulator
+/// is still a hole if it met no element.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_reduce_end(accumulator: f64) -> f64 {
+    if accumulator.to_bits() == crate::value::TAG_HOLE {
+        throw_reduce_of_empty();
+    }
+    accumulator
+}
+
 /// every - returns true if all elements match callback(element) => true
 /// Returns TAG_TRUE or TAG_FALSE as f64
 #[unsafe(no_mangle)]

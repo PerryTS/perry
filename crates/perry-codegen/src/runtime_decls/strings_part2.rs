@@ -826,6 +826,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_map_begin", I64, &[I64]);
     module.declare_function("js_array_map_put", VOID, &[I64, I32, DOUBLE]);
     module.declare_function("js_array_map_end", DOUBLE, &[I64]);
+    module.declare_function("js_array_reduce_end", DOUBLE, &[DOUBLE]);
 
     // Phase E: async/await runtime support.
     // Promise polling: state is 0=pending, 1=fulfilled, 2=rejected.

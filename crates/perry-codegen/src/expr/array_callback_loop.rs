@@ -1,14 +1,16 @@
-//! `every`, `some`, `forEach`, `map` and `reduce` (with an initial value) of an
-//! arrow literal, as a loop at the call site that calls the arrow's body
-//! directly. The runtime's callback path puts several frames between a level of
-//! recursion and the next, which wasm's small engine stack cannot afford.
+//! `every`, `some`, `forEach`, `map` and `reduce` of an arrow or function
+//! expression, as a loop at the call site that calls its body directly. The
+//! runtime's callback path puts several frames between a level of recursion and
+//! the next, which wasm's small engine stack cannot afford.
 //!
 //! The admission is the one the checked entry `js_array_m_<method>1` makes: a
 //! live plain Array that reads the unmodified `%Array.prototype%`. A receiver
 //! it does not admit (a typed array, a Proxy, a subclass instance, an array
 //! with its own method or prototype, a patched prototype) goes to that entry,
 //! which performs the real `Get` and call. The callback needs no test: an
-//! arrow literal is callable, and its body and parameter count are known here.
+//! function literal is callable, and its body and parameter count are known
+//! here. The body gets an undefined receiver, which a sloppy function expression
+//! coerces itself on entry.
 //!
 //! The callback can do anything to the array, so an iteration holds no fact
 //! about it across the call. It re-reads the array from its root and takes the
@@ -18,7 +20,9 @@
 //! past a shortened length, an accessor, a sparse store, an inherited index.
 //! The bound is the length at entry.
 //!
-//! `map`'s result array and `reduce`'s accumulator live in a root slot. `map`
+//! `map`'s result array and `reduce`'s accumulator live in a root slot, which
+//! holds a hole until a `reduce` without an initial value meets its first
+//! element. `map`
 //! allocates its result only when that cannot run user code
 //! (`js_array_map_begin`); otherwise the checked entry does.
 
@@ -40,13 +44,14 @@ enum Method {
 }
 
 impl Method {
-    fn entry(self) -> &'static str {
+    fn entry(self, seeded: bool) -> &'static str {
         match self {
             Method::Every => "js_array_m_every1",
             Method::Some => "js_array_m_some1",
             Method::ForEach => "js_array_m_forEach1",
             Method::Map => "js_array_m_map1",
-            Method::Reduce => "js_array_m_reduce2",
+            Method::Reduce if seeded => "js_array_m_reduce2",
+            Method::Reduce => "js_array_m_reduce1",
         }
     }
 
@@ -71,7 +76,7 @@ impl Method {
 }
 
 /// An inline arrow the loop calls by its body symbol.
-struct InlineArrow {
+struct InlineCallback {
     body: String,
     params: usize,
     /// The body reads no environment: it is called without a function object,
@@ -79,7 +84,7 @@ struct InlineArrow {
     captureless: bool,
 }
 
-fn inline_arrow(ctx: &FnCtx<'_>, method: Method, callback: &Expr) -> Option<InlineArrow> {
+fn inline_callback(ctx: &FnCtx<'_>, method: Method, callback: &Expr) -> Option<InlineCallback> {
     let Expr::Closure {
         func_id,
         params,
@@ -87,7 +92,7 @@ fn inline_arrow(ctx: &FnCtx<'_>, method: Method, callback: &Expr) -> Option<Inli
         captures,
         captures_this,
         captures_new_target,
-        is_arrow: true,
+        is_arrow,
         is_async: false,
         is_generator: false,
         ..
@@ -102,10 +107,12 @@ fn inline_arrow(ctx: &FnCtx<'_>, method: Method, callback: &Expr) -> Option<Inli
     {
         return None;
     }
-    let captureless = !*captures_this
+    // A function expression can name itself, so it always gets its closure.
+    let captureless = *is_arrow
+        && !*captures_this
         && !*captures_new_target
         && crate::type_analysis::compute_auto_captures(ctx, params, body, captures).is_empty();
-    Some(InlineArrow {
+    Some(InlineCallback {
         body: crate::symbol_names::closure(ctx.strings.module_prefix(), *func_id),
         params: params.len(),
         captureless,
@@ -113,7 +120,7 @@ fn inline_arrow(ctx: &FnCtx<'_>, method: Method, callback: &Expr) -> Option<Inli
 }
 
 /// Lower a folded `every` / `some` / `forEach` node whose callback is an
-/// inline arrow, or return `None`.
+/// function literal, or return `None`.
 pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> {
     let (method, array, callback, initial) = match expr {
         Expr::ArrayEvery { array, callback } => (Method::Every, array, callback, None),
@@ -123,11 +130,11 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
         Expr::ArrayReduce {
             array,
             callback,
-            initial: Some(initial),
-        } => (Method::Reduce, array, callback, Some(&**initial)),
+            initial,
+        } => (Method::Reduce, array, callback, initial.as_deref()),
         _ => return Ok(None),
     };
-    let Some(arrow) = inline_arrow(ctx, method, callback) else {
+    let Some(arrow) = inline_callback(ctx, method, callback) else {
         return Ok(None);
     };
     // The loop tests the receiver below its operands: a seed that runs code
@@ -146,7 +153,7 @@ fn lower(
     array: &Expr,
     callback: &Expr,
     initial: Option<&Expr>,
-    arrow: &InlineArrow,
+    arrow: &InlineCallback,
 ) -> Result<String> {
     rooting::with_rooted_group(ctx, 3, |ctx, group| {
         let arr_idx = group.lower(ctx, array, true)?;
@@ -161,6 +168,10 @@ fn lower(
         // `map` holds its result array here, `reduce` its accumulator.
         let (repr, seed) = match init_idx {
             Some(init_idx) => (Repr::Boxed, group.reread(ctx, init_idx)?),
+            None if method == Method::Reduce => {
+                let hole = ctx.block().bitcast_i64_to_double(TAG_HOLE_I64);
+                (Repr::Boxed, hole)
+            }
             None => (Repr::Ptr, "0".to_string()),
         };
         let out = std::cell::OnceCell::<String>::new();
@@ -191,7 +202,7 @@ fn emit_loop<'a>(
     arr_idx: usize,
     cb_idx: Option<usize>,
     init_idx: Option<usize>,
-    arrow: &InlineArrow,
+    arrow: &InlineCallback,
 ) -> Result<String> {
     let arr_box = group.reread(ctx, arr_idx)?;
 
@@ -331,6 +342,21 @@ fn emit_loop<'a>(
         }
         None => "0".to_string(),
     };
+    if method == Method::Reduce && init_idx.is_none() {
+        let seed_idx = ctx.new_block("arrcb.seed");
+        let fold_idx = ctx.new_block("arrcb.fold");
+        let seed_l = ctx.block_label(seed_idx);
+        let fold_l = ctx.block_label(fold_idx);
+        let current = acc.read(ctx);
+        let blk = ctx.block();
+        let bits = blk.bitcast_double_to_i64(&current);
+        let unseeded = blk.icmp_eq(I64, &bits, TAG_HOLE_I64);
+        blk.cond_br(&unseeded, &seed_l, &fold_l);
+        ctx.current_block = seed_idx;
+        acc.store(ctx, element.clone());
+        ctx.block().br(&next_l);
+        ctx.current_block = fold_idx;
+    }
     let mut args = Vec::with_capacity(4);
     if method == Method::Reduce {
         args.push(acc.read(ctx));
@@ -389,7 +415,9 @@ fn emit_loop<'a>(
     };
     let mut operands = vec![(DOUBLE, arr_box.as_str()), (DOUBLE, callback_box.as_str())];
     operands.extend(init_box.as_deref().map(|init| (DOUBLE, init)));
-    let checked = ctx.block().call(DOUBLE, method.entry(), &operands);
+    let checked = ctx
+        .block()
+        .call(DOUBLE, method.entry(init_idx.is_some()), &operands);
     let checked_end = ctx.block().label.clone();
     ctx.block().br(&merge_l);
 
@@ -398,7 +426,8 @@ fn emit_loop<'a>(
             ctx.current_block = done_idx;
             let value = match method {
                 Method::Map => acc.call(ctx, DOUBLE, "js_array_map_end", &[]),
-                _ => acc.read(ctx),
+                _ if init_idx.is_some() => acc.read(ctx),
+                _ => acc.call(ctx, DOUBLE, "js_array_reduce_end", &[]),
             };
             let end = ctx.block().label.clone();
             ctx.block().br(&merge_l);

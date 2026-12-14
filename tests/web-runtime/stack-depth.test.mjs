@@ -9,6 +9,6 @@ eachEngine(({ open }) => {
     test("recursion through array callbacks outlasts runtime callback frames, then throws RangeError", async t => {
         const { page } = await open(t, bundle);
         await page.locator('html[data-exit-code="1"]').waitFor({ state: "attached" });
-        await until(async () => /^1600 1600 1600\nRangeError: /.test(await page.printed()), true);
+        await until(async () => /^1600 1600 1600 1600 1600\nRangeError: /.test(await page.printed()), true);
     });
 });
