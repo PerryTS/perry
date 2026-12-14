@@ -209,6 +209,11 @@ fn claim_image_slots(
         // Only the primary agent places its table in the image: a worker
         // (any agent but the primary, whoever creates it and whenever it is
         // born) always copies, so the array never holds a second heap's atoms.
+        // The check is by agent, not by thread: no cheap id of the thread
+        // that owns the primary heap exists to assert on (the primary is
+        // implicit, `CURRENT_AGENT` unset, and a pump thread resolves to it
+        // too; native_handle MAIN_THREAD_ID is first-caller-wins). `claimed`
+        // keeps the claim to one agent birth whichever thread runs it.
         || crate::agent::current_agent() != crate::agent::PRIMARY_AGENT
     {
         return None;
