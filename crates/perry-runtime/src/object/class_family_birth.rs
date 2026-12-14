@@ -76,7 +76,8 @@ mod tests {
         parent_class_id: PARENT,
         methods: std::ptr::null(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     };
 
     static DECLARATION: ClassDeclaration = ClassDeclaration {
@@ -144,7 +145,7 @@ mod evaluation_layout_tests {
         kind: 0,
         integrity: 0,
         slot_count: 0,
-        layout_id: 0x8000008b,
+        layout_id: crate::object::runtime_layouts::test_layout_word(12),
         rep: 0,
         proto: std::ptr::null(),
         keys: EMPTY_KEYS.as_ptr(),
@@ -155,7 +156,8 @@ mod evaluation_layout_tests {
         parent_class_id: 0,
         methods: std::ptr::null(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     };
 
     static DECLARATION: ClassDeclaration = ClassDeclaration {

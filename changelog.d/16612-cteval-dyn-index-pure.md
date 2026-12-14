@@ -1,0 +1,1 @@
+- CTEVAL: js_dyn_index_get is declared pure, so modules with guarded typed-array int reads stay imaged; Freehand TUI first frame 16.1M -> 10.3M instructions (#16612).

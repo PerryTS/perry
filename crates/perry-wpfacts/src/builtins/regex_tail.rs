@@ -851,7 +851,8 @@ impl Model {
             return any(&tail);
         }
         let mut entries = Vec::new();
-        for &a in self.str_atoms(node.strs) {
+        let strs = node.strs;
+        for a in self.flat_atoms(strs) {
             let (h, t) = match (self.atom_suffix(a), self.atom_excl(a)) {
                 (Some(t), _) => (Head::Excl(0), t),
                 (_, Some((e, t))) => (Head::Excl(e), t),

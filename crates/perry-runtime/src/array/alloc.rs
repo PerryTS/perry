@@ -135,6 +135,7 @@ pub(super) unsafe fn install_birth_layout(arr: *mut ArrayHeader, layout: u16) {
     (*header)._reserved |= layout;
 }
 
+crate::cteval!(pure);
 /// Allocate a new array with the given initial capacity
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_alloc(capacity: u32) -> *mut ArrayHeader {
@@ -924,6 +925,7 @@ pub(crate) unsafe fn js_array_from_string_codepoints(
     arr_latest
 }
 
+crate::cteval!(pure);
 /// Exact-sized array allocation for array literals `[a, b, c, ...]`.
 ///
 /// Unlike `js_array_alloc`, this does NOT apply minimum-capacity padding.

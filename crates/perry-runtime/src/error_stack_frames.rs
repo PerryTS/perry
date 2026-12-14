@@ -96,12 +96,13 @@ const MAX_FUNCTION_SPAN: usize = 64 * 1024;
 /// repeat that.
 pub(crate) fn diag_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
-        matches!(
-            std::env::var("PERRY_ERROR_STACK_DIAG").ok().as_deref(),
-            Some("1") | Some("on") | Some("true")
-        )
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ON, || {
+            matches!(
+                std::env::var("PERRY_ERROR_STACK_DIAG").ok().as_deref(),
+                Some("1") | Some("on") | Some("true")
+            )
+        })
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-";

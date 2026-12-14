@@ -100,6 +100,11 @@ pub(crate) struct TlsLayer {
     pub pending: VecDeque<TlsWrite>,
     pub pending_shutdown: Option<u64>,
     pub secure_emitted: bool,
+    /// The client's `checkServerIdentity` step is running: nothing encrypted
+    /// for the peer leaves until it accepted.
+    pub verifying: bool,
+    /// Ciphertext withheld while `verifying`; dropped with a refused peer.
+    pub held: Vec<u8>,
     pub closing: bool,
     pub server: bool,
 }

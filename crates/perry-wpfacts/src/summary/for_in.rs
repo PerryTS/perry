@@ -390,7 +390,7 @@ impl Model {
         let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
             self.fields
                 .get(&(t, a))
-                .is_some_and(|&n| self.nodes[n as usize].enum_key)
+                .is_some_and(|&n| self.nodes[n as usize].enum_key())
         });
         for &a in own.chain(methods).chain(written) {
             let name = self.atoms[a as usize].as_str();
@@ -461,7 +461,7 @@ impl Model {
         let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
             self.fields
                 .get(&(t, a))
-                .is_some_and(|&n| self.nodes[n as usize].enum_key)
+                .is_some_and(|&n| self.nodes[n as usize].enum_key())
         });
         let acc = self.accessor_keys.get(&t).into_iter().flatten();
         let mut keys: Vec<Atom> = Vec::new();
@@ -622,7 +622,7 @@ impl Model {
         let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
             self.fields
                 .get(&(t, a))
-                .is_some_and(|&n| self.nodes[n as usize].enum_key)
+                .is_some_and(|&n| self.nodes[n as usize].enum_key())
         });
         let acc = self.accessor_keys.get(&t).into_iter().flatten();
         let mut keys: Vec<Atom> = Vec::new();
@@ -681,7 +681,7 @@ impl Model {
         let written = self.field_keys.get(&t).into_iter().flatten().filter(|&&a| {
             self.fields
                 .get(&(t, a))
-                .is_some_and(|&n| self.node_held(n) || self.nodes[n as usize].enum_key)
+                .is_some_and(|&n| self.node_held(n) || self.nodes[n as usize].enum_key())
         });
         let named = self
             .proto_writers

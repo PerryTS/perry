@@ -1739,24 +1739,26 @@ fn rewrite_expr(expr: &mut Expr, shared: &HashSet<LocalId>, index_uses: &HashSet
             return;
         }
         Expr::New {
-            class_name, args, ..
+            args,
+            cap_args_appended,
+            ..
         } => {
-            // An OBJECT LITERAL also lowers to `New` — against a synthetic
-            // `__AnonShape_*` whose ctor args are the PROPERTY VALUES, not the
-            // auto-appended capture handles a real class construction carries.
-            // Skipping a bare `LocalGet(boxed)` there stored the one-element array
-            // BOX in the field instead of the value it holds, so `{routing: o}`
-            // produced `routing === [o]`: every other read of `o` is rewritten to
-            // `o[0]` and works, while the object's field holds the cell — the guard
-            // `o.locales.length > 1` passes one line before the literal that then
-            // hands the callee a `routing` whose `.locales` is `undefined`.
-            //
-            // A synthetic shape has no captures, so every one of its args is a value
-            // and must be rewritten.
-            let is_anon_shape = class_name.starts_with("__AnonShape_");
-            for a in args.iter_mut() {
-                if !is_anon_shape && matches!(a, Expr::LocalGet(id) if index_uses.contains(id)) {
-                    continue; // auto-appended capture argument — keep the array handle
+            // Only the trailing `cap_args_appended` arguments are the capture
+            // handles a class construction forwards; there a bare
+            // `LocalGet(boxed)` is the cell itself and must stay the array. The
+            // arguments before them are the call's own values: a boxed local
+            // passed there is a read and goes through `[0]` like every other
+            // read. Skipping every bare `LocalGet(boxed)` handed the callee the
+            // one-element cell (`new P(n)` in a member of a class that captures
+            // a shared-mutable `n` constructed `P` with `[n]`). An object
+            // literal lowers to `New` against a synthetic `__AnonShape_*` with
+            // no appended captures, so all of its args are values.
+            let first_capture = args.len().saturating_sub(*cap_args_appended as usize);
+            for (i, a) in args.iter_mut().enumerate() {
+                if i >= first_capture
+                    && matches!(a, Expr::LocalGet(id) if index_uses.contains(id))
+                {
+                    continue; // auto-appended capture argument: keep the array handle
                 }
                 rewrite_expr(a, shared, index_uses);
             }

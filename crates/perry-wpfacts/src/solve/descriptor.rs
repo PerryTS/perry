@@ -17,7 +17,8 @@ impl Model {
         let mut keys = Vec::new();
         if p & prim::STR != 0 {
             if strings & !STRS_RUN >= STRS_SET0 {
-                for a in self.str_atoms(strings).to_vec() {
+                // R-SUBSTR-SPAN: each member (listed).
+                for a in self.flat_atoms(strings) {
                     let k = if self.atom_is_mark(a) {
                         let shape = self.entry_key_shape(a);
                         Key::Any(if shape == 0 {

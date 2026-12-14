@@ -374,7 +374,7 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
         kind: 0,
         integrity: 0,
         slot_count: 5,
-        layout_id: 0x8000008a,
+        layout_id: crate::object::runtime_layouts::test_layout_word(11),
         rep: 0,
         proto: crate::object::layout_desc::LAYOUT_PROTO_OBJECT,
         keys: std::ptr::null(),
@@ -385,7 +385,8 @@ fn static_layout_slot_order_rejects_slots_that_are_not_a_permutation() {
         parent_class_id: 0,
         methods: std::ptr::null(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(5),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     };
     unsafe {
         desc.keys = std::ptr::addr_of!(KEYS).cast();

@@ -311,3 +311,46 @@ fn compilation_retries_both_arenas_with_one_budget_and_exact_final_storage() {
     ));
     assert!(budget.remaining() < 100_000_000 - pattern.len());
 }
+
+#[test]
+fn search_over_a_bound_subject_answers_and_charges_as_an_unbound_search() {
+    let re = compile(br"(?<=(a+))(b)(c)?|\bimport\s*\(?'([^'\n]+)'", "");
+    let subject = "😀aaab import('x') aabc\u{e9}ab import 'y'".as_bytes();
+    let bound = Subject::bind(subject).unwrap();
+    for start in 0..=26 {
+        let mut want = vec![None; re.capture_count()];
+        let mut got = vec![None; re.capture_count()];
+        let (mut want_budget, mut got_budget) = (Budget::new(100_000), Budget::new(100_000));
+        let (mut want_stats, mut got_stats) = (SearchStats::default(), SearchStats::default());
+        let want_found = re
+            .find(
+                subject,
+                start,
+                Some(&mut want),
+                Limits::default(),
+                &mut want_budget,
+                &mut want_stats,
+            )
+            .unwrap();
+        let got_found = re
+            .find_in(
+                &bound,
+                start,
+                Some(&mut got),
+                Limits::default(),
+                &mut got_budget,
+                &mut got_stats,
+            )
+            .unwrap();
+        assert_eq!(want_found, got_found, "start {start}");
+        assert_eq!(want, got, "start {start}");
+        assert_eq!(
+            want_budget.remaining(),
+            got_budget.remaining(),
+            "start {start}"
+        );
+        assert_eq!(want_stats.work_used, got_stats.work_used, "start {start}");
+    }
+    // A subject that does not bind fails the same way either path.
+    assert!(matches!(Subject::bind(b"\xff"), Err(Error::Encoding(_))));
+}

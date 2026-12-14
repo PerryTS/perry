@@ -94,6 +94,7 @@ fn f32_roundtrips_exact(number: f64) -> bool {
     ((number as f32) as f64).to_bits() == number.to_bits()
 }
 
+crate::cteval!(pure);
 /// Create a NaN-boxed pointer value from an i64 raw pointer.
 /// Returns the value as f64 for storage in union-typed variables.
 /// If the value already has a NaN-box tag (JS_HANDLE, STRING, POINTER, etc.),

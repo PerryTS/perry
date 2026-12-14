@@ -53,6 +53,40 @@ before changing the array, inserts every supplied item, and returns the removed
 elements. With no insertion items, it only deletes; omitting `deleteCount`
 deletes from `start` to the end.
 
+## Filesystem on `--target web-runtime`
+
+The experimental [`web-runtime`](../cli/flags.md#experimental-web-runtime) target
+serves `node:fs` from its `perry-host.js`. In a browser, and under Node by
+default, files live in memory: the tree starts with `/` and an empty `/tmp`, the
+working directory is `/`, and everything is gone when the program exits.
+
+Under Node, `PERRY_WEB_PREOPEN` lists the host directories the program may use,
+separated by `:`. Nothing else on the host is reachable.
+
+```sh
+PERRY_WEB_PREOPEN="$PWD:/tmp" node dist/perry-host.js
+```
+
+Each entry must be an existing directory, or the host exits naming it. Each
+directory appears to the program at the same absolute path. The working
+directory is the shell's when a listed directory contains it, and `/` otherwise.
+The directories above a listed one exist for `stat` and `realpath`, but cannot be
+listed or changed.
+The host refuses a path that leaves the listed directories through `..`, an
+absolute path or a symlink, and refuses to hard link a symlink. A program can
+create a symlink only if its target has no `..`, is relative or inside a listed
+directory, and does not pass through a link that leads out. Renaming does not
+re-check links that were already on the host: one that uses `..` can then point
+outside, although the program still cannot follow it. The host also cannot
+defend against another process that rewrites a listed directory while the
+program runs, because Node has no `openat`.
+
+Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
+`stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on
+Windows. There are no threads, so `fs.watch` and `fs/promises` `watch` poll the
+tree from a timer, at most every 25 ms and less often for a large tree; `--target
+wasi` and `wasip1` do the same.
+
 ## UI Mapping
 
 Perry widgets map to HTML elements:

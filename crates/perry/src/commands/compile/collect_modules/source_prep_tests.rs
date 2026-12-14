@@ -217,7 +217,7 @@ fn collect_twice(root: &Path, workers: usize, reuse: bool) -> (Vec<String>, usiz
             field_types.entry(class.name.clone()).or_insert(fields);
         }
     }
-    ctx.cross_module_class_field_types = field_types;
+    ctx.cross_module_class_field_types = field_types.into();
     ctx.cjs_require_diagnostics = false;
     ctx.native_modules.clear();
     ctx.reexport_pruner = Default::default();

@@ -247,6 +247,17 @@ fn storage_key_impl(kind: StorageKind, index: f64) -> f64 {
 /// first read. The instance is born here (its prototype is the family's, born
 /// by the same ask), not at realm setup, so a program that never reads either
 /// global never births `Storage`.
+/// `get localStorage`'s answer (the thread's storage object), for a read of
+/// the global key before the realm global exists (`js_global_accessor_get`).
+pub(crate) fn local_storage_global_value() -> f64 {
+    storage_global_value(StorageKind::Local)
+}
+
+/// `get sessionStorage`'s answer, as [`local_storage_global_value`].
+pub(crate) fn session_storage_global_value() -> f64 {
+    storage_global_value(StorageKind::Session)
+}
+
 fn storage_global_value(kind: StorageKind) -> f64 {
     let mut obj = storage_object(kind);
     if obj.is_null() {

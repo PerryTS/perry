@@ -1,0 +1,1 @@
+- Runtime: the plain Map/Set/Date receiver proof reads the own-prototype and own-key words instead of meta presence, so an indexed Set takes the fast path through an untyped receiver (any Set.has 32x fewer instructions) (#16566).

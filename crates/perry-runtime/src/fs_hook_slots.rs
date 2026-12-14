@@ -27,6 +27,7 @@ pub(crate) fn install_streams() {
     UTF8_STREAM_REMOVE_ALL_VALUE.set(crate::fs::utf8_stream_remove_all_value);
     UTF8_STREAM_WRITE_VALUE.set(crate::fs::utf8_stream_write_value);
     IS_STREAM.set(crate::fs::is_fs_stream_instance_value);
+    WRITE_STREAM_DESTROY_VALUE.set(crate::fs::write_stream_destroy_value);
 }
 
 type TlsResolver = fn(u32) -> Result<*mut u8, crate::tls_hot::AccessError>;
@@ -45,6 +46,13 @@ pub(crate) fn resolve_watch_shared(idx: u32) -> Result<*mut u8, crate::tls_hot::
 pub(crate) fn install_watch_resolvers(queue: TlsResolver, shared: TlsResolver) {
     WATCH_QUEUE_RESOLVER.set(queue);
     WATCH_SHARED_RESOLVER.set(shared);
+}
+
+static WRITE_STREAM_DESTROY_VALUE: Hook<fn(f64)> = Hook::empty();
+pub(crate) fn write_stream_destroy_value(stream_value: f64) {
+    if let Some(destroy) = WRITE_STREAM_DESTROY_VALUE.get() {
+        destroy(stream_value);
+    }
 }
 
 static UTF8_STREAM_DESTROY_VALUE: Hook<fn(f64) -> Option<f64>> = Hook::empty();

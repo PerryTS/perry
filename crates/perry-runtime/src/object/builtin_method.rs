@@ -9,7 +9,7 @@
 //! (`builtin_proto`, step 3). While neither that prototype nor
 //! `%Object.prototype%` is shadowed and the receiver owns no property of the
 //! name (its kind's own proof: a plain array header, a Map or Set with no
-//! meta record, a weak collection on its birth layout, a function shape over `Function.prototype` that lacks the
+//! own key and no own `[[Prototype]]` in its meta record, a weak collection on its birth layout, a function shape over `Function.prototype` that lacks the
 //! key), the method the call reads is that family's builtin, which the
 //! compiler names: `js_bm_<name><argc>` calls its body directly.
 //!
@@ -131,13 +131,13 @@ unsafe fn forwarded_head(addr: usize) -> Option<usize> {
         .then_some(live)
 }
 
-/// A Map with no meta record (no own property, no own `[[Prototype]]`)
+/// A Map with no own property and no own `[[Prototype]]`
 /// while `Map.prototype` and `%Object.prototype%` are pristine.
 #[inline(always)]
 unsafe fn map_ok(v: f64) -> bool {
     heap_cell(v).is_some_and(|h| {
         (*h).obj_type == crate::gc::GC_TYPE_MAP
-            && !super::cell_meta::builtin_cell_has_meta(raw(v) as usize, (*h).obj_type)
+            && !super::cell_meta::builtin_cell_has_own_key_or_proto(raw(v) as usize, (*h).obj_type)
     }) && pristine(BuiltinProto::Map)
 }
 
@@ -146,7 +146,7 @@ unsafe fn map_ok(v: f64) -> bool {
 unsafe fn set_ok(v: f64) -> bool {
     heap_cell(v).is_some_and(|h| {
         (*h).obj_type == crate::gc::GC_TYPE_SET
-            && !super::cell_meta::builtin_cell_has_meta(raw(v) as usize, (*h).obj_type)
+            && !super::cell_meta::builtin_cell_has_own_key_or_proto(raw(v) as usize, (*h).obj_type)
     }) && pristine(BuiltinProto::Set)
 }
 
@@ -711,6 +711,7 @@ pub unsafe extern "C-unwind" fn js_bm_every1(
     slow(site, recv, key, method_id, &args, callee_text)
 }
 
+crate::cteval!(dispatch);
 /// `recv.filter(a0)` (families A).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_filter1(
@@ -1356,6 +1357,7 @@ pub unsafe extern "C-unwind" fn js_bm_pop0(
     slow(site, recv, key, method_id, &args, callee_text)
 }
 
+crate::cteval!(dispatch);
 /// `recv.push(a0)` (families A).
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_bm_push1(
@@ -2088,6 +2090,7 @@ const FAMILY_SET: u64 = 8;
 const FAMILY_FUNCTION: u64 = 16;
 const FAMILY_BYTES: u64 = 32;
 
+crate::cteval!(dispatch);
 /// The lookup half of a split method call (#11910) whose key names a builtin
 /// method of the families in `families`: a receiver of one of them that the
 /// family's pristine prototype answers reads nothing observable, so the

@@ -1,5 +1,6 @@
 //! Array.isArray.
 
+crate::cteval!(pure);
 /// Check if a value is an array (Array.isArray)
 /// Returns a NaN-boxed TAG_TRUE/TAG_FALSE JS boolean per JS semantics.
 #[unsafe(no_mangle)]

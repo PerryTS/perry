@@ -680,6 +680,21 @@ pub(crate) fn lower_rest_call_args_rooted<'a>(
 /// 2. `console.log(expr)` where `expr` lowers to a double — emits a
 ///    `js_console_log_number` call and returns `0.0` as the statement value.
 pub(crate) fn lower_call(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Result<String> {
+    // R-LIT-ACCESSOR: the source-ordered builder of a static-key literal
+    // with accessors is the literal, born with its final keys.
+    if let Some(value) = crate::expr::accessor_literal::try_lower(ctx, callee, args)? {
+        return Ok(value);
+    }
+    // `performance.now()` in a program that reads `performance` no other way
+    // and links no perf_hooks family is the clock
+    // (`CompileOptions::performance_now_is_clock`).
+    if ctx.performance_now_is_clock
+        && perry_hir::folded_call::global_performance_now(callee, args)
+    {
+        return Ok(ctx
+            .block()
+            .call(crate::types::DOUBLE, "js_performance_now", &[]));
+    }
     if let Expr::PropertyGet {
         object,
         property,
@@ -969,3 +984,7 @@ fn lower_call_routes(ctx: &mut FnCtx<'_>, callee: &Expr, args: &[Expr]) -> Resul
         args.len()
     )
 }
+
+#[cfg(test)]
+#[path = "performance_now_tests.rs"]
+mod performance_now_tests;

@@ -316,7 +316,11 @@ fn hidden_receiver(e: &perry_hir::realm_manifest::RealmEntry) -> Option<&'static
 /// less a receiver it never hands out (`hidden_receiver`).
 pub(crate) fn call_births(e: &perry_hir::realm_manifest::RealmEntry) -> Vec<&'static str> {
     let hidden = hidden_receiver(e);
-    e.births.iter().copied().filter(|b| Some(*b) != hidden).collect()
+    e.births
+        .iter()
+        .copied()
+        .filter(|b| Some(*b) != hidden)
+        .collect()
 }
 
 pub(crate) fn index() -> &'static Index {
@@ -475,7 +479,11 @@ pub(crate) fn index() -> &'static Index {
                     if b == o || child(o, b) {
                         continue;
                     }
-                    let to = if objects.contains(b) { b } else { families::entry_root(b) };
+                    let to = if objects.contains(b) {
+                        b
+                    } else {
+                        families::entry_root(b)
+                    };
                     if !next.contains(&to) {
                         next.push(to);
                     }
@@ -1016,7 +1024,9 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
                         if diagnostic {
                             holds_lines.push(format!("{} {holder}", first_name(set)));
                         }
-                        v.mark(set & bounded, || format!("L1:an unknown value may hold {holder}"));
+                        v.mark(set & bounded, || {
+                            format!("L1:an unknown value may hold {holder}")
+                        });
                     }
                 }
                 Err(e) => {
@@ -1050,7 +1060,11 @@ pub(crate) fn derive(g: &crate::r#gen::Gen, cfg: &crate::FactsConfig) -> FamilyR
             .filter(|_| diagnostic)
             .map(Verdicts::verdicts)
             .unwrap_or_default(),
-        every: if diagnostic { every_family(m) } else { Vec::new() },
+        every: if diagnostic {
+            every_family(m)
+        } else {
+            Vec::new()
+        },
         top_holds: holds_lines,
     }
 }
@@ -1129,7 +1143,12 @@ pub(crate) fn ipc_birth(name: &str) -> bool {
 
 /// Record a program call of an IPC-birthing entry with operands `args`
 /// (`spread`: it spreads some): its bound is [`TopBound::Call`].
-pub(crate) fn ipc_call(m: &mut Model, name: &'static str, args: &[NodeId], spread: bool) -> TopBound {
+pub(crate) fn ipc_call(
+    m: &mut Model,
+    name: &'static str,
+    args: &[NodeId],
+    spread: bool,
+) -> TopBound {
     if m.family_reach.on {
         m.family_reach.ipc_calls.push((args.to_vec(), spread));
     }
@@ -1152,7 +1171,13 @@ fn ipc_may_advanced(m: &Model, args: &[NodeId], spread: bool) -> bool {
         nd.pts.contains_tok(TOP)
             || (nd.prim & prim::STR != 0
                 && (m.strs_any(nd.strs)
-                    || advanced.is_some_and(|a| m.str_atoms(nd.strs).contains(&a))))
+                    || advanced.is_some_and(|a| {
+                        m.str_atoms(nd.strs).iter().any(|&x| {
+                            x == a
+                                || m.atom_span(x)
+                                    .is_some_and(|sp| m.span_admits(&sp, &m.atoms[a as usize]))
+                        })
+                    })))
     };
     for &a in args.iter().skip(1) {
         let nd = &m.nodes[a as usize];
@@ -1164,18 +1189,26 @@ fn ipc_may_advanced(m: &Model, args: &[NodeId], spread: bool) -> bool {
                 TokKind::Func(..) | TokKind::Bound(_) => {}
                 // An Array is the argument list (`ArrayIsArray(args)`), never
                 // the options: what its elements hold requests nothing.
-                TokKind::Obj(tm, _) if matches!(m.tmpls[*tm as usize].kind, TmplKind::Arr { .. }) => {}
+                TokKind::Obj(tm, _)
+                    if matches!(m.tmpls[*tm as usize].kind, TmplKind::Arr { .. }) => {}
                 TokKind::Obj(tm, _)
                     if matches!(
                         m.tmpls[*tm as usize].kind,
-                        TmplKind::Lit { .. } | TmplKind::Class { literal_shape: true, .. }
+                        TmplKind::Lit { .. }
+                            | TmplKind::Class {
+                                literal_shape: true,
+                                ..
+                            }
                     ) =>
                 {
                     let any = [m.field_any.get(&t), m.named_any.get(&t)];
                     if any.into_iter().flatten().any(|&n| may(n)) {
                         return true;
                     }
-                    if key.and_then(|k| m.fields.get(&(t, k))).is_some_and(|&n| may(n)) {
+                    if key
+                        .and_then(|k| m.fields.get(&(t, k)))
+                        .is_some_and(|&n| may(n))
+                    {
                         return true;
                     }
                 }
@@ -1199,7 +1232,11 @@ pub(crate) fn top_origin(
 }
 
 #[inline(never)]
-fn top_origin_slow(m: &mut Model, bound: Option<TopBound>, at: &'static std::panic::Location<'static>) {
+fn top_origin_slow(
+    m: &mut Model,
+    bound: Option<TopBound>,
+    at: &'static std::panic::Location<'static>,
+) {
     let s = &mut m.family_reach;
     match bound {
         Some(TopBound::Propagated) => {}
@@ -1215,7 +1252,9 @@ fn top_origin_slow(m: &mut Model, bound: Option<TopBound>, at: &'static std::pan
         None => {
             let max = if s.top_unbounded.is_empty() {
                 1
-            } else if m.explain || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed") {
+            } else if m.explain
+                || std::env::var("PERRY_FACTS_FAMILY_REACH").as_deref() == Ok("closed")
+            {
                 32
             } else {
                 0
@@ -1239,7 +1278,11 @@ pub(crate) fn want_unbounded_why(m: &Model, bound: Option<TopBound>) -> bool {
 }
 
 /// Record the reason of an unbounded origin at `at` (diagnostic).
-pub(crate) fn note_unbounded_why(m: &mut Model, at: &'static std::panic::Location<'static>, why: &str) {
+pub(crate) fn note_unbounded_why(
+    m: &mut Model,
+    at: &'static std::panic::Location<'static>,
+    why: &str,
+) {
     let file = at.file().rsplit_once("src/").map_or(at.file(), |(_, f)| f);
     let e = m
         .family_reach
@@ -1384,11 +1427,12 @@ fn parent_bounds(m: &Model, tm: crate::model::TmplId, out: &mut Vec<Option<TopBo
 fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
     let ix = index();
     // The core prototypes: their values exist in every program.
-    let mut roots: Vec<(&'static str, String)> =
-        ["Object", "Function", "Array", "String", "Number", "BigInt", "Symbol", "Boolean", "Error"]
-            .iter()
-            .filter_map(|r| holder_root(r).map(|k| (k, format!("core {k}"))))
-            .collect();
+    let mut roots: Vec<(&'static str, String)> = [
+        "Object", "Function", "Array", "String", "Number", "BigInt", "Symbol", "Boolean", "Error",
+    ]
+    .iter()
+    .filter_map(|r| holder_root(r).map(|k| (k, format!("core {k}"))))
+    .collect();
     let mut out: Vec<(FamilySet, String)> = Vec::new();
     let mut have: FamilySet = 0;
     // The first holder per family; for a family of `TOP_HOLDS_FAMILIES`
@@ -1405,7 +1449,8 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
     };
     let mut entries: Vec<(&'static str, String)> = Vec::new();
     let mut call_entries: Vec<(&'static str, String)> = Vec::new();
-    let bound = |b: Option<TopBound>, why: String, roots: &mut Vec<_>, entries: &mut Vec<_>| match b {
+    let bound = |b: Option<TopBound>, why: String, roots: &mut Vec<_>, entries: &mut Vec<_>| match b
+    {
         None => Err(format!("L1:an unknown value may hold anything ({why})")),
         Some(TopBound::Propagated) => Ok(()),
         Some(TopBound::Entry(e)) => {
@@ -1438,21 +1483,38 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
             TokKind::Obj(tm, _) | TokKind::Proto(tm) | TokKind::ClassObj(tm) => {
                 let mut parents = Vec::new();
                 let tmpl = &m.tmpls[*tm as usize];
-                if tmpl.parent.is_some() || tmpl.parent_value.is_some() || tmpl.native_parent.is_some() {
+                if tmpl.parent.is_some()
+                    || tmpl.parent_value.is_some()
+                    || tmpl.native_parent.is_some()
+                {
                     parent_bounds(m, *tm, &mut parents);
                 }
                 for b in parents {
-                    if let Err(e) = bound(b, format!("escaped {} (its class parent)", m.tok_name(t)), &mut roots, &mut entries) {
+                    if let Err(e) = bound(
+                        b,
+                        format!("escaped {} (its class parent)", m.tok_name(t)),
+                        &mut roots,
+                        &mut entries,
+                    ) {
                         unbounded.push(e);
                     }
                 }
-                if let Err(e) = bound(tok_bound(m, t), format!("escaped {}", m.tok_name(t)), &mut roots, &mut entries) {
+                if let Err(e) = bound(
+                    tok_bound(m, t),
+                    format!("escaped {}", m.tok_name(t)),
+                    &mut roots,
+                    &mut entries,
+                ) {
                     unbounded.push(e);
                 }
             }
             _ => {
                 let why = match m.escaped.get(&t).and_then(|&r| m.reasons.get(r as usize)) {
-                    Some(r) if tok_bound(m, t).is_none() => format!("escaped {} for: {}", m.tok_name(t), r.chars().take(160).collect::<String>()),
+                    Some(r) if tok_bound(m, t).is_none() => format!(
+                        "escaped {} for: {}",
+                        m.tok_name(t),
+                        r.chars().take(160).collect::<String>()
+                    ),
                     _ => format!("escaped {}", m.tok_name(t)),
                 };
                 if let Err(e) = bound(tok_bound(m, t), why, &mut roots, &mut entries) {
@@ -1466,7 +1528,11 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
         return Err(if rest.is_empty() {
             first.clone()
         } else {
-            format!("{first} (also {} more: {})", unbounded.len() - 1, rest.join(" | "))
+            format!(
+                "{first} (also {} more: {})",
+                unbounded.len() - 1,
+                rest.join(" | ")
+            )
         });
     }
     let s = &m.family_reach;
@@ -1475,7 +1541,10 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
     entries.extend(es.into_iter().map(|e| (e, format!("a value {e} makes"))));
     let mut cs: Vec<_> = s.top_call_entries.iter().copied().collect();
     cs.sort_unstable();
-    call_entries.extend(cs.into_iter().map(|e| (e, format!("a value a call of {e} makes"))));
+    call_entries.extend(
+        cs.into_iter()
+            .map(|e| (e, format!("a value a call of {e} makes"))),
+    );
     let ipc_advanced = s
         .ipc_calls
         .iter()
@@ -1495,7 +1564,9 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
                 continue;
             }
             if is_global_holder(b) {
-                return Err(format!("L1:an unknown value may hold the global object ({why})"));
+                return Err(format!(
+                    "L1:an unknown value may hold the global object ({why})"
+                ));
             }
             // A birth that is an object entry (`process.stdin`, which its
             // async iterator hands out) is that object, closed over its own
@@ -1515,7 +1586,9 @@ fn top_holds(m: &Model) -> Result<Vec<(FamilySet, String)>, String> {
             continue;
         }
         if is_global_holder(r) {
-            return Err(format!("L1:an unknown value may hold the global object ({why})"));
+            return Err(format!(
+                "L1:an unknown value may hold the global object ({why})"
+            ));
         }
         let (fams, next) = match ix.objects.get(r) {
             Some((set, next)) => (*set, &next[..]),
@@ -1562,15 +1635,15 @@ fn every_family(m: &Model) -> Vec<String> {
         .iter()
         .cloned()
         .chain(unknown_value(m))
-        .chain(
-            m.family_reach
-                .top_unbounded
-                .iter()
-                .map(|at| match m.family_reach.top_unbounded_whys.get(at) {
-                    Some((n, w)) => format!("R-TOP-HOLDS unbounded origin at {at} n={n} whys: {}", w.join(" | ")),
-                    None => format!("R-TOP-HOLDS unbounded origin at {at}"),
-                }),
-        )
+        .chain(m.family_reach.top_unbounded.iter().map(|at| {
+            match m.family_reach.top_unbounded_whys.get(at) {
+                Some((n, w)) => format!(
+                    "R-TOP-HOLDS unbounded origin at {at} n={n} whys: {}",
+                    w.join(" | ")
+                ),
+                None => format!("R-TOP-HOLDS unbounded origin at {at}"),
+            }
+        }))
         .collect()
 }
 

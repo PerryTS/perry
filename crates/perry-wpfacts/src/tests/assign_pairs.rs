@@ -9,6 +9,10 @@ fn verdicts(src: &str, key: &str, sabotage: Option<&str>) -> Vec<String> {
     let hir = perry_hir::lower_module(&module, "t", &path).expect("lowers");
     let cfg = FactsConfig {
         sabotage: sabotage.map(str::to_string),
+        // DECISIONS 217: the Node treatment of a computed or copied
+        // `__proto__` key (`--allow-computed-proto-writes`); the default is
+        // `tests::computed_proto_writes`.
+        computed_proto_writes: true,
         ..FactsConfig::default()
     };
     let pf = crate::compute(&[(path, &hir)], &cfg);

@@ -19,6 +19,14 @@ fn main() {
     .expect("derive the own properties core-error producers declare");
     std::fs::write(out.join("core_error_own.rs"), core_error_own)
         .expect("write core error own table");
+    let runtime_src = manifest_dir.join("../perry-runtime/src");
+    let cteval = perry_runtime_manifest::cteval::read(&runtime_src)
+        .expect("read the runtime cteval! declarations");
+    std::fs::write(
+        out.join("cteval_entries.rs"),
+        perry_runtime_manifest::cteval::table_rs(&cteval),
+    )
+    .expect("write cteval entry list");
     realm_codegen::generate(&manifest_dir.join("../perry-runtime/src"), &out)
         .expect("generate compiler realm table from runtime declarations");
 }

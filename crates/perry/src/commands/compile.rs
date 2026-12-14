@@ -70,6 +70,7 @@ mod parse_cache;
 mod post_link;
 mod precompile_capture;
 mod program_facts;
+mod cteval;
 mod reach_report;
 mod reachability;
 mod size_report;

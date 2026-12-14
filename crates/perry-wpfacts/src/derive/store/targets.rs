@@ -48,7 +48,7 @@ pub(in crate::derive) fn literal_store(
     }
     if m.field_any.get(&t).is_some_and(|&n| {
         let nd = &m.nodes[n as usize];
-        nd.dropped || !nd.pts.is_empty() || nd.prim != 0
+        nd.dropped() || !nd.pts.is_empty() || nd.prim != 0
     }) {
         return Err("a computed store onto the object".into());
     }
@@ -62,13 +62,13 @@ pub(in crate::derive) fn literal_store(
     let protos = |h: Tok| {
         m.proto_node.get(&h).and_then(|&pn| {
             let nd = &m.nodes[pn as usize];
-            (nd.prim == 0 && !nd.dropped).then(|| nd.pts.to_sorted())
+            (nd.prim == 0 && !nd.dropped()).then(|| nd.pts.to_sorted())
         })
     };
     let empty = |n: Option<&NodeId>| {
         n.is_none_or(|&n| {
             let nd = &m.nodes[n as usize];
-            !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+            !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
         })
     };
     let chain_ok = match protos(t).as_deref() {

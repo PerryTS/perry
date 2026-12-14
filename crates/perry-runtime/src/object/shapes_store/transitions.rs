@@ -198,11 +198,7 @@ impl ShapeRecord {
 /// Integrity is exact shape identity. Keep the ordinary hash unchanged.
 #[inline]
 pub(in super::super) fn integrity_facts_key(facts: u64, flags: u16) -> u64 {
-    if flags == 0 {
-        facts
-    } else {
-        (facts ^ (0x494e_5445_4752_0000 | u64::from(flags))).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-    }
+    perry_abi::facts::integrity_facts_key(facts, flags)
 }
 
 impl ShapeRecord {

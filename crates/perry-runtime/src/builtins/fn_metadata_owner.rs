@@ -162,6 +162,7 @@ fn registration(owner: &FunctionMetadataOwner) -> u32 {
         .map_or(0, |st| st.registration.load(Ordering::Acquire))
 }
 
+crate::cteval!(static);
 /// Register one module's owner and its image's records (the owner names
 /// them). Every ordinal and info already exists; permanent publication does
 /// no per-function work.

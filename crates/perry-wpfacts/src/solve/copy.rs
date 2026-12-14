@@ -63,7 +63,7 @@ impl Model {
         }
         #[cfg(any(test, debug_assertions))]
         assert!(
-            !self.nodes[b as usize].const_src,
+            !self.nodes[b as usize].const_src(),
             "R-CONST-SRC: an edge into constant source node {b} ({})",
             self.labels[b as usize]
         );
@@ -227,7 +227,7 @@ impl Model {
         self.cur_why = u32::MAX;
         let pm = self.prov_mode;
         self.prov_mode = crate::provenance::PM_COPY;
-        self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, syms);
+        self.copy_to(a, b, Tokens::Slice(&toks), prim, strs, None, syms);
         self.prov_mode = pm;
         (self.cur_src, self.cur_why) = saved;
         self.cur_range = saved_range;
@@ -243,9 +243,10 @@ impl Model {
         toks: Tokens<'_>,
         prim: u16,
         strs: StrSet,
+        sdelta: Option<&[Atom]>,
         syms: StrSet,
     ) -> u64 {
-        self.add_tokens_v(dst, toks, prim, strs, syms);
+        self.add_tokens_vd(dst, toks, prim, strs, sdelta, syms);
         0
     }
     /// Points-to storage: (logical entries summed over nodes, entries
@@ -290,13 +291,14 @@ impl Model {
         delta: &Delta,
         prim: u16,
         strs: StrSet,
+        sdelta: Option<&[Atom]>,
         syms: StrSet,
     ) -> bool {
         let count = delta.delivery_len(successor);
         let source = &self.nodes[src as usize];
         let target = &self.nodes[dst as usize];
         let len = source.pts.len();
-        if count == 0 || len.checked_sub(count) != Some(target.pts.len()) || target.dropped {
+        if count == 0 || len.checked_sub(count) != Some(target.pts.len()) || target.dropped() {
             return false;
         }
         // A marker that reads as ⊤ is delivered by `add_tokens` (DECISIONS 42),
@@ -317,7 +319,7 @@ impl Model {
         }
         let batch = delta.batch_for(successor);
         let pts = self.nodes[src as usize].pts.clone();
-        self.adopt_delivery(src, dst, pts, &batch, prim, strs, syms);
+        self.adopt_delivery(src, dst, pts, &batch, prim, strs, sdelta, syms);
         true
     }
     fn adopt_delivery(
@@ -328,6 +330,7 @@ impl Model {
         batch: &Batch,
         prim: u16,
         strs: StrSet,
+        sdelta: Option<&[Atom]>,
         syms: StrSet,
     ) {
         let top = (self.explain || self.diagnostic.is_some())
@@ -355,6 +358,10 @@ impl Model {
         let boundary = self.nodes[dst as usize].succ.len() as u32;
         let old = std::mem::replace(&mut self.nodes[dst as usize].pts, pts);
         self.sets.release(old);
+        // The set is the source's, so it holds ⊤ when the source's does.
+        if self.is_top_holder(src) {
+            self.set_top_holder(dst);
+        }
         let extra = self
             .pending
             .append_to(&mut self.nodes[dst as usize].delta, batch, boundary);
@@ -386,10 +393,10 @@ impl Model {
                 self.aborted = true;
             }
         }
-        self.add_sy(dst, &[], prim, strs, syms);
+        self.add_syd(dst, &[], prim, strs, sdelta, syms);
         let node = &mut self.nodes[dst as usize];
-        if !node.in_wl {
-            node.in_wl = true;
+        if !node.in_wl() {
+            node.set_in_wl(true);
             self.wl.push_back(dst);
         }
     }

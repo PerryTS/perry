@@ -10,6 +10,9 @@ static LOG: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
 
 #[cold]
 fn open() -> Option<Mutex<std::fs::File>> {
+    if !cfg!(perry_diagnostics) {
+        return None;
+    }
     let path = std::env::var_os("PERRY_SOURCE_READ_LOG")?;
     std::fs::OpenOptions::new()
         .create(true)

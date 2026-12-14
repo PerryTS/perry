@@ -435,6 +435,8 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             || starts("extern value")
             || starts("runtime extern value")
             || starts("native module ref")
+            // A declared member no arm models (`unmodelled_member`).
+            || starts("undescribed realm member")
             || starts("result of native module")
             // What a registered native handle's property dispatcher returns.
             || starts("registered native handle property result")

@@ -27,6 +27,7 @@ pub(super) unsafe fn clear_record(record: *mut ArrayStackRecord) {
     std::ptr::write_volatile(std::ptr::addr_of_mut!((*record).value), absent);
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub unsafe extern "C-unwind" fn js_array_record_stack_dispatch(
     record: *mut ArrayStackRecord,
