@@ -210,19 +210,6 @@ unsafe fn make_pair_array(a: f64, b: f64) -> f64 {
     pair.with_mut_ptr::<ArrayHeader, _>(|pair| js_nanbox_pointer(pair as i64))
 }
 
-type Emit = unsafe fn(*mut ObjectHeader, &str, crate::iter_result::IterResultTarget, bool) -> f64;
-
-/// A `Map` or `Set` iterator exists only where its collection does.
-static MAP_NEXT: crate::feature_hooks::Hook<Emit> = crate::feature_hooks::Hook::empty();
-static SET_NEXT: crate::feature_hooks::Hook<Emit> = crate::feature_hooks::Hook::empty();
-
-pub(crate) fn install() {
-    crate::perry_install_once!({
-        MAP_NEXT.set(dispatch_map_iterator_method_installed);
-        SET_NEXT.set(dispatch_set_iterator_method_installed);
-    });
-}
-
 /// Dispatch `.next()` / `[Symbol.iterator]()` on a Map iterator object.
 pub unsafe fn dispatch_map_iterator_method(iter_obj: *mut ObjectHeader, method_name: &str) -> f64 {
     dispatch_map_iterator_method_emit(
@@ -252,15 +239,6 @@ pub(crate) unsafe fn dispatch_map_iterator_method_builtin(
 }
 
 unsafe fn dispatch_map_iterator_method_emit(
-    iter_obj: *mut ObjectHeader,
-    method_name: &str,
-    target: crate::iter_result::IterResultTarget,
-    honor_override: bool,
-) -> f64 {
-    MAP_NEXT.installed()(iter_obj, method_name, target, honor_override)
-}
-
-unsafe fn dispatch_map_iterator_method_installed(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
     target: crate::iter_result::IterResultTarget,
@@ -353,15 +331,6 @@ pub(crate) unsafe fn dispatch_set_iterator_method_builtin(
 }
 
 unsafe fn dispatch_set_iterator_method_emit(
-    iter_obj: *mut ObjectHeader,
-    method_name: &str,
-    target: crate::iter_result::IterResultTarget,
-    honor_override: bool,
-) -> f64 {
-    SET_NEXT.installed()(iter_obj, method_name, target, honor_override)
-}
-
-unsafe fn dispatch_set_iterator_method_installed(
     iter_obj: *mut ObjectHeader,
     method_name: &str,
     target: crate::iter_result::IterResultTarget,

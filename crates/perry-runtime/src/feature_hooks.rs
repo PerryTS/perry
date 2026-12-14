@@ -687,7 +687,6 @@ pub extern "C" fn js_runtime_install_string_dispatch() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_collection_dispatch() {
     crate::object::install_collection_dispatch();
-    crate::collection_iter_object::install();
 }
 
 #[unsafe(no_mangle)]
