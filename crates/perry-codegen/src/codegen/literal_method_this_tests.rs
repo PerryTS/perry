@@ -514,14 +514,16 @@ fn even_memberless_layoutless_classes_get_compiler_role_descriptors() {
         2,
         "neither role may be omitted without members or layout"
     );
-    // Role bit 8 (literal) or 16 (declared), plus `CLASS_DECL_NAMES_POOLED` = 32,
-    // which every emitted declaration carries.
+    // Role bit 8 (literal) or 16 (declared), plus `CLASS_DECL_NAMES_POOLED` = 32
+    // and the static-record flag 64 (R-CLASS-RECORD-STATIC), which every
+    // emitted declaration carries.
     assert!(
-        records[0].globals[1].contains("i32 40, i32 0, ptr null"),
-        "literal role is compiler-owned"
+        records[0].globals[1].contains("i32 104, i32 0, ptr null"),
+        "literal role is compiler-owned: {}",
+        records[0].globals[1]
     );
     assert!(
-        records[1].globals[1].contains("i32 48, i32 0, ptr null"),
+        records[1].globals[1].contains("i32 112, i32 0, ptr null"),
         "empty declaration has a distinct role"
     );
 }
@@ -600,8 +602,12 @@ fn equal_member_names_of_a_declaration_share_one_emitted_global() {
             &crate::layout_families::ProgramLayouts::default(),
             &Default::default(),
         );
-        // `{ ptr members, i32 count, i32 birth_shape, i32 flags, ...`
+        // `{ ptr members, i32 count, i32 birth_shape, i32 flags, ...`: the
+        // initializer, past the struct type (whose tail may itself end in
+        // `i32 }`).
         let flags: u32 = records[0].globals[1]
+            .split_once("} {")
+            .map_or("", |(_, init)| init)
             .split("i32 ")
             .nth(3)
             .and_then(|s| s.split(',').next())
