@@ -266,6 +266,32 @@ fn module_never_compiles_patterns(module: &str) -> bool {
     )
 }
 
+/// Whether the program can receive a value whose kind its source never names.
+/// Runtime groups chosen by the names a source mentions are sound only when
+/// this is false.
+fn values_from_outside(ctx: &CompilationContext) -> bool {
+    ctx.has_opaque_imports
+        || !ctx.native_module_imports.is_empty()
+        || !ctx.js_modules.is_empty()
+        || !ctx.native_libraries.is_empty()
+        || !ctx.native_addons.is_empty()
+        || (ctx.needs_ui && !ctx.web_dom_is_closed)
+        || ctx.needs_plugins
+        || ctx.needs_wasm_runtime
+        || ctx.uses_worker_threads
+        || ctx.uses_thread_codec
+        || ctx.uses_dynamic_import_options
+        || ctx.has_build_time_execution
+        || ctx.bun_platform
+        || ctx.uses_fetch
+        || ctx.uses_global_webfetch
+        || ctx.uses_global_webcrypto
+        || ctx.uses_global_websocket
+        || ctx.global_object_escapes
+        || ipc_channel_possible(ctx)
+        || super::resolves_builtins_at_run_time(ctx)
+}
+
 pub(crate) fn auto_optimized_cross_features(
     ctx: &CompilationContext,
     features: &BTreeSet<&'static str>,
@@ -534,6 +560,9 @@ pub(crate) fn auto_optimized_cross_features(
         })
     {
         cross_features.push("perry-runtime/typedarray".to_string());
+    }
+    if ctx.uses_typedarray || values_from_outside(ctx) {
+        cross_features.push("perry-runtime/byte-dispatch".to_string());
     }
     // Clone-producing APIs and worker completions share the thread codec.
     if ctx.uses_thread_codec

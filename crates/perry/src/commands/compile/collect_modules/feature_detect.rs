@@ -834,6 +834,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // `uses_*` flags, which stay static uses, so that
     // `perry.dynamicCode.exclude` can leave it out.
     ctx.global_object_escapes |= global_object::may_escape(hir_module);
+    ctx.has_opaque_imports |= global_object::has_opaque_imports(hir_module);
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",

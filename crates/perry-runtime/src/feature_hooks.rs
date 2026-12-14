@@ -186,6 +186,7 @@ pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_event_target();
     js_runtime_install_navigator();
     js_runtime_install_typedarray();
+    js_runtime_install_byte_dispatch();
     #[cfg(feature = "dyn-eval")]
     js_runtime_install_dyn_eval();
     #[cfg(feature = "bun-cli-utils")]
@@ -648,6 +649,11 @@ pub extern "C" fn js_runtime_install_navigator() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_typedarray() {
     crate::typedarray_hook_slots::install();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_byte_dispatch() {
+    crate::typedarray_hook_slots::install_byte_dispatch();
 }
 
 #[cfg(test)]
