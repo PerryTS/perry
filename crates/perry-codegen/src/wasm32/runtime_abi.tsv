@@ -5420,6 +5420,7 @@ perry_geisterhand_registry_count	usize
 perry_geisterhand_request_screenshot	ptr	ptr
 perry_geisterhand_request_tree	ptr	ptr
 perry_geisterhand_request_value	ptr	i64,ptr
+perry_get_device_idiom	i64	
 perry_has_work	i32s	
 perry_host_browser_constructor_install_v1	bool	ptr,ptr
 perry_host_codegen_install_v1	bool	ptr
@@ -5597,6 +5598,29 @@ perry_shape_dir_cell	ptr
 perry_store_or_put	f64	ptr,i64,i64,i64,f64,i32s
 perry_string_header_abi_revision	i32u	
 perry_stub_warn_ffi	void	ptr,ptr,ptr
+perry_system_audio_get_level	f64	
+perry_system_audio_get_peak	f64	
+perry_system_audio_get_waveform	f64	f64
+perry_system_audio_start	i64	
+perry_system_audio_stop	void	
+perry_system_get_app_icon	i64	i64
+perry_system_get_device_model	i64	
+perry_system_get_locale	i64	
+perry_system_haptic_play	void	i64
+perry_system_is_dark_mode	i64	
+perry_system_keychain_delete	void	i64
+perry_system_keychain_get	f64	i64
+perry_system_keychain_save	void	i64,i64
+perry_system_notification_cancel	void	i64
+perry_system_notification_on_background_receive	void	f64
+perry_system_notification_on_receive	void	f64
+perry_system_notification_on_tap	void	f64
+perry_system_notification_register_remote	void	f64
+perry_system_notification_send	void	i64,i64
+perry_system_open_url	void	i64
+perry_system_preferences_get	f64	i64
+perry_system_preferences_set	void	i64,f64
+perry_system_share_url	void	i64,i64
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
 perry_ui_button_create	i64	i64,f64
