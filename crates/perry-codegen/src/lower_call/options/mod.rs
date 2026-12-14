@@ -24,6 +24,7 @@ use crate::rooting::{with_rooted_group, Repr};
 use crate::types::{DOUBLE, I64};
 
 mod fetch;
+mod fetch_user_value;
 mod notification;
 pub(in crate::lower_call) use fetch::{lower_fetch_native_method, lower_response_init};
 pub(in crate::lower_call) use notification::lower_notification_schedule;
