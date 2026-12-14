@@ -331,6 +331,11 @@ pub fn generate_snap_tls_anchor_object(end: bool, target: Option<&str>) -> Resul
 /// image, so the runtime links the list into each agent's key-list trie and
 /// publishes the record without allocating (`js_shape_run_static_seed`).
 /// The table `@perry_static_seeds` is what the entry's layout image names.
+/// R-CLASS-KEY-CELL B1: the seed unit's empty key list cell, emitted with the
+/// program seed image when image keys are on
+/// ([`crate::CompileOptions::seed_image_emitted`]).
+pub const EMPTY_KEY_LIST_SYMBOL: &str = "perry_seed_list_empty";
+
 pub fn static_shape_seed_ll(seeds: &[(u32, crate::BirthShape)]) -> String {
     static_shape_seed_ll_impl(seeds, true, None)
 }
@@ -949,6 +954,27 @@ pub fn static_shape_seed_ll_with_plan(
         llmod.add_raw_global("@perry_lazy_layouts = external global i8".to_string());
     }
     if let Some(verify) = seed_image {
+        // R-CLASS-KEY-CELL B1: the empty key list is one image cell, which
+        // the trie root publishes in every agent (`canonical_keys::empty_backing`);
+        // its node is the root.
+        let empty_list = if image_keys {
+            fixups.extend(crate::codegen::realm_image::emit_key_list_cell(
+                &mut llmod,
+                EMPTY_KEY_LIST_SYMBOL,
+                &[],
+                "perry_static_seeds",
+            ));
+            llmod.add_raw_global(format!(
+                "@{EMPTY_KEY_LIST_SYMBOL}_node = constant i32 {}, align 4",
+                perry_abi::facts::ROOT_NODE
+            ));
+            format!(
+                "getelementptr (i8, ptr @{EMPTY_KEY_LIST_SYMBOL}, i64 {})",
+                crate::target_layout::GC_HEADER_SIZE_BYTES
+            )
+        } else {
+            "null".to_owned()
+        };
         let (n, m) = (entries.len(), nodes.len());
         llmod.add_raw_global(format!(
             "@perry_seed_image_entries = private unnamed_addr constant [{n} x {SEED_ENTRY_TY}] [{}], align 8",
@@ -959,7 +985,7 @@ pub fn static_shape_seed_ll_with_plan(
             nodes.join(", ")
         ));
         llmod.add_raw_global(format!(
-            "@{} = constant {{ i32, i32, i32, i32, ptr, ptr }} {{ i32 {n}, i32 {m}, i32 {}, i32 0, ptr @perry_seed_image_entries, ptr @perry_seed_image_nodes }}, align 8",
+            "@{} = constant {{ i32, i32, i32, i32, ptr, ptr, ptr }} {{ i32 {n}, i32 {m}, i32 {}, i32 0, ptr @perry_seed_image_entries, ptr @perry_seed_image_nodes, ptr {empty_list} }}, align 8",
             perry_abi::PROGRAM_SEED_IMAGE_SYMBOL,
             u32::from(verify)
         ));

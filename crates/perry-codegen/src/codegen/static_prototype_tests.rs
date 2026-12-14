@@ -345,11 +345,19 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
         "{d}"
     );
 
-    for (what, ir) in [
-        ("no identity", ir(Vec::new(), false)),
+    // R-CLASS-KEY-CELL B1: the class has no fields, so with the seed image
+    // its instance key list is the image's empty list cell on the root node;
+    // without a permanent image there is no image list.
+    let empty_cell = format!(
+        ", ptr getelementptr (i8, ptr @{0}, i64 8), i64 0, ptr @{0}_node }}",
+        crate::stubs::EMPTY_KEY_LIST_SYMBOL
+    );
+    for (what, ir, tail) in [
+        ("no identity", ir(Vec::new(), false), empty_cell.as_str()),
         (
             "no permanent image",
             ir(vec![(content, perry_abi::SHAPE_ID_BASE + 9)], true),
+            ", i64 0, ptr null }",
         ),
     ] {
         assert!(!ir.contains("@perry_proto_keys_"), "{what}: no records");
@@ -357,7 +365,7 @@ fn a_static_prototype_declaration_names_its_image_key_list() {
         // No prototype key list (`proto_keys`, `proto_list`); the instance
         // key list fields follow the length.
         assert!(
-            d.contains("ptr null, ptr null, i32 ") && d.ends_with(", i64 0, ptr null }"),
+            d.contains("ptr null, ptr null, i32 ") && d.ends_with(tail),
             "{what}: {d}"
         );
     }

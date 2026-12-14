@@ -43,7 +43,7 @@ pub(super) fn write_object(
                 args.unloadable_image,
             ),
             &program_layouts,
-            seed_image(args, target),
+            seed_image(args, program_layout_ordinals.dynamic_layouts, target),
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
         fs::write(&seed_path, &seed_bytes)?;
@@ -65,20 +65,14 @@ pub(super) fn write_object(
 /// links the seed unit already (it defines the `perry_static_seeds` the
 /// layout image names, so even as an archive member it is pulled), and its
 /// image then replaces the runtime's weak fallback; no extra object.
-fn seed_image(args: &CompileArgs, target: &Option<String>) -> Option<bool> {
-    let wasm = target
-        .as_deref()
-        .is_some_and(|t| t.starts_with("wasm") || t.contains("wasi"));
-    if wasm
-        || !matches!(args.output_type.as_str(), "executable" | "staticlib")
-        || !perry_codegen::CompileOptions::image_is_permanent(
-            &args.output_type,
-            args.unloadable_image,
-        )
-    {
-        return None;
-    }
-    Some(seed_image_verify())
+fn seed_image(args: &CompileArgs, dynamic_layouts: bool, target: &Option<String>) -> Option<bool> {
+    perry_codegen::CompileOptions::seed_image_emitted(
+        &args.output_type,
+        perry_codegen::CompileOptions::image_is_permanent(&args.output_type, args.unloadable_image),
+        dynamic_layouts,
+        target.as_deref().unwrap_or(""),
+    )
+    .then(seed_image_verify)
 }
 
 /// `PERRY_SEED_IMAGE_VERIFY` at compile time: birth checks the images.

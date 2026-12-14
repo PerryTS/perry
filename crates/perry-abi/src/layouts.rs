@@ -519,6 +519,11 @@ pub struct PerrySeedImageV1 {
     pub _pad: u32,
     pub seeds: *const PerrySeedImageEntryV2,
     pub nodes: *const PerryTrieNodeImageV2,
+    /// R-CLASS-KEY-CELL B1: the user address of the seed unit's empty key
+    /// list cell (an immutable image list of no keys), or null. The trie
+    /// root publishes it in every agent, so a keys global of no keys holds
+    /// it from the link on.
+    pub empty_list: *const u8,
 }
 
 #[repr(C)]
@@ -571,6 +576,7 @@ impl PerrySeedImageV1 {
         _pad: 0,
         seeds: core::ptr::null(),
         nodes: core::ptr::null(),
+        empty_list: core::ptr::null(),
     };
 
     /// # Safety

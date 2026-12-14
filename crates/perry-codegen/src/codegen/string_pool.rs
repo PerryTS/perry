@@ -174,6 +174,9 @@ pub(super) fn emit_string_pool(
     // for a `dylib` plugin that `perry_plugin_unload` will `dlclose`
     // ([`super::CompileOptions::permanent_image`]). See `runtime_decls`.
     permanent_image: bool,
+    // The seed unit carries the program seed image, and with it the empty
+    // key list cell (`CompileOptions::seed_image_emitted`).
+    seed_image: bool,
     class_keys_init_data: &[(String, String, u32, Vec<u64>, Vec<u64>)],
     class_header_image_inits: &std::collections::HashMap<String, (u32, u64, u32)>,
     class_birth_reps: &HashMap<String, u64>,
@@ -388,6 +391,11 @@ pub(super) fn emit_string_pool(
     let imaged_keys_cells: Vec<Option<String>> = class_keys_init_data
         .iter()
         .map(|(global_name, packed, field_count, _, _)| {
+            // R-CLASS-KEY-CELL B1: no keys: the seed image's empty list
+            // cell, the trie root's list in every agent.
+            if *field_count == 0 && image_keys && seed_image {
+                return Some(crate::stubs::EMPTY_KEY_LIST_SYMBOL.to_owned());
+            }
             imaged_class_keys_cell(image_keys, global_name, packed, *field_count)
         })
         .collect();
@@ -436,19 +444,10 @@ pub(super) fn emit_string_pool(
             instance_cells.insert(birth.class_id, (cell, entry.2, rep));
         }
     }
-    // Every imaged class content names its cell's node: the record (above)
-    // and the class's mint (below) both carry it.
-    let node_cells: std::collections::BTreeSet<&String> = class_keys_init_data
-        .iter()
-        .zip(&imaged_keys_cells)
-        .filter_map(|(entry, cell)| {
-            let cell = cell.as_ref()?;
-            let literal = super::static_shape_ids::static_birth_content(&entry.0)
-                .is_some_and(|b| matches!(b.proto, super::static_shape_ids::BirthProto::Literal));
-            (!literal).then_some(cell)
-        })
-        .chain(instance_cells.values().map(|(cell, _, _)| cell))
-        .collect();
+    // Every image list names its node (`stubs`): the record (above) and the
+    // class's mint (below) carry it.
+    let node_cells: std::collections::BTreeSet<&String> =
+        imaged_keys_cells.iter().flatten().collect();
     for cell in node_cells {
         llmod.add_external_global(&format!("{cell}_node"), I32);
     }
@@ -725,9 +724,10 @@ pub(super) fn emit_string_pool(
                     &format!("@{global_name}"),
                 );
             }
-            if birth.literal {
+            if birth.literal && *field_count != 0 {
                 // The shape global is the content's static word, and the seed
                 // published that record before main: no mint, no header image.
+                // (No seed has no keys: an empty content mints on the cell.)
                 continue;
             }
         }

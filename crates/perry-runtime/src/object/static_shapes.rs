@@ -924,6 +924,21 @@ fn program_seed_image() -> Option<&'static crate::codegen_abi::PerrySeedImageV1>
     }
 }
 
+/// R-CLASS-KEY-CELL B1: the program's empty key list cell (an immutable
+/// image list of no keys), if its seed image names one. Read whatever the
+/// seed count: a program can hold keys globals of no keys and no seed.
+pub(crate) fn program_empty_list() -> Option<*mut ArrayHeader> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
+        // SAFETY: the linker's definition of the symbol: an immutable image.
+        let list = unsafe { (*image).empty_list };
+        (!list.is_null()).then_some(list as *mut ArrayHeader)
+    }
+}
+
 /// One seed: link its image key list and publish the record, or, without an
 /// image list (the driver imaged no list, or the cell does not hold the
 /// atoms' strings), mint by names.
