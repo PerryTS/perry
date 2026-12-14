@@ -81,6 +81,16 @@ def lowered(sizes: dict, budgets: dict) -> dict:
     return {name: min(size, budgets.get(name, size)) for name, size in sizes.items()}
 
 
+def run(name: str, cmd: list, timeout: float, **options) -> subprocess.CompletedProcess:
+    """`subprocess.run` whose failures to finish or to start fail the gate."""
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **options)
+    except subprocess.TimeoutExpired:
+        raise GateError(f"{name}: {cmd[0]} did not finish within {timeout}s") from None
+    except OSError as error:
+        raise GateError(f"{name}: cannot run {cmd[0]}: {error}") from None
+
+
 def measure(perry: str, name: str, source: Path, expected, work: Path) -> int:
     if not source.is_file():
         raise GateError(f"{name}: no fixture at {source}")
@@ -89,17 +99,16 @@ def measure(perry: str, name: str, source: Path, expected, work: Path) -> int:
     env = {k: v for k, v in os.environ.items()
            if k not in ("PERRY_KEEP_SYMBOLS", "PERRY_DEBUG_SYMBOLS")}
     env["PATH"] = TOOL_PATH
-    compiled = subprocess.run(
-        [perry, "compile", copy.name, "--target", "web-runtime", "-o", name, "--no-cache"],
-        cwd=work, env=env, capture_output=True, text=True)
+    compiled = run(
+        name, [perry, "compile", copy.name, "--target", "web-runtime", "-o", name, "--no-cache"],
+        300, cwd=work, env=env)
     if compiled.returncode != 0:
         raise GateError(f"{name}: compile failed\n{compiled.stdout[-3000:]}{compiled.stderr[-3000:]}")
     if expected is not None:
-        run = subprocess.run(["node", "perry-host.js"], cwd=work / name,
-                             capture_output=True, text=True, timeout=60)
-        if run.returncode != 0 or run.stdout != expected:
-            raise GateError(f"{name}: the bundle did not run (exit {run.returncode}): "
-                            f"{run.stdout!r} {run.stderr[-2000:]}")
+        ran = run(name, ["node", "perry-host.js"], 60, cwd=work / name)
+        if ran.returncode != 0 or ran.stdout != expected:
+            raise GateError(f"{name}: the bundle did not run (exit {ran.returncode}): "
+                            f"{ran.stdout!r} {ran.stderr[-2000:]}")
     return bundle_size(work / name, name)
 
 
@@ -107,6 +116,15 @@ def self_test() -> int:
     rows = judge({"a": 103, "b": 102, "c": 90, "d": 1}, {"a": 100, "b": 100, "c": 100}, 2.0)
     assert [r[4] for r in rows] == [True, False, False, True], rows
     assert lowered({"a": 90, "b": 110, "c": 5}, {"a": 100, "b": 100}) == {"a": 90, "b": 100, "c": 5}
+    for cmd, timeout, reason in (
+            ([sys.executable, "-c", "import time; time.sleep(30)"], 0.2, "did not finish"),
+            (["/nonexistent/perry"], 5, "cannot run")):
+        try:
+            run("x", cmd, timeout)
+        except GateError as error:
+            assert str(error).startswith("x: ") and reason in str(error), error
+        else:
+            raise AssertionError(f"accepted a command that {reason}")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
         good = {"x.wasm": b"\0asm" + b"x" * MIN_BYTES["wasm"],
