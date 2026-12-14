@@ -109,12 +109,15 @@ pub fn audit_module_capabilities(
         if let Some((cap, kind)) =
             required_capability(expr).filter(|(cap, _)| !allowed.contains(cap))
         {
-            violations.push(CapabilityViolation {
+            let v = CapabilityViolation {
                 source: source.to_string(),
                 package: pkg_name.clone(),
                 required: cap,
                 kind,
-            });
+            };
+            if !violations.contains(&v) {
+                violations.push(v);
+            }
         }
     });
     violations

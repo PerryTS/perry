@@ -60,10 +60,13 @@ pub fn audit_module_lockdown(hir_module: &Module, source: &str) -> Vec<LockdownV
     let mut violations = Vec::new();
     module_for_each_expr(hir_module, &mut |expr| {
         if let Some(kind) = forbidden_call(expr) {
-            violations.push(LockdownViolation {
+            let v = LockdownViolation {
                 source: source.to_string(),
                 kind,
-            });
+            };
+            if !violations.contains(&v) {
+                violations.push(v);
+            }
         }
     });
     violations
@@ -260,6 +263,12 @@ mod tests {
             "class A { ['k' + execSync('ls')]() {} }",
             "function f(x = execSync('ls')) { return x; }",
             "const g = (x = execSync('ls')) => x;",
+            "class A { m(x = execSync('ls')) { return x; } }",
+            "class A { constructor(x = execSync('ls')) {} }",
+            "const C = class { static f = execSync('ls'); };",
+            "const C = class { ['k' + execSync('ls')] = 1; };",
+            "function f() { class A { static f = execSync('ls'); } return A; }",
+            "function f() { class A { ['k' + execSync('ls')]() {} } return A; }",
             "class A { ['k' + execSync('ls')] = 1; }",
             "class A { static ['k' + execSync('ls')] = 1; }",
         ];
