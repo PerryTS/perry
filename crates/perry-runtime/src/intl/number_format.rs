@@ -958,13 +958,12 @@ fn number_parts_builtin(r: &NfResolved, value: f64) -> Vec<(&'static str, String
 
 /// A standard-notation currency format on the locale's CLDR currency pattern
 /// and symbol, around the decimal rendering of the same digits options.
-/// `None` keeps [`currency_instance_parts`]: accounting, `name`, compact and
-/// scientific forms, and locales with an explicit negative pattern.
+/// `None` keeps [`currency_instance_parts`]: `name`, compact and scientific
+/// forms.
 #[cfg(feature = "intl-display-names")]
 fn cldr_currency_parts(r: &NfResolved, value: f64) -> Option<Vec<(&'static str, String)>> {
     let code = r.currency.as_deref()?;
     if r.notation != "standard"
-        || r.currency_sign != "standard"
         || !matches!(
             r.currency_display.as_str(),
             "symbol" | "narrowSymbol" | "code"
@@ -991,16 +990,15 @@ fn cldr_currency_parts(r: &NfResolved, value: f64) -> Option<Vec<(&'static str, 
         .iter()
         .take_while(|(kind, _)| matches!(*kind, "minusSign" | "plusSign" | "literal"))
         .count();
-    let mut parts: Vec<_> = number.drain(..signs).collect();
-    let negative = parts.iter().any(|(kind, _)| *kind == "minusSign");
-    parts.extend(super::currency_data::pattern_parts(
+    let sign: Vec<_> = number.drain(..signs).collect();
+    super::currency_data::pattern_parts(
         &r.locale,
         code,
         &r.currency_display,
-        negative,
+        r.currency_sign == "accounting",
+        sign,
         number,
-    )?);
-    Some(parts)
+    )
 }
 
 /// Round `(int, frac)` for compact notation. The default compact path resolves
