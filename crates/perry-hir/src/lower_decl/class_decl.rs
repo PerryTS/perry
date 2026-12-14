@@ -1368,10 +1368,19 @@ pub fn lower_class_decl(
         // every read, so `this.method` reads the uninitialised slot (`undefined`) BEFORE
         // the assignment runs — exactly what made `this.parse.bind(this)` throw "Bind must
         // be called on a function" in zod. Mirrors the accessor exclusion (#665).
+        //
+        // Instance methods only: a static method is an own property of the
+        // class object (ECMA-262 15.7.14 ClassDefinitionEvaluation step 27:
+        // static elements are defined on F, instance methods on proto). An
+        // instances key space never meets the class objects, so a
+        // constructor store `this.value = ..` beside `static value()` is a
+        // plain own data field, as without the static.
         let mut method_names: std::collections::HashSet<String> = std::collections::HashSet::new();
         for member in &class_decl.class.body {
             match member {
-                ast::ClassMember::Method(m) if matches!(m.kind, ast::MethodKind::Method) => {
+                ast::ClassMember::Method(m)
+                    if !m.is_static && matches!(m.kind, ast::MethodKind::Method) =>
+                {
                     let key = match &m.key {
                         ast::PropName::Ident(i) => i.sym.to_string(),
                         ast::PropName::Str(s) => s.value.as_str().unwrap_or("").to_string(),
@@ -1379,7 +1388,9 @@ pub fn lower_class_decl(
                     };
                     method_names.insert(key);
                 }
-                ast::ClassMember::PrivateMethod(m) if matches!(m.kind, ast::MethodKind::Method) => {
+                ast::ClassMember::PrivateMethod(m)
+                    if !m.is_static && matches!(m.kind, ast::MethodKind::Method) =>
+                {
                     method_names.insert(format!("#{}", m.key.name));
                 }
                 _ => {}

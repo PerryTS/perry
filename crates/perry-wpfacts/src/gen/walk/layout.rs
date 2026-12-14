@@ -259,14 +259,14 @@ impl<'a> Gen<'a> {
                 .methods
                 .iter()
                 .map(|m| m.name.as_str())
-                .chain(c.getters.iter().map(|(k, _)| k.as_str()))
-                .chain(c.setters.iter().map(|(k, _)| k.as_str()))
+                .chain(c.proto_getters().map(|(k, _)| k.as_str()))
+                .chain(c.proto_setters().map(|(k, _)| k.as_str()))
                 .chain(c.fields.iter().map(|f| f.name.as_str()));
             for k in names.collect::<Vec<_>>() {
                 if !named.insert(k.to_string()) {
                     continue;
                 }
-                let mut ss = c.setters.iter().filter(|(n, _)| n == k);
+                let mut ss = c.proto_setters().filter(|(n, _)| n == k);
                 if let (Some((_, f)), None) = (ss.next(), ss.next()) {
                     if !c.methods.iter().any(|m| m.name == k)
                         && !c.fields.iter().any(|x| x.name == k)
@@ -291,11 +291,11 @@ impl<'a> Gen<'a> {
         while let Some(t) = cur {
             let c = self.class_of(t)?;
             if c.methods.iter().any(|m| m.name == k)
-                || c.getters.iter().any(|(n, _)| n == k)
-                || c.setters.iter().any(|(n, _)| n == k)
+                || c.proto_getters().any(|(n, _)| n == k)
+                || c.proto_setters().any(|(n, _)| n == k)
                 || c.fields.iter().any(|f| f.name == k)
             {
-                return c.setters.iter().any(|(n, _)| n == k).then_some(t);
+                return c.proto_setters().any(|(n, _)| n == k).then_some(t);
             }
             cur = self.m.tmpls[t as usize].parent;
         }
@@ -522,8 +522,8 @@ impl<'a> Gen<'a> {
         }
         let defines = |c: &Class, k: &str| {
             c.methods.iter().any(|m| m.name == k)
-                || c.getters.iter().any(|(n, _)| n == k)
-                || c.setters.iter().any(|(n, _)| n == k)
+                || c.proto_getters().any(|(n, _)| n == k)
+                || c.proto_setters().any(|(n, _)| n == k)
         };
         let mut tms: Vec<TmplId> = by_tm.keys().copied().collect();
         tms.sort_unstable();
@@ -607,8 +607,8 @@ impl<'a> Gen<'a> {
     ) -> crate::pts::FxHashSet<TmplId> {
         let defines = |c: &Class, k: &str| {
             c.methods.iter().any(|m| m.name == k)
-                || c.getters.iter().any(|(n, _)| n == k)
-                || c.setters.iter().any(|(n, _)| n == k)
+                || c.proto_getters().any(|(n, _)| n == k)
+                || c.proto_setters().any(|(n, _)| n == k)
         };
         let mut leaks = crate::pts::FxHashSet::default();
         for &c in tms {
