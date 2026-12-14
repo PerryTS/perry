@@ -86,11 +86,12 @@ define_class!(
                 return std::ptr::null_mut();
             };
             let view = Retained::as_ptr(&view) as *mut NSView;
-            LAZY_VSTACKS.with(|l| {
-                if let Some(entry) = l.borrow_mut().get_mut(idx) {
-                    entry.rows.insert(view as usize, row_owner);
-                }
+            let replaced = LAZY_VSTACKS.with(|l| {
+                l.borrow_mut().get_mut(idx)?.rows.insert(view as usize, row_owner)
             });
+            if let Some(replaced) = replaced.filter(|r| *r != row_owner) {
+                owner::dispose(replaced);
+            }
             view
         }
 
