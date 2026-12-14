@@ -44,6 +44,7 @@ console.log("rejected open created nothing", fs.existsSync(at("bad")));
 rejects("mkdirSync out of range", () => fs.mkdirSync(at("bad"), 2 ** 32));
 rejects("mkdirSync options.mode string", () => fs.mkdirSync(at("bad"), { mode: "abc" as any }));
 rejects("mkdirSync options.mode negative", () => fs.mkdirSync(at("bad"), { mode: -1 }));
+rejects("mkdirSync options.mode null", () => fs.mkdirSync(at("bad"), { mode: null as any }));
 rejects("fs.open callback", () => fs.open(at("bad"), "w", -1, () => {}));
 console.log("rejected mkdir created nothing", fs.existsSync(at("bad")));
 
@@ -63,6 +64,10 @@ fs.open(at("cb"), "w", 0o600, (err, fd) => {
       await fs.promises
         .mkdir(at("bad"), { mode: "abc" as any })
         .catch((e) => console.log("fs.promises.mkdir rejects", e.code, e.message));
+      await fs.promises
+        .mkdir(at("bad"), { mode: null as any })
+        .catch((e) => console.log("fs.promises.mkdir null rejects", e.code, e.message));
+      console.log("fs.promises.mkdir mode null uses the default", mode(at("bad")));
     })
     .finally(() => fs.rmSync(dir, { recursive: true }));
 });
