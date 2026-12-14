@@ -1019,7 +1019,10 @@ pub(crate) fn emit_boxed_method_entry(
                 entry.defer_body_preinline(statements, sig_name);
             }
         } else if !tm.typed_trampoline {
-            entry.closed_target_preinline = admits;
+            entry.closed_target_preinline = !callable_worker && admits;
+            if callable_worker {
+                entry.defer_body_closed_target(statements, sig_name);
+            }
         }
     }
     if tm.published_pshape {
