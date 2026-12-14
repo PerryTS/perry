@@ -444,12 +444,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- Math.imul — 32-bit wrapping integer multiply --------
-        // Lower to a single native `mul i32` when BOTH operands are provably
-        // in-range i32: multiplication mod 2^32 has identical low 32 bits for
-        // signed and unsigned operands, so `mul i32(ToInt32(a), ToInt32(b))`
-        // is exact. Arbitrary operands (`NaN`/±Infinity/fractional/`>2^32`)
-        // MUST keep the runtime helper — a bare `fptosi` would violate JS
-        // ToUint32/ToInt32 semantics (`NaN`->0, `Inf`->0, truncation).
+        // ECMA-262 21.3.2.19: ToUint32 of each operand (in order, after both
+        // argument expressions), the product modulo 2^32 as a signed int32.
+        // The low 32 bits of a product do not depend on signedness, so
+        // `mul i32` over the two ToInt32 values is exact. Operands proven
+        // in-range i32 enter as they are; any other Number goes through the
+        // exact inline ToInt32 (`toint32_wrap`: NaN and +-Infinity to 0,
+        // truncation, modulo 2^32), and a non-Number operand is coerced once
+        // by `with_math_operands` (valueOf order, BigInt TypeError).
         Expr::MathImul(a, b) => {
             if imul_operand_i32_lowerable_in_current_region(ctx, a)
                 && imul_operand_i32_lowerable_in_current_region(ctx, b)
@@ -459,16 +461,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let r = ctx.block().mul(I32, &a_i32, &b_i32);
                 return Ok(ctx.block().sitofp(I32, &r, DOUBLE));
             }
-            let rooted_operands: [&perry_hir::Expr; 2] = [a, b];
-            let (rooted_values, rooted_group) =
-                crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
-            let av = rooted_values[0].clone();
-            let bv = rooted_values[1].clone();
-            let rooted_result =
-                ctx.block()
-                    .call(DOUBLE, "js_math_imul", &[(DOUBLE, &av), (DOUBLE, &bv)]);
-            rooted_group.release(ctx);
-            Ok(rooted_result)
+            super::dispatch::with_math_operands(ctx, &[a, b], |ctx, v| {
+                let a_i32 = ctx.toint32_wrap(&v[0]);
+                let b_i32 = ctx.toint32_wrap(&v[1]);
+                let r = ctx.block().mul(I32, &a_i32, &b_i32);
+                Ok(ctx.block().sitofp(I32, &r, DOUBLE))
+            })
         }
 
         // -------- new Error() / new Error(message) --------
