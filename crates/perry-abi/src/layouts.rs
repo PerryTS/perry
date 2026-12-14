@@ -524,7 +524,21 @@ pub struct PerrySeedImageV1 {
     /// root publishes it in every agent, so a keys global of no keys holds
     /// it from the link on.
     pub empty_list: *const u8,
+    /// R-STATIC-BAND S3 (R-FAMILY-CELLS): the user addresses of the function
+    /// family records' two info key lists as immutable attributed image
+    /// cells, [`FUNCTION_FAMILY_KEYS`] without and with `prototype`, or null.
+    /// Every agent links them into its trie instead of building them.
+    pub family_lists: [*const u8; 2],
 }
+
+/// R-STATIC-BAND S3: the function family records' info keys in list order,
+/// with their attribute entries: `length` and `name` non-writable and
+/// non-enumerable, a constructing family's `prototype` non-enumerable and
+/// non-configurable. A family list is the first two keys, a constructing
+/// family's all three. The runtime's family keys and the driver's family
+/// cells both read this one table.
+pub const FUNCTION_FAMILY_KEYS: [(&str, u8); 3] =
+    [("length", 0x03), ("name", 0x03), ("prototype", 0x06)];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -577,6 +591,7 @@ impl PerrySeedImageV1 {
         seeds: core::ptr::null(),
         nodes: core::ptr::null(),
         empty_list: core::ptr::null(),
+        family_lists: [core::ptr::null(); 2],
     };
 
     /// # Safety

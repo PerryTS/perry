@@ -335,6 +335,9 @@ pub fn generate_snap_tls_anchor_object(end: bool, target: Option<&str>) -> Resul
 /// program seed image when image keys are on
 /// ([`crate::CompileOptions::seed_image_emitted`]).
 pub const EMPTY_KEY_LIST_SYMBOL: &str = "perry_seed_list_empty";
+/// R-STATIC-BAND S3: the function family key list cells,
+/// `<symbol>_2` (`length`, `name`) and `<symbol>_3` (with `prototype`).
+pub const FAMILY_LIST_SYMBOL: &str = "perry_seed_list_family";
 
 pub fn static_shape_seed_ll(seeds: &[(u32, crate::BirthShape)]) -> String {
     static_shape_seed_ll_impl(seeds, true, None)
@@ -986,6 +989,40 @@ pub fn static_shape_seed_ll_with_plan(
         } else {
             "null".to_owned()
         };
+        // R-STATIC-BAND S3 (R-FAMILY-CELLS): the function family records'
+        // two info key lists as attributed image cells, in every program.
+        let family_lists = if image_keys {
+            [2, 3].map(|count| {
+                let keys = perry_abi::FUNCTION_FAMILY_KEYS[..count]
+                    .iter()
+                    .enumerate()
+                    .map(|(slot, (name, attrs))| {
+                        let idx = strings.intern(name);
+                        let entry = strings.entry(idx);
+                        let record = crate::codegen::image_record_symbol(entry);
+                        if records.insert(record.clone()) {
+                            crate::codegen::emit_image_record(&mut llmod, entry);
+                        }
+                        crate::codegen::realm_image::ImageKeySlot {
+                            value: crate::codegen::realm_image::Slot::ImageString(record),
+                            string_hash: Some(crate::strings::fnv1a(name.as_bytes())),
+                            attrs: *attrs,
+                            slot: slot as u32,
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let (cell, cell_fixups) = crate::codegen::realm_image::emit_image_key_list(
+                    &mut llmod,
+                    &format!("{FAMILY_LIST_SYMBOL}_{count}"),
+                    &keys,
+                    Some("perry_static_seeds"),
+                );
+                fixups.extend(cell_fixups);
+                cell
+            })
+        } else {
+            ["null".to_owned(), "null".to_owned()]
+        };
         let (n, m) = (entries.len(), nodes.len());
         llmod.add_raw_global(format!(
             "@perry_seed_image_entries = private unnamed_addr constant [{n} x {SEED_ENTRY_TY}] [{}], align 8",
@@ -996,9 +1033,11 @@ pub fn static_shape_seed_ll_with_plan(
             nodes.join(", ")
         ));
         llmod.add_raw_global(format!(
-            "@{} = constant {{ i32, i32, i32, i32, ptr, ptr, ptr }} {{ i32 {n}, i32 {m}, i32 {}, i32 0, ptr @perry_seed_image_entries, ptr @perry_seed_image_nodes, ptr {empty_list} }}, align 8",
+            "@{} = constant {{ i32, i32, i32, i32, ptr, ptr, ptr, [2 x ptr] }} {{ i32 {n}, i32 {m}, i32 {}, i32 0, ptr @perry_seed_image_entries, ptr @perry_seed_image_nodes, ptr {empty_list}, [2 x ptr] [ptr {}, ptr {}] }}, align 8",
             perry_abi::PROGRAM_SEED_IMAGE_SYMBOL,
-            u32::from(verify)
+            u32::from(verify),
+            family_lists[0],
+            family_lists[1]
         ));
         if !triple.starts_with("wasm") {
             emit_static_band(
