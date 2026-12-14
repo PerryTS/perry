@@ -198,6 +198,14 @@ pub fn host_time_zone_name() -> &'static str {
                         return s.to_string();
                     }
                 }
+                // WASI has no `/etc/localtime`: the host that serves the
+                // offsets names the zone.
+                #[cfg(target_os = "wasi")]
+                if let Some(name) = crate::web_host::call(crate::web_host::TIME_ZONE_NAME, &[])
+                    .filter(|name| !name.is_empty())
+                {
+                    return String::from_utf8_lossy(&name).into_owned();
+                }
                 #[cfg(unix)]
                 {
                     if let Ok(target) = std::fs::read_link("/etc/localtime") {

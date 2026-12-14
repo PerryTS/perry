@@ -22,8 +22,8 @@ function replyChannel(answer) {
     };
 }
 
-function zoneEnvironment() {
-    return ["TZ=" + Intl.DateTimeFormat().resolvedOptions().timeZone];
+function zoneName() {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
 function zoneOffset(data) {
@@ -43,11 +43,16 @@ function zoneOffset(data) {
 }
 
 // Node has no page, but its time zone is still the host's. Every other request
-// is refused, as on a host with no channel at all.
+// is refused, as on a host with no channel at all. The environment carries `TZ`
+// only when the host set it.
 function createZoneHost() {
+    const zone = {
+        1: zoneOffset,
+        17: () => new TextEncoder().encode(zoneName()),
+    };
     return {
-        environment: zoneEnvironment,
-        ...replyChannel(request => request[0] === 1 ? zoneOffset(request.subarray(1)) : null),
+        environment: () => process.env.TZ === undefined ? [] : ["TZ=" + process.env.TZ],
+        ...replyChannel(request => zone[request[0]]?.(request.subarray(1)) ?? null),
     };
 }
 
@@ -184,7 +189,7 @@ function createPageHost() {
     const host = {
         ready,
         onEvent: null,
-        environment: () => [...zoneEnvironment(), "LANG=" + navigator.language],
+        environment: () => ["TZ=" + zoneName(), "LANG=" + navigator.language],
         ...replyChannel(request => operations[request[0]]?.(request.subarray(1)) ?? new Uint8Array(0)),
         pending: () => requests.size > 0 || events.length > 0,
         queued: () => events.length > 0,

@@ -26,6 +26,7 @@ pub const SHARE_URL: u8 = 13;
 pub const NOTIFY: u8 = 14;
 pub const LOCALE: u8 = 15;
 pub const DEVICE_MODEL: u8 = 16;
+pub const TIME_ZONE_NAME: u8 = 17;
 
 pub fn call(op: u8, payload: &[u8]) -> Option<Vec<u8>> {
     let mut request = Vec::with_capacity(payload.len() + 1);
