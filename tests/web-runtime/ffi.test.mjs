@@ -1,5 +1,7 @@
 // `declare function` imports resolve from the page's `__ffiImports`.
 import assert from "node:assert/strict";
+import { copyFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 
 import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
@@ -32,6 +34,7 @@ const root = workspace();
 const bundle = compile(root, program("ffi.ts"));
 const calls = compile(root, program("ffi-calls.ts"));
 const builtins = compile(root, program("ffi-builtins.ts"));
+copyFileSync(program("ffi-metadata-lib.ts"), join(root, "ffi-metadata-lib.ts"));
 const metadata = compile(root, program("ffi-metadata.ts"));
 
 const CALLS = `[] [1,2,3]
@@ -74,10 +77,10 @@ eachEngine(({ open }) => {
         await until(page.printed, "function undefined\ncollected\ngc argument\nundefined undefined undefined\n");
     });
 
-    test("a metadata call evaluates its arguments", async t => {
+    test("a metadata call evaluates its arguments, an import of the same name is called", async t => {
         const { page } = await open(t, metadata);
         await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
-        await until(page.printed, "metadata argument\nstring\n");
+        await until(page.printed, "metadata argument\nstring\nown version 42\nown gc ran\n");
     });
 
     test("declare function calls the page's __ffiImports", async t => {

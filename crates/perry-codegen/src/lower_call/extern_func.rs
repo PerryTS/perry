@@ -696,32 +696,36 @@ pub fn try_lower_extern_func_call(
     if let Some(v) = super::extern_timers::try_lower_extern_timer_call(ctx, name.as_str(), args)? {
         return Ok(Some(v));
     }
-    // The names answered here take no argument, but the program's are still evaluated.
-    if matches!(
-        name.as_str(),
-        "gc" | "getAppVersion" | "getAppBuildNumber" | "getBundleId"
-    ) {
+    // A program's import or native library symbol of one of these names is called.
+    let builtin = !ctx.has_imported_extern_binding(name) && !ctx.ffi_signatures.contains_key(name);
+    // The builtins answered here take no argument, but the program's are still evaluated.
+    if builtin
+        && matches!(
+            name.as_str(),
+            "gc" | "getAppVersion" | "getAppBuildNumber" | "getBundleId"
+        )
+    {
         for arg in args {
             lower_expr(ctx, arg)?;
         }
     }
     match name.as_str() {
-        "gc" => {
+        "gc" if builtin => {
             ctx.block().call_void("js_gc_collect", &[]);
             return Ok(Some(double_literal(f64::from_bits(
                 crate::nanbox::TAG_UNDEFINED,
             ))));
         }
-        "getAppVersion" => {
+        "getAppVersion" if builtin => {
             let version = ctx.app_metadata.version.clone();
             let idx = ctx.strings.intern(&version);
             let handle_global = format!("@{}", ctx.strings.entry(idx).handle_global);
             return Ok(Some(ctx.block().load(DOUBLE, &handle_global)));
         }
-        "getAppBuildNumber" => {
+        "getAppBuildNumber" if builtin => {
             return Ok(Some(double_literal(ctx.app_metadata.build_number as f64)));
         }
-        "getBundleId" => {
+        "getBundleId" if builtin => {
             let bundle_id = ctx.app_metadata.bundle_id.clone();
             let idx = ctx.strings.intern(&bundle_id);
             let handle_global = format!("@{}", ctx.strings.entry(idx).handle_global);
