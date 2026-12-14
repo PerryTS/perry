@@ -888,6 +888,17 @@ fn detect_optional_feature_usage_with_capabilities(
         || ["ReflectGet", "ObjectGetPrototypeOf", "getOwnPropertyDescriptor"]
             .iter()
             .any(|name| hir_debug.contains(name));
+    ctx.uses_collections |= [
+        "MapNew",
+        "SetNew",
+        "WeakMap",
+        "WeakSet",
+        "MapGroupBy",
+        "\"Map\"",
+        "\"Set\"",
+    ]
+    .iter()
+    .any(|name| hir_debug.contains(name));
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
@@ -2016,6 +2027,23 @@ mod tests {
             "let n = 1; console.log(`Count: ${n}`, n.toString(), [n].map((x) => x));"
         )
         .uses_string_methods);
+    }
+
+    #[test]
+    fn collection_producers_are_detected() {
+        for source in [
+            "new Map();",
+            "new Set([1]);",
+            "new WeakMap();",
+            "new WeakSet();",
+            "const M = Map; new M();",
+            "class C extends Set {} new C();",
+            "Map.groupBy([1], (x) => x);",
+            "Reflect.construct(Map, []);",
+        ] {
+            assert!(detect_for_source(source).uses_collections, "{source}");
+        }
+        assert!(!detect_for_source("console.log([1].flatMap((x) => [x]));").uses_collections);
     }
 
     #[test]

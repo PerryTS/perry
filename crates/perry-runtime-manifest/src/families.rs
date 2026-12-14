@@ -504,6 +504,13 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
         modules: &[],
     },
     RuntimeFamily {
+        id: "collection_dispatch",
+        requires: &[],
+        holders: &[],
+        members: &[],
+        modules: &[],
+    },
+    RuntimeFamily {
         id: "native_globals",
         requires: &[],
         holders: &[],

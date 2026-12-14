@@ -1,4 +1,6 @@
+use super::string_methods::Dispatch;
 use super::*;
+use crate::feature_hooks::Hook;
 
 #[cfg(test)]
 mod declared_tests;
@@ -67,7 +69,41 @@ pub(super) unsafe fn call_inherited_user_method(
     ))
 }
 
+/// perry installs collection dispatch unless the program names no collection
+/// (`optimized_libs::features`).
+static DISPATCH: Hook<Dispatch> = Hook::empty();
+
+pub(crate) fn install() {
+    DISPATCH.set(dispatch_map_set_installed);
+}
+
 pub(super) unsafe fn dispatch_map_set(
+    root_scope: &crate::gc::RuntimeHandleScope,
+    object_handle: &crate::gc::RuntimeHandle,
+    arg_handles: &[crate::gc::RuntimeHandle],
+    object: f64,
+    method_name: &str,
+    method_name_ptr: *const i8,
+    method_name_len: usize,
+    args_ptr: *const f64,
+    args_len: usize,
+) -> Option<f64> {
+    DISPATCH.get().and_then(|dispatch| {
+        dispatch(
+            root_scope,
+            object_handle,
+            arg_handles,
+            object,
+            method_name,
+            method_name_ptr,
+            method_name_len,
+            args_ptr,
+            args_len,
+        )
+    })
+}
+
+unsafe fn dispatch_map_set_installed(
     root_scope: &crate::gc::RuntimeHandleScope,
     object_handle: &crate::gc::RuntimeHandle,
     arg_handles: &[crate::gc::RuntimeHandle],

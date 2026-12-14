@@ -1695,6 +1695,7 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
         "perry-runtime/promise-api",
         "perry-runtime/iterator-helpers",
         "perry-runtime/string-dispatch",
+        "perry-runtime/collection-dispatch",
     ] {
         assert!(!selects(feature, |_| {}), "{feature}");
         assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
@@ -1727,5 +1728,8 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     assert!(selects("perry-runtime/string-dispatch", |ctx| {
         ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/collection-dispatch", |ctx| {
+        ctx.uses_collections = true
     }));
 }

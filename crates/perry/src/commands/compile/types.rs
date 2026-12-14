@@ -807,6 +807,8 @@ pub struct CompilationContext {
     /// The source names a `String.prototype` method that a dynamic receiver
     /// can reach, or reflects on a prototype.
     pub(crate) uses_string_methods: bool,
+    /// The source names a `Map`, `Set` or weak collection.
+    pub(crate) uses_collections: bool,
     /// `new URL("<script>", import.meta.url)` targets not yet accepted.
     pub(crate) worker_url_candidates: Vec<super::collect_modules::worker_url::WorkerUrlCandidate>,
     /// Accepted URL-literal targets, linked once collection ends.
@@ -1631,6 +1633,7 @@ impl CompilationContext {
             uses_promises: false,
             uses_iterators: false,
             uses_string_methods: false,
+            uses_collections: false,
             worker_url_candidates: Vec::new(),
             worker_url_accepted: Vec::new(),
             worker_url_entries: Vec::new(),

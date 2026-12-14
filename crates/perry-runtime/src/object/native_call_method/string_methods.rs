@@ -1,7 +1,7 @@
 use super::*;
 use crate::feature_hooks::Hook;
 
-type Dispatch = unsafe fn(
+pub(super) type Dispatch = unsafe fn(
     &crate::gc::RuntimeHandleScope,
     &crate::gc::RuntimeHandle,
     &[crate::gc::RuntimeHandle],

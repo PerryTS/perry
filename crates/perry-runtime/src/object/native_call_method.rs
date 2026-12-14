@@ -27,6 +27,7 @@ mod patched_proto;
 mod primitive_methods;
 mod proto_dispatch;
 mod string_methods;
+pub(crate) use collection_methods::install as install_collection_dispatch;
 pub(crate) use string_methods::install as install_string_dispatch;
 
 #[cfg(test)]

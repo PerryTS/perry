@@ -366,6 +366,7 @@ fn prebuilt_installs(
                 "promise-api",
                 "iterator-helpers",
                 "string-dispatch",
+                "collection-dispatch",
                 "native-globals",
             ])
             .map(str::to_string)
