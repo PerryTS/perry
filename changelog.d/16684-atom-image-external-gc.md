@@ -1,0 +1,1 @@
+- Embedders: the atom seed image is used in place under native-host-objects (runtime exports its atom entry layout) and is emitted for staticlib outputs (#16684).
