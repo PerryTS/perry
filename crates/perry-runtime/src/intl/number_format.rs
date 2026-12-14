@@ -977,9 +977,19 @@ fn cldr_currency_parts(r: &NfResolved, value: f64) -> Option<Vec<(&'static str, 
         ..r.clone()
     };
     let mut number = number_parts_builtin(&decimal, value);
+    if let Some((group, decimal)) = super::currency_data::monetary_separators(&r.locale, code) {
+        for (kind, text) in &mut number {
+            match *kind {
+                "group" => *text = group.to_string(),
+                "decimal" => *text = decimal.to_string(),
+                _ => {}
+            }
+        }
+    }
+    // The sign prefix includes its bidi marks (`fa`: LRM, minus, LRM).
     let signs = number
         .iter()
-        .take_while(|(kind, _)| matches!(*kind, "minusSign" | "plusSign"))
+        .take_while(|(kind, _)| matches!(*kind, "minusSign" | "plusSign" | "literal"))
         .count();
     let mut parts: Vec<_> = number.drain(..signs).collect();
     let negative = parts.iter().any(|(kind, _)| *kind == "minusSign");

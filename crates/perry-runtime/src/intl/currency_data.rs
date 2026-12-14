@@ -80,6 +80,29 @@ pub(crate) fn fraction_digits(code: &str) -> Option<u32> {
     Some(response.payload.get().resolve(currency).digits as u32)
 }
 
+/// The `(group, decimal)` pair a currency amount takes where CLDR's
+/// `currencyGroup`/`currencyDecimal` or a per-currency override differ from the
+/// locale's decimal separators; ICU4X's decimal data carries neither, so this
+/// mirrors ICU 78 as V8 renders it (`de-AT` `€ 1.234,50`, `en-DE` `€1,234.50`).
+pub(crate) fn monetary_separators(locale: &str, code: &str) -> Option<(char, char)> {
+    let locale: icu_locale_core::Locale = locale.parse().ok()?;
+    let id = &locale.id;
+    let region = id.region.as_ref().map(|r| r.as_str()).unwrap_or("");
+    match (id.language.as_str(), region) {
+        ("de", "AT") => Some(('.', ',')),
+        ("fr", "CH") => Some(('\'', '.')),
+        (
+            "en",
+            "BE" | "DE" | "EE" | "ES" | "FI" | "FR" | "IT" | "LT" | "LV" | "NL" | "PT" | "SI"
+            | "SK",
+        ) => Some((',', '.')),
+        ("en", "CH" | "CZ" | "DK" | "HU" | "NO" | "PL" | "RO" | "SE" | "UA") if code == "EUR" => {
+            Some((',', '.'))
+        }
+        _ => None,
+    }
+}
+
 /// `number` (the formatted magnitude, without its sign) placed with the
 /// currency on the locale's CLDR currency pattern: `display` is
 /// `currencyDisplay` (`symbol`, `narrowSymbol` or `code`). The caller writes
@@ -118,9 +141,15 @@ pub(crate) fn pattern_parts(
         _ => load_symbol(CurrencySymbolsV1::SHORT),
     }
     .unwrap_or_else(|| (code.to_ascii_uppercase(), true, true));
+    // Where English money keeps `,`/`.` in a region that does not, ICU also
+    // keeps the `en` pattern (`en-DE` `€1,234.50`).
+    let pattern_loc = match monetary_separators(locale, code) {
+        Some((',', '.')) => data_locale("en")?,
+        _ => loc,
+    };
     let essentials = DataProvider::<CurrencyEssentialsV1>::load(
         &Baked,
-        request(DataMarkerAttributes::empty(), &loc),
+        request(DataMarkerAttributes::empty(), &pattern_loc),
     )
     .ok()?;
     let essentials = essentials.payload.get();
