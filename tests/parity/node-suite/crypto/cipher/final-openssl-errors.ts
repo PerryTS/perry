@@ -56,6 +56,21 @@ report("bad-key", () => crypto.createDecipheriv("aes-128-cbc", Buffer.alloc(15),
 report("bad-key-and-iv", () => crypto.createCipheriv("aes-128-cbc", Buffer.alloc(15), Buffer.alloc(15)));
 report("ecb-with-iv", () => crypto.createDecipheriv("aes-128-ecb", key, iv));
 
+const kek = Buffer.alloc(16, 1);
+const wrapIv = Buffer.from("a6a6a6a6a6a6a6a6", "hex");
+const wrapped = (() => {
+  const c = crypto.createCipheriv("id-aes128-wrap", kek, wrapIv);
+  return Buffer.concat([c.update(Buffer.alloc(16, 5)), c.final()]);
+})();
+const unwrapBad = crypto.createDecipheriv("id-aes128-wrap", kek, wrapIv);
+report("unwrap-bad-update", () => unwrapBad.update(Buffer.alloc(24, 3)));
+report("unwrap-bad-final", () => unwrapBad.final());
+const unwrapGood = crypto.createDecipheriv("id-aes128-wrap", kek, wrapIv);
+report("unwrap-good-update", () => unwrapGood.update(wrapped));
+report("unwrap-second-update", () => unwrapGood.update(wrapped));
+report("unwrap-good-final", () => unwrapGood.final());
+report("wrap-empty-final", () => crypto.createCipheriv("id-aes128-wrap", kek, wrapIv).final());
+
 for (const [label, data] of [["stream-bad-padding", Buffer.alloc(16, 3)], ["stream-empty", Buffer.alloc(0)]] as const) {
   const d = crypto.createDecipheriv("aes-128-cbc", key, iv);
   d.on("error", (err: any) => {
