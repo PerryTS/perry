@@ -259,9 +259,18 @@ const BURST_CHILDREN: usize = 20_000;
 /// burst); the burst is dropped and the park opens its full while the
 /// young-generation reading admits an untraced promotion. Returns
 /// `(burst bytes, bytes the cycle left of them, the opening minor's untraced
-/// decline reason)`.
-fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str) {
+/// decline reason, bounded probes the cycle ran)`.
+fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str, u64) {
+    dropped_container_at_the_park_with(sabotaged, 0)
+}
+
+fn dropped_container_at_the_park_with(
+    sabotaged: bool,
+    probe_sabotage: u8,
+) -> (usize, usize, &'static str, u64) {
     std::thread::spawn(move || unsafe {
+        let _probe_sabotage =
+            super::super::copying::bounded_probe_sabotage::Guard::arm(probe_sabotage);
         let _copying = CopyingNurseryTestGuard::new(1);
         let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
         let _scan = ConservativeScanDisabledGuard::new();
@@ -291,8 +300,10 @@ fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str
         assert!(crate::arena::young_large_in_use_bytes() > 0);
 
         super::super::copying::OPEN_JUDGED_SABOTAGED.with(|s| s.set(sabotaged));
+        let probes = super::super::promote_in_place::bounded_probes();
         policy::GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
         let why = policy::gc_park_try_start_old_reclaim();
+        let probes = super::super::promote_in_place::bounded_probes() - probes;
         super::super::copying::OPEN_JUDGED_SABOTAGED.with(|s| s.set(false));
         assert_eq!(
             why,
@@ -309,7 +320,7 @@ fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str
         assert!(!gc_budgeted_cycle_active(), "the park's full completes");
         let left = crate::arena::old_gen_in_use_bytes().saturating_sub(old_before);
         js_shadow_slot_set(0, crate::value::TAG_UNDEFINED);
-        (burst, left, reason)
+        (burst, left, reason, probes)
     })
     .join()
     .expect("R-OPEN-JUDGED fixture thread must not panic")
@@ -317,7 +328,7 @@ fn dropped_container_at_the_park(sabotaged: bool) -> (usize, usize, &'static str
 
 #[test]
 fn the_parks_full_frees_a_burst_held_only_by_a_dropped_young_large_container() {
-    let (burst, left, reason) = dropped_container_at_the_park(false);
+    let (burst, left, reason, _) = dropped_container_at_the_park(false);
     assert!(
         burst >= BURST_CHILDREN * 16,
         "premise: the burst is old-gen bytes ({burst})"
@@ -334,7 +345,7 @@ fn the_parks_full_frees_a_burst_held_only_by_a_dropped_young_large_container() {
 
 #[test]
 fn sabotaged_open_judged_lets_the_dropped_container_keep_its_burst() {
-    let (burst, left, reason) = dropped_container_at_the_park(true);
+    let (burst, left, reason, _) = dropped_container_at_the_park(true);
     assert_eq!(
         reason, "",
         "premise: sabotaged, the opening minor runs untraced"
@@ -343,6 +354,32 @@ fn sabotaged_open_judged_lets_the_dropped_container_keep_its_burst() {
         left >= burst * 3 / 4,
         "without the rule the snapshot shades the dead container's children and \
          the full keeps them ({left} of {burst} bytes left): the fixture must bite"
+    );
+}
+
+/// R-PROBE-DISCARDS test 4: the minor that opens a budgeted full with
+/// young-large containers in use runs no bounded probe (the opener term): it
+/// is traced anyway (R-OPEN-JUDGED), and an untraced retry would be refused.
+#[test]
+fn the_opening_minor_with_young_large_runs_no_bounded_probe() {
+    let (burst, left, reason, probes) = dropped_container_at_the_park_with(false, 0);
+    assert_eq!(
+        reason, "opens a budgeted full with young-large containers (R-OPEN-JUDGED)",
+        "premise: the opening minor is traced for R-OPEN-JUDGED"
+    );
+    assert_eq!(probes, 0, "the opener runs no bounded probe");
+    assert!(left < burst / 4, "the full still frees the burst: {left} of {burst}");
+}
+
+#[test]
+fn sabotaged_opener_term_probes_the_opening_minor() {
+    let (_, _, _, probes) = dropped_container_at_the_park_with(
+        false,
+        super::super::copying::bounded_probe_sabotage::NO_OPENER_TERM,
+    );
+    assert!(
+        probes >= 1,
+        "without the opener term the opening minor probes first: the fixture must bite ({probes})"
     );
 }
 

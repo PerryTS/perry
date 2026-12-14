@@ -1677,3 +1677,348 @@ fn sabotaged_probe_rollback_keeping_its_marks_leaves_stale_mark_bits() {
          chain, and the full skips their children: the fixture must bite: {r:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// R-PROBE-DISCARDS: the bounded probe never commits, so it gates on the
+// rollback terms only. Young-large objects and young store holders no longer
+// stop it; it records and consumes no remembered-set entry.
+// ---------------------------------------------------------------------------
+
+const PROBED_NUMBER: u64 = 0x4045_0000_0000_0000; // 42.0
+
+/// A young one-field object holding 42.0.
+fn young_number() -> usize {
+    let (obj, fields) = unsafe { alloc_nursery_test_object(1) };
+    unsafe { fields.write(PROBED_NUMBER) };
+    obj as usize
+}
+
+fn holds_number(addr: usize) -> bool {
+    unsafe {
+        ((addr as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>()) as *const u64)
+            .read()
+            == PROBED_NUMBER
+    }
+}
+
+fn young_large_container() -> *mut crate::array::ArrayHeader {
+    let elements = (crate::gc::LARGE_POINTER_BEARING_OBJECT_THRESHOLD_BYTES / 8) + 64;
+    let arr = crate::array::js_array_alloc(elements as u32);
+    assert!(
+        crate::arena::is_young_large_owner(arr as usize),
+        "premise: a young-large container"
+    );
+    arr
+}
+
+/// The live phase of the dying-cohort fixtures: a fully-live young chain,
+/// rooted in shadow slot 0, promotes untraced on the 1000 permille reading.
+fn live_phase_promoted_untraced() {
+    rooted_young_chain(20_000);
+    let untraced = untraced_promotion_cycles();
+    let live = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&live, true, CopiedMinorFallbackReason::None, false);
+    assert_eq!(untraced_promotion_cycles() - untraced, 1, "premise: the live phase promotes untraced");
+    assert_eq!(
+        super::super::promote_in_place::last_young_survival_permille(),
+        Some(1000),
+        "premise: the live phase leaves the 1000 permille reading"
+    );
+}
+
+const KEEP_CHILDREN: u32 = 8;
+
+#[derive(Debug)]
+struct YoungLargeDying {
+    finished: u64,
+    capped: u64,
+    in_place: bool,
+    /// The old parent's slot names the evacuated `y`, intact, and keeps its bit.
+    old_slot_follows_y: bool,
+    old_slot_bit: bool,
+    /// The rooted young-large container `keep` and every child it holds.
+    keep_children_intact: bool,
+    /// Young-large bytes before and after the cycle (dying leaves freed).
+    young_large_before: usize,
+    young_large_after: usize,
+}
+
+/// Test 1: a live young-large container `keep` (rooted, holding young
+/// children), dying young-large leaves, churn, and an old parent `o` whose
+/// remembered slot names a young `y`, after a live phase. The probe runs with
+/// young large present, finishes under its cap, and the retry evacuates: `y`
+/// moves and `o`'s slot follows it, `keep`'s children are intact, and the
+/// leaves are freed.
+fn young_large_beside_a_dying_cohort(sabotage: u8) -> YoungLargeDying {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+    live_phase_promoted_untraced();
+
+    let keep = young_large_container();
+    js_shadow_slot_set(1, ptr_bits(keep as usize));
+    for i in 0..KEEP_CHILDREN {
+        let child = young_number();
+        crate::array::js_array_set_f64_extend(keep, i, f64::from_bits(ptr_bits(child)));
+    }
+    let (o, o_fields) = unsafe { alloc_old_test_object(1) };
+    js_shadow_slot_set(2, ptr_bits(o as usize));
+    let y = young_number();
+    unsafe { *o_fields = ptr_bits(y) };
+    js_write_barrier_slot(ptr_bits(o as usize), o_fields as u64, ptr_bits(y));
+    assert!(crate::arena::remembered_slot_is_set(o_fields as usize), "premise: o's slot is remembered");
+    for _ in 0..4 {
+        let _leaf = young_large_container();
+    }
+    young_churn(1024, 1024);
+    let young_large_before = crate::arena::young_large_in_use_bytes();
+
+    let (probes, capped) = (bounded_probes(), bounded_probes_capped());
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let capped = bounded_probes_capped() - capped;
+    let y_after = (unsafe { *o_fields } & POINTER_MASK) as usize;
+    let keep_after = (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+    let keep_children_intact = (0..KEEP_CHILDREN).all(|i| {
+        let bits = crate::array::js_array_get_f64(keep_after, i).to_bits();
+        let child = (bits & POINTER_MASK) as usize;
+        crate::arena::pointer_in_nursery(child) && holds_number(child)
+    });
+    let result = YoungLargeDying {
+        finished: bounded_probes() - probes - capped,
+        capped,
+        in_place: trace.copying_nursery.in_place_promotion,
+        old_slot_follows_y: y_after != y && crate::arena::pointer_in_nursery(y_after) && holds_number(y_after),
+        old_slot_bit: crate::arena::remembered_slot_is_set(o_fields as usize),
+        keep_children_intact,
+        young_large_before,
+        young_large_after: crate::arena::young_large_in_use_bytes(),
+    };
+    unsafe { *o_fields = crate::value::TAG_UNDEFINED };
+    for slot in 0..3 {
+        js_shadow_slot_set(slot, 0);
+    }
+    result
+}
+
+#[test]
+fn a_probe_with_young_large_in_use_measures_the_dying_cohort_and_evacuates() {
+    let r = young_large_beside_a_dying_cohort(0);
+    assert_eq!((r.finished, r.capped), (1, 0), "the probe ran with young large present: {r:?}");
+    assert!(!r.in_place, "the measured cohort is evacuated: {r:?}");
+    assert!(r.old_slot_follows_y && r.old_slot_bit, "the old slot follows the evacuated `y`: {r:?}");
+    assert!(r.keep_children_intact, "the live container keeps its children: {r:?}");
+    assert!(
+        r.young_large_after * 2 < r.young_large_before,
+        "the dying young-large leaves are freed: {r:?}"
+    );
+}
+
+/// A probe that consumes the remembered bit leaves the evacuating retry
+/// without `o`'s edge to `y`: the old-to-young edge verifier finds it missing
+/// (UAF class (a)).
+#[test]
+#[should_panic(expected = "old-young-edge-verifier failed")]
+fn sabotaged_probe_that_consumes_bits_loses_the_old_slots_young_child() {
+    young_large_beside_a_dying_cohort(bounded_probe_sabotage::PROBE_REMEMBERS);
+}
+
+#[derive(Debug)]
+struct CappedWithYoungLarge {
+    capped: u64,
+    untraced: u64,
+    bits_before: usize,
+    bits_after: usize,
+    old_slot_bit: bool,
+}
+
+/// Test 2: a live cohort over the cap with a young-large container in use and
+/// an old parent's remembered slot naming a young object. The probe reaches
+/// its cap, rolls back, and the untraced retry runs; the remembered-bit
+/// population is the same after the cycle as before it (the untraced retry
+/// with young large present keeps the set).
+fn capped_probe_with_young_large(sabotage: u8) -> CappedWithYoungLarge {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+    let (o, o_fields) = unsafe { alloc_old_test_object(1) };
+    js_shadow_slot_set(2, ptr_bits(o as usize));
+    let y = young_number();
+    unsafe { *o_fields = ptr_bits(y) };
+    js_write_barrier_slot(ptr_bits(o as usize), o_fields as u64, ptr_bits(y));
+    let keep = young_large_container();
+    js_shadow_slot_set(1, ptr_bits(keep as usize));
+    rooted_young_chain(20_000);
+    let bits_before = crate::arena::remembered_slot_count();
+    assert!(bits_before >= 1, "premise: o's slot is remembered");
+
+    let (capped, untraced) = (bounded_probes_capped(), untraced_promotion_cycles());
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let result = CappedWithYoungLarge {
+        capped: bounded_probes_capped() - capped,
+        untraced: untraced_promotion_cycles() - untraced,
+        bits_before,
+        bits_after: crate::arena::remembered_slot_count(),
+        old_slot_bit: crate::arena::remembered_slot_is_set(o_fields as usize),
+    };
+    unsafe { *o_fields = crate::value::TAG_UNDEFINED };
+    for slot in 0..3 {
+        js_shadow_slot_set(slot, 0);
+    }
+    result
+}
+
+#[test]
+fn a_capped_probe_with_young_large_in_use_leaves_the_remembered_bits_as_they_were() {
+    let r = capped_probe_with_young_large(0);
+    assert_eq!(r.capped, 1, "the probe ran with young large present and met its cap: {r:?}");
+    assert_eq!(r.untraced, 1, "the retry promoted untraced: {r:?}");
+    assert_eq!(r.bits_after, r.bits_before, "the probe took and recorded nothing: {r:?}");
+    assert!(r.old_slot_bit, "o's bit is intact: {r:?}");
+}
+
+#[test]
+fn sabotaged_remembering_probe_changes_the_remembered_bits() {
+    let r = capped_probe_with_young_large(bounded_probe_sabotage::PROBE_REMEMBERS);
+    assert_eq!((r.capped, r.untraced), (1, 1), "premise: {r:?}");
+    assert!(
+        r.bits_after != r.bits_before || !r.old_slot_bit,
+        "a probe that remembers consumes o's bit before its rollback: the fixture must bite: {r:?}"
+    );
+}
+
+#[derive(Debug)]
+struct DyingHolder {
+    finished: u64,
+    untraced: u64,
+    in_place: bool,
+    holder_flag_after: bool,
+}
+
+/// Test 3: a dying Map in the churn after a live phase (no young large). The
+/// probe runs with a young store holder present, finishes, and the
+/// evacuating retry finalizes the dead holder: no holder is left young.
+fn dying_map_after_a_live_phase(sabotage: u8) -> DyingHolder {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+    live_phase_promoted_untraced();
+    let map = crate::map::js_map_alloc(16);
+    let mut map = map;
+    for i in 0..64 {
+        map = crate::map::js_map_set(map, i as f64, i as f64);
+    }
+    assert!(crate::arena::young_owned_stores_may_exist(), "premise: a young store holder");
+    assert_eq!(crate::arena::young_large_in_use_bytes(), 0, "premise: no young large");
+    young_churn(1024, 1024);
+    let (probes, capped, untraced) =
+        (bounded_probes(), bounded_probes_capped(), untraced_promotion_cycles());
+    let trace = collect_minor_trace(GcTriggerKind::Direct);
+    assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    let result = DyingHolder {
+        finished: (bounded_probes() - probes) - (bounded_probes_capped() - capped),
+        untraced: untraced_promotion_cycles() - untraced,
+        in_place: trace.copying_nursery.in_place_promotion,
+        holder_flag_after: crate::arena::young_owned_stores_may_exist(),
+    };
+    js_shadow_slot_set(0, 0);
+    result
+}
+
+#[test]
+fn a_probe_with_a_dying_store_holder_lets_the_retry_finalize_it() {
+    let r = dying_map_after_a_live_phase(0);
+    assert_eq!(r.finished, 1, "the probe ran with a young store holder present: {r:?}");
+    assert_eq!(r.untraced, 0, "no untraced promotion of the churn: {r:?}");
+    assert!(!r.in_place, "the measured cohort is evacuated: {r:?}");
+    assert!(!r.holder_flag_after, "the dead holder was finalized, none is left young: {r:?}");
+}
+
+#[test]
+fn sabotaged_commit_terms_keep_the_dying_holder_unprobed() {
+    let r = dying_map_after_a_live_phase(bounded_probe_sabotage::COMMIT_TERMS);
+    assert!(
+        r.finished == 0 && r.untraced == 1 && r.holder_flag_after,
+        "with the owned-store term the probe does not run and the dead holder is promoted \
+         untraced: the fixture must bite: {r:?}"
+    );
+}
+
+#[derive(Debug)]
+struct StringsShape {
+    probes: u64,
+    keep_intact: bool,
+    young_large_after: usize,
+    young_large_peak: usize,
+}
+
+/// Test 6: the gchostile `strings` shape. After a live phase, a long-lived
+/// young-large container `keep` and a live Map stay rooted while each round
+/// births dying young-large leaves and churn. Before the rule, `keep` and the
+/// Map's stale holder flag vetoed every probe, and the churn promoted
+/// untraced until the run was spent.
+fn strings_shape(sabotage: u8) -> StringsShape {
+    let _guard = CopyingNurseryTestGuard::new(4);
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _promote = InPlacePromotionTestGuard::untraced();
+    let _sabotage = bounded_probe_sabotage::Guard::arm(sabotage);
+    live_phase_promoted_untraced();
+    let keep = young_large_container();
+    js_shadow_slot_set(1, ptr_bits(keep as usize));
+    let mut map = crate::map::js_map_alloc(16);
+    for i in 0..64 {
+        map = crate::map::js_map_set(map, i as f64, i as f64);
+    }
+    js_shadow_slot_set(2, ptr_bits(map as usize));
+    let probes = bounded_probes();
+    let mut young_large_peak = 0;
+    for round in 0..4u32 {
+        let keep = (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+        let child = young_number();
+        crate::array::js_array_set_f64_extend(keep, round, f64::from_bits(ptr_bits(child)));
+        for _ in 0..4 {
+            let _leaf = young_large_container();
+        }
+        young_churn(1024, 1024);
+        young_large_peak = young_large_peak.max(crate::arena::young_large_in_use_bytes());
+        let trace = collect_minor_trace(GcTriggerKind::Direct);
+        assert_copied_minor_trace(&trace, true, CopiedMinorFallbackReason::None, false);
+    }
+    let keep = (js_shadow_slot_get(1) & POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+    let keep_intact = (0..4u32).all(|i| {
+        let child = (crate::array::js_array_get_f64(keep, i).to_bits() & POINTER_MASK) as usize;
+        holds_number(child)
+    });
+    let result = StringsShape {
+        probes: bounded_probes() - probes,
+        keep_intact,
+        young_large_after: crate::arena::young_large_in_use_bytes(),
+        young_large_peak,
+    };
+    for slot in 0..3 {
+        js_shadow_slot_set(slot, 0);
+    }
+    result
+}
+
+#[test]
+fn the_strings_shape_probes_past_its_long_lived_young_large_container() {
+    let r = strings_shape(0);
+    assert!(r.probes >= 1, "the probe runs in the strings shape: {r:?}");
+    assert!(r.keep_intact, "the long-lived container keeps its children: {r:?}");
+    assert!(r.young_large_after < r.young_large_peak, "dying leaves are freed: {r:?}");
+}
+
+#[test]
+fn sabotaged_commit_terms_never_probe_the_strings_shape() {
+    let r = strings_shape(bounded_probe_sabotage::COMMIT_TERMS);
+    assert_eq!(r.probes, 0, "with the commit terms no probe runs: the fixture must bite: {r:?}");
+}

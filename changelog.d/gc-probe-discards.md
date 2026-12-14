@@ -1,0 +1,1 @@
+GC: the bounded probe before an untraced promotion now also runs when young large objects or young Map/Set store holders are in use. It never commits, so it needs only the rollback preconditions; it records and consumes no remembered-set entry. In the gchostile strings phase this cuts peak RSS by 26.8% (290 to 213 MB) and instructions by 9.7%.

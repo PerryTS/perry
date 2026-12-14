@@ -44,6 +44,14 @@ pub(super) struct MinorHeap {
     /// `restore_surviving_dirty_coverage`) can only insert nothing, and are
     /// skipped. `debug_assert_no_remembering_possible` re-derives the premise at
     /// runtime in debug builds.
+    ///
+    /// R-PROBE-DISCARDS: the second premise is a cycle that never commits. A
+    /// bounded probe always rolls back (finished under its cap or at it), so
+    /// no entry it could create is kept, and every remembered bit it reads
+    /// must still be there for its retry. With young-large objects in use it
+    /// could create entries (old to young-large edges); it skips them all the
+    /// same, and it reads the bits without consuming them. The retry decides
+    /// its own remembering from scratch.
     pub(super) skip_remembering: bool,
     /// R-ENTER-OLD-LIVE (TRIGFULL1): this minor runs inside an open budgeted
     /// full whose mark births objects coloured, so a promoted copy keeps the
@@ -1014,11 +1022,24 @@ fn probe_rollback_keeps_marks(bounded_probe: bool) -> bool {
 }
 
 #[cfg(test)]
+fn probe_sabotage() -> u8 {
+    BOUNDED_PROBE_SABOTAGE.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
 pub(in crate::gc) mod bounded_probe_sabotage {
     pub(in crate::gc) const NO_PROBE: u8 = 1;
     pub(in crate::gc) const UNCAPPED: u8 = 2;
     /// The probe's rollback keeps its marks.
     pub(in crate::gc) const KEEP_MARKS: u8 = 3;
+    /// R-PROBE-DISCARDS: the probe remembers as a committing cycle does
+    /// (records entries, consumes bits) when young-large objects are in use.
+    pub(in crate::gc) const PROBE_REMEMBERS: u8 = 4;
+    /// R-PROBE-DISCARDS: the probe also requires the commit terms (no young
+    /// large bytes, no young store holder), as before the rule.
+    pub(in crate::gc) const COMMIT_TERMS: u8 = 5;
+    /// R-PROBE-DISCARDS: the probe drops the opener term.
+    pub(in crate::gc) const NO_OPENER_TERM: u8 = 6;
 
     /// Arms one sabotage on this thread until dropped.
     pub(in crate::gc) struct Guard;
@@ -1442,11 +1463,19 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // The parent probe has the same rollback obligations as the first-cycle
     // attempt: no malloc payloads or young native-buffer owners, no instrument
     // requiring movement, and no previous rollback in this collection.
-    let can_speculate = may_speculate
-        && young_large_bytes == 0
+    // R-PROBE-DISCARDS: those terms are of two kinds. `can_roll_back` holds
+    // what any attempt needs to be undone: no previous rollback, no malloc
+    // payload, no instrument requiring movement. The other two are commit
+    // terms: a kept speculation needs remembering for young-large objects
+    // (`skip_remembering`), and would carry dead store holders into old-gen.
+    // A speculation that may commit needs both kinds; one that never commits
+    // (the bounded probe) needs only the first.
+    let can_roll_back = may_speculate
         && ptrs.malloc_registry_empty_at_start
-        && !crate::arena::young_owned_stores_may_exist()
         && untraced_promotion_instrument_veto::<DIAGNOSTICS>().is_none();
+    let can_speculate = can_roll_back
+        && young_large_bytes == 0
+        && !crate::arena::young_owned_stores_may_exist();
     let speculate_first_cycle = can_speculate && super::should_attempt_first_cycle_promotion();
     let speculate_parent_probe = can_speculate
         && !super::should_promote_young_in_place()
@@ -1470,19 +1499,33 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     // a small, bounded fraction of a full trace. So the probe marks up to the
     // cap: finished under it, the cohort is measured (the predictor is fed and
     // the cycle evacuates); at the cap, it rolls back and promotes untraced as
-    // before. The gates are the untraced binding's below: `can_speculate`
-    // already holds the malloc registry, the instrument veto and no young
-    // large bytes (so `opener_must_judge` is false), and the reading that
+    // before. The gates are the untraced binding's below: `can_roll_back`
+    // holds the malloc registry and the instrument veto, the opener term is
+    // `opener_must_judge` (such a cycle is traced anyway, and the untraced
+    // retry after a capped probe would be refused), and the reading that
     // admits `promote_on_reading` is the one `should_promote_young_untraced`
-    // reads. Exclusive with the other probes: those need no reading, a reading
-    // below the promotion threshold, or a spent run.
-    let speculate_bounded_probe = can_speculate
+    // reads. R-PROBE-DISCARDS: the probe never commits, so it carries no
+    // commit term. Young-large objects and young store holders do not stop
+    // it: it records and consumes nothing (`skip_remembering`), and a dead
+    // holder is finalized by the retry, after the rollback point. Exclusive
+    // with the other probes: those need no reading, a reading below the
+    // promotion threshold, or a spent run.
+    let probe_opener_term = !(opens_full && young_large_bytes != 0);
+    #[cfg(test)]
+    let probe_opener_term =
+        probe_opener_term || probe_sabotage() == bounded_probe_sabotage::NO_OPENER_TERM;
+    let speculate_bounded_probe = can_roll_back
+        && probe_opener_term
         && promote_on_reading
         && !crate::weakref::weak_target_holders_allocated()
         && super::should_promote_young_untraced();
     #[cfg(test)]
     let speculate_bounded_probe = speculate_bounded_probe
-        && BOUNDED_PROBE_SABOTAGE.with(std::cell::Cell::get) != bounded_probe_sabotage::NO_PROBE;
+        && match probe_sabotage() {
+            bounded_probe_sabotage::NO_PROBE => false,
+            bounded_probe_sabotage::COMMIT_TERMS => can_speculate,
+            _ => true,
+        };
     let speculate = speculate_first_cycle
         || speculate_parent_probe
         || speculate_after_untraced
@@ -1522,9 +1565,15 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     collector.stats.first_cycle_promotion_attempted = speculate_first_cycle || first_cycle_rollback;
     collector.stats.first_cycle_promotion_rolled_back = first_cycle_rollback;
     collector.stats.in_place_promoted_blocks = promotion.block_count();
-    // See `CopyingNurseryCollector::skip_remembering` for the proof.
+    // See `CopyingNurseryCollector::skip_remembering` for the proof: no entry
+    // can be created (no young large object), or none is kept (R-PROBE-DISCARDS:
+    // the bounded probe never commits).
+    let probe_discards = speculate_bounded_probe;
+    #[cfg(test)]
+    let probe_discards =
+        probe_discards && probe_sabotage() != bounded_probe_sabotage::PROBE_REMEMBERS;
     collector.heap.skip_remembering = promoting_in_place
-        && young_large_bytes == 0
+        && (young_large_bytes == 0 || probe_discards)
         && collector.heap.ptrs.malloc_registry_empty_at_start;
     if collector.heap.skip_remembering {
         debug_assert_no_remembering_possible();

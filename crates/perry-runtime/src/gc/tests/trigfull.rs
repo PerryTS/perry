@@ -2874,3 +2874,121 @@ fn sabotaged_probe_judging_young_by_the_fulls_marks_measures_nothing() {
          the probe does not count it: the fixture must bite: {r:?}"
     );
 }
+
+/// R-PROBE-DISCARDS test 5: a bounded probe with young large present, inside
+/// an open full.
+#[derive(Debug)]
+struct ProbeColouredLarge {
+    birth_bit: bool,
+    in_sweep: bool,
+    ran_in_cycle: bool,
+    probes: u64,
+    /// The container's colour is the same after the minor as before it.
+    colour_unchanged: bool,
+    /// The old `q` the full marked reads the same mark after the minor.
+    q_mark_unchanged: bool,
+    /// The young child the container holds survives the minor, intact.
+    child_intact: bool,
+    /// After the full: the container and its child are kept.
+    kept_after_full: bool,
+}
+
+/// A young-large container `c` is born coloured while an open full marks
+/// (R-LARGE-BIRTH-LIVE) and stays rooted; with the full sweeping, `c` takes a
+/// young child, the nursery fills with churn, and a minor on a 1000 permille
+/// reading runs the bounded probe inside the full with `c` in use. The probe
+/// finds `c` already marked and does not take it into its own marks, so its
+/// rollback leaves the full's colour on `c` and on the old `q`; the young child
+/// survives the retry.
+fn probe_beside_a_coloured_young_large_birth(sabotage: u8) -> ProbeColouredLarge {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+
+        let (q, _) = alloc_old_test_object(0);
+        let q_root = Box::into_raw(Box::new(ptr_bits(q as usize)));
+        js_gc_register_global_root(q_root as i64);
+        for _ in 0..CHAIN {
+            let _ = alloc_old_test_object(0);
+        }
+        open_budgeted_full_past_snapshot();
+        let c = young_large_array();
+        let c_header = header_from_user_ptr(c as *const u8) as usize;
+        let birth_bit = crate::arena::MarkBits::of(c_header).test(c_header);
+        let c_root = Box::into_raw(Box::new(ptr_bits(c as usize)));
+        js_gc_register_global_root(c_root as i64);
+        for _ in 0..1_000_000 {
+            if !satb_marking() {
+                break;
+            }
+            budgeted_step();
+        }
+        let in_sweep = gc_budgeted_cycle_active() && !satb_marking();
+
+        let (child, child_fields) = alloc_nursery_test_object(1);
+        child_fields.write(NUMBER);
+        crate::array::js_array_set_f64_extend(c, 0, f64::from_bits(ptr_bits(child as usize)));
+        for _ in 0..4000 {
+            let _ = young_leaf();
+        }
+        let colour_before = is_marked(c as usize);
+        let q_marked = is_marked(q as usize);
+
+        let _promote = super::super::InPlacePromotionTestGuard::untraced();
+        let _sabotage = super::super::copying::bounded_probe_sabotage::Guard::arm(sabotage);
+        let probes = crate::gc::promote_in_place::bounded_probes();
+        let before = minors_in_cycle();
+        let _ = gc_collect_minor();
+        let ran_in_cycle = minors_in_cycle() == before + 1;
+        let probes = crate::gc::promote_in_place::bounded_probes() - probes;
+        let colour_unchanged = is_marked(c as usize) == colour_before;
+        let q_mark_unchanged = is_marked(q as usize) == q_marked;
+        let c2 = ((*c_root) & crate::value::POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+        let child2 = (crate::array::js_array_get_f64(c2, 0).to_bits() & crate::value::POINTER_MASK)
+            as usize;
+        let child_intact = object_holds_number(child2);
+        if !child_intact {
+            crate::array::js_array_set_f64_extend(c2, 0, f64::from_bits(NUMBER));
+        }
+        drop(_sabotage);
+
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let c3 = ((*c_root) & crate::value::POINTER_MASK) as usize as *mut crate::array::ArrayHeader;
+        let child3 = (crate::array::js_array_get_f64(c3, 0).to_bits() & crate::value::POINTER_MASK)
+            as usize;
+        let kept_after_full = live.contains(&(c3 as usize)) && child_intact && object_holds_number(child3);
+        ProbeColouredLarge {
+            birth_bit,
+            in_sweep,
+            ran_in_cycle,
+            probes,
+            colour_unchanged,
+            q_mark_unchanged,
+            child_intact,
+            kept_after_full,
+        }
+    })
+    .join()
+    .expect("R-PROBE-DISCARDS open-full fixture thread must not panic")
+}
+
+#[test]
+fn a_probe_beside_a_coloured_young_large_birth_keeps_the_fulls_colours() {
+    let r = probe_beside_a_coloured_young_large_birth(0);
+    assert!(r.birth_bit && r.in_sweep && r.ran_in_cycle, "premise: {r:?}");
+    assert_eq!(r.probes, 1, "the probe runs inside the full with young large present: {r:?}");
+    assert!(r.colour_unchanged && r.q_mark_unchanged, "the full's colours are untouched: {r:?}");
+    assert!(r.child_intact, "the container's young child survives the minor: {r:?}");
+    assert!(r.kept_after_full, "the full keeps the container and its child: {r:?}");
+}
