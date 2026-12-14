@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use perry_runtime::web_host::{self, put, take, take_string};
 use turnloop_http::client::RedirectMode;
 
-use super::{ClientError, Outcome, RequestSpec, ResponseOut, Sink};
+use super::{
+    exchange, port_policy, tlc, ClientError, Declined, Outcome, RequestSpec, ResponseOut, Sink,
+};
 
 struct Request {
     sink: Sink,
@@ -18,6 +20,22 @@ struct Request {
 thread_local! {
     static REQUESTS: RefCell<HashMap<u32, Request>> = RefCell::new(HashMap::new());
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Refuse what Node refuses to build. A relative URL and the `data:` and `blob:`
+/// schemes are the host's to resolve.
+pub(super) fn check(spec: &RequestSpec) -> Result<(), Declined> {
+    let host_scheme = spec.url.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.eq_ignore_ascii_case("data") || scheme.eq_ignore_ascii_case("blob")
+    });
+    let refused = tlc::Request::new(&spec.url, &spec.method)
+        .and_then(|request| port_policy::check(&request.url));
+    match refused {
+        Err(error) if error.message != "invalid URL" && !host_scheme => {
+            Err(Declined::Unsupported(error))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Hand `spec` to the page. `false`: there is no page to take it.
@@ -104,12 +122,19 @@ fn deliver(event: &[u8]) {
             }
         }
         2 => (sink.on_done)(sink.ctx, Outcome::Ok(Box::new(empty_response()))),
-        _ => {
-            let message = String::from_utf8_lossy(data).into_owned();
-            let error = ClientError::new("ERR_WEB_FETCH", message);
-            (sink.on_done)(sink.ctx, Outcome::Err(error));
-        }
+        _ => (sink.on_done)(sink.ctx, Outcome::Err(failure(data))),
     }
+}
+
+/// The system error's code and syscall, empty where the host names none, then
+/// the message.
+fn failure(mut data: &[u8]) -> ClientError {
+    let code = take_string(&mut data).filter(|code| !code.is_empty());
+    let syscall = take_string(&mut data).filter(|syscall| !syscall.is_empty());
+    let code = code.map_or("ERR_WEB_FETCH", |code| exchange::intern_code(Some(&code)));
+    let mut error = ClientError::new(code, String::from_utf8_lossy(data));
+    error.syscall = syscall.map(|syscall| exchange::intern_syscall(Some(&syscall)));
+    error
 }
 
 fn empty_response() -> ResponseOut {

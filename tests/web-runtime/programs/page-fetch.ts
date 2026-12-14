@@ -17,5 +17,7 @@ try {
 try {
     await fetch("offline");
 } catch (error) {
-    console.log((error as Error).message);
+    // A browser names no system error.
+    console.log((error as Error).message, (error as any).cause.code);
 }
+console.log(await (await fetch("data:,inline")).text());

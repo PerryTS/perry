@@ -82,10 +82,15 @@ the last bit for about 1 in 4000 inputs, because V8 fuses a multiply-add there
 and WebAssembly's baseline has no such instruction, so
 `test_gap_math_exp_node_exact` differs on an arm64 host.
 
+A failed `fetch` in a page is `TypeError: fetch failed` with `cause.code`
+`ERR_WEB_FETCH`: a browser does not say why it failed. A page is not a terminal,
+so `process.stdout.isTTY` is unset and `console.clear()` writes nothing.
+
 Under Node and Wasmtime there is no page: output goes to stdio, `localStorage` is
-in memory, `fetch` rejects and `perry/system` sees no page. Under Node local time
-follows Node's time zone, and `process.env` holds `TZ` only when the host set it;
-under Wasmtime local time is UTC.
+in memory and `perry/system` sees no page. Under Node `fetch` is Node's own, with
+its system error codes, standard streams are terminals only when Node says so,
+local time follows Node's time zone, and `process.env` holds `TZ` only when the
+host set it. Under Wasmtime `fetch` rejects and local time is UTC.
 
 ## Stack depth on `--target web-runtime`
 

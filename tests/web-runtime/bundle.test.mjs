@@ -1,10 +1,12 @@
 // The generated bundle of a console program, under the browser, Node and Wasmtime.
 // Needs `wasmtime` on PATH, or WASMTIME.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { promisify } from "node:util";
 import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
 
 const run = (command, args) => {
@@ -32,6 +34,16 @@ describe("console bundle", () => {
         writeFileSync(page, "unrelated page");
         assert.throws(() => compile(root, program("console.ts"), { out: "unrelated" }), /index\.html/);
         assert.equal(readFileSync(page, "utf8"), "unrelated page");
+    });
+
+    test("serves fetch under Node, whose pipe is not a terminal", async t => {
+        const server = createServer((_, response) => response.end("over node"));
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        t.after(() => server.close());
+        const host = join(compile(root, program("node-fetch.ts")), "perry-host.js");
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const { stdout } = await promisify(execFile)(process.execPath, [host, url], { timeout: 30000 });
+        assert.equal(stdout, "false\ninline\nFailed to parse URL from relative\n200 over node\n");
     });
 
     test("a host-driven event loop takes over, and stops on release", () => {

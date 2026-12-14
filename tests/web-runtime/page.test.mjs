@@ -26,7 +26,7 @@ describe("fetch", () => {
                 "**/offline": route => route.abort(),
             } });
             await until(page.printed,
-                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed\n");
+                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed ERR_WEB_FETCH\ninline\n");
             assert.deepEqual(sent, ["POST", "yes", "ping"]);
             assert.equal(await exited(page), "0");
         });

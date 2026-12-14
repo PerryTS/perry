@@ -36,15 +36,15 @@ function sleep(ms, early) {
 
 // Never re-enter a guest while its startup or a previous turn is suspended.
 // Even a zero deadline yields to the browser between immediate callbacks.
-async function drainHostTurns(guest, page) {
+async function drainHostTurns(guest, answers) {
     if (!guest.js_event_loop_host_driven?.()) return;
     const turn = WebAssembly.promising(guest.perry_web_loop_turn);
     do {
         const delay = await turn();
         if (!guest.js_event_loop_host_driven()) return;
-        if (page?.queued()) continue;
-        if (delay < 0 && !page?.pending()) return;
-        await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), page?.pending() && page.arrival());
+        if (answers.queued()) continue;
+        if (delay < 0 && !answers.pending()) return;
+        await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), answers.pending() && answers.arrival());
     } while (guest.js_event_loop_host_driven());
 }
 
@@ -141,8 +141,8 @@ async function run() {
     const decoders = [null, new TextDecoder(), new TextDecoder()];
     const page = browser ? createPageHost() : null;
     await page?.ready;
-    // What answers the program's requests: the page, or Node for its time zone.
-    const answers = page ?? createZoneHost();
+    // What answers the program's requests: the page, or Node where it can.
+    const answers = page ?? createNodeHost();
     const environment = answers.environment().map(entry => new TextEncoder().encode(entry + "\0"));
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.
@@ -195,8 +195,8 @@ async function run() {
         }
         while (wait > 0) {
             const delay = Math.min(wait, 2147483647);
-            // A response from the page cuts an idle wait short.
-            if (await sleep(delay, page?.pending() && page.arrival())) break;
+            // A response from the host cuts an idle wait short.
+            if (await sleep(delay, answers.pending() && answers.arrival())) break;
             wait -= delay;
         }
         const result = memory();
@@ -236,7 +236,8 @@ async function run() {
         fd_fdstat_get(fd, p) {
             if (fd < 0 || fd > 2) return BADF;
             bytes(p, 24).fill(0);
-            memory().setUint8(p, 2);
+            // A character device without seek rights is what `isatty` reads as a terminal.
+            if (!browser && process.getBuiltinModule("node:tty").isatty(fd)) memory().setUint8(p, 2);
             memory().setBigUint64(p + 8, fd === 0 ? READ : WRITE, true);
             return 0;
         },
@@ -302,7 +303,7 @@ async function run() {
         }
         await WebAssembly.promising(instance.exports._start)();
         if (dom) await dom.start();
-        else await drainHostTurns(instance.exports, page);
+        else await drainHostTurns(instance.exports, answers);
         return 0;
     } catch (error) {
         if (error instanceof Exit) return error.code;
