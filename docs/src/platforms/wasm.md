@@ -69,8 +69,16 @@ In a browser, `perry-host.js` answers from the page:
 - `localStorage` is the origin's `localStorage`. `sessionStorage` lasts for one
   load.
 
+`perry/system` behaves as on `--target web`. `openURL`, `isDarkMode`,
+`getDeviceIdiom`, `hapticPlay`, `shareUrl` and `notificationSend` use the
+browser's APIs. `preferencesSet` stores the string form of the value in
+`localStorage`, `preferencesGet` returns that string or `""`, and the keychain
+functions use the same storage under a `__pk_` prefix: **it is not encrypted**.
+The other notification and audio functions, `getLocale`, `getDeviceModel` and
+`getAppIcon` link and do nothing.
+
 Under Node and Wasmtime none of this applies: output goes to stdio, local time is
-UTC, `localStorage` is in memory and `fetch` rejects.
+UTC, `localStorage` is in memory, `fetch` rejects and `perry/system` sees no page.
 
 ## Filesystem on `--target web-runtime`
 

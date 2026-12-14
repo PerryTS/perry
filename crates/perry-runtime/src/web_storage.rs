@@ -294,6 +294,33 @@ fn storage_global_value(kind: StorageKind) -> f64 {
     crate::value::js_nanbox_pointer(obj as i64)
 }
 
+/// `localStorage` for runtime callers. Reading the global first loads the page's entries.
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_get(key: &str) -> Option<String> {
+    local_storage_global_value();
+    with_store(StorageKind::Local, |store| store.get(key).cloned())
+}
+
+/// `localStorage.setItem(key, value)`; `value` must survive a collection.
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_set(key: &str, value: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let value = scope.root_nanbox_f64(value);
+    local_storage_global_value();
+    let key = scope.root_nanbox_f64(boxed_str(key));
+    storage_set_item_impl(
+        StorageKind::Local,
+        key.get_nanbox_f64(),
+        value.get_nanbox_f64(),
+    );
+}
+
+#[cfg(target_os = "wasi")]
+pub(crate) fn local_remove(key: &str) {
+    local_storage_global_value();
+    storage_remove_item_impl(StorageKind::Local, boxed_str(key));
+}
+
 #[cfg(test)]
 pub(crate) fn test_read_storage_globals() {
     storage_global_value(StorageKind::Local);
@@ -589,7 +616,7 @@ fn reserved_storage_name(key: &str) -> bool {
     )
 }
 
-fn js_string(value: f64) -> String {
+pub(crate) fn js_string(value: f64) -> String {
     let hdr = crate::builtins::js_string_coerce(value);
     if hdr.is_null() {
         return String::new();

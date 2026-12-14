@@ -18,6 +18,12 @@ pub const STORAGE_CLEAR: u8 = 5;
 pub const FETCH_START: u8 = 6;
 pub const FETCH_ABORT: u8 = 7;
 pub const FETCH_POLL: u8 = 8;
+pub const OPEN_URL: u8 = 9;
+pub const DARK_MODE: u8 = 10;
+pub const DEVICE_IDIOM: u8 = 11;
+pub const HAPTIC: u8 = 12;
+pub const SHARE_URL: u8 = 13;
+pub const NOTIFY: u8 = 14;
 
 pub fn call(op: u8, payload: &[u8]) -> Option<Vec<u8>> {
     let mut request = Vec::with_capacity(payload.len() + 1);
