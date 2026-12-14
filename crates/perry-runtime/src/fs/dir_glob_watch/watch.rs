@@ -360,26 +360,6 @@ fn has_change_listeners(listeners: &HashMap<String, Vec<WatchListener>>) -> bool
         .is_some_and(|listeners| !listeners.is_empty())
 }
 
-fn with_watcher_uncaught_trap<F: FnOnce()>(f: F) {
-    let mut f = Some(f);
-    // Runs under the trap shim (`exception::trap`); loop shape so the uncaught
-    // path runs under the next `trap` — see `timer::with_timer_uncaught_trap`.
-    loop {
-        let completed = crate::exception::trap(|| {
-            if let Some(f) = f.take() {
-                f();
-            } else {
-                let exc = crate::exception::js_get_exception();
-                crate::exception::js_clear_exception();
-                crate::os_hook_slots::emit_process_uncaught_exception(exc);
-            }
-        });
-        if completed.is_some() {
-            break;
-        }
-    }
-}
-
 fn filename_arg_value(filename: &str, encoding: &str) -> f64 {
     let bytes = filename.as_bytes();
     if encoding == "buffer" {
@@ -398,7 +378,7 @@ fn emit_listener0(object_value: f64, callback: f64) {
     if cb.is_null() {
         return;
     }
-    with_watcher_uncaught_trap(|| {
+    crate::exception::with_uncaught_trap(|| {
         crate::closure::js_closure_call0(
             cb,
             crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
@@ -418,7 +398,7 @@ fn with_fs_watch_scope(
             state.get_raw_mut_ptr::<crate::async_hook_slots::resource_state::ResourceState>() as u64
         })
     };
-    with_watcher_uncaught_trap(|| {
+    crate::exception::with_uncaught_trap(|| {
         let ids = crate::async_hook_slots::AsyncResourceIds {
             async_id: current_id(),
             ..ids
@@ -472,7 +452,7 @@ fn emit_fs_watch_event(
             if cb.is_null() {
                 continue;
             }
-            with_watcher_uncaught_trap(|| {
+            crate::exception::with_uncaught_trap(|| {
                 crate::closure::js_closure_call2(
                     cb,
                     crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
@@ -511,7 +491,7 @@ fn emit_watch_file_change(
         if cb.is_null() {
             continue;
         }
-        with_watcher_uncaught_trap(|| {
+        crate::exception::with_uncaught_trap(|| {
             crate::closure::js_closure_call2(
                 cb,
                 crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),
@@ -921,7 +901,7 @@ fn emit_fs_watch_error(
             if cb.is_null() {
                 continue;
             }
-            with_watcher_uncaught_trap(|| {
+            crate::exception::with_uncaught_trap(|| {
                 crate::closure::js_closure_call1(
                     cb,
                     crate::closure::JsThis::from_f64(object_handle.get_nanbox_f64()),

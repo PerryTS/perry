@@ -58,7 +58,7 @@ pub(super) fn timer_call(m: &mut Model, call: CallId, name: &str) {
         };
         // R-JOBTHROW / R-HOSTREPORT: a throw of the callback goes to
         // the host (HTML 8.1.4.6 "report the exception"; perry
-        // timer.rs `with_timer_uncaught_trap`), which no program
+        // exception.rs `with_uncaught_trap`), which no program
         // `catch` reads (`Model::host_report`).
         let host = m.host_report;
         let _ = collections::cb_call_in(m, call, cb, this_arg, args, host);

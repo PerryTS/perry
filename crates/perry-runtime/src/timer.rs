@@ -474,28 +474,6 @@ fn timer_handle_value(id: i64) -> f64 {
     crate::value::js_nanbox_pointer(id)
 }
 
-fn with_timer_uncaught_trap<F: FnOnce()>(f: F) {
-    let mut f = Some(f);
-    // The body runs under the trap shim (`exception::trap`). Loop shape: a
-    // throw from the timer callback lands in the trap, and the uncaught path
-    // then runs under the NEXT `trap`. A throw out of an 'uncaughtException'
-    // listener ends the process there (exit 7), so the loop runs at most twice.
-    loop {
-        let completed = crate::exception::trap(|| {
-            if let Some(f) = f.take() {
-                f();
-            } else {
-                let exc = crate::exception::js_get_exception();
-                crate::exception::js_clear_exception();
-                crate::os_hook_slots::emit_process_uncaught_exception(exc);
-            }
-        });
-        if completed.is_some() {
-            break;
-        }
-    }
-}
-
 fn call_timer_callback(
     id: i64,
     callback: i64,
@@ -512,7 +490,7 @@ fn call_timer_callback(
     let this_handle = scope.root_nanbox_f64(timer_handle_value(id));
     let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
     let cb = callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
-    with_timer_uncaught_trap(|| unsafe {
+    crate::exception::with_uncaught_trap(|| unsafe {
         crate::closure::js_closure_call_array(
             cb as i64,
             crate::closure::JsThis::from_f64(this_handle.get_nanbox_f64()),
@@ -558,7 +536,7 @@ fn call_timer_callback_entry(
         }
     };
     let this_handle = scope.root_nanbox_f64(receiver);
-    with_timer_uncaught_trap(|| {
+    crate::exception::with_uncaught_trap(|| {
         let a = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&arg_handles);
         let cb = callback_handle.get_raw_const_ptr::<crate::closure::ClosureHeader>();
         unsafe {

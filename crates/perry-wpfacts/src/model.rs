@@ -3375,7 +3375,7 @@ pub struct Model {
     /// throw goes to unknown code (sunk; no catch reads it).
     pub esc_raise: NodeId,
     /// R-HOSTREPORT: what the runtime reports as uncaught (perry-runtime
-    /// timer.rs `with_timer_uncaught_trap`, exception.rs `print_uncaught`,
+    /// exception.rs `with_uncaught_trap`, exception.rs `print_uncaught`,
     /// promise/rejection.rs `report_unhandled`). Its readers are the
     /// runtime's; it reaches `esc_raise` only when the program may register
     /// a process listener, which is handed the value.

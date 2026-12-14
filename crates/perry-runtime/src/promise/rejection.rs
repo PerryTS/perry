@@ -421,7 +421,7 @@ fn emit_rejection_handled(promise: *mut Promise) {
 /// without an inner trap it would longjmp into the microtask trap and be
 /// silently swallowed. Node treats it as an ordinary uncaught exception:
 /// `uncaughtException` listeners see it, otherwise the process dies. Mirrors
-/// `timer::with_timer_uncaught_trap`, which does the same for timer callbacks
+/// `exception::with_uncaught_trap`, which does the same for timer callbacks
 /// fired from the same drain.
 fn with_listener_uncaught_trap<F: FnOnce()>(f: F) {
     // The body runs under the trap shim (`exception::trap`). The
