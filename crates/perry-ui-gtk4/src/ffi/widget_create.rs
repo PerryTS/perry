@@ -244,3 +244,18 @@ pub extern "C" fn perry_ui_progressview_create() -> i64 {
 pub extern "C" fn perry_ui_progressview_set_value(handle: i64, value: f64) {
     widgets::progressview::set_value(handle, value);
 }
+
+// The macOS-only accessibility properties (role, value, hint, hidden, identifier,
+// announcements) link as no-ops here so a program using them still builds.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_role(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_value(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hint(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hidden(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_identifier(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_accessibility_announce(_text: i64) {}

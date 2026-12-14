@@ -1010,6 +1010,42 @@ pub(crate) const PERRY_UI_TABLE_PART_A: &[MethodRow] = &[
         ret: ReturnKind::Void,
     },
     MethodRow {
+        method: "widgetSetAccessibilityRole",
+        runtime: "perry_ui_widget_set_accessibility_role",
+        args: &[ArgKind::Widget, ArgKind::Str],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        method: "widgetSetAccessibilityValue",
+        runtime: "perry_ui_widget_set_accessibility_value",
+        args: &[ArgKind::Widget, ArgKind::Str],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        method: "widgetSetAccessibilityHint",
+        runtime: "perry_ui_widget_set_accessibility_hint",
+        args: &[ArgKind::Widget, ArgKind::Str],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        method: "widgetSetAccessibilityHidden",
+        runtime: "perry_ui_widget_set_accessibility_hidden",
+        args: &[ArgKind::Widget, ArgKind::I64Raw],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        method: "widgetSetAccessibilityIdentifier",
+        runtime: "perry_ui_widget_set_accessibility_identifier",
+        args: &[ArgKind::Widget, ArgKind::Str],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
+        method: "accessibilityAnnounce",
+        runtime: "perry_ui_accessibility_announce",
+        args: &[ArgKind::Str],
+        ret: ReturnKind::Void,
+    },
+    MethodRow {
         method: "Label",
         runtime: "perry_ui_label_create",
         args: &[ArgKind::Str, ArgKind::Widget],

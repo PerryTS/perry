@@ -546,6 +546,12 @@ Every widget handle accepts these:
 | `widgetSetHidden(w, flag)` | `0` visible, `1` hidden |
 | `widgetSetTooltip(w, text)` | Tooltip on hover (desktop and web) |
 | `widgetSetAccessibilityLabel(w, text)` | Name a screen reader announces for a control, not a layout container (web `aria-label`; `accessibilityLabel` on Apple targets; content description on Android, where it replaces a text field's value: use `Label`; GTK4 accessible label; no-op on Windows and HarmonyOS) |
+| `widgetSetAccessibilityRole(w, role)` | The role VoiceOver reports: `"button"`, `"link"`, `"image"`, `"text"`, `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`; any other string is ignored (macOS only; no-op elsewhere) |
+| `widgetSetAccessibilityValue(w, text)` | The value VoiceOver reads, such as "3 of 5" (macOS only; no-op elsewhere) |
+| `widgetSetAccessibilityHint(w, text)` | The hint VoiceOver reads after the name (macOS only; no-op elsewhere) |
+| `widgetSetAccessibilityHidden(w, hidden)` | `1` hides a widget from VoiceOver while it stays on screen, `0` shows it again (macOS only; no-op elsewhere) |
+| `widgetSetAccessibilityIdentifier(w, id)` | The identifier UI automation finds the widget by (macOS only; no-op elsewhere) |
+| `accessibilityAnnounce(text)` | Have the screen reader speak `text` without moving focus (macOS only; no-op elsewhere) |
 | `widgetSetOnClick(w, cb)` | Click handler |
 | `widgetSetOnHover(w, cb)` | Hover enter/leave (desktop and web) |
 | `widgetSetOnDoubleClick(w, cb)` | Double-click handler |
