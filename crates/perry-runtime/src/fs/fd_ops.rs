@@ -9,20 +9,36 @@ use crate::closure::ClosureHeader;
 
 use super::*;
 
+/// `Array.isArray` semantics, so subclass and Proxy arrays reach the
+/// subclass-aware accessors; anything else is null, never a masked word.
 pub(crate) fn array_ptr_from_value(value: f64) -> *const crate::array::ArrayHeader {
-    crate::object::property_ops::set::array_ptr_from_value(value)
-        .map_or(std::ptr::null(), |arr| arr as *const _)
+    if crate::array::js_array_is_array(value).to_bits() != crate::value::TAG_TRUE {
+        return std::ptr::null();
+    }
+    crate::value::JSValue::from_bits(value.to_bits()).as_pointer::<crate::array::ArrayHeader>()
 }
 
 /// Node's `validateBufferArray`: `buffers` is an array of `ArrayBufferView`s,
 /// checked before the fd.
-fn validate_buffer_array(buffers_value: f64) {
-    let arr = array_ptr_from_value(buffers_value);
-    let all_views = !arr.is_null()
-        && (0..crate::array::js_array_length(arr)).all(|i| {
-            let item = crate::array::js_array_get_f64(arr, i);
-            crate::object::view_brand::view_brand(item).is_some()
-        });
+pub(crate) fn validate_buffer_array(buffers_value: f64) {
+    let (all_views, buffers_value) = {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let buffers = scope.root_nanbox_f64(buffers_value);
+        let arr = array_ptr_from_value(buffers_value);
+        let mut all_views = !arr.is_null();
+        if all_views {
+            for i in 0..crate::array::js_array_length(arr) {
+                // An index getter runs program code, which can move the array.
+                let arr = array_ptr_from_value(buffers.get_nanbox_f64());
+                let item = crate::array::js_array_get_f64(arr, i);
+                if crate::object::view_brand::view_brand(item).is_none() {
+                    all_views = false;
+                    break;
+                }
+            }
+        }
+        (all_views, buffers.get_nanbox_f64())
+    };
     if !all_views {
         crate::validators::throw_invalid_arg_type("buffers", "an ArrayBufferView[]", buffers_value);
     }

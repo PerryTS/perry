@@ -20,4 +20,19 @@ try {
   console.log("buffers before fd:", error.code);
 }
 console.log(fs.readvSync(fd, [Buffer.alloc(2)]));
+class Buffers extends Array<Buffer> {}
+const sub = new Buffers();
+sub.push(Buffer.alloc(3));
+console.log("subclass:", fs.readvSync(fd, sub, 0));
 fs.closeSync(fd);
+
+const fh = await fs.promises.open(process.argv[1], "r");
+for (const name of ["readv", "writev"]) {
+  const result = (fh as any)[name](3.14);
+  console.log(name, "returns a promise:", result instanceof Promise);
+  await result.then(
+    () => console.log(name, "resolved"),
+    (error: any) => console.log(name, "rejected", error.code),
+  );
+}
+await fh.close();
