@@ -115,6 +115,14 @@ pub(crate) unsafe fn link_image_list(
     {
         return None;
     }
+    // GC review (S3): a linked cell is an immutable image list the
+    // compiler stamped shape-shared, so no in-place writer ever takes it.
+    debug_assert!(
+        (*crate::gc::header_from_trusted_user_ptr(cell.cast())).gc_flags
+            & crate::gc::GC_FLAG_SHAPE_SHARED
+            != 0,
+        "a linked image key list cell is shape-shared"
+    );
     let slots = crate::array::array_elements_ptr(cell) as *const u64;
     let mapped = keys
         .iter()
