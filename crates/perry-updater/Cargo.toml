@@ -9,7 +9,7 @@ description = "Auto-updater for Perry desktop apps: manifest parsing, SHA-256 + 
 workspace = true
 
 [lib]
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 perry-runtime = { workspace = true }
