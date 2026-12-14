@@ -71,7 +71,10 @@ pub unsafe extern "C" fn js_tls_socket_get_peer_certificate(handle: i64, _detail
     if certificate.is_empty() {
         return json_value_from_str("{}");
     }
-    legacy_certificate_object(&certificate, _detailed)
+    perry_runtime::tls::tls_legacy_certificate_object(
+        &certificate,
+        perry_runtime::value::js_is_truthy(_detailed) != 0,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -92,7 +95,7 @@ pub unsafe extern "C" fn js_tls_socket_get_certificate(handle: i64) -> f64 {
     if certificate.is_empty() {
         json_value_from_str("{}")
     } else {
-        legacy_certificate_object(&certificate, f64::from_bits(JSValue::bool(false).bits()))
+        perry_runtime::tls::tls_legacy_certificate_object(&certificate, false)
     }
 }
 
