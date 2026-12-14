@@ -345,24 +345,6 @@ fn uv_internal() -> &'static [(i32, &'static str, &'static str)] {
     ]
 }
 
-fn group_decimal_digits(digits: &str) -> String {
-    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
-    let first = digits.len() % 3;
-    if first != 0 {
-        out.push_str(&digits[..first]);
-        if digits.len() > first {
-            out.push('_');
-        }
-    }
-    for (idx, chunk) in digits[first..].as_bytes().chunks(3).enumerate() {
-        if idx > 0 {
-            out.push('_');
-        }
-        out.push_str(std::str::from_utf8(chunk).unwrap_or_default());
-    }
-    out
-}
-
 fn throw_invalid_err_type(value: f64) -> ! {
     let message = format!(
         "The \"err\" argument must be of type number. Received {}",
