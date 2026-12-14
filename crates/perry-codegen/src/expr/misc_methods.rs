@@ -1465,6 +1465,9 @@ pub(crate) fn lower_process_stdout_on(
     handler: &Expr,
     discarded: bool,
 ) -> Result<String> {
+    if !discarded {
+        crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdout")?;
+    }
     let rooted_operands: [&perry_hir::Expr; 2] = [event, handler];
     let (rooted_values, rooted_group) =
         crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;

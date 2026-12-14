@@ -582,6 +582,12 @@ pub struct CompileOptions {
     /// the object's members, so each such call is the clock
     /// (`js_performance_now`). False keeps the property read.
     pub performance_now_is_clock: bool,
+    /// K-B1 R-STDIO-VALUE-REACH: the `process-stdio` install is not linked
+    /// (`optimized_libs::links_process_stdio`): no stdio stream is ever born,
+    /// so `process.stdout.write(...)` is the builtin write on fd 1
+    /// (`js_process_stdout_write_unborn`), and a stdio stream lowered as a
+    /// value is a compiler bug (the reach scan missed it): compile error.
+    pub process_stdio_unlinked: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
 
@@ -1537,6 +1543,12 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// module has no run-time builtin fallback in its no-match arm.
     pub program_may_register_loader_hooks: bool,
     pub performance_now_is_clock: bool,
+    /// K-B1 R-STDIO-VALUE-REACH: the `process-stdio` install is not linked
+    /// (`optimized_libs::links_process_stdio`): no stdio stream is ever born,
+    /// so `process.stdout.write(...)` is the builtin write on fd 1
+    /// (`js_process_stdout_write_unborn`), and a stdio stream lowered as a
+    /// value is a compiler bug (the reach scan missed it): compile error.
+    pub process_stdio_unlinked: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
     /// Issue #842: true iff this module is the target of at least one

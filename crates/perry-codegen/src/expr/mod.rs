@@ -496,6 +496,8 @@ pub(crate) struct FnCtx<'a> {
     pub program_may_register_loader_hooks: bool,
     /// See `CompileOptions::performance_now_is_clock`.
     pub performance_now_is_clock: bool,
+    /// See `CompileOptions::process_stdio_unlinked`.
+    pub process_stdio_unlinked: bool,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,

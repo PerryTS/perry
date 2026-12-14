@@ -86,7 +86,7 @@ pub extern "C-unwind" fn js_process_stdout_write_callee() -> f64 {
         return f64::from_bits(crate::value::TAG_HOLE);
     }
     let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(js_process_stdout());
+    let stream = scope.root_nanbox_f64(crate::os_hook_slots::js_process_stdout());
     let key = string_key(b"write");
     let stream = crate::value::js_nanbox_get_pointer(stream.get_nanbox_f64())
         as *const crate::object::ObjectHeader;
@@ -134,7 +134,7 @@ pub unsafe extern "C-unwind" fn js_process_stdout_write_call(
         let scope = crate::gc::RuntimeHandleScope::new();
         let callee = scope.root_nanbox_f64(callee);
         let values: Vec<f64> = (0..argc).map(arg).collect();
-        let recv = js_process_stdout();
+        let recv = crate::os_hook_slots::js_process_stdout();
         return crate::object::method_call::js_method_call_value(
             callee.get_nanbox_f64(),
             recv,
@@ -146,7 +146,7 @@ pub unsafe extern "C-unwind" fn js_process_stdout_write_call(
     let callee = scope.root_nanbox_f64(callee);
     let values: Vec<f64> = (0..argc).map(arg).collect();
     let values = scope.root_nanbox_f64_slice(&values);
-    let recv = js_process_stdout();
+    let recv = crate::os_hook_slots::js_process_stdout();
     let values = crate::gc::RuntimeHandleScope::refreshed_nanbox_f64_slice(&values);
     crate::object::method_call::js_method_call_value(
         callee.get_nanbox_f64(),
@@ -154,6 +154,26 @@ pub unsafe extern "C-unwind" fn js_process_stdout_write_call(
         values.as_ptr(),
         values.len(),
     )
+}
+
+/// K-B1 R-STDIO-VALUE-REACH: `process.stdout.write(...)` in a program that
+/// cannot hold a stdio stream as a value (perry links no `process-stdio`
+/// install). No stream and no stream prototype is ever born there, so the
+/// `[[Get]](write)` is the builtin and the call is its body on fd 1: the
+/// hole arm of [`js_process_stdout_write_call`], with no callee half.
+///
+/// # Safety
+/// `args` holds `argc` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn js_process_stdout_write_unborn(args: *const f64, argc: usize) -> f64 {
+    let arg = |i: usize| {
+        if i < argc && !args.is_null() {
+            *args.add(i)
+        } else {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        }
+    };
+    write_chunk_to_fd(1, arg(0), arg(1), arg(2))
 }
 
 /// `process.stdout.on(event, f)` whose value the program drops: the
