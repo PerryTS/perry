@@ -1,23 +1,28 @@
-//! The symbol of a `declare function` that the `--target web-runtime` host implements.
+//! The symbols of a `declare function` that the `--target web-runtime` host implements.
 //!
-//! The driver binds the declared name to [`symbol`]; the declaration's attributes make
-//! wasm-ld import it as `ffi.<name>`. Every word crosses as an `i64`, which no engine
-//! canonicalises the way it may an `f64` NaN.
+//! The driver binds the declared name to its [`alias`]. Each call declares the
+//! [`symbol`] of its argument count, so the host gets exactly what the program wrote,
+//! and the declaration's attributes make wasm-ld import it as `ffi.<name>`. Every word
+//! crosses as an `i64`, which no engine canonicalises the way it may an `f64` NaN.
 
+const ALIAS: &str = "__perry_web_ffi.";
 const PREFIX: &str = "__perry_web_ffi_";
 
-pub fn symbol(name: &str, arity: usize) -> String {
+pub fn alias(name: &str) -> String {
+    format!("{ALIAS}{name}")
+}
+
+/// The import name of an [`alias`].
+pub(crate) fn parse_alias(alias: &str) -> Option<&str> {
+    alias.strip_prefix(ALIAS)
+}
+
+pub(crate) fn symbol(name: &str, arity: usize) -> String {
     format!("{PREFIX}{arity}_{name}")
 }
 
-/// `(arity, import name)` of a [`symbol`].
-pub(crate) fn parse(symbol: &str) -> Option<(usize, &str)> {
-    let (arity, name) = symbol.strip_prefix(PREFIX)?.split_once('_')?;
-    Some((arity.parse().ok()?, name))
-}
-
 pub(crate) fn declaration_attrs(symbol: &str) -> Option<String> {
-    let (_, name) = parse(symbol)?;
+    let (_, name) = symbol.strip_prefix(PREFIX)?.split_once('_')?;
     Some(format!(
         r#" "wasm-import-module"="ffi" "wasm-import-name"="{name}""#
     ))
@@ -26,9 +31,14 @@ pub(crate) fn declaration_attrs(symbol: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_symbol_keeps_its_arity_and_name() {
-        let symbol = super::symbol("bloom_draw_rect", 8);
-        assert_eq!(super::parse(&symbol), Some((8, "bloom_draw_rect")));
-        assert_eq!(super::parse("bloom_draw_rect"), None);
+    fn every_arity_of_a_name_imports_the_same_function() {
+        for arity in [0, 8] {
+            let attrs = super::declaration_attrs(&super::symbol("bloom_draw_rect", arity));
+            assert!(attrs
+                .unwrap()
+                .ends_with(r#""wasm-import-name"="bloom_draw_rect""#));
+        }
+        assert_eq!(super::parse_alias(&super::alias("a_b")), Some("a_b"));
+        assert_eq!(super::declaration_attrs("bloom_draw_rect"), None);
     }
 }

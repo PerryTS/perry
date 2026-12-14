@@ -15,7 +15,7 @@ pub(super) fn bind_declares(
         let (Some(module), Ok(options)) = (ctx.native_modules.get(path), options) else {
             continue;
         };
-        for (name, params, _) in &module.extern_funcs {
+        for (name, ..) in &module.extern_funcs {
             let linked = name.starts_with("js_")
                 || name.starts_with("perry_")
                 || options
@@ -23,10 +23,9 @@ pub(super) fn bind_declares(
                     .iter()
                     .any(|(symbol, ..)| symbol == name);
             if !linked {
-                options.import_function_ffi_aliases.insert(
-                    name.clone(),
-                    perry_codegen::web_ffi::symbol(name, params.len()),
-                );
+                options
+                    .import_function_ffi_aliases
+                    .insert(name.clone(), perry_codegen::web_ffi::alias(name));
                 any = true;
             }
         }

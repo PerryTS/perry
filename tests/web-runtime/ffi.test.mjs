@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { compile, eachEngine, program, workspace } from "./harness.mjs";
+import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
 
 const EXPECTED = `number true 1
 number true 2.5
@@ -28,14 +28,46 @@ function stubs() {
     };
 }
 
-const bundle = compile(workspace(), program("ffi.ts"));
+const root = workspace();
+const bundle = compile(root, program("ffi.ts"));
+const calls = compile(root, program("ffi-calls.ts"));
+
+const CALLS = `[] [1,2,3]
+[1,2] [3]
+[4]
+false true boom
+true true wrong type
+false false plain
+true web-runtime: __ffiImports.host_missing is not a function
+after
+`;
+
+function callStubs() {
+    const show = (...args) => JSON.stringify(args);
+    globalThis.__ffiImports = {
+        host_count: show,
+        host_over: show,
+        host_this: show,
+        host_throws: kind => {
+            if (kind === "error") throw new Error("boom");
+            if (kind === "type") throw new TypeError("wrong type");
+            throw "plain";
+        },
+    };
+}
 
 eachEngine(({ open }) => {
+    test("a call passes what it writes and its errors are catchable", async t => {
+        const { page } = await open(t, calls, { init: callStubs });
+        await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+        await until(page.printed, CALLS);
+    });
+
     test("declare function calls the page's __ffiImports", async t => {
         const { page } = await open(t, bundle, { init: stubs });
         // The last call has no function on the page, which ends the program.
         await page.locator('html[data-exit-code="1"]').waitFor({ state: "attached" });
-        assert.match(await page.locator("#output").textContent(), /__ffiImports\.bloom_missing is not a function/);
+        assert.match(page.printed(), /__ffiImports\.bloom_missing is not a function/);
         assert.ok(page.printed().startsWith(EXPECTED), page.printed());
         assert.deepEqual(await page.evaluate(() => window.calls), [
             [800, 600, "a long window title: ñ ✓", true],

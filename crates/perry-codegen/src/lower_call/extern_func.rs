@@ -664,8 +664,8 @@ pub fn try_lower_extern_func_call(
     // (`@perryts/storekit`) carry no alias and pass through unchanged.
     let aliased_symbol = ctx.ffi_aliases.get(name).cloned();
     let name: &String = aliased_symbol.as_ref().unwrap_or(name);
-    if let Some((arity, _)) = crate::web_ffi::parse(name) {
-        return super::web_ffi::lower(ctx, name, arity, args, ext_return_type).map(Some);
+    if let Some(import) = crate::web_ffi::parse_alias(name) {
+        return super::web_ffi::lower(ctx, import, args, ext_return_type).map(Some);
     }
     // Issue #1317: when `name` is bound to a named import from a Node
     // submodule Perry recognizes but doesn't yet back with a real impl

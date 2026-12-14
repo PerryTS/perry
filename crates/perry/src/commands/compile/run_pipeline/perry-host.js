@@ -55,6 +55,18 @@ function createFfiImports(names, getGuest) {
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
     const handles = [null], ids = new Map();
     const constants = [undefined, undefined, null, false, true];
+    // In the order of the runtime's `ERROR_KIND_*`.
+    const errors = [Error, TypeError, RangeError, ReferenceError, SyntaxError];
+
+    // Makes what the host threw catchable by the program.
+    function raise(error) {
+        // The program's own exceptions, its exit and a trap pass through.
+        if (error instanceof Exit || error instanceof WebAssembly.Exception
+            || error instanceof WebAssembly.RuntimeError) throw error;
+        const isError = error instanceof Error;
+        const kind = isError ? Math.max(0, errors.findLastIndex(type => error instanceof type)) : -1;
+        getGuest().perry_web_ffi_throw(kind, encode(isError ? error.message : error));
+    }
 
     function text(word) {
         const packed = getGuest().perry_web_ffi_text(word);
@@ -99,9 +111,13 @@ function createFfiImports(names, getGuest) {
 
     // As a native link needs the symbol, a call needs the function: there is no stub.
     return Object.fromEntries(names.map(name => [name, (...words) => {
-        const call = globalThis.__ffiImports?.[name];
-        if (typeof call !== "function") throw new TypeError("web-runtime: __ffiImports." + name + " is not a function");
-        return encode(call(...words.map(decode)));
+        try {
+            const call = globalThis.__ffiImports?.[name];
+            if (typeof call !== "function") throw new TypeError("web-runtime: __ffiImports." + name + " is not a function");
+            return encode(call(...words.map(decode)));
+        } catch (error) {
+            raise(error);
+        }
     }]));
 }
 
