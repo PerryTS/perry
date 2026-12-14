@@ -73,3 +73,6 @@ pub use expr_ref::walk_expr_children;
 
 mod stmt_ref;
 pub use stmt_ref::stmt_any_expr;
+
+mod module_ref;
+pub use module_ref::module_for_each_expr;

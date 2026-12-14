@@ -18,7 +18,7 @@ SwiftUI / JS) inherits the protection from one choke point.
 |------------------------------------------|----------------------------------------------------|
 | `perry-jsruntime` (QuickJS) in graph     | `ctx.needs_js_runtime` flipped during collection. |
 | `perry.nativeLibrary` archive reference  | `ctx.native_libraries` non-empty after resolution. |
-| `child_process.*` call sites             | HIR walker covers every `ChildProcess*` variant + the general-shape `NativeMethodCall { module: "child_process", … }` fallback. |
+| `child_process.*` call sites             | HIR walker covers every `ChildProcess*` variant + the general-shape `NativeMethodCall { module: "child_process", … }` fallback, in top-level code, functions, nested closures and every class member (constructor, accessors, static members, field initializers). |
 | Dynamic stdlib dispatch (`fs[runtimeVar]`) | HIR lowering re-arms the `#503` refusal (`error[U006]`). Allowed by default since [#5263](https://github.com/PerryTS/perry/issues/5263); lockdown turns it back on. |
 
 The `child_process`/jsruntime/nativeLibrary checks run together as a
