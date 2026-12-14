@@ -292,6 +292,9 @@ extern "C" fn process_stdin_ref_stub(
 thread_local! {
     static STDIN_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
     static STDOUT_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
+    /// Test seam: runs at the start of the stdout birth.
+    #[cfg(test)]
+    pub(crate) static BIRTH_TEST_HOOK: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
     static STDERR_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
 }
 
@@ -1947,6 +1950,13 @@ pub(crate) fn write_through_stream_override(fd: u8, text: impl FnOnce() -> Strin
 #[unsafe(no_mangle)]
 pub extern "C" fn js_process_stdout() -> f64 {
     use crate::value::JSValue;
+    #[cfg(test)]
+    if STDOUT_STREAM_SINGLETON.with(|slot| *slot.borrow() == 0) {
+        if let Some(hook) = BIRTH_TEST_HOOK.with(std::cell::Cell::get) {
+            // Test seam: a collection at the start of the stdout birth.
+            hook();
+        }
+    }
     let obj = STDOUT_STREAM_SINGLETON.with(|slot| {
         let mut slot = slot.borrow_mut();
         if *slot == 0 {
@@ -1992,4 +2002,4 @@ mod build;
 use build::build_stream_object_with_write;
 
 #[path = "os_process_streams_unborn.rs"]
-mod unborn;
+pub(crate) mod unborn;
