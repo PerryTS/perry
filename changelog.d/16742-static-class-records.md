@@ -1,0 +1,1 @@
+- A compiled class declaration is its static record: module init no longer registers class ids, lengths or member order (Freehand --version -6.2%) (#16742).
