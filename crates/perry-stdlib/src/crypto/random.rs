@@ -418,6 +418,16 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
         }
         "verify" => js_crypto_verify_rsa_sha256(str_ptr(0), bytes_ptr(1), arg(2), bytes_ptr(3)),
         "createHmac" => js_crypto_create_hmac(str_ptr(0), bytes_ptr(1)),
+        // Same argument unboxing as the direct call (`arm_crypto_create_cipheriv`).
+        "createCipheriv" | "createDecipheriv" => {
+            let ffi = |n: usize| perry_runtime::value::js_ffi_arg_ptr(arg(n));
+            let create = if method == "createCipheriv" {
+                js_crypto_create_cipheriv
+            } else {
+                js_crypto_create_decipheriv
+            };
+            create(ffi(0), ffi(1), ffi(2), arg(3))
+        }
         "createDiffieHellman" | "DiffieHellman" => {
             js_crypto_create_diffie_hellman(arg(0), arg(1), arg(2))
         }
