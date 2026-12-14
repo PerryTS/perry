@@ -275,15 +275,18 @@ function createPageAudio(host) {
         }
     }
 
-    // A reply the guest has to wait for.
-    function later(promise) {
+    // A reply the guest has to wait for; `failed` is what native returns.
+    function later(promise, failed) {
         result = null;
-        promise.then(value => result = String(value));
+        promise.then(value => result = String(value), error => {
+            console.error("web-runtime: audio: " + error.message);
+            result = String(failed);
+        });
     }
 
     const calls = {
-        wait: () => result,
-        load: (path, bus) => later(load(path, +bus)),
+        wait: () => result === null ? "" : "=" + result,
+        load: (path, bus) => later(load(path, +bus), 0),
         unload(sound) {
             stop(+sound, 0);
             if (soundOf(+sound)) sounds[sound - SOUND] = null;
@@ -400,7 +403,7 @@ function createPageAudio(host) {
             return media[method](player, ...args);
         },
 
-        micStart: () => later(record()),
+        micStart: () => later(record(), 0),
         micStop() {
             if (!mic) return silence();
             clearInterval(mic.timer);
@@ -425,7 +428,7 @@ function createPageAudio(host) {
         },
         recordStop() {
             const saving = !!take && !!filename;
-            later(saving ? finishTake() : Promise.resolve(""));
+            later(saving ? finishTake() : Promise.resolve(""), "");
         },
     };
 

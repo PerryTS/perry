@@ -73,6 +73,7 @@ describe("audio", () => {
     const mix = compile(workspace(), program("audio-mix.ts"));
     const media = compile(workspace(), program("media.ts"));
     const capture = compile(workspace(), program("capture.ts"));
+    const stopping = compile(workspace(), program("capture-stop.ts"));
 
     eachEngine(({ open }) => {
         const lines = page => () => page.printed().trimEnd().split("\n");
@@ -162,6 +163,23 @@ describe("audio", () => {
             await press(page, "stop", "stopped 0 0");
             assert.deepEqual(await page.evaluate(() => globalThis.tracks.map(track => track.readyState)), ["ended"]);
         });
+
+        test("stopRecording returns with nothing started or no file name", async t => {
+            const { page } = await open(t, stopping, { init: fakeMicrophone });
+            await press(page, "unstarted", "unstarted false");
+            await press(page, "unnamed", "unnamed false");
+        });
+
+        for (const [failure, init] of [
+            ["the recorder refuses to stop", () => { MediaRecorder.prototype.stop = () => { throw new Error("refused"); }; }],
+            ["the take cannot be decoded", () => { AudioContext.prototype.decodeAudioData = () => Promise.reject(new Error("bad")); }],
+        ]) {
+            test(`stopRecording returns when ${failure}`, async t => {
+                const { page } = await open(t, stopping, { init: fakeMicrophone });
+                await page.evaluate(init);
+                await press(page, "named", "named false");
+            });
+        }
 
         test("returns 0 when the microphone is refused", async t => {
             const { page } = await open(t, capture, { init: refusedMicrophone });

@@ -37,11 +37,13 @@ fn number(method: &str, args: &[f64]) -> f64 {
 }
 
 /// Blocks, running the page, until the reply to the last asynchronous request.
+/// An empty reply is still pending; a settled one starts with `=`.
 fn wait() -> String {
     loop {
         match web_host::call(AUDIO, b"wait") {
             Some(reply) if reply.is_empty() => std::thread::sleep(Duration::from_millis(5)),
-            reply => return String::from_utf8_lossy(&reply.unwrap_or_default()).into_owned(),
+            Some(reply) => return String::from_utf8_lossy(&reply[1..]).into_owned(),
+            None => return String::new(),
         }
     }
 }
