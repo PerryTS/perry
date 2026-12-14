@@ -205,8 +205,20 @@ impl Pts {
                 Items::Hashed(h) => {
                     let at = out.len();
                     out.extend(h.iter().copied());
-                    out[at..].sort_unstable();
+                    sort_u32(&mut out[at..]);
                 }
+            },
+        }
+    }
+
+    /// Append the members to `out` in storage order (for order-free uses:
+    /// a membership test over every member).
+    pub(crate) fn members_into(&self, out: &mut Vec<u32>) {
+        match self {
+            Pts::Small(v) => out.extend(*v),
+            Pts::Set(s) => match &s.items {
+                Items::Sorted(v) => out.extend_from_slice(v),
+                Items::Hashed(h) => out.extend(h.iter().copied()),
             },
         }
     }
@@ -217,6 +229,62 @@ impl Pts {
         self.sorted_into(&mut v);
         v
     }
+}
+
+thread_local! {
+    static RADIX_TMP: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Sorts `v` ascending. A hashed set's members (more than `SMALL_MAX`) take
+/// a least-significant-digit radix sort over the 11-bit digits their
+/// largest member uses: two passes for any id below 2^22, where a
+/// comparison sort costs n log n. Ascending order of u32 values is one
+/// order, so the result is exactly the comparison sort's.
+pub(crate) fn sort_u32(v: &mut [u32]) {
+    const RADIX_MIN: usize = 128;
+    const BITS: u32 = 11;
+    const MASK: u32 = (1 << BITS) - 1;
+    if v.len() < RADIX_MIN {
+        v.sort_unstable();
+        return;
+    }
+    fn pass(src: &[u32], dst: &mut [u32], shift: u32) {
+        let mut at = [0usize; 1 << BITS];
+        for &x in src {
+            at[((x >> shift) & MASK) as usize] += 1;
+        }
+        let mut sum = 0;
+        for c in at.iter_mut() {
+            let n = *c;
+            *c = sum;
+            sum += n;
+        }
+        for &x in src {
+            let d = ((x >> shift) & MASK) as usize;
+            dst[at[d]] = x;
+            at[d] += 1;
+        }
+    }
+    let max = v.iter().copied().max().unwrap_or(0);
+    RADIX_TMP.with(|t| {
+        let mut tmp = t.borrow_mut();
+        tmp.clear();
+        tmp.resize(v.len(), 0);
+        let mut in_v = true;
+        let mut shift = 0;
+        while shift < 32 && (shift == 0 || max >> shift != 0) {
+            if in_v {
+                pass(v, &mut tmp, shift);
+            } else {
+                pass(&tmp, v, shift);
+            }
+            in_v = !in_v;
+            shift += BITS;
+        }
+        if !in_v {
+            v.copy_from_slice(&tmp);
+        }
+    });
 }
 
 /// One solve's interned sets: content hash -> the one interned set of that
