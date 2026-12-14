@@ -388,7 +388,8 @@ impl LlModule {
         // the audited memory contracts (#6082); see `helper_decl_attrs`. The
         // lookup is name-keyed here in the single declaration funnel so
         // every declaration path agrees on the attributes.
-        let attrs = helper_decl_attrs(&self.gc_effects(), name);
+        let attrs = crate::web_ffi::declaration_attrs(name)
+            .unwrap_or_else(|| helper_decl_attrs(&self.gc_effects(), name).to_string());
         self.declarations.push((
             name.to_string(),
             format!("declare {} @{}({}){}", return_type, name, param_str, attrs),

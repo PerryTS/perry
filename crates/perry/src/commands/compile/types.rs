@@ -832,6 +832,9 @@ pub struct CompilationContext {
     pub needs_ui: bool,
     /// Only a complete web-runtime HIR proof may discharge UI as a pattern producer.
     pub(crate) web_dom_is_closed: bool,
+    /// `--target web-runtime` program that calls a `declare function`.
+    #[cfg_attr(not(feature = "target-wasi"), allow(dead_code))]
+    pub(crate) web_ffi: bool,
     /// HarmonyOS Phase 2: ArkUI source harvested from the entry module's
     /// `App({body: ...})` call by `perry-codegen-arkts::emit_index_ets`.
     /// `Some(...)` means the link path can skip the perry-ui-* lib (UI
@@ -1624,6 +1627,7 @@ impl CompilationContext {
             native_browser_code_type: None,
             needs_ui: false,
             web_dom_is_closed: false,
+            web_ffi: false,
             harmonyos_index_ets: None,
             needs_plugins: false,
             needs_stdlib: false,

@@ -147,6 +147,7 @@ mod value_records;
 pub mod wasi_toolchain;
 #[cfg(feature = "target-wasi")]
 mod wasm32;
+pub mod web_ffi;
 pub mod workers;
 
 /// ONCHANGE3: the driver names a proven method body only when codegen would call it directly.

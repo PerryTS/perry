@@ -410,6 +410,8 @@ pub(crate) mod wasm_discard;
 mod wasm_instance_state;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 mod web_button;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
+mod web_ffi;
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 pub mod web_state;
 #[cfg(target_os = "wasi")]

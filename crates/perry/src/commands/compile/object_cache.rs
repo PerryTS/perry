@@ -722,6 +722,18 @@ fn compute_object_cache_key_with_env(
         h.field("import_fn_prefixes", &s);
     }
 
+    // `declare function` bindings: `--target web-runtime` calls them through the host.
+    {
+        let mut v: Vec<(&String, &String)> = opts.import_function_ffi_aliases.iter().collect();
+        v.sort_by(|a, b| a.0.cmp(b.0));
+        let s: String = v
+            .iter()
+            .map(|(k, vv)| format!("{}={}", k, vv))
+            .collect::<Vec<_>>()
+            .join(",");
+        h.field("import_fn_ffi_aliases", &s);
+    }
+
     // Issue #678: include the origin-name overrides in the cache key.
     // Without this, two builds where the same module imports the same
     // names but with different re-export shapes (e.g. a downstream

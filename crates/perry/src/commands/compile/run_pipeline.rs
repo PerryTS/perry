@@ -39,6 +39,8 @@ mod link_stage;
 mod module_job;
 mod module_options;
 #[cfg(feature = "target-wasi")]
+mod web_ffi;
+#[cfg(feature = "target-wasi")]
 mod web_runtime;
 use dylib_target::{apple_dylib_cross_target, apple_sdk_sysroot, verify_dylib_target_linkable};
 
@@ -844,7 +846,8 @@ fn compile_target(
                 program_class_shape_ids.restricted_to(class_ids.iter().copied());
         }
     };
-    let prepared_options = module_options::prepare_all(
+    #[cfg_attr(not(feature = "target-wasi"), allow(unused_mut))]
+    let mut prepared_options = module_options::prepare_all(
         &ctx,
         &module_pool,
         &codegen_modules,
@@ -875,6 +878,10 @@ fn compile_target(
     #[cfg(feature = "target-wasi")]
     if web_runtime && ctx.needs_ui && ctx.native_modules.contains_key(&entry_path) {
         ctx.web_dom_is_closed = optimized_libs::web_dom_is_closed(&ctx);
+    }
+    #[cfg(feature = "target-wasi")]
+    if web_runtime {
+        ctx.web_ffi = web_ffi::bind_declares(&ctx, &codegen_modules, &mut prepared_options);
     }
     let mut owned_modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &owned_modules {
