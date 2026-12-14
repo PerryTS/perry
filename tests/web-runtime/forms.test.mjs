@@ -41,6 +41,20 @@ describe("forms", () => {
             await said("date 2030-12-24");
         });
 
+        test("DatePicker cannot be cleared", async t => {
+            const { page, lines, said, press } = await forms(t);
+            const date = page.locator("input[type=date]");
+            await date.fill("");
+            assert.equal(await date.inputValue(), "2025-03-01");
+            await press("redate");
+            await said("set 2025-01-31");
+            await date.fill("");
+            assert.equal(await date.inputValue(), "2025-01-31");
+            await date.fill("2030-12-24");
+            await said("date 2030-12-24");
+            assert.deepEqual(lines().filter(line => line.startsWith("date")), ["date 2030-12-24"]);
+        });
+
         test("Disclosure, Label, Image and BloomView build their views", async t => {
             const { page } = await forms(t);
             await page.getByText("inside", { exact: true }).waitFor();

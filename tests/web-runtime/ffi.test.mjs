@@ -31,6 +31,7 @@ function stubs() {
 const root = workspace();
 const bundle = compile(root, program("ffi.ts"));
 const calls = compile(root, program("ffi-calls.ts"));
+const builtins = compile(root, program("ffi-builtins.ts"));
 
 const CALLS = `[] [1,2,3]
 [1,2] [3]
@@ -61,6 +62,13 @@ eachEngine(({ open }) => {
         const { page } = await open(t, calls, { init: callStubs });
         await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
         await until(page.printed, CALLS);
+    });
+
+    test("a declared gc is the runtime's, not a host import", async t => {
+        const init = () => { globalThis.__ffiImports = { gc: () => { throw new Error("asked the page"); } }; };
+        const { page } = await open(t, builtins, { init });
+        await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+        await until(page.printed, "function undefined\ncollected\n");
     });
 
     test("declare function calls the page's __ffiImports", async t => {

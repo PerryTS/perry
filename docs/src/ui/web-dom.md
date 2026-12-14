@@ -52,7 +52,8 @@ web-runtime also builds these, following the [shared semantics](semantics.md):
   with their add, get-selected and set-selected calls. The callback receives the
   selected index.
 - `DatePicker`, a date input that reports `yyyy-MM-dd`, with
-  `datePickerSetDate` and `datePickerGetSelectedDate`.
+  `datePickerSetDate` and `datePickerGetSelectedDate`. As on the native
+  backends it cannot be cleared.
 - `textareaSetString`, `textareaGetString`, `Label`, `Image(url, alt)`,
   `Disclosure` (a titled section) and `BloomView` (a sized canvas).
   `textfieldSetInputType` does nothing, as on the native backends.
