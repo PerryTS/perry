@@ -557,6 +557,20 @@ pub extern "C" fn js_foreach_register(
     }
 }
 
+/// Removes every `ForEach` registration painting into `container_handle`;
+/// the render handler calls it when the row that created the host is
+/// disposed. Removed bindings stop being rooted and stop re-rendering.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_foreach_unregister_container(container_handle: i64) {
+    let mut guard = crate::gc::lock_gc_root_registry(&FOREACH_REGISTRY);
+    if let Some(bindings_by_state) = guard.as_mut() {
+        for bindings in bindings_by_state.values_mut() {
+            bindings.retain(|b| b.container_handle != container_handle);
+        }
+        bindings_by_state.retain(|_, bindings| !bindings.is_empty());
+    }
+}
+
 /// Called by `js_state_set` after every state write. Walks any ForEach
 /// bindings registered for `synth_id`, invoking each one's render handler
 /// with the new count value.

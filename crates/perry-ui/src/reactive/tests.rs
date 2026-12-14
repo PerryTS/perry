@@ -230,3 +230,139 @@ fn modal_defers_for_each_rebuild_until_replayed() {
     assert_eq!(take_log(), ["clear 70", "add 70 100", "add 70 101", "add 70 102"]);
     assert!(!has_deferred_rebuilds());
 }
+
+thread_local! {
+    static SHARED: Cell<i64> = const { Cell::new(0) };
+    static INNER: Cell<(i64, f64)> = const { Cell::new((0, 0.0)) };
+}
+
+unsafe extern "C" fn log_change(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
+    log("change".into());
+    0.0
+}
+
+/// Each row binds a text widget and an `onChange` to the shared state.
+fn row_with_bindings() -> f64 {
+    unsafe extern "C" fn body(_: *const ClosureHeader, _: JsThis, i: f64) -> f64 {
+        let shared = SHARED.with(Cell::get);
+        unsafe { bind_text_numeric(shared, 300 + i as i64, string_ptr(""), string_ptr("")) };
+        let change = perry_ffi::alloc_closure(perry_ffi::js_function_info!(log_change, 1), 0);
+        state_on_change(shared, boxed(change));
+        f64::from_bits(POINTER_TAG | (100 + i as u64))
+    }
+    boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(body, 1), 0))
+}
+
+#[test]
+fn rerendered_rows_release_their_bindings() {
+    setup(&PLAIN);
+    let (count, shared) = (state_create(2.0), state_create(0.0));
+    SHARED.with(|s| s.set(shared));
+    for_each_init(80, count, row_with_bindings());
+    for n in [3.0, 2.0, 2.0] {
+        state_set(count, n);
+    }
+    take_log();
+    state_set(shared, 9.0);
+    assert_eq!(take_log(), ["text 300 9", "text 301 9", "change", "change"]);
+}
+
+#[test]
+fn render_handler_rows_release_their_bindings() {
+    setup(&PLAIN);
+    let shared = state_create(0.0);
+    SHARED.with(|s| s.set(shared));
+    let closure = row_with_bindings();
+    for n in [2.0, 3.0, 2.0] {
+        foreach_render_handler(81, closure, n);
+    }
+    take_log();
+    state_set(shared, 4.0);
+    assert_eq!(take_log(), ["text 300 4", "text 301 4", "change", "change"]);
+}
+
+#[test]
+fn nested_for_each_keeps_one_registration_per_live_host() {
+    unsafe extern "C" fn outer_row(_: *const ClosureHeader, _: JsThis, i: f64) -> f64 {
+        let (state, closure) = INNER.with(Cell::get);
+        for_each_init(500 + i as i64, state, closure);
+        f64::from_bits(POINTER_TAG | (400 + i as u64))
+    }
+    setup(&PLAIN);
+    let (outer, inner) = (state_create(2.0), state_create(1.0));
+    INNER.with(|c| c.set((inner, render_closure())));
+    let outer_closure = boxed(perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(outer_row, 1),
+        0,
+    ));
+    for_each_init(82, outer, outer_closure);
+    for _ in 0..4 {
+        state_set(outer, 2.0);
+    }
+    take_log();
+    state_set(inner, 1.0);
+    assert_eq!(
+        take_log(),
+        ["clear 500", "add 500 100", "clear 501", "add 501 100"]
+    );
+}
+
+unsafe extern "C" {
+    fn js_state_init(id: f64, initial: f64);
+    fn js_state_set(id: f64, value: f64);
+    fn js_foreach_register(id: f64, container: i64, render: f64);
+    fn js_register_foreach_render_handler(handler: extern "C" fn(i64, f64, f64));
+}
+
+fn string_value(text: &str) -> f64 {
+    f64::from_bits(0x7FFF_0000_0000_0000 | string_ptr(text) as u64)
+}
+
+#[test]
+fn nested_runtime_registrations_follow_their_rows() {
+    extern "C" fn handler(container: i64, closure: f64, count: f64) {
+        foreach_render_handler(container, closure, count);
+    }
+    unsafe extern "C" fn outer_row(_: *const ClosureHeader, _: JsThis, i: f64) -> f64 {
+        let (_, closure) = INNER.with(Cell::get);
+        unsafe { js_foreach_register(string_value("owners_inner"), 600 + i as i64, closure) };
+        f64::from_bits(POINTER_TAG | (400 + i as u64))
+    }
+    setup(&PLAIN);
+    unsafe { js_register_foreach_render_handler(handler) };
+    INNER.with(|c| c.set((0, render_closure())));
+    let outer_closure = boxed(perry_ffi::alloc_closure(
+        perry_ffi::js_function_info!(outer_row, 1),
+        0,
+    ));
+    unsafe {
+        js_state_init(string_value("owners_outer"), 2.0);
+        js_state_init(string_value("owners_inner"), 1.0);
+        js_foreach_register(string_value("owners_outer"), 83, outer_closure);
+        for _ in 0..4 {
+            js_state_set(string_value("owners_outer"), 2.0);
+        }
+    }
+    take_log();
+    unsafe { js_state_set(string_value("owners_inner"), 1.0) };
+    assert_eq!(
+        take_log(),
+        ["clear 600", "add 600 100", "clear 601", "add 601 100"]
+    );
+}
+
+#[test]
+fn top_level_bindings_survive_every_set() {
+    setup(&PLAIN);
+    let s = state_create(0.0);
+    unsafe { bind_text_numeric(s, 10, string_ptr(""), string_ptr("")) };
+    state_on_change(s, boxed(perry_ffi::alloc_closure(perry_ffi::js_function_info!(log_change, 1), 0)));
+    let rows = state_create(1.0);
+    for_each_init(84, rows, render_closure());
+    for n in 1..=5 {
+        state_set(rows, f64::from(n));
+        take_log();
+        state_set(s, f64::from(n));
+        assert_eq!(take_log(), [format!("text 10 {n}"), "change".to_string()]);
+    }
+}

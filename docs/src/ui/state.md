@@ -80,6 +80,14 @@ Render a list from numeric state (the index count):
 {{#include ../../examples/ui/state/snippets.ts:foreach-mutate}}
 ```
 
+### Binding lifetime
+
+Bindings created inside a `ForEach` row (text and input bindings, `onChange`
+callbacks, nested `ForEach`es) live as long as that row. A re-render removes
+the discarded rows' bindings, so later `set` calls only reach the live rows
+and the discarded rows' callbacks no longer pin what they captured. Bindings
+created outside any `ForEach` row last for the life of the app.
+
 ## Conditional Rendering
 
 Use state to conditionally show widgets:
