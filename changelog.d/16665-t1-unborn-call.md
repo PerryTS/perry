@@ -1,0 +1,1 @@
+- Typed arrays, Map, Set: calls through an unborn builtin prototype take the declared method without birthing the chain (TUI -1.04M Ir, -11.7%) (#16665).
