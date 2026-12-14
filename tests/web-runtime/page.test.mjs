@@ -91,6 +91,7 @@ describe("localStorage", () => {
 describe("perry/system", () => {
     const root = workspace();
     const local = compile(root, program("page-system.ts"));
+    const quota = compile(root, program("page-quota.ts"));
     const docs = ["system/snippets.ts", "platforms/macos_system.ts"]
         .map(name => compile(root, join(repo, "docs/examples", name)));
 
@@ -133,6 +134,13 @@ describe("perry/system", () => {
                 init: record, context: { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } },
             });
             await until(() => page.printed().includes("dark=false idiom=phone\n"), true);
+        });
+
+        test("keeps storage usable after a full quota, and only the keychain is silent", async t => {
+            const { page } = await open(t, quota);
+            await until(page.printed,
+                "keychain threw=[] stored=[]\nQuotaExceededError\nQuotaExceededError\nafter=1 length=1\n");
+            assert.equal(await exited(page), "0");
         });
 
         test("runs the documented examples", async t => {

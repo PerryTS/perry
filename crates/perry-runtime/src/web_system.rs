@@ -53,7 +53,8 @@ pub extern "C" fn perry_system_preferences_set(key: i64, value: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_keychain_save(key: i64, value: i64) {
     let (key, value) = (read(key), read(value));
-    web_storage::local_set(&(KEYCHAIN_PREFIX.to_owned() + &key), boxed(&value));
+    // Legacy swallows a full quota here, unlike `preferencesSet`.
+    web_storage::local_try_set(&(KEYCHAIN_PREFIX.to_owned() + &key), &value);
 }
 
 #[unsafe(no_mangle)]
