@@ -487,10 +487,10 @@ pub(crate) fn lower_numeric_index_get_for_number_context(
         let number = super::rest_elems::Want::Number;
         return super::rest_elems::lower_read(ctx, expr, floor, number).map(Some);
     }
-    if let Some(v) = const_array::try_lower(ctx, expr)? {
+    if let Some(v) = crate::try_lower!(ctx, const_array::try_lower(ctx, expr))? {
         return Ok(Some(v));
     }
-    if let Some(v) = walk_read::try_lower(ctx, expr)? {
+    if let Some(v) = crate::try_lower!(ctx, walk_read::try_lower(ctx, expr))? {
         return Ok(Some(v));
     }
     // The floor's own witness first: a key past it is that claim's miss,
@@ -499,7 +499,7 @@ pub(crate) fn lower_numeric_index_get_for_number_context(
     elem_floor::witness(ctx, expr)?;
     array_rep::witness(ctx, expr)?;
     // b2: a loop's descriptor read (`descriptor_read`).
-    if let Some(v) = descriptor_read::try_lower(ctx, expr, true)? {
+    if let Some(v) = crate::try_lower!(ctx, descriptor_read::try_lower(ctx, expr, true))? {
         return Ok(Some(v));
     }
     if let Some(v) = super::held_len::lower_read(ctx, object, index, *element_offset, true)? {
@@ -726,7 +726,7 @@ pub(crate) fn lower_unknown_local_index_get_for_number_context(
     let Expr::LocalGet(id) = object.as_ref() else {
         return Ok(None);
     };
-    if let Some(v) = walk_read::try_lower(ctx, expr)? {
+    if let Some(v) = crate::try_lower!(ctx, walk_read::try_lower(ctx, expr))? {
         return Ok(Some(v));
     }
     // The floor's own witness first: a key past it is that claim's miss,
@@ -975,10 +975,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         let value = super::rest_elems::Want::Value;
         return super::rest_elems::lower_read(ctx, expr, floor, value);
     }
-    if let Some(v) = const_array::try_lower(ctx, expr)? {
+    if let Some(v) = crate::try_lower!(ctx, const_array::try_lower(ctx, expr))? {
         return Ok(v);
     }
-    if let Some(v) = walk_read::try_lower(ctx, expr)? {
+    if let Some(v) = crate::try_lower!(ctx, walk_read::try_lower(ctx, expr))? {
         return Ok(v);
     }
     // The floor's own witness first: a key past it is that claim's miss,
@@ -987,7 +987,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     elem_floor::witness(ctx, expr)?;
     array_rep::witness(ctx, expr)?;
     // b2: a loop's descriptor read (`descriptor_read`).
-    if let Some(v) = descriptor_read::try_lower(ctx, expr, false)? {
+    if let Some(v) = crate::try_lower!(ctx, descriptor_read::try_lower(ctx, expr, false))? {
         return Ok(v);
     }
     // Step 4b / array S3: a planned-bare element read inside a loop region.
@@ -1038,16 +1038,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
             }
             // #10509: must precede every receiver-proof tier below.
-            if let Some(v) =
-                crate::codegen::arguments::try_lower_elided_arguments_index_get(ctx, object, index)?
-            {
+            if let Some(v) = crate::try_lower!(
+                ctx,
+                crate::codegen::arguments::try_lower_elided_arguments_index_get(ctx, object, index)
+            )? {
                 return Ok(v);
             }
             // A field declared as a typed array: the declared kind selects the
             // inline owner-brand proof (expr/typed_element.rs).
-            if let Some(value) =
-                super::typed_element::try_lower_read(ctx, object, index, *element_offset, false)?
-            {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::typed_element::try_lower_read(ctx, object, index, *element_offset, false)
+            )? {
                 return Ok(value);
             }
             // A declared array keeps its own tier order below.
@@ -1161,10 +1163,16 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 // Same proven view, a Number/BigInt/undefined key of unproven
                 // shape: one run-time index test (expr/proven_view_guarded.rs).
-                if let Some(v) = super::try_lower_proven_view_guarded_load(ctx, object, index)? {
+                if let Some(v) = crate::try_lower!(
+                    ctx,
+                    super::try_lower_proven_view_guarded_load(ctx, object, index)
+                )? {
                     return Ok(v);
                 }
-                if let Some(value) = super::ta_element_read::try_lower(ctx, object, index, false)? {
+                if let Some(value) = crate::try_lower!(
+                    ctx,
+                    super::ta_element_read::try_lower(ctx, object, index, false)
+                )? {
                     return Ok(value);
                 }
                 if typed_array_index_needs_runtime_key(ctx, object.as_ref(), index.as_ref()) {
@@ -1215,9 +1223,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // element in-bounds, `TAG_UNDEFINED` OOB), replacing the per-read
                 // runtime call. Gated on a proven integer index; guard misses
                 // (view/detached/wrong-kind) defer to the memory-safe helper.
-                if let Some(value) =
-                    super::ta_param_f64_read::try_lower_ta_param_f64_read(ctx, object, index)?
-                {
+                if let Some(value) = crate::try_lower!(
+                    ctx,
+                    super::ta_param_f64_read::try_lower_ta_param_f64_read(ctx, object, index)
+                )? {
                     return Ok(value);
                 }
 
@@ -1253,7 +1262,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     Ok(result)
                 });
             }
-            if let Some(value) = super::ta_element_read::try_lower(ctx, object, index, false)? {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::ta_element_read::try_lower(ctx, object, index, false)
+            )? {
                 return Ok(value);
             }
             if is_uint8array_receiver(ctx, object) && is_numeric_expr(ctx, index) {
@@ -1380,7 +1392,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // they already do; callers that expect i32 (via the #49
             // `lower_expr_as_i32` path) collapse the `fptosi(sitofp)`
             // round-trip during instcombine.
-            if let Some(v) = try_lower_flat_const_index_get(ctx, object, index)? {
+            if let Some(v) =
+                crate::try_lower!(ctx, try_lower_flat_const_index_get(ctx, object, index))?
+            {
                 return Ok(v);
             }
 
@@ -1416,7 +1430,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ))
                 });
             }
-            if let Some(value) = super::string_window::try_lower_index_get(ctx, object, index)? {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::string_window::try_lower_index_get(ctx, object, index)
+            )? {
                 return Ok(value);
             }
             // #6750 follow-up: a masked-window fact (dense range-loop or

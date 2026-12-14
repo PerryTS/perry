@@ -1021,9 +1021,10 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     return Ok(result);
                 }
             }
-            if let Some(value) =
-                try_lower_process_env_put_value_set(ctx, target, key, value, receiver)?
-            {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                try_lower_process_env_put_value_set(ctx, target, key, value, receiver)
+            )? {
                 return Ok(value);
             }
             // Step 4b: a planned-bare store inside a region's F-body.
@@ -1052,9 +1053,10 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             ctx, &site, target, k, value, *strict,
                         );
                     }
-                    if let Some(v) =
-                        crate::stmt::region_loop::try_lower_bare_put(ctx, expr, target, k, value)?
-                    {
+                    if let Some(v) = crate::try_lower!(
+                        ctx,
+                        crate::stmt::region_loop::try_lower_bare_put(ctx, expr, target, k, value)
+                    )? {
                         return Ok(v);
                     }
                 }

@@ -313,7 +313,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         } => {
             // I32 at rest: `a[k] ?? <int32>` is the slot's word or the literal.
             if matches!(op, perry_hir::LogicalOp::Coalesce) {
-                if let Some(v) = super::rest_elems::try_lower_default_i32(ctx, left, right)? {
+                if let Some(v) = crate::try_lower!(
+                    ctx,
+                    super::rest_elems::try_lower_default_i32(ctx, left, right)
+                )? {
                     return Ok(ctx
                         .block()
                         .sitofp(crate::types::I32, &v, crate::types::DOUBLE));
@@ -508,7 +511,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // js_array_some returns a NaN-tagged TAG_TRUE/TAG_FALSE as f64,
         // so we forward it directly without conversion.
         Expr::ArraySome { array, callback } => {
-            if let Some(value) = array_callback_loop::try_lower(ctx, expr)? {
+            if let Some(value) = crate::try_lower!(ctx, array_callback_loop::try_lower(ctx, expr))?
+            {
                 return Ok(value);
             }
             // #7615 slice 2: same callback window as `ArrayFilter` above.
@@ -527,7 +531,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.every(callback) -> boolean --------
         Expr::ArrayEvery { array, callback } => {
-            if let Some(value) = array_callback_loop::try_lower(ctx, expr)? {
+            if let Some(value) = crate::try_lower!(ctx, array_callback_loop::try_lower(ctx, expr))?
+            {
                 return Ok(value);
             }
             // #7615 slice 2: same callback window as `ArrayFilter` above.

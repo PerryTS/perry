@@ -16,6 +16,30 @@ macro_rules! android_api_level {
     };
 }
 
+/// A try-lowerer called at a fall-back point: `try_lower!(ctx, f(ctx, ..))`.
+///
+/// A try-lowerer answers `Ok(None)` for "no native form, use the generic
+/// lowering", and its caller then lowers the same expression again. So a
+/// `None` comes back before anything is emitted: an operand emitted and then
+/// abandoned runs its side effects twice (`s[p++] << k` advanced `p` by 2,
+/// #16715). A compiler built with debug assertions checks that a `None` left
+/// the function as it found it (blocks, current block, instructions in it)
+/// and panics with the call otherwise. A release build compiles the plain
+/// call.
+#[macro_export]
+macro_rules! try_lower {
+    ($ctx:expr, $call:expr) => {{
+        #[cfg(debug_assertions)]
+        let __emission_mark = $ctx.emission_mark();
+        let __result = $call;
+        #[cfg(debug_assertions)]
+        if let Ok(None) = &__result {
+            $ctx.assert_nothing_emitted(__emission_mark, stringify!($call));
+        }
+        __result
+    }};
+}
+
 mod array_storage;
 pub mod block;
 pub(crate) mod boxed_vars;

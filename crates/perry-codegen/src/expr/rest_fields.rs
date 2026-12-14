@@ -929,7 +929,7 @@ fn set(
         if let Expr::PropertyGet { object: src, .. } = value {
             if binding(src) {
                 let recv = super::lower_expr(ctx, object)?;
-                if let Some(word) = try_lower_word(ctx, value)? {
+                if let Some(word) = crate::try_lower!(ctx, try_lower_word(ctx, value))? {
                     super::note_site(&format!("rest-field-copy .{} {}", property, ctx.func.name));
                     crate::verify_facts::consumed(
                         crate::verify_facts::Fact::FieldRep,

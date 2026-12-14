@@ -164,7 +164,7 @@ fn lower(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<String> {
         return Ok((*n as i32).to_string());
     }
     if super::rest_fields::is_int32_read(ctx, e) {
-        if let Some(word) = super::rest_fields::try_lower_i32(ctx, e)? {
+        if let Some(word) = crate::try_lower!(ctx, super::rest_fields::try_lower_i32(ctx, e))? {
             return Ok(word);
         }
     }

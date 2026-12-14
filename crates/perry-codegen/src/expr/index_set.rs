@@ -616,9 +616,10 @@ fn lower_unguarded(
             )? {
                 return Ok(result);
             }
-            if let Some(result) =
-                super::array_append::try_lower(ctx, object, index, value, assignment_strict)?
-            {
+            if let Some(result) = crate::try_lower!(
+                ctx,
+                super::array_append::try_lower(ctx, object, index, value, assignment_strict)
+            )? {
                 return Ok(result);
             }
             // Step 4b / #10741: a planned-bare element store inside a loop
@@ -769,9 +770,10 @@ fn lower_unguarded(
                 // Phase 2: storage-proven view with a dynamic (bounds-unproven)
                 // exact-i32 index — inline checked store (OOB = silent no-op),
                 // no kind guard, no runtime call.
-                if let Some(stored) =
-                    super::try_lower_proven_view_checked_store(ctx, object, index, value)?
-                {
+                if let Some(stored) = crate::try_lower!(
+                    ctx,
+                    super::try_lower_proven_view_checked_store(ctx, object, index, value)
+                )? {
                     if value_discarded {
                         return Ok(double_literal(0.0));
                     }
