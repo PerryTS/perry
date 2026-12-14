@@ -461,6 +461,98 @@ fn seed_record_row(shape: &crate::BirthShape, ordinal: u32, names: &[&[u8]]) -> 
     (facts_key, colour, store)
 }
 
+/// R-STATIC-BAND S1: the program's static band: the seed image's trie as
+/// the runtime stores it (`perry_abi::PerryBandNodeV1` rows, root first,
+/// image ordinal `i` as node `i + 1`, bucket links as birth chains them) and
+/// its open-addressed edge index (`perry_abi::PerryBandEdgeV1`, home slot
+/// `perry_abi::facts::edge_slot_hash`, linear probe, at most half full), in
+/// WRITABLE data: the primary agent adopts both arrays in place.
+fn emit_static_band(
+    llmod: &mut LlModule,
+    rows: &[(u32, u32, u64, String)],
+    published: &[Option<(bool, String)>],
+) {
+    use perry_abi::facts::NO_NODE;
+    const NODE_TY: &str = "{ ptr, i64, i32, i32, i32, i32, i32, i8, i8, i8, i8 }";
+    const EDGE_TY: &str = "{ i64, i32, i32 }";
+    let mut heads: Vec<((u32, u64), u32)> = Vec::new();
+    let mut head_of: std::collections::HashMap<(u32, u64), usize> = Default::default();
+    let mut items = vec![format!(
+        "{NODE_TY} {{ ptr null, i64 0, i32 {}, i32 {}, i32 0, i32 0, i32 0, i8 0, i8 1, i8 0, i8 0 }}",
+        NO_NODE as i32, NO_NODE as i32
+    )];
+    let (mut count, mut words) = (0u32, 0u64);
+    for (i, (parent, len, hash, cell)) in rows.iter().enumerate() {
+        let id = i as u32 + 1;
+        let parent = if *parent == perry_abi::SEED_IMAGE_NO_NODE {
+            perry_abi::facts::ROOT_NODE
+        } else {
+            parent + 1
+        };
+        let key = (parent, *hash);
+        let next = match head_of.get(&key) {
+            Some(&at) => std::mem::replace(&mut heads[at].1, id),
+            None => {
+                head_of.insert(key, heads.len());
+                heads.push((key, id));
+                NO_NODE
+            }
+        };
+        // A published node holds its publishing seed's list (the seed's
+        // link publishes its own cell); a prefix keeps the first cell
+        // through it.
+        let (on, plain, cell) = match &published[i] {
+            Some((plain, list)) => {
+                count += 1;
+                words += u64::from(*len);
+                (1, u8::from(*plain), list)
+            }
+            None => (0, 0, cell),
+        };
+        items.push(format!(
+            "{NODE_TY} {{ ptr {cell}, i64 {}, i32 {}, i32 {}, i32 {len}, i32 0, i32 0, i8 {on}, i8 1, i8 {plain}, i8 0 }}",
+            *hash as i64, parent as i32, next as i32
+        ));
+    }
+    let mut cap = 16usize;
+    while heads.len() * 2 > cap {
+        cap *= 2;
+    }
+    let mut slots: Vec<Option<((u32, u64), u32)>> = vec![None; cap];
+    for &(key, head) in &heads {
+        let mut at = perry_abi::facts::edge_slot_hash(key.0, key.1) as usize & (cap - 1);
+        while slots[at].is_some() {
+            at = (at + 1) & (cap - 1);
+        }
+        slots[at] = Some((key, head));
+    }
+    let edges: Vec<String> = slots
+        .iter()
+        .map(|slot| match slot {
+            Some(((parent, hash), head)) => {
+                format!("{EDGE_TY} {{ i64 {}, i32 {}, i32 {} }}", *hash as i64, *parent as i32, *head as i32)
+            }
+            None => format!("{EDGE_TY} {{ i64 0, i32 0, i32 {} }}", NO_NODE as i32),
+        })
+        .collect();
+    llmod.add_raw_global(format!(
+        "@perry_static_band_nodes = internal global [{} x {NODE_TY}] [{}], align 8",
+        items.len(),
+        items.join(", ")
+    ));
+    llmod.add_raw_global(format!(
+        "@perry_static_band_edges = internal global [{cap} x {EDGE_TY}] [{}], align 8",
+        edges.join(", ")
+    ));
+    llmod.add_raw_global(format!(
+        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges }}, align 8",
+        perry_abi::PROGRAM_STATIC_BAND_SYMBOL,
+        perry_abi::static_band_fingerprint() as i64,
+        items.len(),
+        heads.len()
+    ));
+}
+
 pub fn static_shape_seed_ll_with_plan(
     seeds: &[(u32, crate::BirthShape)],
     plan: &crate::ProgramLayoutOrdinals,
@@ -508,6 +600,11 @@ pub fn static_shape_seed_ll_with_plan(
     // `(node, flags)` entry per row.
     let mut trie: std::collections::HashMap<(u32, String), u32> = Default::default();
     let mut nodes: Vec<String> = Vec::new();
+    // R-STATIC-BAND S1: the same nodes as band rows `(parent ordinal,
+    // length, edge hash, cell)`, and per node the plain flag of the first
+    // seed that publishes it (`None`: a prefix no seed publishes).
+    let mut band_rows: Vec<(u32, u32, u64, String)> = Vec::new();
+    let mut band_published: Vec<Option<(bool, String)>> = Vec::new();
     let mut entries: Vec<String> = Vec::new();
     // The table is defined before the key lists it names: on ELF each list is
     // tied to it (`realm_image::ArrayCell::owner`).
@@ -639,16 +736,24 @@ pub fn static_shape_seed_ll_with_plan(
                     let mut parent = perry_abi::SEED_IMAGE_NO_NODE;
                     for (depth, (atom, name)) in atom_symbols.iter().zip(&names).enumerate() {
                         parent = *trie.entry((parent, atom.clone())).or_insert_with(|| {
+                            let hash = crate::strings::fnv1a(name);
                             nodes.push(format!(
                                 "{SEED_NODE_TY} {{ i32 {}, i32 {}, i64 {}, ptr {cell} }}",
                                 parent as i32,
                                 depth + 1,
-                                crate::strings::fnv1a(name) as i64
+                                hash as i64
                             ));
+                            band_rows.push((parent, depth as u32 + 1, hash, cell.clone()));
+                            band_published.push(None);
                             (nodes.len() - 1) as u32
                         });
                     }
                     let plain = names.iter().all(|name| perry_abi::key_spelling_is_plain(name));
+                    // The seed's link publishes its node with its own list
+                    // cell (runtime `seed_image_node_keys`): a seed with keys.
+                    if shape.key_count != 0 && !shape.keys.is_empty() {
+                        band_published[parent as usize].get_or_insert_with(|| (plain, cell.clone()));
+                    }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
                     if plain && seed_record_imageable(shape) {
                         seed_record = Some(seed_record_row(shape, parent, &names));
@@ -707,6 +812,9 @@ pub fn static_shape_seed_ll_with_plan(
             perry_abi::PROGRAM_SEED_IMAGE_SYMBOL,
             u32::from(verify)
         ));
+        if !triple.starts_with("wasm") {
+            emit_static_band(&mut llmod, &band_rows, &band_published);
+        }
     }
     let mut ll = String::new();
     ll.push_str("; Perry static shape seeds — generated by perry-codegen::stubs\n\n");

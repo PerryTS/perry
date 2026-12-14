@@ -1,5 +1,5 @@
 //! `perry/ui` Table as an HTML table, selecting and sorting as `NSTableView` does.
-use super::dom::Dom;
+use super::dom::{element, Dom};
 use super::{with_text, Host};
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, string, value, StringHeader};
@@ -92,8 +92,8 @@ fn call2(callback: &Callback, a: f64, b: f64) -> f64 {
     closure::js_closure_call2(ptr, closure::plain_call_receiver(), a, b)
 }
 
-fn element(parent: i64, tag: &str) -> i64 {
-    let node = Dom::element(tag);
+fn child_element(parent: i64, tag: &str) -> i64 {
+    let node = element(tag, &[]);
     Dom::append(parent, node);
     node
 }
@@ -131,11 +131,11 @@ fn reload(node: i64) {
     };
     Dom::clear(body);
     for row in 0..rows {
-        let line = element(body, "tr");
+        let line = child_element(body, "tr");
         Dom::set_attribute(line, "data-perry-pick", format!("{row}").as_bytes());
         table(node, |t| t.lines.push(line));
         for column in 0..columns {
-            let cell = element(line, "td");
+            let cell = child_element(line, "td");
             let child = call2(&render, row as f64, column as f64);
             // A newer reload has already rebuilt and painted the body.
             if table(node, |t| t.reloads) != Some(current) {
@@ -155,7 +155,7 @@ pub extern "C" fn perry_ui_table_create(rows: f64, columns: f64, render: f64) ->
     let scope = gc::RuntimeHandleScope::new();
     let render = scope.root_nanbox_f64(render);
     // The wrapper scrolls; it is also what takes the keyboard.
-    let node = Dom::element("div");
+    let node = element("div", &[]);
     for (name, value) in [
         ("overflow", "auto"),
         ("flex", "1 1 0%"),
@@ -164,16 +164,16 @@ pub extern "C" fn perry_ui_table_create(rows: f64, columns: f64, render: f64) ->
         Dom::set_style(node, name, value);
     }
     Dom::set_attribute(node, "tabindex", b"0");
-    let grid = element(node, "table");
+    let grid = child_element(node, "table");
     Dom::set_style(grid, "border-collapse", "collapse");
     Dom::set_style(grid, "text-align", "left");
     Dom::set_style(grid, "cursor", "default");
-    let head = element(element(grid, "thead"), "tr");
+    let head = child_element(child_element(grid, "thead"), "tr");
     // The casts saturate, so a negative or NaN count renders nothing.
     let columns = columns as usize;
     let headers = (0..columns)
         .map(|column| {
-            let header = element(head, "th");
+            let header = child_element(head, "th");
             Dom::set_attribute(header, "data-perry-pick", format!("h{column}").as_bytes());
             header
         })
@@ -183,7 +183,7 @@ pub extern "C" fn perry_ui_table_create(rows: f64, columns: f64, render: f64) ->
         rows: rows as usize,
         render: web_state::slot(render.get_nanbox_f64()),
         headers,
-        body: element(grid, "tbody"),
+        body: child_element(grid, "tbody"),
         ..Table::default()
     };
     TABLES.with(|all| all.borrow_mut().insert(node, state));

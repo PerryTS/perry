@@ -61,6 +61,7 @@ fetch nothing but its own bundle.
 | `page.test.mjs` | what the page provides: `fetch`, time zone and locale, devtools output, `localStorage`, `perry/system` |
 | `counter.test.mjs`, `layout.test.mjs`, `styles.test.mjs` | guest callbacks, stacks and spacers, computed styles of documented examples |
 | `controls.test.mjs`, `textfield.test.mjs`, `visibility.test.mjs` | event order, bursts, detach, bindings and disposal |
+| `ffi.test.mjs` | `declare function` imports from the page's `__ffiImports` and the values that cross |
 | `unicode.test.mjs` | which engines the link installs, and that those programs behave |
 
 In CI the `web-runtime-browser` job runs the suite against the compiler and

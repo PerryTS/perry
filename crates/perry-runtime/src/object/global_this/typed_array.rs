@@ -821,7 +821,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // `%TypedArray%.prototype.<m>.call(badReceiver)` must fire when the method
     // is read off the intrinsic, and the per-kind protos resolve their reads
     // here via the `[[Prototype]]` chain.
-    typed_array_proto_thunks::install_typed_array_proto_methods(proto);
+    crate::typedarray_hook_slots::typed_array_proto_methods(proto);
     // An unborn Array's `toString` is made now, so the key is present from
     // the first observation of the prototype; Array's birth installs the
     // same function object.

@@ -78,7 +78,7 @@ clipboardWrite("Hello, clipboard!")
 
 // Read from clipboard
 const text = clipboardRead()
-log.set(`clipboard length: ${text.length}`)
+log.set(`clipboard length: ${text?.length ?? 0}`)
 // ANCHOR_END: clipboard
 
 App({

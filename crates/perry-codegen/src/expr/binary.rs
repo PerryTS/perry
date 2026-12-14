@@ -408,6 +408,92 @@ fn lower_guarded_numeric_arith(
     })
 }
 
+/// `left <op> right` for a bitwise `op` whose left operand is already its
+/// i32 (`left_i32`, the ToInt32 of a Number) and whose right operand is an
+/// evaluated JS value: the Number result. Neither operand is evaluated here,
+/// so each runs exactly once, left first (`lower_bitwise_binary_value`).
+///
+/// A right Number with `|v| < 2^63` takes the i32 instruction inline (the
+/// guard of [`lower_guarded_numeric_arith`]); anything else goes to the
+/// dynamic helper with the left as the Number `sitofp(left_i32)`, whose
+/// ToInt32 and ToUint32 are those of the left operand. The helper runs the
+/// right operand's ToNumeric (a BigInt right throws the mixed-type
+/// TypeError, as the left is a Number).
+pub(super) fn lower_bitwise_i32_left(
+    ctx: &mut FnCtx<'_>,
+    op: BinaryOp,
+    left_i32: &str,
+    right: &str,
+) -> String {
+    let is_num = emit_is_int64_exact_number(ctx, right);
+    let is_num = if crate::module::cold_paths_enabled() {
+        ctx.block()
+            .call(I1, "llvm.expect.i1", &[(I1, &is_num), (I1, "true")])
+    } else {
+        is_num
+    };
+    let fast_idx = ctx.new_block("bitwise_i32_left.numeric");
+    let slow_idx = ctx.new_block("bitwise_i32_left.dynamic");
+    let merge_idx = ctx.new_block("bitwise_i32_left.merge");
+    let fast_label = ctx.block_label(fast_idx);
+    let slow_label = ctx.block_label(slow_idx);
+    let merge_label = ctx.block_label(merge_idx);
+    ctx.block().cond_br(&is_num, &fast_label, &slow_label);
+
+    ctx.current_block = fast_idx;
+    let fast_val = {
+        let blk = ctx.block();
+        let ri = blk.toint32_fast(right);
+        match op {
+            BinaryOp::BitAnd => {
+                let v = blk.and(I32, left_i32, &ri);
+                blk.sitofp(I32, &v, DOUBLE)
+            }
+            BinaryOp::BitOr => {
+                let v = blk.or(I32, left_i32, &ri);
+                blk.sitofp(I32, &v, DOUBLE)
+            }
+            BinaryOp::BitXor => {
+                let v = blk.xor(I32, left_i32, &ri);
+                blk.sitofp(I32, &v, DOUBLE)
+            }
+            BinaryOp::Shl => {
+                let count = blk.and(I32, &ri, "31");
+                let v = blk.shl(I32, left_i32, &count);
+                blk.sitofp(I32, &v, DOUBLE)
+            }
+            BinaryOp::Shr => {
+                let count = blk.and(I32, &ri, "31");
+                let v = blk.ashr(I32, left_i32, &count);
+                blk.sitofp(I32, &v, DOUBLE)
+            }
+            BinaryOp::UShr => {
+                let count = blk.and(I32, &ri, "31");
+                let v = blk.lshr(I32, left_i32, &count);
+                blk.uitofp(I32, &v, DOUBLE)
+            }
+            _ => unreachable!("bitwise operators only"),
+        }
+    };
+    let fast_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
+
+    ctx.current_block = slow_idx;
+    crate::expr::emit_versioned_loop_callback_deopt(ctx);
+    let left_number = ctx.block().sitofp(I32, left_i32, DOUBLE);
+    let slow_val = ctx.block().call(
+        DOUBLE,
+        bigint_dynamic_helper(op),
+        &[(DOUBLE, &left_number), (DOUBLE, right)],
+    );
+    let slow_end = ctx.block().label.clone();
+    ctx.block().br(&merge_label);
+
+    ctx.current_block = merge_idx;
+    ctx.block()
+        .phi(DOUBLE, &[(&fast_val, &fast_end), (&slow_val, &slow_end)])
+}
+
 /// `|v| < 2^63` as an `i1`: the bitwise operators' guard (#10511).
 ///
 /// One ordered compare answers both questions the numeric arm needs. Every

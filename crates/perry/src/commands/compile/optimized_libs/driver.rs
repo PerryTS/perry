@@ -364,6 +364,8 @@ fn prebuilt_installs(
         auto_optimized_cross_features(ctx, features, cli_features)
             .iter()
             .filter_map(|f| f.strip_prefix("perry-runtime/"))
+            // Only the wasm link leaves these out; a native binary keeps them.
+            .chain(["byte-dispatch", "promise-api", "native-globals"])
             .map(str::to_string)
             .collect(),
     );

@@ -671,6 +671,37 @@ fn lower_dynamic_compare_bits(
 /// Hand a relational compare's `i1` to the branch that requested it
 /// (`truthy_call_result_requested`, `lower_expr_with_truthy`), keyed by the
 /// boxed result's SSA name.
+/// `l <op> r` on two evaluated JS values, as a boxed Boolean: two plain
+/// Numbers compare inline, everything else through the operator's runtime
+/// helper (the generic semantics: ToPrimitive, strings, BigInts).
+pub(super) fn lower_js_values(ctx: &mut FnCtx<'_>, op: CompareOp, l: &str, r: &str) -> String {
+    let (pred, helper, takes_bits) = match op {
+        CompareOp::Lt => ("olt", "js_rel_lt", false),
+        CompareOp::Le => ("ole", "js_rel_le", false),
+        CompareOp::Gt => ("ogt", "js_rel_gt", false),
+        CompareOp::Ge => ("oge", "js_rel_ge", false),
+        CompareOp::Eq | CompareOp::Ne => ("oeq", "js_eq", true),
+        CompareOp::LooseEq | CompareOp::LooseNe => ("oeq", "js_loose_eq", true),
+    };
+    let (bits, bit) = lower_dynamic_compare_bits(ctx, l, r, pred, helper, takes_bits);
+    if !matches!(op, CompareOp::Ne | CompareOp::LooseNe) {
+        let boxed = ctx.block().bitcast_i64_to_double(&bits);
+        publish_branch_bit(ctx, &boxed, bit);
+        return boxed;
+    }
+    let blk = ctx.block();
+    let is_true = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_TRUE_I64);
+    let inverted = blk.xor(I1, &is_true, "true");
+    let tagged = blk.select(
+        I1,
+        &inverted,
+        I64,
+        crate::nanbox::TAG_TRUE_I64,
+        crate::nanbox::TAG_FALSE_I64,
+    );
+    blk.bitcast_i64_to_double(&tagged)
+}
+
 fn publish_branch_bit(ctx: &mut FnCtx<'_>, boxed: &str, bit: Option<String>) {
     if let Some(bit) = bit {
         ctx.pending_truthy_call_result = Some((boxed.to_string(), bit));

@@ -48,6 +48,79 @@ async function drainHostTurns(guest, page) {
     } while (guest.js_event_loop_host_driven());
 }
 
+// `declare function` imports. Each word is a NaN-boxed value; strings, arrays and
+// objects cross as copies, and a host object stays here behind a handle.
+function createFfiImports(names, getGuest) {
+    const view = new DataView(new ArrayBuffer(8));
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
+    const handles = [null], ids = new Map();
+    const constants = [undefined, undefined, null, false, true];
+    // In the order of the runtime's `ERROR_KIND_*`.
+    const errors = [Error, TypeError, RangeError, ReferenceError, SyntaxError];
+
+    // Makes what the host threw catchable by the program.
+    function raise(error) {
+        // The program's own exceptions, its exit and a trap pass through.
+        if (error instanceof Exit || error instanceof WebAssembly.Exception
+            || error instanceof WebAssembly.RuntimeError) throw error;
+        const isError = error instanceof Error;
+        const kind = isError ? Math.max(0, errors.findLastIndex(type => error instanceof type)) : -1;
+        getGuest().perry_web_ffi_throw(kind, encode(isError ? error.message : error));
+    }
+
+    function text(word) {
+        const packed = getGuest().perry_web_ffi_text(word);
+        const bytes = new Uint8Array(getGuest().memory.buffer, Number(BigInt.asUintN(32, packed >> 32n)), Number(BigInt.asUintN(32, packed)));
+        return decoder.decode(bytes);
+    }
+
+    function decode(signed) {
+        const word = BigInt.asUintN(64, signed);
+        const tag = Number(word >> 48n), low = Number(BigInt.asUintN(32, word));
+        switch (tag) {
+            case 0x7FFC: return constants[low];
+            case 0x7FFE: return low | 0;
+            case 0x7FF9: case 0x7FFF: return text(word);
+            case 0x7FFD: { const json = text(word); return json ? JSON.parse(json) : undefined; }
+            case 0x7FFB: return handles[low];
+            case 0x7FFA: throw new TypeError("web-runtime: a declare function cannot take a bigint");
+            default: view.setBigUint64(0, word); return view.getFloat64(0);
+        }
+    }
+
+    function encode(value) {
+        switch (typeof value) {
+            case "number":
+                if (Number.isNaN(value)) return 0x7FF8000000000000n;
+                view.setFloat64(0, value);
+                return view.getBigUint64(0);
+            case "undefined": return 0x7FFC000000000001n;
+            case "boolean": return value ? 0x7FFC000000000004n : 0x7FFC000000000003n;
+            case "string": {
+                const bytes = encoder.encode(value);
+                const at = getGuest().perry_web_ffi_reserve(bytes.length) >>> 0;
+                new Uint8Array(getGuest().memory.buffer, at, bytes.length).set(bytes);
+                return getGuest().perry_web_ffi_string();
+            }
+            case "bigint": throw new TypeError("web-runtime: a declare function cannot return a bigint");
+        }
+        if (value === null) return 0x7FFC000000000002n;
+        if (!ids.has(value)) ids.set(value, handles.push(value) - 1);
+        return 0x7FFB000000000000n | BigInt(ids.get(value));
+    }
+
+    // As a native link needs the symbol, a call needs the function: there is no stub.
+    return Object.fromEntries(names.map(name => [name, (...words) => {
+        try {
+            const call = globalThis.__ffiImports?.[name];
+            if (typeof call !== "function") throw new TypeError("web-runtime: __ffiImports." + name + " is not a function");
+            return encode(call(...words.map(decode)));
+        } catch (error) {
+            raise(error);
+        }
+    }]));
+}
+
 async function run() {
     if (!WebAssembly.Suspending || !WebAssembly.promising) {
         throw new Error("web-runtime requires WebAssembly JavaScript Promise Integration (JSPI).");
@@ -193,15 +266,21 @@ async function run() {
     }
     const dom = browser && typeof createPerryDomSession === "function"
         ? createPerryDomSession(() => instance.exports, page) : null;
+    const declared = [];
     for (const imp of WebAssembly.Module.imports(module)) {
         if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
+        if (imp.module === "ffi") {
+            declared.push(imp.name);
+            continue;
+        }
         if (imp.module !== "wasi_snapshot_preview1") {
             throw new Error("Unsupported web-runtime import: " + imp.module + "." + imp.name);
         }
         if (!Object.hasOwn(wasi, imp.name)) wasi[imp.name] = () => NOSYS;
     }
     try {
-        instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env });
+        const ffi = createFfiImports(declared, () => instance.exports);
+        instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ffi });
         // Preview 1 has no working directory and libc starts at "/".
         // crt1 calls the constructors itself, so wasm-ld wraps no export in
         // them: chdir and malloc run bare, and libc finds preopens on demand.

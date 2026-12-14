@@ -1,5 +1,5 @@
 //! `perry/ui` camera preview over `getUserMedia`; the browser asks permission.
-use super::dom::Dom;
+use super::dom::{element, Dom};
 use super::Host;
 use crate::web_state::{self, Callback, Control};
 use crate::{closure, gc, value};
@@ -47,7 +47,7 @@ fn action(node: i64, action: i32) {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_camera_create() -> i64 {
-    let node = Dom::element("video");
+    let node = element("video", &[]);
     for attribute in ["autoplay", "muted", "playsinline"] {
         Dom::set_attribute(node, attribute, b"");
     }

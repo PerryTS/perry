@@ -1,7 +1,7 @@
 //! `perry/ui` Canvas and `loadImage` over the browser's 2D context, which keeps
 //! the drawing and its state as HTML canvas does.
-use super::dom::{rgba, Dom};
-use super::{with_text, Host};
+use super::dom::{element, rgba, Dom};
+use super::{copy, with_text, Host};
 use crate::object::js_object_get_field_by_name_f64;
 use crate::{gc, promise, string, value, StringHeader};
 use std::cell::RefCell;
@@ -84,7 +84,7 @@ fn draw(node: i64, name: &str, args: &[f64]) {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_canvas_create(width: f64, height: f64) -> i64 {
-    let node = Dom::element("canvas");
+    let node = element("canvas", &[]);
     Dom::set_property(node, "width", width);
     Dom::set_property(node, "height", height);
     Dom::set_style(node, "width", &format!("{width}px"));
@@ -278,17 +278,12 @@ pub extern "C" fn perry_ui_canvas_set_font(node: i64, spec: i64) {
 /// The resolved promise of `{ width, height, ready }`, or a rejected one.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_load_image(url: i64) -> i64 {
-    let mut bytes = Vec::new();
-    {
-        let scope = gc::RuntimeHandleScope::new();
-        let url = scope.root_string_ptr(url as *const StringHeader);
-        with_text(&url, |url| bytes.extend_from_slice(url));
-    }
+    let bytes = copy(url);
     let known = IMAGES.with(|all| all.borrow().get(&bytes).copied());
     let (node, width, height) = match known {
         Some(image) => image,
         None => {
-            let node = Dom::element("img");
+            let node = element("img", &[]);
             // SAFETY: the URL is an owned copy, so nothing moves while suspended.
             if unsafe { perry_dom_load_image(node as i32, bytes.as_ptr(), bytes.len()) } == 0 {
                 let message = b"loadImage: the image could not be loaded";

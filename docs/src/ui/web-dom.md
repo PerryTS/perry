@@ -94,9 +94,34 @@ It also implements [events](events.md) and the clipboard:
   nothing: a page cannot hear keys while another application has the keyboard.
 - `onKeyDown`, `onKeyUp`, `onAppKeyDown`, `onAppKeyUp`, `focus`, `blur`,
   `isKeyDown` and `currentModifiers`. Focus is logical and only routes keys.
-- `clipboardWrite` and `clipboardRead`. The read waits for the browser and
-  returns `undefined` when it is refused, or without a user gesture or a granted
-  permission. WebKit refuses reads from event callbacks.
+- `clipboardWrite` and `clipboardRead`. The read waits for the browser. A read
+  refused for lack of a user gesture or permission (WebKit refuses reads from
+  event callbacks) returns `undefined`, as a native read without text does.
+
+It also implements menus, windows, [dialogs](dialogs.md), the app lifecycle
+and the router, with the shared semantics where `--target web` differs:
+
+- `menuCreate`, `menuAddItem`, `menuAddItemWithShortcut`, `menuAddSeparator`,
+  `menuAddSubmenu`, `menuClear`, `menuBarCreate`, `menuBarAddMenu`,
+  `menuBarAttach` and `widgetSetContextMenu`. A menu opens from the bar or on
+  right-click, and a shortcut fires its item. `menuAddStandardAction` adds a
+  disabled item: a page cannot send a platform selector.
+- `toolbarCreate`, `toolbarAddItem` and `toolbarAttach`, which puts the toolbar
+  in the given window, or above the app when the handle is not a window.
+- `Window` and its methods. A window is a floating panel, hidden until `show()`.
+- `alert` and `alertWithButtons` open an in-page dialog with the given buttons.
+  `sheetCreate`, `sheetPresent` and `sheetDismiss` show the body modally.
+- `openFileDialog` and `openFolderDialog` pass the picked file's or folder's
+  name, `openFileDialogData` a file's name and contents. `saveFileDialog` asks for a name
+  with the browser's prompt. Each passes an empty string on cancel.
+- `onActivate` runs at startup and when the page becomes visible again, `onTerminate` as it
+  goes away, and `appSetTimer` repeats.
+- `Link`, `routerNavigate`, `routerOnChange` and `routerCurrentPath` over the
+  browser's history.
+- `textfieldGetString` and `textfieldSetString`.
+
+The window options of `App`, `appSetMinSize` and `appSetMaxSize` do nothing:
+the browser owns the frame. So do the `tray*` calls.
 
 The shared source is
 `crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
@@ -127,9 +152,9 @@ separately. Rust owns State and sends updated text through
 
 ## DOM primitives
 
-web-runtime writes its Rust widgets to the DOM through these imports. Only
-`perry_dom_get_property`, `perry_dom_clipboard_read`, `perry_dom_load_image` and
-`perry_dom_camera_sample` return a value:
+web-runtime writes its Rust widgets to the DOM through these imports. The calls
+listed below the table, and `perry_dom_get_property`, `perry_dom_load_image` and
+`perry_dom_camera_sample`, return a value:
 
 | Import | Effect |
 |---|---|
@@ -145,7 +170,7 @@ web-runtime writes its Rust widgets to the DOM through these imports. Only
 | `perry_dom_animate(node, name, from, to, seconds)` | Transitions a style from its current value, or `from` when unset. |
 | `perry_dom_scroll_into_view(node)`, `perry_dom_toast(text)` | Scrolls to an element; queues a toast. |
 | `perry_dom_on(node, event, listener)` | Adds a pointer, submit or focus listener. |
-| `perry_dom_on_shortcut(key, modifiers, listener)` | Listens for one key combination on the document. |
+| `perry_dom_on_shortcut(key, modifiers, listener, node)` | Listens for one key combination on the document; silent once `node`, a menu item, is cleared. |
 | `perry_dom_on_keys(listener)` | Passes every key event of the document as text. |
 | `perry_dom_focus(node, focus)` | Focuses or blurs; node 0 blurs the focused element. |
 | `perry_dom_clipboard_write(text)` | Writes the clipboard. |
@@ -155,11 +180,20 @@ web-runtime writes its Rust widgets to the DOM through these imports. Only
 | `perry_dom_on_pick(node, listener)` | Passes clicks in `data-perry-pick` elements and up and down arrow keys as text. |
 | `perry_dom_camera(node, action)`, `perry_dom_camera_sample(node, x, y)` | Stops, starts, pauses or resumes a `getUserMedia` stream; reads one pixel of it. |
 | `perry_dom_on_tap(node, listener)` | Passes the normalized position of each click as text. |
+| `perry_dom_mount(node, top)` | Attaches a node above the app's root, or at the end of the page. |
+| `perry_dom_modal(node, state)` | Closes (0), opens (1) or removes (2) a `<dialog>`. |
+| `perry_dom_popup(anchor, popover, mode)` | Opens a popover from a click or a context menu. |
+| `perry_dom_pick_file(accept, data, listener)` | Opens the file picker. |
+| `perry_dom_push_url(url)` | Adds a history entry. |
+| `perry_dom_every(milliseconds, listener)` | Calls the listener repeatedly. |
+| `perry_dom_on_route(listener)`, `perry_dom_link(node, href, listener)` | Reports back, forward and link navigation. |
 
 `perry_dom_clipboard_read()` suspends the guest, lends the text through
 `perry_web_input_reserve` and returns its length, or -1.
+`perry_dom_value(node)`, `perry_dom_prompt(message, initial)` and
+`perry_dom_location()` lend their text the same way.
 
-`node`, `kind`, `event` and `listener` are i32. `tag`, `key`, `text`, `name` and `value` are each
+`node`, `kind`, `event`, `listener`, `state`, `mode` and flags are i32. `tag`, `key`, `text`, `name`, `value`, `url`, `href` and `accept` are each
 a `(ptr, len)` pair naming UTF-8 bytes in guest memory, copied during the call.
 Rust also builds stacks and appends nodes with the `perry_ui_vstack_create`,
 `perry_ui_hstack_create` and `perry_ui_widget_add_child` imports. Rust allocates

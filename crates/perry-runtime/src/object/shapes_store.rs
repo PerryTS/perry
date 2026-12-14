@@ -636,6 +636,67 @@ impl ShapeRecord {
         record
     }
 
+    /// R-STATIC-BAND S1: [`Self::plain_seed_template`] with the key-list
+    /// facts of a plain non-empty image list already derived
+    /// (`refresh_key_list_facts(&ListFacts::PLAIN)`), indexed by whether
+    /// every key has its inline slot (`count <= live`, the one input of
+    /// those facts a plain seed varies: `EF_SLOTS`). Every other key-list
+    /// fact is a function of the PLAIN facts, the kind, the prototype and the
+    /// summary only (a non-empty list below 2^28 keys), so an agent derives
+    /// the pair once and [`Self::with_plain_row`] stamps each seed's own
+    /// fields on a copy of one.
+    pub(super) fn plain_seed_list_templates() -> [ShapeRecord; 2] {
+        [0, 1].map(|live| {
+            let mut record = Self::plain_seed_template();
+            // A one-key list: the refreshes read the facts and the counts,
+            // not the keys (a plain list keeps no slots of its own).
+            record.keys = 1;
+            record.logical_key_count = 1;
+            record.live_inline_slot_count = live;
+            record.refresh_key_list_facts(&ListFacts::PLAIN);
+            record.keys = 0;
+            record.logical_key_count = 0;
+            record.live_inline_slot_count = 0;
+            record.position_bound = 0;
+            record
+        })
+    }
+
+    /// R-STATIC-BAND S1: `plain_seed_list_templates()[(count <= live) as
+    /// usize]` carrying one imaged seed (the arguments of [`Self::with_seed_row`]). The positional
+    /// bound of a PLAIN list record is `min(count, live)`: an ordinary
+    /// layout, generation 0, no hole, a keys array, summary 0, and a plain
+    /// list keeps no slots of its own. Equal to [`Self::with_seed_row`] field
+    /// for field (asserted in debug builds and by
+    /// `template_and_row_are_the_written_record`).
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    pub(super) fn with_plain_row(
+        mut self,
+        keys: u64,
+        count: u32,
+        live: u32,
+        rep: u64,
+        node: u32,
+        id: ShapeId,
+        word: LayoutWord,
+        colour_mask: [u64; 2],
+        colour_store_mask: [u64; 2],
+    ) -> ShapeRecord {
+        debug_assert!(count != 0 && count < 1 << 28 && keys != 0);
+        self.keys = keys;
+        self.logical_key_count = count;
+        self.live_inline_slot_count = live;
+        self.rep = rep;
+        self.set_keys_node(node);
+        self.shape_id = id;
+        self.layout_word = word;
+        self.position_bound = count.min(live);
+        self.colour_mask = colour_mask;
+        self.colour_store_mask = colour_store_mask;
+        self
+    }
+
     /// SEEDLINK S3: [`Self::plain_seed_template`] carrying one imaged seed:
     /// its image list `keys` (proved plain, `ListFacts::PLAIN`) on `node`,
     /// `count` keys, `live` inline slots, `rep`, the static `id` and `word`

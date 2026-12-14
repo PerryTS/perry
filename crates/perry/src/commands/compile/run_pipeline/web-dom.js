@@ -10,7 +10,7 @@ function callWasmClosure(callback, ...args) {
 // The shared font-weight conversion uses the legacy runtime's Math alias.
 const __Math = Math;
 
-function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }) {
+function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
@@ -139,6 +139,25 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
         invoke();
       });
     },
+    // A focused node loses focus to a press or a focus elsewhere, not to hiding.
+    (element, invoke) => {
+      let held = false;
+      element.addEventListener("focus", () => held = true);
+      for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
+        const inside = element.contains(event.target);
+        if (held && !inside && element.checkVisibility()) invoke();
+        held = inside;
+      }, true);
+    },
+    // A native app is active once launched.
+    (_, invoke) => {
+      invoke();
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) invoke();
+      });
+    },
+    // Queued callbacks cannot run while the page unloads: the session calls it.
+    (_, invoke) => onTerminate(invoke.id),
   ];
 
   // A Rust slice of f64, valid only during the import.
@@ -239,6 +258,12 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
 
   // Perry's modifier bits.
   const modifiers = event => event.metaKey | event.shiftKey << 1 | event.altKey << 2 | event.ctrlKey << 3;
+
+  // A route is `location.pathname + search + hash`.
+  const route = () => location.pathname + location.search + location.hash;
+  const pushRoute = url => {
+    if (url.href !== location.href) history.pushState(null, "", url.href);
+  };
 
   // perry-dispatch's Text, textSetString and widgetAddChild take raw Str
   // pointers and Widget handles. Native lowering expands App and stacks
@@ -401,14 +426,135 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onRun }
       showToast(readSlice(text, length));
     },
     perry_dom_on(node, event, listener) {
-      const element = uiGet(node);
+      const element = node ? uiGet(node) : document;
       if (element) domEvents[event](element, listen(listener, "Event"));
     },
-    perry_dom_on_shortcut(key, length, modifiers, listener) {
+    perry_dom_mount(node, top) {
+      const element = uiGet(node);
+      if (!element) return;
+      // Outside the root, which `App` empties.
+      if (top) document.body.insertBefore(element, uiGetRoot());
+      else document.body.appendChild(element);
+    },
+    perry_dom_modal(node, state) {
+      const element = uiGet(node);
+      if (!element) return;
+      if (state === 1) {
+        if (element.open) return;
+        // Only the app closes it: Escape would leave its callback unanswered.
+        element.oncancel = event => event.preventDefault();
+        element.showModal();
+        return;
+      }
+      element.close();
+      if (state === 2) {
+        element.remove();
+        // The node and everything inside it: nothing reaches them again.
+        for (const [handle, child] of uiHandles) if (element.contains(child)) uiHandles.delete(handle);
+      }
+    },
+    perry_dom_popup(anchor, popover, mode) {
+      const from = uiGet(anchor), popup = uiGet(popover);
+      if (!from || !popup) return;
+      from.addEventListener(mode === 1 ? "contextmenu" : "click", event => {
+        event.preventDefault();
+        if (!popup.isConnected) document.body.appendChild(popup);
+        const box = from.getBoundingClientRect();
+        const [x, y] = mode === 1 ? [event.clientX, event.clientY]
+          : mode === 2 ? [box.right, box.top] : [box.left, box.bottom];
+        popup.style.left = `${x}px`;
+        popup.style.top = `${y}px`;
+        // Releasing the button that asked for the menu would light-dismiss it.
+        if (mode === 1 && event.buttons) {
+          addEventListener("pointerup", () => setTimeout(() => popup.showPopover()), { once: true });
+        } else popup.showPopover();
+      });
+      popup.addEventListener("click", event => {
+        if (event.target.closest("[data-perry-item]")) popup.hidePopover();
+      });
+    },
+    perry_dom_every(milliseconds, listener) {
+      const invoke = listen(listener, "Timer");
+      setInterval(() => invoke(), milliseconds);
+    },
+    perry_dom_value(node) {
+      return lend(uiGet(node)?.value ?? "");
+    },
+    perry_dom_prompt(message, messageLength, initial, initialLength) {
+      const answer = prompt(readSlice(message, messageLength), readSlice(initial, initialLength));
+      return answer === null ? -1 : lend(answer);
+    },
+    perry_dom_pick_file(accept, length, mode, listener) {
+      const invoke = listen(listener, "FileDialog");
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = readSlice(accept, length);
+      input.webkitdirectory = mode === 2;
+      input.style.display = "none";
+      const picked = () => {
+        const file = input.files?.[0];
+        input.remove();
+        if (mode === 2) return invoke(file?.webkitRelativePath.split("/")[0] ?? "");
+        if (mode === 0) return invoke(file?.name ?? "");
+        if (!file) return invoke("\0");
+        const reader = new FileReader();
+        reader.onload = () => invoke(`${file.name}\0${reader.result}`);
+        reader.onerror = () => invoke(`${file.name}\0`);
+        reader.readAsDataURL(file);
+      };
+      input.addEventListener("change", picked);
+      input.addEventListener("cancel", picked);
+      // Some browsers ignore click() on a detached file input.
+      document.body.appendChild(input);
+      input.click();
+    },
+    perry_dom_location() {
+      return lend(route());
+    },
+    perry_dom_push_url(url, length) {
+      pushRoute(new URL(readSlice(url, length), location.href));
+    },
+    perry_dom_on_route(listener) {
+      const invoke = listen(listener, "Router");
+      addEventListener("popstate", () => invoke(""));
+    },
+    perry_dom_link(node, href, length, listener) {
+      const invoke = listen(listener, "Link");
+      const link = uiGet(node), target = readSlice(href, length);
+      if (!link) return;
+      // A `javascript:` href would run script on a click; native ignores it too.
+      let scheme;
+      try { scheme = new URL(target, location.href).protocol; } catch {}
+      if (scheme === "javascript:") return;
+      link.setAttribute("href", target);
+      link.addEventListener("click", event => {
+        if (event.defaultPrevented || event.button !== 0
+            || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        let url;
+        try { url = new URL(link.href, location.href); } catch { return; }
+        // Opaque origins (file:, mailto:, data:) all read "null", so they compare equal.
+        if (!/^https?:$/.test(url.protocol) || url.origin !== location.origin) return;
+        // The browser scrolls to a fragment of this page and fires popstate itself.
+        if (url.href.includes("#") && url.pathname === location.pathname
+            && url.search === location.search) return;
+        try { pushRoute(url); } catch { return; }
+        event.preventDefault();
+        invoke("");
+      });
+    },
+    perry_dom_on_shortcut(key, length, modifiers, listener, node) {
+      const item = node ? uiGet(node) : null;
       const name = readSlice(key, length).toLowerCase();
       const invoke = listen(listener, "Shortcut");
       const primary = modifiers & 1;
-      document.addEventListener("keydown", event => {
+      document.addEventListener("keydown", function heard(event) {
+        if (item) {
+          // A cleared item has no parent, and one in a cleared submenu is under no menu.
+          if (!item.parentNode) return document.removeEventListener("keydown", heard);
+          let top = item;
+          while (top.parentElement) top = top.parentElement;
+          if (!item.isConnected && !top.hasAttribute("popover")) return;
+        }
         // Exactly these modifiers, as a native menu accelerator matches.
         if (event.key.toLowerCase() !== name
             || event.metaKey !== Boolean(primary && appleKeys)
