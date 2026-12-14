@@ -1,0 +1,1 @@
+perry/ui (iOS, tvOS, visionOS, Android): widgets created while a `ForEach` row renders are released with the row, so re-renders no longer grow memory without bound. A released widget handle reaches nothing and is never handed to a later widget.
