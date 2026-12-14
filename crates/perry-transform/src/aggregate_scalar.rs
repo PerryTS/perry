@@ -20,7 +20,6 @@
 use std::collections::{HashMap, HashSet};
 
 use perry_hir::types::{LocalId, Type};
-use perry_hir::walker::stmt_for_each_child;
 use perry_hir::{Export, Expr, Function, Module, Stmt};
 
 const MAX_SCALAR_AGGREGATE_LEN: usize = 8;
@@ -1356,9 +1355,41 @@ fn collect_aliases(
                 }
             }
         }
-        stmt_for_each_child(stmt, &mut |child| {
-            collect_aliases(std::slice::from_ref(child), array_id, len, aliases)
-        });
+        match stmt {
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_aliases(then_branch, array_id, len, aliases);
+                if let Some(else_branch) = else_branch {
+                    collect_aliases(else_branch, array_id, len, aliases);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } | Stmt::For { body, .. } => {
+                collect_aliases(body, array_id, len, aliases);
+            }
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                collect_aliases(body, array_id, len, aliases);
+                if let Some(catch) = catch {
+                    collect_aliases(&catch.body, array_id, len, aliases);
+                }
+                if let Some(finally) = finally {
+                    collect_aliases(finally, array_id, len, aliases);
+                }
+            }
+            Stmt::Switch { cases, .. } => {
+                for case in cases {
+                    collect_aliases(&case.body, array_id, len, aliases);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
