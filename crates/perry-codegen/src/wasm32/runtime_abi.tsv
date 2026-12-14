@@ -5424,6 +5424,7 @@ perry_geisterhand_registry_count	usize
 perry_geisterhand_request_screenshot	ptr	ptr
 perry_geisterhand_request_tree	ptr	ptr
 perry_geisterhand_request_value	ptr	i64,ptr
+perry_get_device_idiom	i64	
 perry_has_work	i32s	
 perry_host_browser_constructor_install_v1	bool	ptr,ptr
 perry_host_codegen_install_v1	bool	ptr
@@ -5601,19 +5602,105 @@ perry_shape_dir_cell	ptr
 perry_store_or_put	f64	ptr,i64,i64,i64,f64,i32s
 perry_string_header_abi_revision	i32u	
 perry_stub_warn_ffi	void	ptr,ptr,ptr
+perry_system_audio_get_level	f64	
+perry_system_audio_get_peak	f64	
+perry_system_audio_get_waveform	f64	f64
+perry_system_audio_start	i64	
+perry_system_audio_stop	void	
+perry_system_get_app_icon	i64	i64
+perry_system_get_device_model	i64	
+perry_system_get_locale	i64	
+perry_system_haptic_play	void	i64
+perry_system_is_dark_mode	i64	
+perry_system_keychain_delete	void	i64
+perry_system_keychain_get	f64	i64
+perry_system_keychain_save	void	i64,i64
+perry_system_notification_cancel	void	i64
+perry_system_notification_on_background_receive	void	f64
+perry_system_notification_on_receive	void	f64
+perry_system_notification_on_tap	void	f64
+perry_system_notification_register_remote	void	f64
+perry_system_notification_send	void	i64,i64
+perry_system_open_url	void	i64
+perry_system_preferences_get	f64	i64
+perry_system_preferences_set	void	i64,f64
+perry_system_share_url	void	i64,i64
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
+perry_ui_add_keyboard_shortcut	void	i64,f64,f64
+perry_ui_alert	void	i64,i64,f64,f64
+perry_ui_alert_simple	void	i64,i64
+perry_ui_app_on_activate	void	f64
+perry_ui_app_on_terminate	void	f64
+perry_ui_app_set_icon	void	i64
+perry_ui_app_set_on_key_down	void	f64
+perry_ui_app_set_on_key_up	void	f64
+perry_ui_app_set_timer	void	i64,f64,f64
+perry_ui_blur_widget	void	i64
 perry_ui_button_create	i64	i64,f64
 perry_ui_button_set_bordered	void	i64,f64
+perry_ui_button_set_content_tint_color	void	i64,f64,f64,f64,f64
+perry_ui_button_set_dynamic_content_tint_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_button_set_image	void	i64,i64,f64
+perry_ui_button_set_image_position	void	i64,i64
+perry_ui_button_set_text_color	void	i64,f64,f64,f64,f64
+perry_ui_button_set_title	void	i64,i64
+perry_ui_clipboard_read	f64	
+perry_ui_clipboard_write	void	i64
+perry_ui_current_modifiers	i64	
+perry_ui_focus_widget	void	i64
+perry_ui_for_each_init	void	i64,i64,f64
+perry_ui_frame_split_add_child	void	i64,i64
+perry_ui_frame_split_create	i64	f64
+perry_ui_hstack_create_with_insets	i64	f64,f64,f64,f64,f64
+perry_ui_image_create_file	i64	i64
 perry_ui_image_create_symbol	i64	i64
+perry_ui_image_set_size	void	i64,f64,f64
+perry_ui_image_set_tint	void	i64,f64,f64,f64,f64
+perry_ui_is_key_down	i64	f64
+perry_ui_lazyvstack_create	i64	f64,f64
+perry_ui_lazyvstack_update	void	i64,i64
+perry_ui_link_create	i64	i64,i64
+perry_ui_menu_add_item	void	i64,i64,f64
+perry_ui_menu_add_item_with_shortcut	void	i64,i64,i64,f64
+perry_ui_menu_add_separator	void	i64
+perry_ui_menu_add_standard_action	void	i64,i64,i64,i64
+perry_ui_menu_add_submenu	void	i64,i64,i64
+perry_ui_menu_clear	void	i64
+perry_ui_menu_create	i64	
+perry_ui_menubar_add_menu	void	i64,i64,i64
+perry_ui_menubar_attach	void	i64
+perry_ui_menubar_create	i64	
+perry_ui_navstack_create	i64	
+perry_ui_navstack_pop	void	i64
+perry_ui_navstack_push	void	i64,i64,i64
+perry_ui_open_file_dialog	void	f64
+perry_ui_open_file_dialog_data	void	i64,f64
+perry_ui_open_folder_dialog	void	f64
 perry_ui_picker_add_item	void	i64,i64
 perry_ui_picker_create	i64	f64
 perry_ui_progressview_create	i64	
+perry_ui_register_global_hotkey	void	i64,f64,f64
+perry_ui_router_current_path	i64	
+perry_ui_router_navigate	void	i64
+perry_ui_router_on_change	void	f64
+perry_ui_save_file_dialog	void	f64,i64,i64
 perry_ui_scrollview_create	i64	
+perry_ui_scrollview_get_offset	f64	i64
+perry_ui_scrollview_scroll_to	void	i64,f64,f64
 perry_ui_scrollview_set_child	void	i64,i64
+perry_ui_scrollview_set_offset	void	i64,f64,f64
 perry_ui_section_create	i64	i64
 perry_ui_securefield_create	i64	i64,f64
+perry_ui_sheet_create	i64	i64,f64,f64
+perry_ui_sheet_dismiss	void	i64
+perry_ui_sheet_present	void	i64
 perry_ui_slider_create	i64	f64,f64,f64
+perry_ui_splitview_add_child	void	i64,i64
+perry_ui_splitview_create	i64	
+perry_ui_stack_set_alignment	void	i64,f64
+perry_ui_stack_set_detaches_hidden	void	i64,i64
+perry_ui_stack_set_distribution	void	i64,f64
 perry_ui_state_bind_text_numeric	void	i64,i64,i64,i64
 perry_ui_state_bind_textfield	void	i64,i64
 perry_ui_state_bind_visibility	void	i64,i64,i64
@@ -5621,13 +5708,69 @@ perry_ui_state_create	i64	f64
 perry_ui_state_get	f64	i64
 perry_ui_state_on_change	void	i64,f64
 perry_ui_state_set	void	i64,f64
+perry_ui_text_create_with_id	i64	i64,i64
 perry_ui_text_set_decoration	void	i64,i64
+perry_ui_text_set_dynamic_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_text_set_letter_spacing	void	i64,f64
+perry_ui_text_set_line_height	void	i64,f64
+perry_ui_text_set_number_of_lines	void	i64,i64
+perry_ui_text_set_selectable	void	i64,f64
+perry_ui_text_set_text_alignment	void	i64,i64
+perry_ui_text_set_wraps	void	i64,f64
 perry_ui_textarea_create	i64	i64,f64
+perry_ui_textfield_blur_all	void	
 perry_ui_textfield_create	i64	i64,f64
+perry_ui_textfield_focus	void	i64
+perry_ui_textfield_get_string	i64	i64
+perry_ui_textfield_set_background_color	void	i64,f64,f64,f64,f64
+perry_ui_textfield_set_borderless	void	i64,f64
+perry_ui_textfield_set_font_size	void	i64,f64
+perry_ui_textfield_set_on_focus	void	i64,f64
+perry_ui_textfield_set_on_submit	void	i64,f64
+perry_ui_textfield_set_string	void	i64,i64
+perry_ui_textfield_set_text_color	void	i64,f64,f64,f64,f64
 perry_ui_toggle_create	i64	i64,f64
+perry_ui_toolbar_add_item	void	i64,i64,i64,f64
+perry_ui_toolbar_attach	void	i64,i64
+perry_ui_toolbar_create	i64	
+perry_ui_tray_attach_menu	void	i64,i64
+perry_ui_tray_create	i64	i64
+perry_ui_tray_destroy	void	i64
+perry_ui_tray_on_click	void	i64,f64
+perry_ui_tray_set_icon	void	i64,i64
+perry_ui_tray_set_tooltip	void	i64,i64
+perry_ui_vstack_create_with_insets	i64	f64,f64,f64,f64,f64
+perry_ui_widget_add_child_at	void	i64,i64,f64
+perry_ui_widget_add_overlay	void	i64,i64
+perry_ui_widget_animate_opacity	void	i64,f64,f64
+perry_ui_widget_animate_position	void	i64,f64,f64,f64
+perry_ui_widget_clear_children	void	i64
+perry_ui_widget_match_parent_height	void	i64
+perry_ui_widget_match_parent_width	void	i64
+perry_ui_widget_remove_child	void	i64,i64
+perry_ui_widget_reorder_child	void	i64,f64,f64
+perry_ui_widget_set_accessibility_label	void	i64,i64
 perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_context_menu	void	i64,i64
+perry_ui_widget_set_control_size	void	i64,i64
+perry_ui_widget_set_dynamic_background_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_dynamic_border_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64
 perry_ui_widget_set_height	void	i64,f64
+perry_ui_widget_set_hugging	void	i64,f64
+perry_ui_widget_set_on_click	void	i64,f64
+perry_ui_widget_set_on_double_click	void	i64,f64
+perry_ui_widget_set_on_hover	void	i64,f64
+perry_ui_widget_set_on_key_down	void	i64,f64
+perry_ui_widget_set_on_key_up	void	i64,f64
+perry_ui_widget_set_overlay_frame	void	i64,f64,f64,f64,f64
 perry_ui_widget_set_width	void	i64,f64
+perry_ui_window_close	void	i64
+perry_ui_window_create	i64	i64,f64,f64
+perry_ui_window_hide	void	i64
+perry_ui_window_on_focus_lost	void	i64,f64
+perry_ui_window_set_body	void	i64,i64
+perry_ui_window_set_size	void	i64,f64,f64
+perry_ui_window_show	void	i64
 perry_ui_zstack_create	i64	
 perry_update_notify_startup	void	ptr,i32s
 perry_updater_check_headers	ptr	f64
@@ -5671,8 +5814,11 @@ perry_web_callback_invoke	i32s	i32s
 perry_web_callback_retain	i32s	f64
 perry_web_control_invoke	i32s	i32s,f64
 perry_web_dispose	void	
+perry_web_foreach_register	void	f64,i64,f64
 perry_web_input_reserve	ptr	usize
 perry_web_loop_turn	f64	
+perry_web_navstack_register_route	void	f64,f64,i64
+perry_web_show_toast	void	f64
 perry_web_state_release	i32s	i64
 perry_web_text_invoke	i32s	i32s
 perry_wpfacts_check_call	ptr	f64,i64,i64

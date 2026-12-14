@@ -240,6 +240,15 @@ pub fn set_text_str(handle: i64, text: &str) {
     {
         if let Some(hwnd) = super::get_hwnd(handle) {
             let wide = to_wide(text);
+            // Equal text would still repaint and relayout the whole window.
+            let current_len = unsafe { GetWindowTextLengthW(hwnd) } as usize;
+            if current_len + 1 == wide.len() {
+                let mut current = vec![0u16; wide.len()];
+                unsafe { GetWindowTextW(hwnd, &mut current) };
+                if current == wide {
+                    return;
+                }
+            }
             unsafe {
                 let _ = SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr()));
                 // Repaint explicitly — our STATICs are styled via

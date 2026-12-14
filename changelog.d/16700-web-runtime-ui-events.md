@@ -1,0 +1,1 @@
+- web-runtime: `perry/ui` click, hover, double-click, text field focus and submit, keyboard shortcuts, key events and clipboard now link and run. Shortcut modifier `1` is Ctrl outside Apple platforms, and `clipboardRead` returns the clipboard text when the browser allows the read.

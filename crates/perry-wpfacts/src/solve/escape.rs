@@ -1819,6 +1819,31 @@ impl Model {
         if kind == Hard::E6SetPrototypeOf && matches!(self.toks[t as usize], TokKind::ObjectProto) {
             return;
         }
+        // R-FREEZE-OBJPROTO: freeze, seal and preventExtensions write no
+        // value and add or remove no key (SetIntegrityLevel, ECMA-262 7.3.15;
+        // OrdinaryPreventExtensions 10.1.4.1): `Object.prototype` keeps every
+        // key and value it has, and no read changes. What changes is that
+        // later writes fail: a store onto it (a TypeError in strict code)
+        // and, by OrdinarySet (10.1.9.2 step 2.a), a [[Set]] on an object
+        // that inherits a data key it owns, which then creates no own key.
+        // A failed write writes less than the may-sets hold; the one
+        // must-fact a write makes, the key a [[Set]] creates, leaves the
+        // definite keys (`objproto_frozen_sets_fail`). So no HARD mark: no
+        // field of it is seeded and its templates keep their chain.
+        if matches!(
+            kind,
+            Hard::E8Freeze | Hard::E8Seal | Hard::E8PreventExtensions
+        ) && matches!(self.toks[t as usize], TokKind::ObjectProto)
+        {
+            if let Some(s) = self.shared_of(t) {
+                self.note_shared(SharedWrite::Hard(s, kind));
+            }
+            if self.objproto_frozen.is_none() {
+                self.objproto_frozen = Some((kind, reason));
+                self.objproto_frozen_sets_fail();
+            }
+            return;
+        }
         // DECISIONS 217: another unit's lookups see a HARD shared object.
         if let Some(s) = self.shared_of(t) {
             self.note_shared(SharedWrite::Hard(s, kind));
@@ -1910,6 +1935,74 @@ impl Model {
         for s in self.wide_sites(t) {
             self.mark_hard_as(s, kind, reason, seed);
         }
+    }
+
+    /// R-FREEZE-OBJPROTO: once `Object.prototype` may be frozen, sealed or
+    /// non-extensible, a [[Set]] of a data key it owns (its intrinsic
+    /// methods and `constructor`; it gets no other key, the runtime refuses
+    /// every add there, DEC 250) fails on an object that inherits the key
+    /// (OrdinarySet, ECMA-262 10.1.9.2 step 2.a: the key is non-writable):
+    /// silently in sloppy code, with a TypeError a handler may catch in
+    /// strict code. Either way it creates no own key, so a key a
+    /// construction makes by [[Set]] is no longer sure to be present: it
+    /// leaves the template's definite keys (`definite`, rule I's
+    /// `inert_definite`), and the reads and birth values that took it as
+    /// present get `undefined` and walk the chain, as for a later accessor
+    /// key (`add_accessor_atom`). A key a birth store defines (a class
+    /// field, a literal's key: CreateDataProperty) no prototype refuses.
+    fn objproto_frozen_sets_fail(&mut self) {
+        let mut hit = Vec::new();
+        for tm in 0..self.tmpls.len() as TmplId {
+            let tpl = &self.tmpls[tm as usize];
+            let keep = |v: &[Atom]| -> Vec<Atom> {
+                v.iter().copied().filter(|&a| !self.objproto_set_fails(tm, a)).collect()
+            };
+            let (definite, inert) = (keep(&tpl.definite), keep(&tpl.inert_definite));
+            if definite.len() == tpl.definite.len() && inert.len() == tpl.inert_definite.len() {
+                continue;
+            }
+            let tpl = &mut self.tmpls[tm as usize];
+            tpl.definite = definite;
+            tpl.inert_definite = inert;
+            hit.push(tm);
+        }
+        for &tm in &hit {
+            self.flush_present_reads(tm);
+        }
+        if !hit.is_empty() {
+            for (tm, b, v) in std::mem::take(&mut self.inert_births) {
+                if self.inert_sure(tm, b) {
+                    self.inert_births.push((tm, b, v));
+                } else {
+                    self.add_prim(v, prim::UNDEF);
+                }
+            }
+        }
+    }
+
+    /// R-FREEZE-OBJPROTO: with `Object.prototype` maybe frozen, a [[Set]]
+    /// of key `a` on an instance of `tm` may fail and create no own key
+    /// (`objproto_frozen_sets_fail`): `a` is a data key it owns, `tm` is
+    /// a class or constructor function whose construction makes keys by
+    /// [[Set]] (`this.k = v`), and no birth store of `tm` defines `a` (a
+    /// class field: CreateDataProperty, which no prototype refuses; a
+    /// literal's or a realm birth's keys are all defined).
+    pub(crate) fn objproto_set_fails(&self, tm: TmplId, a: Atom) -> bool {
+        let key = &self.atoms[a as usize];
+        self.objproto_frozen.is_some()
+            && matches!(
+                self.tmpls[tm as usize].kind,
+                TmplKind::Class {
+                    literal_shape: false,
+                    ..
+                } | TmplKind::FnInst { .. }
+            )
+            && key != "__proto__"
+            && !crate::builtins::object_proto_lacks(key)
+            && !self
+                .writers
+                .get(&(tm, a))
+                .is_some_and(|w| w.ctor.iter().any(|&s| self.stores[s as usize].birth))
     }
 
     /// Redefining can install accessors or values: the fields of HARD `t`

@@ -154,24 +154,24 @@ pub(super) fn before_collection() {
     }
 }
 
-static NOTE_RECLAIM_REASON: Hook<fn(&'static str)> = Hook::empty();
+/// Feeds only the `[gc-log]` line, so it is a direct call under the log flag
+/// (PERRY_GC_LOG needs no diagnostics install).
 pub(super) fn note_reclaim_reason(why: &'static str) {
-    match NOTE_RECLAIM_REASON.get() {
-        Some(f) => f(why),
-        None => (),
+    if super::telemetry::gc_log_enabled() {
+        super::telemetry::note_old_reclaim_why(why);
     }
 }
 
-static COLLECTION_LOG: Hook<fn(bool, GcTriggerKind, u64, u64)> = Hook::empty();
+/// The per-collection `[gc-log]` line: a direct call under the log flag, not
+/// a hook, so PERRY_GC_LOG works without the diagnostics install.
 pub(super) fn collection_log(
     full: bool,
     trigger: GcTriggerKind,
     freed_bytes: u64,
     elapsed_us: u64,
 ) {
-    match COLLECTION_LOG.get() {
-        Some(f) => f(full, trigger, freed_bytes, elapsed_us),
-        None => (),
+    if super::telemetry::gc_log_enabled() {
+        super::telemetry::log_collection(full, trigger, freed_bytes, elapsed_us);
     }
 }
 
@@ -204,11 +204,8 @@ pub(super) fn end_charge(
     }
 }
 
-static LOG_BURST_BOUNDARY: Hook<fn(&'static str)> = Hook::empty();
 pub(super) fn log_burst_boundary(arm: &'static str) {
-    if let Some(log) = LOG_BURST_BOUNDARY.get() {
-        log(arm);
-    }
+    super::allocation_pacing::report_burst_boundary(arm);
 }
 
 // LIFE G1 (`wpfacts_check/life.rs`): a copied minor reached a young object
@@ -301,7 +298,6 @@ pub(crate) fn install_life(reached: fn(usize, usize), before: fn(), after: fn())
 /// acts only when its knob is on, and none of them selects the collector
 /// body: that is [`install_collector`].
 pub(crate) fn install() {
-    LOG_BURST_BOUNDARY.set(super::allocation_pacing::report_burst_boundary);
     SITE_TRIGGER_DECISION.set(super::diag_sites::trigger_decision);
     SITE_SET_FULL_SITE.set(super::diag_sites::set_full_site);
     SITE_TAKE_FULL_SITE.set(super::diag_sites::take_full_site);
@@ -319,8 +315,6 @@ pub(crate) fn install() {
     super::roots::install_verify_walker();
     START_TRACE.set(GcCycleTrace::new);
     BEFORE_COLLECTION.set(super::verify::verify_array_hole_tails_at_collection);
-    NOTE_RECLAIM_REASON.set(super::telemetry::note_old_reclaim_why);
-    COLLECTION_LOG.set(super::telemetry::log_collection);
     EMIT_TRACE.set(emit_trace_impl);
     BEGIN_CHARGE.set(begin_charge_impl);
     END_CHARGE.set(super::diag_sites::ChargeProbe::end);

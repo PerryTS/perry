@@ -52,7 +52,7 @@ pub(crate) fn trace_async_suspend(inner: *const Promise) {
     TRACE_ASYNC_AWAITED.with(|s| s.borrow_mut().insert(inner as usize));
     eprintln!(
         "[ASYNC-SUSP #{id} P={inner:p}]\n{}",
-        std::backtrace::Backtrace::force_capture()
+        crate::diagnostic_backtrace()
     );
 }
 

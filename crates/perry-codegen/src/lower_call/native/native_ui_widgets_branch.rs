@@ -130,13 +130,15 @@
             return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
         }
         let msg_d = lower_expr(ctx, &args[0])?;
-        ctx.pending_declares.push((
-            "perry_arkts_show_toast".to_string(),
-            crate::types::VOID,
-            vec![DOUBLE],
-        ));
+        let toast = if crate::target_layout::wasm32_lowering(ctx.target_triple) {
+            "perry_web_show_toast"
+        } else {
+            "perry_arkts_show_toast"
+        };
+        ctx.pending_declares
+            .push((toast.to_string(), crate::types::VOID, vec![DOUBLE]));
         let blk = ctx.block();
-        blk.call_void("perry_arkts_show_toast", &[(DOUBLE, &msg_d)]);
+        blk.call_void(toast, &[(DOUBLE, &msg_d)]);
         return Ok(double_literal(f64::from_bits(0x7FFC_0000_0000_0001)));
     }
 
@@ -256,13 +258,18 @@
         let name_d = arg_values[1].clone();
         let body_d = arg_values[2].clone();
         let body_i64 = unbox_to_i64(ctx.block(), &body_d);
+        let register = if crate::target_layout::wasm32_lowering(ctx.target_triple) {
+            "perry_web_navstack_register_route"
+        } else {
+            "js_navstack_register_route"
+        };
         ctx.pending_declares.push((
-            "js_navstack_register_route".to_string(),
+            register.to_string(),
             crate::types::VOID,
             vec![DOUBLE, DOUBLE, I64],
         ));
         ctx.block().call_void(
-            "js_navstack_register_route",
+            register,
             &[(DOUBLE, &synth_id_d), (DOUBLE, &name_d), (I64, &body_i64)],
         );
         // Return the body handle (already NaN-boxed) so the rewrite can

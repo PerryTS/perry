@@ -682,6 +682,16 @@ pub(crate) fn execute_promise_executor(
     executor_is_closure: bool,
     general_callable: bool,
 ) -> *mut Promise {
+    let run = super::api_hooks::EXECUTE_EXECUTOR.installed();
+    run(promise, executor, executor_is_closure, general_callable)
+}
+
+pub(super) fn execute_installed_executor(
+    promise: f64,
+    executor: f64,
+    executor_is_closure: bool,
+    general_callable: bool,
+) -> *mut Promise {
     let scope = crate::gc::RuntimeHandleScope::new();
     let ptr_of = |h: &crate::gc::RuntimeHandle<'_>| -> i64 {
         crate::value::js_nanbox_get_pointer(h.get_nanbox_f64())
@@ -804,6 +814,15 @@ fn take_already_resolved(guard: *mut crate::array::ArrayHeader) -> bool {
 /// Wire a resolve/reject closure pair to a promise with a shared
 /// `[[AlreadyResolved]]` guard. Returns `(resolve_closure, reject_closure)`.
 pub(super) fn make_resolving_functions(
+    promise: *mut Promise,
+) -> (
+    *mut crate::closure::ClosureHeader,
+    *mut crate::closure::ClosureHeader,
+) {
+    super::api_hooks::RESOLVING_FUNCTIONS.installed()(promise)
+}
+
+pub(super) fn make_installed_resolving_functions(
     promise: *mut Promise,
 ) -> (
     *mut crate::closure::ClosureHeader,

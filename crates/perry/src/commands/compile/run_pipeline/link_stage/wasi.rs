@@ -81,6 +81,7 @@ pub(super) fn link(
                     host: web_runtime,
                     event_loop: web_loop,
                     dom: web_loop && ctx.needs_ui,
+                    ffi: ctx.web_ffi,
                 },
                 &obj_paths,
                 &runtime_lib,

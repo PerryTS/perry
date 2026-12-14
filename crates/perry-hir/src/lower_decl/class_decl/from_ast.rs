@@ -105,10 +105,11 @@ pub(crate) fn lower_class_from_ast(
                     "events".to_string(),
                     "EventEmitterAsyncResource".to_string(),
                 )),
-                "AsyncLocalStorage" => {
-                    Some(("async_hooks".to_string(), "AsyncLocalStorage".to_string()))
+                export @ ("AsyncLocalStorage" | "AsyncResource")
+                    if binds_async_hooks_export(ctx, &parent_name, export) =>
+                {
+                    Some(("async_hooks".to_string(), export.to_string()))
                 }
-                "AsyncResource" => Some(("async_hooks".to_string(), "AsyncResource".to_string())),
                 // Issue #562: keep in lockstep with the parallel arm in
                 // `lower_class_decl` above.
                 "ReadableStream" => {

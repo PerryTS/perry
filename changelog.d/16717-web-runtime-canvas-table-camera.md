@@ -1,0 +1,1 @@
+`--target web-runtime` now supports the `perry/ui` Canvas (including `loadImage` and `drawImage`), Table and CameraView. `canvas.drawImage(...)` in its 3 and 5 argument forms now passes all nine runtime arguments, and converting a Rust-created widget handle to a string no longer reads out of bounds there.

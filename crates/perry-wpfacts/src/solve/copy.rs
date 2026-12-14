@@ -195,13 +195,17 @@ impl Model {
         let prim = self.nodes[a as usize].prim;
         let strs = self.nodes[a as usize].strs;
         let syms = self.nodes[a as usize].syms;
+        // `copy_coverage` reads the members only when both hold the same
+        // storage, and then only asks whether any would cross into `b`
+        // (order-free): storage order, no sort.
         let mut toks = self.bufs.pop().unwrap_or_default();
         toks.clear();
         if self.nodes[a as usize]
             .pts
             .same_storage(&self.nodes[b as usize].pts)
+            && !self.param_marker.is_empty()
         {
-            self.nodes[a as usize].pts.sorted_into(&mut toks);
+            self.nodes[a as usize].pts.members_into(&mut toks);
         }
         let covered = self.copy_coverage(a, b, Tokens::Slice(&toks)).0;
         self.bufs.push(toks);

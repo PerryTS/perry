@@ -12,6 +12,17 @@
 pub const NO_NODE: u32 = u32::MAX;
 /// The permanent empty node, the trie root (`canonical_keys::ROOT_NODE`).
 pub const ROOT_NODE: u32 = 0;
+
+/// R-STATIC-BAND S1: the home-slot hash of a trie edge `(parent node,
+/// appended-slot hash)` in the open-addressed edge index (masked by the
+/// power-of-two capacity, linear probe). The driver places the band's edges
+/// with it; the runtime probes with it.
+#[inline]
+pub const fn edge_slot_hash(parent: u32, edge_hash: u64) -> u64 {
+    let x = edge_hash ^ (parent as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let x = (x ^ (x >> 31)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^ (x >> 29)
+}
 /// The default [[Prototype]] identity (`shapes::PROTO_ID_DEFAULT`): answered
 /// from the realm, never a word a record carries.
 pub const PROTO_ID_DEFAULT: u64 = 0;

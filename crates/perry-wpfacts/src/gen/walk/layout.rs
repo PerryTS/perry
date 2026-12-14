@@ -207,6 +207,11 @@ impl<'a> Gen<'a> {
                 .map_or(0, |p| self.m.tmpls[p as usize].definite.len());
             definite.truncate(n);
         }
+        // R-FREEZE-OBJPROTO: a key a [[Set]] may fail to create
+        // (`Model::objproto_set_fails`) is not definite; a freeze met before
+        // this birth is computed takes it out here, a later one in the solve.
+        definite.retain(|&a| !self.m.objproto_set_fails(tm, a));
+        inert_definite.retain(|&a| !self.m.objproto_set_fails(tm, a));
         reserved.retain(|a| !definite.contains(a));
         inert_definite.retain(|a| !definite.contains(a));
         if inert_definite.is_empty() {

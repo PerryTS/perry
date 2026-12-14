@@ -131,6 +131,7 @@ pub(crate) use array_error::{
     js_function_prototype_call_body, object_prototype_to_string_thunk,
     object_prototype_value_of_thunk,
 };
+pub(crate) use async_generator_state::install_async_generator_requests;
 pub(crate) use async_generator_state::is_async_generator_instance_value;
 pub use async_generator_state::js_async_generator_create;
 pub(crate) use bigint_promise::{

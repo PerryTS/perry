@@ -1,0 +1,1 @@
+- gc: a native payload birth replay that stamps a nursery newborn during an incremental full now logs the keys slot of the shape it stamps, so the sweep no longer frees keys arrays that the newborn still names.
