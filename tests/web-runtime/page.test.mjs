@@ -92,6 +92,8 @@ describe("perry/system", () => {
     const root = workspace();
     const local = compile(root, program("page-system.ts"));
     const quota = compile(root, program("page-quota.ts"));
+    const native = compile(root, program("page-native.ts"));
+    const preferences = compile(root, program("page-preferences.ts"));
     const docs = ["system/snippets.ts", "platforms/macos_system.ts"]
         .map(name => compile(root, join(repo, "docs/examples", name)));
 
@@ -111,8 +113,8 @@ describe("perry/system", () => {
     eachEngine(({ open }) => {
         test("is answered by the page", async t => {
             const { page } = await open(t, local, { init: record, context: { colorScheme: "dark" } });
-            const after = 'theme=[dark] size=string gone=[]\ndark=true idiom=desktop\n';
-            await until(page.printed, "theme=[] size=[] token=[]\n" + after);
+            const after = 'theme=[dark] size=number gone=[undefined]\ndark=true idiom=desktop\n';
+            await until(page.printed, "theme=[undefined] size=[undefined] token=[undefined]\n" + after);
             assert.equal(await exited(page), "0");
             assert.deepEqual(await page.evaluate(() => window.calls), [
                 ["open", "https://example.com/a", "_blank"],
@@ -124,9 +126,64 @@ describe("perry/system", () => {
             ]);
             await page.reload();
             await until(page.printed,
-                "theme=[] size=[] token=[]\n" + after + "theme=[dark] size=[14] token=[s3cr3t 🙂]\n" + after);
+                "theme=[undefined] size=[undefined] token=[undefined]\n" + after + "theme=[dark] size=[14] token=[s3cr3t 🙂]\n" + after);
             assert.deepEqual(await page.evaluate(() => ({ ...localStorage })),
-                { theme: "dark", size: "14", __pk_token: "s3cr3t 🙂" });
+                { theme: "dark", size: "\u0001n14", __pk_token: "s3cr3t 🙂" });
+        });
+
+        // What the native hosts return, one function per test.
+        const answers = async (t, options, prefix) => {
+            const { page } = await open(t, native, options);
+            await until(() => page.printed().includes("waveform "), true);
+            return { page, lines: page.printed().split("\n").filter(line => line.startsWith(prefix)) };
+        };
+
+        test("getLocale is the two-letter language", async t => {
+            const { lines } = await answers(t, { context: { locale: "fr-CA" } }, "locale ");
+            assert.deepEqual(lines, ["locale fr"]);
+        });
+
+        test("getDeviceModel is the model the browser names, or its platform", async t => {
+            const named = () => Object.defineProperty(navigator, "userAgentData", { value: {
+                platform: "Android", getHighEntropyValues: async () => ({ model: "Pixel 7" }),
+            } });
+            assert.deepEqual((await answers(t, { init: named }, "model ")).lines, ["model Pixel 7"]);
+            const unnamed = () => {
+                Object.defineProperty(navigator, "userAgentData", { value: undefined });
+                Object.defineProperty(navigator, "platform", { value: "iPhone" });
+            };
+            assert.deepEqual((await answers(t, { init: unnamed }, "model ")).lines, ["model iPhone"]);
+        });
+
+        test("preferencesGet keeps the stored type, or is undefined", async t => {
+            const { page, lines } = await answers(t, {}, "preference ");
+            assert.deepEqual(lines, ["preference undefined:undefined", "preference number:14.5",
+                "preference string:big", "preference number:3"]);
+            await page.reload();
+            await until(() => page.printed().split("\n").filter(line => line === "preference number:3").length, 3);
+        });
+
+        test("preferences keep one entry per key, and read the previous layout", async t => {
+            const { page } = await open(t, preferences, { init: () => localStorage.setItem("__pn_old", "7") });
+            await until(page.printed,
+                'old number:7\nsize number:3\n__pn_size string:"big"\nmarked string:"\\u0001n5"\n');
+        });
+
+        test("keychainGet is undefined for a missing key", async t => {
+            const { lines } = await answers(t, {}, "keychain ");
+            assert.deepEqual(lines, ["keychain undefined:undefined", "keychain string:"]);
+        });
+
+        test("audioGetLevel is a number while nothing records", async t => {
+            assert.deepEqual((await answers(t, {}, "level ")).lines, ["level number:0"]);
+        });
+
+        test("audioGetPeak is a number while nothing records", async t => {
+            assert.deepEqual((await answers(t, {}, "peak ")).lines, ["peak number:0"]);
+        });
+
+        test("audioGetWaveform is silence while nothing records", async t => {
+            assert.deepEqual((await answers(t, {}, "waveform ")).lines, ["waveform [0,0,0] 256"]);
         });
 
         test("reports a narrow touch screen as a phone", async t => {
@@ -139,7 +196,7 @@ describe("perry/system", () => {
         test("keeps storage usable after a full quota, and only the keychain is silent", async t => {
             const { page } = await open(t, quota);
             await until(page.printed,
-                "keychain threw=[] stored=[]\nQuotaExceededError\nQuotaExceededError\nafter=1 length=1\n");
+                "keychain threw=[] stored=[undefined]\nQuotaExceededError\nQuotaExceededError\nafter=1 length=1\n");
             assert.equal(await exited(page), "0");
         });
 

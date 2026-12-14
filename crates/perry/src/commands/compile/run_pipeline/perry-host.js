@@ -134,6 +134,7 @@ async function run() {
         .map(arg => new TextEncoder().encode(arg + "\0"));
     const decoders = [null, new TextDecoder(), new TextDecoder()];
     const page = browser ? createPageHost() : null;
+    await page?.ready;
     const environment = (page?.environment() ?? []).map(entry => new TextEncoder().encode(entry + "\0"));
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.
