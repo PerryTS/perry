@@ -216,6 +216,8 @@ pub(crate) fn route(why: &str) -> Option<Route> {
             || starts("super() outside a known class")
             || starts("method registered on an unresolved class")
             || starts("result of unmodeled HIR construct")
+            || starts("result of a WebAssembly construct")
+            || starts(crate::gen_expr::WASM_OPERAND)
         {
             Route::Unmodeled
         } else if w.contains("unknown function")
@@ -456,6 +458,8 @@ pub(crate) fn classify(origin: &str) -> Option<Unknown> {
             ReflectiveOperation
         } else if starts("result of unmodeled HIR construct")
             || starts(crate::gen_expr::UNMODELED_OPERAND)
+            || starts(crate::gen_expr::WASM_OPERAND)
+            || starts("result of a WebAssembly construct")
             || starts("untransformed yield")
             || starts("async/generator")
             || starts("literal chunk object outside its birth")

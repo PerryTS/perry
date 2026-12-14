@@ -516,7 +516,7 @@ impl<'a> Gen<'a> {
             | Expr::WebAssemblyModuleImports(..)
             | Expr::WebAssemblyModuleCustomSections { .. }
             | Expr::WebAssemblyInstantiate { .. }
-            | Expr::WebAssemblyCallExport { .. } => self.fail_closed(fx, e, "WebAssembly"),
+            | Expr::WebAssemblyCallExport { .. } => self.wasm_construct(fx, e),
             // Web helper algorithms live beside this exhaustive routing match.
             Expr::TextEncoderNew
             | Expr::TextDecoderNew { .. }

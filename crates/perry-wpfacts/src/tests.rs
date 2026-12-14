@@ -477,6 +477,7 @@ mod url_fresh;
 mod usound2;
 mod uuid_infix_keys;
 mod value_run_context;
+mod wasm_construct_writes_no_intrinsic;
 mod weakref1;
 mod weakref_deref;
 mod weakref_new;
