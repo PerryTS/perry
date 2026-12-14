@@ -8,6 +8,9 @@ use perry_hir::Expr;
 /// The sink reason of an unmodeled construct's operands (`Gen::fail_closed`).
 pub(crate) const UNMODELED_OPERAND: &str = "operand of unmodeled HIR construct";
 
+/// The sink reason of a WebAssembly construct's operands (`Gen::wasm_construct`).
+pub(crate) const WASM_OPERAND: &str = "operand of a WebAssembly construct";
+
 impl<'a> Gen<'a> {
     pub(crate) fn tmp(&mut self, what: &'static str) -> NodeId {
         let n = self.m.node_l(what);
@@ -96,6 +99,26 @@ impl<'a> Gen<'a> {
         }
         self.m
             .top_val(&format!("result of unmodeled HIR construct {name}"))
+    }
+
+    /// A WebAssembly JS API construct (`WebAssembly.compile`, `new
+    /// WebAssembly.Module`, `instantiate`, a module's `exports`, `imports`
+    /// and `customSections`, perry's `callExport`). It reads its operands:
+    /// the bytes, the module, and the import object's `[module][name]`
+    /// members (a getter there is program code); the module's code calls
+    /// the imported functions (WebAssembly JS API, "read the imports",
+    /// "instantiate the core of a WebAssembly module"). It writes no object,
+    /// so no member of an intrinsic either: unlike `fail_closed`, a builtin
+    /// prototype on an operand's chain is not written (`Model::escape`).
+    /// Every operand still escapes and the result is ⊤.
+    pub(crate) fn wasm_construct(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        let mut kids: Vec<&Expr> = Vec::new();
+        perry_hir::walker::walk_expr_children(e, &mut |c| kids.push(c));
+        for c in kids {
+            let v = self.expr(fx, c);
+            self.to_sink(v, WASM_OPERAND);
+        }
+        self.m.top_val("result of a WebAssembly construct")
     }
 
     pub(crate) fn load(&mut self, recv: NodeId, key: Key) -> NodeId {
