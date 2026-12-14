@@ -30,14 +30,17 @@ fn stop_blocks(src: &str) -> Vec<String> {
 /// A request handler the host calls (its runtime errors are the host's to
 /// report: `JSON.parse` of the URL may throw a SyntaxError) and signal
 /// listeners registered by name: no ⊤. (The response methods are the next
-/// slice: `end` is not declared yet.)
+/// slice: `end` is not declared yet.) The listeners exit rather than call
+/// `server.close()`: `close` is a declared native whose connection teardown
+/// has no effects declaration, so the server escapes through it; that is
+/// `close`'s own ⊤, not the registration's this test is about.
 const SIGNAL_SERVER: &str = r#"
     import * as http from "node:http";
     let last: any = null;
     const server: any = http.createServer((req: any, res: any) => {
         last = JSON.parse(req.url);
     });
-    function shutdown(): void { server.close(); }
+    function shutdown(): void { process.exit(0); }
     process.on("SIGTERM", () => shutdown());
     process.on("SIGINT", () => shutdown());
     server.listen(0);
@@ -198,4 +201,60 @@ fn a_message_listener_is_handed_a_structured_clone() {
             );
         }
     }
+}
+
+/// `process.emitWarning(w)` hands `w` itself to the `warning` listeners
+/// (env_misc.rs `js_process_emit_warning`), in the direct form and through
+/// the member's value: the listener's parameter holds the program's object,
+/// what it writes there is a value of the object's field, and nothing
+/// unknown runs.
+#[test]
+fn a_warning_listener_is_handed_the_programs_warning() {
+    for emit in [
+        "process.emitWarning(w);",
+        "const { emitWarning } = process; emitWarning(w);",
+    ] {
+        let src = format!(
+            r#"
+            class Notice extends Error {{ n: any = 1; }}
+            const w = new Notice("x");
+            process.on("warning", (e: any) => {{ e.n = "two"; }});
+            {emit}
+            setTimeout(() => console.log(w.n), 1);
+        "#
+        );
+        let stops = stop_blocks(&src);
+        assert!(stops.is_empty(), "{emit}: {stops:#?}");
+        let pf = facts(&src);
+        let n = field(tmpl(&pf, "Notice"), "n");
+        assert!(
+            !n.kind.top
+                && n.kind.prims & crate::model::prim::STR != 0
+                && n.kind.prims & crate::model::prim::NUM != 0,
+            "{emit}: {:?}\n{}",
+            n.kind,
+            pf.dump_text()
+        );
+    }
+}
+
+/// Only a `warning` listener (or one of a computed event) gets the warning:
+/// a signal listener's parameter does not hold it.
+#[test]
+fn a_signal_listener_is_handed_no_warning() {
+    let src = r#"
+        class Notice extends Error { n: any = 1; }
+        const w = new Notice("x");
+        process.on("SIGTERM", (e: any) => { e.n = "two"; });
+        process.emitWarning(w);
+        console.log(w.n);
+    "#;
+    let pf = facts(src);
+    let n = field(tmpl(&pf, "Notice"), "n");
+    assert!(
+        !n.kind.top && n.kind.prims & crate::model::prim::STR == 0,
+        "{:?}\n{}",
+        n.kind,
+        pf.dump_text()
+    );
 }

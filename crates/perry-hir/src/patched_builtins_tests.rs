@@ -836,3 +836,130 @@ fn global_process_stored_into_itself_is_not_a_write() {
         "{t:?}"
     );
 }
+
+/// The program's patch set installed, `f` run on this thread.
+fn with_installed<R>(src: &str, f: impl FnOnce() -> R) -> R {
+    set_patched_builtins(Arc::new(scan(src)));
+    let r = f();
+    clear_patched_builtins();
+    r
+}
+
+/// SYMGLOB1: a store into the global object under a symbol key (a `const`
+/// set by `Symbol.for(..)` / `Symbol(..)`, a well-known symbol) names no
+/// namespace: while no other site may replace `Symbol` or `Symbol.for`, it
+/// is no any-key store. undici `global.js` / `fetch/global.js`.
+#[test]
+fn symbol_keyed_global_store_is_no_any_key_store() {
+    for src in [
+        "const k = Symbol.for('undici.globalDispatcher.1'); (globalThis as any)[k] = {};",
+        "const k = Symbol.for('a'); Object.defineProperty(globalThis, k, { value: 1, configurable: true });",
+        "const k = Symbol.for('a'); Reflect.set(globalThis, k, 1);",
+        "const k = Symbol['for']('a'); const g: any = globalThis; g[k] = g[k] ?? {}; g[k].v = 1;",
+        "function f() { const k = Symbol.for('a'); delete (global as any)[k]; } f();",
+        "const k = Symbol('a'); (globalThis as any)[k] = 1;",
+        "Object.defineProperty(globalThis, Symbol.toStringTag, { value: 'x' });",
+        "export function get() { return (globalThis as any)[k]; } const k = Symbol.for('hoisted'); (globalThis as any)[k] = 1;",
+    ] {
+        let s = scan(src);
+        assert!(!s.contains(&pair(GLOBAL_ANY_KEY, ANY_MEMBER)), "{src}: {s:?}");
+        let (guarded, sym_for, timers) = with_installed(src, || {
+            (
+                namespace_call_guarded_by_scan(),
+                namespace_member_replaceable("Symbol", "for"),
+                global_function_patched("setTimeout"),
+            )
+        });
+        assert!(!guarded && !sym_for && !timers, "{src}: {s:?}");
+    }
+    // Only a `Symbol.for` key needs the other sites' answer.
+    assert!(
+        scan("const k = Symbol.for('a'); (globalThis as any)[k] = 1;")
+            .contains(&pair(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER))
+    );
+    assert!(!scan("const k = Symbol('a'); (globalThis as any)[k] = 1;")
+        .contains(&pair(GLOBAL_SYMBOL_FOR_KEY, ANY_MEMBER)));
+}
+
+#[cfg(not(feature = "native-frontend-host"))]
+/// SYMGLOB1: with only a `Symbol.for`-keyed global store, `Symbol.for(..)`
+/// is the intrinsic and namespace calls carry no guard.
+#[test]
+fn symbol_keyed_global_store_keeps_intrinsics_unguarded() {
+    let m = lower_with_patches(
+        "const k = Symbol.for('a'); (globalThis as any)[k] = 1;\n\
+         const r = Object.keys({ a: 1 });\nconst t = JSON.stringify(r);",
+    );
+    let k = init_of(&m, 0);
+    assert!(k.starts_with("SymbolFor("), "{k}");
+    for i in [1, 2] {
+        let e = init_of(&m, i);
+        assert!(!e.contains("NamespacePatched"), "{e}");
+    }
+}
+
+/// SYMGLOB1: a site that may replace `Symbol` or `Symbol.for` (or any other
+/// any-key global store) makes every `Symbol.for`-keyed store an any-key
+/// store again; a key that is not a symbol `const` stays one.
+#[test]
+fn symbol_keyed_global_store_counts_when_symbol_for_is_replaceable() {
+    const STORE: &str = "const k = Symbol.for('a'); (globalThis as any)[k] = 1;";
+    for other in [
+        "declare const s: string; (globalThis as any)[s] = 1;",
+        "(globalThis as any).Symbol = { for: (s: string) => s };",
+        "(globalThis as any)['Symbol'] = {};",
+        "(Symbol as any).for = (s: string) => s;",
+        "(Symbol as any) = {};",
+        "declare function take(x: any): void; take(Symbol);",
+    ] {
+        let src = format!("{STORE}\n{other}");
+        let guarded = with_installed(&src, || {
+            (
+                namespace_call_guarded_by_scan(),
+                namespace_member_replaceable("Object", "keys"),
+                global_function_patched("setTimeout"),
+            )
+        });
+        assert_eq!(guarded, (true, true, true), "{src}");
+    }
+    for src in [
+        "let k = Symbol.for('a'); (globalThis as any)[k] = 1;",
+        "var k = Symbol.for('a'); (globalThis as any)[k] = 1;",
+        "declare const a: string[]; const k = Symbol.for(...a); (globalThis as any)[k] = 1;",
+        "function f(Symbol: any) { const k = Symbol.for('Math'); (globalThis as any)[k] = 1; }",
+        "const k = Symbol.for('a'); function f(k: any) { (globalThis as any)[k] = 1; }",
+        "import { k } from './keys'; (globalThis as any)[k] = 1;",
+        "declare const o: any; const k = Symbol.for('a'); with (o) { (globalThis as any)[k] = 1; }",
+        "const k = (Symbol as any)?.for('a'); (globalThis as any)[k] = 1;",
+        "function f(Symbol: any) { Object.defineProperty(globalThis, Symbol.iterator, { value: 1 }); }",
+    ] {
+        let s = scan(src);
+        assert!(s.contains(&pair(GLOBAL_ANY_KEY, ANY_MEMBER)), "{src}: {s:?}");
+    }
+}
+
+/// A strict comparison with a namespace hands it on to no code (Babel's
+/// `typeof` helper: `o.constructor === Symbol`); a loose one may convert it
+/// (ToPrimitive calls its `valueOf`), an argument or an alias hands it on.
+#[test]
+fn strict_comparison_does_not_escape_a_namespace() {
+    for src in [
+        "declare const o: any; const t = o && o.constructor === Symbol && o !== Symbol.prototype;",
+        "declare const o: any; if (Math !== o) {}",
+        "declare const o: any; const t = (Symbol as any) === o.c;",
+    ] {
+        let s = scan(src);
+        assert!(!s.iter().any(|(ns, _)| ns == NS_ESCAPED), "{src}: {s:?}");
+    }
+    for (src, ns) in [
+        ("declare const o: any; const t = o == Symbol;", "Symbol"),
+        (
+            "declare function f(x: any): void; f(Symbol === Symbol ? Math : 0);",
+            "Math",
+        ),
+        ("const S: any = Symbol;", "Symbol"),
+    ] {
+        let s = scan(src);
+        assert!(s.contains(&pair(NS_ESCAPED, ns)), "{src}: {s:?}");
+    }
+}

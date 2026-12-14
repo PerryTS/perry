@@ -79,6 +79,8 @@ pub(crate) mod host_reflect_intrinsics;
 pub(crate) mod host_regexp_intrinsics;
 #[cfg(feature = "native-host-objects")]
 pub(crate) mod host_string_intrinsics;
+mod function_intrinsic;
+pub(crate) use function_intrinsic::ensure_function_intrinsics;
 mod object_intrinsic;
 pub(super) mod phase_rows;
 mod populate;
@@ -191,7 +193,8 @@ pub(crate) use generator_state::{
 pub use generator_state::{js_generator_create, js_generator_result, js_generator_set_slot};
 pub use install_static::js_promise_static_function_value;
 pub(crate) use install_static::{
-    builtin_species_getter_thunk, install_atomics_namespace_members,
+    builtin_species_getter_thunk, create_builtin_method, create_builtin_rest_method,
+    install_atomics_namespace_members,
     install_builtin_constructor_statics, install_builtin_species_accessor,
     install_constructor_static, install_noop_proto_methods, install_proto_method,
     install_proto_method_alias, install_proto_method_rest, install_proto_method_rest_with_captures,
@@ -212,14 +215,14 @@ pub(crate) use object_intrinsic::{
     object_prototype_intrinsic_bits,
 };
 pub(crate) use populate::{
-    birth_lazy_family, birth_unborn_family_of, default_prepare_stack_trace_func_ptr,
+    birth_lazy_family, birth_unborn_family_of, birth_without_realm_global, bind_without_realm_global, namespace_without_realm_global, default_prepare_stack_trace_func_ptr,
     populate_global_this_builtins, populate_realm_core, populate_realm_rest,
     is_unborn_lazy_constructor, scan_error_constructor_root_mut, unborn_declared_statics_of, RealmPhases,
     ERROR_CONSTRUCTOR_PTR,
 };
 pub(crate) use proto_methods::{
     install_builtin_well_known_symbol_method, install_builtin_well_known_symbol_value,
-    install_error_prototype_data_properties, populate_builtin_prototype_methods,
+    install_error_prototype_data_properties, populate_builtin_prototype_methods, RESTRICTED_ACCESS,
 };
 pub(crate) use typed_array::{
     ensure_typed_array_intrinsic, install_function_has_instance_symbol,

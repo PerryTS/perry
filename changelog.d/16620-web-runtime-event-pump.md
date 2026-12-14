@@ -1,0 +1,1 @@
+- `web-runtime`: queued DOM events drain in one pump instead of one per timer, so a burst of 200 Slider inputs settles in a few milliseconds instead of about a second (#16620).

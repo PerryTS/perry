@@ -1,0 +1,1 @@
+A `Response` member read on the result of `fetch(...)` (`r.json()`, `r.ok`, `r.status`, `r.headers.get(k)` and the rest) works when the global `fetch` was replaced by a function returning a plain object, as test stubs do: such a value now gets ordinary property access instead of the native Response path, which rejected it with "Invalid response handle".

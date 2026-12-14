@@ -615,6 +615,17 @@ pub(crate) fn read_with_atoms(
             } else {
                 0
             };
+            // `chain_image = ROW`: the layout carries the runtime's chain image
+            // row `ROW` (CHAINIMG); its descriptor names the row's symbol, so a
+            // program links the row exactly when it emits the layout.
+            let chain_image = if args.last().is_some_and(|clause| {
+                clause.len() == 3 && clause[0].text == "chain_image" && clause[1].text == "="
+            }) {
+                let clause = args.pop().unwrap();
+                Some(format!("perry_chain_image_{}", clause[2].text))
+            } else {
+                None
+            };
             let owners = if args.len() == 5 {
                 let clause = args.pop().unwrap();
                 if clause.len() < 4
@@ -772,6 +783,9 @@ pub(crate) fn read_with_atoms(
                 unreachable!()
             };
             fields.extend(defaults.clone());
+            if let Some(symbol) = chain_image {
+                fields.insert("chain_image".into(), string(symbol));
+            }
             if let Some(existing) = layouts.get_mut(name) {
                 if existing
                     .get("storage")

@@ -914,7 +914,9 @@ fn lower_call_inner(
                 })
             } else {
                 let callee = match expr.as_ref() {
-                    ast::Expr::Member(_) => callee,
+                    ast::Expr::Member(member) if !names_a_global_not_a_static(member, &callee) => {
+                        callee
+                    }
                     wrapped => Box::new(restore_builtin_static_receiver(ctx, wrapped, *callee)),
                 };
                 Ok(Expr::Call {
@@ -957,6 +959,19 @@ fn lower_call_inner(
 #[path = "borrowed_call.rs"]
 mod borrowed_call;
 use borrowed_call::borrowed_call_folds;
+
+/// `Ns.m(x)` whose `m` is no static function of `Ns` but is the name of a
+/// global (`Math.parseInt(x)`, `JSON.isNaN(x)`): the collapsed callee
+/// `PropertyGet { GlobalGet(0), m }` would read that global, so the call needs
+/// its receiver back (`[[Get]](Ns, "m")`, ECMA-262 13.3.6.1).
+fn names_a_global_not_a_static(member: &ast::MemberExpr, callee: &Expr) -> bool {
+    let (ast::Expr::Ident(ns), Expr::PropertyGet { property, .. }) = (member.obj.as_ref(), callee)
+    else {
+        return false;
+    };
+    crate::analysis::is_builtin_global_value_name(property)
+        && !crate::analysis::is_builtin_static_function_member(ns.sym.as_ref(), property)
+}
 
 /// The callee is a member expression, possibly under parens and TS-only
 /// wrappers (`(o.f)(x)`, `(o.f as any)(x)`, `o.f!(x)`, `o.f<T>(x)`), which

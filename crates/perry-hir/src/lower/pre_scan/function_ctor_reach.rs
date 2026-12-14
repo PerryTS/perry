@@ -46,10 +46,41 @@
 //!   is a sealed class of the module with a prototype method `eval` (or
 //!   `Function`): the callee is that program method, neither a direct eval
 //!   (the bare global `eval`, ECMA-262 IsDirectEval) nor a value that may be
-//!   %eval% (see [`sealed_methods`]; chess `standins/gl_rules.ts` `Cond`).
+//!   %eval% (see [`sealed_methods`]; chess `standins/gl_rules.ts` `Cond`);
+//! - `globalThis[k]` / `f[k]` where the key is a symbol for the whole run, so
+//!   never the string `"constructor"` ([`Scan::symbol_key`]): `Symbol.iterator`
+//!   and the other well-known symbols, or a `const` initialized by a direct
+//!   `Symbol(..)` / `Symbol.for(..)` call — exactly the reads and calls the
+//!   lowering folds to the symbol intrinsics (`WellKnownSymbol`, `SymbolNew`,
+//!   `SymbolFor`), so the binding holds what they produce. Where `k` is an
+//!   import binding it is no reach if the driver finds it bound to another
+//!   module's exported symbol const ([`symbol_exports`],
+//!   `eval_classifier::resolve_deferred_import_bindings`). A CommonJS
+//!   `const { k } = require(..)` reads a property of a mutable exports object
+//!   and stays a reach.
+//!
+//! By name already: `Function.call.bind(..)`, `Function.apply.call(..)` and
+//! the other `Function.{call,apply,bind}.{call,apply,bind}(..)` calls read
+//! `Function.prototype.call` (or `apply`, `bind`) and call it on their
+//! arguments: the constructor is never their receiver, so only the arguments
+//! are scanned (undici `webidl`'s `Function.call.bind(..)`).
+//!
+//! Also by name: a member access that cannot hand on the value it names is
+//! no reach, only its receiver and key are scanned ([`Scan::member_parts`]):
+//!
+//! - the target of a plain `=` store (`fn[k] = v`, `globalThis[k] = v`,
+//!   `this.eval = v`): [[Set]] never yields the old value, and the
+//!   assignment's value is its right side. A setter it may run receives the
+//!   receiver and the stored value, never the property's old value. Compound
+//!   and logical assignments (`+=`, `||=`, `??=`) and updates (`++`) read it
+//!   first, and destructuring targets are left as they are;
+//! - the operand of `typeof` and either side of `===` / `!==`: neither
+//!   converts its operand nor runs program code on it (`==`, `instanceof`
+//!   may: ToPrimitive, `Symbol.hasInstance`), and the result is a string or
+//!   a boolean.
 
 use std::collections::{HashMap, HashSet};
-use swc_common::{Globals, Mark, GLOBALS};
+use swc_common::{Globals, Mark, SyntaxContext, GLOBALS};
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitMutWith, VisitWith};
 
@@ -61,15 +92,17 @@ pub(crate) fn pre_scan_function_ctor_reach(ast_module: &ast::Module, path: &str)
     if crate::eval_classifier::function_ctor_reach_found() {
         return;
     }
+    let exports = symbol_exports(ast_module, symbol_for_lowers_to_intrinsic());
+    if !exports.is_empty() {
+        crate::eval_classifier::note_symbol_exports(path, exports);
+    }
     match module_reach(ast_module) {
         Reach::No => {}
         Reach::Yes => {
             crate::eval_classifier::note_dynamic_function_reachable();
             return;
         }
-        Reach::ImportReceivers(names) => {
-            crate::eval_classifier::defer_enum_member_receivers(path, names)
-        }
+        Reach::Deferred(deferred) => crate::eval_classifier::defer_import_bindings(path, deferred),
     }
     // Constant `Function`/`eval` source is compiled as program code
     // (get-intrinsic's `(async function () {}).constructor`), so its value
@@ -94,9 +127,182 @@ pub(crate) fn module_reaches_function_ctor_value(ast_module: &ast::Module) -> bo
 enum Reach {
     No,
     Yes,
-    /// Only `X.Function` reads on these import bindings: a reach unless each
-    /// is bound to another module's enum.
-    ImportReceivers(Vec<String>),
+    /// Only `X.Function` reads on import bindings `X` (a reach unless each is
+    /// bound to another module's enum) and `globalThis[k]` / `f[k]` reads with
+    /// import bindings `k` (a reach unless each is bound to another module's
+    /// symbol export).
+    Deferred(crate::eval_classifier::DeferredImports),
+}
+
+/// Is `Symbol.for` the builtin on every path? Not when program code may
+/// replace it ([`crate::patched_builtins::namespace_member_replaceable`]): the
+/// lowering calls the live member then (`try_patched_builtin_call`), and so
+/// may the generic arm of the facts lowering's pair. Outside a compile (unit
+/// tests) nothing is replaced.
+fn symbol_for_lowers_to_intrinsic() -> bool {
+    !crate::patched_builtins::namespace_member_replaceable("Symbol", "for")
+}
+
+/// A direct call of the global `Symbol` that the lowering folds to a symbol
+/// intrinsic: `Symbol(..)` (`SymbolNew`, `try_global_builtins`) or, when
+/// `symbol_for` holds, `Symbol.for(..)` / `Symbol['for'](..)` without a
+/// spread argument (`SymbolFor`). `is_global_symbol` decides that the callee
+/// name is the global `Symbol`, not a binding of the program.
+fn is_symbol_call(
+    e: &ast::Expr,
+    symbol_for: bool,
+    is_global_symbol: &dyn Fn(&ast::Ident) -> bool,
+) -> bool {
+    let ast::Expr::Call(call) = peel(e) else {
+        return false;
+    };
+    let ast::Callee::Expr(callee) = &call.callee else {
+        return false;
+    };
+    match peel(callee) {
+        ast::Expr::Ident(id) => id.sym.as_ref() == "Symbol" && is_global_symbol(id),
+        ast::Expr::Member(m) => {
+            symbol_for
+                && member_prop_name(m) == Some("for")
+                && call.args.iter().all(|a| a.spread.is_none())
+                && matches!(peel(&m.obj), ast::Expr::Ident(id)
+                    if id.sym.as_ref() == "Symbol" && is_global_symbol(id))
+        }
+        _ => false,
+    }
+}
+
+/// The names under which the module exports a symbol for the whole run: a
+/// module-scope `const` initialized by [`is_symbol_call`], exported by
+/// `export const k = Symbol(..)` or `export { k }` / `export { k as e }`.
+/// At module scope `Symbol` is the global unless the module itself declares
+/// or imports that name. A `const` never changes and an import binding of it
+/// cannot be assigned, so every importer reads that symbol.
+fn symbol_exports(ast_module: &ast::Module, symbol_for: bool) -> Vec<String> {
+    let mut declares_symbol = false;
+    // Module-scope `const` names: is the initializer a symbol call?
+    let mut symbol_consts: HashMap<String, bool> = HashMap::new();
+    // (local, exported) names.
+    let mut exported: Vec<(String, String)> = Vec::new();
+    for item in &ast_module.body {
+        let (decl, is_export) = match item {
+            ast::ModuleItem::Stmt(ast::Stmt::Decl(decl)) => (decl, false),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDecl(e)) => (&e.decl, true),
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::Import(i)) => {
+                for spec in &i.specifiers {
+                    let local = match spec {
+                        ast::ImportSpecifier::Named(n) => &n.local,
+                        ast::ImportSpecifier::Default(d) => &d.local,
+                        ast::ImportSpecifier::Namespace(n) => &n.local,
+                    };
+                    declares_symbol |= local.sym.as_ref() == "Symbol";
+                }
+                continue;
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::TsImportEquals(i)) => {
+                declares_symbol |= i.id.sym.as_ref() == "Symbol";
+                continue;
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportDefaultDecl(d)) => {
+                let ident = match &d.decl {
+                    ast::DefaultDecl::Fn(f) => f.ident.as_ref(),
+                    ast::DefaultDecl::Class(c) => c.ident.as_ref(),
+                    ast::DefaultDecl::TsInterfaceDecl(_) => None,
+                };
+                declares_symbol |= ident.is_some_and(|i| i.sym.as_ref() == "Symbol");
+                continue;
+            }
+            ast::ModuleItem::ModuleDecl(ast::ModuleDecl::ExportNamed(n)) if n.src.is_none() => {
+                for spec in &n.specifiers {
+                    let ast::ExportSpecifier::Named(ns) = spec else {
+                        continue;
+                    };
+                    let ast::ModuleExportName::Ident(orig) = &ns.orig else {
+                        continue;
+                    };
+                    let name = match &ns.exported {
+                        None => orig.sym.to_string(),
+                        Some(ast::ModuleExportName::Ident(e)) => e.sym.to_string(),
+                        Some(ast::ModuleExportName::Str(s)) => match s.value.as_str() {
+                            Some(v) => v.to_string(),
+                            None => continue,
+                        },
+                    };
+                    exported.push((orig.sym.to_string(), name));
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        match decl {
+            ast::Decl::Var(v) => {
+                for d in &v.decls {
+                    let mut ids: Vec<ast::Id> = Vec::new();
+                    collect_pat_ids(&d.name, &mut ids);
+                    declares_symbol |= ids.iter().any(|id| id.0.as_ref() == "Symbol");
+                    for id in &ids {
+                        if is_export {
+                            exported.push((id.0.to_string(), id.0.to_string()));
+                        }
+                    }
+                    if let (ast::VarDeclKind::Const, ast::Pat::Ident(b), Some(init)) =
+                        (v.kind, &d.name, &d.init)
+                    {
+                        symbol_consts.insert(
+                            b.id.sym.to_string(),
+                            is_symbol_call(init, symbol_for, &|_| true),
+                        );
+                    }
+                }
+            }
+            ast::Decl::Fn(f) => declares_symbol |= f.ident.sym.as_ref() == "Symbol",
+            ast::Decl::Class(c) => declares_symbol |= c.ident.sym.as_ref() == "Symbol",
+            ast::Decl::TsEnum(e) => declares_symbol |= e.id.sym.as_ref() == "Symbol",
+            ast::Decl::Using(u) => {
+                for d in &u.decls {
+                    let mut ids: Vec<ast::Id> = Vec::new();
+                    collect_pat_ids(&d.name, &mut ids);
+                    declares_symbol |= ids.iter().any(|id| id.0.as_ref() == "Symbol");
+                }
+            }
+            ast::Decl::TsModule(_) | ast::Decl::TsInterface(_) | ast::Decl::TsTypeAlias(_) => {}
+        }
+    }
+    if declares_symbol {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = exported
+        .into_iter()
+        .filter(|(local, _)| symbol_consts.get(local).copied().unwrap_or(false))
+        .map(|(_, name)| name)
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The binding identifiers a pattern declares.
+fn collect_pat_ids(pat: &ast::Pat, out: &mut Vec<ast::Id>) {
+    match pat {
+        ast::Pat::Ident(b) => out.push(b.id.to_id()),
+        ast::Pat::Array(a) => a
+            .elems
+            .iter()
+            .flatten()
+            .for_each(|p| collect_pat_ids(p, out)),
+        ast::Pat::Object(o) => {
+            for prop in &o.props {
+                match prop {
+                    ast::ObjectPatProp::KeyValue(kv) => collect_pat_ids(&kv.value, out),
+                    ast::ObjectPatProp::Assign(a) => out.push(a.key.id.to_id()),
+                    ast::ObjectPatProp::Rest(r) => collect_pat_ids(&r.arg, out),
+                }
+            }
+        }
+        ast::Pat::Rest(r) => collect_pat_ids(&r.arg, out),
+        ast::Pat::Assign(a) => collect_pat_ids(&a.left, out),
+        ast::Pat::Expr(_) | ast::Pat::Invalid(_) => {}
+    }
 }
 
 fn module_reach(ast_module: &ast::Module) -> Reach {
@@ -106,20 +312,44 @@ fn module_reach(ast_module: &ast::Module) -> Reach {
     // The walk by name found a reach: decide it with the bindings resolved.
     GLOBALS.set(&Globals::new(), || {
         let mut module = ast_module.clone();
+        let unresolved = Mark::new();
         module.visit_mut_with(&mut swc_ecma_transforms_base::resolver(
-            Mark::new(),
+            unresolved,
             Mark::new(),
             true,
         ));
         let mut scan = Scan {
             resolved: true,
+            unresolved: SyntaxContext::empty().apply_mark(unresolved),
+            symbol_for: symbol_for_lowers_to_intrinsic(),
             ..Scan::default()
         };
         module.visit_with(&mut scan);
         if scan.reached() {
             return Reach::Yes;
         }
-        let mut names = Vec::new();
+        let mut deferred = crate::eval_classifier::DeferredImports::default();
+        for (receiver, key) in &scan.keyed_reads {
+            // `with` may turn the key's name into a property of its object.
+            if !scan.has_with && scan.symbol_consts.contains(key) {
+                continue;
+            }
+            // `x[k]` on an identifier is a reach when `x` is a function.
+            if receiver
+                .as_ref()
+                .is_some_and(|r| !scan.function_names.contains(r))
+            {
+                continue;
+            }
+            if scan.has_with || !scan.import_ids.contains(key) {
+                return Reach::Yes;
+            }
+            let name = key.0.to_string();
+            if !deferred.symbol_keys.contains(&name) {
+                deferred.symbol_keys.push(name);
+            }
+        }
+        let names = &mut deferred.enum_receivers;
         for (c, name) in &scan.new_receivers {
             if !scan.class_method(c, name) {
                 return Reach::Yes;
@@ -137,10 +367,10 @@ fn module_reach(ast_module: &ast::Module) -> Reach {
                 names.push(name);
             }
         }
-        if names.is_empty() {
+        if deferred == crate::eval_classifier::DeferredImports::default() {
             Reach::No
         } else {
-            Reach::ImportReceivers(names)
+            Reach::Deferred(deferred)
         }
     })
 }
@@ -183,6 +413,21 @@ struct Scan {
     sealed: HashMap<ast::Id, HashSet<String>>,
     /// `export class C`.
     exported: HashSet<ast::Id>,
+    /// The syntax context of an identifier no binding of the module declares
+    /// (a global), in the resolved walk.
+    unresolved: SyntaxContext,
+    /// `Symbol.for(..)` lowers to the `SymbolFor` intrinsic
+    /// ([`symbol_for_lowers_to_intrinsic`]).
+    symbol_for: bool,
+    /// `const` bindings initialized by [`is_symbol_call`] (resolved walk).
+    symbol_consts: HashSet<ast::Id>,
+    /// `x[k]` reads that reach the constructor unless the key `k` holds a
+    /// symbol (resolved walk): (`Some(x)` for an identifier receiver, which
+    /// reaches only when `x` is a function; `None` for `globalThis`, `global`
+    /// or a function expression), `k`.
+    keyed_reads: Vec<(Option<ast::Id>, ast::Id)>,
+    /// A `with` statement: names inside may be properties of its object.
+    has_with: bool,
 }
 
 impl Scan {
@@ -239,10 +484,67 @@ impl Scan {
             && calls.iter().all(|m| methods.contains(*m))
     }
 
+    /// A member access that hands on no value (a plain store's target, the
+    /// operand of `typeof`, a side of `===` / `!==`; module docs): only its
+    /// receiver and computed key run code that may reach the constructor.
+    fn member_parts(&mut self, m: &ast::MemberExpr) {
+        m.obj.visit_with(self);
+        if let ast::MemberProp::Computed(c) = &m.prop {
+            c.expr.visit_with(self);
+        }
+    }
+
     /// The bare name of a member of an enclosing enum, inside its body.
     fn is_enum_member(&self, name: &str) -> bool {
         self.enum_members.last().is_some_and(|m| m.contains(name))
     }
+
+    /// `Symbol` here is the global, not a binding of the module (resolved
+    /// walk; the lowering's `shadows_unqualified_global("Symbol")`).
+    fn is_global_symbol(&self, id: &ast::Ident) -> bool {
+        self.resolved && id.ctxt == self.unresolved
+    }
+
+    /// What a computed key that is not a literal says about `"constructor"`
+    /// (resolved walk only; by name every such key may be it).
+    fn symbol_key(&self, key: &ast::Expr) -> SymbolKey {
+        if !self.resolved {
+            return SymbolKey::Unknown;
+        }
+        match peel(key) {
+            // `Symbol.iterator`: the lowering's `WellKnownSymbol` fold
+            // (`try_fold_symbol_well_known_member`).
+            ast::Expr::Member(m) => match (peel(&m.obj), &m.prop) {
+                (ast::Expr::Ident(s), ast::MemberProp::Ident(p))
+                    if s.sym.as_ref() == "Symbol"
+                        && self.is_global_symbol(s)
+                        && perry_abi::well_known_symbol_number(p.sym.as_ref()).is_some() =>
+                {
+                    SymbolKey::Symbol
+                }
+                _ => SymbolKey::Unknown,
+            },
+            ast::Expr::Ident(k) => SymbolKey::Binding(k.to_id()),
+            _ => SymbolKey::Unknown,
+        }
+    }
+}
+
+/// [`Scan::symbol_key`].
+enum SymbolKey {
+    /// A symbol, never `"constructor"`.
+    Symbol,
+    /// The binding's value: a symbol if it is a symbol const (decided after
+    /// the walk, since declarations hoist).
+    Binding(ast::Id),
+    Unknown,
+}
+
+/// `Function.call` / `Function.apply` / `Function.bind`.
+fn is_function_method(e: &ast::Expr) -> bool {
+    matches!(peel(e), ast::Expr::Member(m)
+        if is_ident(&m.obj, "Function")
+            && matches!(member_prop_name(m), Some("call" | "apply" | "bind")))
 }
 
 fn peel(mut e: &ast::Expr) -> &ast::Expr {
@@ -335,7 +637,12 @@ impl Visit for Scan {
                 || matches!(callee, ast::Expr::Member(m)
                     if is_ident(&m.obj, "Function")
                         && matches!(member_prop_name(m), Some("call" | "apply")));
-            if literal_ctor_call {
+            // `Function.call.bind(..)` and the like call
+            // `Function.prototype.call` (`apply`, `bind`) on the arguments.
+            let function_method_call = matches!(callee, ast::Expr::Member(m)
+                if is_function_method(&m.obj)
+                    && matches!(member_prop_name(m), Some("call" | "apply" | "bind")));
+            if literal_ctor_call || function_method_call {
                 call.args.visit_with(self);
                 return;
             }
@@ -413,15 +720,26 @@ impl Visit for Scan {
                 // The interpreter must be installed even when its spelling
                 // is computed; the class run-once boundary also consumes this
                 // existing deferred-code fact.
-                if is_ident(&m.obj, "globalThis")
+                let receiver = if is_ident(&m.obj, "globalThis")
                     || is_ident(&m.obj, "global")
                     || is_function_like(&m.obj)
                 {
-                    self.found = true;
+                    None
+                } else if let ast::Expr::Ident(id) = peel(&m.obj) {
+                    Some(id.to_id())
+                } else {
+                    // Not a receiver this rule looks at.
+                    m.visit_children_with(self);
                     return;
-                }
-                if let ast::Expr::Ident(id) = peel(&m.obj) {
-                    self.constructor_receivers.push(id.to_id());
+                };
+                match (self.symbol_key(&c.expr), receiver) {
+                    (SymbolKey::Symbol, _) => {}
+                    (SymbolKey::Binding(key), receiver) => self.keyed_reads.push((receiver, key)),
+                    (SymbolKey::Unknown, Some(id)) => self.constructor_receivers.push(id),
+                    (SymbolKey::Unknown, None) => {
+                        self.found = true;
+                        return;
+                    }
                 }
             }
         }
@@ -429,10 +747,15 @@ impl Visit for Scan {
     }
 
     fn visit_unary_expr(&mut self, u: &ast::UnaryExpr) {
-        if u.op == ast::UnaryOp::TypeOf
-            && (is_ident(&u.arg, "Function") || is_ident(&u.arg, "eval"))
-        {
-            return;
+        if u.op == ast::UnaryOp::TypeOf {
+            if is_ident(&u.arg, "Function") || is_ident(&u.arg, "eval") {
+                return;
+            }
+            // `typeof globalThis[name]`: the value is only typed.
+            if let ast::Expr::Member(m) = peel(&u.arg) {
+                self.member_parts(m);
+                return;
+            }
         }
         u.visit_children_with(self);
     }
@@ -446,8 +769,14 @@ impl Visit for Scan {
                 | ast::BinaryOp::EqEqEq
                 | ast::BinaryOp::NotEqEq
         ) {
+            let strict = matches!(b.op, ast::BinaryOp::EqEqEq | ast::BinaryOp::NotEqEq);
             for side in [&b.left, &b.right] {
                 if is_ident(side, "Function") {
+                    continue;
+                }
+                // `jsep[prop] === undefined`: strict equality only compares.
+                if let (true, ast::Expr::Member(m)) = (strict, peel(side)) {
+                    self.member_parts(m);
                     continue;
                 }
                 // `x.constructor === Y` compares the constructor, it does not
@@ -536,6 +865,32 @@ impl Visit for Scan {
         c.visit_children_with(self);
     }
 
+    fn visit_var_decl(&mut self, v: &ast::VarDecl) {
+        if self.resolved && v.kind == ast::VarDeclKind::Const {
+            let symbols: Vec<ast::Id> = v
+                .decls
+                .iter()
+                .filter_map(|d| match (&d.name, &d.init) {
+                    (ast::Pat::Ident(binding), Some(init))
+                        if is_symbol_call(init, self.symbol_for, &|id| {
+                            self.is_global_symbol(id)
+                        }) =>
+                    {
+                        Some(binding.id.to_id())
+                    }
+                    _ => None,
+                })
+                .collect();
+            self.symbol_consts.extend(symbols);
+        }
+        v.visit_children_with(self);
+    }
+
+    fn visit_with_stmt(&mut self, w: &ast::WithStmt) {
+        self.has_with = true;
+        w.visit_children_with(self);
+    }
+
     fn visit_var_declarator(&mut self, d: &ast::VarDeclarator) {
         if let (ast::Pat::Ident(binding), Some(init)) = (&d.name, &d.init) {
             if matches!(
@@ -574,6 +929,14 @@ impl Visit for Scan {
     fn visit_ts_type(&mut self, _: &ast::TsType) {}
 
     fn visit_assign_expr(&mut self, a: &ast::AssignExpr) {
+        // `createDebug[key] = env[key]`: a plain store names no value.
+        if let (ast::AssignOp::Assign, ast::AssignTarget::Simple(ast::SimpleAssignTarget::Member(m))) =
+            (a.op, &a.left)
+        {
+            self.member_parts(m);
+            a.right.visit_with(self);
+            return;
+        }
         if let ast::AssignTarget::Simple(ast::SimpleAssignTarget::Ident(binding)) = &a.left {
             match peel(&a.right) {
                 ast::Expr::Fn(_) | ast::Expr::Arrow(_) | ast::Expr::Class(_) => {
@@ -884,6 +1247,65 @@ mod tests {
         assert!(reaches("Function('a', (globalThis as any).Function);"));
     }
 
+    /// PRESCAN2: the Storage rungs' false triggers. A plain store's target, a
+    /// `typeof` operand and a `===` / `!==` side hand on no value.
+    #[test]
+    fn stores_typeof_and_strict_compares_hand_on_no_value() {
+        for source in [
+            // debug src/common.js, protobufjs src/common.js, wrappy, ws.
+            "function createDebug() {} declare const env: any; \
+             Object.keys(env).forEach(key => { createDebug[key] = env[key]; });",
+            "function common(name: string, json: any) { common[name] = json; }",
+            "function wrappy(fn: any) { Object.keys(fn).forEach(function (k) { wrapper[k] = fn[k]; }); \
+             return wrapper; function wrapper() {} }",
+            "declare const k: string; let w; w = function () {}; w[k] = !!k; w[k] = 1;",
+            "declare const k: string; globalThis[k] = 1; (global as any)[k] = 2; (() => 0)[k] = 3;",
+            "declare const k: string; function f() {} const g = f[k] = 1;",
+            // jose deflate.js, otel RequireInTheMiddleSingleton.js.
+            "function supported(name: string) { if (typeof globalThis[name] === 'undefined') throw 1; }",
+            "const ok = ['it', 'describe'].every(fn => typeof (global as any)[fn] === 'function');",
+            // jsonpath-plus index-node-esm.js:1023.
+            "class Jsep {} const jsep = (e: any) => e; \
+             Object.getOwnPropertyNames(Jsep).filter(p => jsep[p] === undefined);",
+            "declare const k: string; function f() {} const d = f[k] !== null, t = typeof f.constructor;",
+            // A property named `eval` / `Function` stored, typed or compared.
+            "function J(this: any, opts: any) { this.eval = opts.eval === undefined ? 'safe' : 1; }",
+            "declare const o: any; o.Function = 1; const t = typeof o.eval, s = o.Function === o.eval;",
+        ] {
+            assert!(!reaches(source), "by name, must not reach: {source}");
+            assert_eq!(reach(source), super::Reach::No, "{source}");
+        }
+        for source in [
+            // The value is read and handed on: `common.get('constructor')`.
+            "function common() {} common.get = function (file: string) { return common[file] || null; };",
+            // jsonpath-plus :1024: the store is free, the read `Jsep[m]` is not.
+            "class Jsep {} const jsep = (e: any) => e; \
+             Object.getOwnPropertyNames(Jsep).forEach(m => { jsep[m] = Jsep[m]; });",
+            // jsonpath-plus :1535: `opts` may be the global object.
+            "function J(this: any, opts: any) { this.eval = opts.eval; }",
+            // Compound, logical and update stores read first.
+            "declare const k: string; function f() {} const v = (f[k] ||= 1);",
+            "declare const k: string; function f() {} const v = (f[k] ??= 1);",
+            "declare const k: string; function f() {} f[k] += 'x';",
+            "declare const k: string; function f() {} f[k]++;",
+            // A destructuring target is not exempted.
+            "declare const k: string; function f() {} [f[k]] = [1];",
+            // The key or the receiver of a store still runs.
+            "declare const k: string; const o: any = {}; o[(() => 0)[k]] = 1;",
+            "declare const k: string; (Function as any)[k] = 1;",
+            "declare const k: string; function f() {} const o: any = {}; o.x = f[k];",
+            // Loose equality and instanceof may run program code on the value.
+            "declare const k: string; function f() {} const e = f[k] == 'x';",
+            "declare const k: string, C: any; function f() {} const e = f[k] instanceof C;",
+            // `typeof` of a call of the read is a call.
+            "declare const k: string; function f() {} const t = typeof f[k]('return 1');",
+            "declare const name: string; const C = globalThis[name]; new C('return 1');",
+        ] {
+            assert!(reaches(source), "by name, must reach: {source}");
+            assert_eq!(reach(source), super::Reach::Yes, "{source}");
+        }
+    }
+
     fn reach(source: &str) -> super::Reach {
         let module = perry_parser::parse_typescript(source, "function-ctor-reach.ts")
             .unwrap_or_else(|e| panic!("fixture must parse: {e}\n{source}"));
@@ -937,7 +1359,10 @@ mod tests {
     fn import_receivers_are_deferred_and_shadows_are_not() {
         assert_eq!(
             reach("import { SymbolFlags, X } from './types'; SymbolFlags.Function; X.Function; SymbolFlags.Function;"),
-            super::Reach::ImportReceivers(vec!["SymbolFlags".into(), "X".into()])
+            super::Reach::Deferred(crate::eval_classifier::DeferredImports {
+                enum_receivers: vec!["SymbolFlags".into(), "X".into()],
+                symbol_keys: Vec::new(),
+            })
         );
         for source in [
             // A parameter shadows the import / the enum.
@@ -992,5 +1417,142 @@ mod tests {
         ] {
             assert_eq!(reach(source), super::Reach::Yes, "{source}");
         }
+    }
+
+    /// undici `fetch/global.js` (`globalThis[globalOrigin]`,
+    /// `const globalOrigin = Symbol.for(..)`), `retry-handler.js`
+    /// (`RetryHandler[kSym]`), `webidl` (`Function.call.bind(
+    /// Function.prototype[Symbol.hasInstance])`) and supabase-js
+    /// `tracingRegistry.mjs`: a symbol key is never `"constructor"`.
+    #[test]
+    fn symbol_keys_are_no_reach() {
+        for source in [
+            "const k = Symbol.for('undici.globalOrigin.1'); export function get() { return (globalThis as any)[k]; }",
+            "export function get() { return (globalThis as any)[k]; } const k = Symbol.for('hoisted');",
+            "const k = Symbol('a'); (global as any)[k] = 1;",
+            "const k = Symbol['for']('a'); (globalThis as any)[k];",
+            "const k = Symbol('retry'); class R { static [k]() { return 1; } } export const r = (R as any)[k];",
+            "const k = Symbol(); function f() {} (f as any)[k];",
+            "const k = Symbol(); ((() => 0) as any)[k];",
+            "const F = Function.prototype[Symbol.hasInstance];",
+            "(globalThis as any)[Symbol.iterator];",
+            "const FunctionPrototypeSymbolHasInstance = Function.call.bind(Function.prototype[Symbol.hasInstance]);",
+            "function f(Symbol: any) {} const k = Symbol(); (globalThis as any)[k];",
+        ] {
+            assert_eq!(reach(source), super::Reach::No, "{source}");
+        }
+    }
+
+    /// SYMGLOB1: the program's own `Symbol.for`-keyed global stores (undici
+    /// `global.js`) do not make `Symbol.for` replaceable, so its keys stay
+    /// symbols and no interpreter is linked; another any-key global store
+    /// still does.
+    #[test]
+    fn symbol_for_keyed_global_stores_keep_symbol_for_keys() {
+        let reach_installed = |source: &str| {
+            let module = perry_parser::parse_typescript(source, "function-ctor-reach.ts")
+                .unwrap_or_else(|e| panic!("fixture must parse: {e}\n{source}"));
+            let mut set = crate::patched_builtins::PatchedBuiltins::new();
+            crate::patched_builtins::scan_module(&module, &mut set);
+            crate::patched_builtins::set_patched_builtins(std::sync::Arc::new(set));
+            let r = super::module_reach(&module);
+            crate::patched_builtins::clear_patched_builtins();
+            r
+        };
+        let base = "const k = Symbol.for('undici.globalDispatcher.1'); \
+             Object.defineProperty(globalThis, k, { value: 1, configurable: true }); \
+             export function get() { return (globalThis as any)[k]; }";
+        assert_eq!(reach_installed(base), super::Reach::No, "{base}");
+        let other = format!("{base} declare const s: string; (globalThis as any)[s] = 1;");
+        assert_eq!(reach_installed(&other), super::Reach::Yes, "{other}");
+    }
+
+    /// Keys that may be `"constructor"` stay a reach: not a `const`, not a
+    /// direct call of the global `Symbol`, or a value the module cannot see.
+    #[test]
+    fn keys_that_may_be_constructor_stay_a_reach() {
+        for source in [
+            "let k = Symbol(); (globalThis as any)[k];",
+            "var k = Symbol(); (globalThis as any)[k];",
+            "const k = 'constructor'; ((() => 0) as any)[k];",
+            "declare function mk(): any; const k = mk(); (globalThis as any)[k];",
+            "const Symbol = (s: string) => s; const k = Symbol('constructor'); ((() => 0) as any)[k];",
+            "function g(Symbol: any) { const k = Symbol('constructor'); return (globalThis as any)[k]; }",
+            "((() => 0) as any)['con' + 'structor'];",
+            "export function g(k: any) { return (globalThis as any)[k]; }",
+            "declare const a: string[]; const k = Symbol.for(...a); (globalThis as any)[k];",
+            "(globalThis as any)[(Symbol as any).foo];",
+            "const k = Symbol(); function f() {} function g(k: any) { return (f as any)[k]; }",
+            "declare const require: any; const { k } = require('./symbols'); class R {} (R as any)[k];",
+            "const k = (Symbol as any)?.('a'); (globalThis as any)[k];",
+            // `Function.prototype.call`'s own constructor is `Function`.
+            "const F = Function.call.constructor;",
+            "const F = (Function.call.bind as any).constructor;",
+            "Function.call.call(Function, null, 'return 1');",
+            "Function.apply.bind(Function, null);",
+        ] {
+            assert_eq!(reach(source), super::Reach::Yes, "{source}");
+        }
+    }
+
+    /// `Function.call.bind(..)` reads `Function.prototype.call`: no reach by
+    /// name already.
+    #[test]
+    fn function_method_receivers_are_no_reach() {
+        for source in [
+            "declare const f: any; const call = Function.call.bind(f);",
+            "declare const f: any; Function.apply.call(f, null, []);",
+            "declare const f: any; Function.bind.apply(f, [null]);",
+        ] {
+            assert!(!reaches(source), "{source}");
+        }
+    }
+
+    /// An imported key is the driver's question: is it bound to another
+    /// module's symbol export?
+    #[test]
+    fn imported_keys_are_deferred() {
+        assert_eq!(
+            reach("import { kRetry } from './symbols'; class R { static [kRetry]() {} } export const r = (R as any)[kRetry]; (globalThis as any)[kRetry];"),
+            super::Reach::Deferred(crate::eval_classifier::DeferredImports {
+                enum_receivers: Vec::new(),
+                symbol_keys: vec!["kRetry".into()],
+            })
+        );
+        // Not a function: no question.
+        assert_eq!(
+            reach("import { k } from './symbols'; declare const o: any; o[k]; Function.prototype;"),
+            super::Reach::No
+        );
+    }
+
+    fn exports(source: &str) -> Vec<String> {
+        let module = perry_parser::parse_typescript(source, "symbols.ts")
+            .unwrap_or_else(|e| panic!("fixture must parse: {e}\n{source}"));
+        super::symbol_exports(&module, true)
+    }
+
+    #[test]
+    fn symbol_exports_are_module_scope_symbol_consts() {
+        assert_eq!(
+            exports(
+                "export const k = Symbol('a'); const j = Symbol.for('b'); export { j as jj }; \
+                 export let l = Symbol(); const s = 'x'; export { s }; declare function mk(): any; \
+                 export const m = mk(); export var v = Symbol();"
+            ),
+            vec!["jj".to_string(), "k".to_string()]
+        );
+        for source in [
+            "import { Symbol } from './polyfill'; export const k = Symbol('a');",
+            "function Symbol(s: string) { return s; } export const k = Symbol('a');",
+            "const Symbol = (s: string) => s; export const k = Symbol('a');",
+            "export const k = (Symbol as any)?.('a');",
+        ] {
+            assert!(exports(source).is_empty(), "{source}");
+        }
+        // `Symbol.for` replaced by the program: the call is the dynamic one.
+        let module =
+            perry_parser::parse_typescript("export const k = Symbol.for('a');", "s.ts").unwrap();
+        assert!(super::symbol_exports(&module, false).is_empty());
     }
 }

@@ -1,5 +1,8 @@
 use super::*;
 
+// CTEVAL: pushing onto the receiver array is a value of its operands.
+crate::cteval!(pure: Array.prototype.push);
+
 /// The prototype's Fetch getter delegates to the native storage of its
 /// receiver, including a source-compiled subclass's stashed native handle.
 /// A real accessor lane must carry this body rather than a no-op placeholder.
@@ -131,6 +134,14 @@ fn web_method_enumerable(proto_obj: *mut ObjectHeader, name: &str) {
 /// prototype rather than reading the instance).
 unsafe fn install_web_builtin_to_string_tag(proto_obj: *mut ObjectHeader, tag: &str) {
     if proto_obj.is_null() {
+        return;
+    }
+    // R-DECL-FILL: a declared layout already holds the tag key and its
+    // read-only entry; the tag fills its slot.
+    if let Some(pos) = crate::object::runtime_layouts::decl_fill_tag_position(proto_obj) {
+        if let Some(f) = crate::object::runtime_layouts::decl_fill_of(proto_obj) {
+            crate::object::decl_fill_members::string(f, pos, tag);
+        }
         return;
     }
     let symbol = crate::symbol::well_known_symbol("toStringTag");
@@ -372,7 +383,7 @@ fn install_function_restricted_accessors(proto_obj: *mut ObjectHeader) {
     }
 }
 
-const RESTRICTED_ACCESS: &[u8] = b"'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
+pub(crate) const RESTRICTED_ACCESS: &[u8] = b"'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them";
 
 extern "C" fn function_restricted_getter_thunk(
     _closure: *const crate::closure::ClosureHeader,
@@ -485,7 +496,10 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
     // #3662: Map/Set/WeakMap/WeakSet prototypes get brand-checking thunks
     // (own module, to keep this file under the 2000-line gate).
     if collection_proto_thunks::install_collection_proto_methods(builtin_name, proto_obj) {
-        set_intrinsic_to_string_tag(proto_obj, builtin_name);
+        // Map/Set fill their tag into its declared slot (R-DECL-FILL).
+        if !unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) } {
+            set_intrinsic_to_string_tag(proto_obj, builtin_name);
+        }
         return;
     }
     // #7947: WeakRef / FinalizationRegistry prototypes get brand-checking
@@ -1247,12 +1261,18 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             // only; the NativeError prototypes inherit it (and every
             // `Object.prototype` member) through their [[Prototype]] chain.
             if builtin_name == "Error" {
-                install_proto_method(
-                    proto_obj,
-                    "toString",
-                    crate::fn_info!(#[realm(Error.prototype.toString, effects = { reads(field(this, name), field(this, message)); coerce(field(this, name), ToPrimitive); coerce(field(this, message), ToPrimitive); returns(prim(str)) })] export crate::object::global_this::array_error::error_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                    0,
-                );
+                let to_string = crate::fn_info!(#[realm(Error.prototype.toString, effects = { reads(field(this, name), field(this, message)); coerce(field(this, name), ToPrimitive); coerce(field(this, message), ToPrimitive); returns(prim(str)) })] export crate::object::global_this::array_error::error_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR));
+                // R-DECL-FILL: on its declared layout `name` and `message`
+                // fill here too, before its chain node is established.
+                // SAFETY: a live prototype.
+                if let Some(f) = unsafe { crate::object::runtime_layouts::decl_fill_of(proto_obj) } {
+                    use crate::object::runtime_layouts::error_proto_pos as xp;
+                    crate::object::decl_fill_members::method(f, xp::TO_STRING, "toString", to_string, 0);
+                    crate::object::decl_fill_members::string(f, xp::NAME, "Error");
+                    crate::object::decl_fill_members::string(f, xp::MESSAGE, "");
+                } else {
+                    install_proto_method(proto_obj, "toString", to_string, 0);
+                }
             }
         }
         // Typed-array constructors: keep the reified per-kind prototype
@@ -1378,7 +1398,8 @@ pub(crate) fn install_error_prototype_data_properties(
         | "AggregateError" | "EvalError" | "URIError" | "SuppressedError" => builtin_name,
         _ => return,
     };
-    if proto_obj.is_null() {
+    // A declared layout (Error's) filled `name` and `message` at population.
+    if proto_obj.is_null() || unsafe { crate::object::runtime_layouts::on_declared_prototype_layout(proto_obj) } {
         return;
     }
 
@@ -1613,28 +1634,27 @@ pub(super) fn web_text_proto_methods(builtin_name: &str, proto_obj: *mut ObjectH
             unsafe { install_web_builtin_to_string_tag(proto_obj, "TextEncoder") };
         }
         "TextDecoder" => {
-            install_proto_method(
-                proto_obj,
-                "decode",
-                crate::fn_info!(#[realm(TextDecoder.prototype.decode)] export crate::text::text_decoder_decode_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                1,
-            );
-            install_web_getter_accessor(
-                proto_obj,
-                "encoding",
-                crate::fn_info!(#[realm("TextDecoder.prototype.encoding.<get>", effects = { returns(prim(str)) })] export crate::text::text_decoder_encoding_getter, 0; with_name("get encoding"), with_declared(0)),
-            );
-            install_web_getter_accessor(
-                proto_obj,
-                "fatal",
-                crate::fn_info!(#[realm("TextDecoder.prototype.fatal.<get>", effects = { returns(prim(bool)) })] export crate::text::text_decoder_fatal_getter, 0; with_name("get fatal"), with_declared(0)),
-            );
-            install_web_getter_accessor(
-                proto_obj,
-                "ignoreBOM",
-                crate::fn_info!(#[realm("TextDecoder.prototype.ignoreBOM.<get>", effects = { returns(prim(bool)) })] export crate::text::text_decoder_ignore_bom_getter, 0; with_name("get ignoreBOM"), with_declared(0)),
-            );
-            make_proto_member_enumerable(proto_obj, "decode");
+            use crate::object::runtime_layouts::text_decoder_proto_pos as tp;
+            // R-DECL-FILL: on its declared layout the prototype is filled, not
+            // defined. SAFETY: a live prototype.
+            let fill = unsafe { crate::object::runtime_layouts::decl_fill_of(proto_obj) };
+            let getter = |pos: u32, name: &str, info: *const crate::closure::JsFunctionInfo| match fill {
+                Some(f) => crate::object::decl_fill_members::getter(f, pos, name, info, crate::object::decl_fill_members::Getter::Web),
+                None => install_web_getter_accessor(proto_obj, name, info),
+            };
+            let decode = crate::fn_info!(#[realm(TextDecoder.prototype.decode)] export crate::text::text_decoder_decode_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR));
+            match fill {
+                Some(f) => {
+                    crate::object::decl_fill_members::method(f, tp::DECODE, "decode", decode, 1);
+                }
+                None => {
+                    install_proto_method(proto_obj, "decode", decode, 1);
+                    make_proto_member_enumerable(proto_obj, "decode");
+                }
+            }
+            getter(tp::ENCODING, "encoding", crate::fn_info!(#[realm("TextDecoder.prototype.encoding.<get>", effects = { returns(prim(str)) })] export crate::text::text_decoder_encoding_getter, 0; with_name("get encoding"), with_declared(0)));
+            getter(tp::FATAL, "fatal", crate::fn_info!(#[realm("TextDecoder.prototype.fatal.<get>", effects = { returns(prim(bool)) })] export crate::text::text_decoder_fatal_getter, 0; with_name("get fatal"), with_declared(0)));
+            getter(tp::IGNORE_BOM, "ignoreBOM", crate::fn_info!(#[realm("TextDecoder.prototype.ignoreBOM.<get>", effects = { returns(prim(bool)) })] export crate::text::text_decoder_ignore_bom_getter, 0; with_name("get ignoreBOM"), with_declared(0)));
             unsafe { install_web_builtin_to_string_tag(proto_obj, "TextDecoder") };
         }
         _ => {}

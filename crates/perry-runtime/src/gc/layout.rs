@@ -585,6 +585,7 @@ pub(crate) fn layout_note_slot_aware(
     layout_note_slot(parent_user, slot_index, value_bits);
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_note_slot_layout(parent: u64, slot_index: u32, value_bits: u64) {
     let parent_user = strip_nanbox_user_ptr(parent);

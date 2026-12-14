@@ -185,6 +185,10 @@ void _mi_prim_out_stderr( const char* msg) {
 // Environment
 //----------------------------------------------------------------
 
+bool _mi_prim_env_may_have_options(void) {
+  return true;
+}
+
 bool _mi_prim_getenv(const char* name, char* result, size_t result_size) {
   // For code size reasons, do not support environ customization for now.
   MI_UNUSED(name);

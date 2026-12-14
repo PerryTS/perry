@@ -1,0 +1,1 @@
+- CTEVAL (compile-time evaluation of pure module init) is on by default on Linux x86_64; PERRY_CTEVAL=0 turns it off; Freehand TUI first frame -32% instructions (#16611).

@@ -140,7 +140,7 @@ def rows(realm):
                     out.add(("record", name, prop["key"], value))
                 # The one primitive type a runtime value is declared with
                 # (`runtime(process.pid, number)`; ECMA-262 6.1).
-                vtype = prop.get("type")
+                vtype = prop.get("type") if prop.get("type") != "any" else None
                 if (not prop.get("symbol") and vtype
                         and (namespace_holder(name, kind) or node_module(name, kind))):
                     out.add(("prim", name, prop["key"], vtype))

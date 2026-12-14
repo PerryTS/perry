@@ -513,6 +513,21 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     let parent_sensitive_specs = parent_sensitive_require_specs(&all_require_specs, source_path);
     lazy_specs.extend(cyclic_specs.iter().cloned());
     lazy_specs.extend(parent_sensitive_specs.iter().cloned());
+    // `require()` of an ES module evaluates it at the call (#15749). A hoisted
+    // import of it would make it Eager, evaluated before this module's body.
+    lazy_specs.extend(
+        require_specs
+            .iter()
+            .filter(|spec| {
+                let absolute = Path::new(spec.as_str());
+                if absolute.is_absolute() {
+                    return is_es_module_target(absolute);
+                }
+                super::super::resolve::resolve_relative_import_path(spec, source_path)
+                    .is_some_and(|target| is_es_module_target(&target))
+            })
+            .cloned(),
+    );
 
     // A literal require of a compiled CommonJS module is a static edge, one
     // per specifier (index into `require_specs`): the target evaluates when
@@ -1436,7 +1451,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     let end_exports = if is_entry_module || flat_default_class.is_some() {
         None
     } else {
-        super::end_exports::end_exports(source)
+        super::end_exports::end_exports(source, source_path)
     }
     .filter(|e| body_for_iife.get(..e.stmt.1) == source.get(..e.stmt.1));
     let (body_for_iife, end_prelude) = match &end_exports {
@@ -1600,9 +1615,9 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // the module, not closures of the factory, and the module scope holds no
     // mutable binding for them (a module binding written from a function
     // costs every per-unit solve). A reload (cold: after a cache deletion)
-    // is this module's own loader, `createRequire(filename)`, called with
-    // the literal path, so the new record's parent is this module and the
-    // facts keep the path.
+    // is the program's one loader (`perry:cjs` `loader()`) called by the
+    // edge with its literal path, this module pending as the parent, so the
+    // new record's parent is this module and the facts keep the path.
     let mut cjs_link_decls = format!(
         r#"export var {record};
 "#,
@@ -1669,12 +1684,16 @@ function __perry_require_static_{i}() {{
             {warn_cached}return cached.exports;
         }}
         // Evaluated before (its record binding is set) and its entry is gone:
-        // Node re-runs it with this module as its parent (the support
-        // module's one loader) and this edge links the new record. A `var`,
-        // so the read before evaluation is `undefined`, with no lookup in the
-        // path registry.
+        // Node re-runs it with this module as its parent (the pending
+        // record its wrapper takes, set and cleared around the call) through
+        // the program's one loader, called here with this edge's literal
+        // path, and this edge links the new record. A `var`, so the read
+        // before evaluation is `undefined`, with no lookup in the path
+        // registry.
         if (__perry_cjs_rec_{i} !== undefined) {{
-            const required = __perry_cjs_reload({path}, __perry_cjs_record);
+            __perry_cjs_set_pending(__perry_cjs_record);
+            let required;
+            try {{ required = __perry_cjs_loader()({path}); }} finally {{ __perry_cjs_set_pending(undefined); }}
             const fresh = __perry_cjs_cache[{path}];
             if (fresh !== undefined) {{ __perry_cjs_lk_{i} = true; __perry_cjs_link(__perry_cjs_record, fresh); }}
             return required;

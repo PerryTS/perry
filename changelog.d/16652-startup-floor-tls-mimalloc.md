@@ -1,0 +1,1 @@
+- Startup: thread-local hot slots take their index from a link section; mimalloc scans the environment once (--version -152K Ir, TUI -237K) (#16652).

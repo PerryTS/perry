@@ -58,7 +58,16 @@ impl<'a> Gen<'a> {
             None => None,
         };
         self.webs_note_expr(fx.module, e);
+        // DECISIONS 217: every store site `e` itself makes is checked by the
+        // program when `e` is a [[Set]] with a non-literal key
+        // (`perry_hir::proto_key`, the definition codegen uses); a nested
+        // expression takes its own answer and gives this one back.
+        let set_checked = std::mem::replace(
+            &mut self.set_checked,
+            perry_hir::proto_key::checked_set_key(e).is_some(),
+        );
         let n = self.expr_inner(fx, e);
+        self.set_checked = set_checked;
         self.conv_here = false;
         self.conv_wrap = false;
         if let (Some(p0), Some(s)) = (pos0, self.m.stop_top.as_mut()) {

@@ -20,7 +20,7 @@ pub(crate) use proto_chain::{
     array_custom_prototype, array_holes_are_absent, array_spec_get, array_spec_has_index,
 };
 use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
-pub(crate) use read_cold::perry_array_read_cold_shared;
+pub(crate) use read_cold::{cteval_read_runs_no_code, perry_array_read_cold_shared};
 
 const MAX_DENSE_ARRAY_GROW_LENGTH: u32 = 1_000_000;
 
@@ -286,6 +286,7 @@ crate::entry_contracts::kind_entry! {
     }
 }
 
+crate::cteval!(pure);
 /// Perry-GC leaf half of `.length` (#11522): the plain-array fast lane, or
 /// `-1` for every receiver it cannot serve.
 ///
@@ -328,6 +329,7 @@ pub(crate) fn array_value_length(value: f64) -> Option<f64> {
 #[used(compiler)]
 static KEEP_ARRAY_LENGTH_LEAF: extern "C" fn(*const ArrayHeader) -> i64 = js_array_length_leaf;
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_length(arr: *const ArrayHeader) -> u32 {
     // Fast lane: a live plain array on an arena page. The proxy, Set/Map,

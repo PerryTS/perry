@@ -7,6 +7,20 @@
       "added": "2026-12-10",
       "category": "known-gap",
       "reason": "The fixture assigns Set.prototype.union, which Node 22+ ships; Perry refuses to replace a built-in member in a compiled program, Node replaces it. The fixture predates Set methods; it needs a member name Node lacks."
+    },
+    "language/object/unborn-call-map-set-patched-after": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-13",
+      "category": "known-gap",
+      "reason": "The fixture replaces Map.prototype.set and Set.prototype.add after new Map(iterable) / new Set(iterable); Node uses the replacement, Perry refuses to replace a built-in member in a compiled program (DEC 250: \"Cannot replace built-in member Map.prototype.set\"). Passes once that refusal is removed."
+    },
+    "language/object/unborn-call-map-set-patched-before": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-13",
+      "category": "known-gap",
+      "reason": "The fixture replaces Map.prototype.set and Set.prototype.add before new Map(iterable) / new Set(iterable); Node uses the replacement, Perry refuses to replace a built-in member in a compiled program (DEC 250: \"Cannot replace built-in member Map.prototype.set\"). Passes once that refusal is removed."
     }
   }
 }

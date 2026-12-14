@@ -62,6 +62,9 @@ pub(crate) unsafe fn learn_prototype_lanes(obj: *mut ObjectHeader) {
     crate::object::shapes::learn_object_constfn_lanes(obj, |_, _| true);
 }
 
+#[path = "layout_births.rs"]
+mod layout_births;
+
 #[cfg(test)]
 #[path = "declaration_tests.rs"]
 mod declaration_tests;
@@ -72,6 +75,9 @@ mod declaration_keys_tests;
 #[cfg(test)]
 #[path = "lazy_family_tests.rs"]
 mod lazy_family_tests;
+#[cfg(test)]
+#[path = "unborn_call_tests.rs"]
+mod unborn_call_tests;
 #[cfg(test)]
 #[path = "two_phase_tests.rs"]
 mod two_phase_tests;
@@ -376,6 +382,35 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             }
             continue;
         }
+        if name == "Function" && owns_thread_entries {
+            // %Function% / %Function.prototype% are born on their own (a
+            // class value needs them without the realm global,
+            // `ensure_function_intrinsics`); the thread's realm global adopts
+            // them. A `vm`/eval realm births its own family below.
+            let _ = super::function_intrinsic::ensure_function_intrinsics();
+            let ctor = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
+            if ctor != 0 {
+                let name_key = super::global_name_key(b"Function");
+                bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(ctor as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+            }
+            continue;
+        }
+        if declaration.lazy && owns_thread_entries {
+            // A lazy family born before this realm global existed
+            // (`birth_without_realm_global`): the global adopts its
+            // constructor, so there is one per realm whichever side asks first.
+            let bound = crate::array::intrinsic_constructor_addr_if_bound(declaration.identity);
+            if bound != 0 {
+                if name == "Storage" {
+                    // The accessors bound ahead of `Storage` (below), also when
+                    // a storage read before the global birthed the family.
+                    crate::web_storage::install_global_accessors(singleton());
+                }
+                let name_key = super::global_name_key(name.as_bytes());
+                bind_global(singleton(), on_layout, name_key, crate::value::js_nanbox_pointer(bound as i64), name.as_bytes(), super::super::PropertyAttrs::new(true, false, true));
+                continue;
+            }
+        }
         let closure_ptr =
             super::super::global_this_tables::alloc_builtin_constructor(declaration.identity);
         if closure_ptr.is_null() {
@@ -388,23 +423,10 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         // thread (a `vm` context) births its families here, into its own
         // global, and never writes the thread's entries.
         let ctor_value = if declaration.lazy && owns_thread_entries {
-            crate::array::note_realm_intrinsic(declaration.identity, 0, closure_ptr as usize);
-            // Its declared statics are own keys its base Function shape does
-            // not list, and an interface child's parent constructor (a native
-            // error's `Error`) is linked only in its birth:
-            // FunctionDictionary, so no read site proves one of those keys
-            // absent (the read reaches the bag and births the family). `Iterator` declares none in the realm source, yet
-            // its birth installs `from` and `concat`.
-            let inherits_constructor = INTERFACE_PARENTS
-                .iter()
-                .any(|&(child, _, inherits)| inherits && child == name)
-                || is_native_error_subclass_constructor(name);
-            if !declaration.statics.is_empty() || inherits_constructor || name == "Iterator" {
-                unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
-            }
+            bind_lazy_constructor(declaration, closure_ptr);
             crate::value::js_nanbox_pointer(closure_ptr as i64)
         } else {
-            birth_family(declaration, closure_ptr, &singleton, &mut birth)
+            birth_family(declaration, closure_ptr, owns_thread_entries, &mut birth)
         };
         if phases == RealmPhases::Rest {
             // The replace-lock of a phase-B family prototype is set here,
@@ -663,7 +685,16 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         }
         let name_bytes = name.as_bytes();
         let name_key = super::global_name_key(name_bytes);
-        let ns_value = if matches!(name, "console" | "process") {
+        let early = if owns_thread_entries && realm_built_namespace(name).is_some() {
+            crate::array::realm_namespace_value(name)
+        } else {
+            f64::from_bits(crate::value::TAG_UNDEFINED)
+        };
+        let ns_value = if JSValue::from_bits(early.to_bits()).is_pointer() {
+            // Born before this realm global existed
+            // (`namespace_without_realm_global`): the global adopts it.
+            early
+        } else if matches!(name, "console" | "process") {
             // #6230: dynamic method calls on the namespace *value* (`const p =
             // process; p.exit(1)`, `process["exit"](1)`, dynamic `console.log`)
             // need the module's runtime dispatch bucket. It is NOT installed
@@ -674,12 +705,8 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
             // `js_install_global_value_surfaces` at every site that can yield
             // one of these values (see perry-codegen `global_value_installs`).
             js_create_native_module_namespace(name_bytes.as_ptr(), name_bytes.len())
-        } else if name == "Math" {
-            crate::value::js_nanbox_pointer(super::web_hooks::math_namespace() as i64)
-        } else if name == "JSON" {
-            crate::value::js_nanbox_pointer(super::web_hooks::json_namespace() as i64)
-        } else if name == "Reflect" {
-            crate::value::js_nanbox_pointer(super::web_hooks::reflect_namespace() as i64)
+        } else if let Some(create) = realm_built_namespace(name) {
+            crate::value::js_nanbox_pointer(create() as i64)
         } else if name == "WebAssembly" {
             super::global_this_webassembly::create_webassembly_namespace()
         } else {
@@ -856,7 +883,7 @@ fn populate_rows(singleton_at_entry: *mut ObjectHeader, phases: RealmPhases) {
         // ECMA-262 §23.2.3.33: `%TypedArray%.prototype.toString` must be the
         // same function object as `Array.prototype.toString`. Alias it now that
         // both the Array constructor and the TypedArray intrinsic are set up.
-        alias_typed_array_proto_to_string(singleton());
+        alias_typed_array_proto_to_string();
         // #10497: memoize the intrinsic prototype identities while every
         // `globalThis.<Builtin>` still names its intrinsic — before any user code
         // can reassign the writable `globalThis.Function`.
@@ -1085,19 +1112,20 @@ fn link_interface_parent(
 /// the constructor's own properties, the prototype's members and hooks, and
 /// the realm's [[Intrinsics]] entry. Returns the constructor value.
 // Once per family, compacted like the population that calls it. One instance
-// for both callers (the population and `birth_lazy_family`): the realm global
-// comes as `&dyn Fn`, so the body is not monomorphized per caller.
+// for every caller (the population, `birth_lazy_family`,
+// `ensure_function_intrinsics`). It reads nothing of the realm global.
 #[optimize(size)]
-fn birth_family(
+pub(super) fn birth_family(
     declaration: &BuiltinConstructorDeclaration,
     closure_ptr: *mut crate::closure::ClosureHeader,
-    singleton: &dyn Fn() -> *mut ObjectHeader,
+    thread_realm: bool,
     state: &mut FamilyBirthState,
 ) -> f64 {
     let name = declaration.name;
     // R-V: only the thread's realm writes the thread's [[Intrinsics]] entries
     // and its `Error` root; a `vm` realm's births stay in its own global.
-    let thread_realm = super::fetch_globals::is_thread_realm_global(singleton());
+    // The caller says which realm: `ensure_function_intrinsics` births the
+    // thread's Function family before its realm global exists.
     // The same gate for the noters this birth reaches without the realm
     // global (a prototype's declared instance layout, Array's values).
     let _realm_birth = crate::array::RealmBirthScope::enter(thread_realm);
@@ -1124,7 +1152,7 @@ fn birth_family(
         let built = crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(Ordering::Acquire) == 0;
         state.typed_array_intrinsic_ctor = ensure_typed_array_intrinsic().0;
         if built {
-            alias_typed_array_proto_to_string(singleton());
+            alias_typed_array_proto_to_string();
         }
     }
     let typed_array_intrinsic_ctor = state.typed_array_intrinsic_ctor;
@@ -1152,20 +1180,12 @@ fn birth_family(
             );
         }
         arr as *mut ObjectHeader
-    } else if name == "Function" {
-        // Born on its static layout (`runtime_layouts::FUNCTION_PROTOTYPE`,
-        // a callable ordinary kind); the population fills its slots.
-        // SAFETY: a registered runtime descriptor with the default prototype.
-        unsafe {
-            crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(
-                crate::object::runtime_layouts::FUNCTION_PROTOTYPE::desc(),
-                0,
-            ); realm { Function.prototype, members = { length = 0.0, attrs = configurable; name = "", attrs = configurable; constructor; apply; bind; call; toString; arguments = accessor(get = "Function.prototype.arguments.<get>", set = "Function.prototype.arguments.<set>"); caller = accessor(get = "Function.prototype.caller.<get>", set = "Function.prototype.caller.<set>"); [Symbol.hasInstance], attrs = writable | enumerable | configurable; }; } }
-        }
     } else if name == "Iterator" {
         crate::object::iterator_ctor::iterator_prototype_object()
+    } else if let Some(proto) = layout_births::declared_layout_prototype(name) {
+        proto
     } else {
-        let proto = crate::realm_decl! { birth super::proto_room::alloc_builtin_prototype(); realm { AbortController.prototype, members = { constructor; signal = accessor(get = "AbortController.prototype.signal.<get>"), attrs = enumerable | configurable; abort, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "AbortController"; }; AbortSignal.prototype, extends = EventTarget.prototype, members = { constructor; aborted = accessor(get = "AbortSignal.prototype.aborted.<get>"), attrs = enumerable | configurable; reason = accessor(get = "AbortSignal.prototype.reason.<get>"); throwIfAborted; onabort = accessor(get = "AbortSignal.prototype.onabort.<get>", set = "AbortSignal.prototype.onabort.<set>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "AbortSignal"; }; AggregateError.prototype, extends = Error.prototype, members = { constructor; name = "AggregateError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; ArrayBuffer.prototype, members = { constructor; byteLength = accessor(get = "ArrayBuffer.prototype.byteLength.<get>"); slice; maxByteLength = accessor(get = "ArrayBuffer.prototype.maxByteLength.<get>"); resizable = accessor(get = "ArrayBuffer.prototype.resizable.<get>"); resize; transfer; transferToFixedLength; detached = accessor(get = "ArrayBuffer.prototype.detached.<get>"); [Symbol.toStringTag] = "ArrayBuffer"; }; AsyncDisposableStack.prototype, members = { constructor; disposed = accessor(get = "AsyncDisposableStack.prototype.disposed.<get>"); use; adopt; defer; disposeAsync; move; [Symbol.asyncDispose] = ref(AsyncDisposableStack.prototype.disposeAsync); [Symbol.toStringTag] = "AsyncDisposableStack"; }; BigInt.prototype, members = { constructor; toString; valueOf; toLocaleString; }; Blob.prototype, members = { constructor; arrayBuffer; bytes; slice; stream; text; type = accessor(get = "Blob.prototype.type.<get>"); size = accessor(get = "Blob.prototype.size.<get>"); [Symbol.toStringTag] = "Blob"; }; Boolean.prototype, members = { constructor; toString; valueOf; }; BroadcastChannel.prototype, extends = EventTarget.prototype, members = { constructor; name = undefined, attrs = writable | enumerable | configurable; close, attrs = writable | enumerable | configurable; postMessage, attrs = writable | enumerable | configurable; ref, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; onmessage = accessor(get = "BroadcastChannel.prototype.onmessage.<get>", set = "BroadcastChannel.prototype.onmessage.<set>"), attrs = enumerable | configurable; onmessageerror = accessor(get = "BroadcastChannel.prototype.onmessageerror.<get>", set = "BroadcastChannel.prototype.onmessageerror.<set>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "BroadcastChannel"; }, births = [Date]; CompressionStream.prototype, members = { constructor; }; Crypto.prototype, members = { constructor; subtle = accessor(get = "Crypto.prototype.subtle.<get>"), attrs = enumerable | configurable; getRandomValues, attrs = writable | enumerable | configurable; randomUUID, attrs = writable | enumerable | configurable; }; CryptoKey.prototype, members = { constructor; algorithm = accessor(get = "CryptoKey.prototype.algorithm.<get>"), attrs = enumerable | configurable; extractable = accessor(get = "CryptoKey.prototype.extractable.<get>"), attrs = enumerable | configurable; type = accessor(get = "CryptoKey.prototype.type.<get>"), attrs = enumerable | configurable; usages = accessor(get = "CryptoKey.prototype.usages.<get>"), attrs = enumerable | configurable; }; MessageEvent.prototype, extends = Event.prototype, members = { constructor; data = accessor(get = "MessageEvent.prototype.data.<get>"), attrs = enumerable | configurable; origin = accessor(get = "MessageEvent.prototype.origin.<get>"), attrs = enumerable | configurable; lastEventId = accessor(get = "MessageEvent.prototype.lastEventId.<get>"), attrs = enumerable | configurable; source = accessor(get = "MessageEvent.prototype.source.<get>"), attrs = enumerable | configurable; ports = accessor(get = "MessageEvent.prototype.ports.<get>"), attrs = enumerable | configurable; initMessageEvent, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "MessageEvent"; }; CloseEvent.prototype, extends = Event.prototype, members = { constructor; wasClean = accessor(get = "CloseEvent.prototype.wasClean.<get>"), attrs = enumerable | configurable; code = accessor(get = "CloseEvent.prototype.code.<get>"), attrs = enumerable | configurable; reason = accessor(get = "CloseEvent.prototype.reason.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "CloseEvent"; }; ErrorEvent.prototype, extends = Event.prototype, members = { constructor; message = accessor(get = "ErrorEvent.prototype.message.<get>"), attrs = enumerable | configurable; filename = accessor(get = "ErrorEvent.prototype.filename.<get>"), attrs = enumerable | configurable; lineno = accessor(get = "ErrorEvent.prototype.lineno.<get>"), attrs = enumerable | configurable; colno = accessor(get = "ErrorEvent.prototype.colno.<get>"), attrs = enumerable | configurable; error = accessor(get = "ErrorEvent.prototype.error.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "ErrorEvent"; }; CustomEvent.prototype, extends = Event.prototype, members = { constructor; detail = accessor(get = "CustomEvent.prototype.detail.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "CustomEvent"; }; DOMException.prototype, extends = Error.prototype, members = { constructor; name = accessor(get = "DOMException.prototype.name.<get>"), attrs = enumerable | configurable; message = accessor(get = "DOMException.prototype.message.<get>"), attrs = enumerable | configurable; code = accessor(get = "DOMException.prototype.code.<get>"), attrs = enumerable | configurable; INDEX_SIZE_ERR = 1.0, attrs = enumerable; DOMSTRING_SIZE_ERR = 2.0, attrs = enumerable; HIERARCHY_REQUEST_ERR = 3.0, attrs = enumerable; WRONG_DOCUMENT_ERR = 4.0, attrs = enumerable; INVALID_CHARACTER_ERR = 5.0, attrs = enumerable; NO_DATA_ALLOWED_ERR = 6.0, attrs = enumerable; NO_MODIFICATION_ALLOWED_ERR = 7.0, attrs = enumerable; NOT_FOUND_ERR = 8.0, attrs = enumerable; NOT_SUPPORTED_ERR = 9.0, attrs = enumerable; INUSE_ATTRIBUTE_ERR = 10.0, attrs = enumerable; INVALID_STATE_ERR = 11.0, attrs = enumerable; SYNTAX_ERR = 12.0, attrs = enumerable; INVALID_MODIFICATION_ERR = 13.0, attrs = enumerable; NAMESPACE_ERR = 14.0, attrs = enumerable; INVALID_ACCESS_ERR = 15.0, attrs = enumerable; VALIDATION_ERR = 16.0, attrs = enumerable; TYPE_MISMATCH_ERR = 17.0, attrs = enumerable; SECURITY_ERR = 18.0, attrs = enumerable; NETWORK_ERR = 19.0, attrs = enumerable; ABORT_ERR = 20.0, attrs = enumerable; URL_MISMATCH_ERR = 21.0, attrs = enumerable; QUOTA_EXCEEDED_ERR = 22.0, attrs = enumerable; TIMEOUT_ERR = 23.0, attrs = enumerable; INVALID_NODE_TYPE_ERR = 24.0, attrs = enumerable; DATA_CLONE_ERR = 25.0, attrs = enumerable; [Symbol.toStringTag] = "DOMException"; }; DataView.prototype, members = { constructor; buffer = accessor(get = "DataView.prototype.buffer.<get>"); byteLength = accessor(get = "DataView.prototype.byteLength.<get>"); byteOffset = accessor(get = "DataView.prototype.byteOffset.<get>"); getInt8; setInt8; getUint8; setUint8; getInt16; setInt16; getUint16; setUint16; getInt32; setInt32; getUint32; setUint32; getFloat32; setFloat32; getFloat64; setFloat64; getBigInt64; setBigInt64; getBigUint64; setBigUint64; getFloat16; setFloat16; [Symbol.toStringTag] = "DataView"; }; Date.prototype, members = { constructor; getDate; getDay; getFullYear; getHours; getMilliseconds; getMinutes; getMonth; getSeconds; getTime; getTimezoneOffset; getUTCDate; getUTCDay; getUTCFullYear; getUTCHours; getUTCMilliseconds; getUTCMinutes; getUTCMonth; getUTCSeconds; getYear; setDate; setFullYear; setHours; setMilliseconds; setMinutes; setMonth; setSeconds; setTime; setUTCDate; setUTCFullYear; setUTCHours; setUTCMilliseconds; setUTCMinutes; setUTCMonth; setUTCSeconds; setYear; toDateString; toISOString; toJSON; toLocaleDateString; toLocaleString; toLocaleTimeString; toTimeString; toUTCString = ref(Date.prototype.toGMTString); valueOf; toTemporalInstant; toGMTString; toString; [Symbol.toPrimitive], attrs = configurable; }; DecompressionStream.prototype, members = { constructor; }; DisposableStack.prototype, members = { constructor; disposed = accessor(get = "DisposableStack.prototype.disposed.<get>"); use; adopt; defer; dispose; move; [Symbol.dispose] = ref(DisposableStack.prototype.dispose); [Symbol.toStringTag] = "DisposableStack"; }; Error.prototype, members = { constructor; toString; name = "Error", attrs = writable | configurable; message = "", attrs = writable | configurable; }; EvalError.prototype, extends = Error.prototype, members = { constructor; name = "EvalError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; Event.prototype, members = { constructor; initEvent, attrs = writable | enumerable | configurable; stopImmediatePropagation, attrs = writable | enumerable | configurable; preventDefault, attrs = writable | enumerable | configurable; target = accessor(get = "Event.prototype.target.<get>"), attrs = enumerable | configurable; currentTarget = accessor(get = "Event.prototype.currentTarget.<get>"), attrs = enumerable | configurable; srcElement = accessor(get = "Event.prototype.srcElement.<get>"), attrs = enumerable | configurable; type = accessor(get = "Event.prototype.type.<get>"), attrs = enumerable | configurable; cancelable = accessor(get = "Event.prototype.cancelable.<get>"), attrs = enumerable | configurable; defaultPrevented = accessor(get = "Event.prototype.defaultPrevented.<get>"), attrs = enumerable | configurable; timeStamp = accessor(get = "Event.prototype.timeStamp.<get>"), attrs = enumerable | configurable; composedPath, attrs = writable | enumerable | configurable; returnValue = accessor(get = "Event.prototype.returnValue.<get>", set = "Event.prototype.returnValue.<set>"), attrs = enumerable | configurable; bubbles = accessor(get = "Event.prototype.bubbles.<get>"), attrs = enumerable | configurable; composed = accessor(get = "Event.prototype.composed.<get>"), attrs = enumerable | configurable; eventPhase = accessor(get = "Event.prototype.eventPhase.<get>"), attrs = enumerable | configurable; cancelBubble = accessor(get = "Event.prototype.cancelBubble.<get>", set = "Event.prototype.cancelBubble.<set>"), attrs = enumerable | configurable; stopPropagation, attrs = writable | enumerable | configurable; isTrusted = accessor(get = "Event.prototype.isTrusted.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "Event"; }; EventTarget.prototype, members = { constructor; addEventListener, attrs = writable | enumerable | configurable; removeEventListener, attrs = writable | enumerable | configurable; dispatchEvent, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "EventTarget"; }; File.prototype, extends = Blob.prototype, members = { constructor; arrayBuffer; bytes; slice; stream; text; name = accessor(get = "File.prototype.name.<get>"); lastModified = accessor(get = "File.prototype.lastModified.<get>"); [Symbol.toStringTag] = "File"; }; FinalizationRegistry.prototype, members = { constructor; register; unregister; }; FormData.prototype, members = { constructor; append; delete; entries; forEach; get; getAll; has; keys; set; values; [Symbol.iterator] = ref(FormData.prototype.entries); [Symbol.toStringTag] = "FormData"; }; Headers.prototype, members = { constructor; entries; append; delete; forEach; get; getSetCookie; has; keys; set; values; [Symbol.iterator] = ref(Headers.prototype.entries); [Symbol.toStringTag] = "Headers"; }; Map.prototype, members = { constructor; size = accessor(get = "Map.prototype.size.<get>"); clear; delete; entries; forEach; get; has; keys; set; values; [Symbol.iterator] = ref(Map.prototype.entries); [Symbol.toStringTag] = "Map"; }; MessageChannel.prototype, members = { constructor; [Symbol.toStringTag] = "MessageChannel"; }; MessagePort.prototype, extends = "%NodeEventTarget.prototype%", members = { constructor; postMessage, attrs = writable | enumerable | configurable; start, attrs = writable | enumerable | configurable; ref, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; hasRef, attrs = writable | enumerable | configurable; onmessage = accessor(get = "MessagePort.prototype.onmessage.<get>", set = "MessagePort.prototype.onmessage.<set>"), attrs = enumerable | configurable; onmessageerror = accessor(get = "MessagePort.prototype.onmessageerror.<get>", set = "MessagePort.prototype.onmessageerror.<set>"), attrs = enumerable | configurable; close, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "MessagePort"; }, births = [Date]; Navigator.prototype, members = { constructor; hardwareConcurrency = accessor(get = "Navigator.prototype.hardwareConcurrency.<get>"), attrs = enumerable | configurable; locks = accessor(get = "Navigator.prototype.locks.<get>"), attrs = enumerable | configurable; language = accessor(get = "Navigator.prototype.language.<get>"), attrs = enumerable | configurable; languages = accessor(get = "Navigator.prototype.languages.<get>"), attrs = enumerable | configurable; userAgent = accessor(get = "Navigator.prototype.userAgent.<get>"), attrs = enumerable | configurable; platform = accessor(get = "Navigator.prototype.platform.<get>"), attrs = enumerable | configurable; }; Number.prototype, members = { constructor; toExponential; toFixed; toLocaleString; toPrecision; toString; valueOf; }; Promise.prototype, members = { constructor; catch; finally; then; [Symbol.toStringTag] = "Promise"; }; RangeError.prototype, extends = Error.prototype, members = { constructor; name = "RangeError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; ReadableByteStreamController.prototype, members = { constructor; byobRequest = accessor(get = "ReadableByteStreamController.prototype.byobRequest.<get>"), attrs = enumerable | configurable; desiredSize = accessor(get = "ReadableByteStreamController.prototype.desiredSize.<get>"), attrs = enumerable | configurable; close, attrs = writable | enumerable | configurable; enqueue, attrs = writable | enumerable | configurable; error, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableByteStreamController"; }; ReadableStream.prototype, members = { constructor; locked = accessor(get = "ReadableStream.prototype.locked.<get>"), attrs = enumerable | configurable; cancel, attrs = writable | enumerable | configurable; getReader, attrs = writable | enumerable | configurable; pipeThrough, attrs = writable | enumerable | configurable; pipeTo, attrs = writable | enumerable | configurable; tee, attrs = writable | enumerable | configurable; values, attrs = writable | enumerable | configurable; [Symbol.asyncIterator] = ref(ReadableStream.prototype.values); [Symbol.toStringTag] = "ReadableStream"; }; ReadableStreamBYOBReader.prototype, members = { constructor; closed = accessor(get = "ReadableStreamBYOBReader.prototype.closed.<get>"), attrs = enumerable | configurable; cancel, attrs = writable | enumerable | configurable; read, attrs = writable | enumerable | configurable; releaseLock, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamBYOBReader"; }; ReadableStreamBYOBRequest.prototype, members = { constructor; view = accessor(get = "ReadableStreamBYOBRequest.prototype.view.<get>"), attrs = enumerable | configurable; respond, attrs = writable | enumerable | configurable; respondWithNewView, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamBYOBRequest"; }; ReadableStreamDefaultController.prototype, members = { constructor; desiredSize = accessor(get = "ReadableStreamDefaultController.prototype.desiredSize.<get>"), attrs = enumerable | configurable; close, attrs = writable | enumerable | configurable; enqueue, attrs = writable | enumerable | configurable; error, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamDefaultController"; }; ReadableStreamDefaultReader.prototype, members = { constructor; closed = accessor(get = "ReadableStreamDefaultReader.prototype.closed.<get>"), attrs = enumerable | configurable; cancel, attrs = writable | enumerable | configurable; read, attrs = writable | enumerable | configurable; releaseLock, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamDefaultReader"; }; ReferenceError.prototype, extends = Error.prototype, members = { constructor; name = "ReferenceError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; RegExp.prototype, members = { constructor; flags = accessor(get = "RegExp.prototype.flags.<get>"); source = accessor(get = "RegExp.prototype.source.<get>"); global = accessor(get = "RegExp.prototype.global.<get>"); ignoreCase = accessor(get = "RegExp.prototype.ignoreCase.<get>"); multiline = accessor(get = "RegExp.prototype.multiline.<get>"); dotAll = accessor(get = "RegExp.prototype.dotAll.<get>"); sticky = accessor(get = "RegExp.prototype.sticky.<get>"); unicode = accessor(get = "RegExp.prototype.unicode.<get>"); unicodeSets = accessor(get = "RegExp.prototype.unicodeSets.<get>"); hasIndices = accessor(get = "RegExp.prototype.hasIndices.<get>"); exec; test; compile; toString; [Symbol.match]; [Symbol.search]; [Symbol.matchAll]; [Symbol.split]; [Symbol.replace]; }; Request.prototype, members = { constructor; body = accessor(get = "Request.prototype.body.<get>"); bodyUsed = accessor(get = "Request.prototype.bodyUsed.<get>"); cache = accessor(get = "Request.prototype.cache.<get>"); credentials = accessor(get = "Request.prototype.credentials.<get>"); destination = accessor(get = "Request.prototype.destination.<get>"); duplex = accessor(get = "Request.prototype.duplex.<get>"); headers = accessor(get = "Request.prototype.headers.<get>"); integrity = accessor(get = "Request.prototype.integrity.<get>"); keepalive = accessor(get = "Request.prototype.keepalive.<get>"); method = accessor(get = "Request.prototype.method.<get>"); mode = accessor(get = "Request.prototype.mode.<get>"); redirect = accessor(get = "Request.prototype.redirect.<get>"); referrer = accessor(get = "Request.prototype.referrer.<get>"); referrerPolicy = accessor(get = "Request.prototype.referrerPolicy.<get>"); signal = accessor(get = "Request.prototype.signal.<get>"); url = accessor(get = "Request.prototype.url.<get>"); clone; blob; arrayBuffer; text; json; formData; bytes; [Symbol.toStringTag] = "Request"; }; Response.prototype, members = { constructor; type = accessor(get = "Response.prototype.type.<get>"); url = accessor(get = "Response.prototype.url.<get>"); redirected = accessor(get = "Response.prototype.redirected.<get>"); status = accessor(get = "Response.prototype.status.<get>"); ok = accessor(get = "Response.prototype.ok.<get>"); statusText = accessor(get = "Response.prototype.statusText.<get>"); headers = accessor(get = "Response.prototype.headers.<get>"); body = accessor(get = "Response.prototype.body.<get>"); bodyUsed = accessor(get = "Response.prototype.bodyUsed.<get>"); clone; blob; arrayBuffer; text; json; formData; bytes; textStream; [Symbol.toStringTag] = "Response"; }; Set.prototype, members = { constructor; size = accessor(get = "Set.prototype.size.<get>"); union; intersection; difference; symmetricDifference; isSubsetOf; isSupersetOf; isDisjointFrom; add; clear; delete; entries; forEach; has; keys; values = ref(Set.prototype.keys); [Symbol.iterator] = ref(Set.prototype.keys); [Symbol.toStringTag] = "Set"; }; SharedArrayBuffer.prototype, members = { constructor; byteLength = accessor(get = "SharedArrayBuffer.prototype.byteLength.<get>"); slice; maxByteLength = accessor(get = "SharedArrayBuffer.prototype.maxByteLength.<get>"); growable = accessor(get = "SharedArrayBuffer.prototype.growable.<get>"); grow; [Symbol.toStringTag] = "SharedArrayBuffer"; }; Storage.prototype, members = { constructor; clear, attrs = writable | enumerable | configurable; getItem, attrs = writable | enumerable | configurable; key, attrs = writable | enumerable | configurable; removeItem, attrs = writable | enumerable | configurable; setItem, attrs = writable | enumerable | configurable; length = accessor(get = "Storage.prototype.length.<get>"), attrs = enumerable; }; String.prototype, members = { constructor; at; charAt; charCodeAt; codePointAt; anchor; big; blink; bold; fixed; fontcolor; fontsize; italics; link; small; strike; sub; sup; concat; endsWith; includes; indexOf; isWellFormed; lastIndexOf; localeCompare; match; matchAll; normalize; padEnd; padStart; repeat; replace; replaceAll; search; slice; split; startsWith; substr; substring; toLocaleLowerCase; toLocaleUpperCase; toLowerCase; toUpperCase; toWellFormed; trim; trimEnd; trimStart = ref(String.prototype.trimLeft); trimLeft; trimRight = ref(String.prototype.trimEnd); valueOf; toString; [Symbol.iterator]; }; SubtleCrypto.prototype, members = { constructor; encrypt, attrs = writable | enumerable | configurable; decrypt, attrs = writable | enumerable | configurable; sign, attrs = writable | enumerable | configurable; verify, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; generateKey, attrs = writable | enumerable | configurable; deriveKey, attrs = writable | enumerable | configurable; deriveBits, attrs = writable | enumerable | configurable; importKey, attrs = writable | enumerable | configurable; exportKey, attrs = writable | enumerable | configurable; wrapKey, attrs = writable | enumerable | configurable; unwrapKey, attrs = writable | enumerable | configurable; getPublicKey, attrs = writable | enumerable | configurable; encapsulateBits, attrs = writable | enumerable | configurable; encapsulateKey, attrs = writable | enumerable | configurable; decapsulateBits, attrs = writable | enumerable | configurable; decapsulateKey, attrs = writable | enumerable | configurable; }; SuppressedError.prototype, extends = Error.prototype, members = { constructor; name = "SuppressedError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; Symbol.prototype, members = { constructor; toString; valueOf; description = accessor(get = "Symbol.prototype.description.<get>"); [Symbol.toStringTag] = "Symbol"; [Symbol.toPrimitive], attrs = configurable; }; SyntaxError.prototype, extends = Error.prototype, members = { constructor; name = "SyntaxError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; TextDecoder.prototype, members = { constructor; decode, attrs = writable | enumerable | configurable; encoding = accessor(get = "TextDecoder.prototype.encoding.<get>"), attrs = enumerable | configurable; fatal = accessor(get = "TextDecoder.prototype.fatal.<get>"), attrs = enumerable | configurable; ignoreBOM = accessor(get = "TextDecoder.prototype.ignoreBOM.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "TextDecoder"; }; TextDecoderStream.prototype, members = { constructor; }; TextEncoder.prototype, members = { constructor; encode, attrs = writable | enumerable | configurable; encodeInto, attrs = writable | enumerable | configurable; encoding = accessor(get = "TextEncoder.prototype.encoding.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "TextEncoder"; }; TextEncoderStream.prototype, members = { constructor; }; TransformStream.prototype, members = { constructor; readable = accessor(get = "TransformStream.prototype.readable.<get>"), attrs = enumerable | configurable; writable = accessor(get = "TransformStream.prototype.writable.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "TransformStream"; }; TransformStreamDefaultController.prototype, members = { constructor; desiredSize = accessor(get = "TransformStreamDefaultController.prototype.desiredSize.<get>"), attrs = enumerable | configurable; enqueue, attrs = writable | enumerable | configurable; error, attrs = writable | enumerable | configurable; terminate, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "TransformStreamDefaultController"; }; TypeError.prototype, extends = Error.prototype, members = { constructor; name = "TypeError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; URIError.prototype, extends = Error.prototype, members = { constructor; name = "URIError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; URL.prototype, members = { constructor; toString, attrs = writable | enumerable | configurable; href = accessor(get = "URL.prototype.href.<get>", set = "URL.prototype.href.<set>"), attrs = enumerable | configurable; origin = accessor(get = "URL.prototype.origin.<get>"), attrs = enumerable | configurable; protocol = accessor(get = "URL.prototype.protocol.<get>", set = "URL.prototype.protocol.<set>"), attrs = enumerable | configurable; username = accessor(get = "URL.prototype.username.<get>", set = "URL.prototype.username.<set>"), attrs = enumerable | configurable; password = accessor(get = "URL.prototype.password.<get>", set = "URL.prototype.password.<set>"), attrs = enumerable | configurable; host = accessor(get = "URL.prototype.host.<get>", set = "URL.prototype.host.<set>"), attrs = enumerable | configurable; hostname = accessor(get = "URL.prototype.hostname.<get>", set = "URL.prototype.hostname.<set>"), attrs = enumerable | configurable; port = accessor(get = "URL.prototype.port.<get>", set = "URL.prototype.port.<set>"), attrs = enumerable | configurable; pathname = accessor(get = "URL.prototype.pathname.<get>", set = "URL.prototype.pathname.<set>"), attrs = enumerable | configurable; search = accessor(get = "URL.prototype.search.<get>", set = "URL.prototype.search.<set>"), attrs = enumerable | configurable; searchParams = accessor(get = "URL.prototype.searchParams.<get>"), attrs = enumerable | configurable; hash = accessor(get = "URL.prototype.hash.<get>", set = "URL.prototype.hash.<set>"), attrs = enumerable | configurable; toJSON, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "URL"; }; URLPattern.prototype, members = { constructor; exec; test; hasRegExpGroups = undefined, attrs = configurable; hash = undefined, attrs = configurable; hostname = undefined, attrs = configurable; password = undefined, attrs = configurable; pathname = undefined, attrs = configurable; port = undefined, attrs = configurable; protocol = undefined, attrs = configurable; search = undefined, attrs = configurable; username = undefined, attrs = configurable; }; URLSearchParams.prototype, members = { constructor; size = accessor(get = "URLSearchParams.prototype.size.<get>"), attrs = enumerable | configurable; append, attrs = writable | enumerable | configurable; delete, attrs = writable | enumerable | configurable; get, attrs = writable | enumerable | configurable; getAll, attrs = writable | enumerable | configurable; has, attrs = writable | enumerable | configurable; set, attrs = writable | enumerable | configurable; sort, attrs = writable | enumerable | configurable; entries, attrs = writable | enumerable | configurable; forEach, attrs = writable | enumerable | configurable; keys, attrs = writable | enumerable | configurable; values, attrs = writable | enumerable | configurable; toString, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "URLSearchParams"; [Symbol.iterator] = ref(URLSearchParams.prototype.entries); }; WeakMap.prototype, members = { constructor; delete; get; has; set; [Symbol.toStringTag] = "WeakMap"; }; WeakRef.prototype, members = { constructor; deref; }; WeakSet.prototype, members = { constructor; add; delete; has; [Symbol.toStringTag] = "WeakSet"; }; WebSocket.prototype, members = { constructor; close, attrs = writable | enumerable | configurable; send, attrs = writable | enumerable | configurable; readyState = accessor(get = "WebSocket.prototype.readyState.<get>"), attrs = enumerable | configurable; bufferedAmount = accessor(get = "WebSocket.prototype.bufferedAmount.<get>"), attrs = enumerable | configurable; url = accessor(get = "WebSocket.prototype.url.<get>"), attrs = enumerable | configurable; extensions = accessor(get = "WebSocket.prototype.extensions.<get>"), attrs = enumerable | configurable; protocol = accessor(get = "WebSocket.prototype.protocol.<get>"), attrs = enumerable | configurable; onopen = accessor(get = "WebSocket.prototype.onopen.<get>", set = "WebSocket.prototype.onopen.<set>"), attrs = enumerable | configurable; onerror = accessor(get = "WebSocket.prototype.onerror.<get>", set = "WebSocket.prototype.onerror.<set>"), attrs = enumerable | configurable; onclose = accessor(get = "WebSocket.prototype.onclose.<get>", set = "WebSocket.prototype.onclose.<set>"), attrs = enumerable | configurable; onmessage = accessor(get = "WebSocket.prototype.onmessage.<get>", set = "WebSocket.prototype.onmessage.<set>"), attrs = enumerable | configurable; binaryType = accessor(get = "WebSocket.prototype.binaryType.<get>", set = "WebSocket.prototype.binaryType.<set>"), attrs = enumerable | configurable; CONNECTING = 0.0, attrs = enumerable; OPEN = 1.0, attrs = enumerable; CLOSING = 2.0, attrs = enumerable; CLOSED = 3.0, attrs = enumerable; }; WritableStream.prototype, members = { constructor; locked = accessor(get = "WritableStream.prototype.locked.<get>"), attrs = enumerable | configurable; abort, attrs = writable | enumerable | configurable; close, attrs = writable | enumerable | configurable; getWriter, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WritableStream"; }; WritableStreamDefaultController.prototype, members = { constructor; signal = accessor(get = "WritableStreamDefaultController.prototype.signal.<get>"), attrs = enumerable | configurable; error, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WritableStreamDefaultController"; }; WritableStreamDefaultWriter.prototype, members = { constructor; closed = accessor(get = "WritableStreamDefaultWriter.prototype.closed.<get>"), attrs = enumerable | configurable; desiredSize = accessor(get = "WritableStreamDefaultWriter.prototype.desiredSize.<get>"), attrs = enumerable | configurable; ready = accessor(get = "WritableStreamDefaultWriter.prototype.ready.<get>"), attrs = enumerable | configurable; abort, attrs = writable | enumerable | configurable; close, attrs = writable | enumerable | configurable; releaseLock, attrs = writable | enumerable | configurable; write, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WritableStreamDefaultWriter"; }; BigInt64Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 8.0; }; BigUint64Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 8.0; }; Float16Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 2.0; }; Float32Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 4.0; }; Float64Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 8.0; }; Int16Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 2.0; }; Int32Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 4.0; }; Int8Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 1.0; }; Uint16Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 2.0; }; Uint32Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 4.0; }; Uint8Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; toBase64; toHex; setFromBase64; setFromHex; BYTES_PER_ELEMENT = 1.0; }; Uint8ClampedArray.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 1.0; }; } };
+        let proto = crate::realm_decl! { birth super::proto_room::alloc_builtin_prototype(); realm { AbortController.prototype, members = { constructor; signal = accessor(get = "AbortController.prototype.signal.<get>"), attrs = enumerable | configurable; abort, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "AbortController"; }; AbortSignal.prototype, extends = EventTarget.prototype, members = { constructor; aborted = accessor(get = "AbortSignal.prototype.aborted.<get>"), attrs = enumerable | configurable; reason = accessor(get = "AbortSignal.prototype.reason.<get>"); throwIfAborted; onabort = accessor(get = "AbortSignal.prototype.onabort.<get>", set = "AbortSignal.prototype.onabort.<set>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "AbortSignal"; }; AggregateError.prototype, extends = Error.prototype, members = { constructor; name = "AggregateError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; ArrayBuffer.prototype, members = { constructor; byteLength = accessor(get = "ArrayBuffer.prototype.byteLength.<get>"); slice; maxByteLength = accessor(get = "ArrayBuffer.prototype.maxByteLength.<get>"); resizable = accessor(get = "ArrayBuffer.prototype.resizable.<get>"); resize; transfer; transferToFixedLength; detached = accessor(get = "ArrayBuffer.prototype.detached.<get>"); [Symbol.toStringTag] = "ArrayBuffer"; }; AsyncDisposableStack.prototype, members = { constructor; disposed = accessor(get = "AsyncDisposableStack.prototype.disposed.<get>"); use; adopt; defer; disposeAsync; move; [Symbol.asyncDispose] = ref(AsyncDisposableStack.prototype.disposeAsync); [Symbol.toStringTag] = "AsyncDisposableStack"; }; BigInt.prototype, members = { constructor; toString; valueOf; toLocaleString; }; Blob.prototype, members = { constructor; arrayBuffer; bytes; slice; stream; text; type = accessor(get = "Blob.prototype.type.<get>"); size = accessor(get = "Blob.prototype.size.<get>"); [Symbol.toStringTag] = "Blob"; }; Boolean.prototype, members = { constructor; toString; valueOf; }; BroadcastChannel.prototype, extends = EventTarget.prototype, members = { constructor; name = undefined, attrs = writable | enumerable | configurable; close, attrs = writable | enumerable | configurable; postMessage, attrs = writable | enumerable | configurable; ref, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; onmessage = accessor(get = "BroadcastChannel.prototype.onmessage.<get>", set = "BroadcastChannel.prototype.onmessage.<set>"), attrs = enumerable | configurable; onmessageerror = accessor(get = "BroadcastChannel.prototype.onmessageerror.<get>", set = "BroadcastChannel.prototype.onmessageerror.<set>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "BroadcastChannel"; }, births = [Date]; CompressionStream.prototype, members = { constructor; }; Crypto.prototype, members = { constructor; subtle = accessor(get = "Crypto.prototype.subtle.<get>"), attrs = enumerable | configurable; getRandomValues, attrs = writable | enumerable | configurable; randomUUID, attrs = writable | enumerable | configurable; }; CryptoKey.prototype, members = { constructor; algorithm = accessor(get = "CryptoKey.prototype.algorithm.<get>"), attrs = enumerable | configurable; extractable = accessor(get = "CryptoKey.prototype.extractable.<get>"), attrs = enumerable | configurable; type = accessor(get = "CryptoKey.prototype.type.<get>"), attrs = enumerable | configurable; usages = accessor(get = "CryptoKey.prototype.usages.<get>"), attrs = enumerable | configurable; }; MessageEvent.prototype, extends = Event.prototype, members = { constructor; data = accessor(get = "MessageEvent.prototype.data.<get>"), attrs = enumerable | configurable; origin = accessor(get = "MessageEvent.prototype.origin.<get>"), attrs = enumerable | configurable; lastEventId = accessor(get = "MessageEvent.prototype.lastEventId.<get>"), attrs = enumerable | configurable; source = accessor(get = "MessageEvent.prototype.source.<get>"), attrs = enumerable | configurable; ports = accessor(get = "MessageEvent.prototype.ports.<get>"), attrs = enumerable | configurable; initMessageEvent, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "MessageEvent"; }; CloseEvent.prototype, extends = Event.prototype, members = { constructor; wasClean = accessor(get = "CloseEvent.prototype.wasClean.<get>"), attrs = enumerable | configurable; code = accessor(get = "CloseEvent.prototype.code.<get>"), attrs = enumerable | configurable; reason = accessor(get = "CloseEvent.prototype.reason.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "CloseEvent"; }; ErrorEvent.prototype, extends = Event.prototype, members = { constructor; message = accessor(get = "ErrorEvent.prototype.message.<get>"), attrs = enumerable | configurable; filename = accessor(get = "ErrorEvent.prototype.filename.<get>"), attrs = enumerable | configurable; lineno = accessor(get = "ErrorEvent.prototype.lineno.<get>"), attrs = enumerable | configurable; colno = accessor(get = "ErrorEvent.prototype.colno.<get>"), attrs = enumerable | configurable; error = accessor(get = "ErrorEvent.prototype.error.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "ErrorEvent"; }; CustomEvent.prototype, extends = Event.prototype, members = { constructor; detail = accessor(get = "CustomEvent.prototype.detail.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "CustomEvent"; }; DOMException.prototype, extends = Error.prototype, members = { constructor; name = accessor(get = "DOMException.prototype.name.<get>"), attrs = enumerable | configurable; message = accessor(get = "DOMException.prototype.message.<get>"), attrs = enumerable | configurable; code = accessor(get = "DOMException.prototype.code.<get>"), attrs = enumerable | configurable; INDEX_SIZE_ERR = 1.0, attrs = enumerable; DOMSTRING_SIZE_ERR = 2.0, attrs = enumerable; HIERARCHY_REQUEST_ERR = 3.0, attrs = enumerable; WRONG_DOCUMENT_ERR = 4.0, attrs = enumerable; INVALID_CHARACTER_ERR = 5.0, attrs = enumerable; NO_DATA_ALLOWED_ERR = 6.0, attrs = enumerable; NO_MODIFICATION_ALLOWED_ERR = 7.0, attrs = enumerable; NOT_FOUND_ERR = 8.0, attrs = enumerable; NOT_SUPPORTED_ERR = 9.0, attrs = enumerable; INUSE_ATTRIBUTE_ERR = 10.0, attrs = enumerable; INVALID_STATE_ERR = 11.0, attrs = enumerable; SYNTAX_ERR = 12.0, attrs = enumerable; INVALID_MODIFICATION_ERR = 13.0, attrs = enumerable; NAMESPACE_ERR = 14.0, attrs = enumerable; INVALID_ACCESS_ERR = 15.0, attrs = enumerable; VALIDATION_ERR = 16.0, attrs = enumerable; TYPE_MISMATCH_ERR = 17.0, attrs = enumerable; SECURITY_ERR = 18.0, attrs = enumerable; NETWORK_ERR = 19.0, attrs = enumerable; ABORT_ERR = 20.0, attrs = enumerable; URL_MISMATCH_ERR = 21.0, attrs = enumerable; QUOTA_EXCEEDED_ERR = 22.0, attrs = enumerable; TIMEOUT_ERR = 23.0, attrs = enumerable; INVALID_NODE_TYPE_ERR = 24.0, attrs = enumerable; DATA_CLONE_ERR = 25.0, attrs = enumerable; [Symbol.toStringTag] = "DOMException"; }; DataView.prototype, members = { constructor; buffer = accessor(get = "DataView.prototype.buffer.<get>"); byteLength = accessor(get = "DataView.prototype.byteLength.<get>"); byteOffset = accessor(get = "DataView.prototype.byteOffset.<get>"); getInt8; setInt8; getUint8; setUint8; getInt16; setInt16; getUint16; setUint16; getInt32; setInt32; getUint32; setUint32; getFloat32; setFloat32; getFloat64; setFloat64; getBigInt64; setBigInt64; getBigUint64; setBigUint64; getFloat16; setFloat16; [Symbol.toStringTag] = "DataView"; }; Date.prototype, members = { constructor; getDate; getDay; getFullYear; getHours; getMilliseconds; getMinutes; getMonth; getSeconds; getTime; getTimezoneOffset; getUTCDate; getUTCDay; getUTCFullYear; getUTCHours; getUTCMilliseconds; getUTCMinutes; getUTCMonth; getUTCSeconds; getYear; setDate; setFullYear; setHours; setMilliseconds; setMinutes; setMonth; setSeconds; setTime; setUTCDate; setUTCFullYear; setUTCHours; setUTCMilliseconds; setUTCMinutes; setUTCMonth; setUTCSeconds; setYear; toDateString; toISOString; toJSON; toLocaleDateString; toLocaleString; toLocaleTimeString; toTimeString; toUTCString = ref(Date.prototype.toGMTString); valueOf; toTemporalInstant; toGMTString; toString; [Symbol.toPrimitive], attrs = configurable; }; DecompressionStream.prototype, members = { constructor; }; DisposableStack.prototype, members = { constructor; disposed = accessor(get = "DisposableStack.prototype.disposed.<get>"); use; adopt; defer; dispose; move; [Symbol.dispose] = ref(DisposableStack.prototype.dispose); [Symbol.toStringTag] = "DisposableStack"; }; EvalError.prototype, extends = Error.prototype, members = { constructor; name = "EvalError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; Event.prototype, members = { constructor; initEvent, attrs = writable | enumerable | configurable; stopImmediatePropagation, attrs = writable | enumerable | configurable; preventDefault, attrs = writable | enumerable | configurable; target = accessor(get = "Event.prototype.target.<get>"), attrs = enumerable | configurable; currentTarget = accessor(get = "Event.prototype.currentTarget.<get>"), attrs = enumerable | configurable; srcElement = accessor(get = "Event.prototype.srcElement.<get>"), attrs = enumerable | configurable; type = accessor(get = "Event.prototype.type.<get>"), attrs = enumerable | configurable; cancelable = accessor(get = "Event.prototype.cancelable.<get>"), attrs = enumerable | configurable; defaultPrevented = accessor(get = "Event.prototype.defaultPrevented.<get>"), attrs = enumerable | configurable; timeStamp = accessor(get = "Event.prototype.timeStamp.<get>"), attrs = enumerable | configurable; composedPath, attrs = writable | enumerable | configurable; returnValue = accessor(get = "Event.prototype.returnValue.<get>", set = "Event.prototype.returnValue.<set>"), attrs = enumerable | configurable; bubbles = accessor(get = "Event.prototype.bubbles.<get>"), attrs = enumerable | configurable; composed = accessor(get = "Event.prototype.composed.<get>"), attrs = enumerable | configurable; eventPhase = accessor(get = "Event.prototype.eventPhase.<get>"), attrs = enumerable | configurable; cancelBubble = accessor(get = "Event.prototype.cancelBubble.<get>", set = "Event.prototype.cancelBubble.<set>"), attrs = enumerable | configurable; stopPropagation, attrs = writable | enumerable | configurable; isTrusted = accessor(get = "Event.prototype.isTrusted.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "Event"; }; File.prototype, extends = Blob.prototype, members = { constructor; arrayBuffer; bytes; slice; stream; text; name = accessor(get = "File.prototype.name.<get>"); lastModified = accessor(get = "File.prototype.lastModified.<get>"); [Symbol.toStringTag] = "File"; }; FinalizationRegistry.prototype, members = { constructor; register; unregister; }; FormData.prototype, members = { constructor; append; delete; entries; forEach; get; getAll; has; keys; set; values; [Symbol.iterator] = ref(FormData.prototype.entries); [Symbol.toStringTag] = "FormData"; }; Headers.prototype, members = { constructor; entries; append; delete; forEach; get; getSetCookie; has; keys; set; values; [Symbol.iterator] = ref(Headers.prototype.entries); [Symbol.toStringTag] = "Headers"; }; MessageChannel.prototype, members = { constructor; [Symbol.toStringTag] = "MessageChannel"; }; MessagePort.prototype, extends = "%NodeEventTarget.prototype%", members = { constructor; postMessage, attrs = writable | enumerable | configurable; start, attrs = writable | enumerable | configurable; ref, attrs = writable | enumerable | configurable; unref, attrs = writable | enumerable | configurable; hasRef, attrs = writable | enumerable | configurable; onmessage = accessor(get = "MessagePort.prototype.onmessage.<get>", set = "MessagePort.prototype.onmessage.<set>"), attrs = enumerable | configurable; onmessageerror = accessor(get = "MessagePort.prototype.onmessageerror.<get>", set = "MessagePort.prototype.onmessageerror.<set>"), attrs = enumerable | configurable; close, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "MessagePort"; }, births = [Date]; Navigator.prototype, members = { constructor; hardwareConcurrency = accessor(get = "Navigator.prototype.hardwareConcurrency.<get>"), attrs = enumerable | configurable; locks = accessor(get = "Navigator.prototype.locks.<get>"), attrs = enumerable | configurable; language = accessor(get = "Navigator.prototype.language.<get>"), attrs = enumerable | configurable; languages = accessor(get = "Navigator.prototype.languages.<get>"), attrs = enumerable | configurable; userAgent = accessor(get = "Navigator.prototype.userAgent.<get>"), attrs = enumerable | configurable; platform = accessor(get = "Navigator.prototype.platform.<get>"), attrs = enumerable | configurable; }; Number.prototype, members = { constructor; toExponential; toFixed; toLocaleString; toPrecision; toString; valueOf; }; Promise.prototype, members = { constructor; catch; finally; then; [Symbol.toStringTag] = "Promise"; }; RangeError.prototype, extends = Error.prototype, members = { constructor; name = "RangeError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; ReadableByteStreamController.prototype, members = { constructor; byobRequest = accessor(get = "ReadableByteStreamController.prototype.byobRequest.<get>"), attrs = enumerable | configurable; desiredSize = accessor(get = "ReadableByteStreamController.prototype.desiredSize.<get>"), attrs = enumerable | configurable; close, attrs = writable | enumerable | configurable; enqueue, attrs = writable | enumerable | configurable; error, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableByteStreamController"; }; ReadableStream.prototype, members = { constructor; locked = accessor(get = "ReadableStream.prototype.locked.<get>"), attrs = enumerable | configurable; cancel, attrs = writable | enumerable | configurable; getReader, attrs = writable | enumerable | configurable; pipeThrough, attrs = writable | enumerable | configurable; pipeTo, attrs = writable | enumerable | configurable; tee, attrs = writable | enumerable | configurable; values, attrs = writable | enumerable | configurable; [Symbol.asyncIterator] = ref(ReadableStream.prototype.values); [Symbol.toStringTag] = "ReadableStream"; }; ReadableStreamBYOBReader.prototype, members = { constructor; closed = accessor(get = "ReadableStreamBYOBReader.prototype.closed.<get>"), attrs = enumerable | configurable; cancel, attrs = writable | enumerable | configurable; read, attrs = writable | enumerable | configurable; releaseLock, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamBYOBReader"; }; ReadableStreamBYOBRequest.prototype, members = { constructor; view = accessor(get = "ReadableStreamBYOBRequest.prototype.view.<get>"), attrs = enumerable | configurable; respond, attrs = writable | enumerable | configurable; respondWithNewView, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamBYOBRequest"; }; ReadableStreamDefaultController.prototype, members = { constructor; desiredSize = accessor(get = "ReadableStreamDefaultController.prototype.desiredSize.<get>"), attrs = enumerable | configurable; close, attrs = writable | enumerable | configurable; enqueue, attrs = writable | enumerable | configurable; error, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamDefaultController"; }; ReadableStreamDefaultReader.prototype, members = { constructor; closed = accessor(get = "ReadableStreamDefaultReader.prototype.closed.<get>"), attrs = enumerable | configurable; cancel, attrs = writable | enumerable | configurable; read, attrs = writable | enumerable | configurable; releaseLock, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "ReadableStreamDefaultReader"; }; ReferenceError.prototype, extends = Error.prototype, members = { constructor; name = "ReferenceError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; Request.prototype, members = { constructor; body = accessor(get = "Request.prototype.body.<get>"); bodyUsed = accessor(get = "Request.prototype.bodyUsed.<get>"); cache = accessor(get = "Request.prototype.cache.<get>"); credentials = accessor(get = "Request.prototype.credentials.<get>"); destination = accessor(get = "Request.prototype.destination.<get>"); duplex = accessor(get = "Request.prototype.duplex.<get>"); headers = accessor(get = "Request.prototype.headers.<get>"); integrity = accessor(get = "Request.prototype.integrity.<get>"); keepalive = accessor(get = "Request.prototype.keepalive.<get>"); method = accessor(get = "Request.prototype.method.<get>"); mode = accessor(get = "Request.prototype.mode.<get>"); redirect = accessor(get = "Request.prototype.redirect.<get>"); referrer = accessor(get = "Request.prototype.referrer.<get>"); referrerPolicy = accessor(get = "Request.prototype.referrerPolicy.<get>"); signal = accessor(get = "Request.prototype.signal.<get>"); url = accessor(get = "Request.prototype.url.<get>"); clone; blob; arrayBuffer; text; json; formData; bytes; [Symbol.toStringTag] = "Request"; }; Response.prototype, members = { constructor; type = accessor(get = "Response.prototype.type.<get>"); url = accessor(get = "Response.prototype.url.<get>"); redirected = accessor(get = "Response.prototype.redirected.<get>"); status = accessor(get = "Response.prototype.status.<get>"); ok = accessor(get = "Response.prototype.ok.<get>"); statusText = accessor(get = "Response.prototype.statusText.<get>"); headers = accessor(get = "Response.prototype.headers.<get>"); body = accessor(get = "Response.prototype.body.<get>"); bodyUsed = accessor(get = "Response.prototype.bodyUsed.<get>"); clone; blob; arrayBuffer; text; json; formData; bytes; textStream; [Symbol.toStringTag] = "Response"; }; SharedArrayBuffer.prototype, members = { constructor; byteLength = accessor(get = "SharedArrayBuffer.prototype.byteLength.<get>"); slice; maxByteLength = accessor(get = "SharedArrayBuffer.prototype.maxByteLength.<get>"); growable = accessor(get = "SharedArrayBuffer.prototype.growable.<get>"); grow; [Symbol.toStringTag] = "SharedArrayBuffer"; }; Storage.prototype, members = { constructor; clear, attrs = writable | enumerable | configurable; getItem, attrs = writable | enumerable | configurable; key, attrs = writable | enumerable | configurable; removeItem, attrs = writable | enumerable | configurable; setItem, attrs = writable | enumerable | configurable; length = accessor(get = "Storage.prototype.length.<get>"), attrs = enumerable; }; String.prototype, members = { constructor; at; charAt; charCodeAt; codePointAt; anchor; big; blink; bold; fixed; fontcolor; fontsize; italics; link; small; strike; sub; sup; concat; endsWith; includes; indexOf; isWellFormed; lastIndexOf; localeCompare; match; matchAll; normalize; padEnd; padStart; repeat; replace; replaceAll; search; slice; split; startsWith; substr; substring; toLocaleLowerCase; toLocaleUpperCase; toLowerCase; toUpperCase; toWellFormed; trim; trimEnd; trimStart = ref(String.prototype.trimLeft); trimLeft; trimRight = ref(String.prototype.trimEnd); valueOf; toString; [Symbol.iterator]; }; SubtleCrypto.prototype, members = { constructor; encrypt, attrs = writable | enumerable | configurable; decrypt, attrs = writable | enumerable | configurable; sign, attrs = writable | enumerable | configurable; verify, attrs = writable | enumerable | configurable; digest, attrs = writable | enumerable | configurable; generateKey, attrs = writable | enumerable | configurable; deriveKey, attrs = writable | enumerable | configurable; deriveBits, attrs = writable | enumerable | configurable; importKey, attrs = writable | enumerable | configurable; exportKey, attrs = writable | enumerable | configurable; wrapKey, attrs = writable | enumerable | configurable; unwrapKey, attrs = writable | enumerable | configurable; getPublicKey, attrs = writable | enumerable | configurable; encapsulateBits, attrs = writable | enumerable | configurable; encapsulateKey, attrs = writable | enumerable | configurable; decapsulateBits, attrs = writable | enumerable | configurable; decapsulateKey, attrs = writable | enumerable | configurable; }; SuppressedError.prototype, extends = Error.prototype, members = { constructor; name = "SuppressedError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; Symbol.prototype, members = { constructor; toString; valueOf; description = accessor(get = "Symbol.prototype.description.<get>"); [Symbol.toStringTag] = "Symbol"; [Symbol.toPrimitive], attrs = configurable; }; SyntaxError.prototype, extends = Error.prototype, members = { constructor; name = "SyntaxError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; TextDecoderStream.prototype, members = { constructor; }; TextEncoder.prototype, members = { constructor; encode, attrs = writable | enumerable | configurable; encodeInto, attrs = writable | enumerable | configurable; encoding = accessor(get = "TextEncoder.prototype.encoding.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "TextEncoder"; }; TextEncoderStream.prototype, members = { constructor; }; TransformStream.prototype, members = { constructor; readable = accessor(get = "TransformStream.prototype.readable.<get>"), attrs = enumerable | configurable; writable = accessor(get = "TransformStream.prototype.writable.<get>"), attrs = enumerable | configurable; [Symbol.toStringTag] = "TransformStream"; }; TransformStreamDefaultController.prototype, members = { constructor; desiredSize = accessor(get = "TransformStreamDefaultController.prototype.desiredSize.<get>"), attrs = enumerable | configurable; enqueue, attrs = writable | enumerable | configurable; error, attrs = writable | enumerable | configurable; terminate, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "TransformStreamDefaultController"; }; TypeError.prototype, extends = Error.prototype, members = { constructor; name = "TypeError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; URIError.prototype, extends = Error.prototype, members = { constructor; name = "URIError", attrs = writable | configurable; message = "", attrs = writable | configurable; }; URL.prototype, members = { constructor; toString, attrs = writable | enumerable | configurable; href = accessor(get = "URL.prototype.href.<get>", set = "URL.prototype.href.<set>"), attrs = enumerable | configurable; origin = accessor(get = "URL.prototype.origin.<get>"), attrs = enumerable | configurable; protocol = accessor(get = "URL.prototype.protocol.<get>", set = "URL.prototype.protocol.<set>"), attrs = enumerable | configurable; username = accessor(get = "URL.prototype.username.<get>", set = "URL.prototype.username.<set>"), attrs = enumerable | configurable; password = accessor(get = "URL.prototype.password.<get>", set = "URL.prototype.password.<set>"), attrs = enumerable | configurable; host = accessor(get = "URL.prototype.host.<get>", set = "URL.prototype.host.<set>"), attrs = enumerable | configurable; hostname = accessor(get = "URL.prototype.hostname.<get>", set = "URL.prototype.hostname.<set>"), attrs = enumerable | configurable; port = accessor(get = "URL.prototype.port.<get>", set = "URL.prototype.port.<set>"), attrs = enumerable | configurable; pathname = accessor(get = "URL.prototype.pathname.<get>", set = "URL.prototype.pathname.<set>"), attrs = enumerable | configurable; search = accessor(get = "URL.prototype.search.<get>", set = "URL.prototype.search.<set>"), attrs = enumerable | configurable; searchParams = accessor(get = "URL.prototype.searchParams.<get>"), attrs = enumerable | configurable; hash = accessor(get = "URL.prototype.hash.<get>", set = "URL.prototype.hash.<set>"), attrs = enumerable | configurable; toJSON, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "URL"; }; URLPattern.prototype, members = { constructor; exec; test; hasRegExpGroups = undefined, attrs = configurable; hash = undefined, attrs = configurable; hostname = undefined, attrs = configurable; password = undefined, attrs = configurable; pathname = undefined, attrs = configurable; port = undefined, attrs = configurable; protocol = undefined, attrs = configurable; search = undefined, attrs = configurable; username = undefined, attrs = configurable; }; URLSearchParams.prototype, members = { constructor; size = accessor(get = "URLSearchParams.prototype.size.<get>"), attrs = enumerable | configurable; append, attrs = writable | enumerable | configurable; delete, attrs = writable | enumerable | configurable; get, attrs = writable | enumerable | configurable; getAll, attrs = writable | enumerable | configurable; has, attrs = writable | enumerable | configurable; set, attrs = writable | enumerable | configurable; sort, attrs = writable | enumerable | configurable; entries, attrs = writable | enumerable | configurable; forEach, attrs = writable | enumerable | configurable; keys, attrs = writable | enumerable | configurable; values, attrs = writable | enumerable | configurable; toString, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "URLSearchParams"; [Symbol.iterator] = ref(URLSearchParams.prototype.entries); }; WeakMap.prototype, members = { constructor; delete; get; has; set; [Symbol.toStringTag] = "WeakMap"; }; WeakRef.prototype, members = { constructor; deref; }; WeakSet.prototype, members = { constructor; add; delete; has; [Symbol.toStringTag] = "WeakSet"; }; WebSocket.prototype, members = { constructor; close, attrs = writable | enumerable | configurable; send, attrs = writable | enumerable | configurable; readyState = accessor(get = "WebSocket.prototype.readyState.<get>"), attrs = enumerable | configurable; bufferedAmount = accessor(get = "WebSocket.prototype.bufferedAmount.<get>"), attrs = enumerable | configurable; url = accessor(get = "WebSocket.prototype.url.<get>"), attrs = enumerable | configurable; extensions = accessor(get = "WebSocket.prototype.extensions.<get>"), attrs = enumerable | configurable; protocol = accessor(get = "WebSocket.prototype.protocol.<get>"), attrs = enumerable | configurable; onopen = accessor(get = "WebSocket.prototype.onopen.<get>", set = "WebSocket.prototype.onopen.<set>"), attrs = enumerable | configurable; onerror = accessor(get = "WebSocket.prototype.onerror.<get>", set = "WebSocket.prototype.onerror.<set>"), attrs = enumerable | configurable; onclose = accessor(get = "WebSocket.prototype.onclose.<get>", set = "WebSocket.prototype.onclose.<set>"), attrs = enumerable | configurable; onmessage = accessor(get = "WebSocket.prototype.onmessage.<get>", set = "WebSocket.prototype.onmessage.<set>"), attrs = enumerable | configurable; binaryType = accessor(get = "WebSocket.prototype.binaryType.<get>", set = "WebSocket.prototype.binaryType.<set>"), attrs = enumerable | configurable; CONNECTING = 0.0, attrs = enumerable; OPEN = 1.0, attrs = enumerable; CLOSING = 2.0, attrs = enumerable; CLOSED = 3.0, attrs = enumerable; }; WritableStream.prototype, members = { constructor; locked = accessor(get = "WritableStream.prototype.locked.<get>"), attrs = enumerable | configurable; abort, attrs = writable | enumerable | configurable; close, attrs = writable | enumerable | configurable; getWriter, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WritableStream"; }; WritableStreamDefaultController.prototype, members = { constructor; signal = accessor(get = "WritableStreamDefaultController.prototype.signal.<get>"), attrs = enumerable | configurable; error, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WritableStreamDefaultController"; }; WritableStreamDefaultWriter.prototype, members = { constructor; closed = accessor(get = "WritableStreamDefaultWriter.prototype.closed.<get>"), attrs = enumerable | configurable; desiredSize = accessor(get = "WritableStreamDefaultWriter.prototype.desiredSize.<get>"), attrs = enumerable | configurable; ready = accessor(get = "WritableStreamDefaultWriter.prototype.ready.<get>"), attrs = enumerable | configurable; abort, attrs = writable | enumerable | configurable; close, attrs = writable | enumerable | configurable; releaseLock, attrs = writable | enumerable | configurable; write, attrs = writable | enumerable | configurable; [Symbol.toStringTag] = "WritableStreamDefaultWriter"; }; BigInt64Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 8.0; }; BigUint64Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 8.0; }; Float16Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 2.0; }; Float32Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 4.0; }; Float64Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 8.0; }; Int16Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 2.0; }; Int32Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 4.0; }; Int8Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 1.0; }; Uint16Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 2.0; }; Uint32Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 4.0; }; Uint8Array.prototype, extends = "%TypedArray%.prototype", members = { constructor; toBase64; toHex; setFromBase64; setFromHex; BYTES_PER_ELEMENT = 1.0; }; Uint8ClampedArray.prototype, extends = "%TypedArray%.prototype", members = { constructor; BYTES_PER_ELEMENT = 1.0; }; } };
         // The realm seals this family prototype before any program code
         // can reach it (`seal_realm`): it is born on the born-prototype
         // lineage, so that seal's mark mints no shape.
@@ -1175,6 +1195,8 @@ fn birth_family(
         }
         proto
     };
+    // SAFETY: a live newborn prototype (or null).
+    let decl_fill = unsafe { crate::object::runtime_layouts::decl_fill_of(proto_obj) };
     if declaration.prototype_callable {
         // The declaration is immutable birth metadata, independent of the
         // public name/property. Publish the callable shape and header fact.
@@ -1221,13 +1243,19 @@ fn birth_family(
             b"constructor".as_ptr(),
             "constructor".len() as u32,
         );
-        super::super::define_builtin_data_property(
-            proto_obj,
-            ctor_key,
-            ctor_value,
-            "constructor".to_string(),
-            super::super::PropertyAttrs::new(true, false, true),
-        );
+        if let Some(fill) = decl_fill {
+            // R-DECL-FILL: `constructor` is the layout's first key.
+            // SAFETY: position 0 of the newborn's own declared layout, once.
+            unsafe { fill.fill(crate::object::runtime_layouts::DECL_FILL_CONSTRUCTOR, ctor_value) };
+        } else {
+            super::super::define_builtin_data_property(
+                proto_obj,
+                ctor_key,
+                ctor_value,
+                "constructor".to_string(),
+                super::super::PropertyAttrs::new(true, false, true),
+            );
+        }
         if is_web_fetch_constructor(name) {
             super::super::define_builtin_data_property(
                 proto_obj,
@@ -1276,6 +1304,12 @@ fn birth_family(
             crate::external_family::birth(declaration.identity, proto_obj);
         }
         populate_builtin_prototype_methods(name, proto_obj);
+        if let Some(fill) = decl_fill {
+            // After the last fill, the chain node is set up once (one copy
+            // of the chain image its layout carries). SAFETY: the filled
+            // prototype, marked at birth, in this birth's no-move window.
+            unsafe { fill.establish() };
+        }
         crate::event_target_hook_slots::prototype_install_constructor_constants(
             name,
             closure_ptr.cast(),
@@ -1305,7 +1339,9 @@ fn birth_family(
             // SAFETY: as above; runtime layouts name it by this serial.
             unsafe { crate::object::builtin_proto::seal_runtime_prototype(proto_obj, serial) };
         }
-        if name == "Function" {
+        // The thread realm only (R-V): a vm realm publishing its own here made
+        // every later class value of the program link to the vm Function.prototype.
+        if name == "Function" && thread_realm {
             crate::closure::shape::FUNCTION_PROTOTYPE_PTR
                 .store(proto_obj as i64, std::sync::atomic::Ordering::Release);
         }
@@ -1540,6 +1576,155 @@ fn unwind_in_birth_for_test(declaration: &BuiltinConstructorDeclaration, late: b
 /// constructor yet (realm setup itself).
 #[cold]
 #[inline(never)]
+/// The thread realm's unborn `lazy` constructor `closure_ptr`, bound as
+/// realm setup binds it: the realm's [[Intrinsics]] entry holds it (prototype
+/// half 0) until `birth_lazy_family` births the rest. Run under the caller's
+/// no-move window (the entry is the root; `closure_ptr` is held raw).
+fn bind_lazy_constructor(
+    declaration: &BuiltinConstructorDeclaration,
+    closure_ptr: *mut crate::closure::ClosureHeader,
+) {
+    let name = declaration.name;
+    crate::array::note_realm_intrinsic(declaration.identity, 0, closure_ptr as usize);
+    // Its declared statics are own keys its base Function shape does
+    // not list, and an interface child's parent constructor (a native
+    // error's `Error`) is linked only in its birth:
+    // FunctionDictionary, so no read site proves one of those keys
+    // absent (the read reaches the bag and births the family). `Iterator` declares none in the realm source, yet
+    // its birth installs `from` and `concat`.
+    let inherits_constructor = INTERFACE_PARENTS
+        .iter()
+        .any(|&(child, _, inherits)| inherits && child == name)
+        || is_native_error_subclass_constructor(name);
+    if !declaration.statics.is_empty() || inherits_constructor || name == "Iterator" {
+        unsafe { crate::closure::shape::closure_become_dictionary(closure_ptr.cast()) };
+    }
+}
+
+/// Can `declaration`'s family be born while this thread has no realm global?
+/// A `lazy` family whose birth reads nothing of that global: not one whose
+/// members come from outside (`external`), not a phase-B family (its phase
+/// is the complete realm), not `Number` (it aliases the global
+/// `parseFloat`/`parseInt`), and not an interface child (it links to its
+/// parent's constructor as the global bound it). `Array` and the typed-array
+/// kinds qualify: `%TypedArray%.prototype.toString` is aliased from the
+/// realm's `%Array.prototype%` entry, never through the global.
+fn born_without_realm_global(declaration: &BuiltinConstructorDeclaration) -> bool {
+    let name = declaration.name;
+    declaration.lazy
+        && !declaration.external
+        && !declaration.phase_b
+        && name != "Number"
+        && !INTERFACE_PARENTS.iter().any(|&(child, _, _)| child == name)
+}
+
+/// A family with its own birth point, born for an intrinsic read that comes
+/// before this thread's realm global exists, instead of all of realm phase A:
+/// `%Function%` (`ensure_function_intrinsics`) and every lazy family whose
+/// birth needs nothing of the global ([`born_without_realm_global`]; the
+/// first regex literal births `%RegExp%` alone). Its constructor is bound as
+/// setup binds it ([`bind_lazy_constructor`]) and [`birth_lazy_family`] births
+/// the rest; the realm global, when it is built, adopts the constructor
+/// (`populate_rows`). False for any other family: the caller builds the realm.
+pub(crate) fn birth_without_realm_global(
+    identity: crate::object::BuiltinConstructorIdentity,
+) -> bool {
+    if bind_without_realm_global(identity) == 0 {
+        return false;
+    }
+    if identity.declaration().name != "Function" {
+        birth_lazy_family(identity);
+    }
+    true
+}
+
+/// The constructor half of [`birth_without_realm_global`]: the family's
+/// constructor bound as realm phase A binds it, and nothing else (the rest
+/// is born at the first ask for its prototype, as after phase A). Its
+/// address, or 0 for a family without its own birth point. The answer of a
+/// compiled read of the family's global before the realm global exists
+/// (`js_global_unbuilt_get`); the global, when built, adopts it.
+pub(crate) fn bind_without_realm_global(
+    identity: crate::object::BuiltinConstructorIdentity,
+) -> usize {
+    let declaration = identity.declaration();
+    if declaration.name == "Function" {
+        let _ = super::function_intrinsic::ensure_function_intrinsics();
+        return crate::array::intrinsic_constructor_addr_if_bound(identity);
+    }
+    if !born_without_realm_global(declaration) {
+        return 0;
+    }
+    // As for %Object% and %Function%: this birth can precede js_gc_init.
+    crate::gc::ensure_gc_initialized();
+    // The [[Prototype]] of its constructor and of its prototype, born first.
+    let _ = super::function_intrinsic::ensure_function_intrinsics();
+    if crate::array::intrinsic_constructor_addr_if_bound(identity) == 0 {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let _realm = crate::snap_census::realm_build();
+        crate::object::own_override::as_builtin_definition(|| {
+            let ctor = super::super::global_this_tables::alloc_builtin_constructor(identity);
+            if !ctor.is_null() {
+                bind_lazy_constructor(declaration, ctor);
+            }
+        });
+    }
+    crate::array::intrinsic_constructor_addr_if_bound(identity)
+}
+
+/// A namespace a compiled read of its global births before the realm global
+/// exists: a phase-A namespace object the realm builds itself (`Math`,
+/// `JSON`, `Reflect`), not a node module's namespace (`console`, `process`,
+/// installed by the read's own installer) and not a phase-B one. Built as
+/// the population builds it and noted in the realm's namespace cell (a GC
+/// root); the global, when built, adopts it. Its address, or 0.
+pub(crate) fn namespace_without_realm_global(name: &str) -> usize {
+    const IN_REST: u64 = super::phase_rows::rest_mask(GLOBAL_THIS_BUILTIN_NAMESPACES);
+    let Some(index) = GLOBAL_THIS_BUILTIN_NAMESPACES.iter().position(|n| *n == name) else {
+        return 0;
+    };
+    if IN_REST & (1 << index) != 0 {
+        return 0;
+    }
+    let existing = crate::array::realm_namespace_value(name);
+    if JSValue::from_bits(existing.to_bits()).is_pointer() {
+        return (existing.to_bits() & crate::value::POINTER_MASK) as usize;
+    }
+    let Some(create) = realm_built_namespace(name) else {
+        return 0;
+    };
+    crate::gc::ensure_gc_initialized();
+    let _ = super::function_intrinsic::ensure_function_intrinsics();
+    {
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let _realm = crate::snap_census::realm_build();
+        let _thread_realm = crate::array::RealmBirthScope::enter(true);
+        let ns = crate::object::own_override::as_builtin_definition(create);
+        if !ns.is_null() {
+            crate::array::note_realm_namespace(name, ns as usize);
+        }
+    }
+    // Read back from the cell: the collection the closed window owes may
+    // have moved it.
+    let born = crate::array::realm_namespace_value(name);
+    if JSValue::from_bits(born.to_bits()).is_pointer() {
+        (born.to_bits() & crate::value::POINTER_MASK) as usize
+    } else {
+        0
+    }
+}
+
+/// The realm's own builder of the namespace `name` (the population's
+/// branch), `None` for a namespace whose value is not the realm's object.
+fn realm_built_namespace(name: &str) -> Option<fn() -> *mut ObjectHeader> {
+    match name {
+        "Math" => Some(super::web_hooks::math_namespace),
+        "JSON" => Some(super::web_hooks::json_namespace),
+        "Reflect" => Some(super::web_hooks::reflect_namespace),
+        _ => None,
+    }
+}
+
 pub(crate) fn birth_lazy_family(identity: crate::object::BuiltinConstructorIdentity) {
     let declaration = identity.declaration();
     debug_assert!(declaration.lazy && !matches!(declaration.name, "Object" | "Function"));
@@ -1594,7 +1779,12 @@ fn birth_lazy_family_trapped(
     // never the host's `globalThis` (a birth there would be another realm's
     // under R-V and record nothing: born again at every observation).
     let global = fetch_globals::thread_realm_global();
-    debug_assert!(!global.is_null(), "a bound constructor without its realm");
+    // Null only for a family born before its realm global
+    // (`birth_without_realm_global`), whose birth reads none of it.
+    debug_assert!(
+        !global.is_null() || born_without_realm_global(declaration),
+        "a bound constructor without its realm"
+    );
     let mut state = FamilyBirthState::of_bound_realm();
     // Outside the trap, so that they close on a throw too: the builtin
     // definition flag and the birth's realm (`birth_family` enters its own).
@@ -1604,7 +1794,7 @@ fn birth_lazy_family_trapped(
             birth_family(
                 declaration,
                 ctor as *mut crate::closure::ClosureHeader,
-                &|| global,
+                true,
                 &mut state,
             );
             // The rest of a complete birth, once (R-BIRTH-COMPLETE): the
@@ -1616,7 +1806,7 @@ fn birth_lazy_family_trapped(
             let proto = crate::array::intrinsic_prototype_addr_if_bound(identity);
             crate::array::note_prototype_addr_row(identity, proto);
             if declaration.name == "Array" {
-                alias_typed_array_proto_to_string(global);
+                alias_typed_array_proto_to_string();
             }
             if declaration.name == "Number" {
                 alias_number_statics_at_birth();
@@ -1767,7 +1957,7 @@ fn unborn_lazy_identity(
 // Inlined into its callers (the population's two copies, and `%TypedArray%`'s
 // late build), as it was when the population was its only caller.
 #[inline(always)]
-pub(super) fn alias_typed_array_proto_to_string(_singleton_at_entry: *mut ObjectHeader) {
+pub(super) fn alias_typed_array_proto_to_string() {
     let ta_proto_addr = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(Ordering::Acquire);
     if ta_proto_addr == 0 {
         return;

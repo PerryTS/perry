@@ -192,6 +192,7 @@ pub(crate) fn emit_module_globals(
     module_prefix: &str,
     cjs_property_exports: &super::cjs_exports::PropertyExports,
     thread_transfer: bool,
+    cteval_weak: bool,
 ) -> ModuleGlobals {
     // Module-level globals registry. Pre-walk:
     //   1. Collect every LocalId referenced from any function or method
@@ -516,7 +517,13 @@ pub(crate) fn emit_module_globals(
                 // prevents symbol collisions across modules.
                 // #10399: written by module init -> per-thread when the
                 // program has a Worker.
-                llmod.add_module_state_global(&global_name, DOUBLE, &init_value);
+                if cteval_weak {
+                    // CTEVAL: the image unit's definition replaces this one
+                    // when the module is imaged (`codegen::cteval`).
+                    llmod.add_weak_global(&global_name, DOUBLE, &init_value);
+                } else {
+                    llmod.add_module_state_global(&global_name, DOUBLE, &init_value);
+                }
                 module_globals.insert(*id, global_name.clone());
 
                 // Immutable-leaf transfer (perry/thread): exactly one
@@ -617,9 +624,12 @@ pub(crate) fn emit_module_globals(
                             } else {
                                 // #11826: an importer reading a binding that is
                                 // still in its dead zone (an import cycle) throws.
-                                let tdz_name = tdz_seeded
-                                    .contains(id)
-                                    .then(|| llmod.add_string_constant(name));
+                                let tdz_name = tdz_seeded.contains(id).then(|| {
+                                    llmod.add_string_constant(
+                                        perry_hir::lower::class_tdz::class_of_binding(name)
+                                            .unwrap_or(name.as_str()),
+                                    )
+                                });
                                 let getter = llmod.define_function(&getter_name, DOUBLE, vec![]);
                                 let _ = getter.create_block("entry");
                                 let blk = getter.block_mut(0).unwrap();

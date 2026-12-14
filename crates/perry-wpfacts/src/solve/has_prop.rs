@@ -89,7 +89,7 @@ impl Model {
             v.iter().any(|&(s, n, store)| {
                 let nd = &self.nodes[n as usize];
                 store
-                    && (nd.dropped || !nd.pts.is_empty() || nd.prim != 0)
+                    && (nd.dropped() || !nd.pts.is_empty() || nd.prim != 0)
                     && self.key_may_name(Key::Any(s), a)
             })
         })

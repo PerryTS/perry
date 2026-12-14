@@ -23,15 +23,26 @@ pub(in crate::array) unsafe fn install_array_growth_forwarding_with(
     if crate::gc_type_is_not_array!((*header).obj_type) {
         return false;
     }
-    if (*header).gc_flags & gc::GC_FLAG_ARENA == 0 {
-        #[cfg(feature = "external-gc")]
-        if gc::host_active() {
-            gc::host_array_growth_transfer(old_user_addr, new_user_addr as usize);
-        } else {
+    // The shape of the cell the classifier proved, not of the caller's word
+    // (the injected-classifier tests hand a synthetic address).
+    match growth_stub_source(header as usize + gc::GC_HEADER_SIZE) {
+        GrowthStubSource::Image => {
+            // An immortal image cell: the stub is a barriered root store.
+            gc::image_cells::install_image_forwarding(header, new_user_addr);
+            crate::array::forwarding::note_array_growth_stub();
+            return true;
+        }
+        GrowthStubSource::Collected => {}
+        GrowthStubSource::Foreign => {
+            #[cfg(feature = "external-gc")]
+            if gc::host_active() {
+                gc::host_array_growth_transfer(old_user_addr, new_user_addr as usize);
+            } else {
+                return false;
+            }
+            #[cfg(not(feature = "external-gc"))]
             return false;
         }
-        #[cfg(not(feature = "external-gc"))]
-        return false;
     }
     // The backing becomes a growth stub: its words stop being slots while
     // they still name the moved children, so their remembered bits go with it
@@ -43,6 +54,40 @@ pub(in crate::array) unsafe fn install_array_growth_forwarding_with(
     gc::set_forwarding_address(header, new_user_addr);
     crate::array::forwarding::note_array_growth_stub();
     true
+}
+
+/// Who owns the cell a growth retires into a forwarding stub: the shape of
+/// its address, never a header flag.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(in crate::array) enum GrowthStubSource {
+    /// A cell on an arena page (any generation): the collectors own it; the
+    /// stub is retained until unreachable and its target must not be a
+    /// copying-nursery cell when the source is old.
+    Collected,
+    /// A CTEVAL program cell (`program_image`): immortal, never moves, its
+    /// forwarding word is a root of every collection
+    /// (`gc::image_cells::install_image_forwarding`). A realm cell is static
+    /// and never grows, so it is not one.
+    Image,
+    /// Anything else: an external host heap's cell (the host transfers the
+    /// identity) or an allocation no growth may retire. A tracked malloc
+    /// Array does not exist: Arrays are born on arena pages (young, old,
+    /// young large) or in the program image; only the external host allocates
+    /// them elsewhere. A realm Array that would grow lands here too.
+    Foreign,
+}
+
+/// Classify a growth source by its address (see [`GrowthStubSource`]).
+#[inline]
+pub(in crate::array) fn growth_stub_source(user_addr: usize) -> GrowthStubSource {
+    if crate::value::addr_class::program_image::contains(user_addr) {
+        GrowthStubSource::Image
+    } else if crate::arena::classify_heap_space_in_range(user_addr).is_some() {
+        // The page proof `try_read_tracked_gc_header` admits arena storage by.
+        GrowthStubSource::Collected
+    } else {
+        GrowthStubSource::Foreign
+    }
 }
 
 /// No safepoint or user code. The replacement is unpublished and a dense

@@ -1,0 +1,1 @@
+- The atom table and the seed trie nodes are link-time data: the first agent claims zero-filled slots and births seed nodes from image rows; Freehand --version -4.2% instructions (#16608).

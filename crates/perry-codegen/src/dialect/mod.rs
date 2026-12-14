@@ -571,14 +571,24 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
     fn value_inst(&mut self, dst: &str, op: &str, rest: &str) -> Result<()> {
         let v: BasicValueEnum = match op {
             "alloca" => {
-                // `alloca T[, align N]`
-                let ty_tok = rest.split(',').next().unwrap_or(rest).trim();
-                let ty = basic_type(self.ctx, ty_tok)?;
+                // `alloca T[, align N][, !kind !node]...`
+                let parts = split_top_level(rest);
+                let ty = basic_type(self.ctx, parts.first().map_or(rest, String::as_str))?;
                 let p = self
                     .builder
                     .build_alloca(ty, dst.trim_start_matches('%'))
                     .map_err(be)?;
-                set_alignment_if_any(p.as_instruction_value(), rest);
+                let meta = parts
+                    .iter()
+                    .position(|part| part.starts_with('!'))
+                    .unwrap_or(parts.len());
+                set_alignment_if_any(p.as_instruction_value(), &parts[..meta].join(", "));
+                attach_trailing_metadata(
+                    self.ctx,
+                    self.metadata,
+                    p.as_instruction_value(),
+                    &parts[meta..],
+                )?;
                 p.into()
             }
             "load" => {

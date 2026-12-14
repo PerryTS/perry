@@ -378,14 +378,16 @@ mod histogram_tls {
             crate::perf_hook_slots::resolve_histograms(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<RefCell<Vec<Histogram>>, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::HISTOGRAMS@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<RefCell<Vec<Histogram>>, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::HISTOGRAMS@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use histogram_tls::KEY as HISTOGRAMS;
 pub(crate) fn install_tls_resolver() {

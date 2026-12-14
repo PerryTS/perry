@@ -1,0 +1,3 @@
+session stable: true function
+session via global: true v
+local via global: true

@@ -330,9 +330,23 @@ pub struct PerryLayoutDesc {
     /// A1 precompute, emitted by codegen under the asserts below. It has a reader in
     /// the birth: the idle `GcHeader` image ([`layout_gc_header_word`]).
     pub gc_header_word: u64,
+    /// The build-time chain image of a prototype born on this layout
+    /// (`chain_desc::ChainImage`, CHAINIMG), or null. The layout carries its
+    /// own row: codegen names the runtime's row symbol
+    /// (`perry_chain_image_<ROW>`) only in the descriptor of a layout whose
+    /// declaration names one (`runtime_layout!` `chain_image = ROW`), so a
+    /// program links the rows of the layouts its realm reaches and no other.
+    /// The prototype's birth hands it to the prototype's chain node
+    /// (`chain_glue::establish_born`).
+    pub chain_image: *const core::ffi::c_void,
     /// Keeps the size at 128 bytes (112 on ILP32), see `LAYOUT_DESC_FULL_SIZE_LP64`.
-    pub _tail_pad: [u8; 32],
+    pub _tail_pad: [u8; LAYOUT_DESC_TAIL_PAD],
 }
+
+/// `PerryLayoutDesc._tail_pad`: the descriptor's tail after `chain_image`
+/// (codegen `layout_desc::DESC_TY` spells the same `[24 x i8]`). On ILP32 the
+/// struct's 8-byte alignment rounds the 108 bytes up to 112.
+pub const LAYOUT_DESC_TAIL_PAD: usize = 24;
 
 const _: () = assert!(
     std::mem::offset_of!(PerryLayoutDesc, gc_header_word)
@@ -366,6 +380,11 @@ const _: () = assert!(
         } else {
             64
         }
+);
+// The field codegen's `DESC_TY` places after `gc_header_word`.
+const _: () = assert!(
+    std::mem::offset_of!(PerryLayoutDesc, chain_image)
+        == std::mem::offset_of!(PerryLayoutDesc, gc_header_word) + 8
 );
 const _: () = assert!(
     std::mem::size_of::<PerryLayoutDesc>()
@@ -502,7 +521,8 @@ section_sentinel!(
         parent_class_id: 0,
         methods: std::ptr::null(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     },
     "perry_layouts",
     "__DATA,__perry_layouts",
@@ -1045,8 +1065,77 @@ pub(crate) unsafe fn alloc_layout_prototype(
     // Every birth on this layout is a prototype: marked now, it never leaves
     // the layout for a private lineage.
     let _no_move = crate::gc::GcSuppressScope::new();
-    super::proto_validity::mark_born_prototype(obj);
+    // The birth is the transition. A layout the runtime fills slot by slot
+    // ([`DeclFill`]) establishes its chain node once, after its last fill
+    // (one image copy of the filled object); any other is established now,
+    // from the layout's key list (its slots are holes until population fills
+    // them, and a desc hit on a hole continues in the walk at the holder).
+    // Either way the node takes the chain image row its layout carries.
+    if super::proto_validity::mark_born_prototype(obj)
+        && !super::runtime_layouts::declared_fill_layout(id)
+    {
+        super::layout_probe::chain_glue::establish_born(obj as usize, desc);
+    }
     obj
+}
+
+/// R-DECL-FILL: the runtime's population of a builtin prototype born on its
+/// declared layout ([`alloc_layout_prototype`]). The layout
+/// already holds every key and its attribute entry (the spec descriptor), so
+/// a member is not defined but filled: one barriered store of its value into
+/// its declared slot. No key lookup, no attribute record, no shape
+/// publication, no symbol store path and no chain mutation: the object's
+/// keys and word never change, and its chain node is established after the
+/// last fill. A program write after birth takes the ordinary funnel.
+#[derive(Clone, Copy)]
+pub(crate) struct DeclFill {
+    obj: *mut ObjectHeader,
+    desc: *const PerryLayoutDesc,
+}
+
+impl DeclFill {
+    /// The filled prototype's chain node is established after the last
+    /// fill, with the chain image row of the layout it was born on.
+    ///
+    /// # Safety
+    /// Every declared position is filled; the caller suppresses collection.
+    pub(crate) unsafe fn establish(self) {
+        super::layout_probe::chain_glue::establish_born(self.obj as usize, self.desc);
+    }
+
+    /// The fill of `obj`, born on `desc` whose layout word is `word` (the
+    /// layout's `WORD` constant). Aborts on any other object: a fill writes
+    /// slots by the layout's positions, so it is sound only on that layout.
+    ///
+    /// # Safety
+    /// `obj` is the live prototype newborn, `desc` its registered descriptor.
+    pub(crate) unsafe fn of(obj: *mut ObjectHeader, desc: *const PerryLayoutDesc, word: u32) -> Self {
+        if obj.is_null() || (*obj).parent_class_id != word {
+            eprintln!("Perry internal error: a declared fill on another layout (word {word:#x})");
+            std::process::abort();
+        }
+        Self { obj, desc }
+    }
+
+    /// Store `value` into the slot of key position `pos` of the layout. Each
+    /// position is filled once, from the hole the birth left.
+    ///
+    /// # Safety
+    /// `pos` is a key position of the layout (the positions named beside it
+    /// in `runtime_layouts`, checked against its atoms by test).
+    pub(crate) unsafe fn fill(self, pos: u32, value: f64) {
+        let d = &*self.desc;
+        debug_assert!(pos < d.key_count);
+        let slot = (*d.keys.add(pos as usize)).slot as usize;
+        let slot_addr = crate::meta_slots_of!(crate::meta_obj_runtime_born!(self.obj)).add(slot);
+        debug_assert_eq!(*slot_addr, crate::value::TAG_HOLE, "declared slot {pos} filled twice");
+        crate::gc::runtime_store_object_jsvalue_slot(
+            self.obj as usize,
+            slot_addr as usize,
+            slot,
+            value.to_bits(),
+        );
+    }
 }
 
 /// The position of `atom` in `desc`'s key sequence, or -1 (§3.7's probe of

@@ -133,9 +133,13 @@ fn symbol_for_fixed_op() {
 fn buffer_from_fixed_op() {
     fixed_op("Buffer.from(o as any)")
 }
+/// The warning object goes to every `warning` listener as is (env_misc.rs
+/// `js_process_emit_warning`), and unknown code holding the realm may have
+/// registered one: it may replace `o.m`. Both forms run one declaration.
 #[test]
-fn process_emit_warning_fixed_op() {
-    fixed_op("process.emitWarning(o as any)")
+fn process_emit_warning_hands_the_warning_to_listeners() {
+    check("process.emitWarning(o as any)");
+    check("const { emitWarning } = process; emitWarning(o as any)")
 }
 #[test]
 fn stdout_write_held() {

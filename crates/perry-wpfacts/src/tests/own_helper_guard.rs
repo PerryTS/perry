@@ -369,8 +369,8 @@ fn refutation_marker_does_not_flow_as_a_value() {
             at: OwnGateAt::Refuted,
         },
     );
-    assert!(m.nodes[p as usize].own_refuted && m.nodes[q as usize].own_refuted);
-    assert!(!m.nodes[value as usize].own_refuted);
+    assert!(m.nodes[p as usize].own_refuted() && m.nodes[q as usize].own_refuted());
+    assert!(!m.nodes[value as usize].own_refuted());
     for n in [p, q, value] {
         assert!(m.nodes[n as usize].pts.is_empty());
         assert_eq!(m.nodes[n as usize].prim, 0);

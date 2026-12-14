@@ -44,7 +44,7 @@ fn class(pf: &crate::ProgramFacts, name: &str) -> crate::ShadowWrites {
         .unwrap_or_else(|| panic!("class {name}"));
     pf.shadow_writes
         .get(&id)
-        .cloned()
+        .map(|w| w.with_lists(&pf.shadow_lists))
         .unwrap_or_else(|| panic!("no entry for {name}"))
 }
 

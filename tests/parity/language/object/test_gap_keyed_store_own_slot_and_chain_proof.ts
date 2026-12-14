@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // Keyed stores `o[k] = v` with run-time keys: own-slot overwrites answered by
 // the receiver's shape or its overflow, and adds proved against the prototype
 // chain, including the realm's Object.prototype before and after a program

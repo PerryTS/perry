@@ -232,14 +232,7 @@ pub(super) fn optimize_and_emit(
         enforce_rs4gc_instruction_budget(module, budget, &pre_sizes, &rewritten_functions)?;
     }
 
-    let pipeline = match opt {
-        '0' => "default<O0>",
-        '1' => "default<O1>",
-        '2' => "default<O2>",
-        's' => "default<Os>",
-        'z' => "default<Oz>",
-        _ => "default<O3>",
-    };
+    let pipeline = optimization_pipeline(opt);
     let optimize_started = std::time::Instant::now();
     module
         .run_passes(pipeline, &tm, PassBuilderOptions::create())
@@ -317,6 +310,25 @@ pub(super) fn optimize_and_emit(
     Ok(pieces)
 }
 
+/// LLVM 23 rejects `default<Os>`/`default<Oz>`: size optimization is `O2`
+/// plus the `optsize`/`minsize` function attributes, which
+/// `linker::application_size_function_attrs` already writes on every
+/// definition the size levels apply to.
+pub(super) fn optimization_pipeline(opt: char) -> &'static str {
+    match opt {
+        '0' => "default<O0>",
+        '1' => "default<O1>",
+        '2' => "default<O2>",
+        #[cfg(not(perry_llvm23))]
+        's' => "default<Os>",
+        #[cfg(not(perry_llvm23))]
+        'z' => "default<Oz>",
+        #[cfg(perry_llvm23)]
+        's' | 'z' => "default<O2>",
+        _ => "default<O3>",
+    }
+}
+
 /// Copy the LLVM payload, excluding its storage terminator. Inkwell 0.9
 /// (the Windows dependency) includes that terminator in `as_slice`, whereas
 /// 0.10 does not. A trailing NUL is not padding in a Wasm object: it starts an
@@ -331,6 +343,32 @@ fn copy_emission_bytes(buffer: inkwell::memory_buffer::MemoryBuffer<'_>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every level the clang-style plan can carry names a pipeline the linked
+    /// LLVM accepts. LLVM 23 rejects `default<Os>`/`default<Oz>` with a fatal
+    /// error rather than an `Err`, so a wrong mapping aborts this test.
+    #[test]
+    fn every_opt_level_names_a_pipeline_the_linked_llvm_accepts() {
+        let ir = "define i32 @f(i32 %x) optsize minsize {\nentry:\n  ret i32 %x\n}\n";
+        for level in ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz"] {
+            crate::inprocess::compile_ll_to_object_inprocess(
+                ir,
+                "aarch64-apple-darwin",
+                &[level.to_string()],
+                "opt_level_probe",
+                false,
+            )
+            .unwrap_or_else(|e| panic!("{level}: {e}"));
+        }
+        assert_eq!(
+            optimization_pipeline('s'),
+            if cfg!(perry_llvm23) {
+                "default<O2>"
+            } else {
+                "default<Os>"
+            }
+        );
+    }
 
     /// A thread-local the module names, emitted for `triple` (assembly).
     fn tls_access_asm(triple: &str) -> String {

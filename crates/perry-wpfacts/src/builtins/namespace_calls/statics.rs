@@ -150,7 +150,8 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
 /// - `rejectionHandled`: (promise) (`emit_rejection_handled`);
 /// - `exit`, `beforeExit`: (the exit code, a number);
 /// - `worker`: (the Worker) (worker_surface.rs `emit_process_worker_event`);
-/// - `warning`: (the warning: an Error the runtime makes) (env_misc.rs
+/// - `warning`: (the warning: an Error the runtime makes, or the object the
+///   program handed `process.emitWarning`) (env_misc.rs
 ///   `process_warning_callback`);
 /// - `message`: (the IPC message) (ipc.rs `js_process_ipc_drain_impl`):
 ///   a JSON.parse tree, or under `serialization: "advanced"`, which the
@@ -160,8 +161,10 @@ pub(crate) const PROCESS_EVENTS_WITH_ARGS: &[&str] = &[
 /// - `workerMessage`: (the clone of the message, the sender's thread id)
 ///   (perry-stdlib worker_threads/direct_message.rs `deliver_worker_message`);
 /// - every other name: nothing.
+///
 /// The reported value and the promises are `Model::host_report` and
-/// `Model::host_promises`; the Worker reaches `Model::process_event`.
+/// `Model::host_promises`; the Worker and the program's warnings are
+/// `Model::process_event`.
 fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<NodeId> {
     let is = |e: &str| event.is_none_or(|n| n == e);
     let frame = m.call_run(call);
@@ -197,6 +200,7 @@ fn process_host_args(m: &mut Model, call: CallId, event: Option<&str>) -> Vec<No
     if is("warning") {
         let w = m.runtime_error();
         m.add_tok(a0, w);
+        m.edge(pe, a0);
         len = len.max(1);
     }
     if is("message") || is("workerMessage") {
@@ -763,6 +767,8 @@ pub(in crate::builtins) fn ns_method_inner(
                 let t = to_object(m, target, call);
                 let site = m.anon_post_site("Object.assign (value call)");
                 m.stores[site as usize].assign = true;
+                // DECISIONS 217: the runtime's Set funnel checks every key.
+                m.stores[site as usize].proto_checked = true;
                 for &s in c.args_from(1).iter() {
                     m.cons(s, Cons::Spread { into: t, site });
                 }

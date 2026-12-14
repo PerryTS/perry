@@ -801,6 +801,10 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         if self.scan_plain_object::<DIAGNOSTICS>(header) {
             return;
         }
+        // Arrays, the same way: gc/copying_array_scan.rs (R-SLOT-LOOP).
+        if self.scan_plain_array::<DIAGNOSTICS>(header) {
+            return;
+        }
         let mut changed = false;
         // LAZY, not eager. Reading the fact once per traced OBJECT regressed
         // all six fixtures (+0.88 % to +5.09 % instructions): a great many
