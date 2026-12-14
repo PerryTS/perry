@@ -1,4 +1,4 @@
-// zod 4.6.5 re-exports `validate`/`validateAsync` from core/index.ts, whose
+// zod 4.6.6 re-exports `validate`/`validateAsync` from core/index.ts, whose
 // `export *` sources also include a private `validateAsync` (core/schemas.ts).
 import { z } from "zod";
 
