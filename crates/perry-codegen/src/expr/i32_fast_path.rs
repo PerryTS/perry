@@ -1529,7 +1529,10 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         ..
     } = e
     {
-        if let Some(value) = super::rest_elems::try_lower_default_i32(ctx, left, right)? {
+        if let Some(value) = crate::try_lower!(
+            ctx,
+            super::rest_elems::try_lower_default_i32(ctx, left, right)
+        )? {
             return Ok(i32_lowered(value));
         }
     }
@@ -1539,7 +1542,7 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         return Ok(i32_lowered(value));
     }
     // I32 at rest (PR C): an I32 lane's read is the i32 in the slot.
-    if let Some(value) = super::rest_fields::try_lower_i32(ctx, e)? {
+    if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower_i32(ctx, e))? {
         return Ok(i32_lowered(value));
     }
     if let Some(lowered) = lower_packed_i32_loop_index_get(ctx, e)? {
@@ -1559,7 +1562,7 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         }
     }
     if can_lower_expr_as_i32_in_current_region(ctx, e) {
-        if let Some(value) = try_lower_expr_native_i32_structural(ctx, e)? {
+        if let Some(value) = crate::try_lower!(ctx, try_lower_expr_native_i32_structural(ctx, e))? {
             let lowered = i32_lowered(value);
             ctx.record_lowered_value(
                 native_expr_kind(e),
@@ -1825,7 +1828,10 @@ fn lower_expr_native_u32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         return Ok(lowered);
     }
     if let Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } = e {
-        if let Some(lowered) = super::try_lower_proven_view_checked_u32_load(ctx, object, index)? {
+        if let Some(lowered) = crate::try_lower!(
+            ctx,
+            super::try_lower_proven_view_checked_u32_load(ctx, object, index)
+        )? {
             return Ok(lowered);
         }
     }
@@ -1988,7 +1994,7 @@ fn lower_expr_native_f64(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
         return Ok(lowered);
     }
     // I32 at rest (PR C): an I32 lane's read is its i32 as a double.
-    if let Some(value) = super::rest_fields::try_lower_number(ctx, e)? {
+    if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower_number(ctx, e))? {
         return Ok(f64_lowered(value));
     }
     if let Some(value) =

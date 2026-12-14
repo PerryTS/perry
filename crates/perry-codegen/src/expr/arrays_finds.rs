@@ -974,13 +974,19 @@ pub(crate) fn lower(
             // `IndexGet` takes (expr/proven_view_access.rs), a bounds compare
             // against the hoisted length and a byte load. Local `Uint8Array`
             // views index by byte, so `proven_view_receiver` declines them.
-            if let Some(value) = super::try_lower_proven_view_checked_f64_load(ctx, array, index)? {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::try_lower_proven_view_checked_f64_load(ctx, array, index)
+            )? {
                 return Ok(value);
             }
             // All numeric byte cells use the same checked element read,
             // including an unknown/fractional key. Strong tracked views above
             // keep their native proof; misses keep the boxed [[Get]] protocol.
-            if let Some(value) = super::ta_element_read::try_lower(ctx, array, index, false)? {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::ta_element_read::try_lower(ctx, array, index, false)
+            )? {
                 return Ok(value);
             }
             if !numeric_index_has_integer_array_index_proof(ctx, index) {
@@ -1040,7 +1046,10 @@ pub(crate) fn lower(
                 let reason = buffer_access_materialization_reason(ctx, buffer);
                 return Ok(materialize_js_value(ctx, value, reason));
             }
-            if let Some(value) = super::ta_element_read::try_lower(ctx, buffer, index, false)? {
+            if let Some(value) = crate::try_lower!(
+                ctx,
+                super::ta_element_read::try_lower(ctx, buffer, index, false)
+            )? {
                 return Ok(value);
             }
             // #6088: out-of-range → `undefined`, not the `0` byte-sentinel the
@@ -1087,9 +1096,10 @@ pub(crate) fn lower(
             // below unless the value is a proven exact-i32 (its truncated low
             // byte IS ToUint8 there), and an out-of-range index stays the
             // silent no-op the spec requires.
-            if let Some(stored) =
-                super::try_lower_proven_view_checked_store(ctx, array, index, value)?
-            {
+            if let Some(stored) = crate::try_lower!(
+                ctx,
+                super::try_lower_proven_view_checked_store(ctx, array, index, value)
+            )? {
                 if value_discarded {
                     return Ok(double_literal(0.0));
                 }

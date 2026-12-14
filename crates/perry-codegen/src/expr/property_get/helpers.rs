@@ -212,7 +212,9 @@ pub(crate) fn lower_raw_f64_class_field_get_for_number_context(
     // Without R, the bare word may contain a box: number context must keep
     // the existing guarded/coercing path below.
     if crate::stmt::region_loop::is_f64_read(ctx, expr) {
-        if let Some(value) = crate::stmt::region_loop::try_lower_bare_get(ctx, expr)? {
+        if let Some(value) =
+            crate::try_lower!(ctx, crate::stmt::region_loop::try_lower_bare_get(ctx, expr))?
+        {
             return Ok(Some(value));
         }
     }
@@ -292,7 +294,10 @@ pub(crate) fn lower_raw_f64_class_field_get_for_number_context(
     // wpfacts slice 2: the facts prove the slot always holds a canonical
     // double (an `F64` birth lane that only Numbers are ever stored into).
     if crate::expr::wpfacts_access::proves_number(ctx, expr) {
-        if let Some(v) = crate::expr::wpfacts_access::try_lower_get(ctx, object, property, 0)? {
+        if let Some(v) = crate::try_lower!(
+            ctx,
+            crate::expr::wpfacts_access::try_lower_get(ctx, object, property, 0)
+        )? {
             return Ok(Some(v));
         }
     }

@@ -558,7 +558,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -
 
 fn lower_paired(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Result<String> {
     // I32 at rest (PR C): a store of a key some class keeps in an I32 lane.
-    if let Some(value) = super::rest_fields::try_lower_set(ctx, expr, assignment_strict)? {
+    if let Some(value) = crate::try_lower!(
+        ctx,
+        super::rest_fields::try_lower_set(ctx, expr, assignment_strict)
+    )? {
         return Ok(value);
     }
     if let Expr::PropertySet { object, value, .. } = expr {
@@ -609,9 +612,10 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                         && matches!((object.as_ref(), read_object.as_ref()),
                             (Expr::LocalGet(a), Expr::LocalGet(b)) if a == b)
                     {
-                        if let Some(v) =
-                            try_lower_proven_setter(ctx, object, property, value, *byte_offset)?
-                        {
+                        if let Some(v) = crate::try_lower!(
+                            ctx,
+                            try_lower_proven_setter(ctx, object, property, value, *byte_offset)
+                        )? {
                             return Ok(v);
                         }
                     }
@@ -675,9 +679,10 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                 );
             }
             // Step 4b: a planned-bare store inside a region's F-body.
-            if let Some(v) =
-                crate::stmt::region_loop::try_lower_bare_put(ctx, expr, object, property, value)?
-            {
+            if let Some(v) = crate::try_lower!(
+                ctx,
+                crate::stmt::region_loop::try_lower_bare_put(ctx, expr, object, property, value)
+            )? {
                 return Ok(v);
             }
             if let Expr::LocalGet(id) = object.as_ref() {
@@ -688,7 +693,9 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                         .iter()
                         .any(|field| field.name == *property)
                 }) {
-                    if let Some(value) = try_lower_pod_field_set(ctx, *id, property, value)? {
+                    if let Some(value) =
+                        crate::try_lower!(ctx, try_lower_pod_field_set(ctx, *id, property, value))?
+                    {
                         return Ok(value);
                     }
                 }

@@ -86,7 +86,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
     // I32 at rest (PR C): a read of a key some class keeps in an I32 lane.
-    if let Some(value) = super::rest_fields::try_lower(ctx, expr)? {
+    if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower(ctx, expr))? {
         return Ok(value);
     }
     // Object model step 1: a literal family's added key, one slot load.
@@ -99,7 +99,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
     }
     // Step 4b: a planned-bare read inside a region's F-body.
-    if let Some(v) = crate::stmt::region_loop::try_lower_bare_get(ctx, expr)? {
+    if let Some(v) =
+        crate::try_lower!(ctx, crate::stmt::region_loop::try_lower_bare_get(ctx, expr))?
+    {
         return Ok(v);
     }
     // #11791: an instance private field read is a shape compare and a slot load.
@@ -159,9 +161,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             return Ok(v);
         }
         // A read proven to call a `URL.prototype` attribute getter.
-        if let Some(v) =
-            super::wpfacts_access::try_lower_url_getter(ctx, expr, object, property, *byte_offset)?
-        {
+        if let Some(v) = crate::try_lower!(
+            ctx,
+            super::wpfacts_access::try_lower_url_getter(ctx, expr, object, property, *byte_offset)
+        )? {
             return Ok(v);
         }
     }
@@ -233,7 +236,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     .any(|field| field.name == *property))) =>
         {
             if let Expr::LocalGet(id) = object.as_ref() {
-                if let Some(value) = try_lower_pod_field_get(ctx, *id, property)? {
+                if let Some(value) =
+                    crate::try_lower!(ctx, try_lower_pod_field_get(ctx, *id, property))?
+                {
                     return Ok(value);
                 }
             }
@@ -514,7 +519,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     ctx, &recv_box, &bits, &handle,
                 ));
             }
-            if let Some(length) = super::string_length::try_lower(ctx, object)? {
+            if let Some(length) =
+                crate::try_lower!(ctx, super::string_length::try_lower(ctx, object))?
+            {
                 return Ok(length);
             }
             // Issue #73: validate the receiver before the inline load.
@@ -1373,9 +1380,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // wpfacts slice 2: a receiver the whole-program facts prove
             // (prefix-stable classes, a definite data birth field at one
             // slot) reads the slot with no guard (`wpfacts_access.rs`).
-            if let Some(v) =
-                super::wpfacts_access::try_lower_get(ctx, object, property, *byte_offset)?
-            {
+            if let Some(v) = crate::try_lower!(
+                ctx,
+                super::wpfacts_access::try_lower_get(ctx, object, property, *byte_offset)
+            )? {
                 return Ok(v);
             }
             // Class metadata nominates specialized property paths below.

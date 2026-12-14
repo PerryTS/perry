@@ -1495,7 +1495,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
         } => {
             // An integer product, sum or difference the intervals bound is
             // compared as integers (`int_product`).
-            if let Some(bit) = super::int_product::try_lower_compare(ctx, *op, left, right)? {
+            if let Some(bit) = crate::try_lower!(
+                ctx,
+                super::int_product::try_lower_compare(ctx, *op, left, right)
+            )? {
                 let tagged = ctx.block().select(
                     I1,
                     &bit,
@@ -1536,9 +1539,10 @@ pub(crate) fn lower_unfused(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> 
                 }
             }
             if matches!(op, CompareOp::Eq | CompareOp::Ne) {
-                if let Some(equal) =
-                    crate::lower_string_method::try_lower_part_strict_eq(ctx, left, right)?
-                {
+                if let Some(equal) = crate::try_lower!(
+                    ctx,
+                    crate::lower_string_method::try_lower_part_strict_eq(ctx, left, right)
+                )? {
                     let bit = if matches!(op, CompareOp::Ne) {
                         ctx.block().xor(I1, &equal, "true")
                     } else {

@@ -51,7 +51,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
 fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     // I32 at rest (PR C): an update of a key some class keeps in an I32 lane.
-    if let Some(value) = super::rest_fields::try_lower(ctx, expr)? {
+    if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower(ctx, expr))? {
         return Ok(value);
     }
     match expr {

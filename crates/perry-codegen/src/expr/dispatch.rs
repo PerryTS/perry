@@ -78,7 +78,7 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     }
     // I32 at rest (PR C): a site of a key some class stores in an I32 lane is
     // decided before every other tier (`rest_fields`).
-    if let Some(value) = super::rest_fields::try_lower(ctx, expr)? {
+    if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower(ctx, expr))? {
         return Ok(value);
     }
     // #10943: HIR folds a builtin method call on a proven receiver into a
@@ -91,16 +91,21 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     if let Some(value) = crate::codegen::record_sig::try_fold_bound_agg(ctx, expr) {
         return Ok(value);
     }
-    if let Some(value) = crate::codegen::record_sig::try_lower_agg_set(ctx, expr)? {
+    if let Some(value) = crate::try_lower!(
+        ctx,
+        crate::codegen::record_sig::try_lower_agg_set(ctx, expr)
+    )? {
         return Ok(value);
     }
-    if let Some(value) = super::folded_builtin_override::try_lower(ctx, expr)? {
+    if let Some(value) =
+        crate::try_lower!(ctx, super::folded_builtin_override::try_lower(ctx, expr))?
+    {
         return Ok(value);
     }
-    if let Some(value) = super::suffix_cursor::try_lower(ctx, expr)? {
+    if let Some(value) = crate::try_lower!(ctx, super::suffix_cursor::try_lower(ctx, expr))? {
         return Ok(value);
     }
-    if let Some(value) = super::literal_descriptor::try_lower(ctx, expr)? {
+    if let Some(value) = crate::try_lower!(ctx, super::literal_descriptor::try_lower(ctx, expr))? {
         return Ok(value);
     }
     if let Some(lowered) = lower_expr_value(ctx, expr)? {
