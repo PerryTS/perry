@@ -1,0 +1,1 @@
+- Born %TypedArray% and Map prototypes carry their declared words, so calls through them stay proven (typed subarray loop -6.3%) (#16793).
