@@ -927,6 +927,43 @@ fn declared_proto_tag(class: &perry_hir::Class) -> u8 {
 /// One descriptor plus its keys and index tables. `keys` is the key sequence
 /// in enumeration order with each key's slot.
 #[allow(clippy::too_many_arguments)]
+/// R-STATIC-BAND S3 (R-DESC-ROW): a startup descriptor (the walked section,
+/// no static identity) whose key list is an image list of string atoms is a
+/// band row candidate: the births pre-pass reports its key tuples, the seed
+/// unit lays its list out as band nodes. Every other descriptor (literal
+/// first-birth families, symbol keys, seeded identities) stays computed.
+fn note_desc_band_row(
+    triple: &str,
+    sect: &str,
+    desc_name: &str,
+    image_keys: &str,
+    identity: u32,
+    keys: Vec<(String, u64, u8, u32)>,
+) {
+    if identity != 0
+        || image_keys == "null"
+        || keys.is_empty()
+        || sect
+            != section(
+                triple,
+                "perry_layouts",
+                "__DATA,__perry_layouts",
+                ".perrylay$m",
+            )
+        || !keys.iter().all(|(atom, ..)| {
+            atom.strip_prefix("perry_atom_").is_some_and(|hex| {
+                !hex.is_empty() && hex.len() % 2 == 0 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        })
+    {
+        return;
+    }
+    crate::layout_ordinals::note_desc_band_row(crate::layout_ordinals::DescBandRow {
+        symbol: desc_name.to_owned(),
+        keys,
+    });
+}
+
 fn emit_desc(
     llmod: &mut LlModule,
     sect: &str,
@@ -1002,23 +1039,25 @@ fn emit_desc(
     // The descriptor is defined before its key list: on ELF the list is
     // tied to it (`realm_image::ArrayCell::owner`).
     let mark = llmod.global_mark();
+    let key_tuples = keys
+        .iter()
+        .map(|(key, atom, slot)| {
+            let attrs = crate::runtime_abi::LAYOUT_KEY_OPTIONAL
+                | if key.is_private() {
+                    crate::runtime_abi::LAYOUT_KEY_PRIVATE_FIELD
+                } else {
+                    key.attrs()
+                };
+            (atom.clone(), fnv1a(key.spelling().as_bytes()), attrs, *slot)
+        })
+        .collect::<Vec<_>>();
     let image_keys = crate::codegen::realm_image::emit_layout_key_list(
         llmod,
         &format!("{desc_name}_image_keys"),
-        &keys
-            .iter()
-            .map(|(key, atom, slot)| {
-                let attrs = crate::runtime_abi::LAYOUT_KEY_OPTIONAL
-                    | if key.is_private() {
-                        crate::runtime_abi::LAYOUT_KEY_PRIVATE_FIELD
-                    } else {
-                        key.attrs()
-                    };
-                (atom.clone(), fnv1a(key.spelling().as_bytes()), attrs, *slot)
-            })
-            .collect::<Vec<_>>(),
+        &key_tuples,
         &desc_name,
     );
+    note_desc_band_row(&triple, sect, desc_name, &image_keys, 0, key_tuples);
     llmod.insert_raw_global(mark, format!(
         "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 0, ptr inttoptr (i64 {} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 {}, i32 {}, ptr {methods}, i32 0, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
         word as i32,
@@ -1663,19 +1702,19 @@ fn emit_descriptor(
         // The descriptor is defined before its key list: on ELF the list is
         // tied to it (`realm_image::ArrayCell::owner`).
         let mark = llmod.global_mark();
+        let key_tuples = atom_names
+            .iter()
+            .zip(keys)
+            .enumerate()
+            .map(|(i, (atom, key))| (atom.clone(), fnv1a(key.as_bytes()), attrs_at(i), i as u32))
+            .collect::<Vec<_>>();
         let image_keys = crate::codegen::realm_image::emit_layout_key_list(
             llmod,
             &format!("{desc_name}_image_keys"),
-            &atom_names
-                .iter()
-                .zip(keys)
-                .enumerate()
-                .map(|(i, (atom, key))| {
-                    (atom.clone(), fnv1a(key.as_bytes()), attrs_at(i), i as u32)
-                })
-                .collect::<Vec<_>>(),
+            &key_tuples,
             &desc_name,
         );
+        note_desc_band_row(&triple, sect, desc_name, &image_keys, identity, key_tuples);
         llmod.insert_raw_global(mark, format!(
             "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 {}, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
             word as i32,

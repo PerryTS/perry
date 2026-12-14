@@ -639,9 +639,16 @@ pub extern "C" fn js_shape_run_static_seed() {
         // SEEDLINK S2: the seeds' lists are the agent's first trie nodes
         // (birth copies them from the image), so they go in before any other
         // list.
-        install_image_seeds(program, band);
+        let adopted = install_image_seeds(program, band);
         #[cfg(debug_assertions)]
         STATIC_RECORDS_BORN.with(|born| born.set(true));
+        // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
+        // install from their band nodes; the walk below returns early for
+        // each of them.
+        if let (true, Some(band)) = (adopted, band) {
+            // SAFETY: this agent's adopted band, before the walk.
+            unsafe { super::layout_desc::birth_band_desc_rows(program, band) };
+        }
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
@@ -701,10 +708,12 @@ pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1],
     }
 }
 
+/// True when this agent adopted `band`.
 fn install_image_seeds(
     program: &crate::codegen_abi::PerryProgramTableV1,
     band: Option<&'static crate::codegen_abi::PerryStaticBandV1>,
-) {
+) -> bool {
+    let mut band_adopted = false;
     // SAFETY: the program's table: `count` seeds follow its header.
     let seeds = unsafe { program.seeds() };
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
@@ -760,6 +769,7 @@ fn install_image_seeds(
                             band.map_or(0, |band| band.facts_len)
                         );
                     }
+                    band_adopted = adopted;
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
                         shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
@@ -822,6 +832,7 @@ fn install_image_seeds(
             seeds.len() - unimageable
         );
     }
+    band_adopted
 }
 
 #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
@@ -891,12 +902,42 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
         // SAFETY: the linker's definition of the symbol: an immutable header.
         let band = unsafe { &*band };
         if band.fingerprint != perry_abi::static_band_fingerprint()
-            || band.node_count != image.node_count + 1
+            || band.node_count != image.node_count + 1 + band.desc_nodes
         {
+            return None;
+        }
+        // R-STATIC-BAND S3 (R-DESC-ROW): every descriptor row names a linked
+        // descriptor with an image list and band nodes past the image's.
+        let image_nodes = image.node_count + 1;
+        // SAFETY: the band's descriptor rows: `desc_row_count` rows.
+        let rows = unsafe { band.desc_rows() };
+        if rows.iter().any(|row| {
+            row.desc.is_null()
+                // SAFETY: a linked descriptor of the program's image.
+                || unsafe { (*row.desc.cast::<super::layout_desc::PerryLayoutDesc>()).image_keys }
+                    .is_null()
+                || row.node == 0
+                || row.node >= band.node_count
+                || row.first_new > row.end_new
+                || (row.first_new < row.end_new
+                    && (row.first_new < image_nodes || row.end_new > band.node_count))
+        }) {
             return None;
         }
         if BAND_CLAIMED.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return None;
+        }
+        // The descriptor nodes witness the image list of the first row
+        // through them (their data `addr` is 0): filled once, by the one
+        // agent that claimed the band, before its adoption reads them.
+        for row in rows {
+            // SAFETY: as above.
+            let cell =
+                unsafe { (*row.desc.cast::<super::layout_desc::PerryLayoutDesc>()).image_keys };
+            for id in row.first_new..row.end_new {
+                // SAFETY: a band node row (`id < node_count`), unread so far.
+                unsafe { (*band.nodes.add(id as usize)).addr = cell as *const u8 };
+            }
         }
         Some(band)
     }

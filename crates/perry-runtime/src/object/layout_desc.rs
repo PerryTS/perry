@@ -678,6 +678,7 @@ pub(crate) use registration::runtime_layout_installed;
 pub(crate) fn registration_installs() -> u32 {
     registration::RUNTIME_LAYOUT_INSTALLS.with(|n| n.get())
 }
+pub(crate) use registration::birth_band_desc_rows;
 pub(crate) use registration::layout_key_word;
 pub(crate) use registration::register_function_layout;
 pub(crate) use registration::register_namespace_layout;
