@@ -1,16 +1,11 @@
 //! One queued pin per active driver; all JS edges remain in the managed owner.
 use super::*;
+use crate::component::asynchronous::wake;
 use crate::native_payload::OwnerLink;
 use std::cell::{Cell, RefCell};
 crate::perry_thread_local! {
     static DRIVERS: RefCell<Vec<OwnerLink>> = const { RefCell::new(Vec::new()) };
     static RUNNING: Cell<bool> = const { Cell::new(false) };
-}
-unsafe extern "C" fn wake(agent: u64) {
-    #[cfg(not(target_arch = "wasm32"))]
-    crate::event_pump::notify_agent_work(agent);
-    #[cfg(target_arch = "wasm32")]
-    let _ = agent;
 }
 fn retire(agent: crate::agent::AgentId) {
     if agent == crate::agent::current_agent() {

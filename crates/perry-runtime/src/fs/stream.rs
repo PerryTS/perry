@@ -9,6 +9,7 @@ use std::path::Path;
 
 use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader};
 use crate::object::{js_object_set_field, ObjectHeader};
+use crate::value::bool_value;
 use crate::value::JSValue;
 
 const READ_STREAM_DEFAULT_HWM: usize = 64 * 1024;
@@ -505,14 +506,6 @@ fn undefined_value() -> f64 {
 
 fn null_value() -> f64 {
     f64::from_bits(crate::value::TAG_NULL)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
 }
 
 fn string_value(bytes: &[u8]) -> f64 {

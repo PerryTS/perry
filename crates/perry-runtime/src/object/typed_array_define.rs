@@ -18,6 +18,8 @@
 //! here never observes a detached backing store; the detached-buffer test262
 //! cases remain out of scope.
 
+use crate::value::value_addr;
+
 /// Outcome of the TypedArray exotic `[[DefineOwnProperty]]` check.
 pub(crate) enum TypedArrayDefineOutcome {
     /// Receiver isn't a TypedArray, or the key isn't a canonical numeric index
@@ -27,18 +29,6 @@ pub(crate) enum TypedArrayDefineOutcome {
     Rejected,
     /// The integer-indexed branch accepted (and applied) the definition (`true`).
     Defined,
-}
-
-/// Resolve the raw heap address behind a NaN-boxed value (pointer tag or a bare
-/// in-range pointer carried as raw bits).
-#[inline]
-fn value_addr(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
 }
 
 /// If `value` is a TypedArray view, return `(addr, is_uint8_buffer, length)`.

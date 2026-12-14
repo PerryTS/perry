@@ -88,7 +88,7 @@ macro_rules! thunk {
 
 pub(crate) mod blob;
 pub(crate) mod consumers;
-mod fs_promises;
+pub(crate) mod fs_promises;
 mod hono_jsx;
 mod registry_backed;
 mod stream_promises;

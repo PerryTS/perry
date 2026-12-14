@@ -116,6 +116,12 @@ pub(crate) fn concat_strings(
 ) -> *mut crate::string::StringHeader {
     a.with_const_ptr(|left| b.with_const_ptr(|right| crate::string::js_string_concat(left, right)))
 }
+pub(crate) fn text(value: &str) -> f64 {
+    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+        value.as_ptr(),
+        value.len() as u32,
+    ) as i64)
+}
 pub(crate) fn define_data(
     target: u64,
     name: &'static str,
