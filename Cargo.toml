@@ -222,6 +222,12 @@ codegen-units = 1
 strip = false
 codegen-units = 1
 
+# The realm generator runs in the perry-runtime and perry-realm-table build
+# scripts, which cargo compiles at opt-level 0 unless their package says
+# otherwise; unoptimized, each run takes ~17 s instead of ~5 s.
+[profile.release.package.perry-runtime-manifest]
+opt-level = 3
+
 # Issue #5928: well-known co-built wrapper crates (#507, the former "shared
 # tokio" set) are built in the SAME cargo invocation as perry-stdlib-static so
 # cargo unifies their shared dependency graph (rustls, turnloop, and even core/std
@@ -267,6 +273,10 @@ codegen-units = 256
 
 [profile.dev.package.perry-stdlib]
 opt-level = 0
+
+# See `profile.release.package.perry-runtime-manifest`.
+[profile.dev.package.perry-runtime-manifest]
+opt-level = 3
 
 # build-std (.cargo/config.toml) compiles core/alloc/std with this dev profile;
 # keep them optimized and assertion-free like the prebuilt std, or the debug
