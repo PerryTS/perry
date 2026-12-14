@@ -42,6 +42,19 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|(_, m)| once::once_closures(m))
             .collect();
+        // Rule ONCE: the declared functions are registered already
+        // (`Gen::new`); closures take theirs in `register_fn`.
+        for mi in 0..self.once_ids.len() {
+            let ids: Vec<(u32, Option<u32>)> = self.once_ids[mi]
+                .iter()
+                .map(|(&id, o)| (id, o.at_most_once()))
+                .collect();
+            for (id, n) in ids {
+                if let (Some(n), Some(&f)) = (n, self.mods[mi].funcs.get(&id)) {
+                    self.m.funcs[f as usize].at_most_once = Some(n);
+                }
+            }
+        }
         self.m.eval_deps = (0..modules.len()).map(|mi| self.eval_deps_of(mi)).collect();
         // Constructor phase analysis first (needs every class).
         for mi in 0..modules.len() {
@@ -481,6 +494,8 @@ impl<'a> Gen<'a> {
         }
         let saved = (self.order_ok, self.loop_depth);
         (self.order_ok, self.loop_depth) = (true, 0);
+        // Rule ONCE: this body's own at-most-once fact.
+        let amo_saved = std::mem::replace(&mut self.at_most_once_pos, true);
         let list_saved = self.list_enter_body();
         // The whole top-level body is one narrowing body; a unit's slice of
         // it is not (its locals are the whole body's).
@@ -496,6 +511,7 @@ impl<'a> Gen<'a> {
             self.narrow_exit_body(top);
         }
         (self.order_ok, self.loop_depth) = saved;
+        self.at_most_once_pos = amo_saved;
         self.list_body = list_saved;
         // Codegen invokes this owned body when the module evaluates. Follow
         // that explicit FuncId edge only after the owning init is activated.

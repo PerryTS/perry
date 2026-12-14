@@ -758,6 +758,11 @@ pub struct FuncInfo {
     /// (DECISIONS 49). Its body is not walked: `run_ctor_chain` runs the
     /// parent with the `new` call itself.
     pub forwards_super: bool,
+    /// Rule ONCE (`gen/once.rs`): the body runs at most once, from its
+    /// statement `n` on (`Some(0)`: the whole body), at any time: a module
+    /// wrapper's callback, a guarded region (`if (g) return; g = 1; ..`), a
+    /// once body. Unlike `Model::once_fns` it says nothing about order.
+    pub at_most_once: Option<u32>,
     /// An environment-publishing constructor's hidden trailing parameters:
     /// the class environment slot each one is filled from. Instance-capture
     /// constructors keep their forwarded arguments instead. A construction

@@ -46,6 +46,7 @@ mod assign_source_kinds;
 mod assign_to_object;
 mod async_resource_effects;
 mod async_resume_sentinel;
+mod at_most_once;
 mod at_rest;
 mod atomics_rw_decl;
 mod audit1;

@@ -566,12 +566,19 @@ pub struct Gen<'a> {
     /// `FactsConfig::roots`: modules loaded whatever imports them.
     pub roots: Vec<String>,
     pub init_fn_of: FxHashMap<u32, FnIdx>,
-    /// RPG1b: per module, its once closures (`once::once_closures`).
-    pub once_ids: Vec<FxHashMap<u32, bool>>,
+    /// RPG1b: per module, its once closures and functions
+    /// (`once::once_closures`): ordered ones (`Once::Ordered`) go to
+    /// `Model::once_fns`, every at-most-once body (rule ONCE) to
+    /// `FuncInfo::at_most_once`.
+    pub(crate) once_ids: Vec<FxHashMap<u32, once::Once>>,
     /// RPG1b: the walk is at a statement of a function body (`order_ok`),
     /// inside that many loops of it (`StoreSite::in_loop`).
     pub order_ok: bool,
     pub loop_depth: u32,
+    /// Rule ONCE: the body the walk is in runs at most once
+    /// (`FuncInfo::at_most_once`; the module's top level): at loop depth 0 a
+    /// class expression of it is evaluated at most once.
+    pub at_most_once_pos: bool,
     /// Object-literal IIFE parameter node → the literal template it births.
     pub iife_birth: FxHashMap<NodeId, TmplId>,
     /// Construction-phase analysis of plain functions used as constructors.
@@ -1049,6 +1056,7 @@ impl<'a> Gen<'a> {
             once_ids: Vec::new(),
             order_ok: false,
             loop_depth: 0,
+            at_most_once_pos: false,
             iife_birth: FxHashMap::default(),
             fn_phase: FxHashMap::default(),
             rooted_stores: Default::default(),
@@ -1401,12 +1409,16 @@ impl<'a> Gen<'a> {
         if let Some(&f) = self.mods[mi as usize].funcs.get(&id) {
             return f;
         }
-        if is_closure {
-            if let Some(&reload) = self.once_ids.get(mi as usize).and_then(|o| o.get(&id)) {
-                let f = self.m.funcs.len() as FnIdx;
-                self.m.once_fns.insert(f, (mi, reload));
-            }
+        let once = self
+            .once_ids
+            .get(mi as usize)
+            .and_then(|o| o.get(&id))
+            .copied();
+        if let (true, Some(once::Once::Ordered { reload })) = (is_closure, once) {
+            let f = self.m.funcs.len() as FnIdx;
+            self.m.once_fns.insert(f, (mi, reload));
         }
+        let at_most_once = once.and_then(once::Once::at_most_once);
         let fx = self.m.funcs.len() as FnIdx;
         #[cfg(test)]
         let packet_prior = self.m.packet_header(
@@ -1583,6 +1595,7 @@ impl<'a> Gen<'a> {
             proto,
             captures: Vec::new(),
             forwards_super: false,
+            at_most_once,
             parent: if is_closure { outer_fn } else { NO_FN },
             forwarded: false,
             ret_param: None,
@@ -1983,6 +1996,7 @@ impl<'a> Gen<'a> {
             proto: None,
             captures: Vec::new(),
             forwards_super: false,
+            at_most_once: None,
             parent: NO_FN,
             forwarded: false,
             ret_param: None,

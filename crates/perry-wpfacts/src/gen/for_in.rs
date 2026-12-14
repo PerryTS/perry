@@ -469,6 +469,7 @@ impl<'a> Gen<'a> {
             proto: None,
             captures: Vec::new(),
             forwards_super: false,
+            at_most_once: None,
             parent: fx.f,
             forwarded: false,
             ret_param: None,
