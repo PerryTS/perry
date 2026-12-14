@@ -713,6 +713,10 @@ class Lanes(unittest.TestCase):
         self.assertTrue(parity.runs_serially("node-suite/timers/a", "", "fast"))
         self.assertTrue(parity.runs_serially("test_gap_x", 'import net from "node:net";', "fast"))
         self.assertFalse(parity.runs_serially("test_gap_x", "console.log(1);", "fast"))
+        # Streams bind no port and spawn nothing; their verdicts hold under load.
+        stream = 'import { Readable } from "node:stream";'
+        self.assertFalse(parity.runs_serially("node-suite/stream/a", stream, "fast"))
+        self.assertFalse(parity.runs_serially("node-suite/console/a", stream, "fast"))
 
     def test_fast_mode_ext_routed_cases_run_serially(self):
         zlib = 'import zlib from "node:zlib";'
