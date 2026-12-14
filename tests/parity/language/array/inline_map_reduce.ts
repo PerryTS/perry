@@ -60,3 +60,14 @@ sparse[3000000] = 7;
 const doubled = sparse.map(x => x * 2);
 console.log(sparse.length, doubled.length, doubled[3000000], 0 in doubled, Object.keys(doubled).join());
 console.log(sparse.reduce((acc, x) => acc + x, 1));
+
+// The method is read before the initial value is evaluated, so a `reduce` the
+// seed installs is not the one called.
+function install(a: any): number {
+    a.reduce = () => 99;
+    return 0;
+}
+const late: any = [1, 2];
+console.log(late.reduce((s: number, x: number) => s + x, install(late)));
+const lateTyped = [1, 2];
+console.log(lateTyped.reduce((s, x) => s + x, install(lateTyped)));

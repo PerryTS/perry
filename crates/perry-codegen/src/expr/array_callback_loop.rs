@@ -130,6 +130,13 @@ pub(crate) fn try_lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<Strin
     let Some(arrow) = inline_arrow(ctx, method, callback) else {
         return Ok(None);
     };
+    // The loop tests the receiver below its operands: a seed that runs code
+    // could replace `reduce` after the program read it.
+    if initial.is_some_and(|seed| {
+        crate::expr::method_site::args_may_observe_lookup(ctx, std::slice::from_ref(seed))
+    }) {
+        return Ok(None);
+    }
     lower(ctx, method, array, callback, initial, &arrow).map(Some)
 }
 
