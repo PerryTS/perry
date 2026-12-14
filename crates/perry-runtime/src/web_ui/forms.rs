@@ -8,11 +8,11 @@ use crate::{builtins, value};
 pub extern "C" fn perry_ui_image_create_url(url: i64, alt: i64) -> i64 {
     let (url, alt) = (copy(url), copy(alt));
     let image = Web::create(Kind::Image);
-    for (name, text) in [("src", url), ("alt", alt)] {
-        if !text.is_empty() {
-            Web::set_attribute(image, name, &text);
-        }
+    if !url.is_empty() {
+        Web::set_attribute(image, "src", &url);
     }
+    // Set even when empty: without `alt` a screen reader announces the file name.
+    Web::set_attribute(image, "alt", &alt);
     image
 }
 
@@ -115,8 +115,13 @@ pub extern "C" fn perry_ui_date_picker_create(year: i64, month: i64, callback: f
 /// A month or day outside its range rolls over, as on the native backends.
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_date_picker_set_date(picker: i64, year: i64, month: i64, day: i64) {
-    let parts = [year as f64, (month - 1) as f64, day as f64];
-    let time = crate::date::js_date_utc(parts.as_ptr(), 3);
+    // `Date.UTC` reads years 0..=99 as 19xx; step over them by one 400-year cycle.
+    let cycle = if (0..=99).contains(&year) { 400 } else { 0 };
+    let parts = [(year + cycle) as f64, (month - 1) as f64, day as f64];
+    let mut time = crate::date::js_date_utc(parts.as_ptr(), 3);
+    if cycle != 0 {
+        time -= 146_097.0 * 86_400_000.0;
+    }
     Web::set_property(picker, "valueAsNumber", time);
 }
 

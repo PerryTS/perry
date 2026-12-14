@@ -35,6 +35,9 @@ describe("forms", () => {
         test("DatePicker reads and writes ISO dates", async t => {
             const { page, said, press } = await forms(t);
             await said("start 2025-03-01");
+            // Years below 100 are literal, not 19xx.
+            await said("early 0025-03-01");
+            await said("rolled 0100-01-01");
             await press("redate");
             await said("set 2025-01-31");
             await page.locator("input[type=date]").fill("2030-12-24");
@@ -49,6 +52,8 @@ describe("forms", () => {
             await page.getByRole("textbox", { name: "Your name" }).waitFor();
             const image = page.getByRole("img", { name: "A dot" });
             await until(() => image.evaluate(img => img.naturalWidth), 1);
+            // An empty text marks a decorative image; no attribute would not.
+            assert.equal(await page.locator("img").nth(1).getAttribute("alt"), "");
             assert.deepEqual(await page.locator("canvas").evaluate(c => [c.offsetWidth, c.offsetHeight]), [120, 80]);
         });
 
