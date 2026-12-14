@@ -790,6 +790,10 @@ pub struct CompilationContext {
     /// the clock; `uses_perf_hooks` records every other `performance` use.
     pub(crate) uses_performance_now: bool,
     pub(crate) uses_os: bool,
+    /// Some module can hold a stdio stream as a value (K-B1
+    /// R-STDIO-VALUE-REACH, `perry_hir::stdio_reach`): the static half of
+    /// `optimized_libs::links_process_stdio`.
+    pub(crate) reaches_process_stdio: bool,
     pub(crate) uses_messaging: bool,
     pub(crate) uses_event_target: bool,
     /// The program may read `navigator` / `Navigator` (named, or through an
@@ -1629,6 +1633,7 @@ impl CompilationContext {
             uses_perf_hooks: false,
             uses_performance_now: false,
             uses_os: false,
+            reaches_process_stdio: false,
             uses_messaging: false,
             uses_event_target: false,
             uses_navigator: false,

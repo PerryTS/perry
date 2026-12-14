@@ -456,6 +456,7 @@ pub fn declare_phase_b_objects(module: &mut LlModule) {
     // R-PERF-NOW-UNBORN / R-STDOUT-WRITE-UNBORN (`lower_call/unborn_site.rs`).
     module.declare_function("js_performance_now_site", DOUBLE, &[I32, I64, PTR]);
     module.declare_function("js_process_stdout_write_callee", DOUBLE, &[]);
+    module.declare_function("js_process_stdout_write_unborn", DOUBLE, &[PTR, I64]);
     module.declare_function(
         "js_process_stdout_write_call",
         DOUBLE,
