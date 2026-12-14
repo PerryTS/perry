@@ -21,6 +21,20 @@
       "added": "2026-12-13",
       "category": "known-gap",
       "reason": "The fixture replaces Map.prototype.set and Set.prototype.add before new Map(iterable) / new Set(iterable); Node uses the replacement, Perry refuses to replace a built-in member in a compiled program (DEC 250: \"Cannot replace built-in member Map.prototype.set\"). Passes once that refusal is removed."
+    },
+    "language/object/unborn-proto-miss-assign-object-proto": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-14",
+      "category": "known-gap",
+      "reason": "The fixture assigns a key on Object.prototype before the first miss; Node then finds the key, Perry refuses to add a member to a built-in in a compiled program (DEC 250: \"Cannot add member Object.prototype.unbornAssigned\"). Passes once that refusal is removed."
+    },
+    "language/object/unborn-proto-miss-define-object-proto": {
+      "status": "parity_fail",
+      "issue": null,
+      "added": "2026-12-14",
+      "category": "known-gap",
+      "reason": "The fixture defines a key with Object.defineProperty on Object.prototype before the first miss; Node then finds the key, Perry refuses to add a member to a built-in in a compiled program (DEC 250: \"Cannot add member Object.prototype.unbornDefined\"). Passes once that refusal is removed."
     }
   }
 }

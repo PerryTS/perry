@@ -81,6 +81,44 @@ pub(crate) fn ensure_object_intrinsics() -> ObjectPair {
     built.unwrap_or((std::ptr::null_mut(), std::ptr::null_mut()))
 }
 
+/// R-UNBORN-PROTO-MISS: is `key` no property of this realm's
+/// `%Object.prototype%`, decided without birthing it?
+///
+/// `true` only while `%Object%` is unborn (its constructor word is 0) and the
+/// static layout the prototype is born on (`runtime_layouts::OBJECT_PROTOTYPE`)
+/// lists no key of `key`'s hash. Every route to a reference of the prototype
+/// births it first ([`ensure_object_intrinsics`]), so an unborn prototype is
+/// an unwritten one: its own keys will be exactly its layout's, and its
+/// [[Prototype]] is null. A key the layout does not list is therefore absent
+/// on it and on the whole chain past it. A listed hash may be the key, and
+/// that read births the prototype as before. The shape-only stand-in
+/// ([`ensure_object_prototype_shape`]) leaves the constructor word 0; it holds
+/// only `__proto__`, a listed key, so it answers no unlisted key either.
+///
+/// # Safety
+/// `key` is a live string.
+pub(crate) unsafe fn unborn_object_prototype_lacks(key: *const crate::StringHeader) -> bool {
+    if key.is_null() || crate::object::OBJECT_INTRINSIC_PTR.load(Ordering::Acquire) != 0 {
+        return false;
+    }
+    let hash = if crate::string::is_property_atom(key) {
+        crate::string::property_atom_hash(key)
+    } else {
+        crate::object::key_bytes_hash(crate::string::string_data(key), (*key).byte_len as usize)
+    };
+    unborn_object_prototype_lacks_hash(hash)
+}
+
+/// [`unborn_object_prototype_lacks`] for a string key given by its key hash
+/// (`key_bytes_hash`, the FNV-1a hash the layout's atoms carry).
+#[inline]
+pub(crate) fn unborn_object_prototype_lacks_hash(hash: u64) -> bool {
+    crate::object::OBJECT_INTRINSIC_PTR.load(Ordering::Acquire) == 0
+        && !crate::object::runtime_layouts::OBJECT_PROTOTYPE::ATOMS
+            .iter()
+            .any(|atom| atom.1 == hash)
+}
+
 /// A shape-owned stand-in for an as-yet unmaterialized `%Object.prototype%`.
 ///
 /// Ordinary objects name the realm default prototype in their ShapeId before
@@ -258,6 +296,105 @@ mod tests {
             assert_eq!(crate::array::object_prototype_addr(), proto_now as usize);
         });
     }
+    fn intrinsic_born() -> bool {
+        crate::object::OBJECT_INTRINSIC_PTR.load(Ordering::Acquire) != 0
+    }
+
+    fn read(obj: *mut ObjectHeader, name: &[u8]) -> JSValue {
+        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
+        js_object_get_field_by_name(obj, key)
+    }
+
+    /// R-UNBORN-PROTO-MISS: a miss on a key `%Object.prototype%`'s layout
+    /// does not list answers undefined and births nothing; a listed key
+    /// births the prototype and reads its method.
+    #[test]
+    fn unlisted_miss_on_unborn_object_prototype_births_nothing() {
+        on_a_fresh_thread(|| {
+            assert!(!crate::object::global_this_is_materialized());
+            assert!(!intrinsic_born());
+            let obj = js_object_alloc(0, 0);
+            for name in [&b"allowNegative"[..], b"foo", b"toJSON", b"then", b"length", b"0"] {
+                assert!(read(obj, name).is_undefined(), "unlisted key read a value");
+            }
+            assert!(!intrinsic_born(), "an unlisted miss birthed %Object%");
+            assert!(!crate::object::global_this_is_materialized());
+            // The shape-only stand-in leaves %Object% unborn: still no birth.
+            assert!(!ensure_object_prototype_shape().is_null());
+            assert!(read(obj, b"allowNegative").is_undefined());
+            assert!(!intrinsic_born(), "a miss past the stand-in birthed %Object%");
+            // A listed key births the prototype and answers from it.
+            assert!(read(obj, b"toString").is_pointer(), "toString missing");
+            assert!(intrinsic_born(), "a listed key did not birth %Object%");
+        });
+    }
+
+    /// A key added to the born `%Object.prototype%` through the runtime's own
+    /// define (the route a program write takes once the prototype is born) is
+    /// found by a miss on an ordinary object, before and after an earlier
+    /// unlisted miss answered from the unborn prototype.
+    #[test]
+    fn key_added_to_the_born_object_prototype_is_found_by_a_miss() {
+        on_a_fresh_thread(|| {
+            let obj = js_object_alloc(0, 0);
+            assert!(read(obj, b"unbornAdded").is_undefined());
+            assert!(!intrinsic_born(), "an unlisted miss birthed %Object%");
+            // Any route to a reference of the prototype births it first.
+            let (_, proto) = ensure_object_intrinsics();
+            assert!(intrinsic_born());
+            assert!(read(obj, b"unbornAdded").is_undefined());
+            let name = crate::string::js_string_from_bytes(b"unbornAdded".as_ptr(), 11);
+            crate::object::own_override::as_builtin_definition(|| {
+                js_object_set_field_by_name(proto, name, 5.0)
+            });
+            assert_eq!(read(obj, b"unbornAdded").bits(), 5.0f64.to_bits(), "the added key is not found");
+            let other = js_object_alloc(0, 0);
+            assert_eq!(read(other, b"unbornAdded").bits(), 5.0f64.to_bits());
+        });
+    }
+
+    /// The rule's premise: the born `%Object.prototype%` has exactly the own
+    /// keys its static layout lists, so a key outside the layout is absent
+    /// on the born object as it was on the unborn one.
+    #[test]
+    fn born_object_prototype_own_keys_are_its_layout_keys() {
+        on_a_fresh_thread(|| {
+            let (_, proto) = ensure_object_intrinsics();
+            assert!(!proto.is_null());
+            let names = crate::object::js_object_get_own_property_names(
+                crate::value::js_nanbox_pointer(proto as i64),
+            );
+            let arr = crate::value::js_nanbox_get_pointer(names) as *const crate::array::ArrayHeader;
+            let mut own: Vec<Vec<u8>> = (0..crate::array::js_array_length(arr))
+                .map(|i| {
+                    let v = crate::array::js_array_get(arr, i);
+                    let s = v.as_string_ptr();
+                    unsafe {
+                        std::slice::from_raw_parts(crate::string::string_data(s), (*s).byte_len as usize)
+                            .to_vec()
+                    }
+                })
+                .collect();
+            let mut declared: Vec<Vec<u8>> = crate::object::runtime_layouts::OBJECT_PROTOTYPE::ATOMS
+                .iter()
+                .map(|atom| unsafe {
+                    crate::object::layout_desc::atom_bytes(atom.0)
+                        .expect("a string atom")
+                        .to_vec()
+                })
+                .collect();
+            own.sort();
+            declared.sort();
+            assert_eq!(own, declared, "born %Object.prototype% keys differ from its layout");
+            let sarr = unsafe {
+                crate::symbol::js_object_get_own_property_symbols(crate::value::js_nanbox_pointer(
+                    proto as i64,
+                ))
+            } as *const crate::array::ArrayHeader;
+            assert_eq!(crate::array::js_array_length(sarr), 0, "%Object.prototype% has symbol keys");
+        });
+    }
+
     #[test]
     fn borrowed_object_constructor_method_reads_its_live_prototype() {
         on_a_fresh_thread(|| {

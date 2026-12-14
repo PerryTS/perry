@@ -212,7 +212,8 @@ pub(crate) use math_temporal::temporal_kind_prototype;
 pub(crate) use math_temporal::temporal_ctor_kind;
 pub(crate) use object_intrinsic::{
     ensure_object_intrinsics, ensure_object_prototype_shape, object_intrinsics_for_realm,
-    object_prototype_intrinsic_bits,
+    object_prototype_intrinsic_bits, unborn_object_prototype_lacks,
+    unborn_object_prototype_lacks_hash,
 };
 pub(crate) use populate::{
     bind_without_realm_global, birth_lazy_family, birth_unborn_family_of,

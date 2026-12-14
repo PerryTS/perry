@@ -11,6 +11,10 @@
 //! `%Object.prototype%`, as the hop walk would from the born object. The
 //! same holds one hop further for an unborn `%Object.prototype%`
 //! (`runtime_layouts::OBJECT_PROTOTYPE`), whose [[Prototype]] is null.
+//!
+//! The ordinary walk takes the same step at an object whose link is the realm
+//! default while `%Object.prototype%` is unborn (R-UNBORN-PROTO-MISS,
+//! [`past_object_default`]).
 
 use super::*;
 
@@ -92,5 +96,52 @@ pub(super) unsafe fn read<const ABSENT: bool>(
         Some(Past::At(p)) => super::exotic_chain::<ABSENT>(dir, p, key_bits, hash),
         Some(Past::End) => super::super::inherited::chain_absent::<ABSENT>(),
         None => hole(),
+    }
+}
+
+/// R-UNBORN-PROTO-MISS in the walk: the read of key `key_bits` (hash `hash`)
+/// past `cur` (record `rc`), whose link is the realm default
+/// `%Object.prototype%` while that prototype is unborn. Every route to a
+/// reference of the prototype births it first, so an unborn one is
+/// unwritten: its own keys will be exactly its static layout's
+/// (`runtime_layouts::OBJECT_PROTOTYPE`) and its [[Prototype]] is null. A
+/// string key of a hash the layout does not list is absent on the rest of
+/// the chain. Anything else (a born or stand-in prototype in the cell, a
+/// listed hash, a symbol key, another link) declines as before.
+///
+/// Under a host the default link is the object's creation realm's, which
+/// this thread's words do not describe: it declines there.
+///
+/// # Safety
+/// `dir` is this thread's ordinary directory; `cur` is a live object whose
+/// record is `rc`.
+#[cold]
+#[inline(never)]
+pub(in super::super) unsafe fn past_object_default<const ABSENT: bool>(
+    dir: *const u8,
+    cur: *const ObjectHeader,
+    rc: *const ShapeRecord,
+    key_bits: u64,
+    hash: u64,
+) -> f64 {
+    #[cfg(feature = "native-host-objects")]
+    {
+        let _ = (dir, cur, rc, key_bits, hash);
+        return hole();
+    }
+    #[cfg(not(feature = "native-host-objects"))]
+    {
+        if key_bits & TAG_MASK != STRING_TAG
+            || crate::object::OBJECT_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Acquire) != 0
+            || object_prototype(dir).is_some()
+            || !realm_default_link(cur, rc)
+            || lists(
+                crate::object::runtime_layouts::OBJECT_PROTOTYPE::ATOMS,
+                hash,
+            )
+        {
+            return hole();
+        }
+        super::super::inherited::chain_absent::<ABSENT>()
     }
 }
