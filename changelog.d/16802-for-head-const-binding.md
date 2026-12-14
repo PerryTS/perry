@@ -1,0 +1,1 @@
+A `for-in`, `for-of` or `for await` loop whose head names an existing `const` throws `TypeError: Assignment to constant variable.` before the body runs, as in Node, and the const-assignment message no longer names the binding. A bare identifier or pattern head over a generator call now receives each iteration value.
