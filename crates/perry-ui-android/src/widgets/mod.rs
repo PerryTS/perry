@@ -54,9 +54,11 @@ unsafe extern "C" {
 
 /// Global widget registry — shared across threads so widgets created on
 /// the native thread can be accessed from UI-thread callbacks.
-/// A handle dies with the owner it was created under.
-static WIDGETS: Mutex<perry_ui::slots::Slots<GlobalRef>> =
+/// A handle dies with the owner it was created under. Each entry carries its
+/// registration number: slots are reused, so slot order is not creation order.
+static WIDGETS: Mutex<perry_ui::slots::Slots<(u64, GlobalRef)>> =
     Mutex::new(perry_ui::slots::Slots::new());
+static NEXT_REGISTRATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Perry JS ABI is NaN-boxed doubles. Widget handles from register_widget
 /// are returned to TS as POINTER-tagged NaNs (0x7FFD_…_payload) with the
@@ -110,7 +112,8 @@ fn coerce_handle_i64(handle: i64) -> i64 {
 
 /// Store an Android View and return its handle (1-based i64).
 pub fn register_widget(view: GlobalRef) -> i64 {
-    let handle = WIDGETS.lock().unwrap().insert(view);
+    let seq = NEXT_REGISTRATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let handle = WIDGETS.lock().unwrap().insert((seq, view));
     perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
     handle
 }
@@ -130,7 +133,11 @@ pub fn get_widget(handle: i64) -> Option<GlobalRef> {
     if handle <= 0 {
         return None;
     }
-    WIDGETS.lock().unwrap().get(handle).cloned()
+    WIDGETS
+        .lock()
+        .unwrap()
+        .get(handle)
+        .map(|(_, view)| view.clone())
 }
 
 /// Set the hidden state of a widget (View.VISIBLE=0, View.GONE=8).
@@ -175,20 +182,20 @@ pub fn clear_children(handle: i64) {
                 let _ = jni_bridge::pop_local_frame(env, &JObject::null());
             }
 
-            // A root rebuild after the initial build releases every widget in a
-            // slot past the root's, all registered after it. During the initial
-            // build siblings of a cleared container are still being created.
+            // A root rebuild after the initial build releases every widget
+            // registered after the root. During the initial build siblings of
+            // a cleared container are still being created.
             if crate::app::is_initialized() {
                 let root = crate::app::get_root_handle();
                 if handle == root {
-                    let root_slot = perry_ui::slots::slot_index(handle);
-                    let after_root: Vec<i64> = WIDGETS
-                        .lock()
-                        .unwrap()
+                    let widgets = WIDGETS.lock().unwrap();
+                    let root_seq = widgets.get(handle).map_or(u64::MAX, |(seq, _)| *seq);
+                    let after_root: Vec<i64> = widgets
                         .iter()
+                        .filter(|(_, (seq, _))| *seq > root_seq)
                         .map(|(h, _)| h)
-                        .filter(|h| perry_ui::slots::slot_index(*h) > root_slot)
                         .collect();
+                    drop(widgets);
                     for h in after_root {
                         release_widget(h);
                     }

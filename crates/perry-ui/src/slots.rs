@@ -106,11 +106,6 @@ impl<T> Slots<T> {
     }
 }
 
-/// The 0-based slot a handle names, whatever its generation.
-pub fn slot_index(handle: i64) -> Option<usize> {
-    split(handle).map(|(index, _)| index)
-}
-
 fn handle(index: usize, generation: u32) -> i64 {
     (i64::from(generation) << INDEX_BITS) | (index as i64 + 1)
 }
@@ -182,16 +177,5 @@ mod tests {
         slots.remove(b);
         assert_eq!(slots.insert('c') & 0xff_ffff, a);
         assert_eq!(slots.insert('d') & 0xff_ffff, b);
-    }
-
-    #[test]
-    fn slot_index_ignores_the_generation() {
-        let mut slots = Slots::new();
-        let a = slots.insert(0);
-        slots.remove(a);
-        let reused = slots.insert(0);
-        assert_eq!(slot_index(a), Some(0));
-        assert_eq!(slot_index(reused), Some(0));
-        assert_eq!(slot_index(0), None);
     }
 }
