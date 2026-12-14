@@ -56,9 +56,9 @@ called **before** `audioStartRecording`.
 ### `audioStartRecording()`
 
 Begin writing captured microphone audio to the file set by
-`audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono,
-48 kHz on native platforms). The destination is read when the recording stops:
-without one, nothing is written. On `--target web-runtime`, a second start during
+`audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono) at the
+[capture sample rate](#platform-implementations) of the host. The destination is
+read when the recording stops: without one, nothing is written. On `--target web-runtime`, a second start during
 a recording keeps the current take, earlier audio included; native hosts restart
 it.
 
@@ -105,8 +105,15 @@ returns `0` if it is refused. The meters update while the program is idle, at th
 browser's sample rate, and recordings are captured with `MediaRecorder` and
 written as 16-bit mono WAV to the program's (in-browser) filesystem.
 
-All native platforms capture at 48 kHz mono. Every platform applies the same
-A-weighting filter (IEC 61672 standard, 3 cascaded biquad sections).
+The capture sample rate, which is also the one written to the WAV header:
+
+- **Apple platforms:** the input device's rate.
+- **Windows:** the rate of the device's WASAPI mix format.
+- **Android and Linux:** 48 kHz.
+- **Web:** the rate of the browser's `AudioContext`.
+
+Every platform applies the same A-weighting filter (IEC 61672 standard,
+3 cascaded biquad sections).
 
 ## Next Steps
 
