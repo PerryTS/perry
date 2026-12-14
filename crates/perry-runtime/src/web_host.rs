@@ -1,7 +1,8 @@
 //! Requests from a `--target web-runtime` program to the page running it.
 //!
 //! The channel is one descriptor that only `perry-host.js` serves, everything
-//! in a browser and [`HOST_ARCH`] under Node: write a request, read the reply.
+//! in a browser, the time zone and CPU under Node: write a request, read the
+//! reply.
 //! It adds no import, so the same archive still links a plain WASI module; every
 //! other host answers `EBADF` and [`call`] returns `None`.
 //!
@@ -26,10 +27,10 @@ pub const SHARE_URL: u8 = 13;
 pub const NOTIFY: u8 = 14;
 pub const LOCALE: u8 = 15;
 pub const DEVICE_MODEL: u8 = 16;
-pub const HOST_ARCH: u8 = 18;
 pub const AUDIO: u8 = 17;
 pub const AUDIO_DATA: u8 = 18;
 pub const TIME_ZONE_NAME: u8 = 19;
+pub const HOST_ARCH: u8 = 20;
 
 pub fn call(op: u8, payload: &[u8]) -> Option<Vec<u8>> {
     let mut request = Vec::with_capacity(payload.len() + 1);

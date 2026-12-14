@@ -10,7 +10,7 @@ function replyChannel(answer) {
     return {
         write(request) {
             const data = answer(request);
-            if (data) reply = data;
+            reply = data ?? new Uint8Array(0);
             return Boolean(data);
         },
         read(into) {
@@ -54,7 +54,7 @@ function createNodeHost() {
     const operations = {
         1: zoneOffset,
         19: () => new TextEncoder().encode(zoneName()),
-        18: () => new TextEncoder().encode(process.arch),
+        20: () => new TextEncoder().encode(process.arch),
     };
     return {
         environment: () => process.env.TZ === undefined ? [] : ["TZ=" + process.env.TZ],
@@ -196,9 +196,9 @@ function createPageHost() {
         14: notify,
         15: () => encoder.encode(navigator.language),
         16: () => encoder.encode(model || navigator.userAgentData?.platform || navigator.platform),
-        18: () => encoder.encode(arch),
         17: data => encoder.encode(audio.ask(decoder.decode(data))),
         18: () => audio.recorded(),
+        20: () => encoder.encode(arch),
     };
 
     const host = {
