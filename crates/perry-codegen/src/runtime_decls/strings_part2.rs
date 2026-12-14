@@ -170,6 +170,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         I64,
         &[I64, I32, DOUBLE, I32, DOUBLE],
     );
+    module.declare_function(
+        "js_typed_array_subarray_call",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
     // Object introspection / mutation (Agent A's accessor-descriptor work).
     module.declare_function("js_object_has_own", DOUBLE, &[DOUBLE, DOUBLE]);
     // #11915: `Object.prototype.<m>.call(x, …)` under the builtin-prototype

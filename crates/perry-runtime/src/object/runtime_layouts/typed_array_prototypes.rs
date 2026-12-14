@@ -158,3 +158,51 @@ pub(crate) fn typed_array_kind_prototype_atoms(kind: u8) -> Option<&'static [Lay
         _ => return None,
     })
 }
+
+/// The position of the `%TypedArray%.prototype` method whose key hashes to
+/// `hash` (`atom_hash`) in that prototype's declaration, proven when the
+/// constant is evaluated: exactly one key of `TYPED_ARRAY_PROTOTYPE` has the
+/// hash and it is a builtin METHOD, and no kind prototype declares a key of
+/// that hash. So `Get` on a typed array whose kind prototype holds only its
+/// declared keys reaches the method on `%TypedArray%.prototype`, whose born
+/// own-key list is the declaration (premise test
+/// `unborn_call_tests::declared_methods_are_born_builtins`): the key sits at
+/// this position. The caller compares the key there when it reads it.
+pub(crate) const fn typed_array_method_position(hash: u64) -> u32 {
+    let atoms = TYPED_ARRAY_PROTOTYPE::ATOMS;
+    let mut position = u32::MAX;
+    let mut i = 0;
+    while i < atoms.len() {
+        if atoms[i].1 == hash {
+            assert!(position == u32::MAX, "two %TypedArray%.prototype keys share the hash");
+            assert!(atoms[i].2 == BUILTIN_METHOD, "the key is not a declared builtin method");
+            position = i as u32;
+        }
+        i += 1;
+    }
+    assert!(position != u32::MAX, "%TypedArray%.prototype declares no such key");
+    let kinds: [&[LayoutAtom]; 12] = [
+        INT8_ARRAY_PROTOTYPE::ATOMS,
+        UINT8_ARRAY_PROTOTYPE::ATOMS,
+        UINT8_CLAMPED_ARRAY_PROTOTYPE::ATOMS,
+        INT16_ARRAY_PROTOTYPE::ATOMS,
+        UINT16_ARRAY_PROTOTYPE::ATOMS,
+        INT32_ARRAY_PROTOTYPE::ATOMS,
+        UINT32_ARRAY_PROTOTYPE::ATOMS,
+        FLOAT16_ARRAY_PROTOTYPE::ATOMS,
+        FLOAT32_ARRAY_PROTOTYPE::ATOMS,
+        FLOAT64_ARRAY_PROTOTYPE::ATOMS,
+        BIGINT64_ARRAY_PROTOTYPE::ATOMS,
+        BIGUINT64_ARRAY_PROTOTYPE::ATOMS,
+    ];
+    let mut k = 0;
+    while k < kinds.len() {
+        let mut j = 0;
+        while j < kinds[k].len() {
+            assert!(kinds[k][j].1 != hash, "a kind prototype declares the key");
+            j += 1;
+        }
+        k += 1;
+    }
+    position
+}

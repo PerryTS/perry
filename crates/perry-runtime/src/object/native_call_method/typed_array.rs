@@ -79,7 +79,18 @@ pub(crate) unsafe fn typed_array_method_tower(
         }
     };
     let r = match method_name {
-        "length" => crate::typedarray_hook_slots::js_typed_array_length(ta) as f64,
+        // `length` is an accessor of `%TypedArray%.prototype` (23.2.3.21),
+        // never a method: `ta.length()` calls the Number the getter returns,
+        // a TypeError (ECMA-262 7.3.14 Call). A member READ that reaches the
+        // by-name dispatcher answers in `js_native_call_method_nullsafe`.
+        "length" => {
+            crate::error::js_throw_type_error_not_a_function(
+                std::ptr::null(),
+                0,
+                method_name.as_ptr(),
+                method_name.len(),
+            )
+        }
         "at" => crate::typedarray_hook_slots::js_typed_array_at(ta, arg0()),
         "sort" => {
             // #2796: validate the comparator (function | undefined) before sorting.
@@ -206,32 +217,12 @@ pub(crate) unsafe fn typed_array_method_tower(
             validate_cb(false),
             this_arg(),
         ),
+        // CreateArrayIterator over the view itself: read live at each step.
         "values" | "Symbol.iterator" | "@@iterator" => {
-            let iter =
-                crate::array::js_array_values_iter_obj(ta as *const crate::array::ArrayHeader);
-            if iter == 0 {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            } else {
-                f64::from_bits(JSValue::pointer(iter as *mut u8).bits())
-            }
+            crate::array::typed_view_iter(crate::value::js_nanbox_pointer(ta as i64), 0)
         }
-        "keys" => {
-            let iter = crate::array::js_array_keys_iter_obj(ta as *const crate::array::ArrayHeader);
-            if iter == 0 {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            } else {
-                f64::from_bits(JSValue::pointer(iter as *mut u8).bits())
-            }
-        }
-        "entries" => {
-            let iter =
-                crate::array::js_array_entries_iter_obj(ta as *const crate::array::ArrayHeader);
-            if iter == 0 {
-                f64::from_bits(crate::value::TAG_UNDEFINED)
-            } else {
-                f64::from_bits(JSValue::pointer(iter as *mut u8).bits())
-            }
-        }
+        "keys" => crate::array::typed_view_iter(crate::value::js_nanbox_pointer(ta as i64), 1),
+        "entries" => crate::array::typed_view_iter(crate::value::js_nanbox_pointer(ta as i64), 2),
         "reduce" | "reduceRight" => {
             let cb = validate_cb(false);
             // initial value present only when a 2nd arg was passed.

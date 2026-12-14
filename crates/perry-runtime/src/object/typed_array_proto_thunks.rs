@@ -470,20 +470,17 @@ fn string_value(value: *mut crate::string::StringHeader) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(value).bits())
 }
 
-unsafe fn uint8_materialize_array(addr: usize) -> *mut crate::array::ArrayHeader {
-    crate::buffer::buffer_to_array(addr as *const crate::buffer::BufferHeader)
-}
-
+/// `values` / `keys` / `entries` of a `Uint8Array` byte cell: an Array
+/// Iterator over the cell itself, read live at each step
+/// (`array::typed_view_iter`), not over a copy of its bytes.
 unsafe fn uint8_iterator(addr: usize, method: &str) -> f64 {
-    let arr = uint8_materialize_array(addr);
-    let iter = match method {
-        "keys" => crate::array::js_array_keys_iter_obj(arr as *const crate::array::ArrayHeader),
-        "entries" => {
-            crate::array::js_array_entries_iter_obj(arr as *const crate::array::ArrayHeader)
-        }
-        _ => crate::array::js_array_values_iter_obj(arr as *const crate::array::ArrayHeader),
+    let cell = crate::value::js_nanbox_pointer(addr as i64);
+    let which = match method {
+        "keys" => 1,
+        "entries" => 2,
+        _ => 0,
     };
-    pointer_value(iter as usize)
+    crate::array::typed_view_iter(cell, which)
 }
 
 fn uint8_at_index(args: &[f64], len: usize) -> Option<usize> {

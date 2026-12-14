@@ -797,7 +797,6 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // `Object.getOwnPropertyDescriptor(getPrototypeOf(Int8Array.prototype),
     // "length")` to keep working.
     install_typed_array_proto_accessors(proto);
-    install_typed_array_to_string_tag(proto);
     // #11193: `%TypedArray%[Symbol.species]`, inherited by `Uint8Array` & co.
     super::install_builtin_species_accessor(ctor);
     // The per-kind prototypes (`Int8Array.prototype`, …) inherit ALL of their
@@ -823,10 +822,6 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // is read off the intrinsic, and the per-kind protos resolve their reads
     // here via the `[[Prototype]]` chain.
     typed_array_proto_thunks::install_typed_array_proto_methods(proto);
-    // @@iterator must be installed AFTER install_typed_array_proto_methods so
-    // that it captures the final `values` closure (the `%TypedArray%.prototype
-    // [@@iterator] === %TypedArray%.prototype.values` identity invariant).
-    install_typed_array_iterator_symbol(proto);
     // An unborn Array's `toString` is made now, so the key is present from
     // the first observation of the prototype; Array's birth installs the
     // same function object.
@@ -840,6 +835,16 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
             super::proto_methods::realm_array_to_string(),
         );
     }
+    // The symbol keys last, `@@toStringTag` then `@@iterator`: the key list
+    // is born in the declared order (`runtime_layouts::TYPED_ARRAY_PROTOTYPE`),
+    // so a method's declared position is its position in the born list
+    // (`typed_array_chain::declared_method_value`). `Reflect.ownKeys` lists
+    // strings before symbols either way. @@iterator comes after
+    // install_typed_array_proto_methods so that it captures the final
+    // `values` closure (the `%TypedArray%.prototype[@@iterator] ===
+    // %TypedArray%.prototype.values` identity invariant).
+    install_typed_array_to_string_tag(proto);
+    install_typed_array_iterator_symbol(proto);
     install_constructor_static(
         ctor,
         "from",
