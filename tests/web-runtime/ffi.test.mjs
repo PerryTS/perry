@@ -71,7 +71,7 @@ eachEngine(({ open }) => {
         const init = () => { globalThis.__ffiImports = { gc: () => { throw new Error("asked the page"); } }; };
         const { page } = await open(t, builtins, { init });
         await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
-        await until(page.printed, "function undefined\ncollected\ngc argument\n");
+        await until(page.printed, "function undefined\ncollected\ngc argument\nundefined undefined undefined\n");
     });
 
     test("a metadata call evaluates its arguments", async t => {
