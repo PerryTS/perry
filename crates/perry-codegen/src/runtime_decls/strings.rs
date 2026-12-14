@@ -171,6 +171,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // errors with `error: use of undefined value '@llvm.bswap.i16'`.
     module.declare_function("llvm.bswap.i16", I16, &[I16]);
     module.declare_function("llvm.bswap.i32", I32, &[I32]);
+    module.declare_function("llvm.ctlz.i32", I32, &[I32, crate::types::I1]);
     module.declare_function("llvm.bswap.i64", I64, &[I64]);
     // ARMv8.3 FEAT_JSCVT: spec-exact single-instruction ECMAScript ToInt32,
     // emitted by `LlBlock::toint32_wrap_branchless` on apple-arm64 targets
