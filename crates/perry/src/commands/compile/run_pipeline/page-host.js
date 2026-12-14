@@ -10,7 +10,7 @@ function replyChannel(answer) {
     return {
         write(request) {
             const data = answer(request);
-            if (data) reply = data;
+            reply = data ?? new Uint8Array(0);
             return Boolean(data);
         },
         read(into) {
