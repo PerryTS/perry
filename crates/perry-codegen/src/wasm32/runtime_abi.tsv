@@ -1595,6 +1595,7 @@ js_for_in_loop_fact	i64	f64,ptr
 js_for_of_next	f64	f64
 js_for_of_to_array	f64	f64
 js_foreach_register	void	f64,i64,f64
+js_foreach_unregister_container	void	i64
 js_form_data_append	f64	f64,f64,f64,f64
 js_form_data_delete	f64	f64,ptr
 js_form_data_entries	f64	f64
@@ -4597,6 +4598,9 @@ js_u8_set_from_base64	f64	i64,i64,f64
 js_u8_set_from_hex	f64	i64,i64
 js_u8_to_base64	ptr	i64,f64
 js_u8_to_hex	ptr	i64
+js_ui_owner_current	i64	
+js_ui_owner_pop	void	
+js_ui_owner_push	void	i64
 js_uint8array_alloc	ptr	i32s
 js_uint8array_from_array	ptr	ptr
 js_uint8array_get	i32s	ptr,i32s
