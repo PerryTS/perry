@@ -592,6 +592,112 @@ impl PerrySeedImageV1 {
     }
 }
 
+/// R-STATIC-BAND: the program's static band symbol (writable data).
+pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
+
+/// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
+pub const STATIC_BAND_ABI: u64 = 1;
+
+/// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
+/// of the node and edge rows and the band ABI version). The driver writes
+/// it into the header; the runtime adopts the band only when it equals its
+/// own (the runtime asserts its storage types against these rows).
+pub const fn static_band_fingerprint() -> u64 {
+    let node = core::mem::size_of::<PerryBandNodeV1>() as u64
+        | (core::mem::align_of::<PerryBandNodeV1>() as u64) << 8;
+    let edge = core::mem::size_of::<PerryBandEdgeV1>() as u64
+        | (core::mem::align_of::<PerryBandEdgeV1>() as u64) << 8;
+    0x5342_0000_0000_0000 | STATIC_BAND_ABI << 32 | node << 16 | edge
+}
+
+/// R-STATIC-BAND S1: the program's static band, laid out by the driver in
+/// the runtime's own storage types in WRITABLE data. The primary agent
+/// adopts the arrays in place as its trie's node column and edge index
+/// (image storage until a table outgrows its capacity, then the table moves
+/// to the heap and the array is abandoned). Every other agent births its
+/// trie from the read-only [`PerrySeedImageV1`] rows. Node row `0` is the
+/// trie root; row `i + 1` is seed image node ordinal `i`.
+#[repr(C)]
+pub struct PerryStaticBandV1 {
+    /// [`static_band_fingerprint`] of the driver's rows.
+    pub fingerprint: u64,
+    /// Node rows at `nodes`, the root included (image `node_count + 1`).
+    pub node_count: u32,
+    /// Edge slots at `edges` (a power of two, at least twice `edge_len`).
+    pub edge_cap: u32,
+    /// Occupied edge slots.
+    pub edge_len: u32,
+    /// Published nodes.
+    pub published: u32,
+    /// Keys of the published nodes (sum of their lengths).
+    pub published_words: u64,
+    pub nodes: *mut PerryBandNodeV1,
+    pub edges: *mut PerryBandEdgeV1,
+}
+
+// The band is claimed by one agent, once (an atomic swap); every other agent
+// never reads it.
+unsafe impl Send for PerryStaticBandV1 {}
+unsafe impl Sync for PerryStaticBandV1 {}
+
+impl PerryStaticBandV1 {
+    /// A program without a band.
+    pub const EMPTY: Self = Self {
+        fingerprint: 0,
+        node_count: 0,
+        edge_cap: 0,
+        edge_len: 0,
+        published: 0,
+        published_words: 0,
+        nodes: core::ptr::null_mut(),
+        edges: core::ptr::null_mut(),
+    };
+}
+
+/// R-STATIC-BAND S1: one canonical trie node row, as the runtime stores it
+/// (`canonical_keys::Node`, asserted field for field).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandNodeV1 {
+    /// The list cell (user address) the node publishes or witnesses; 0 for
+    /// the root.
+    pub addr: *const u8,
+    pub edge_hash: u64,
+    /// Parent node id, [`crate::facts::NO_NODE`] for the root.
+    pub parent: u32,
+    /// Next node id in the `(parent, edge_hash)` bucket.
+    pub next: u32,
+    pub len: u32,
+    pub backing_slots: u32,
+    pub run: u32,
+    pub published: u8,
+    pub all_ptr: u8,
+    pub image_plain: u8,
+    pub _pad: u8,
+}
+
+/// R-STATIC-BAND S1: one slot of the trie's open-addressed edge index:
+/// `(parent, edge_hash)` -> the bucket's first node, `head`
+/// [`crate::facts::NO_NODE`] for an empty slot. Home slot
+/// [`crate::facts::edge_slot_hash`] masked by the capacity, linear probe.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerryBandEdgeV1 {
+    pub edge_hash: u64,
+    pub parent: u32,
+    pub head: u32,
+}
+
+impl PerryBandEdgeV1 {
+    pub const EMPTY: Self = Self {
+        edge_hash: 0,
+        parent: 0,
+        head: crate::facts::NO_NODE,
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<PerryBandEdgeV1>() == 16);
+
 /// The program's table, named by [`PerryLayoutImageV1::program`]: `count`
 /// static seeds follow the header. The header also names the program's lazy
 /// descriptor span: contiguous static rows whose descriptor facts publish on

@@ -68,7 +68,9 @@ pub(crate) unsafe fn birth_seed_records(
     // The colour bits this agent gave the image atoms themselves: a row's
     // bit for a key whose agent atom is a run-time one is not this agent's.
     let seeded = crate::object::layout_probe::seeded_colours();
-    let template = ShapeRecord::plain_seed_template();
+    let templates = ShapeRecord::plain_seed_list_templates();
+    #[cfg(debug_assertions)]
+    let slow_template = ShapeRecord::plain_seed_template();
     let table = &crate::state::state().shapes;
     let verify = ck::seed_image_verifies();
     let proof = ck::SharedLayout::shape_cache_entry();
@@ -117,7 +119,7 @@ pub(crate) unsafe fn birth_seed_records(
                 [m[0] & seeded[0], m[1] & seeded[1]]
             }
         };
-        let record = template.with_seed_row(
+        let record = templates[usize::from(n <= seed.live)].with_plain_row(
             seed.list as u64,
             n,
             seed.live,
@@ -127,6 +129,22 @@ pub(crate) unsafe fn birth_seed_records(
             word,
             mask(entry.colour_mask),
             mask(entry.colour_store_mask),
+        );
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            record,
+            slow_template.with_seed_row(
+                seed.list as u64,
+                n,
+                seed.live,
+                seed.rep,
+                node,
+                id,
+                word,
+                mask(entry.colour_mask),
+                mask(entry.colour_store_mask),
+            ),
+            "the plain row differs from the derived one"
         );
         if table.slab_mut().birth_static(id, word, record).is_err() {
             continue;
@@ -276,6 +294,10 @@ mod tests {
                     }
                     let born = template
                         .with_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
+                    let stamped = ShapeRecord::plain_seed_list_templates()
+                        [usize::from(n <= live)]
+                        .with_plain_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
+                    assert_eq!(stamped, born, "plain row n={n} live={live} rep={rep:#x}");
                     let mut fresh = ShapeRecord::new(list, n, live, 0, ShapeObjectKind::Ordinary, 0)
                         .with_proto_id(PROTO_ID_DEFAULT)
                         .with_summary(0)

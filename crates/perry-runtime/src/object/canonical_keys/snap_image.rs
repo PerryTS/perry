@@ -118,7 +118,7 @@ pub(super) fn baseline_of(t: &CanonicalTable) -> CanonBaseline {
             nodes.push(x);
         }
     }
-    let mut heads: Vec<((u32, u64), u32)> = t.edges.iter().map(|(k, v)| (*k, *v)).collect();
+    let mut heads: Vec<((u32, u64), u32)> = t.edges.iter().collect();
     heads.sort_unstable();
     CanonBaseline {
         nodes,
@@ -524,7 +524,7 @@ pub(super) fn view_of(t: &CanonicalTable) -> TrieView {
             owner,
         ));
     }
-    let mut heads: Vec<((u32, u64), u32)> = t.edges.iter().map(|(k, v)| (*k, *v)).collect();
+    let mut heads: Vec<((u32, u64), u32)> = t.edges.iter().collect();
     heads.sort_unstable();
     TrieView {
         nodes,
@@ -789,7 +789,7 @@ mod tests {
             }
             v
         };
-        let mut heads: Vec<_> = t.edges.iter().map(|(k, v)| (*k, *v)).collect();
+        let mut heads: Vec<_> = t.edges.iter().collect();
         heads.sort_unstable();
         assert_eq!(heads.len(), r.edges.len());
         for (k, h) in heads {
