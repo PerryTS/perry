@@ -3585,6 +3585,13 @@ pub struct Model {
     /// An accessor was installed on `Object.prototype` while solving: every
     /// lookup in the program may run it. Kills every fact (derive).
     pub objproto_accessor: bool,
+    /// R-FREEZE-OBJPROTO: a freeze, seal or preventExtensions may reach
+    /// `Object.prototype` (the first such mark and its reason). It writes no
+    /// value and adds or removes no key (SetIntegrityLevel, ECMA-262 7.3.15),
+    /// so it is no HARD mark (`hard`): its one effect is that later writes
+    /// fail, of which only a failed [[Set]] that would have created a key
+    /// matters to a fact (`objproto_frozen_sets_fail`).
+    pub objproto_frozen: Option<(Hard, u32)>,
     /// Per unit: what this unit's code does to the shared objects
     /// ([`SharedWrite`]), not counting what it replays of other units'.
     pub shared_out: std::collections::BTreeSet<SharedWrite>,
