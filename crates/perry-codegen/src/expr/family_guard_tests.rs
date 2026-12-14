@@ -546,3 +546,117 @@ fn accessor_sites_admit_the_family_word_under_either_field_semantics() {
         }
     }
 }
+
+/// LAYOUT2: a bundler-wrapper subclass (`var {Vector} = require_som(); class
+/// Plan extends Vector`) and a function over receivers {Vector, Plan}.
+const WRAPPED: &str = r#"
+var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+var require_som = __commonJS(function(exports) {
+  class Vector { constructor(n) { this.storage = n; this.firstIdx = 0; this.lastIdx = n; } }
+  exports.Vector = Vector;
+});
+var require_db = __commonJS(function(exports) {
+  var { Vector } = require_som();
+  class Plan extends Vector { constructor() { super(15); this.mark = 1; } }
+  exports.Plan = Plan;
+});
+function probe(v) { return v.lastIdx; }
+var { Vector } = require_som();
+var { Plan } = require_db();
+console.log(probe(new Vector(3)), probe(new Plan()));
+"#;
+
+/// Facts for `WRAPPED`: `probe`'s `v` is a Vector or a Plan, `lastIdx` a
+/// definite birth field of both; Plan's facts parent chain is `plan_chain`.
+fn wrapped_facts(m: &Module, plan_chain: Option<Vec<u32>>) -> crate::codegen::ProgramFactsView {
+    use crate::codegen::{ElisionFacts, FactsClass, FactsField, FactsRecv};
+    let id = |n: &str| m.classes.iter().find(|c| c.name == n).expect("class").id;
+    let v = m
+        .functions
+        .iter()
+        .find(|f| f.name == "probe")
+        .expect("probe")
+        .params[0]
+        .id;
+    let field = |slot| FactsField {
+        key: "lastIdx".into(),
+        slot,
+        readonly: false,
+        kind_mask: 0x80,
+        ta_stable: false,
+        ta_kind: None,
+        declared: false,
+        reserved: false,
+        adds_past_hole: false,
+        fns: Vec::new(),
+        classes: Vec::new(),
+        nullable: false,
+        rep: crate::codegen::FactsRep::Boxed,
+        rest: false,
+    };
+    let mut elision = ElisionFacts::default();
+    elision.locals.insert(
+        v,
+        FactsRecv {
+            class_ids: vec![id("Vector"), id("Plan")],
+            nullable: false,
+            checked: false,
+        },
+    );
+    for n in ["Vector", "Plan"] {
+        elision.classes.insert(
+            id(n),
+            FactsClass {
+                absent: Vec::new(),
+                display: n.into(),
+                fixed_layout: true,
+                fields: vec![field(2)],
+            },
+        );
+    }
+    if let Some(chain) = plan_chain {
+        elision.class_ancestors.insert(id("Plan"), chain);
+    }
+    crate::codegen::ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    }
+}
+
+/// The inherited key over receivers {Vector, Plan} is one family slot: the
+/// proven read is a plain load with no class test. When the facts' parent of
+/// Plan is not the family's parent, the same read takes the guarded path.
+#[test]
+fn an_inherited_key_of_a_wrapper_subclass_is_one_slot_when_the_facts_parent_agrees() {
+    let m = module(WRAPPED);
+    let vector = m.classes.iter().find(|c| c.name == "Vector").unwrap().id;
+    let layouts = crate::layout_families::compute([("main.ts", &m)], true, &Default::default());
+    let plan = m.classes.iter().find(|c| c.name == "Plan").unwrap().id;
+    assert_eq!(
+        layouts.families.get(&plan).map(|f| f.parent_class_id),
+        Some(vector)
+    );
+    let agree = function_body(
+        &ir_with_facts(&m, wrapped_facts(&m, Some(vec![vector]))),
+        "probe",
+    );
+    let differ = function_body(&ir_with_facts(&m, wrapped_facts(&m, None)), "probe");
+    let other = function_body(
+        &ir_with_facts(&m, wrapped_facts(&m, Some(vec![plan + 1000]))),
+        "probe",
+    );
+    eprintln!("AGREE:\n{agree}\nDIFFER:\n{differ}");
+    let calls = |b: &str| b.lines().filter(|l| l.contains(" call ")).count();
+    assert!(
+        calls(&agree) < calls(&differ),
+        "agree must be the bare slot load"
+    );
+    assert_eq!(
+        differ, other,
+        "any other facts parent takes the guarded path"
+    );
+    assert!(
+        !agree.contains("class_id") && !agree.contains("icmp eq i32"),
+        "no class test:\n{agree}"
+    );
+}

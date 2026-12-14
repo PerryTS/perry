@@ -622,11 +622,57 @@ pub(crate) fn family_slot(
     let at = |keys: &[(crate::layout_families::FamilyKey, u32)]| {
         keys.iter().find(|(k, _)| *k == property).map(|(_, s)| *s)
     };
+    if !facts_chain_is_family_chain(ctx, cid) {
+        return Err("the facts' parent chain differs from the family's");
+    }
     let idx = at(&fam.keys).ok_or("the family layout does not hold the key")?;
     if fam.variants.iter().any(|v| at(&v.keys) != Some(idx)) {
         return Err("a family variant holds the key at another slot");
     }
     Ok(Some(idx))
+}
+
+/// LAYOUT2 (facts-parent check): a family's parent edge comes from syntax
+/// (`layout_families::parents`); the runtime admits a birth on the family
+/// layout only when the class's runtime parent is the layout's, else the
+/// object is born keyless. A direct slot access needs every instance born on
+/// the family, so the facts' parent chain of the class (what the heritage
+/// really evaluates to: `ElisionFacts::class_ancestors`) must be the family's
+/// parent chain. A builtin parent (a reserved id) has no class template, so
+/// it ends the family chain without an entry.
+fn facts_chain_is_family_chain(ctx: &FnCtx<'_>, cid: u32) -> bool {
+    let families = &ctx.program_layouts.families;
+    let mut chain = Vec::new();
+    let mut c = cid;
+    let mut rooted = false;
+    while let Some(fam) = families.get(&c) {
+        let p = fam.parent_class_id;
+        if p == 0 {
+            rooted = true;
+            break;
+        }
+        if p >= 0xFFFF_0000 {
+            break;
+        }
+        if chain.len() > 64 || chain.contains(&p) {
+            return false;
+        }
+        chain.push(p);
+        c = p;
+    }
+    let facts: &[u32] = ctx
+        .wpfacts
+        .class_ancestors
+        .get(&cid)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if rooted {
+        facts == chain.as_slice()
+    } else {
+        // The walk stopped at a builtin parent or at a parent with no family
+        // of its own: the family describes the chain up to it.
+        facts.starts_with(&chain)
+    }
 }
 
 /// `object` is the instance a constructor is initializing: `this` of the

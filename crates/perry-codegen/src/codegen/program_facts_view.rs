@@ -636,6 +636,14 @@ pub struct ElisionFacts {
     pub class_statics: std::collections::BTreeMap<u32, Vec<String>>,
     /// Class id → layout facts (prefix-stable classes only).
     pub classes: std::collections::BTreeMap<u32, FactsClass>,
+    /// Class id → the class ids of its parent chain as the facts see it
+    /// (wpfacts `TemplateFacts::ancestors`, the leaf's parent first), for a
+    /// prefix-stable class with a class parent; no entry: no class parent.
+    /// When the class's templates disagree the chain ends in `u32::MAX`,
+    /// which no family chain holds. A family class's direct field access
+    /// (D-CG1) requires its family parent chain to be this chain
+    /// (`wpfacts_access::family_slot`).
+    pub class_ancestors: std::collections::BTreeMap<u32, Vec<u32>>,
     /// Contract build: every elided site asserts its facts at run time.
     pub contracts: bool,
     /// MATHC1 (`PatchedBuiltins::namespace_pairs_by_verdict`): each
