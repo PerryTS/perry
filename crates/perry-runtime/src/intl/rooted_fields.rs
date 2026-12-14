@@ -57,10 +57,28 @@ pub(super) fn set_builtin_attrs(obj: *mut ObjectHeader, key: &str, attrs: Proper
 }
 
 pub(super) fn set_internal_field(obj: *mut ObjectHeader, key: &str, value: f64) {
+    define_builtin_field(obj, key, value);
+}
+
+/// Define the builtin's own data property `key` (writable, configurable, not
+/// enumerable). Never a Set: an accessor the program put on
+/// `Object.prototype` under that name must not run.
+pub(super) fn define_builtin_field(obj: *mut ObjectHeader, key: &str, value: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let obj = scope.root_raw_mut_ptr(obj);
-    obj.with_mut_ptr(|obj| set_field(obj, key, value));
-    obj.with_mut_ptr(|obj| set_builtin_attrs(obj, key, PropertyAttrs::new(true, false, true)));
+    let value = scope.root_nanbox_f64(value);
+    let name = scope.root_string_ptr(js_string_from_bytes(key.as_ptr(), key.len() as u32));
+    obj.with_mut_ptr(|obj| {
+        name.with_const_ptr(|name| {
+            crate::object::define_builtin_data_property(
+                obj,
+                name,
+                value.get_nanbox_f64(),
+                key.to_string(),
+                PropertyAttrs::new(true, false, true),
+            )
+        })
+    });
 }
 
 pub(super) fn get_string_field(obj: *const ObjectHeader, key: &str) -> Option<String> {

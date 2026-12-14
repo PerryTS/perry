@@ -1,0 +1,1 @@
+`Intl.DateTimeFormat#formatRange` / `formatRangeToParts` join the endpoints with ICU's thin-space separator (U+2009 U+2013 U+2009) instead of `" – "`, and an English range whose endpoints share a day period writes it once after the end time (`12:00 – 1:00 AM`), as Node does (#15731).

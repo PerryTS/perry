@@ -1,11 +1,14 @@
-//! Background tasks (issue #538) — BGTaskScheduler-backed iOS implementation.
+//! Background tasks (issue #538) — BGTaskScheduler-backed UIKit implementation,
+//! compiled into the iOS, tvOS and visionOS crates. On tvOS "background" only
+//! means another app has focus: there is no locked-device refresh.
 //!
 //! BGTaskScheduler enforces a "register all handlers during launch" contract:
 //! `register(forTaskWithIdentifier:using:launchHandler:)` must be invoked
 //! BEFORE `application:didFinishLaunchingWithOptions:` returns. Perry's
 //! `registerTask` is callable any time, so we keep a per-process registry
 //! and flush it from `PerryAppDelegate.did_finish_launching` via
-//! [`flush_pending_registrations`].
+//! [`flush_pending_registrations`]. visionOS is SwiftUI-hosted and has no such
+//! delegate: it flushes from `app_run` before the host enters UIApplicationMain.
 //!
 //! Identifiers MUST also appear in the bundle's
 //! `BGTaskSchedulerPermittedIdentifiers` Info.plist array — the OS rejects
@@ -47,7 +50,7 @@ thread_local! {
         const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn scan_ios_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_background_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     HANDLERS.with(|handlers| {
         for handler in handlers.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(handler);

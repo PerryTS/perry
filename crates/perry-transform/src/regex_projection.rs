@@ -158,6 +158,7 @@ fn block(stmts: &mut [Stmt], counts: &HashMap<LocalId, usize>) {
             ],
             type_args: vec![],
             byte_offset: *call_offset,
+            callee_text: None,
         };
         if let Stmt::Let { init, .. } = &mut stmts[i] {
             *init = Some(projected);

@@ -122,6 +122,7 @@ fn event_emitter_constructor_call(args: Vec<Expr>, byte_offset: u32) -> Expr {
         args: vec![receiver, options],
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }];
     exprs.extend(it);
     exprs.push(Expr::Undefined);

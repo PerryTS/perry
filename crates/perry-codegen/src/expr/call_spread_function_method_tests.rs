@@ -20,6 +20,7 @@ fn imported_function_method_spreads_use_receiver_dispatch() {
             }),
             args: vec![CallArg::Spread(Expr::Array(vec![Expr::Null], None))],
             type_args: vec![],
+            callee_text: None,
         })];
         let mut options = crate::CompileOptions {
             emit_ir_only: true,

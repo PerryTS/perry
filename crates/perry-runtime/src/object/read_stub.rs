@@ -53,9 +53,28 @@ use crate::object::ObjectHeader;
 const READ_STUB_BUCKETS: usize = 2048;
 const READ_STUB_ASSOC: usize = 2;
 
+/// One way of a bucket: `(token, key_bits, word)`; `token == 0` is empty.
+#[derive(Clone, Copy)]
+struct StubWay {
+    token: u64,
+    key_bits: u64,
+    word: u64,
+}
+
+#[derive(Clone, Copy)]
+struct StubBucket([StubWay; READ_STUB_ASSOC]);
+
+// SAFETY: integer fields only; a zero token is the empty way, and a probe
+// never matches it.
+unsafe impl crate::zeroed_cache::ZeroEmpty for StubBucket {}
+
 crate::perry_thread_local! {
-    static READ_STUB: [[std::cell::Cell<(u64, u64, u64)>; READ_STUB_ASSOC]; READ_STUB_BUCKETS] =
-        std::array::from_fn(|_| std::array::from_fn(|_| std::cell::Cell::new((0, 0, 0))));
+    // Off-TLS zero pages: the 98 KB table used to sit in every thread's
+    // static TLS block, which each thread's start copies and zeroes, JS or
+    // not. Buckets come from a live prefix that grows with the entries filed
+    // (`zeroed_cache::PrefixPages`).
+    static READ_STUB: crate::zeroed_cache::PrefixPages<StubBucket, READ_STUB_BUCKETS> =
+        const { crate::zeroed_cache::PrefixPages::new() };
 }
 
 /// Content bits for a key, or `None` when it must not be cached.
@@ -68,7 +87,7 @@ pub(crate) fn read_stub_key_bits(key: *const crate::StringHeader) -> Option<u64>
 }
 
 #[inline(always)]
-fn bucket_of(token: u64, key_bits: u64) -> usize {
+fn bucket_of(token: u64, key_bits: u64, bits: u32) -> usize {
     // Multiplicative mixing taking the TOP bits of the product. An SSO key's
     // LOW bits are its first byte, so a low-bit index collapses a whole key
     // family onto a few buckets — measured on the write side before #8977.
@@ -81,7 +100,7 @@ fn bucket_of(token: u64, key_bits: u64) -> usize {
     // the token's own multiply costs nothing over the old `token ^ key` hash.
     let h =
         (token.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ key_bits).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (h >> (64 - READ_STUB_BUCKETS.trailing_zeros())) as usize
+    (h >> (64 - bits)) as usize
 }
 
 /// An entry word with this bit set is a CONFIRMED ABSENCE, not a slot: an
@@ -93,15 +112,20 @@ const ABSENT_ENTRY: u64 = 1 << 63;
 
 #[inline(always)]
 fn read_stub_probe(token: u64, key_bits: u64) -> Option<u64> {
-    READ_STUB.with(|t| {
-        for way in t[bucket_of(token, key_bits)].iter() {
-            let (tok, kb, word) = way.get();
-            if tok == token && kb == key_bits && tok != 0 {
-                return Some(word);
+    // `try_with`: the table has a destructor (it unmaps its pages), and a
+    // read from a later TLS destructor must miss, not panic.
+    READ_STUB
+        .try_with(|t| {
+            let bucket = unsafe { &(*t.get())[bucket_of(token, key_bits, t.bits())] };
+            for way in bucket.0.iter() {
+                if way.token == token && way.key_bits == key_bits && way.token != 0 {
+                    return Some(way.word);
+                }
             }
-        }
-        None
-    })
+            None
+        })
+        .ok()
+        .flatten()
 }
 
 #[inline(always)]
@@ -118,27 +142,52 @@ fn read_stub_insert(token: u64, key_bits: u64, slot: u64) {
     {
         return;
     }
-    READ_STUB.with(|t| {
-        let bucket = &t[bucket_of(token, key_bits)];
-        let entry = (token, key_bits, slot);
-        for way in bucket.iter() {
-            let (tok, kb, _) = way.get();
-            if tok == token && kb == key_bits {
-                way.set(entry);
-                return;
-            }
+    // As the probe: after the table's destructor ran, filing is skipped.
+    let _ = READ_STUB.try_with(|t| {
+        let entry = StubWay {
+            token,
+            key_bits,
+            word: slot,
+        };
+        if read_stub_file(t, entry) {
+            // Re-file every entry under the doubled width.
+            t.grow(|old| {
+                for way in old.0 {
+                    if way.token != 0 {
+                        read_stub_file(t, way);
+                    }
+                }
+            });
         }
-        for way in bucket.iter() {
-            if way.get().0 == 0 {
-                way.set(entry);
-                return;
-            }
-        }
-        for i in (1..READ_STUB_ASSOC).rev() {
-            bucket[i].set(bucket[i - 1].get());
-        }
-        bucket[0].set(entry);
     });
+}
+
+/// Write `entry` into its bucket: over its own way, else into an empty way,
+/// else into way 0 after shifting the others down. True when the table
+/// should grow now.
+#[inline(always)]
+fn read_stub_file(
+    t: &crate::zeroed_cache::PrefixPages<StubBucket, READ_STUB_BUCKETS>,
+    entry: StubWay,
+) -> bool {
+    let bucket = unsafe { &mut (*t.get())[bucket_of(entry.token, entry.key_bits, t.bits())].0 };
+    for way in bucket.iter_mut() {
+        if way.token == entry.token && way.key_bits == entry.key_bits {
+            *way = entry;
+            return false;
+        }
+    }
+    for way in bucket.iter_mut() {
+        if way.token == 0 {
+            *way = entry;
+            return t.note_filled();
+        }
+    }
+    for i in (1..READ_STUB_ASSOC).rev() {
+        bucket[i] = bucket[i - 1];
+    }
+    bucket[0] = entry;
+    false
 }
 
 /// The receiver's shape token, or `None` when it has no live shape.
@@ -345,7 +394,7 @@ mod tests;
 
 #[cfg(test)]
 mod bucket_mix_tests {
-    use super::bucket_of;
+    use super::{bucket_of, READ_STUB_BUCKETS};
 
     /// Consecutive layout rows with one-byte keys that differ in the same low
     /// bits must not share buckets by construction (`token ^ key` did: every
@@ -358,7 +407,8 @@ mod bucket_mix_tests {
             for k in 0x61u64..0x67 {
                 for d in 1u64..8 {
                     pairs += 1;
-                    same += usize::from(bucket_of(row, k) == bucket_of(row ^ d, k ^ d));
+                    let bits = READ_STUB_BUCKETS.trailing_zeros();
+                    same += usize::from(bucket_of(row, k, bits) == bucket_of(row ^ d, k ^ d, bits));
                 }
             }
         }

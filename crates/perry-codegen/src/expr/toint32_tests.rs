@@ -53,6 +53,7 @@ fn f_bodies(target: Option<&str>, body: Vec<Stmt>, keep: impl Fn(&str) -> bool) 
         args: vec![Expr::Number(1.5)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,
@@ -369,6 +370,7 @@ fn polling_loop_bodies(with_continue: bool, as_for: bool) -> Vec<String> {
         args: vec![arg],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     };
     let condition = cmp(CompareOp::Lt, call(Expr::LocalGet(H)), Expr::Integer(3));
     let mut body = Vec::new();

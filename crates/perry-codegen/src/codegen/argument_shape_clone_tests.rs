@@ -165,6 +165,7 @@ fn fixture() -> Module {
             args: vec![Expr::LocalGet(11)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ]);
     module
@@ -503,6 +504,7 @@ fn forwarded_clone_parameter_retains_runtime_guard_and_fallback() {
                 args: vec![Expr::LocalGet(entity_param)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
         ],
     );

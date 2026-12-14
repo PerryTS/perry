@@ -2268,8 +2268,11 @@ impl<'a> super::Gen<'a> {
     /// `PERRY_FACTS_REPORT=1` or `PERRY_FACTS_WEBS_REPORT=1`.
     pub(crate) fn webs_report(&self) {
         let Some(c) = self.webs.as_ref() else { return };
-        let on = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
-        if c.split && !on("PERRY_FACTS_REPORT") && !on("PERRY_FACTS_WEBS_REPORT") {
+        let on = |v: Result<String, std::env::VarError>| v.is_ok_and(|v| v == "1");
+        if c.split
+            && !on(std::env::var("PERRY_FACTS_REPORT"))
+            && !on(std::env::var("PERRY_FACTS_WEBS_REPORT"))
+        {
             return;
         }
         let mut all = Tot::default();

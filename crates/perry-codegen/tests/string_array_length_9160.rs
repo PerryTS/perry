@@ -116,6 +116,7 @@ fn compile_ir() -> String {
         )],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     String::from_utf8(
         compile_module(

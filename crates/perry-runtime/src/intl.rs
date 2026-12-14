@@ -57,9 +57,9 @@ use method_install::{
 };
 mod rooted_fields;
 use rooted_fields::{
-    get_field, get_field_from_raw_handle, get_field_from_value_handle, get_number_field,
-    get_option_value, get_string_field, get_string_field_from_raw_handle, set_builtin_attrs,
-    set_field, set_internal_field, set_internal_field_from_raw_handle,
+    define_builtin_field, get_field, get_field_from_raw_handle, get_field_from_value_handle,
+    get_number_field, get_option_value, get_string_field, get_string_field_from_raw_handle,
+    set_builtin_attrs, set_field, set_internal_field, set_internal_field_from_raw_handle,
 };
 mod slot_record;
 use slot_record::{attach_slot_record, slot_holder, slot_record};
@@ -81,7 +81,7 @@ pub(crate) mod segmenter;
 mod segmenter_dict;
 pub mod segments_view;
 use numeric_text::{format_number_parts, split_numeric_parts};
-#[cfg(feature = "intl-display-names")]
+#[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod cldr;
 #[cfg(feature = "intl-display-names")]
 mod currency_data;
@@ -91,11 +91,13 @@ mod display_names_data;
 mod full_data_cases;
 #[cfg(feature = "intl-full-data")]
 mod list_data;
+#[cfg(all(test, feature = "intl-display-names", not(feature = "intl-full-data")))]
+mod number_format_currency_tests;
 #[cfg(feature = "intl-full-data")]
 mod number_pattern;
 #[cfg(feature = "intl-full-data")]
 mod relative_data;
-#[cfg(feature = "intl-display-names")]
+#[cfg(any(feature = "intl-display-names", feature = "intl-datetime"))]
 mod static_rows;
 use canon_aliases::canonicalize_unicode_extension_types;
 
@@ -550,17 +552,21 @@ fn get_number_option_coerced(options: f64, key: &str, min: f64, max: f64) -> Opt
     Some(n.floor())
 }
 
-/// Default fraction-digit count for a currency code (CLDR `currencyDigits`). Most
-/// currencies use 2; this covers the common zero/three-digit exceptions enough
-/// for the parity matrix. Unknown codes fall back to 2.
+/// Default fraction-digit count for a currency code: ICU 78's standard-usage
+/// digits, which V8 reports (`TWD` 2, `JPY` and `HUF` 0, `KWD` 3). Unknown
+/// codes take 2.
 fn currency_fraction_digits(code: &str) -> u32 {
     #[cfg(feature = "intl-full-data")]
     if let Some(digits) = currency_data::fraction_digits(code) {
         return digits;
     }
     match code {
-        "JPY" | "KRW" | "CLP" | "ISK" | "HUF" | "TWD" | "VND" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
+        "AFN" | "ALL" | "BIF" | "CLP" | "COP" | "DJF" | "GNF" | "HUF" | "IDR" | "IQD" | "IRR"
+        | "ISK" | "JPY" | "KMF" | "KPW" | "KRW" | "LAK" | "LBP" | "MGA" | "MMK" | "PKR" | "PYG"
+        | "RWF" | "SLL" | "SOS" | "SYP" | "UGX" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" | "YER" => {
+            0
+        }
+        "BHD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
         _ => 2,
     }
 }

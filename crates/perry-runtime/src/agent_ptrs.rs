@@ -41,6 +41,7 @@ pub use crate::codegen_abi::{AGENT_PTR_GLOBAL_CORE, AGENT_PTR_GLOBAL_WHOLE};
 #[repr(C)]
 pub struct AgentPtrs([Cell<*const u8>; AGENT_PTR_SLOTS]);
 
+crate::cteval!(pure);
 /// The per-agent block. Exported under a stable name for generated code;
 /// `#[thread_local]` (not `thread_local!`) because generated code must be able
 /// to name the TLS symbol itself. Const-initialised and without drop glue, so
@@ -106,6 +107,7 @@ pub(crate) fn publish_patched_intrinsic(family: usize) {
 /// The host realm the slots named has ended: every intrinsic slot names the
 /// pristine stand-in again (as before the realm was sealed) and the global
 /// binding slots are cleared. The next realm publishes its own.
+#[cfg(feature = "native-host-objects")]
 pub(crate) fn forget_realm_slots() {
     for family in 0..crate::codegen_abi::INTRINSIC_FAMILIES {
         PERRY_AGENT_PTRS.0[AGENT_PTR_INTRINSIC_PROTO + family]

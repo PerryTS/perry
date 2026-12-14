@@ -22,20 +22,34 @@ pub extern "C" fn js_bigint_is_zero(a: *const BigIntHeader) -> i32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_neg(a: *const BigIntHeader) -> *mut BigIntHeader {
-    bigint_alloc_integer(-bigint_integer(a))
+    match bigint_small(a) {
+        Some(a) => bigint_alloc_i128(-i128::from(a)),
+        None => bigint_alloc_integer(-bigint_integer(a)),
+    }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_not(a: *const BigIntHeader) -> *mut BigIntHeader {
-    bigint_alloc_integer(!bigint_integer(a))
+    match bigint_small(a) {
+        Some(a) => bigint_alloc_i128((!a).into()),
+        None => bigint_alloc_integer(!bigint_integer(a)),
+    }
 }
 
+// The sum, difference or product of two `i64` always fits an `i128`.
 macro_rules! binary {
     ($name:ident, $op:tt) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn $name(a: *const BigIntHeader, b: *const BigIntHeader) -> *mut BigIntHeader {
-            // Own both operands before the arena allocation can collect.
-            bigint_alloc_integer(bigint_integer(a) $op bigint_integer(b))
+            #[inline(never)]
+            fn wide(a: *const BigIntHeader, b: *const BigIntHeader) -> *mut BigIntHeader {
+                // Own both operands before the arena allocation can collect.
+                bigint_alloc_integer(bigint_integer(a) $op bigint_integer(b))
+            }
+            match bigint_small_pair(a, b) {
+                Some((a, b)) => bigint_alloc_i128(i128::from(a) $op i128::from(b)),
+                None => wide(a, b),
+            }
         }
     };
 }
@@ -48,6 +62,14 @@ pub extern "C" fn js_bigint_div(
     a: *const BigIntHeader,
     b: *const BigIntHeader,
 ) -> *mut BigIntHeader {
+    if let Some((a, b)) = bigint_small_pair(a, b) {
+        if b == 0 {
+            throw_bigint_division_by_zero();
+        }
+        // Only i64::MIN / -1 leaves i64; its quotient is 2^63.
+        let quotient = a.checked_div(b).map_or(1 << 63, i128::from);
+        return bigint_alloc_i128(quotient);
+    }
     let a = bigint_integer(a);
     let b = bigint_integer(b);
     if b.is_zero() {
@@ -61,6 +83,13 @@ pub extern "C" fn js_bigint_mod(
     a: *const BigIntHeader,
     b: *const BigIntHeader,
 ) -> *mut BigIntHeader {
+    if let Some((a, b)) = bigint_small_pair(a, b) {
+        if b == 0 {
+            throw_bigint_division_by_zero();
+        }
+        // The wrapping case, i64::MIN % -1, is 0.
+        return bigint_alloc_i128(a.wrapping_rem(b).into());
+    }
     let a = bigint_integer(a);
     let b = bigint_integer(b);
     if b.is_zero() {

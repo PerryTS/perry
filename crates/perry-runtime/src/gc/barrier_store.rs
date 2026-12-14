@@ -174,9 +174,12 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
     // An owned old arena parent is no malloc parent, and its block descriptor
     // gives the bitmap: one lookup, where the parent was classified here and
     // again for its bitmap.
-    if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
-        super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
-        return;
+    let pointer_field = super::barrier::child_may_name_pointer_field(child_bits);
+    if !pointer_field {
+        if let Some(bits) = crate::arena::remembered_bits_for_old(parent_addr) {
+            super::barrier::old_arena_parent_store(bits, parent_addr, slot_addr, child_addr);
+            return;
+        }
     }
     let parent_is_malloc_gc = matches!(
         crate::arena::classify_heap_generation(parent_addr),
@@ -192,7 +195,7 @@ pub(crate) fn runtime_write_barrier_gc_slot(parent_addr: usize, slot_addr: usize
         parent_addr,
         slot_addr,
         child_addr,
-        parent_is_malloc_gc,
+        parent_is_malloc_gc || pointer_field,
     );
 }
 
@@ -225,6 +228,7 @@ pub(crate) unsafe fn runtime_write_barrier_newborn_slots(
 
 // --- slot-form barrier entry points (moved from `barrier/mod.rs`, #2000-line cap) ---
 
+crate::cteval!(pure);
 /// Gen-GC Phase C1: slot-aware write barrier. Called by
 /// codegen-emitted store sites unless `PERRY_WRITE_BARRIERS=0`/
 /// `off`/`false` disabled barrier emission at compile time.
@@ -273,7 +277,15 @@ macro_rules! validated_parent_hit_test {
                 || tag == crate::value::HANDLE_TAG
                 || !super::policy::gc_trace_known_off()
             {
-                become validated_parent_store_general(parent_user, slot_addr, child);
+                // `become` needs the target's tail-call support (not wasm32).
+                #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+                {
+                    become validated_parent_store_general(parent_user, slot_addr, child);
+                }
+                #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+                {
+                    return validated_parent_store_general(parent_user, slot_addr, child);
+                }
             }
             return;
         }
@@ -285,10 +297,24 @@ macro_rules! validated_parent_hit_test {
             || !barrier_remembering_armed()
             || super::leaf_escape::store_needs_probe(child_addr)
         {
-            become validated_parent_store_general(parent_user, slot_addr, child);
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            {
+                become validated_parent_store_general(parent_user, slot_addr, child);
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            {
+                return validated_parent_store_general(parent_user, slot_addr, child);
+            }
         }
         let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) else {
-            become validated_parent_store_general(parent_user, slot_addr, child);
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            {
+                become validated_parent_store_general(parent_user, slot_addr, child);
+            }
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+            {
+                return validated_parent_store_general(parent_user, slot_addr, child);
+            }
         };
         if unsafe { bits.is_recorded(slot_addr as usize) } {
             return;
@@ -339,6 +365,7 @@ pub extern "C" fn js_write_barrier_slot_validated_parent(
     )
 }
 
+crate::cteval!(pure);
 /// [`js_write_barrier_slot_validated_parent`] for an array ELEMENT store the
 /// emitted code just made: `parent_user` is a live, non-forwarded
 /// `GC_TYPE_ARRAY` and `slot_addr` one of its inline elements below
@@ -379,20 +406,16 @@ extern "C" fn validated_parent_store_general(parent_user: u64, slot_addr: u64, c
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
         return;
     }
-    // An owned old arena parent: its block descriptor gives the bitmap, and a
-    // repeated store into one old slot answers from the slot's own bit.
-    if let Some(bits) = crate::arena::remembered_bits_for_old(parent_user as usize) {
-        super::barrier::old_arena_parent_store(
-            bits,
-            parent_user as usize,
-            slot_addr as usize,
-            child_addr,
-        );
-        return;
-    }
-    write_barrier_decoded_parent(parent_user as usize, slot_addr as usize, child_addr, false);
+    let external_slot = super::barrier::child_may_name_pointer_field(child);
+    write_barrier_decoded_parent(
+        parent_user as usize,
+        slot_addr as usize,
+        child_addr,
+        external_slot,
+    );
 }
 
+crate::cteval!(pure);
 /// The GC obligations of a slot store that compiled code made inline, for a
 /// value whose bits may carry a heap pointer (codegen gates the call on
 /// `emit_may_carry_heap_pointer_check`): the parent takes the slot barrier
@@ -482,6 +505,7 @@ pub(super) fn write_barrier_slot_inner(
         bump_write_barrier_trace_counter(BarrierTraceCounter::NonPointerParentSkips);
         return;
     }
+    let external_slot = external_slot || super::barrier::child_may_name_pointer_field(child);
     write_barrier_decoded_parent(parent_addr, slot_addr, child_addr, external_slot);
 }
 

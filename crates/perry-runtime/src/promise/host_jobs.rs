@@ -62,7 +62,7 @@ pub extern "C" fn perry_promise_resolve_value_v1(promise: *mut super::Promise, v
 }
 
 type ExceptionReporter = extern "C" fn(u64, u64);
-thread_local! {
+crate::perry_thread_local! {
     // Code and lifecycle bits only; no managed values are retained here.
     static EXCEPTION_REPORTER: std::cell::Cell<Option<ExceptionReporter>> = const { std::cell::Cell::new(None) };
     static DISCARDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -94,11 +94,12 @@ pub(super) fn report_exception(callback: super::ClosurePtr, reason: f64) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback = scope.root_raw_const_ptr(callback);
     let reason = scope.root_nanbox_f64(reason);
-    reporter(
-        crate::value::POINTER_TAG
-            | callback.get_raw_const_ptr::<crate::closure::ClosureHeader>() as u64,
-        reason.get_nanbox_u64(),
-    );
+    callback.with_const_ptr(|p: *const crate::closure::ClosureHeader| {
+        reporter(
+            crate::value::POINTER_TAG | p as u64,
+            reason.get_nanbox_u64(),
+        )
+    });
 }
 
 /// Cancel this owning thread's pending FIFO before native heap shutdown.

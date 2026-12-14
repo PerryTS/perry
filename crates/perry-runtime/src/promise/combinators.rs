@@ -64,13 +64,17 @@ pub(super) fn promise_all_settle(state: PromiseAllState, value: f64, is_fulfille
 
 /// Attach the allocation-free `Promise.all` state used when every observable
 /// combinator hook has been ruled out. Settled inputs become ordinary
-/// microtasks; pending inputs park the state in the owner's GC array
-/// that `js_promise_resolve` drains on settlement.
+/// microtasks; a pending input with an empty reaction slot holds the state in
+/// that slot (`all_slot`); other pending inputs park it in the owner's GC
+/// array that `js_promise_resolve` drains on settlement.
 pub(super) fn attach_promise_all_state(promise: *mut Promise, state: PromiseAllState) {
     if promise.is_null() {
         return;
     }
     mark_rejection_handled(promise);
+    // An earlier element reaction in the slot moves to the owned-state list
+    // first, which keeps registration order (see `all_slot::yield_slot`).
+    super::all_slot::yield_slot(promise);
 
     // The direct PromiseAllState list shares the Promise's ownership, but it is a
     // separate queue from the promise's ordinary reaction slot. If a reaction
@@ -114,7 +118,11 @@ pub(super) fn attach_promise_all_state(promise: *mut Promise, state: PromiseAllS
                 queued = true;
             }
             PromiseState::Pending => {
-                park_all_state(promise, state);
+                if super::all_slot::try_attach(promise, state) {
+                    super::operation_owner::observe(promise);
+                } else {
+                    park_all_state(promise, state);
+                }
                 set_promise_callback_context(promise);
             }
         }
@@ -370,29 +378,30 @@ pub(crate) fn combinator_iterable_to_array(
 ) -> Result<*mut crate::array::ArrayHeader, f64> {
     use crate::value::JSValue;
 
-    // Arrays and strings are always iterable. #5849: `GetIterator` still
-    // performs `Get(obj, @@iterator)` first — a poisoned/throwing own
-    // `[Symbol.iterator]` accessor (`Object.defineProperty(arr,
-    // Symbol.iterator, {get(){throw ...}})`) must reject the combinator
-    // promise with that thrown value, not be silently skipped by this
-    // fast path. `own_symbol_property` performs that `Get` (invoking an
-    // own accessor getter, which throws via the normal longjmp path
-    // straight through to `combinator_iterable_to_array_caught`'s
-    // setjmp) purely for its side effect; arrays with no own override
-    // (the overwhelming common case) pay one extra side-table probe and
-    // keep the existing raw clone.
+    // Arrays and strings are always iterable. `GetIterator` performs
+    // `Get(obj, @@iterator)` first (#5849), so an array with an own
+    // `[Symbol.iterator]`, a throwing accessor included, is stepped through
+    // `spread_values`; a throw longjmps to
+    // `combinator_iterable_to_array_caught`'s setjmp. An array with no own
+    // override pays one side-table probe and takes the raw clone.
     if crate::array::js_array_is_array(value).to_bits() == crate::value::TAG_TRUE {
-        // #7497: `well_known_symbol` and `own_symbol_property` both allocate
-        // (and the latter can run a user getter), so the array being cloned is
-        // re-read from a root rather than carried across them in a register.
+        // `well_known_symbol` and `spread_values` allocate (and the latter can
+        // run user code), so the array is re-read from a root rather than
+        // carried across them in a register (#7497).
         let scope = crate::gc::RuntimeHandleScope::new();
         let value_h = scope.root_nanbox_f64(value);
         let iter_sym = crate::symbol::well_known_symbol("iterator");
         if !iter_sym.is_null() {
             let sym_f64 =
                 f64::from_bits(crate::value::JSValue::pointer(iter_sym as *const u8).bits());
-            let _ =
-                unsafe { crate::symbol::own_symbol_property(value_h.get_nanbox_f64(), sym_f64) };
+            // An own `[Symbol.iterator]` replaces the indexed walk: step it
+            // through the iterator protocol, which performs the one `Get`
+            // (and throws for a non-callable or throwing override). The
+            // existence probe runs no getter.
+            if unsafe { crate::symbol::has_own_symbol_property(value_h.get_nanbox_f64(), sym_f64) }
+            {
+                return Ok(crate::array::spread_values(value_h.get_nanbox_f64()));
+            }
         }
         return Ok(crate::array::js_array_clone(
             crate::value::js_nanbox_get_pointer(value_h.get_nanbox_f64())
@@ -673,6 +682,16 @@ pub(crate) fn execute_promise_executor(
     executor_is_closure: bool,
     general_callable: bool,
 ) -> *mut Promise {
+    let run = super::api_hooks::EXECUTE_EXECUTOR.installed();
+    run(promise, executor, executor_is_closure, general_callable)
+}
+
+pub(super) fn execute_installed_executor(
+    promise: f64,
+    executor: f64,
+    executor_is_closure: bool,
+    general_callable: bool,
+) -> *mut Promise {
     let scope = crate::gc::RuntimeHandleScope::new();
     let ptr_of = |h: &crate::gc::RuntimeHandle<'_>| -> i64 {
         crate::value::js_nanbox_get_pointer(h.get_nanbox_f64())
@@ -795,6 +814,15 @@ fn take_already_resolved(guard: *mut crate::array::ArrayHeader) -> bool {
 /// Wire a resolve/reject closure pair to a promise with a shared
 /// `[[AlreadyResolved]]` guard. Returns `(resolve_closure, reject_closure)`.
 pub(super) fn make_resolving_functions(
+    promise: *mut Promise,
+) -> (
+    *mut crate::closure::ClosureHeader,
+    *mut crate::closure::ClosureHeader,
+) {
+    super::api_hooks::RESOLVING_FUNCTIONS.installed()(promise)
+}
+
+pub(super) fn make_installed_resolving_functions(
     promise: *mut Promise,
 ) -> (
     *mut crate::closure::ClosureHeader,
@@ -1039,9 +1067,14 @@ pub extern "C" fn js_promise_all(promises_arr: *const crate::array::ArrayHeader)
     }
 
     let results_arr = rooted_ptr(&scope, undefined_slots(count));
-    let state_arr = rooted_ptr(&scope, undefined_slots(2));
+    let state_arr = rooted_ptr(&scope, undefined_slots(super::all_slot::STATE_LEN));
     js_array_set_f64(ptr_of(&state_arr), 0, count as f64);
     js_array_set_f64(ptr_of(&state_arr), 1, 0.0);
+    js_array_set_f64(
+        ptr_of(&state_arr),
+        super::all_slot::STATE_VALUES,
+        results_arr.get_nanbox_f64(),
+    );
 
     for i in 0..count {
         let input = js_array_get_f64(ptr_of(&inputs), i);
@@ -1110,7 +1143,7 @@ fn attach_promise_all_after_prior_reaction(promise: *mut Promise, state: Promise
     js_promise_attach_handlers(ptr_of(&promise_h) as *mut Promise, fulfill, reject);
 }
 
-extern "C" fn promise_all_ordered_fulfill_handler(
+pub(super) extern "C" fn promise_all_ordered_fulfill_handler(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
@@ -1130,7 +1163,7 @@ extern "C" fn promise_all_ordered_fulfill_handler(
     0.0
 }
 
-extern "C" fn promise_all_ordered_reject_handler(
+pub(super) extern "C" fn promise_all_ordered_reject_handler(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     reason: f64,
@@ -1816,3 +1849,7 @@ pub(crate) fn native_promise_internal_shape(code: *const u8, captures: u32) -> b
         || (code == promise_any_fulfill_handler as *const u8 && matches!(captures, 2))
         || (code == promise_any_reject_handler as *const u8 && matches!(captures, 4))
 }
+
+#[cfg(test)]
+#[path = "aggregate_order_tests.rs"]
+mod aggregate_order_tests;

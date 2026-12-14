@@ -291,6 +291,7 @@ impl Model {
                     site: id,
                     region: thrown,
                     fwd_of: None,
+                    top_recv: false,
                 },
             );
             match callee {

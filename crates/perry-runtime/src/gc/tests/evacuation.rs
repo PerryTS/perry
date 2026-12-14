@@ -63,7 +63,7 @@ fn test_pin_currently_marked_skips_unmarked() {
     // Ensure unmarked.
     unsafe {
         assert_eq!(
-            crate::gc::mark_state::flags((header as *mut GcHeader)) & GC_FLAG_MARKED,
+            crate::gc::mark_state::flags(header as *mut GcHeader) & GC_FLAG_MARKED,
             0
         );
     }

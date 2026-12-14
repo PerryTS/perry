@@ -8,8 +8,8 @@
 //! Node-shaped object instead of `undefined`.
 //!
 //! Host-dependent values (`hardwareConcurrency`, `platform`) reflect the real
-//! machine; the rest match Node's defaults. The major version mirrors the Node
-//! target Perry reports through `process.version` (currently 22).
+//! machine; the rest match Node's defaults. The major version is the Node
+//! release Perry reports through `process.version` (`perry_abi::node_release`).
 
 use crate::array::js_array_push_f64;
 use crate::string::js_string_from_bytes;
@@ -17,8 +17,7 @@ use crate::value::{js_nanbox_pointer, js_nanbox_string, JSValue};
 
 pub const NAVIGATOR_CLASS_ID: u32 = 0x7FFF_FF22;
 
-/// Major Node version Perry advertises (mirrors `process.version` = v22.x).
-const NODE_MAJOR: &str = "22";
+use perry_abi::node_release::NODE_MAJOR;
 
 fn nb_str(s: &str) -> JSValue {
     let bytes = s.as_bytes();

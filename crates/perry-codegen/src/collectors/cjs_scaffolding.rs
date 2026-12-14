@@ -811,6 +811,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
         ));
         module
@@ -905,6 +906,7 @@ mod tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
         ];
         for init in inits {

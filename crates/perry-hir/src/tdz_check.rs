@@ -47,6 +47,7 @@ fn extern_call(name: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -113,8 +114,15 @@ pub fn without_checks(mut expr: &Expr) -> &Expr {
 /// sites that share a start).
 pub fn is_dead_zone_op(expr: &Expr) -> bool {
     matches!(expr, Expr::Call { callee, .. } | Expr::RegionCall { callee, .. }
-        if matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. }
-            if name == TDZ_CHECK || name == TDZ_CHECK_THEN || name == TDZ_THROW))
+        if is_dead_zone_callee(callee))
+}
+
+/// True when `callee` is the runtime callee of a dead-zone operation
+/// (`check`, `check_then` or `throw`). A call through it is no call of the
+/// program, even where it starts at the offset of one.
+pub fn is_dead_zone_callee(callee: &Expr) -> bool {
+    matches!(callee, Expr::ExternFuncRef { name, .. }
+        if name == TDZ_CHECK || name == TDZ_CHECK_THEN || name == TDZ_THROW)
 }
 
 /// True when `expr` is a read check `check(id)` (not `check_then`).

@@ -408,6 +408,25 @@ const PROCESS_NAMESPACE_KEYS: &[&[u8]] = &[
     b"uptime",
     b"version",
     b"versions",
+    b"availableMemory",
+    b"constrainedMemory",
+    b"emitWarning",
+    b"exit",
+    b"getegid",
+    b"geteuid",
+    b"getgid",
+    b"getgroups",
+    b"getuid",
+    b"hasUncaughtExceptionCaptureCallback",
+    b"initgroups",
+    b"setUncaughtExceptionCaptureCallback",
+    b"setegid",
+    b"seteuid",
+    b"setgid",
+    b"setgroups",
+    b"setuid",
+    b"threadCpuUsage",
+    b"umask",
 ];
 
 const PROCESS_DEFAULT_KEYS: &[&[u8]] = &[
@@ -491,6 +510,25 @@ const PROCESS_DEFAULT_KEYS: &[&[u8]] = &[
     b"uptime",
     b"version",
     b"versions",
+    b"availableMemory",
+    b"constrainedMemory",
+    b"emitWarning",
+    b"exit",
+    b"getegid",
+    b"geteuid",
+    b"getgid",
+    b"getgroups",
+    b"getuid",
+    b"hasUncaughtExceptionCaptureCallback",
+    b"initgroups",
+    b"setUncaughtExceptionCaptureCallback",
+    b"setegid",
+    b"seteuid",
+    b"setgid",
+    b"setgroups",
+    b"setuid",
+    b"threadCpuUsage",
+    b"umask",
 ];
 
 const BUFFER_NAMESPACE_KEYS: &[&[u8]] = &[
@@ -1245,6 +1283,10 @@ const MODULE_NAMESPACE_KEYS: &[&[u8]] = &[
 ];
 
 pub(crate) fn native_module_enumerable_keys(module_name: &str) -> Option<&'static [&'static [u8]]> {
+    super::global_hooks::KEYS.get()?(module_name)
+}
+
+pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&'static [u8]]> {
     let module_name = normalize_native_module_alias(module_name);
     match module_name {
         "fs" => Some(FS_NAMESPACE_EXPORT_KEYS),
@@ -1645,6 +1687,12 @@ pub(crate) fn zlib_readonly_property_enumerability(module_name: &str, key: &str)
 }
 
 pub(crate) fn native_module_has_enumerable_key(module_name: &str, key: &str) -> bool {
+    super::global_hooks::HAS_KEY
+        .get()
+        .is_some_and(|test| test(module_name, key))
+}
+
+pub(super) fn installed_has_enumerable_key(module_name: &str, key: &str) -> bool {
     if super::native_namespace_member_absent(module_name, key) {
         return false;
     }

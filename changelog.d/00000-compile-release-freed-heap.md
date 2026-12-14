@@ -1,0 +1,1 @@
+Large compiles peak at markedly less memory on Linux: the compiler hands the heap freed by the whole-program facts phase back to the OS before code generation starts, instead of keeping it mapped under the codegen peak. Emitted binaries are byte-identical.

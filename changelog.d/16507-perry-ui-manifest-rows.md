@@ -1,0 +1,1 @@
+`perry/ui` calls such as `textSetFontSize` and `textSetColor` no longer compile to a throw of "is not implemented in Perry (ahead-of-time)": the API manifest lacked 191 of the `perry/ui` dispatch rows, and the unimplemented-API gate treats a name the manifest lacks as missing. A test now keeps every `perry/*` dispatch table inside the manifest.

@@ -1,0 +1,1 @@
+Fix: the native host's structured-clone Error rebuild (`perry_host_structured_error_new_v1`) keeps an inline (SSO, at most 5 bytes) `message` or `stack` instead of dropping it. The SSO unboxing ratchet (`scripts/sso_unbox_inventory.py`) passes on `main` again without raising its baseline.

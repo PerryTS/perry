@@ -93,6 +93,8 @@ mod content_decoding;
 mod exchange;
 mod port_policy;
 mod posted;
+#[cfg(target_os = "wasi")]
+pub(crate) mod web;
 
 #[cfg(test)]
 #[path = "tests.rs"]
@@ -234,6 +236,13 @@ pub(crate) struct ResponseOut {
     pub(crate) status: u16,
     pub(crate) status_text: String,
     pub(crate) headers: Vec<(String, String)>,
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no production sink buffers the body; only the tests read it"
+        )
+    )]
     pub(crate) body: Vec<u8>,
     pub(crate) body_present: bool,
     pub(crate) final_url: String,
@@ -249,7 +258,16 @@ pub(crate) struct ResponseOut {
 }
 
 pub(crate) enum Outcome {
-    Ok(Box<ResponseOut>),
+    Ok(
+        #[cfg_attr(
+            not(test),
+            expect(
+                dead_code,
+                reason = "no production sink buffers the body; only the tests read it"
+            )
+        )]
+        Box<ResponseOut>,
+    ),
     Err(ClientError),
 }
 
@@ -335,6 +353,10 @@ fn cancel_dead_sources() {
 }
 
 pub(crate) fn cancel_source(ctx: usize) {
+    #[cfg(target_os = "wasi")]
+    if web::abort(0, |owner, _| owner == ctx) > 0 {
+        return;
+    }
     let id = ENGINE.with(|e| {
         e.borrow()
             .requests
@@ -774,6 +796,10 @@ fn prepare(spec: &RequestSpec) -> Result<Prepared, Declined> {
 /// Only a genuine absence of a loop — a host where `Loop::new` failed —
 /// is refused.
 pub(crate) fn submit(spec: RequestSpec, sink: Sink) -> Result<(), Declined> {
+    #[cfg(target_os = "wasi")]
+    if web::submit(&spec, sink) {
+        return Ok(());
+    }
     let direct = tl::available();
     if !direct && !posted::available() {
         // No loop anywhere for this agent. Refuse BEFORE preparing the request: `prepare` reaches
@@ -872,6 +898,8 @@ pub(crate) fn abort_signal(signal_ptr: usize, abort_reason: usize) -> usize {
             .remove(&signal_ptr)
             .unwrap_or_default()
     });
+    #[cfg(target_os = "wasi")]
+    web::abort(abort_reason, |_, key| key == Some(signal_ptr));
     let n = ids.len();
     for id in ids {
         exchange::abort(id, abort_reason);

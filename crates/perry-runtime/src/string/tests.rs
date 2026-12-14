@@ -2,7 +2,7 @@
 //!
 //! Moved verbatim from the pre-split monolithic `string.rs`.
 
-use super::intern::{with_intern_table, INTERN_TABLE_MASK};
+use super::intern::{intern_slot, with_intern_table};
 use super::*;
 
 fn malloc_object_count_for_test() -> usize {
@@ -410,7 +410,7 @@ fn large_heap_strings_use_young_nonmoving_storage_without_malloc_tracking() {
 fn weak_interned_strings_reuse_content_until_a_heap_change() {
     let key = b"gc-managed-intern-key";
     let hash = fnv1a_for_test(key);
-    let slot = (hash as usize) & INTERN_TABLE_MASK;
+    let slot = intern_slot(hash);
     let old_entry = with_intern_table(|t| unsafe { (*t)[slot] });
 
     let first = js_string_from_bytes(key.as_ptr(), key.len() as u32);

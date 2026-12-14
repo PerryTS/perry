@@ -4,13 +4,18 @@
 
 use inkwell::attributes::AttributeLoc;
 use inkwell::module::{Linkage, Module};
-use inkwell::values::{FunctionValue, InstructionOpcode};
+use inkwell::values::{AsValueRef, FunctionValue, InstructionOpcode};
 use inkwell::AddressSpace;
 
-use crate::function_order::{FunctionLayout, FunctionOrder, RECORD_HOOK};
+use crate::function_order::{
+    FunctionLayout, FunctionOrder, CONTINUATION_ATTR, RECORD_HOOK, STARTUP_ATTR,
+};
 
 pub(crate) fn apply(module: &Module<'_>, layout: &FunctionLayout, effective_target: &str) {
     apply_order(module, layout, effective_target);
+    if matches!(layout, FunctionLayout::Default) && elf_target(effective_target) {
+        place_start_run(module);
+    }
     split_js_text(module);
     if crate::codegen::target_os_of(effective_target) == Some("windows") {
         tie_coff_records(module);
@@ -53,6 +58,207 @@ fn tie_coff_records(module: &Module<'_>) {
             }
         }
     }
+}
+
+/// The program's start run, without a profile. The functions codegen marks
+/// as module start code ([`STARTUP_ATTR`]: a module's initializer, its
+/// evaluation record and body, its string and literal setup, the program
+/// entry) and the functions they call directly are what every start of the
+/// program runs, in module initialization order. Each module's lie in its
+/// own stretch of the text among code that runs later or never, so one module
+/// start maps a 64 KiB window of each stretch. Placed in the start sections,
+/// the link gathers them into one run: native code in `.text.startup.<name>`
+/// (the run behind the runtime's hot run, `hot_text_order`; GNU ld's default
+/// script groups the same prefix), JS bodies in `perry_js_text.start.<name>`
+/// at the front of the JS text section ([`JS_TEXT_LINK_RULE`]). Each keeps a
+/// section of its own, so `--gc-sections` still drops it by itself.
+///
+/// Only direct calls count, one level deep: a top-level statement's callee
+/// runs at start, the functions it reaches further may run much later. One
+/// edge that is not a call counts too: an async or generator wrapper in the
+/// run creates the closure that runs its body (the body, its call entry or
+/// the closure's info record naming them is an operand of the closure's
+/// creation, not a callee), and its first state runs when the wrapper is
+/// called; the continuation the transform made of that body
+/// ([`CONTINUATION_ATTR`]) joins the run, with the continuations it calls
+/// directly (a call entry calls its body). A function LLVM found cold (only
+/// reached on an error path) stays where it is, and so does a function that
+/// names a section of its own.
+///
+/// [`JS_TEXT_LINK_RULE`]: crate::function_order::JS_TEXT_LINK_RULE
+fn place_start_run<'ctx>(module: &Module<'ctx>) {
+    let functions = defined_functions(module);
+    let roots: Vec<FunctionValue<'ctx>> = functions
+        .iter()
+        .copied()
+        .filter(|f| {
+            f.get_string_attribute(AttributeLoc::Function, STARTUP_ATTR)
+                .is_some()
+        })
+        .collect();
+    if roots.is_empty() {
+        return;
+    }
+    let mut start: Vec<FunctionValue<'ctx>> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let callees = roots.iter().flat_map(|root| direct_callees(*root));
+    for f in roots.iter().copied().chain(callees) {
+        if f.count_basic_blocks() > 0 && !is_cold(f) && seen.insert(f.as_value_ref()) {
+            start.push(f);
+        }
+    }
+    let mut bodies: Vec<FunctionValue<'ctx>> =
+        start.iter().flat_map(|f| named_continuations(*f)).collect();
+    while let Some(f) = bodies.pop() {
+        if f.count_basic_blocks() > 0 && !is_cold(f) && seen.insert(f.as_value_ref()) {
+            start.push(f);
+            bodies.extend(
+                direct_callees(f)
+                    .into_iter()
+                    .filter(|c| is_continuation(*c)),
+            );
+        }
+    }
+    let js_text = crate::codegen::helpers::JS_TEXT_SECTION_NAME;
+    for f in start {
+        let global = f.as_global_value();
+        if global.get_comdat().is_some() {
+            continue;
+        }
+        let name = f.get_name().to_string_lossy();
+        let section = match global.get_section() {
+            None => format!("{}{name}", crate::function_order::STARTUP_SECTION_PREFIX),
+            Some(s) if s.to_bytes() == js_text.as_bytes() => {
+                format!("{}{name}", crate::function_order::JS_START_SECTION_PREFIX)
+            }
+            Some(_) => continue,
+        };
+        global.set_section(Some(&section));
+    }
+}
+
+/// The continuations ([`CONTINUATION_ATTR`]) `f` names as a value rather than
+/// calls: the async or generator bodies whose closures it creates, named
+/// directly or through a constant it names (the closure's info record).
+fn named_continuations<'ctx>(f: FunctionValue<'ctx>) -> Vec<FunctionValue<'ctx>> {
+    let mut out = Vec::new();
+    for block in f.get_basic_block_iter() {
+        let mut at = block.get_first_instruction();
+        while let Some(inst) = at {
+            at = inst.get_next_instruction();
+            // SAFETY: C API reads of an instruction of a module this thread
+            // owns, and of the constants it names; every handle stays inside
+            // that module.
+            unsafe {
+                operand_continuations(inst.as_value_ref(), 0, &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// The continuations among `value`'s operands; a global variable's
+/// initializer and the constants in it are searched a few
+/// levels deep (a record is a struct of pointers, maybe in an array).
+///
+/// # Safety
+/// `value` is a live LLVM value of a module this thread owns.
+unsafe fn operand_continuations<'ctx>(
+    value: llvm_sys::prelude::LLVMValueRef,
+    depth: u32,
+    out: &mut Vec<FunctionValue<'ctx>>,
+) {
+    use llvm_sys::core::{
+        LLVMGetInitializer, LLVMGetNumOperands, LLVMGetOperand, LLVMIsAConstant, LLVMIsAFunction,
+        LLVMIsAGlobalVariable,
+    };
+    // SAFETY: the caller's contract; every handle read stays in that module.
+    unsafe {
+        for i in 0..LLVMGetNumOperands(value).max(0) {
+            let operand = LLVMGetOperand(value, i as u32);
+            if operand.is_null() {
+                continue;
+            }
+            let function = LLVMIsAFunction(operand);
+            if !function.is_null() {
+                if let Some(g) = FunctionValue::new(function) {
+                    if is_continuation(g) {
+                        out.push(g);
+                    }
+                }
+                continue;
+            }
+            if depth >= 3 {
+                continue;
+            }
+            let global = LLVMIsAGlobalVariable(operand);
+            if !global.is_null() {
+                let init = LLVMGetInitializer(global);
+                if !init.is_null() {
+                    operand_continuations(init, depth + 1, out);
+                }
+                continue;
+            }
+            // A constant aggregate or expression (not a global: its uses
+            // would lead anywhere).
+            if depth > 0 && !LLVMIsAConstant(operand).is_null() {
+                operand_continuations(operand, depth + 1, out);
+            }
+        }
+    }
+}
+
+/// The function is a continuation of an async or generator wrapper's body.
+fn is_continuation(f: FunctionValue<'_>) -> bool {
+    f.get_string_attribute(AttributeLoc::Function, CONTINUATION_ATTR)
+        .is_some()
+}
+
+/// LLVM's `cold` attribute: the function runs only on paths it judged rare.
+fn is_cold(f: FunctionValue<'_>) -> bool {
+    let kind = inkwell::attributes::Attribute::get_named_enum_kind_id("cold");
+    f.get_enum_attribute(AttributeLoc::Function, kind).is_some()
+}
+
+/// The functions `f` calls directly (a call or an invoke, or the target of
+/// a GC statepoint, which wraps every call after RS4GC), in program order.
+fn direct_callees<'ctx>(f: FunctionValue<'ctx>) -> Vec<FunctionValue<'ctx>> {
+    use llvm_sys::core::{LLVMGetCalledValue, LLVMGetOperand, LLVMGetValueName2, LLVMIsAFunction};
+    let mut out = Vec::new();
+    for block in f.get_basic_block_iter() {
+        let mut at = block.get_first_instruction();
+        while let Some(inst) = at {
+            at = inst.get_next_instruction();
+            if !matches!(
+                inst.get_opcode(),
+                InstructionOpcode::Call | InstructionOpcode::Invoke
+            ) {
+                continue;
+            }
+            // SAFETY: C API reads of a call instruction of a module this
+            // thread owns; every handle stays inside that module.
+            unsafe {
+                let raw = inst.as_value_ref();
+                let mut callee = LLVMIsAFunction(LLVMGetCalledValue(raw));
+                if callee.is_null() {
+                    continue;
+                }
+                let mut len = 0usize;
+                let name = LLVMGetValueName2(callee, &mut len);
+                let name = std::slice::from_raw_parts(name.cast::<u8>(), len);
+                if name.starts_with(b"llvm.experimental.gc.statepoint") {
+                    callee = LLVMIsAFunction(LLVMGetOperand(raw, 2));
+                    if callee.is_null() {
+                        continue;
+                    }
+                }
+                if let Some(callee) = FunctionValue::new(callee) {
+                    out.push(callee);
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Give every JS body still in the shared JS text section its own input
@@ -370,5 +576,107 @@ mod tests {
         apply(&m, &FunctionLayout::Default, "x86_64-unknown-linux-gnu");
         assert_eq!(before, m.print_to_string().to_string());
         assert!(!before.contains(RECORD_HOOK));
+    }
+
+    /// A module's start code: `m__init` (marked) calls the strings setup
+    /// (marked) and a top-level callee in the JS text; that callee calls a
+    /// function that runs later, and an error path calls a cold function.
+    const START_IR: &str = "define void @m__init() \"perry-startup\" {\nentry:\n  call void @strings()\n  call void @top_level_callee()\n  call void @cold_path()\n  call void @external()\n  ret void\n}\ndefine void @strings() \"perry-startup\" {\nentry:\n  ret void\n}\ndefine void @top_level_callee() section \"perry_js_text\" {\nentry:\n  call void @runs_later()\n  ret void\n}\ndefine void @runs_later() section \"perry_js_text\" {\nentry:\n  ret void\n}\ndefine void @cold_path() cold {\nentry:\n  ret void\n}\ndefine void @unrelated() {\nentry:\n  ret void\n}\ndeclare void @external()\n";
+
+    #[test]
+    fn module_start_code_and_its_direct_callees_form_the_start_run() {
+        let ctx = Context::create();
+        let m = crate::inprocess::parse_ir_text(&ctx, START_IR, "start").expect("parses");
+        apply(&m, &FunctionLayout::Default, "x86_64-unknown-linux-gnu");
+        m.verify().expect("verifies");
+        assert_eq!(
+            section(&m, "m__init").as_deref(),
+            Some(".text.startup.m__init")
+        );
+        assert_eq!(
+            section(&m, "strings").as_deref(),
+            Some(".text.startup.strings")
+        );
+        assert_eq!(
+            section(&m, "top_level_callee").as_deref(),
+            Some("perry_js_text.start.top_level_callee"),
+            "a JS body keeps to the JS text section"
+        );
+        assert_eq!(
+            section(&m, "runs_later").as_deref(),
+            Some("perry_js_text.fn.runs_later"),
+            "one level of direct calls only"
+        );
+        assert_eq!(section(&m, "cold_path"), None, "cold code stays out");
+        assert_eq!(section(&m, "unrelated"), None);
+    }
+
+    /// An async wrapper called at start creates the closure of its body (the
+    /// continuation) and of an unrelated callback; a generator wrapper names
+    /// its closure's info record, which names the body's call entry; a
+    /// continuation nothing in the run names stays put.
+    const CONTINUATION_IR: &str = "declare i64 @make_closure(ptr)\ndefine void @m__init() \"perry-startup\" {\nentry:\n  call void @async_wrapper()\n  call void @gen_wrapper()\n  ret void\n}\ndefine void @async_wrapper() section \"perry_js_text\" {\nentry:\n  %c = call i64 @make_closure(ptr @body)\n  %d = call i64 @make_closure(ptr @callback)\n  ret void\n}\ndefine double @body() \"perry-continuation\" section \"perry_js_text\" {\nentry:\n  ret double 0.0\n}\ndefine double @callback() section \"perry_js_text\" {\nentry:\n  ret double 0.0\n}\ndefine double @other_body() \"perry-continuation\" section \"perry_js_text\" {\nentry:\n  ret double 0.0\n}\n@gen_info = internal constant { i64, ptr } { i64 1, ptr @gen_entry }\ndefine void @gen_wrapper() section \"perry_js_text\" {\nentry:\n  %c = call i64 @make_closure(ptr @gen_info)\n  ret void\n}\ndefine internal double @gen_entry() \"perry-continuation\" {\nentry:\n  %v = call double @gen_body()\n  ret double %v\n}\ndefine double @gen_body() \"perry-continuation\" {\nentry:\n  ret double 0.0\n}\n";
+
+    #[test]
+    fn an_async_wrapper_in_the_start_run_brings_its_body() {
+        let ctx = Context::create();
+        let m = crate::inprocess::parse_ir_text(&ctx, CONTINUATION_IR, "cont").expect("parses");
+        apply(&m, &FunctionLayout::Default, "x86_64-unknown-linux-gnu");
+        m.verify().expect("verifies");
+        assert_eq!(
+            section(&m, "async_wrapper").as_deref(),
+            Some("perry_js_text.start.async_wrapper")
+        );
+        assert_eq!(
+            section(&m, "body").as_deref(),
+            Some("perry_js_text.start.body")
+        );
+        assert_eq!(
+            section(&m, "callback").as_deref(),
+            Some("perry_js_text.fn.callback"),
+            "a closure that is not a continuation runs later"
+        );
+        assert_eq!(
+            section(&m, "other_body").as_deref(),
+            Some("perry_js_text.fn.other_body"),
+            "a continuation no start-run function names stays put"
+        );
+        assert_eq!(
+            section(&m, "gen_entry").as_deref(),
+            Some(".text.startup.gen_entry"),
+            "named through the closure's info record"
+        );
+        assert_eq!(
+            section(&m, "gen_body").as_deref(),
+            Some(".text.startup.gen_body"),
+            "the body its call entry calls"
+        );
+    }
+
+    #[test]
+    fn the_start_run_is_elf_only_and_a_recorded_order_replaces_it() {
+        for triple in [
+            "arm64-apple-macosx15.0.0",
+            "x86_64-pc-windows-msvc",
+            "wasm32-wasip1",
+        ] {
+            let ctx = Context::create();
+            let m = crate::inprocess::parse_ir_text(&ctx, START_IR, "start").expect("parses");
+            apply(&m, &FunctionLayout::Default, triple);
+            assert_eq!(section(&m, "m__init"), None, "{triple}");
+        }
+        let ctx = Context::create();
+        let m = crate::inprocess::parse_ir_text(&ctx, START_IR, "start").expect("parses");
+        let order = Arc::new(FunctionOrder::parse("strings\n"));
+        apply(
+            &m,
+            &FunctionLayout::Order(order),
+            "x86_64-unknown-linux-gnu",
+        );
+        assert_eq!(section(&m, "m__init"), None);
+        assert_eq!(
+            section(&m, "strings").as_deref(),
+            Some(".text.sorted.00000000")
+        );
     }
 }

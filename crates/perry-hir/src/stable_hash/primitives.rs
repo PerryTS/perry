@@ -76,7 +76,7 @@ impl SH for String {
     }
 }
 
-impl<T: SH> SH for Box<T> {
+impl<T: SH + ?Sized> SH for Box<T> {
     fn hash<H: StableHasher>(&self, h: &mut H) {
         SH::hash(self.as_ref(), h);
     }

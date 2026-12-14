@@ -115,18 +115,20 @@ impl Model {
             d.seed_by.pop();
         }
     }
-    /// ROOTS2: a ⊤ seed into a field of escaped `holder`.
+    /// ROOTS2: a ⊤ seed into a field of escaped `holder`; `bound` is what it
+    /// may hold (R-TOP-HOLDS).
     #[track_caller]
     pub(crate) fn add_top_held(
         &mut self,
         n: NodeId,
         holder: Tok,
+        bound: Option<crate::family_reach::TopBound>,
         why: impl FnOnce(&Self) -> String,
     ) {
         if let Some(d) = &mut self.diagnostic {
             d.seed_holder.push(holder);
         }
-        self.add_top(n, why);
+        self.add_top_bounded(n, bound, why);
         if let Some(d) = &mut self.diagnostic {
             d.seed_holder.pop();
         }

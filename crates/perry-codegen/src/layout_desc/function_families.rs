@@ -517,6 +517,7 @@ mod tests {
                 args: Vec::new(),
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             })
         };
         let mut m = Module::new("ctors");

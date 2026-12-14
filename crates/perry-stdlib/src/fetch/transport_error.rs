@@ -193,8 +193,8 @@ impl Rejection {
         }
     }
 
-    /// The one-line text the non-`Response` surfaces (`js_fetch_text`, the SSE
-    /// stream poller) report instead of an error object.
+    /// The one-line text the non-`Response` surfaces (the SSE stream poller)
+    /// report instead of an error object.
     pub(crate) fn message(&self) -> String {
         match self {
             Rejection::Failure(failure) => failure.cause_message.clone(),

@@ -219,9 +219,11 @@ pub(super) fn shallow(e: &Expr, n: &mut usize) -> Expr {
         Expr::ObjectRest {
             object,
             exclude_keys,
+            computed_keys,
         } => Expr::ObjectRest {
             object: Shallow::shallow(object, n),
             exclude_keys: exclude_keys.clone(),
+            computed_keys: Shallow::shallow(computed_keys, n),
         },
         Expr::ArrayIsArray(a0) => Expr::ArrayIsArray(Shallow::shallow(a0, n)),
         Expr::ArrayFrom(a0, a1) => Expr::ArrayFrom(Shallow::shallow(a0, n), a1.clone()),

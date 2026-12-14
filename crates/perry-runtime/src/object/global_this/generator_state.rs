@@ -84,9 +84,10 @@ pub(super) static STATE_READ: crate::object::IntrinsicPrivateReadSite =
     );
 
 /// A generator function's original prototype, kept in its bag's private slot
-/// from the bag's birth (`closure::props`): `g.prototype` may be reassigned
-/// later, and an instance born while the original was unmaterialized names it
-/// through its owner.
+/// from the bag's birth (`closure::props`) by a cell born without the
+/// original's own slot ([`owner_original_prototype`]): `g.prototype` may be
+/// reassigned later, and an instance born while the original was
+/// unmaterialized names it through its owner.
 pub(crate) static ORIGINAL_PROTOTYPE_READ: crate::object::IntrinsicPrivateReadSite =
     crate::object::IntrinsicPrivateReadSite::new(
         &crate::object::runtime_layouts::intrinsic_private_atoms::GENERATOR_PROTOTYPE,
@@ -96,6 +97,21 @@ crate::perry_thread_local! {
     /// This agent's sync generator birth ShapeId ([`birth_shape`]): an
     /// immutable id, held for the agent's life like RegExp's birth shape.
     static BIRTH_SHAPE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Generator function `owner`'s original prototype: its second own slot
+/// (`closure::props::original_prototype_slot`), or its bag's private entry
+/// for a cell born without that slot. `None` while it is not made yet.
+///
+/// # Safety
+/// `owner` is a live closure cell.
+#[inline]
+unsafe fn owner_original_prototype(owner: *const crate::closure::ClosureHeader) -> Option<f64> {
+    let slot = crate::closure::props::original_prototype_slot(owner as usize);
+    if !slot.is_null() {
+        return (*slot != crate::value::TAG_HOLE).then(|| f64::from_bits(*slot));
+    }
+    crate::closure::props::fn_private_intrinsic_read(owner as usize, &ORIGINAL_PROTOTYPE_READ)
 }
 
 /// The spelling of the bag's `[[GeneratorPrototype]]` private key, which a
@@ -334,9 +350,7 @@ pub(crate) unsafe fn sync_generator_next_owner(
     }
     let state = record.as_pointer::<crate::closure::ClosureHeader>();
     let owner = holder_owner(*state.add(1).cast::<u64>().add(PROTO_SLOT))?;
-    if crate::closure::props::fn_private_intrinsic_read(owner as usize, &ORIGINAL_PROTOTYPE_READ)
-        .is_some()
-    {
+    if owner_original_prototype(owner).is_some() {
         return None;
     }
     let gen_proto =
@@ -443,14 +457,12 @@ unsafe fn transitioned_record_held_bits(obj: *const ObjectHeader) -> Option<(u64
 }
 
 /// The prototype a control holding the owner function names: the owner's
-/// original, kept in its bag, or `%GeneratorPrototype%`'s while the original
+/// original ([`owner_original_prototype`]), or `%GeneratorPrototype%`'s while the original
 /// is unmaterialized. `None` for a control holding the prototype itself.
 #[inline(never)]
 unsafe fn owner_original_prototype_word<const ASYNC: bool>(holder: u64) -> Option<u64> {
     let owner = holder_owner(holder)?;
-    if let Some(original) =
-        crate::closure::props::fn_private_intrinsic_read(owner as usize, &ORIGINAL_PROTOTYPE_READ)
-    {
+    if let Some(original) = owner_original_prototype(owner) {
         return Some(original.to_bits());
     }
     let gen_proto = if ASYNC {

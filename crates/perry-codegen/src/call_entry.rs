@@ -5,7 +5,7 @@ use crate::fn_info::FnInfoFacts;
 use crate::module::LlModule;
 use crate::types::{LlvmType, DOUBLE, I1, I32, I64, PTR};
 
-fn bind(
+pub(crate) fn bind(
     function: &mut crate::function::LlFunction,
     index: usize,
     ty: LlvmType,
@@ -28,16 +28,21 @@ pub(crate) fn emit(
     facts: &FnInfoFacts,
 ) -> String {
     let name = format!("{body}$call_entry");
+    // The entry of a continuation is one too: a wrapper's closure names it.
+    let continuation = module.function_named(body).is_some_and(|f| f.continuation);
     let count_ty = if crate::target_layout::target_is_ilp32(&module.target_triple) {
         I32
     } else {
         I64
     };
-    let rest = facts.flags
-        & (crate::runtime_abi::FN_REST_USER
-            | crate::runtime_abi::FN_REST_SYNTHETIC_ARGUMENTS
-            | crate::runtime_abi::FN_REST_USER_AND_ARGUMENTS)
-        != 0;
+    // R-ARGC: the trailing slot is the count this entry already holds.
+    let counts = facts.argument_count;
+    let rest = !counts
+        && facts.flags
+            & (crate::runtime_abi::FN_REST_USER
+                | crate::runtime_abi::FN_REST_SYNTHETIC_ARGUMENTS
+                | crate::runtime_abi::FN_REST_USER_AND_ARGUMENTS)
+            != 0;
     let fixed = if rest {
         usize::from(facts.rest_fixed)
     } else {
@@ -59,6 +64,7 @@ pub(crate) fn emit(
         ],
     );
     function.linkage = "internal".into();
+    function.continuation = continuation;
     if !rest {
         // No value survives an allocation or user call in this adapter. The
         // operation roots its own inputs; an adapter frame would be redundant.
@@ -71,12 +77,16 @@ pub(crate) fn emit(
             &undefined,
         );
         let callee = block.ptrtoint("%entry_callee", I64);
+        let declared = params - usize::from(counts);
         let mut arguments = Vec::with_capacity(params);
-        for i in 0..params {
+        for i in 0..declared {
             let provided = block.icmp_ugt(count_ty, "%entry_count", &i.to_string());
             let argument = block.gep(DOUBLE, "%entry_args", &[(count_ty, &i.to_string())]);
             let address = block.select(I1, &provided, PTR, &argument, &undefined);
             arguments.push(block.load(DOUBLE, &address));
+        }
+        if counts {
+            arguments.push(block.uitofp(count_ty, "%entry_count", DOUBLE));
         }
         let value = crate::expr::body_call::emit_js_body_operation_call(
             block,
@@ -195,6 +205,19 @@ mod tests {
         );
         assert!(ir.contains("i64 %entry_count, i32 1, i32 4"), "{ir}");
         assert!(!ir.contains("@js_array_push"), "{ir}");
+    }
+    #[test]
+    fn a_counting_body_takes_the_entry_count_and_no_bundle() {
+        let mut module = LlModule::new("x86_64-unknown-linux-gnu");
+        let mut facts = FnInfoFacts::default();
+        facts.set_rest(1, crate::fn_info::RestKind::SyntheticArguments);
+        facts.argument_count = true;
+        emit(&mut module, "operation", 2, &facts);
+        let ir = module.to_ir();
+        assert!(!ir.contains("call void @js_closure_entry_bundle("), "{ir}");
+        assert_eq!(ir.matches("icmp ugt i64 %entry_count").count(), 1, "{ir}");
+        assert!(ir.contains("uitofp i64 %entry_count to double"), "{ir}");
+        assert_eq!(ir.matches("call ").count(), 1, "{ir}");
     }
     #[test]
     fn class_method_function_objects_get_the_same_generic_entry() {

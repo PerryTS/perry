@@ -14,16 +14,16 @@
 //! ```
 //!
 //! Codegen already knows this. `arrays_finds::lower_uint8array_get_i32` routes
-//! an unproven key to `js_object_get_index_polymorphic`, which dispatches
-//! numeric keys to the byte read and everything else to the property path, and
-//! hands back a boxed JS value. What broke is one level up: the collectors that
+//! an unproven key to `js_typed_array_index_get_dynamic`, the integer-indexed
+//! exotic [[Get]] (a numeric key reads the byte, any other key the property
+//! path), and hands back a boxed JS value. What broke is one level up: the collectors that
 //! decide a LOCAL's representation answered "a `Uint8ArrayGet` is a number"
 //! unconditionally, so `const it = u8[Symbol.iterator]` got an i32 slot, and
 //! `i32_from_indexed_get_lowered` then applied `ToInt32(ToNumber(fn))` to the
-//! polymorphic result. `typeof it` was `number`.
+//! dynamic-key result. `typeof it` was `number`.
 //!
 //! The correctness condition is about the RUNTIME key, not about which codegen
-//! path is taken: when the key really is a number the polymorphic helper
+//! path is taken: when the key really is a number the dynamic-key helper
 //! returns the byte, and coercing a byte to i32 is exact. So this predicate
 //! asks only "is this key a number at runtime?" and is free to admit a local
 //! the caller has proven integer-valued even though `is_numeric_expr` would

@@ -1,0 +1,1 @@
+GC: a WeakRef target, WeakMap/WeakSet key or FinalizationRegistry target that is an immortal cell (a realm image cell such as node's `kCapture` symbol, or a runtime symbol of the symbol space) is no longer cleared or finalized by a full collection; the minor already kept it.

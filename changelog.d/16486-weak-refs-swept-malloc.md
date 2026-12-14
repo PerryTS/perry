@@ -1,0 +1,1 @@
+fix(gc): weak references are cleared by the same collection that frees their target. `WeakRef.deref()` could return freed memory when a minor collection freed a large object allocated outside the GC heap, and two caches could keep entries for freed strings.

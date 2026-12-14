@@ -1,0 +1,1 @@
+Fixed: a fallback minor collection that sweeps malloc-backed objects now clears weak references (WeakRef, WeakMap/WeakSet entries) to the objects it frees, instead of leaving them pointing at freed memory.

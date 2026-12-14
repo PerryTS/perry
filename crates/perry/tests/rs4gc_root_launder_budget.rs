@@ -4,6 +4,9 @@
 use std::path::Path;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 #[test]
 fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -13,16 +16,24 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
     for (fixture, budget) in [
+        // 6200 = 6094 measured + ~2%. Of that, 1264 came with the
+        // small-string concat (cc32da9985): each of the 32 `seed + "-N"`
+        // sites carries its inline arm (23 instructions before the rewrite)
+        // and, because the collecting call now sits on one arm only, one
+        // phi per live root at its merge (528 = 1 + 2 + ... + 32). The
+        // reloads themselves are unchanged: 39 statepoints, 661
+        // gc.relocate, 69 typed reloads with or without the inline arm
+        // (PERRY_SMALL_STRINGS=0 measures 4830).
         (
             "tests/parity/language/string/test_gap_rs4gc_root_launder_budget.ts",
-            Some("4890"),
+            Some("6200"),
         ),
         (
             "tests/parity/language/function/test_gap_rs4gc_capture_reload_budget.ts",
             Some("6290"),
         ),
         (
-            "tests/fixtures/programs/test_gap_gc_byte_view_binding_identity.ts",
+            "tests/parity/language/typed-array/test_gap_gc_byte_view_binding_identity.ts",
             None,
         ),
     ] {
@@ -47,6 +58,7 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             .arg(&binary)
             .env("PERRY_NO_AUTO_OPTIMIZE", "1")
             .env("PERRY_SKIP_BUILD", "1")
+            .envs(gc_verify::COMPILE_ENV)
             .env("PERRY_WORKSPACE_ROOT", workspace)
             .output()
             .unwrap();
@@ -59,12 +71,11 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             let mut run = Command::new(&binary);
             if stress {
                 run.env("PERRY_GC_FORCE_EVACUATE", "1")
-                    .env("PERRY_GC_VERIFY_EVACUATION", "1")
+                    .envs(gc_verify::RUN_ENV)
                     .env("PERRY_GC_PROTECT_FROMSPACE", "1")
                     .env("PERRY_GC_SCHEDULE_SEED", "41")
                     .env("PERRY_GC_SCHEDULE_RATE", "1")
-                    .env("PERRY_GC_SCHEDULE_ALLOC_KB", "0")
-                    .env("PERRY_GC_DIAG", "1");
+                    .env("PERRY_GC_SCHEDULE_ALLOC_KB", "0");
             }
             let output = run.output().unwrap();
             assert!(
@@ -74,6 +85,7 @@ fn typed_root_reload_fits_the_budget_and_preserves_moving_roots() {
             );
             assert_eq!(output.stdout, oracle.stdout, "stress={stress}");
             if stress {
+                gc_verify::assert_output_verified(&output, "stress");
                 let diagnostic = String::from_utf8_lossy(&output.stderr);
                 assert!(
                     diagnostic.lines().any(|line| {

@@ -19,7 +19,10 @@
 //! unknown-device default (the CI host's model isn't in the table).
 
 use std::path::PathBuf;
-use std::process::Command;
+
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run;
 
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
@@ -58,40 +61,6 @@ fn host_ui_archive_available() -> bool {
     search_dirs
         .into_iter()
         .any(|dir| dir.join(archive_name).is_file())
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary crashed (status {:?}) — #5972 regression\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
 }
 
 /// Part 1: `getDeviceModel()` is a real string, and indexing a

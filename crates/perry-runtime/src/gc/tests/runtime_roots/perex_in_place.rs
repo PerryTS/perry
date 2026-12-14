@@ -134,6 +134,68 @@ fn perex_in_place_search_reacquires_bases_a_poll_moved() {
     );
 }
 
+/// The strided pre-search poll runs after the caller has read the RegExp's,
+/// the program cell's and the subject's addresses. A search decided in its
+/// first quantum still polls there once in `PRE_SEARCH_POLL_STRIDE`, so that
+/// poll must root all three first and the search must read them back: binding
+/// the pre-poll (here: poisoned) addresses fails or answers wrong.
+#[test]
+fn perex_in_place_pre_search_poll_roots_the_bases_it_may_move() {
+    use crate::regex::perex_runtime::PRE_SEARCH_POLL_STRIDE;
+
+    let _guard = CopyingNurseryTestGuard::new(0);
+    let _scan = ConservativeScanDisabledGuard::new();
+    let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _force = ForcedEvacuationTestGuard::on();
+    let _protection =
+        crate::arena::ProtectionModeGuard::set(crate::arena::FromSpaceProtection::PoisonOnly);
+    register_host_roots();
+    let scope = RuntimeHandleScope::new();
+    let receiver = regex(&scope, "(a+)(b)", "");
+    let program_before = program_address(&receiver);
+    let mut moved = None;
+    // One stride of searches, each decided in its first quantum: exactly one
+    // of them reaches the pre-search poll, whichever the shared tick makes due.
+    for _ in 0..PRE_SEARCH_POLL_STRIDE {
+        let input = text(&scope, b"xxaaab");
+        assert!(
+            crate::arena::pointer_in_nursery(address::<StringHeader>(&input)),
+            "the subject must be movable for this test to mean anything"
+        );
+        let string_before = address::<StringHeader>(&input);
+        let mut polls = 0;
+        let found = spans(&receiver, &input, &mut || {
+            polls += 1;
+            gc_collect_minor();
+            // Reuse whatever the collection freed, so a stale base cannot
+            // read the old bytes by luck.
+            for _ in 0..8 {
+                let _ = crate::string::js_string_from_bytes(b"################".as_ptr(), 16);
+            }
+            Ok(())
+        });
+        assert_eq!(
+            found,
+            Some(vec![2, 6, 2, 5, 5, 6]),
+            "a search must answer from the bases its pre-search poll moved"
+        );
+        if polls > 0 {
+            assert!(moved.is_none(), "one stride must poll once");
+            moved = Some(address::<StringHeader>(&input) != string_before);
+        }
+    }
+    assert_eq!(
+        moved,
+        Some(true),
+        "the pre-search poll must have moved the subject"
+    );
+    assert_ne!(
+        program_address(&receiver),
+        program_before,
+        "the pre-search poll must have moved the program cell"
+    );
+}
+
 #[test]
 fn perex_in_place_search_decided_in_one_quantum_roots_and_marks_nothing() {
     let _guard = CopyingNurseryTestGuard::new(0);

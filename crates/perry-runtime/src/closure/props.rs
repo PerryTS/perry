@@ -81,21 +81,21 @@ pub(crate) unsafe fn bag_of(ptr: usize) -> *mut ObjectHeader {
 /// `shaped_symbols::get` body as an ordinary holder.
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_get(ptr: usize, symbol: usize) -> Option<u64> {
-    crate::object::shaped_symbols::get(bag_of(ptr) as usize, symbol)
+    crate::object::shaped_symbols::get(born_bag_of(ptr) as usize, symbol)
 }
 
 /// A symbol data definition on the function's store, after the caller ran
 /// the owner's prologue once (`shaped_symbols::define`).
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_define(ptr: usize, symbol: usize, bits: u64, entry: u8) -> bool {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     !bag.is_null() && crate::object::shaped_symbols::define_on(bag, symbol, bits, entry)
 }
 
 /// A symbol key's attribute byte edit on the function's store.
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_set_entry(ptr: usize, symbol: usize, entry: u8) {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     if !bag.is_null() {
         crate::object::shaped_symbols::set_entry_on(bag, symbol, entry)
     }
@@ -104,27 +104,27 @@ pub(crate) unsafe fn fn_sym_set_entry(ptr: usize, symbol: usize, entry: u8) {
 /// A symbol accessor definition on the function's store.
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_define_accessor(ptr: usize, symbol: usize, get: u64, set: u64) -> bool {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     !bag.is_null() && crate::object::shaped_symbols::define_accessor_on(bag, symbol, get, set)
 }
 
 /// A symbol key delete on the function's store.
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_delete(ptr: usize, symbol: usize) -> bool {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     !bag.is_null() && crate::object::shaped_symbols::delete_on(ptr, bag, symbol)
 }
 
 /// The function's own symbol slot (`own_symbol_slot` on its store).
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_slot(ptr: usize, symbol: f64) -> Option<crate::symbol::OwnSymbolSlot> {
-    crate::symbol::own_symbol_slot(crate::value::js_nanbox_pointer(bag_of(ptr) as i64), symbol)
+    crate::symbol::own_symbol_slot(crate::value::js_nanbox_pointer(born_bag_of(ptr) as i64), symbol)
 }
 
 /// Does the function's store own `symbol`?
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_has(ptr: usize, symbol: usize) -> bool {
-    crate::object::shaped_symbols::position(bag_of(ptr), symbol).is_some()
+    crate::object::shaped_symbols::position(born_bag_of(ptr), symbol).is_some()
 }
 
 /// Learn the ConstFn lanes of a native prototype function's own store.
@@ -139,13 +139,13 @@ pub(crate) unsafe fn fn_learn_constfn(ptr: usize) {
 /// The function's own symbol entries (`shaped_symbols::entries` on the bag).
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_entries(ptr: usize, include_private: bool) -> Vec<(usize, u64)> {
-    crate::object::shaped_symbols::entries(bag_of(ptr) as usize, include_private)
+    crate::object::shaped_symbols::entries(born_bag_of(ptr) as usize, include_private)
 }
 
 /// The function's own symbol entry byte (`shaped_symbols::entry` on the bag).
 #[inline(never)]
 pub(crate) unsafe fn fn_sym_entry(ptr: usize, symbol: usize) -> Option<u8> {
-    crate::object::shaped_symbols::entry(bag_of(ptr) as usize, symbol)
+    crate::object::shaped_symbols::entry(born_bag_of(ptr) as usize, symbol)
 }
 
 /// Is `key` a declared static of the closure at `ptr` while it is an unborn
@@ -161,22 +161,32 @@ pub(crate) unsafe fn is_declared_static(ptr: usize, key: &[u8]) -> bool {
         .any(|declared| declared.as_bytes() == key)
 }
 
-/// The bag a value read of the closure at `ptr` sees while it has none: an
-/// unborn lazy constructor owns its declared statics (`key`: that one;
-/// `None`: any of them), so the read births its family and reads the bag the
-/// birth installed. Null for every other closure. The one out-of-line slow
-/// path of the bag readers; presence and listing never birth.
+/// The bag of the closure at `ptr` for an operation that must see its own
+/// keys as they are: reading any key's value or attributes, listing keys,
+/// symbol keys, writing, defining or deleting. An unborn lazy constructor
+/// has no bag yet; its family is born first and the operation answers from
+/// the born constructor (soundness does not rest on the declared statics
+/// list). Only the presence of a declared static answers without a birth
+/// ([`is_declared_static`]): the birth installs every declared static.
 ///
 /// # Safety
 /// `ptr` is a proven, live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn born_bag_of(ptr: usize) -> *mut ObjectHeader {
+    let bag = bag_of(ptr);
+    if bag.is_null() {
+        unborn_bag(ptr)
+    } else {
+        bag
+    }
+}
+
+/// [`born_bag_of`]'s slow path: births the family of an unborn lazy
+/// constructor and returns its bag; null for every other bag-less closure.
 #[cold]
 #[inline(never)]
-unsafe fn unborn_bag_for_read(ptr: usize, key: Option<&[u8]>) -> *mut ObjectHeader {
-    let declared = match key {
-        Some(key) => is_declared_static(ptr, key),
-        None => !crate::object::unborn_declared_statics_of(ptr).is_empty(),
-    };
-    if declared && crate::object::birth_unborn_family_of(ptr) {
+unsafe fn unborn_bag(ptr: usize) -> *mut ObjectHeader {
+    if crate::object::birth_unborn_family_of(ptr) {
         bag_of(ptr)
     } else {
         std::ptr::null_mut()
@@ -196,7 +206,7 @@ pub(crate) unsafe fn key_holder(ptr: usize, create: bool) -> *mut ObjectHeader {
     if create {
         bag_ensure(ptr)
     } else {
-        bag_of(ptr)
+        born_bag_of(ptr)
     }
 }
 
@@ -227,7 +237,7 @@ pub(crate) unsafe fn install_bag(ptr: usize, bag: *mut ObjectHeader) {
     // all". It now has one, so it leaves that state (#7630's tag-checked
     // `UNKNOWN`, the state a pointer capture store would also produce).
     crate::gc::layout_note_closure_edge_installed(ptr as *mut u8);
-    crate::gc::satb_pre_store(std::ptr::addr_of!((*closure).props) as *const u64);
+    crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*closure).props));
     // GC_STORE_AUDIT(BARRIERED): header raw-pointer edge store + object-slot
     // barrier, mirroring `object_meta_ensure`'s `meta` install.
     (*closure).props = bag;
@@ -293,14 +303,30 @@ unsafe fn bag_born<const ROOM: u32>(ptr: usize, entries: &[(&str, f64)], attrs: 
             crate::object::PropertyAttrs::new(false, false, true).bits,
         );
         // A generator function also declares `prototype` (writable,
-        // non-enumerable, non-configurable): its bag is born with the slot
-        // and its original prototype object, so the slot is a fact of the
-        // function's keyed shape, never a later key-add or attribute edit.
-        // Its original prototype also stays in the bag's private
-        // `[[GeneratorPrototype]]` slot, which no later write of `prototype`
-        // replaces: an instance born before the bag names the original
-        // through its owner (`generator_state::generator_record_prototype_word`).
-        let generator = closure_has_generator_body(ptr as *const ClosureHeader);
+        // non-enumerable, non-configurable), and keeps its original
+        // prototype where no later write of `prototype` replaces it: an
+        // instance born before the bag names the original through its owner
+        // (`generator_state::generator_record_prototype_word`). A cell born
+        // with the original's own slot keeps both in its slots (born here
+        // when not yet; a `prototype` this birth defines goes to the bag as
+        // a plain function's does), and its bag holds `length` and `name`.
+        // A cell born without it gets the key and the private
+        // `[[GeneratorPrototype]]` entry in its bag, with the original.
+        let slotted = closure_has_generator_body(ptr as *const ClosureHeader)
+            && !original_prototype_slot(ptr).is_null();
+        if slotted && *original_prototype_slot(ptr) == crate::value::TAG_HOLE {
+            let original = crate::object::generator_original_prototype(ptr);
+            if crate::value::JSValue::from_bits(original.to_bits()).is_pointer() {
+                own_slot_store(ptr, 1, original.to_bits());
+            }
+        }
+        if slotted && !entries.iter().any(|(key, _)| *key == "prototype") {
+            let original = *original_prototype_slot(ptr);
+            if original != crate::value::TAG_HOLE {
+                generator_original_into_slots(ptr, f64::from_bits(original));
+            }
+        }
+        let generator = closure_has_generator_body(ptr as *const ClosureHeader) && !slotted;
         let count = if generator { 4 } else { 2 };
         let original_key = crate::object::generator_original_prototype_key();
         let names = [
@@ -484,6 +510,52 @@ pub(crate) unsafe fn prototype_slot(ptr: usize) -> *mut u64 {
         .add(super::real_capture_count((*c).capture_count) as usize)
 }
 
+/// A generator function's second own slot: its original prototype, which a
+/// later `prototype` write does not replace (the hole: not made yet). Null
+/// for a cell born without it (its bag's private entry holds the original).
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+#[inline(always)]
+pub(crate) unsafe fn original_prototype_slot(ptr: usize) -> *mut u64 {
+    let c = ptr as *mut super::ClosureHeader;
+    if super::alloc::closure_own_slot_count(c) < 2 {
+        return std::ptr::null_mut();
+    }
+    prototype_slot(ptr).add(1)
+}
+
+/// Store `bits` in own slot `index` of the function, with the collector's
+/// barriers.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell born with own slot `index`.
+unsafe fn own_slot_store(ptr: usize, index: usize, bits: u64) {
+    let c = ptr as *mut super::ClosureHeader;
+    let at = super::real_capture_count((*c).capture_count) as usize + index;
+    let slot = super::alloc::closure_capture_slots_mut(c).add(at);
+    crate::gc::satb_pre_store(slot as *const u64);
+    *slot = bits;
+    super::alloc::note_closure_capture_slot(c, at, bits);
+}
+
+/// A generator function born with [`original_prototype_slot`] takes its
+/// original prototype `original`: into that slot when it is a hole, and into
+/// its `prototype` slot when that is a hole and its bag does not hold the key.
+/// It stays on its family word: no bag, no shape change.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell with [`original_prototype_slot`].
+pub(crate) unsafe fn generator_original_into_slots(ptr: usize, original: f64) {
+    debug_assert!(!original_prototype_slot(ptr).is_null());
+    if *original_prototype_slot(ptr) == crate::value::TAG_HOLE {
+        own_slot_store(ptr, 1, original.to_bits());
+    }
+    if *prototype_slot(ptr) == crate::value::TAG_HOLE && !bag_holds_prototype(ptr) {
+        own_slot_store(ptr, 0, original.to_bits());
+    }
+}
+
 /// The function's materialized `prototype` held in its slot (a hole: not
 /// made yet, or given up to the bag by a redefinition).
 ///
@@ -533,9 +605,11 @@ pub(crate) unsafe fn prototype_slot_take(ptr: usize) -> Option<f64> {
 
 /// Store `prototype` in the function's slot: false (nothing stored) when it
 /// has no slot, its bag holds the key (a redefinition with other attributes
-/// moved it there), or it is a generator whose original prototype is not
-/// born yet: the caller's bag birth keeps that original for the instances
-/// born before this store.
+/// moved it there), or it is a generator born without the original's own
+/// slot whose original prototype is not born yet: the caller's bag birth
+/// keeps that original in the bag's private entry for the instances born
+/// before this store. A generator born with that slot births its original
+/// there first ([`generator_original_born`]); the store then takes slot 0.
 ///
 /// # Safety
 /// `ptr` is a proven, live closure cell.
@@ -546,7 +620,8 @@ pub(crate) unsafe fn prototype_slot_store(ptr: usize, value: f64) -> bool {
     }
     if *slot == crate::value::TAG_HOLE
         && (bag_holds_prototype(ptr)
-            || closure_has_generator_body(ptr as *const ClosureHeader) && !has_store(ptr))
+            || closure_has_generator_body(ptr as *const ClosureHeader)
+                && !generator_original_born(ptr))
     {
         return false;
     }
@@ -558,6 +633,34 @@ pub(crate) unsafe fn prototype_slot_store(ptr: usize, value: f64) -> bool {
         super::real_capture_count((*c).capture_count) as usize,
         value.to_bits(),
     );
+    true
+}
+
+/// Is generator function `ptr`'s original prototype born, so a write of
+/// `prototype` leaves it to the instances born before the write? A cell born
+/// with the original's own slot births it there now when not yet (the write
+/// then takes slot 0, no bag); a cell born without it keeps the original in
+/// its bag's private entry: born with the bag.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+#[cold]
+#[inline(never)]
+unsafe fn generator_original_born(ptr: usize) -> bool {
+    let original = original_prototype_slot(ptr);
+    if original.is_null() {
+        return has_store(ptr);
+    }
+    if *original == crate::value::TAG_HOLE {
+        // The raw cell address and the caller's value are held across the
+        // original's allocation.
+        let _no_move = crate::gc::GcSuppressScope::new();
+        let born = crate::object::generator_original_prototype(ptr);
+        if !crate::value::JSValue::from_bits(born.to_bits()).is_pointer() {
+            return false;
+        }
+        own_slot_store(ptr, 1, born.to_bits());
+    }
     true
 }
 
@@ -600,9 +703,13 @@ pub(crate) unsafe fn bag_get(ptr: usize, key: &[u8]) -> Option<f64> {
     }
     let mut bag = bag_of(ptr);
     if bag.is_null() {
-        // Reading a declared static of an unborn lazy constructor births its
-        // family; the birth installs the static.
-        bag = unborn_bag_for_read(ptr, Some(key));
+        // A bag-less function answers `length` and `name` from its info,
+        // the values an unborn lazy constructor's birth installs. Reading
+        // any other key of an unborn lazy constructor births its family.
+        if key == b"length" || key == b"name" {
+            return None;
+        }
+        bag = born_bag_of(ptr);
         if bag.is_null() {
             return None;
         }
@@ -791,7 +898,7 @@ pub(crate) unsafe fn bag_remove(ptr: usize, key: &str) -> bool {
 }
 
 pub(crate) unsafe fn bag_remove_bytes(ptr: usize, key: &[u8]) -> bool {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     if bag.is_null() || !bag_has_own(ptr, key) {
         return false;
     }
@@ -813,9 +920,14 @@ pub(crate) unsafe fn bag_has_own(ptr: usize, key: &[u8]) -> bool {
     if key.len() == 9 && prototype_slot_get(ptr, key).is_some() {
         return true;
     }
-    let bag = bag_of(ptr);
+    // A declared static of an unborn lazy constructor is present without a
+    // birth (its birth installs it); any other key's presence births it.
+    if bag_of(ptr).is_null() && is_declared_static(ptr, key) {
+        return true;
+    }
+    let bag = born_bag_of(ptr);
     if bag.is_null() {
-        return is_declared_static(ptr, key);
+        return false;
     }
     let keys = crate::object::object_keys(bag);
     let arr = keys.arr();
@@ -849,7 +961,7 @@ pub(crate) unsafe fn bag_accessor_names(ptr: usize) -> Vec<String> {
 }
 
 pub(crate) unsafe fn bag_accessor_names_bytes(ptr: usize) -> Vec<Vec<u8>> {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     if bag.is_null() {
         return Vec::new();
     }
@@ -890,13 +1002,10 @@ pub(crate) unsafe fn bag_own_key_names(ptr: usize) -> Vec<String> {
 
 pub(crate) unsafe fn bag_own_key_names_bytes(ptr: usize) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    let bag = bag_of(ptr);
+    // Listing an unborn lazy constructor's keys births its family: the
+    // listing answers the born constructor's keys in their order.
+    let bag = born_bag_of(ptr);
     if bag.is_null() {
-        // An unborn lazy constructor's declared statics follow its intrinsic
-        // slots; listing them births nothing.
-        for key in crate::object::unborn_declared_statics_of(ptr) {
-            out.push(key.as_bytes().to_vec());
-        }
         return out;
     }
     let keys = crate::object::object_keys(bag);
@@ -930,14 +1039,10 @@ pub(crate) unsafe fn bag_own_key_names_bytes(ptr: usize) -> Vec<Vec<u8>> {
 /// # Safety
 /// `ptr` is a proven, live closure cell.
 pub(crate) unsafe fn bag_snapshot(ptr: usize) -> Vec<(String, f64)> {
-    let mut bag = bag_of(ptr);
+    // The snapshot reads values: an unborn lazy constructor is born first.
+    let bag = born_bag_of(ptr);
     if bag.is_null() {
-        // The snapshot reads values: an unborn lazy constructor with declared
-        // statics is born to read them.
-        bag = unborn_bag_for_read(ptr, None);
-        if bag.is_null() {
-            return Vec::new();
-        }
+        return Vec::new();
     }
     let keys = crate::object::object_keys(bag);
     let arr = keys.arr();
@@ -1239,14 +1344,14 @@ pub(crate) unsafe fn store_stamp_word(ptr: usize) -> Option<u32> {
 /// The key-attribute entry of `key` in the own-key store (`None` without one).
 #[inline(always)]
 pub(crate) unsafe fn store_key_entry(ptr: usize, key: &[u8]) -> Option<u8> {
-    let bag = bag_of(ptr);
+    let bag = born_bag_of(ptr);
     (!bag.is_null()).then(|| crate::object::key_attrs::object_key_entry(bag, key))
 }
 
 /// The attributes the own-key store records for `key`.
 #[inline(always)]
 pub(crate) unsafe fn store_attrs(ptr: usize, key: &[u8]) -> Option<crate::object::PropertyAttrs> {
-    crate::object::descriptor_state::get_property_attrs_bytes(bag_of(ptr) as usize, key)
+    crate::object::descriptor_state::get_property_attrs_bytes(born_bag_of(ptr) as usize, key)
 }
 
 /// Clears the attributes the own-key store records for `key`.
@@ -1565,7 +1670,7 @@ pub(crate) unsafe fn own_lookup(ptr: usize, key_bits: u64, hash: u64) -> Result<
 }
 
 /// The store [`own_lookup`] reads, for the exotic own arm
-/// (`layout_probe::bag_own`) and the exotic read (`layout_probe::exotic_get`),
+/// (`layout_probe::bag_record_own`) and the exotic read (`layout_probe::exotic_get`),
 /// which read it as they read an array's named bag.
 ///
 /// # Safety
@@ -1893,13 +1998,15 @@ pub(crate) unsafe fn fn_restrict(ptr: usize, level: crate::object::descriptor_st
 /// `KeyTarget::satisfies` for a function: its store's integrity level.
 #[inline(never)]
 pub(crate) unsafe fn fn_satisfies(ptr: usize, frozen: bool) -> bool {
-    crate::object::descriptor_state::KeyTarget::object_satisfies(bag_of(ptr), frozen)
+    crate::object::descriptor_state::KeyTarget::object_satisfies(born_bag_of(ptr), frozen)
 }
 
 /// Does the function have an own-key store (where its private elements live)?
 #[inline(always)]
 pub(crate) unsafe fn fn_has_key_store(ptr: usize) -> bool {
-    !bag_of(ptr).is_null()
+    // An unborn lazy constructor's own keys (symbol keys among them) are its
+    // born family's.
+    !born_bag_of(ptr).is_null()
 }
 #[inline(never)]
 pub(crate) unsafe fn fn_private_has_brand(ptr: usize, brand: u64) -> bool {

@@ -196,14 +196,6 @@ pub(crate) fn regexp_owned(
     let input = scope.root_string_ptr(dispatch::to_string(&argument)?);
     regexp_string_owned(operation, &receiver, &input, owner.as_ref())
 }
-
-fn regexp_string(
-    operation: Operation,
-    receiver: &RuntimeHandle<'_>,
-    input: &RuntimeHandle<'_>,
-) -> Result<f64, EngineError> {
-    regexp_string_owned(operation, receiver, input, None)
-}
 fn regexp_string_owned(
     operation: Operation,
     receiver: &RuntimeHandle<'_>,

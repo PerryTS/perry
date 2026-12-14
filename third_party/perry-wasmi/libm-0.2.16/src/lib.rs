@@ -21,6 +21,7 @@
 #![allow(clippy::needless_return)]
 #![allow(clippy::unreadable_literal)]
 #![allow(clippy::zero_divided_by_zero)]
+#![allow(unstable_name_collisions)]
 #![forbid(unsafe_op_in_unsafe_fn)]
 
 mod libm_helper;

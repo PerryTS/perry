@@ -173,6 +173,7 @@ fn console_log_style_observation_excludes_local() {
             args: vec![Expr::LocalGet(5)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     let got = run(&stmts, &params);

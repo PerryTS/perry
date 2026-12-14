@@ -116,6 +116,7 @@ fn module_ir_with_x(body: Vec<Stmt>, x_arg: Expr) -> String {
         args: vec![Expr::Array(vec![Expr::Number(0.5)], None), x_arg],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     module.functions.push(Function {
         byte_offset: 0,

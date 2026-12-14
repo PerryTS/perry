@@ -295,6 +295,7 @@ fn an_open_construction_keeps_everything() {
             type_args: vec![],
             byte_offset: 0,
             byte_end: 0,
+            callee_text: None,
         })],
     ));
     unchanged_in(class, vec![owner(), value(), store(), read()], vec![]);
@@ -318,6 +319,7 @@ fn a_method_call_on_the_field_keeps_everything() {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     };
     unchanged(vec![owner(), value(), store(), read(), Stmt::Expr(call)]);
 }

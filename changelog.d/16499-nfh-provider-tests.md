@@ -1,0 +1,1 @@
+- The perry-codegen tests build again with the native-frontend-host feature (two provider test initializers name callee_text).

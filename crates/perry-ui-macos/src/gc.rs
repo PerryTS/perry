@@ -24,7 +24,6 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::network::scan_macos_network_gc_roots(visitor);
     crate::notifications::scan_macos_notifications_gc_roots(visitor);
     crate::pointer::scan_macos_pointer_gc_roots(visitor);
-    crate::state::scan_macos_state_gc_roots(visitor);
     crate::tray::scan_macos_tray_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_macos_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_macos_button_gc_roots(visitor);

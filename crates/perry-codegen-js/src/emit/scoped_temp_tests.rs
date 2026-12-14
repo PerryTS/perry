@@ -42,6 +42,7 @@ fn call(id: FuncId, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -384,6 +385,7 @@ fn closure_scoped_temps_are_activation_local() {
                                 }],
                                 type_args: vec![],
                                 byte_offset: 0,
+                                callee_text: None,
                             }),
                             right: Box::new(Expr::LocalGet(100)),
                         }),

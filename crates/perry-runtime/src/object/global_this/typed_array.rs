@@ -656,6 +656,9 @@ fn install_typed_array_proto_accessors(proto_obj: *mut ObjectHeader) {
 /// `static [Symbol.hasInstance]` was the only way to reach the protocol. The
 /// method is keyed by the real well-known `Symbol.hasInstance` (not an
 /// `@@`-string own property, which would leak into `getOwnPropertyNames`).
+/// The property is `{ writable: false, enumerable: false, configurable: false }`
+/// (ECMA-262 20.2.3.6), so no program can replace the default
+/// OrdinaryHasInstance that `instanceof` falls back to.
 pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader) {
     if proto_obj.is_null() {
         return;
@@ -668,14 +671,13 @@ pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader)
         }
         super::super::native_module::set_bound_native_closure_name(closure, "[Symbol.hasInstance]");
         super::super::native_module::set_builtin_closure_length(closure as usize, 1);
-        let sym = crate::symbol::well_known_symbol("hasInstance");
-        if sym.is_null() {
-            return;
-        }
-        let proto_value = crate::value::js_nanbox_pointer(proto_obj as i64);
-        let sym_value = f64::from_bits(crate::value::JSValue::pointer(sym as *const u8).bits());
         let fn_value = f64::from_bits(crate::value::js_nanbox_pointer(closure as i64).to_bits());
-        crate::symbol::js_object_set_symbol_property(proto_value, sym_value, fn_value);
+        super::proto_methods::install_builtin_well_known_symbol_value(
+            proto_obj,
+            "hasInstance",
+            fn_value,
+            crate::object::PropertyAttrs::new(false, false, false),
+        );
     }
 }
 
@@ -795,7 +797,6 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // `Object.getOwnPropertyDescriptor(getPrototypeOf(Int8Array.prototype),
     // "length")` to keep working.
     install_typed_array_proto_accessors(proto);
-    install_typed_array_to_string_tag(proto);
     // #11193: `%TypedArray%[Symbol.species]`, inherited by `Uint8Array` & co.
     super::install_builtin_species_accessor(ctor);
     // The per-kind prototypes (`Int8Array.prototype`, …) inherit ALL of their
@@ -820,10 +821,29 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // `%TypedArray%.prototype.<m>.call(badReceiver)` must fire when the method
     // is read off the intrinsic, and the per-kind protos resolve their reads
     // here via the `[[Prototype]]` chain.
-    typed_array_proto_thunks::install_typed_array_proto_methods(proto);
-    // @@iterator must be installed AFTER install_typed_array_proto_methods so
-    // that it captures the final `values` closure (the `%TypedArray%.prototype
-    // [@@iterator] === %TypedArray%.prototype.values` identity invariant).
+    crate::typedarray_hook_slots::typed_array_proto_methods(proto);
+    // An unborn Array's `toString` is made now, so the key is present from
+    // the first observation of the prototype; Array's birth installs the
+    // same function object.
+    if crate::array::intrinsic_prototype_addr_if_bound(
+        crate::object::BuiltinConstructorIdentity::Array,
+    ) == 0
+    {
+        super::install_static::install_proto_method_alias(
+            proto,
+            "toString",
+            super::proto_methods::realm_array_to_string(),
+        );
+    }
+    // The symbol keys last, `@@toStringTag` then `@@iterator`: the key list
+    // is born in the declared order (`runtime_layouts::TYPED_ARRAY_PROTOTYPE`),
+    // so a method's declared position is its position in the born list
+    // (`typed_array_chain::declared_method_value`). `Reflect.ownKeys` lists
+    // strings before symbols either way. @@iterator comes after
+    // install_typed_array_proto_methods so that it captures the final
+    // `values` closure (the `%TypedArray%.prototype[@@iterator] ===
+    // %TypedArray%.prototype.values` identity invariant).
+    install_typed_array_to_string_tag(proto);
     install_typed_array_iterator_symbol(proto);
     install_constructor_static(
         ctor,
@@ -879,9 +899,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
 #[cold]
 #[inline(never)]
 pub(super) fn alias_to_string_late() {
-    let global =
-        crate::value::js_nanbox_get_pointer(fetch_globals::realm_core()) as *mut ObjectHeader;
-    super::populate::alias_typed_array_proto_to_string(global);
+    super::populate::alias_typed_array_proto_to_string();
 }
 
 /// Public accessor for the `%TypedArray%.prototype` object. Returns the cached
@@ -899,16 +917,12 @@ pub(crate) fn typed_array_intrinsic_proto_ptr() -> *mut ObjectHeader {
 /// The original Uint8Array prototype is owned by the traced intrinsic
 /// constructor, independent of writable globalThis.Uint8Array.
 pub(crate) fn typed_array_uint8_intrinsic_prototype_value() -> f64 {
+    // Births this thread's `Uint8Array` if it is unborn (a birth that
+    // unwound is born again here): its birth, and only a birth of the
+    // thread's realm, stores the original prototype in capture 0 of
+    // `%TypedArray%`, which that birth builds first.
+    crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Uint8Array);
     let (ctor, _) = ensure_typed_array_intrinsic();
-    let value = crate::closure::js_closure_get_capture_f64(ctor, 0);
-    if crate::value::JSValue::from_bits(value.to_bits()).is_pointer() {
-        return value;
-    }
-    // Populate the per-kind prototypes only when a real property walk needs
-    // them. populate stores Uint8Array's original prototype in capture 0.
-    crate::object::js_get_global_this();
-    let ctor = crate::object::TYPED_ARRAY_INTRINSIC_PTR.load(std::sync::atomic::Ordering::Relaxed)
-        as *const crate::closure::ClosureHeader;
     crate::closure::js_closure_get_capture_f64(ctor, 0)
 }
 

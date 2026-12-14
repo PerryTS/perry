@@ -340,12 +340,6 @@ pub(in crate::gc) fn note_probe_block_swept(data: usize, extent: usize, live: u6
     account_probe_block(data, extent, live);
 }
 
-/// The sweep reclaimed the block at `data` without walking it: nothing in it
-/// was reached.
-pub(in crate::gc) fn note_probe_block_skipped(data: usize, extent: usize) {
-    account_probe_block(data, extent, 0);
-}
-
 fn account_probe_block(data: usize, extent: usize, live: u64) {
     SURVIVAL_PROBE.with(|p| {
         let mut probe = p.borrow_mut();

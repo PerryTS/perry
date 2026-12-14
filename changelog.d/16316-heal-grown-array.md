@@ -1,0 +1,1 @@
+- Performance: `.length` and element reads through a local or parameter that still holds the old pointer of a grown array (for example after a callee pushed to it) take the fast path again; the generic length read resolves a grown array without a property lookup.

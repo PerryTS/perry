@@ -41,17 +41,6 @@ impl ShadowStackState {
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
 
-    /// The live entries as a mutable slice.
-    #[cfg(test)]
-    #[inline(always)]
-    pub(crate) fn slots_mut(&mut self) -> &mut [ShadowEntry] {
-        if self.ptr.is_null() {
-            return &mut [];
-        }
-        // SAFETY: as [`ShadowStackState::slots`].
-        unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
-    }
-
     /// Drop every frame, keeping the buffer. Test/reset helper.
     #[cfg(test)]
     #[inline(always)]
@@ -523,6 +512,7 @@ instead of the index js_shadow_frame_push returned. Reported once per process."
     );
 }
 
+crate::cteval!(pure);
 /// Update slot `idx` in the current frame with `value`.
 /// Codegen emits this at safepoints for each live pointer-typed
 /// local, and for the `value = 0` "local is dead from here" clear.
@@ -572,6 +562,7 @@ pub extern "C" fn js_shadow_slot_set(idx: u32, value: u64) {
     });
 }
 
+crate::cteval!(pure);
 /// Bind shadow slot `idx` to the actual compiled local slot that generated code
 /// will read after safepoints. Copied-minor GC can then rewrite the real local
 /// alloca instead of only updating the shadow mirror.

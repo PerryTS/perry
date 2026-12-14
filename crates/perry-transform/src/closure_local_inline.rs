@@ -845,6 +845,7 @@ mod tests {
             args,
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }
     }
 
@@ -860,6 +861,7 @@ mod tests {
             args: vec![arg],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }
     }
 
@@ -1048,6 +1050,7 @@ mod tests {
                 args: vec![Expr::LocalGet(F)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             Stmt::Expr(call_local(F, vec![Expr::Integer(1)])),
         ];
@@ -1085,6 +1088,7 @@ mod tests {
                 args: vec![Expr::Integer(1)],
                 type_args: vec![Type::Number],
                 byte_offset: 0,
+                callee_text: None,
             }),
         ];
         let before = stmts.clone();

@@ -41,6 +41,7 @@ fn async_iterator_method_call(iterable: Expr, byte_offset: u32) -> Expr {
         args: vec![],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 
@@ -630,6 +631,7 @@ fn lower_runtime_for_await_iterator(
         args: vec![],
         type_args: vec![],
         byte_offset: for_of_stmt.span.lo.0,
+        callee_text: None,
     };
     let next_call = Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0);
     module.init.push(Stmt::Let {
@@ -642,36 +644,32 @@ fn lower_runtime_for_await_iterator(
         init: Some(Expr::Undefined),
     });
 
-    let binding_pat = match &for_of_stmt.left {
-        ast::ForHead::VarDecl(var_decl) => var_decl
-            .decls
-            .first()
-            .map(|decl| &decl.name)
-            .ok_or_else(|| anyhow!("for-await-of requires a variable declaration"))?,
-        ast::ForHead::Pat(pat) => pat,
-        _ => return Err(anyhow!("Unsupported for-await-of left-hand side")),
-    };
-    let mut var_ids = Vec::new();
-    collect_for_of_pattern_leaves(ctx, binding_pat, &mut var_ids);
-    if var_ids.is_empty() {
-        return Err(anyhow!("Unsupported for-await-of binding pattern"));
-    }
-
-    let mut body_stmts = Vec::new();
-    let mut var_idx = 0;
-    emit_for_of_pattern_binding(
-        ctx,
-        binding_pat,
-        Expr::PropertyGet {
+    let binding = super::for_head::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;
+    let val_id = ctx.fresh_local();
+    let val_name = format!("__for_await_val_{val_id}");
+    ctx.locals.push((val_name.clone(), val_id, Type::Any));
+    // Materialize `IteratorValue(nextResult)` as the first statement so
+    // `async_iterator_close::emit_driver` can mark the iterator active after
+    // reading `.value` and before destructuring/assignment (which may throw).
+    let mut body_stmts = vec![Stmt::Let {
+        lexical: false,
+        byte_offset: for_of_stmt.span.lo.0,
+        id: val_id,
+        name: val_name,
+        ty: Type::Any,
+        mutable: false,
+        init: Some(Expr::PropertyGet {
             byte_end: 0,
             byte_offset: for_of_stmt.span.lo.0,
             object: Box::new(Expr::LocalGet(result_id)),
             property: "value".to_string(),
-        },
-        &var_ids,
-        &mut var_idx,
-        &mut body_stmts,
-    )?;
+        }),
+    }];
+    body_stmts.extend(super::for_head::for_await_head_binding_stmts(
+        ctx,
+        &binding,
+        Expr::LocalGet(val_id),
+    )?);
     let init_before = module.init.len();
     if let ast::Stmt::Block(block) = &*for_of_stmt.body {
         for s in &block.stmts {
@@ -843,6 +841,7 @@ pub(super) fn lower_stmt_for_of_inner(
                 args: vec![],
                 type_args: vec![],
                 byte_offset: for_of_stmt.span.lo.0,
+                callee_text: None,
             }
         } else if is_readline_interface_for_await {
             // rl.iterator() -> readline async-iterator object; .next() then
@@ -895,6 +894,7 @@ pub(super) fn lower_stmt_for_of_inner(
             args: vec![],
             type_args: vec![],
             byte_offset: for_of_stmt.span.lo.0,
+            callee_text: None,
         };
         let next_call = if needs_await {
             Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0)

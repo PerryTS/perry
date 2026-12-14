@@ -18,6 +18,7 @@ fn init() -> Stmt {
             args: vec![Expr::String("input".into())],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     }
 }

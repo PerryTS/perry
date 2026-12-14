@@ -1,0 +1,1 @@
+`perry-abi` unit-tests the realm global's phase lists (partition, joined names, positions, data-global admission) and the builtin prototype families (indices, realm prefix, function-prototype flag priority) in its own crate.

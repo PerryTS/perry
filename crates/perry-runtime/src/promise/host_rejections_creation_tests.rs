@@ -6,7 +6,7 @@ use super::host_rejections::{perry_install_promise_tracker_v1, HostPromiseTracke
 use super::Promise;
 use std::cell::RefCell;
 
-thread_local! {
+crate::perry_thread_local! {
     static EVENTS: RefCell<Vec<(u32, usize)>> = const { RefCell::new(Vec::new()) };
 }
 

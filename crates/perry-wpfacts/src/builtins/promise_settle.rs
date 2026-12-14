@@ -189,6 +189,7 @@ pub fn adopt_r(m: &mut Model, by: CallId, v: NodeId, dst: NodeId, rej: NodeId) {
             site: call,
             region: m.thrown,
             fwd_of: None,
+            top_recv: false,
         },
         move |m, tg, call| {
             m.cons(

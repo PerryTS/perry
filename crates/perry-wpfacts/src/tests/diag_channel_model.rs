@@ -46,10 +46,6 @@ fn calls(pf: &ProgramFacts, key: &str) -> Vec<String> {
     v
 }
 
-fn mono(v: &[String]) -> bool {
-    v.iter().all(|x| x == "T0Mono" || x.starts_with("T0Mono("))
-}
-
 /// pino's shape (lib/proto.js `write`, lib/tools.js `asJson`): the traced
 /// function runs with `thisArg` and every argument; the store object and the
 /// arguments reach no unknown code.

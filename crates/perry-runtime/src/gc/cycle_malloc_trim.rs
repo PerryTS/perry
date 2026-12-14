@@ -10,9 +10,53 @@ pub(super) struct MallocTrimOutcome {
     pub(super) elapsed_us: u64,
 }
 
+thread_local! {
+    /// R-COMPLETION-OWES-PURGE: a full whose reclaim tail left its freed pages
+    /// to the allocator's delayed purge owes the trim + forced purge a
+    /// park-completed cycle gets; the next park pays it, once. One flag of this
+    /// collector thread's allocator maintenance, set at completion, cleared by
+    /// the park's purge.
+    static PARK_PURGE_OWED: Cell<bool> = const { Cell::new(false) };
+}
+
 #[cfg(test)]
 thread_local! {
     static TEST_MALLOC_TRIM_CALLS: Cell<usize> = const { Cell::new(0) };
+    /// Sabotage of R-COMPLETION-OWES-PURGE: completion owes nothing.
+    static TEST_PARK_PURGE_OWED_SABOTAGED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Reclaim tail of a major whose allocator purge was not forced: the park
+/// owes it the forced one.
+pub(super) fn note_park_purge_owed() {
+    #[cfg(test)]
+    if TEST_PARK_PURGE_OWED_SABOTAGED.with(Cell::get) {
+        return;
+    }
+    PARK_PURGE_OWED.with(|owed| owed.set(true));
+}
+
+/// Whether a completed full still owes the park's purge.
+pub(super) fn park_purge_owed() -> bool {
+    PARK_PURGE_OWED.with(Cell::get)
+}
+
+/// The park's trim + forced purge (nobody is waiting): pays what a completed
+/// full owes and clears it.
+pub(super) fn park_trim_and_purge() {
+    PARK_PURGE_OWED.with(|owed| owed.set(false));
+    let _ = run_malloc_trim(GcProgressKind::NormalIncremental);
+    let _ = run_allocator_purge(true, true);
+}
+
+#[cfg(test)]
+pub(crate) fn clear_park_purge_owed_for_test() {
+    PARK_PURGE_OWED.with(|owed| owed.set(false));
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_park_purge_owed_sabotaged(sabotaged: bool) {
+    TEST_PARK_PURGE_OWED_SABOTAGED.with(|s| s.set(sabotaged));
 }
 
 #[cfg(test)]
@@ -62,33 +106,7 @@ fn record_test_malloc_trim_executed() {
     TEST_MALLOC_TRIM_EXECUTED.with(|calls| calls.set(calls.get().saturating_add(1)));
 }
 
-/// Purge the allocator the process ACTUALLY allocates through.
-///
-/// [`run_malloc_trim`] addresses glibc (`malloc_trim`) or the macOS malloc
-/// zones (`malloc_zone_pressure_relief`). Neither reaches mimalloc, which
-/// `lib.rs` installs as the `#[global_allocator]` on every 64-bit target — so
-/// on both production platforms the GC's hand-back step was trimming an
-/// allocator almost nothing in the process uses. Measured on the compiled
-/// claude-code TUI (Linux, idle): three explicit full collections each ran
-/// `malloc_trim(0)` in 16-23 us and moved RSS by 0 MB, while the same
-/// collection under `MIMALLOC_PURGE_DELAY=0` returned 318 MB. The collector
-/// was already freeing the memory; mimalloc was holding the pages.
-///
-/// `mi_collect` is the mimalloc equivalent. It runs at the same point as the
-/// trim (Reclaim, outside the atomic tail) and only for MAJOR collections.
-///
-/// `force` says whether the memory is owed back NOW. A full that somebody
-/// asked for (`gc()`, an emergency full, critical memory pressure, idle
-/// reclaim) passes `true`: `mi_collect(true)` decommits every free page at
-/// once. An ordinary full the heap's own growth started passes `false`:
-/// `mi_collect(false)` collects the heaps and runs the purges whose delay has
-/// expired, and the pages freed since then follow through mimalloc's own
-/// `purge_delay`. Forcing there decommitted, at every full, the pages the
-/// next allocation window faults straight back in (measured on an HTTP
-/// server with 23 fulls: 82 ms of reclaim pause and ~40k page faults).
-///
-/// Kill switch: `PERRY_GC_MALLOC_PURGE=0` (also `off`/`false`).
-thread_local! {
+crate::perry_thread_local! {
     /// A host's document restart (`perry_image_restart_v1`) owes one forced
     /// purge: the host collection that follows frees what the restart
     /// unhooked, and the end of that collection's post-trace returns every
@@ -103,17 +121,29 @@ pub(crate) fn owe_purge_after_restart() {
 }
 
 /// The host post-trace's half: purge if a restart owes it, then disarm.
+#[cfg(feature = "external-gc")]
 pub(crate) fn pay_restart_purge() {
     if RESTART_PURGE_OWED.with(|owed| owed.replace(false)) {
         let _ = run_allocator_purge(true, true);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-host-objects"))]
 pub(crate) fn restart_purge_owed() -> bool {
     RESTART_PURGE_OWED.with(Cell::get)
 }
 
+/// Purges the allocator the process actually allocates through: mimalloc
+/// (`mi_collect`), which `lib.rs` installs as the global allocator on every
+/// 64-bit target and which [`run_malloc_trim`] does not reach. Runs only for
+/// major collections, at Reclaim outside the atomic tail.
+///
+/// `force` says whether the memory is owed back now: a requested full (`gc()`,
+/// emergency, critical pressure, idle reclaim) decommits every free page; a
+/// growth-started full leaves recently freed pages to mimalloc's
+/// `purge_delay`, because the next allocation window faults them back in.
+///
+/// Kill switch: `PERRY_GC_MALLOC_PURGE=0` (also `off`/`false`).
 #[inline(never)]
 pub(super) fn run_allocator_purge(major: bool, force: bool) -> MallocTrimOutcome {
     if !major {

@@ -40,6 +40,7 @@ fn dark_mode_ir(target: Option<&str>) -> String {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )],

@@ -64,6 +64,7 @@ fn made_call(m: &mut Model, call: CallId, mk: u8, this: ThisArg, list: NodeId) -
         site: c.site,
         region: c.region,
         fwd_of: None,
+        top_recv: false,
     };
     match m.solver_call_keyed_id(call, (mk, 0, 0), None, cs) {
         Ok(id) | Err(id) => id,
@@ -130,6 +131,7 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
                     shape: 0,
                     enumerable: false,
                     kept: false,
+                    conv: false,
                     region: m.thrown,
                 },
             );
@@ -155,6 +157,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let region = m.thrown;
             for (on, what) in [(t, "Reflect.set"), (rv, "Reflect.set receiver")] {
                 let site = m.anon_post_site(what);
+                // DECISIONS 217: the runtime checks the key (`js_reflect_set`).
+                m.stores[site as usize].proto_checked = true;
                 m.cons(
                     on,
                     Cons::Store {

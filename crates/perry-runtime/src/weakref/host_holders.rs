@@ -118,7 +118,7 @@ pub(crate) unsafe fn clear_dead_slots(
         CLASS_ID_FINALIZATION_RECORD => {
             // The registry's own pass enqueues; a record only tombstones.
             let undefined = f64::from_bits(TAG_UNDEFINED);
-            process_finreg_record_after_mark(undefined, obj, undefined, &liveness, false);
+            process_finreg_record_after_mark(undefined, obj, &liveness, false);
         }
         _ => process_finreg_after_mark(obj, &liveness, true),
     }

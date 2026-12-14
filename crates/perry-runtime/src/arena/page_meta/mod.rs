@@ -1672,6 +1672,13 @@ pub(crate) fn old_pages_begin_gc_cycle() {
     OLD_GEN_RECLAIM_RETURNED_BYTES.with(|bytes| bytes.set(0));
 }
 
+/// R-MINOR-IN-CYCLE (TRIGFULL1): a minor inside an open budgeted full starts
+/// with a complete page-objects index like every collection, but leaves the
+/// reclaim counters to the full's sweep, which is still filling them.
+pub(crate) fn old_pages_begin_minor_in_open_full() {
+    flush_deferred_old_page_registrations();
+}
+
 pub(crate) fn old_pages_reset_sweep_accounting() {
     // #7624 READER (`OLD_GEN_PAGE_META`): closes the promote → sweep window
     // inside a full cycle. The per-object accounting that follows calls

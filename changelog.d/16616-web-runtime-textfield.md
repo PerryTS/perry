@@ -1,0 +1,1 @@
+`--target web-runtime` supports `TextField` and `stateBindTextfield`: edits reach bound states and the `onChange` callback, and state writes update the field. `SecureField` and `TextArea` are not supported.

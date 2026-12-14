@@ -165,6 +165,7 @@ pub(super) fn try_buffer_uint8array_statics(
                         args: vec![b],
                         type_args: vec![],
                         byte_offset: crate::lower::call_token(call),
+                        callee_text: None,
                     }));
                 }
                 _ => {} // Fall through to generic handling

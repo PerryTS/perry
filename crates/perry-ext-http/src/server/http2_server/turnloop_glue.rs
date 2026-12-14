@@ -159,6 +159,18 @@ pub(crate) fn mark_turnloop_session_ended(session_handle: i64) {
     }
 }
 
+/// An `allowHTTP1` handoff gave the session's socket to the HTTP/1 server.
+/// The session no longer resolves to it, so `server.close()` (which destroys
+/// its server's sessions) or `session.destroy()` cannot cut off the HTTP/1
+/// connection; Node creates no HTTP/2 session for such a connection at all.
+/// The session's `'close'` still follows the socket's.
+pub(crate) fn release_turnloop_session_socket(session_handle: i64) {
+    if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
+        session.socket_value = f64::from_bits(perry_ffi::JsValue::UNDEFINED.bits());
+        session.socket_incarnation = None;
+    }
+}
+
 /// The session's transport is gone: no frame reaches a wire again.
 pub(crate) fn detach_turnloop_session(session_handle: i64) {
     if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {

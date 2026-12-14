@@ -74,8 +74,8 @@ pub(crate) use turnloop_glue::{
     queue_turnloop_client_response, queue_turnloop_goaway, queue_turnloop_remote_settings,
     queue_turnloop_session_error, queue_turnloop_session_tls_error, queue_turnloop_stream_cancel,
     queue_turnloop_stream_error, queue_turnloop_stream_reset, register_turnloop_server_session,
-    register_turnloop_stream_handle, server_has_stream_listener, socket_of_session,
-    turnloop_conn_of_session, turnloop_target_of_stream,
+    register_turnloop_stream_handle, release_turnloop_session_socket, server_has_stream_listener,
+    socket_of_session, turnloop_conn_of_session, turnloop_target_of_stream,
 };
 
 pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingEvent>>> =

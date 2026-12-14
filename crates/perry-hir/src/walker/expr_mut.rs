@@ -12,10 +12,9 @@ where
     })
 }
 
-fn walk_expr_children_mut_level<F>(expr: &mut Expr, f: &mut F)
-where
-    F: FnMut(&mut Expr),
-{
+// `dyn` keeps one copy of this match: a generic `F` stamped out a ~10k-line
+// IR body per caller closure (207 in perry-codegen alone).
+fn walk_expr_children_mut_level(expr: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
     match expr {
         Expr::ScopedTemp { value, body, .. } => {
             f(value);
@@ -274,7 +273,6 @@ where
         | Expr::GetAsyncIterator(v)
         | Expr::ForOfToArray(v)
         | Expr::ForAwaitToArray(v)
-        | Expr::ObjectRest { object: v, .. }
         | Expr::ProxyRevoke(v)
         | Expr::ReflectOwnKeys(v)
         | Expr::ReflectGetPrototypeOf(v)
@@ -800,6 +798,16 @@ where
             f(b);
             f(c);
         }
+        Expr::ObjectRest {
+            object,
+            computed_keys,
+            ..
+        } => {
+            f(object);
+            for key in computed_keys {
+                f(key);
+            }
+        }
         Expr::ObjectGroupBy { items, key_fn } | Expr::MapGroupBy { items, key_fn } => {
             f(items);
             f(key_fn);
@@ -1209,6 +1217,10 @@ where
         } => {
             f(value);
             f(step_closure);
+        }
+        Expr::AsyncStepAdmitted { resumed, awaited } => {
+            f(resumed);
+            f(awaited);
         }
         Expr::AsyncStepDone {
             value,

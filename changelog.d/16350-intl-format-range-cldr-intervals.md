@@ -1,0 +1,1 @@
+`Intl.DateTimeFormat#formatRange` and `formatRangeToParts` use each locale's CLDR interval patterns (`01/01/1970 – 02/01/1970` in en-GB, `00:00–01:00 Uhr` in German) instead of the en-US ones, with the ICU source tags on every part (#16326).

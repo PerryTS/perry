@@ -1,0 +1,3 @@
+- **Regex linking.**
+  - A program with no regex literal that reaches `String.prototype.match`, `search` or `matchAll` indirectly (through a run-time key, `.call`/`.apply`, `super.match` or as a callback) now links the regex engine and matches, instead of answering `null` / `-1`; a route the compiler still misses aborts instead of answering "no match" (#16108).
+  - Importing a Node built-in that never compiles a pattern (`events`, `os`, `util`, `crypto`, `http`, `stream`, `zlib` and similar) no longer links the RegExp Unicode property tables on its own (#16109).

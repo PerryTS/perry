@@ -510,9 +510,9 @@ pub(crate) fn array_entry(method: &str, argc: usize) -> Option<String> {
 /// `families` is the set of builtin kinds whose intrinsic prototype holds
 /// `name` as that builtin (1 String, 2 Array, 4 Map, 8 Set, 16 Function,
 /// 32 a Buffer or `Uint8Array` byte cell).
-/// `js_bm_<name><argc>(site, recv, key, method_id, args…)` proves the
-/// receiver's kind and `Pristine` of its family and calls the body; any other
-/// receiver takes the universal dispatcher with the same operands.
+/// `js_bm_<name><argc>(site, recv, key, method_id, args…, callee_text)` proves
+/// the receiver's kind and `Pristine` of its family and calls the body; any
+/// other receiver takes the universal dispatcher with the same operands.
 pub(crate) const BUILTIN_METHODS: &[(&str, usize, u8)] = &[
     ("add", 1, 8),
     ("apply", 0, 16),
@@ -668,7 +668,8 @@ pub(crate) fn builtin_method_families(method: &str) -> u8 {
         .fold(0, |acc, (_, _, f)| acc | f)
 }
 
-/// Declare every checked entry: `double (double recv, double × argc)`.
+/// Declare every checked entry: `double (i64 site, double recv, i64 key,
+/// i64 method_id, double × argc, ptr callee_text)`.
 pub(crate) fn declare_entries(module: &mut crate::module::LlModule) {
     use crate::types::DOUBLE;
     for (method, argc, _) in BUILTIN_METHODS {
@@ -679,6 +680,7 @@ pub(crate) fn declare_entries(module: &mut crate::module::LlModule) {
             crate::types::I64,
         ];
         params.extend(std::iter::repeat_n(DOUBLE, *argc));
+        params.push(crate::types::PTR);
         module.declare_function(&format!("js_bm_{method}{argc}"), DOUBLE, &params);
     }
     for (prefix, table) in [

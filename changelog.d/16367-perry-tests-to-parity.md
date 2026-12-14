@@ -1,0 +1,1 @@
+Perry integration tests that only compared program output with Node now live as parity cases under `tests/parity/`, and the tests that stay in Rust share one `compile_and_run` helper (`crates/perry/tests/support/program.rs`).

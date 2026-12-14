@@ -118,6 +118,7 @@ fn call_m() -> Stmt {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 

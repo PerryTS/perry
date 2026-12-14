@@ -39,6 +39,7 @@ pub(crate) mod builder_fold;
 mod context;
 mod context_new;
 pub(crate) use context::perry_ui_factory_returns_handle;
+mod call_site_text;
 pub(crate) mod class_capture_scope;
 pub(crate) mod expr_assign;
 mod expr_call;
@@ -81,7 +82,10 @@ pub(crate) fn native_host_constructs(ctx: &LoweringContext, callee: &swc_ecma_as
 
 /// `new <callee>` builds a host Web object with no Perry brand
 /// ([`native_host::host_builds_web_object`]); never without a native host.
-pub(crate) fn native_host_builds_web_object(ctx: &LoweringContext, callee: &swc_ecma_ast::Expr) -> bool {
+pub(crate) fn native_host_builds_web_object(
+    ctx: &LoweringContext,
+    callee: &swc_ecma_ast::Expr,
+) -> bool {
     #[cfg(feature = "native-frontend-host")]
     {
         native_host::host_builds_web_object(ctx, expr_new::peel_new_callee(callee))
@@ -106,9 +110,9 @@ mod unimpl_hints;
 pub(crate) use stmt::*;
 mod for_head;
 pub(crate) use for_head::{
-    for_head_binding_stmts, guard_for_in_body, map_entry_pair, map_index_fast_path_head,
-    map_set_delete_safe_for_of, predefine_for_head, resolve_for_of_iterable_type,
-    rewrite_collection_view_for_of,
+    for_await_head_binding_stmts, for_head_binding_stmts, guard_for_in_body, map_entry_pair,
+    map_index_fast_path_head, map_set_delete_safe_for_of, predefine_for_head,
+    resolve_for_of_iterable_type, rewrite_collection_view_for_of,
 };
 pub(crate) mod for_of_guard;
 pub(crate) use for_of_guard::{lower_body_literal_for_of, lower_stmt_for_of};
@@ -153,7 +157,7 @@ mod jump_targets;
 pub(crate) use jump_targets::{jump_frame_kind, label_lowered_loop, JumpFrameKind};
 mod lowering_context;
 pub(crate) use lowering_context::{
-    LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
+    DeferredNamedImport, LoweringContext, MixinFn, PrivKind, PrivMember, PrivateScope, WithEnvFrame,
 };
 
 mod locals;
@@ -169,6 +173,7 @@ pub(crate) use array_fold::{
     is_known_object_prototype_method, is_known_string_prototype_method, try_fold_array_method_call,
 };
 
+pub mod class_tdz;
 mod lower_module_fn;
 mod module_assigned_bindings;
 mod module_strict;
@@ -200,12 +205,12 @@ pub(crate) use crate::lower_types::*;
 mod builtin_proto_alias_tests;
 #[cfg(test)]
 mod bun_sql_tests;
-#[cfg(all(test, not(feature = "native-frontend-host")))]
-mod url_brand_default_tests;
 #[cfg(test)]
 mod collection_view_tests;
 #[cfg(test)]
 mod compound_assign_temp_type_tests;
+#[cfg(test)]
+mod error_cause_literal_tests;
 #[cfg(test)]
 mod for_multi_decl_tests;
 #[cfg(test)]
@@ -217,10 +222,14 @@ mod proxy_binding_tests;
 #[cfg(test)]
 mod reflect_metadata_install_tests;
 #[cfg(test)]
+mod shim_named_import_tests;
+#[cfg(test)]
 mod suspending_spread_tests;
 #[cfg(test)]
 mod tests;
 mod this_field_loop_tests;
+#[cfg(all(test, not(feature = "native-frontend-host")))]
+mod url_brand_default_tests;
 
 #[cfg(test)]
 mod iterator_step_tests;

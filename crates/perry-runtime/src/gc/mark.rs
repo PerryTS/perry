@@ -109,13 +109,30 @@ crate::perry_thread_local! {
 /// walks only the blocks the words land in.
 pub(crate) struct ValidPointerSet {
     _membership_is_the_classifier: (),
+    /// This cycle is a minor that sweeps the malloc-tracked objects: one it
+    /// leaves unmarked is freed by it (`oldgen::malloc_sweep_frees`), so weak
+    /// references to it are cleared with it. A full judges malloc objects by
+    /// their mark bit already.
+    malloc_swept: bool,
 }
 
 impl ValidPointerSet {
     pub(super) fn new() -> Self {
+        Self::for_cycle(false)
+    }
+
+    /// The membership oracle of a cycle whose sweep frees unmarked malloc
+    /// objects when `malloc_swept`.
+    pub(super) fn for_cycle(malloc_swept: bool) -> Self {
         Self {
             _membership_is_the_classifier: (),
+            malloc_swept,
         }
+    }
+
+    #[inline]
+    pub(crate) fn sweeps_malloc(&self) -> bool {
+        self.malloc_swept
     }
 
     #[inline]
@@ -303,11 +320,6 @@ pub(super) fn mark_conservative_words(
         retained += 1;
     }
     retained
-}
-
-/// Stable address of the existing thread-local queue, including across `take`.
-pub(crate) fn mark_seed_queue_address() -> *mut std::ffi::c_void {
-    MARK_SEEDS.with(|cell| cell.get().cast())
 }
 
 pub(super) fn push_mark_seed(header: *mut GcHeader) {

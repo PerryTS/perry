@@ -84,6 +84,7 @@ fn ir_opts() -> CompileOptions {
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
         imported_func_rest_and_arguments: std::collections::HashSet::new(),
+        imported_func_receivers: std::collections::HashMap::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -112,6 +113,8 @@ fn ir_opts() -> CompileOptions {
         module_deferred_init_deps: Vec::new(),
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
+        performance_now_is_clock: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -275,6 +278,7 @@ fn walk_module(recurse: bool) -> Module {
                 }],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             })],
             else_branch: None,
         });
@@ -325,6 +329,7 @@ fn walk_module(recurse: bool) -> Module {
         args: vec![Expr::Number(8.0)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     m
@@ -390,6 +395,7 @@ fn indirect_closure_module(site_count: u32, call_in_loop: bool) -> Module {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     });
     if call_in_loop {
         m.init.push(Stmt::While {
@@ -470,6 +476,7 @@ fn the_hot_cache_read_is_marked_gc_leaf_in_bodies_without_root_slots() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )],

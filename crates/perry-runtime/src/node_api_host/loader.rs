@@ -106,16 +106,23 @@ mod legacy_storage {
             cell.value_addr()
         })
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value> = crate::tls_hot::HotKey::new(
-        crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::LEGACY_CAPTURE@",
-            line!(),
-            ":",
-            column!()
-        )),
-        crate::native_finalizer_hook::resolve_legacy_storage,
-    );
+    /// This key's resolver: the hook slot the installer fills.
+    pub(super) enum Resolve {}
+    impl crate::tls_hot::HotResolve for Resolve {
+        fn resolve(idx: u32) -> Result<*mut u8, crate::tls_hot::AccessError> {
+            crate::native_finalizer_hook::resolve_legacy_storage(idx)
+        }
+    }
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::LEGACY_CAPTURE@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use legacy_storage::KEY as LEGACY_CAPTURE;
 

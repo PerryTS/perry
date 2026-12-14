@@ -67,6 +67,7 @@ pub(crate) fn empty_module() -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
     }
 }
 
@@ -138,6 +139,7 @@ pub(crate) fn state_method_call(state_id: u32, method: &str, args: Vec<Expr>) ->
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

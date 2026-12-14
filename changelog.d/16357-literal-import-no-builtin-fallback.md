@@ -1,0 +1,1 @@
+- Perf: a dynamic `import()` of a string literal that resolved to a compiled module no longer links the builtin-module fallback (vm, eval, the parser, worker_threads) when the program cannot register loader hooks; a CLI with one such import is about 3 MB smaller.

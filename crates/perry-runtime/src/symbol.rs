@@ -307,7 +307,7 @@ fn well_known_symbol_slow(short_name: &str) -> *mut SymbolHeader {
         magic: SYMBOL_MAGIC,
         registered: perry_abi::SYMBOL_WELL_KNOWN,
         description: std::ptr::null_mut(),
-        id: next_id(),
+        id: well_known_symbol_id(short_name),
     });
     if crate::hot_diag::receiver_repr_on() {
         crate::hot_diag::receiver_repr_note_constructed(
@@ -609,6 +609,21 @@ fn next_id() -> u64 {
     crate::codegen_abi::symbol_identity(NEXT_SYMBOL_ID.fetch_add(1, Ordering::Relaxed))
 }
 
+/// The fixed identity of well-known symbol `short_name`: image ordinal
+/// `IMAGE_SYMBOL_ORDINAL_BASE + number`, the identity the realm image gives
+/// its `@@name` cell. Every agent and every build agrees on it, so the hash
+/// of a well-known symbol key (its id) is a build-time constant and a chain
+/// table can place it statically. A name outside the table (test fixtures)
+/// takes a dynamic ordinal.
+pub(crate) fn well_known_symbol_id(short_name: &str) -> u64 {
+    match perry_abi::well_known_symbol_number(short_name) {
+        Some(number) => {
+            perry_abi::symbol_identity(perry_abi::IMAGE_SYMBOL_ORDINAL_BASE + u64::from(number))
+        }
+        None => next_id(),
+    }
+}
+
 /// Recover creation order for the defensive own-symbol enumeration fallback.
 /// The mix is invertible, so it loses no identity; image symbols rank first.
 fn creation_order(id: u64) -> u64 {
@@ -648,10 +663,10 @@ pub(crate) unsafe fn alloc_symbol(
             id: next_id(),
         },
     );
-    crate::gc::runtime_store_gc_heap_word_slot(
+    crate::gc::runtime_store_gc_ptr_slot(
         ptr as usize,
         std::ptr::addr_of_mut!((*ptr).description) as usize,
-        description as u64,
+        description as usize,
     );
     ptr
 }
@@ -786,11 +801,11 @@ pub(crate) fn store_class_static_symbol_root(class_id: u32, sym_key: usize, valu
 }
 
 /// Is the raw word `addr` a cell of the process immortal symbol space
-/// ([`space::holds`]: range and cell stride, no read)? For the snapshot
-/// census key-name rule, which names a persistent symbol by what it is
-/// (kind and description), never by its cell address: cells are bump
-/// allocated in creation order, so an address is a creation ordinal.
-#[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
+/// ([`space::holds`]: range and cell stride, no read)? For the weak target
+/// rule (`weakref::weak_target_is_immortal`: such a cell is never cleared),
+/// and for the snapshot census key-name rule, which names a persistent symbol
+/// by what it is (kind and description), never by its cell address: cells are
+/// bump allocated in creation order, so an address is a creation ordinal.
 #[inline(always)]
 pub(crate) fn in_symbol_space(addr: usize) -> bool {
     space::holds(addr)

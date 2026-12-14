@@ -19,6 +19,7 @@ crate-type = ["rlib", "staticlib"]
 [target.'cfg(target_os = "windows")'.dependencies]
 perry-ui-windows = { path = "../perry-ui-windows", default-features = false }
 perry-ffi.workspace = true
+perry-ui = { path = "../perry-ui" }
 perry-runtime = { path = "../perry-runtime", default-features = false, features = ["stdlib"] }
 perry-base64.workspace = true
 libc.workspace = true

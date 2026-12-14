@@ -1,0 +1,1 @@
+- Binary size: diagnostics follow a run-time key read of process, performance.now() alone links the clock, zstd without the legacy pre-1.0 decoders (Freehand -337 KB) (#16640).

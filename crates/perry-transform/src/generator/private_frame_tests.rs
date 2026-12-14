@@ -38,6 +38,7 @@ fn fixture(ty: Type) -> Module {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
         Stmt::Expr(runtime(
@@ -99,6 +100,7 @@ fn private_frame_unknown_effect_and_target_keep_standalone_record() {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         },
         Expr::PropertySet {
             object: Box::new(Expr::FuncRef(0)),
@@ -229,6 +231,7 @@ fn private_frame_terminal_logging_cannot_hide_observable_getters() {
         }],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
     super::super::transform_generators(&mut m);
     assert!(
@@ -284,6 +287,7 @@ fn private_frame_logging_requires_primitive_writes_not_a_number_annotation() {
             args: vec![Expr::LocalGet(20)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }));
         super::super::transform_generators(&mut m);
         assert_eq!(
@@ -348,6 +352,7 @@ fn nested_argument_fixture(escapes: bool) -> Module {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }];
     m
 }

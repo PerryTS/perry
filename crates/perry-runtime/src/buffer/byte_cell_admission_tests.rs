@@ -146,15 +146,12 @@ fn words_are_classified_by_tag_before_the_admission() {
     let _buf = scope.root_raw_mut_ptr(buf);
     let addr = buf as usize;
     let tagged = crate::value::js_nanbox_pointer(addr as i64).to_bits();
-    assert_eq!(
-        super::header::byte_cell_of_word(tagged),
-        Some((addr, GC_TYPE_BUFFER))
-    );
-    assert_eq!(
-        super::header::byte_cell_of_word(addr as u64),
-        Some((addr, GC_TYPE_BUFFER))
-    );
-    assert_eq!(super::header::byte_cell_of_word(3.0f64.to_bits()), None);
+    let of_word = |bits: u64| {
+        super::header::ByteCell::of_word(bits).map(|cell| (cell.addr(), cell.obj_type()))
+    };
+    assert_eq!(of_word(tagged), Some((addr, GC_TYPE_BUFFER)));
+    assert_eq!(of_word(addr as u64), Some((addr, GC_TYPE_BUFFER)));
+    assert_eq!(of_word(3.0f64.to_bits()), None);
     let denormal = 1e-310f64.to_bits();
     assert_eq!(
         denormal >> 48,

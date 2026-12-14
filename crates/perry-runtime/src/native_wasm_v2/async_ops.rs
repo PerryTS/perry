@@ -89,17 +89,14 @@ unsafe fn continuation(owner: f64, source: f64, imports: f64, id: u8, stream: bo
         4,
     ));
     for (i, value) in values.iter().enumerate() {
-        crate::closure::js_closure_set_capture_f64(
-            callback.get_raw_mut_ptr(),
-            i as u32,
-            value.get_nanbox_f64(),
-        )
+        let capture = value.get_nanbox_f64();
+        callback.with_mut_ptr(|c| crate::closure::js_closure_set_capture_f64(c, i as u32, capture))
     }
-    crate::closure::closure_set_static_prototype(
-        callback.get_raw_mut_ptr::<ClosureHeader>() as usize,
-        prototype(values[0].get_nanbox_f64(), 1).to_bits(),
-    );
-    boxed(callback.get_raw_mut_ptr::<ClosureHeader>())
+    let proto_bits = prototype(values[0].get_nanbox_f64(), 1).to_bits();
+    callback.with_mut_ptr::<ClosureHeader, _>(|c| {
+        crate::closure::closure_set_static_prototype(c as usize, proto_bits)
+    });
+    callback.with_const_ptr::<ClosureHeader, _>(boxed)
 }
 unsafe fn then(source: f64, callback: f64, owner: f64) -> f64 {
     let scope = RuntimeHandleScope::new();
@@ -126,9 +123,8 @@ unsafe fn copy_source(source: f64) -> f64 {
         crate::typedarray::KIND_UINT8,
         bytes.len() as u32,
     ));
-    let array = scope.root_nanbox_f64(boxed(
-        array.get_raw_mut_ptr::<crate::buffer::BufferHeader>(),
-    ));
+    let array =
+        scope.root_nanbox_f64(array.with_const_ptr::<crate::buffer::BufferHeader, _>(boxed));
     crate::buffer::bytes::no_gc(|token| {
         crate::buffer::bytes::bytes_mut(array.get_nanbox_f64(), token)
             .expect("fresh owned byte copy")
@@ -194,10 +190,9 @@ extern "C" fn work(closure: *const ClosureHeader, _this: JsThis, body: f64) -> f
         let body = scope.root_nanbox_f64(body);
         let values: Vec<_> = (0..4)
             .map(|i| {
-                scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(
-                    closure.get_raw_const_ptr(),
-                    i,
-                ))
+                scope.root_nanbox_f64(
+                    closure.with_const_ptr(|c| crate::closure::js_closure_get_capture_f64(c, i)),
+                )
             })
             .collect();
         let owner = values[0].get_nanbox_f64();
@@ -227,7 +222,7 @@ extern "C" fn work(closure: *const ClosureHeader, _this: JsThis, body: f64) -> f
             return instance.get_nanbox_f64();
         }
         let result = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let result = scope.root_nanbox_f64(boxed(result.get_raw_mut_ptr::<crate::ObjectHeader>()));
+        let result = scope.root_nanbox_f64(result.with_const_ptr::<crate::ObjectHeader, _>(boxed));
         crate::object::js_object_set_prototype_of(result.get_nanbox_f64(), prototype(owner, 0));
         define(
             result.get_nanbox_f64(),
@@ -255,10 +250,9 @@ extern "C" fn response(closure: *const ClosureHeader, _this: JsThis, response: f
         let response = scope.root_nanbox_f64(response);
         let values: Vec<_> = (0..4)
             .map(|i| {
-                scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(
-                    closure.get_raw_const_ptr(),
-                    i,
-                ))
+                scope.root_nanbox_f64(
+                    closure.with_const_ptr(|c| crate::closure::js_closure_get_capture_f64(c, i)),
+                )
             })
             .collect();
         let pointer = RESPONSE_CONSUMER.load(Ordering::Acquire);

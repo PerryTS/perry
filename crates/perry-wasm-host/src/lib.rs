@@ -62,6 +62,20 @@ struct ModuleInner {
     module: Module,
     diagnostic_id: u64,
     byte_len: usize,
+    /// The index of each export in the index space of its external kind, in
+    /// export order. Two exports of one kind name the same external exactly
+    /// when their indices are equal.
+    export_indices: Box<[usize]>,
+    /// The export names in binary order: wasmi lists exports sorted by name.
+    export_names: Box<[Box<str>]>,
+}
+
+impl ModuleInner {
+    /// The `index`th export in binary order.
+    fn export_nth(&self, index: usize) -> Option<wasmi::ExportType<'_>> {
+        let name = self.export_names.get(index)?;
+        self.module.exports().find(|export| export.name() == &**name)
+    }
 }
 
 static NEXT_MODULE_ID: AtomicU64 = AtomicU64::new(1);
@@ -117,11 +131,6 @@ struct InstanceInner {
     exports: Vec<CachedExport>,
     /// `export name -> index into `exports``.
     export_handles: HashMap<String, usize>,
-    /// The exported linear memory, resolved once. The embedder re-reads its
-    /// span after every call to notice a `memory.grow`, so a by-name
-    /// `get_memory` there would put a string lookup back on the hot path
-    /// (#9611).
-    memory: Option<wasmi::Memory>,
     import_context: Arc<AtomicU64>,
     exit_code: Arc<AtomicI64>,
 }
@@ -335,17 +344,40 @@ pub fn validate(bytes: &[u8]) -> bool {
     with_host_runtime(|runtime| Module::new(runtime.engine, bytes).is_ok()).unwrap_or(false)
 }
 
+/// The export section's external indices. wasmi's `ExportType` carries only
+/// the name and type, and an external's identity is its index.
+fn export_order(bytes: &[u8]) -> Result<(Box<[usize]>, Box<[Box<str>]>), WasmHostError> {
+    let compile_error =
+        |error: wasmparser::BinaryReaderError| WasmHostError::Compile(error.to_string());
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let wasmparser::Payload::ExportSection(exports) = payload.map_err(compile_error)? {
+            let mut indices = Vec::new();
+            let mut names = Vec::new();
+            for export in exports {
+                let export = export.map_err(compile_error)?;
+                indices.push(export.index as usize);
+                names.push(Box::<str>::from(export.name));
+            }
+            return Ok((indices.into(), names.into()));
+        }
+    }
+    Ok((Box::default(), Box::default()))
+}
+
 /// Compile bytes to a module. No imports resolved at this stage.
 pub fn compile(bytes: &[u8]) -> Result<WasmModuleHandle, WasmHostError> {
     with_host_runtime(|runtime| {
         let engine = runtime.engine.clone();
         let module =
             Module::new(&engine, bytes).map_err(|e| WasmHostError::Compile(e.to_string()))?;
+        let (export_indices, export_names) = export_order(bytes)?;
         let inner = Arc::new(ModuleInner {
             engine,
             module,
             diagnostic_id: NEXT_MODULE_ID.fetch_add(1, Ordering::Relaxed),
             byte_len: bytes.len(),
+            export_indices,
+            export_names,
         });
         trace_module(&inner, "compiled");
         Ok(WasmModuleHandle(inner))
@@ -530,13 +562,12 @@ fn instantiate_with_import_callbacks(
             )
             .map_err(|e| WasmHostError::Link(e.to_string()))?;
     }
-    let (store, instance, memory) = with_host_runtime(|runtime| {
+    let (store, instance) = with_host_runtime(|runtime| {
         let store = &mut runtime.store;
         let instance = linker
             .instantiate_and_start(&mut *store, &module.0.module)
             .map_err(|e| WasmHostError::Link(e.to_string()))?;
-        let memory = instance.get_memory(&*store, "memory");
-        Ok((host_runtime::host_store_ptr(), instance, memory))
+        Ok((host_runtime::host_store_ptr(), instance))
     })
     .unwrap_or_else(|| Err(WasmHostError::Link("host runtime is already in use".into())))?;
     trace_module(&module.0, "instantiated");
@@ -547,7 +578,6 @@ fn instantiate_with_import_callbacks(
             _module: module.clone(),
             exports: Vec::new(),
             export_handles: HashMap::new(),
-            memory,
             import_context,
             exit_code,
         }),
@@ -843,7 +873,7 @@ pub extern "C" fn perry_wasm_host_module_export_at(
         return 0;
     }
     let module = unsafe { &*module };
-    let Some(export) = module.0.module.exports().nth(index) else {
+    let Some(export) = module.0.export_nth(index) else {
         return 0;
     };
     let name = export.name();
@@ -875,6 +905,25 @@ fn val_from_kind_bits(kind: u8, bits: u64) -> Val {
     }
 }
 
+/// The index of export `index` in the index space of its external kind, so an
+/// embedder can give one external one identity however many names it has.
+/// `usize::MAX` denotes an invalid module/index.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_wasm_host_module_export_index(
+    module: *mut WasmModuleHandle,
+    index: usize,
+) -> usize {
+    let Some(module) = (unsafe { module.as_ref() }) else {
+        return usize::MAX;
+    };
+    module
+        .0
+        .export_indices
+        .get(index)
+        .copied()
+        .unwrap_or(usize::MAX)
+}
+
 /// Return the declared parameter count for a function export. `usize::MAX`
 /// denotes either a non-function export or an invalid module/index.
 #[unsafe(no_mangle)]
@@ -885,7 +934,7 @@ pub extern "C" fn perry_wasm_host_module_export_func_arity(
     let Some(module) = (unsafe { module.as_ref() }) else {
         return usize::MAX;
     };
-    let Some(export) = module.0.module.exports().nth(index) else {
+    let Some(export) = module.0.export_nth(index) else {
         return usize::MAX;
     };
     match export.ty() {
@@ -1068,102 +1117,6 @@ pub extern "C" fn perry_wasm_host_extern_drop(handle: *mut c_void) {
 }
 
 mod externals;
-
-/// Return the byte length of the exported `memory`, or zero when absent.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_wasm_host_instance_memory_len(inst: *mut WasmInstanceHandle) -> usize {
-    let Some(inst) = (unsafe { inst.as_ref() }) else {
-        return 0;
-    };
-    inst.inner
-        .instance
-        .get_memory(inst.store(), "memory")
-        .map(|memory| memory.data_size(inst.store()))
-        .unwrap_or(0)
-}
-
-/// Return the base pointer and byte length of the exported `memory`, i.e. the
-/// live wasmi linear memory itself rather than a copy of it (#9611).
-///
-/// The embedder publishes this span as the bytes of the JavaScript-visible
-/// `WebAssembly.Memory.prototype.buffer`, so a JS write lands in wasm memory
-/// and a wasm write is visible to JS with no copying on either side. The span
-/// is only valid until the instance next executes `memory.grow`, which
-/// reallocates wasmi's backing store: callers must re-read it at every point
-/// where wasm could have grown the memory since (see
-/// `perry-runtime`'s `rebind_active_wasm_memories`).
-///
-/// Takes a SHARED borrow of the instance, so it is safe to call from inside an
-/// imported function while wasmi still has the `Store` borrowed for the
-/// enclosing call — the same re-entrancy the table accessors rely on. Only
-/// MUTATING re-entry has to be deferred (see `ACTIVE_INSTANCE_TABLES`).
-///
-/// Returns null with `*out_len == 0` when the instance exports no memory.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_wasm_host_instance_memory_span(
-    inst: *mut WasmInstanceHandle,
-    out_len: *mut usize,
-) -> *mut u8 {
-    if !out_len.is_null() {
-        unsafe { *out_len = 0 };
-    }
-    let Some(inst) = (unsafe { inst.as_ref() }) else {
-        return std::ptr::null_mut();
-    };
-    let Some(memory) = inst.inner.memory else {
-        return std::ptr::null_mut();
-    };
-    if !out_len.is_null() {
-        unsafe { *out_len = memory.data_size(inst.store()) };
-    }
-    memory.data_ptr(inst.store())
-}
-
-/// Copy the exported `memory` into caller-provided storage.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_wasm_host_instance_memory_copy(
-    inst: *mut WasmInstanceHandle,
-    out: *mut u8,
-    len: usize,
-) -> usize {
-    if out.is_null() {
-        return 0;
-    }
-    let Some(inst) = (unsafe { inst.as_ref() }) else {
-        return 0;
-    };
-    let Some(memory) = inst.inner.instance.get_memory(inst.store(), "memory") else {
-        return 0;
-    };
-    let data = memory.data(inst.store());
-    let copied = data.len().min(len);
-    unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), out, copied) };
-    copied
-}
-
-/// Copy caller-provided bytes into the exported `memory`. This keeps the
-/// wasmi allocation coherent with writes made through the JavaScript-facing
-/// `memory.buffer` between exported function calls.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_wasm_host_instance_memory_write(
-    inst: *mut WasmInstanceHandle,
-    data: *const u8,
-    len: usize,
-) -> usize {
-    if data.is_null() {
-        return 0;
-    }
-    let Some(inst) = (unsafe { inst.as_mut() }) else {
-        return 0;
-    };
-    let Some(memory) = inst.inner.instance.get_memory(inst.store(), "memory") else {
-        return 0;
-    };
-    let target = memory.data_mut(inst.store_mut());
-    let copied = target.len().min(len);
-    unsafe { std::ptr::copy_nonoverlapping(data, target.as_mut_ptr(), copied) };
-    copied
-}
 
 // The unit tests link no runtime to register with.
 #[cfg(not(test))]
@@ -1452,9 +1405,53 @@ mod tests {
     ];
 
     pub(super) fn memory_span(inst: &mut WasmInstanceHandle) -> (*mut u8, usize) {
+        export_span(inst, b"memory")
+    }
+
+    /// The live span of the memory exported as `name`.
+    pub(super) fn export_span(inst: *mut WasmInstanceHandle, name: &[u8]) -> (*mut u8, usize) {
+        let external = externals::perry_wasm_host_instance_export_extern(
+            inst,
+            name.as_ptr().cast(),
+            name.len(),
+        );
         let mut len = 0usize;
-        let ptr = perry_wasm_host_instance_memory_span(inst, &mut len);
+        let ptr = externals::perry_wasm_host_memory_span(external, &mut len);
+        perry_wasm_host_extern_drop(external);
         (ptr, len)
+    }
+
+    /// Emscripten minifies export names: a memory is found by its kind, under
+    /// whatever names the module gives it, and its index is its identity.
+    #[test]
+    fn memory_exports_keep_their_names_and_their_index() {
+        let bytes = wat::parse_str(
+            r#"(module
+                 (import "env" "m" (memory 1))
+                 (func (export "f"))
+                 (global (export "g") i32 (i32.const 0))
+                 (export "v" (memory 0))
+                 (export "w" (memory 0)))"#,
+        )
+        .expect("wat");
+        let mut module = compile(&bytes).expect("compile");
+        let index = |module: &mut WasmModuleHandle, export| {
+            perry_wasm_host_module_export_index(module, export)
+        };
+        assert_eq!(
+            [0, 1, 2, 3, 4].map(|export| index(&mut module, export)),
+            [0, 0, 0, 0, usize::MAX]
+        );
+
+        let bytes = wat::parse_str(r#"(module (memory (export "v") 2))"#).expect("wat");
+        let module = compile(&bytes).expect("compile");
+        let mut inst = instantiate(&module).expect("instantiate");
+        let (ptr, len) = export_span(&mut inst, b"v");
+        assert!(!ptr.is_null());
+        assert_eq!(len, 2 * 65536);
+        let (ptr, len) = export_span(&mut inst, b"memory");
+        assert!(ptr.is_null());
+        assert_eq!(len, 0);
     }
 
     /// #9611: the span handed to the embedder IS wasmi's linear memory, not a
@@ -1490,12 +1487,16 @@ mod tests {
         let mut inst = instantiate(&module).expect("instantiate");
         call_export(&mut inst, "store", &[WasmVal::I32(5), WasmVal::I32(65)]).expect("store");
         let (_, before) = memory_span(&mut inst);
+        let growths = host_runtime::memory_growths();
+        call_export(&mut inst, "load", &[WasmVal::I32(5)]).expect("load");
+        assert_eq!(growths, host_runtime::memory_growths());
 
         assert_eq!(
             call_export(&mut inst, "grow", &[WasmVal::I32(1)]).expect("grow"),
             vec![WasmVal::I32(1)],
             "memory.grow returns the previous size in pages"
         );
+        assert_ne!(growths, host_runtime::memory_growths());
 
         let (ptr, after) = memory_span(&mut inst);
         assert_eq!(before, 65536);
@@ -1536,8 +1537,7 @@ mod tests {
             assert_eq!(result_count, 1);
             let offset = *arg_bits as u32 as usize;
             let inst = context as *mut WasmInstanceHandle;
-            let mut len = 0usize;
-            let ptr = perry_wasm_host_instance_memory_span(inst, &mut len);
+            let (ptr, len) = export_span(inst, b"memory");
             assert!(!ptr.is_null());
             assert_eq!(len, 131072, "the re-read span sees the grow that just ran");
             assert!(offset < len, "the grown tail is inside the re-read span");
@@ -1718,23 +1718,16 @@ mod tests {
         let module = compile(LIVE_MEMORY_MULTI_WASM).expect("compile");
         let mut inst = instantiate(&module).expect("instantiate");
 
-        let input = [42u8];
-        assert_eq!(
-            perry_wasm_host_instance_memory_write(&mut inst, input.as_ptr(), input.len()),
-            1
-        );
+        let (ptr, len) = memory_span(&mut inst);
+        assert_eq!(len, 65536);
+        unsafe { *ptr = 42 };
         assert_eq!(
             call_export(&mut inst, "load", &[]).expect("load"),
             vec![WasmVal::I32(42)]
         );
 
         call_export(&mut inst, "store", &[WasmVal::I32(99)]).expect("store");
-        let mut output = [0u8];
-        assert_eq!(
-            perry_wasm_host_instance_memory_copy(&mut inst, output.as_mut_ptr(), output.len()),
-            1
-        );
-        assert_eq!(output, [99]);
+        assert_eq!(unsafe { *ptr }, 99);
 
         assert_eq!(
             call_export(&mut inst, "pair", &[WasmVal::I32(3)]).expect("pair"),

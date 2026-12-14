@@ -99,6 +99,7 @@ pub(super) fn borrowed_call_folds(
         args: args.iter().skip(1).cloned().collect(),
         type_args: Vec::new(),
         byte_offset: crate::lower::call_token(call),
+        callee_text: None,
     };
     if let Some(this_arg) = args.first() {
         fast = Expr::Sequence(vec![this_arg.clone(), fast]);

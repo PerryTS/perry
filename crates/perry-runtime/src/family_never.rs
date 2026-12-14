@@ -92,6 +92,18 @@ pub(crate) fn byte_cells_not_installed() -> ! {
     never("typedarray", "a typed-array operation is reached")
 }
 
+/// The empty-slot arm of a Temporal operation the always-linked runtime
+/// reaches (`Date.prototype.toTemporalInstant`, the method tower and the
+/// prototypes of a Temporal value): under a claim it aborts instead of
+/// answering what a build without the feature answers.
+#[cold]
+#[inline(never)]
+pub(crate) fn temporal_not_installed() {
+    if NEVER.load(Relaxed) & TEMPORAL != 0 {
+        never("temporal", "a Temporal operation is reached");
+    }
+}
+
 /// The never arm: the program reached a family its compile left out.
 #[cold]
 #[inline(never)]

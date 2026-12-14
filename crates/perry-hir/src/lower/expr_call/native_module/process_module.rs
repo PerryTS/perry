@@ -47,6 +47,7 @@ pub(super) fn try_process_module_methods(
                         args,
                         type_args: vec![],
                         byte_offset: crate::lower::member_token(member),
+                        callee_text: None,
                     }));
                 }
                 "uptime" => return Ok(Ok(Expr::ProcessUptime)),
@@ -385,36 +386,12 @@ pub(super) fn try_process_module_methods(
                     }));
                 }
                 _ => {
-                    let hint = unimpl_hints::module_member_hint("process", method_name)
-                        .map(|h| format!(" {h}"))
-                        .unwrap_or_default();
-                    let msg = format!(
-                        "`process.{}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
-                         or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){}",
-                        method_name, hint,
-                    );
-                    // #5245: default → throw-on-reach + notice; strict
-                    // (`perry.strict` / `--strict-unimplemented`) → hard
-                    // #463 refusal. Tree-shake deferral handled inside.
-                    let api = format!("process.{method_name}");
-                    let location = crate::eval_classifier::location_string(
-                        &ctx.source_file_path,
-                        member.span.lo.0,
-                    );
-                    match crate::check_unimplemented_api(&msg, &api, &location, member.span.lo.0) {
-                        crate::UnimplementedDecision::Refuse => {
-                            crate::lower_bail!(member.span, "{}", msg);
-                        }
-                        crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
-                            return Ok(Ok(
-                                super::super::super::const_fold_fn::synth_deferred_throw_value(
-                                    ctx,
-                                    &runtime_msg,
-                                    member.span,
-                                )?,
-                            ));
-                        }
-                    }
+                    return Ok(Ok(unimpl_hints::gate_unimplemented_member(
+                        ctx,
+                        "process",
+                        method_name,
+                        member.span,
+                    )?));
                 }
             }
         }

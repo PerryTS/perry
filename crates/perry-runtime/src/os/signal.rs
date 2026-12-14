@@ -8,7 +8,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicI32;
 #[cfg(unix)]
 use std::sync::atomic::AtomicU64;
-#[cfg(any(unix, windows, all(target_os = "wasi", target_env = "p1")))]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
@@ -1224,9 +1223,8 @@ fn kill_errno_code(errno: i32) -> &'static str {
 
 /// Throw the Node-shaped `process.kill` failure: an `Error` whose message is
 /// `kill <CODE>` with `.code = <CODE>` and `.syscall = "kill"`. Shared by the
-/// Unix (errno-derived) and Windows (Win32-error-derived) arms so both report
-/// failures identically.
-#[cfg(any(unix, windows))]
+/// Unix (errno-derived) and Windows (Win32-error-derived) arms and the
+/// embedded-agent path so all of them report failures identically.
 fn throw_kill_error_code(code: &'static str) -> ! {
     let message = format!("kill {code}");
     let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);

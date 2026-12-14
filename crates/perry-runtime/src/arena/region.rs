@@ -246,6 +246,12 @@ unsafe fn map_extent(kind: Kind, len: usize) -> *mut u8 {
             return base;
         }
         debug_assert_eq!(base as usize % ALIGN, 0);
+        // A fresh OS mapping reads as zero, so its in-band metadata (mark
+        // bits, mark-start offset, facts) starts clear. The allocator fallback
+        // hands back reused heap memory: clear the metadata so stale bytes
+        // never read as marks (a marked header is never traced).
+        #[cfg(not(any(target_vendor = "apple", windows)))]
+        std::ptr::write_bytes(base, 0, META);
         let data = base.add(META);
         register(data, len);
         data

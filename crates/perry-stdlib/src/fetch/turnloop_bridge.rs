@@ -96,39 +96,6 @@ pub(crate) fn dispatch_inputs(
     );
 }
 
-/// The `js_fetch_text` form, which resolves with the decoded body text rather
-/// than a `Response` handle.
-pub(crate) fn dispatch_text(url: String, promise_ptr: usize) {
-    let spec = RequestSpec {
-        url,
-        method: "GET".to_string(),
-        headers: Vec::new(),
-        body: None,
-        redirect: turnloop_http::client::RedirectMode::Follow,
-        abort_key: None,
-    };
-    let (url, method) = (spec.url.clone(), spec.method.clone());
-    let sink = Sink {
-        ctx: promise_ptr,
-        on_start: None,
-        on_head: None,
-        capacity: None,
-        on_chunk: None,
-        on_done: settle_text,
-        alive: None,
-    };
-    if let Err(declined) = turnloop_client::submit(spec, sink) {
-        turnloop_client::note_declined();
-        let message = format!(
-            "Fetch error: {}",
-            Rejection::for_declined(declined, &url, &method).message()
-        );
-        queue_deferred_resolution(promise_ptr, false, move || unsafe {
-            super::fetch_error_bits(&message)
-        });
-    }
-}
-
 /// The `js_fetch_stream_start` form: Perry's line-oriented SSE poll surface.
 ///
 /// This surface shares the engine's head/chunk hooks with ordinary fetch.
@@ -198,27 +165,6 @@ fn stream_done(ctx: usize, outcome: Outcome) {
             };
             state.status = 3;
         }),
-    }
-}
-
-fn settle_text(ctx: usize, outcome: Outcome) {
-    match outcome {
-        Outcome::Ok(response) => {
-            let body = response.body;
-            queue_deferred_resolution(ctx, true, move || {
-                let text = perry_runtime::js_string_from_bytes(body.as_ptr(), body.len() as u32);
-                perry_runtime::JSValue::pointer(text as *const u8).bits()
-            });
-        }
-        Outcome::Err(error) if error.aborted => {
-            super::abort_bridge::reject_aborted(ctx, error.abort_reason);
-        }
-        Outcome::Err(error) => {
-            let message = format!("Fetch error: {}", error.message);
-            queue_deferred_resolution(ctx, false, move || unsafe {
-                super::fetch_error_bits(&message)
-            });
-        }
     }
 }
 

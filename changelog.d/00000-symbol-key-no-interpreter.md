@@ -1,0 +1,1 @@
+A program whose only computed keys on `globalThis` or on a function are symbols (a `const` from `Symbol()` / `Symbol.for()`, or `Symbol.iterator` and the other well-known symbols), or that calls `Function.call.bind(..)`, no longer links the dynamic-code interpreter.

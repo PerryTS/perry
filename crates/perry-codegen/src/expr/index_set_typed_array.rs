@@ -101,6 +101,9 @@ pub(super) fn lower_inline_dyn_typed_array_set(
         facts.layout_note_needed,
         facts.write_barrier_needed,
         facts.value_is_numeric,
+        // An untyped receiver that brands as an Array here may be anyone's:
+        // the slow arm writes no binding, and neither does the grow.
+        super::index_set_guarded::AppendGrow::forwarded(),
         |ctx| {
             ctx.block().br(&slow_label);
             Ok(())

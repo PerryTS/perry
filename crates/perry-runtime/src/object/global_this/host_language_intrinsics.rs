@@ -117,11 +117,13 @@ fn ordinary(parent: u64) -> f64 {
     let scope = RuntimeHandleScope::new();
     let parent = scope.root_nanbox_u64(parent);
     let object = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
-    crate::object::prototype_chain::object_set_static_prototype(
-        object.get_raw_mut_ptr::<crate::ObjectHeader>() as usize,
-        parent.get_nanbox_u64(),
-    );
-    boxed(object.get_raw_mut_ptr::<crate::ObjectHeader>())
+    object.with_mut_ptr(|raw: *mut crate::ObjectHeader| {
+        crate::object::prototype_chain::object_set_static_prototype(
+            raw as usize,
+            parent.get_nanbox_u64(),
+        )
+    });
+    object.with_mut_ptr(|raw: *mut crate::ObjectHeader| boxed(raw))
 }
 fn method(target: u64, prototype: u64, spec: Spec) -> f64 {
     let scope = RuntimeHandleScope::new();

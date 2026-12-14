@@ -705,17 +705,15 @@
                 return Ok(result);
             }
             "openSync" if !args.is_empty() => {
-                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(2)])?;
+                let (arg_values, arg_group) = super::lower_call_args_rooted(ctx, &args[..args.len().min(3)])?;
                 let p = arg_values[0].clone();
-                let flags = if args.len() >= 2 {
-                    arg_values[1].clone()
-                } else {
-                    double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED))
-                };
+                let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+                let flags = arg_values.get(1).cloned().unwrap_or_else(|| undefined.clone());
+                let mode = arg_values.get(2).cloned().unwrap_or(undefined);
                 let result = ctx.block().call(
                     DOUBLE,
                     "js_fs_open_sync",
-                    &[(DOUBLE, &p), (DOUBLE, &flags)],
+                    &[(DOUBLE, &p), (DOUBLE, &flags), (DOUBLE, &mode)],
                 );
                 arg_group.release(ctx);
                 return Ok(result);

@@ -140,6 +140,7 @@ Use `--target` to cross-compile:
 | `harmonyos-simulator` | HarmonyOS Simulator | x86_64 OHOS simulator output |
 | `wasm` | WebAssembly | Self-contained HTML with WASM or raw `.wasm` binary |
 | `web` | Web | Outputs HTML file with JS |
+| `web-runtime` | Browser (experimental) | Runs a Preview 1 module with Perry's Rust runtime; see [web-runtime](#experimental-web-runtime) |
 | `windows` | Windows | Win32/GDI executable for the native Windows host architecture; x64 when cross-compiling from another OS |
 | `windows-x86_64` | Windows x64 | Explicit x64 MSVC target |
 | `windows-aarch64` | Windows ARM64 | Explicit ARM64 MSVC target (`windows-arm64` is accepted as an alias) |
@@ -149,6 +150,46 @@ Use `--target` to cross-compile:
 | `linux-aarch64` (`linux-arm64`) | Linux arm64 (glibc) | Explicit aarch64 GNU target |
 | `linux-musl` (`linux-x86_64-musl`) | Linux x64 (musl) | Fully static headless/server target |
 | `linux-aarch64-musl` | Linux arm64 (musl) | Fully static headless/server target |
+
+## Experimental web-runtime
+
+```bash
+perry compile app.ts --target web-runtime -o dist/
+python3 -m http.server 8000 --directory dist --bind 127.0.0.1
+```
+
+Open `http://127.0.0.1:8000/` in a browser with WebAssembly JavaScript Promise
+Integration (JSPI). Serve the files over HTTP rather than opening a file URL.
+The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
+`app.wasm`. The module name follows the input filename. Use a separate directory
+per application: the compiler refuses to replace modified HTML or JavaScript.
+Rebuilding an unchanged module needs no replacement. For a changed module,
+Perry uses atomic file exchange on supported macOS and Linux filesystems.
+If safe exchange is unavailable, choose a new output directory with `-o`;
+Perry leaves the existing module in place. New files require a filesystem
+that can publish a staged file without overwriting an existing name. Perry
+never streams a partial module into the served path. If an exchange displaces
+a concurrent edit, check the diagnostic for the active module and backup path
+before restoring the edit.
+
+This target needs a compiler built with `target-wasi` and the same runtime and
+linker as `--target wasip1`. The page displays standard output and errors as
+text. For a terminal check, run `node dist/perry-host.js` with Node 26.
+The host provides clocks, timers and randomness, not a filesystem or sockets.
+For a browser UI, try `perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/`.
+The [experimental DOM adapter](../ui/web-dom.md) supports the counter subset of
+`perry/ui`: App, VStack, Text, Button and reactive State. UI pages require a browser.
+Use `--target web` for the broader existing UI backend. Library output and
+`--no-link` are not supported for pages.
+
+Programs that can queue work keep the normal WASI startup and exit sequence
+unless an embedding adapter requests control with `js_set_event_loop_host_driven(1)`
+before the entry point returns. After that handoff, the host waits for each
+`perry_web_loop_turn` to finish and schedules the next turn using the delay
+returned by the Rust runtime. A negative delay means idle. If the adapter
+is no longer in control when a wait ends, the pending wake does not run another turn.
+Programs proven synchronous omit these exports. Use a matching Preview 1
+runtime archive.
 
 ## Output Types
 
@@ -161,6 +202,8 @@ Use `--output-type` to change what's produced:
 | `staticlib` | Static archive (`.a`/`.lib`) exposing `perry_module_init` for a native host |
 
 A native `staticlib` build also writes a manifest beside the archive, named with the archive's extension replaced: `libfoo.a` gets `libfoo.linkdeps.json`. The host passes the C compiler driver its `archive`, every `link_archives[].path` and every `link_args` entry; the arguments include the target’s system libraries (on Linux, `-lm -lpthread -ldl`). Supply any additional archives and frameworks required by `perry.nativeLibrary` packages.
+
+The build also writes the program's atom image object beside the archive, `libfoo.a` gets `libfoo.atom_image.o`, and lists it under `link_objects` in the manifest. The host links it as an object file, not inside an archive: the runtime defines a weak fallback for the image symbol, so an archive member would never be pulled in. With `--no-link` the same object is written as `_perry_atom_image.o` next to the other objects. The image is laid out for the runtime archive the compile finds (`PERRY_RUNTIME_DIR`), so compile against the runtime the host links. An image laid out for a different runtime still works, but the runtime then copies the image into a table of its own instead of using it in place. To check the image is used, compile with `PERRY_SEED_IMAGE_VERIFY=1` in the environment and run the program: at startup it prints `perry-seed-image: atoms verified (N atoms, M slots, image storage)` to stderr, where `image storage` means the image is used in place and `heap storage` means it was copied.
 
 ## General Build and Platform Flags
 

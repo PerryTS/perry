@@ -423,6 +423,7 @@ fn timer_callback_constraints(direct: bool) -> Vec<(Vec<u32>, Vec<u32>, Vec<Stri
         site: 0,
         region: m.thrown,
         fwd_of: None,
+        top_recv: false,
     });
     let g = m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
     let recv = m.node_l("receiver");

@@ -105,6 +105,118 @@ pub(in crate::commands::compile) fn is_commonjs(source: &str) -> bool {
     stripped.contains("require(") && !stripped.contains("import ")
 }
 
+/// Does the file at `path` run as CommonJS? [`is_commonjs`] knows the export
+/// and `require` tokens. A file without one can still read the wrapper binding
+/// `exports` or `module` as a value (`var base64 = exports;` in
+/// @protobufjs/base64, `typeof exports` in UMD headers), and then the format
+/// is observable: an ES module has no such binding. Node decides it by the
+/// declared format, then by syntax: a file that is not declared an ES module
+/// and has no ES module syntax (`import`/`export`, `import.meta`, top-level
+/// `await`) is CommonJS.
+pub(in crate::commands::compile) fn is_commonjs_file(source: &str, path: &std::path::Path) -> bool {
+    if is_commonjs(source) {
+        return true;
+    }
+    let stripped = strip_comments_and_strings(source);
+    reads_free_wrapper_binding(&stripped)
+        && !has_top_level_esm(&stripped)
+        && !has_import_meta(&stripped)
+        && declared_module_format_is_esm(path) != Some(true)
+        && !(stripped.contains("await") && has_top_level_await(source, path))
+}
+
+/// Does `source` `await` outside every function (ES module syntax)?
+fn has_top_level_await(source: &str, path: &std::path::Path) -> bool {
+    use swc_ecma_ast as ast;
+    use swc_ecma_visit::{Visit, VisitWith};
+
+    struct TopLevelAwait(bool);
+    impl Visit for TopLevelAwait {
+        fn visit_await_expr(&mut self, _: &ast::AwaitExpr) {
+            self.0 = true;
+        }
+        fn visit_for_of_stmt(&mut self, node: &ast::ForOfStmt) {
+            self.0 |= node.is_await;
+            node.visit_children_with(self);
+        }
+        fn visit_function(&mut self, _: &ast::Function) {}
+        fn visit_arrow_expr(&mut self, _: &ast::ArrowExpr) {}
+        fn visit_constructor(&mut self, _: &ast::Constructor) {}
+        fn visit_getter_prop(&mut self, _: &ast::GetterProp) {}
+        fn visit_setter_prop(&mut self, _: &ast::SetterProp) {}
+    }
+
+    perry_parser::parse_typescript(source, &path.to_string_lossy()).is_ok_and(|module| {
+        let mut found = TopLevelAwait(false);
+        module.visit_with(&mut found);
+        found.0
+    })
+}
+
+/// Does the comment/string-masked `source` read `exports` or `module` as an
+/// identifier? A property name (`a.exports`, `a?.module`), an object-literal
+/// key or method name (`{ exports: 1 }`, `{ module() {} }`) and a TypeScript
+/// module declaration (`module Foo {`, `declare module "x" {`, whose string
+/// the masker blanks) are not reads of the binding, and neither is any use of
+/// a name the file declares itself (`const module = {}`).
+fn reads_free_wrapper_binding(source: &str) -> bool {
+    fn is_ident(b: u8) -> bool {
+        b == b'_' || b == b'$' || b.is_ascii_alphanumeric() || b >= 0x80
+    }
+    let declared = |name: &str| {
+        perry_perex::tooling::Regex::new(&format!(
+            r"(?:^|[^A-Za-z0-9_$.])(?:var|let|const|function|class)\s+{name}(?:[^A-Za-z0-9_$]|$)"
+        ))
+        .unwrap()
+        .is_match(source)
+    };
+    let free = [
+        ("exports", !declared("exports")),
+        ("module", !declared("module")),
+    ];
+    let bytes = source.as_bytes();
+    let prev_code = |at: usize| {
+        bytes[..at]
+            .iter()
+            .rev()
+            .copied()
+            .find(|b| !b.is_ascii_whitespace())
+    };
+    let next_code = |at: usize| {
+        bytes[at..]
+            .iter()
+            .copied()
+            .find(|b| !b.is_ascii_whitespace())
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        if !is_ident(bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && is_ident(bytes[i]) {
+            i += 1;
+        }
+        let word = &source[start..i];
+        if !free.iter().any(|&(name, free)| free && name == word) {
+            continue;
+        }
+        let (prev, next) = (prev_code(start), next_code(i));
+        if prev == Some(b'.') {
+            continue;
+        }
+        if matches!(prev, Some(b'{' | b',')) && matches!(next, Some(b':' | b'(')) {
+            continue;
+        }
+        if word == "module" && next.is_some_and(|b| b == b'{' || is_ident(b)) {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
 /// `import.meta` also makes a file ESM, including Bun bundles whose only
 /// imports are synchronous `import.meta.require` calls. Do not wrap those as
 /// CommonJS and accidentally hoist their chunk dependencies.

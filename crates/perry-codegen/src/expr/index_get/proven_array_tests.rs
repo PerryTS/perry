@@ -711,3 +711,477 @@ fn a_kept_read_of_a_holey_array_keeps_its_capacity_bound() {
     let f = body(&present, "__at").join("\n");
     assert!(!f.contains("arep.inside"), "no bound\n{f}");
 }
+
+/// R-HEAL: a parameter grown by a callee, read in a loop (`plain`); the same
+/// reads through a boxed binding (`boxed`) and a captured one (`captured`).
+const HEAL_SRC: &str = "export function plain(a: number[]): number { let s = 0; for (let i = 0; i < a.length; i++) { s += a[i & 255]; } return s; }\n\
+                        export function boxed(a: number[]): number { const f = () => { a = [1]; }; f(); return a.length + a[1 & 255]; }\n\
+                        export function captured(a: number[]): number { const f = () => a.length + a[0 & 255]; return f(); }\n";
+
+fn heal_ir(rep: FactsArrRep) -> String {
+    let m = lower(HEAL_SRC);
+    let mut elision = ElisionFacts::default();
+    for f in &m.functions {
+        elision
+            .local_reps
+            .insert(f.params[0].id, FactsRep::Arr(rep));
+    }
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        program_facts: ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&m, opts).expect("fixture compiles")).expect("UTF-8 IR")
+}
+
+const HEAL_GROWABLE: FactsArrRep = FactsArrRep {
+    elem: FactsElemRep::F64,
+    floor: 0,
+    dense: false,
+    fixed: false,
+    im: false,
+    at_rest: false,
+};
+
+#[test]
+fn a_forwarded_parameter_heals_its_own_slot_on_the_cold_arm() {
+    let ir = heal_ir(HEAL_GROWABLE);
+    let f = body(&ir, "__plain").join("\n");
+    assert!(forwarding_test(&f), "forwarding test\n{f}");
+    // The length's cold arm resolves the stub and reads the live head.
+    assert!(f.contains("alen.healed"), "length heal\n{f}");
+    // The element's forwarded edge heals before its cold read.
+    assert!(f.contains("arep.heal"), "element heal\n{f}");
+    assert!(f.contains("call i64 @js_array_forwarded_head("), "{f}");
+    // The slot takes the live head only while it still holds the stub.
+    assert!(
+        f.lines()
+            .any(|l| l.contains("select i1") && l.contains("double")),
+        "{f}"
+    );
+    // The generic length read stays for a head the resolver declines.
+    assert!(f.contains("@js_value_length_property_f64("), "{f}");
+}
+
+#[test]
+fn an_unmoved_array_has_no_heal() {
+    let rep = FactsArrRep {
+        fixed: true,
+        ..HEAL_GROWABLE
+    };
+    let ir = heal_ir(rep);
+    assert!(!ir.contains("call i64 @js_array_forwarded_head("), "{ir}");
+}
+
+/// R-HEAL-HOLDER: the holders HEAL1 left on the generic arm. A module
+/// global (`viaGlobal`), a boxed binding (`boxed`), a capture read and
+/// written in a closure (`captured`, `capturedWrite`), a class field read
+/// through `this` (`Bag.len`), and a holder passed on to a call (`passOn`).
+const HOLDER_SRC: &str = "const g: number[] = [1, 2, 3];\n\
+    export function viaGlobal(): number { return g.length + g[1 & 255]; }\n\
+    export function boxed(a: number[]): number { const f = () => { a = [1]; }; f(); return a.length + a[1 & 255]; }\n\
+    export function captured(a: number[]): number { const f = () => a.length + a[0 & 255]; return f(); }\n\
+    export function capturedWrite(a: number[]): number { const f = () => { a[0 & 255] = 2; }; f(); return 0; }\n\
+    function peek(x: number[]): number { return 0; }\n\
+    export function passOn(a: number[]): number { return peek(a); }\n\
+    export class Bag { items: number[]; constructor() { this.items = [1]; } len(): number { return this.items.length + this.items[1 & 255]; } }\n";
+
+/// The IR whose `Bag.len` heal emits the `heal_field` barrier.
+pub(in crate::expr) fn heal_field_ir() -> String {
+    holder_ir(HEAL_GROWABLE, false)
+}
+
+fn holder_ir(rep: FactsArrRep, thread_agents: bool) -> String {
+    use crate::codegen::{FactsClass, FactsField, FactsRecv};
+    let m = lower(HOLDER_SRC);
+    let mut elision = ElisionFacts::default();
+    for f in &m.functions {
+        if let Some(p) = f.params.first() {
+            elision.local_reps.insert(p.id, FactsRep::Arr(rep));
+        }
+    }
+    for s in &m.init {
+        if let perry_hir::Stmt::Let { id, name, .. } = s {
+            if name == "g" {
+                elision.local_reps.insert(*id, FactsRep::Arr(rep));
+            }
+        }
+    }
+    let class = m.classes.iter().find(|c| c.name == "Bag").expect("Bag");
+    for f in &class.methods {
+        elision.this_of.insert(
+            f.id,
+            FactsRecv {
+                class_ids: vec![class.id],
+                nullable: false,
+                checked: false,
+            },
+        );
+    }
+    elision.classes.insert(
+        class.id,
+        FactsClass {
+            absent: Vec::new(),
+            display: class.name.clone(),
+            fixed_layout: true,
+            fields: vec![FactsField {
+                key: "items".into(),
+                slot: 0,
+                readonly: false,
+                kind_mask: 0x80,
+                ta_stable: false,
+                ta_kind: None,
+                declared: false,
+                reserved: false,
+                adds_past_hole: false,
+                fns: Vec::new(),
+                classes: Vec::new(),
+                nullable: false,
+                rep: FactsRep::Arr(rep),
+                rest: false,
+            }],
+        },
+    );
+    let opts = CompileOptions {
+        emit_ir_only: true,
+        program_has_thread_agents: thread_agents,
+        program_layouts: Arc::new(crate::layout_families::compute(
+            [("pa.ts", &m)],
+            true,
+            &Default::default(),
+        )),
+        program_facts: ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(&m, opts).expect("fixture compiles")).expect("UTF-8 IR")
+}
+
+/// The lines of every `heal.store` block of `ir` (the heap homes' store).
+fn heal_stores(ir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur: Option<String> = None;
+    for l in ir.lines() {
+        let label = !l.starts_with(' ') && l.trim_end().ends_with(':');
+        if label || l.starts_with('}') {
+            if let Some(b) = cur.take() {
+                out.push(b);
+            }
+            if label && l.starts_with("heal.store") {
+                cur = Some(String::new());
+            }
+            continue;
+        }
+        if let Some(b) = cur.as_mut() {
+            b.push_str(l);
+            b.push('\n');
+        }
+    }
+    out
+}
+
+#[test]
+fn a_forwarded_module_global_heals_its_root_cell() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let f = body(&ir, "viaGlobal").join("\n");
+    assert!(f.contains("alen.healed"), "length heal\n{f}");
+    assert!(f.contains("arep.heal"), "element heal\n{f}");
+    assert!(f.contains("call i64 @js_array_forwarded_head("), "{f}");
+    // The root cell takes the head only while it still holds the stub: a
+    // select, then the root store (no barrier).
+    assert!(
+        f.lines()
+            .any(|l| l.contains("store double") && l.contains("@perry_global")),
+        "{f}"
+    );
+    assert!(!f.contains("heal.store"), "a root needs no branch\n{f}");
+}
+
+#[test]
+fn module_globals_shared_with_thread_agents_are_never_healed() {
+    let ir = holder_ir(HEAL_GROWABLE, true);
+    let f = body(&ir, "viaGlobal").join("\n");
+    assert!(!f.contains("call i64 @js_array_forwarded_head("), "{f}");
+}
+
+#[test]
+fn heap_holders_heal_with_their_own_barriered_store_on_a_branch() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let stores = heal_stores(&ir);
+    // Every heap heal compares first: the store block is a branch target.
+    assert!(!stores.is_empty(), "{ir}");
+    // The capture (read and written in a closure) heals through the
+    // runtime capture setter, which owns the slot barrier.
+    assert!(
+        stores
+            .iter()
+            .any(|b| b.contains("@js_closure_set_capture_bits(")),
+        "capture heal\n{ir}"
+    );
+    // The field heals with the proven field store's barrier.
+    let len = body(&ir, "len").join("\n");
+    assert!(
+        len.contains("alen.healed") && len.contains("arep.heal"),
+        "{len}"
+    );
+    assert!(len.contains("heal_field"), "field barrier\n{len}");
+    // The boxed binding heals through its cell (box or scope slot).
+    let boxed = body(&ir, "__boxed").join("\n");
+    assert!(boxed.contains("heal.store"), "{boxed}");
+    // Nothing but GC leaves runs between the resolve and a heap store.
+    for b in &stores {
+        // (An inline-asm `gc-leaf-function` marker is the root-reload
+        // pass's own, not a call.)
+        for l in b
+            .lines()
+            .filter(|l| l.contains(" call ") && !l.contains("\"gc-leaf-function\""))
+        {
+            assert!(
+                [
+                    "@js_closure_set_capture_bits(",
+                    "@js_closure_get_capture_bits(",
+                    "@js_box_set_bits(",
+                    "@js_box_get_bits(",
+                ]
+                .iter()
+                .any(|c| l.contains(c)),
+                "only leaves in a heal store: {l}\n{b}"
+            );
+        }
+    }
+}
+
+/// The lines of every heap heal arm of `ir`: from the resolver call to the
+/// arm's `heal.done` label (frame and root homes select and have none).
+fn heap_heal_windows(ir: &str) -> Vec<String> {
+    let lines: Vec<&str> = ir.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.contains("call i64 @js_array_forwarded_head(") {
+            continue;
+        }
+        let rest = &lines[i..];
+        let end = rest
+            .iter()
+            .position(|l| l.starts_with("heal.done") || l.starts_with('}'));
+        if let Some(end) = end.filter(|&e| rest[e].starts_with("heal.done")) {
+            out.push(rest[..end].join("\n"));
+        }
+    }
+    out
+}
+
+/// GC review of R-HEAL-HOLDER: between the resolve and the store a heap heal
+/// calls only GC leaves by the callees' shape. The resolver never
+/// materializes (`js_array_forwarded_head`, not `js_array_live_head`), and the
+/// holder's word is reloaded without a TDZ test (no checked box reader, no
+/// scope-slot TDZ arm, both of which allocate and throw).
+#[test]
+fn a_heap_heal_resolves_and_reloads_with_leaves_only() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let windows = heap_heal_windows(&ir);
+    assert!(windows.len() >= 3, "boxed, capture and field heals\n{ir}");
+    for w in &windows {
+        for bad in ["@js_array_live_head(", "@js_box_get_bits", "scope_slot.tdz"] {
+            assert!(!w.contains(bad), "{bad} in a heal arm\n{w}");
+        }
+    }
+    assert!(!ir.contains("call i64 @js_array_live_head("), "{ir}");
+}
+
+/// GC review of R-HEAL-HOLDER: a field heal lowers its holder object and the
+/// slot address once; the load and the barriered store share them.
+#[test]
+fn a_field_heal_lowers_its_holder_once() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let len = body(&ir, "len").join("\n");
+    let windows: Vec<String> = heap_heal_windows(&len)
+        .into_iter()
+        .filter(|w| w.contains("heal_field"))
+        .collect();
+    assert!(!windows.is_empty(), "{len}");
+    for w in &windows {
+        // The holder's word is read through the slot pointer, and the
+        // store's barrier address is that same pointer: one derivation.
+        let slot_ptr = w
+            .lines()
+            .filter_map(|l| l.split_once("= load i64, ptr "))
+            .map(|(_, p)| p.trim().to_string())
+            .last()
+            .expect("the holder's word is loaded");
+        assert!(
+            w.contains(&format!("ptrtoint ptr {slot_ptr} to i64")),
+            "the store's address is the loaded slot {slot_ptr}\n{w}"
+        );
+    }
+    // The store block derives nothing again: no second holder lowering, no
+    // second slot address.
+    let field_stores: Vec<String> = heal_stores(&len)
+        .into_iter()
+        .filter(|b| b.contains("ptrtoint"))
+        .collect();
+    assert!(!field_stores.is_empty(), "{len}");
+    for b in &field_stores {
+        assert!(
+            !b.contains("getelementptr"),
+            "the store re-derives its slot\n{b}"
+        );
+    }
+}
+
+#[test]
+fn a_forwarded_capture_write_heals_before_the_exact_store() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    assert!(ir.contains("arep.set.heal"), "{ir}");
+}
+
+#[test]
+fn a_holder_passed_on_heals_before_the_call() {
+    let ir = holder_ir(HEAL_GROWABLE, false);
+    let f = body(&ir, "__passOn").join("\n");
+    assert!(f.contains("harg.heal"), "{f}");
+    assert!(forwarding_test(&f), "{f}");
+}
+
+#[test]
+fn unmoved_holders_have_no_heal() {
+    let rep = FactsArrRep {
+        fixed: true,
+        ..HEAL_GROWABLE
+    };
+    let ir = holder_ir(rep, false);
+    assert!(!ir.contains("call i64 @js_array_forwarded_head("), "{ir}");
+    assert!(!ir.contains("harg.heal"), "{ir}");
+    assert!(heal_stores(&ir).is_empty(), "{ir}");
+}
+
+/// The basic blocks of one function body: label -> its lines.
+fn blocks_of<'a>(f: &[&'a str]) -> Vec<(String, Vec<&'a str>)> {
+    let mut out: Vec<(String, Vec<&str>)> = vec![("entry".to_string(), Vec::new())];
+    for l in f.iter().skip(1) {
+        if let Some(label) = l
+            .strip_suffix(':')
+            .filter(|s| !s.starts_with(char::is_whitespace))
+        {
+            out.push((label.to_string(), Vec::new()));
+        } else if let Some(b) = out.last_mut() {
+            b.1.push(l);
+        }
+    }
+    out
+}
+
+fn names_value(line: &str, name: &str) -> bool {
+    let key = format!("%{name}");
+    line.match_indices(&key).any(|(i, _)| {
+        !line[i + key.len()..]
+            .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+    })
+}
+
+fn defined_value(line: &str) -> Option<String> {
+    let (lhs, _) = line.trim().split_once(" = ")?;
+    lhs.strip_prefix('%').map(str::to_string)
+}
+
+fn branch_targets(lines: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    for l in lines {
+        for part in l.split("label %").skip(1) {
+            let end = part
+                .find(|c: char| c == ',' || c.is_whitespace())
+                .unwrap_or(part.len());
+            out.push(part[..end].to_string());
+        }
+    }
+    out
+}
+
+/// R-NOPOLL-HEAL: the nopoll fast copy reads a healed array binding from its
+/// slot, never from the value the split loaded before the heal. No value
+/// defined in the split block's heal chain (the slot load and its tag test)
+/// or in a `nopoll.heal*` block is named inside the blocks of the fast copy,
+/// and the copy re-loads the slot the heal stores into.
+#[test]
+fn the_nopoll_fast_copy_reads_the_healed_slot_not_the_pre_heal_value() {
+    let ir = heal_ir(HEAL_GROWABLE);
+    let f = body(&ir, "__plain");
+    let blocks = blocks_of(&f);
+    let at = |label: &str| {
+        blocks
+            .iter()
+            .position(|(l, _)| l.starts_with(label))
+            .unwrap_or_else(|| panic!("{label}\n{}", f.join("\n")))
+    };
+    let split = blocks
+        .iter()
+        .position(|(_, ls)| ls.iter().any(|l| l.contains("label %nopoll.heal.test")))
+        .expect("a heal at the split");
+    let last_store = blocks[split]
+        .1
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("store "))
+        .unwrap_or(0);
+    let mut stale: Vec<String> = blocks[split].1[last_store..]
+        .iter()
+        .filter_map(|l| defined_value(l))
+        .collect();
+    for (label, ls) in &blocks {
+        if label.starts_with("nopoll.heal") {
+            stale.extend(ls.iter().filter_map(|l| defined_value(l)));
+        }
+    }
+    assert!(
+        stale.len() > 4,
+        "the pre-heal chain is found\n{}",
+        f.join("\n")
+    );
+    let heal = blocks
+        .iter()
+        .position(|(l, _)| l.starts_with("nopoll.heal.") && !l.starts_with("nopoll.heal.test"))
+        .expect("the heal block");
+    let slot = blocks[heal]
+        .1
+        .iter()
+        .rev()
+        .find(|l| l.trim_start().starts_with("store ptr addrspace(1)"))
+        .and_then(|l| l.rsplit("ptr ").next())
+        .expect("the heal stores into the slot")
+        .trim()
+        .to_string();
+    // The fast copy: reachable from nopoll.fast, not through generic or join.
+    let mut seen = std::collections::BTreeSet::new();
+    let mut work = vec![blocks[at("nopoll.fast")].0.clone()];
+    while let Some(b) = work.pop() {
+        if b.starts_with("nopoll.generic")
+            || b.starts_with("nopoll.join")
+            || !seen.insert(b.clone())
+        {
+            continue;
+        }
+        let i = blocks.iter().position(|(l, _)| *l == b).expect("block");
+        work.extend(branch_targets(&blocks[i].1));
+    }
+    assert!(seen.len() > 3, "the fast copy has blocks: {seen:?}");
+    let mut reloads = false;
+    for (label, ls) in &blocks {
+        if !seen.contains(label) {
+            continue;
+        }
+        for l in ls {
+            for s in &stale {
+                assert!(
+                    !names_value(l, s),
+                    "fast copy block {label} uses the pre-heal value %{s}\n{l}"
+                );
+            }
+            reloads |= l.contains("= load ptr addrspace(1), ptr ") && l.ends_with(&slot);
+        }
+    }
+    assert!(reloads, "the fast copy re-loads {slot}\n{}", f.join("\n"));
+}

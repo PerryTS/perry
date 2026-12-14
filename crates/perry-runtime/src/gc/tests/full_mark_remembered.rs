@@ -320,7 +320,7 @@ fn an_old_edge_is_already_buffered_when_full_mark_propagation_finishes() {
         let mut state =
             GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
         step_to(&mut state, GcCyclePhase::BlockPersistence);
-        let sticky = state.full_mark_remembered_for_tests().unwrap();
+        state.full_mark_remembered_for_tests().unwrap();
         assert!(
             crate::arena::remembered_slot_is_set(fields as usize),
             "the mark pass must buffer the old edge before finalization starts"
@@ -398,7 +398,6 @@ fn a_later_store_into_a_traced_old_parent_keeps_dirty_snapshot_coverage() {
             GcCycleState::new_full(GcTriggerSnapshot::capture(GcTriggerKind::ArenaBytes));
         state.set_progress_kind(GcProgressKind::NormalIncremental);
         step_to(&mut state, GcCyclePhase::BlockPersistence);
-        let page = crate::arena::generation_page_for_addr(fields as usize);
         assert!(
             !crate::arena::remembered_slot_is_set(fields as usize),
             "premise: the mark visit recorded no young edge on this page"

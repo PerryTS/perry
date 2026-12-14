@@ -13,10 +13,8 @@ where
     })
 }
 
-fn walk_expr_children_level<'a, F>(expr: &'a Expr, f: &mut F)
-where
-    F: FnMut(&'a Expr),
-{
+// `dyn`: one copy of this match for every caller, as in `expr_mut`.
+fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
     match expr {
         Expr::ScopedTemp { value, body, .. } => {
             f(value);
@@ -275,7 +273,6 @@ where
         | Expr::GetAsyncIterator(v)
         | Expr::ForOfToArray(v)
         | Expr::ForAwaitToArray(v)
-        | Expr::ObjectRest { object: v, .. }
         | Expr::ProxyRevoke(v)
         | Expr::ReflectOwnKeys(v)
         | Expr::ReflectGetPrototypeOf(v)
@@ -801,6 +798,16 @@ where
             f(b);
             f(c);
         }
+        Expr::ObjectRest {
+            object,
+            computed_keys,
+            ..
+        } => {
+            f(object);
+            for key in computed_keys {
+                f(key);
+            }
+        }
         Expr::ObjectGroupBy { items, key_fn } | Expr::MapGroupBy { items, key_fn } => {
             f(items);
             f(key_fn);
@@ -1196,6 +1203,10 @@ where
         } => {
             f(value);
             f(step_closure);
+        }
+        Expr::AsyncStepAdmitted { resumed, awaited } => {
+            f(resumed);
+            f(awaited);
         }
         Expr::AsyncStepDone {
             value,

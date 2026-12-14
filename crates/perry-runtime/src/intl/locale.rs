@@ -1002,12 +1002,7 @@ fn install_getter(
 
     let ctor_value = js_nanbox_pointer(ctor as i64);
     let proto = js_object_alloc(0, 16);
-    set_field(proto, "constructor", ctor_value);
-    crate::object::set_builtin_property_attrs(
-        proto as usize,
-        "constructor".to_string(),
-        PropertyAttrs::new(true, false, true),
-    );
+    super::define_builtin_field(proto, "constructor", ctor_value);
 
     install_function(
         proto,

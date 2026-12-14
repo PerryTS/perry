@@ -1,0 +1,8 @@
+typeof object object object
+collide false false false false
+stable true true true
+distinct false
+setsize 6
+map 2 one two
+surface {} {} {}
+keys [] []

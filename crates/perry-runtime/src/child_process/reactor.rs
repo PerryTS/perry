@@ -1036,6 +1036,33 @@ pub(super) fn cp_ipc_disconnect(handle: u64) -> bool {
     }
 }
 
+// Rule R-SPAWN (lane SPAWN1): what node 26 lib/child_process.js does to the
+// operands of spawn / spawnSync / execFile / execFileSync / exec / execSync
+// (normalizeSpawnArguments, getValidStdio, validateAbortSignal):
+// - file: validateString (a non-string is ERR_INVALID_ARG_TYPE, whose
+//   message inspects it); perry's codegen ToStrings it (slot_str_ptr), so
+//   ToPrimitive is declared too (a superset of node).
+// - args: an Array is copied (ArrayPrototypeSlice) and each element is
+//   ToString'd by validateArgumentNullCheck (StringPrototypeIncludes); a
+//   non-array object in that place is the options.
+// - options: copied by `{ __proto__: null, ...options }` (each own
+//   enumerable value read once, own getters run); `cwd` is a PathLike;
+//   `env` (truthy) is for-in enumerated, each value read and ToString'd
+//   (`${key}=${value}`); NODE_V8_COVERAGE / NODE_OPTIONS may be copied
+//   INTO the caller's env object from process.env (copyProcessEnvToEnv,
+//   copyPermissionModelFlagsToEnv): a string store; a `stdio` element
+//   that is an object is read for `fd` / `_handle`; `signal` is read for
+//   `aborted` / `reason` and gets addEventListener('abort', host listener,
+//   options) called on it; every other option is type-checked only (an
+//   ERR_INVALID_ARG_TYPE message inspects the value).
+// Nothing else of the operands is kept, and nothing writes a builtin
+// prototype. The ChildProcess spawn / exec / execFile return stays
+// `unknown` (a host object whose listeners the model does not yet run);
+// spawnSync's result is the fresh record below; a callback is called with
+// (null | the error, stdout, stderr) as strings or Buffers (`encoding`),
+// this = undefined. The error of a failed run holds `spawnargs` (an array)
+// or the sync result fields, so it is `unknown` too.
+crate::realm_decl! { "node:child_process.spawn", effects = { coerce(arg(0), ToPrimitive); coerce(arg(0), ShallowInspect); reads(arg(1)); coerce(elems(arg(1)), ToPrimitive); coerce(arg(1), ShallowInspect); reads(values(arg(1))); coerce(values(arg(1)), ShallowInspect); path(field(arg(1), cwd)); coerce(field(arg(1), env), OwnKeys); coerce(values(field(arg(1), env)), ToPrimitive); coerce(values(proto(field(arg(1), env))), ToPrimitive); stores(prim(str) -> field(field(arg(1), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(1), env), NODE_OPTIONS)); reads(field(elems(field(arg(1), stdio)), fd), field(elems(field(arg(1), stdio)), _handle)); reads(field(field(arg(1), signal), aborted), field(field(arg(1), signal), reason)); calls(field(field(arg(1), signal), addEventListener), this = field(arg(1), signal), args = [prim(str), unknown, fresh(Object.prototype)]); reads(values(arg(2))); coerce(values(arg(2)), ShallowInspect); path(field(arg(2), cwd)); coerce(field(arg(2), env), OwnKeys); coerce(values(field(arg(2), env)), ToPrimitive); coerce(values(proto(field(arg(2), env))), ToPrimitive); stores(prim(str) -> field(field(arg(2), env), NODE_V8_COVERAGE)); stores(prim(str) -> field(field(arg(2), env), NODE_OPTIONS)); reads(field(elems(field(arg(2), stdio)), fd), field(elems(field(arg(2), stdio)), _handle)); reads(field(field(arg(2), signal), aborted), field(field(arg(2), signal), reason)); calls(field(field(arg(2), signal), addEventListener), this = field(arg(2), signal), args = [prim(str), unknown, fresh(Object.prototype)]); throws(fresh(TypeError.prototype) | fresh(RangeError.prototype) | runtime_error); stores(fresh); returns(unknown) } }
 /// `child_process.spawn(command[, args][, options])` — returns a live streaming
 /// ChildProcess (#1934). `cmd_ptr`/`args_ptr` are raw (unboxed) `StringHeader`
 /// / `ArrayHeader` pointers; `opts_ptr` is a raw heap pointer (or 0). The

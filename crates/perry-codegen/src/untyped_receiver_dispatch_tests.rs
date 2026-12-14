@@ -67,6 +67,7 @@ fn method_call(property: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -120,6 +121,7 @@ fn an_order_free_computed_key_call_probes_the_key_before_the_dispatcher() {
         args: vec![Expr::LocalGet(3)],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     });
     assert!(
         calls(&ir, "perry_probe_get_keyed"),

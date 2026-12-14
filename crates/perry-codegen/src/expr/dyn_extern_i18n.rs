@@ -641,6 +641,24 @@ fn materialize_compiled_namespace(ctx: &mut FnCtx<'_>, name: &str) -> Result<Opt
     )
 }
 
+/// R3: whether an `import()` site's specifier is a string literal that
+/// resolved to a compiled module (not a builtin namespace sentinel), with no
+/// options that could select an import-attribute loader. Without a loader
+/// hook its value always equals that target's dispatch key.
+pub(crate) fn literal_import_of_compiled_module(
+    arg: &Expr,
+    options: Option<&Expr>,
+    resolved: &[(String, String)],
+) -> bool {
+    let Expr::String(spec) = arg else {
+        return false;
+    };
+    matches!(options, None | Some(Expr::Undefined))
+        && matches!(resolved, [(path, prefix)] if path == spec
+            && !prefix.starts_with("__native_mod__")
+            && !prefix.starts_with("__node_submod__"))
+}
+
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::WorkerNew {
@@ -666,6 +684,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             if *synchronous {
                 return lower_dynamic_require(ctx, paths, arg);
             }
+            let hir_options = options.as_deref();
             with_rooted_group(ctx, 3, |ctx, roots| {
                 // Both arguments are evaluated once, in order. Keep the specifier
                 // live across option evaluation and options live across hooks/init.
@@ -890,15 +909,33 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // specifier resolves like Node, everything else rejects with
                 // `ERR_MODULE_NOT_FOUND` (this arm used to reject with literal
                 // `undefined`).
+                //
+                // R3: a string-literal specifier that resolved to a compiled
+                // module, with no import attributes, reaches this arm only
+                // when a loader hook rewrote it. A program that cannot
+                // register one (`program_may_register_loader_hooks`, a
+                // whole-program fact) therefore names no builtin here: the
+                // arm rejects with `ERR_MODULE_NOT_FOUND` and installs
+                // nothing, so the builtin modules are not linked through it.
                 let join_label = ctx.block_label(join_block_idx);
                 let path_val = roots.reread_emitted(ctx, path);
-                let options_val = roots.reread(ctx, options)?;
+                let fallback = if !ctx.program_may_register_loader_hooks
+                    && literal_import_of_compiled_module(arg, hir_options, &resolved)
+                {
+                    ctx.block().call(
+                        DOUBLE,
+                        "js_module_dynamic_import_not_found",
+                        &[(DOUBLE, &path_val)],
+                    )
+                } else {
+                    let options_val = roots.reread(ctx, options)?;
+                    ctx.block().call(
+                        DOUBLE,
+                        "js_module_dynamic_import_fallback",
+                        &[(DOUBLE, &path_val), (DOUBLE, &options_val)],
+                    )
+                };
                 let blk = ctx.block();
-                let fallback = blk.call(
-                    DOUBLE,
-                    "js_module_dynamic_import_fallback",
-                    &[(DOUBLE, &path_val), (DOUBLE, &options_val)],
-                );
                 blk.store(DOUBLE, &fallback, &result_slot);
                 blk.br(&join_label);
 
@@ -1350,3 +1387,7 @@ fn lower_i18n_rows(
     ctx.current_block = join_block_idx;
     Ok(ctx.block().load(DOUBLE, &result_slot))
 }
+
+#[cfg(test)]
+#[path = "dynamic_import_literal_tests.rs"]
+mod dynamic_import_literal_tests;

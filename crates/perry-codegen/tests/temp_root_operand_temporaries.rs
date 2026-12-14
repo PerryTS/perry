@@ -100,6 +100,7 @@ fn entry_opts() -> CompileOptions {
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
         imported_func_rest_and_arguments: std::collections::HashSet::new(),
+        imported_func_receivers: std::collections::HashMap::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: "executable".to_string(),
@@ -126,6 +127,8 @@ fn entry_opts() -> CompileOptions {
         deferred_module_prefixes: Default::default(),
         module_init_deps: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
+        performance_now_is_clock: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -184,6 +187,7 @@ fn module_with_init(name: &str, init: Vec<Stmt>) -> Module {
         class_family_syntax: None,
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
     }
 }
 
@@ -365,6 +369,7 @@ fn concat_accumulator_is_rooted_and_written_back() {
             ],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
     );
 
@@ -423,6 +428,7 @@ fn string_method_with_non_allocating_args_emits_no_rooting_calls() {
             args: vec![Expr::Number(1.0)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
     );
 

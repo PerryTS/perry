@@ -885,6 +885,16 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             (ta_int_elem_load_is_i32_provable(ctx, object, index)
             || super::masked_window::masked_window_i32_load_is_provable(ctx, object, index)
+            // R-TA-I32-LEAF: the site's proven or binding int kind.
+            || super::typed_element::read_i32_is_lowerable(
+                ctx,
+                object,
+                index,
+                match e {
+                    Expr::IndexGet { element_offset, .. } => *element_offset,
+                    _ => 0,
+                },
+            )
             // The checked-kind fast path lowers `index` through `fptosi`
             // (ToInt32), so a fractional index like `S[3.9]` would read
             // element 3 — JS reads a fractional typed-array index as
@@ -1269,6 +1279,17 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
                 super::masked_window::lower_masked_window_index_get_i32(ctx, object, index)?
             {
                 Some(v)
+            } else if let Some(v) = super::typed_element::try_lower_read_i32(
+                ctx,
+                object,
+                index,
+                match e {
+                    Expr::IndexGet { element_offset, .. } => *element_offset,
+                    _ => 0,
+                },
+            )? {
+                // R-TA-I32-LEAF: the site's proven or binding kind.
+                Some(v)
             } else if let Some((kind, elem_ty, signed, elem_size)) =
                 checked_typed_array_i32_kind(ctx, object)
             {
@@ -1286,7 +1307,7 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
 
 /// Bridge an indexed-get helper's `LoweredValue` into a guaranteed-i32 SSA
 /// value. `lower_uint8array_get_i32`'s unproven-key escape (the mysql2
-/// MockBuffer probe fix in `arrays_finds.rs`) returns the polymorphic
+/// MockBuffer probe fix in `arrays_finds.rs`) returns the keyed
 /// property read as a boxed JS VALUE (`F64` rep). The i32-context callers
 /// here used to grab `.value` blindly and label that double register `i32`,
 /// emitting malformed IR — `error: '%rN' defined with type 'double' but

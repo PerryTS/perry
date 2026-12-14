@@ -409,7 +409,7 @@ fn fromcharcode_arg_to_uint16(code: f64) -> u16 {
 /// same byte layout the UTF-8 encoder would produce if surrogates were scalar
 /// values, which is exactly the WTF-8 representation Perry round-trips.
 #[inline]
-fn encode_3byte_wtf8(unit: u16) -> [u8; 3] {
+pub(crate) fn encode_3byte_wtf8(unit: u16) -> [u8; 3] {
     [
         0xE0 | (unit >> 12) as u8,
         0x80 | ((unit >> 6) & 0x3F) as u8,
@@ -549,7 +549,7 @@ pub extern "C" fn js_string_from_char_code_array(value: f64) -> *mut StringHeade
     let arr = scope.root_raw_mut_ptr(arr);
     let mut cps: Vec<u32> = Vec::with_capacity(len);
     for i in 0..len {
-        let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
+        let code = arr.with_const_ptr(|a| crate::array::js_array_get_f64(a, i as u32));
         cps.push(fromcharcode_arg_to_uint16(code) as u32);
     }
     string_from_code_points(&cps)
@@ -632,7 +632,7 @@ pub fn js_string_from_code_point_array(value: f64) -> *mut StringHeader {
     let arr = scope.root_raw_mut_ptr(arr);
     let mut cps: Vec<u32> = Vec::with_capacity(len);
     for i in 0..len {
-        let code = crate::array::js_array_get_f64(arr.get_raw_const_ptr(), i as u32);
+        let code = arr.with_const_ptr(|a| crate::array::js_array_get_f64(a, i as u32));
         cps.push(code_point_arg_to_u32(code));
     }
     string_from_code_points(&cps)

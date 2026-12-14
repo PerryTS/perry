@@ -37,6 +37,37 @@ pub(crate) unsafe fn runtime_store_resolved_gc_heap_word_slot(
     runtime_write_barrier_resolved_slot(parent_user, slot_addr, value_bits);
 }
 
+/// [`runtime_store_gc_heap_word_slot`] for a slot that holds a machine pointer
+/// (`*mut T`, `*const T`, `usize`) instead of an eight-byte value word.
+///
+/// The slot is `usize`-wide, so on ILP32 targets (wasm32) it is four bytes and
+/// the four after it are another field or padding. The word-slot helper reads
+/// and writes eight: the pre-store log takes the neighbour for the pointer's
+/// high half and drops the edge, and the store zeroes the neighbour.
+pub(crate) fn runtime_store_gc_ptr_slot(parent_user: usize, slot_addr: usize, value: usize) {
+    unsafe {
+        super::satb::satb_pre_store_ptr(slot_addr as *const usize);
+        std::ptr::write(slot_addr as *mut usize, value);
+    }
+    runtime_write_barrier_gc_slot(parent_user, slot_addr, value as u64);
+}
+
+/// [`runtime_store_resolved_gc_heap_word_slot`] for a pointer-width slot; see
+/// [`runtime_store_gc_ptr_slot`].
+///
+/// # Safety
+/// As [`runtime_store_resolved_gc_heap_word_slot`].
+#[inline]
+pub(crate) unsafe fn runtime_store_resolved_gc_ptr_slot(
+    parent_user: usize,
+    slot_addr: usize,
+    value: usize,
+) {
+    super::satb::satb_pre_store_ptr(slot_addr as *const usize);
+    std::ptr::write(slot_addr as *mut usize, value);
+    runtime_write_barrier_resolved_slot(parent_user, slot_addr, value as u64);
+}
+
 #[inline]
 pub(crate) fn runtime_store_gc_jsvalue_slot(parent_user: usize, slot_addr: usize, value_bits: u64) {
     runtime_store_gc_heap_word_slot(parent_user, slot_addr, value_bits);
@@ -62,48 +93,6 @@ pub(crate) fn runtime_store_external_jsvalue_slot(
     value_bits: u64,
 ) {
     runtime_store_external_heap_word_slot(parent_user, slot_addr, value_bits);
-}
-
-pub(crate) fn runtime_write_barrier_external_slot_span(
-    parent_addr: usize,
-    first_slot_addr: usize,
-    slot_count: usize,
-) {
-    if !write_barriers_enabled() {
-        return;
-    }
-    dirty_external_slot_span(parent_addr, first_slot_addr, slot_count);
-}
-
-pub(crate) fn dirty_external_slot_span(
-    parent_addr: usize,
-    first_slot_addr: usize,
-    slot_count: usize,
-) {
-    if parent_addr < GC_HEADER_SIZE || first_slot_addr == 0 || slot_count == 0 {
-        return;
-    }
-    if crate::value::addr_class::realm::is_image_object(parent_addr) {
-        // An image parent's coverage is its cell (`gc::image_cells`).
-        super::super::image_cells::remember_image_cell(parent_addr);
-        return;
-    }
-    if !barrier_parent_needs_remembering(parent_addr) {
-        return;
-    }
-    let Some(bytes) = slot_count.checked_mul(std::mem::size_of::<u64>()) else {
-        return;
-    };
-    let Some(last_byte) = first_slot_addr.checked_add(bytes.saturating_sub(1)) else {
-        return;
-    };
-    bump_write_barrier_trace_counter(BarrierTraceCounter::ConservativeParentSpanMarks);
-    let header_addr = parent_addr - GC_HEADER_SIZE;
-    let first_page = crate::arena::generation_page_for_addr(first_slot_addr);
-    let last_page = crate::arena::generation_page_for_addr(last_byte);
-    for page in first_page..=last_page {
-        mark_dirty_external_slot_page(header_addr, page);
-    }
 }
 
 pub(crate) fn remembered_dirty_page_count() -> usize {

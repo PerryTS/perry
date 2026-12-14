@@ -43,6 +43,18 @@ pub(crate) use layout_registration::{
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
 
+#[path = "shapes_keys.rs"]
+mod shapes_keys;
+pub(crate) use shapes_keys::ShapeKeys;
+#[cfg(test)]
+#[path = "shapes_test_hooks.rs"]
+mod shapes_test_hooks;
+#[cfg(test)]
+pub(crate) use shapes_test_hooks::{
+    shape_is_retired, test_descriptor_for_retained_word, test_record_count,
+    test_region_rows_per_page, test_row_committed, test_worker_seed_len,
+};
+
 #[path = "shapes_class_role.rs"]
 mod shapes_class_role;
 pub(crate) use shapes_class_role::{
@@ -52,6 +64,13 @@ pub(crate) use shapes_class_role::{
 #[path = "shapes_own_data.rs"]
 mod shapes_own_data;
 pub(crate) use shapes_own_data::{own_data_shape, plain_receiver_miss_is_final};
+
+#[path = "shapes_carrier_notes.rs"]
+mod shapes_carrier_notes;
+pub(crate) use shapes_carrier_notes::{
+    note_cache_carrier, note_cache_carrier_record, note_external_carrier_of_word,
+    note_external_shape_carrier, note_full_trace_carrier, release_external_carrier_of_word,
+};
 
 #[path = "shapes_branded_birth.rs"]
 mod shapes_branded_birth;
@@ -94,6 +113,13 @@ pub(crate) use shapes_evaluation_brand::{
 };
 #[path = "shapes_worker_seed.rs"]
 mod shapes_worker_seed;
+#[path = "shapes_seed_records.rs"]
+mod shapes_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
+pub(crate) use shapes_seed_records::birth_seed_records;
+#[cfg(test)]
+pub(crate) use shapes_seed_records::born_seed_record_differs;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
 #[cfg(any(test, debug_assertions))]
@@ -111,9 +137,7 @@ pub(crate) use shapes_birth_width::{
 #[cfg(test)]
 pub(crate) use shapes_slot_list::shape_descriptor_keys_slot;
 pub(crate) use shapes_slot_list::{
-    object_shape_hole_count, publish_object_shape_delete_transition, publish_object_shape_holes,
-    rekey_stable_tombstone_shape_after_squeeze, retire_owned_shape_history,
-    shape_index_migrate_after_delete, shape_index_shift_in_place,
+    publish_object_shape_delete_transition, rekey_stable_tombstone_shape_after_squeeze,
     try_update_stable_tombstone_shape, try_update_stable_tombstone_shape_cached, SlotIndex,
 };
 pub(crate) use shapes_store::ConstFnSlotInfo;
@@ -418,6 +442,23 @@ impl ShapeDescriptor {
 pub(crate) struct ShapeRecordRef(std::ptr::NonNull<ShapeRecord>);
 
 impl ShapeRecordRef {
+    /// See [`ShapeRecord::holds_no_minor_edge`] (R-LEAF-NO-SCAN).
+    #[inline(always)]
+    pub(crate) fn holds_no_minor_edge(self, copy_young: bool) -> bool {
+        // SAFETY: a live slab record (type docs).
+        unsafe { (*self.0.as_ptr()).holds_no_minor_edge(copy_young) }
+    }
+
+    /// Does a minor's shape-table root visit this record's keys word
+    /// (`family_has_root_carrier`'s gate: an old carrier or a cache or
+    /// external owner)?
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn keys_rooted_by_minor_table(self) -> bool {
+        // SAFETY: a live slab record (type docs).
+        let record = unsafe { &*self.0.as_ptr() };
+        record.has(RECORD_FLAG_OLD_CARRIER) || record.cache_carrier()
+    }
+
     /// See [`ShapeRecord::proves_no_function_method_keys`].
     #[inline(always)]
     pub(crate) fn proves_no_function_method_keys(self) -> bool {
@@ -1285,6 +1326,19 @@ impl ShapeTable {
         }
     }
 
+    /// R-SEED-IMAGE P1: room for `records` more exact-facts entries, sized by
+    /// the program table before the static seeds publish their records.
+    /// Capacity only.
+    pub(crate) fn reserve_facts(&self, records: usize) {
+        self.inner.borrow_mut().by_facts.reserve(records);
+    }
+
+    /// The exact-facts map's capacity.
+    #[cfg(test)]
+    pub(crate) fn facts_capacity_for_test(&self) -> usize {
+        self.inner.borrow().by_facts.capacity()
+    }
+
     /// Gives the nine function family records their own keys `[length,
     /// name]` (INFO entries: `layout_probe::info_value` answers them from the
     /// closure's info). Once per agent at realm set-up, after the table and
@@ -2003,101 +2057,6 @@ pub(crate) fn shape_descriptor_find_with_rep(
                 )
         })
     })
-}
-
-/// A shape's key list as the mint receives it: the keys array and the
-/// canonical trie node its holder carries (`canonical_keys::NO_NODE` for an
-/// owned list or a holder without one). The node is recorded on a minted
-/// record (`ShapeRecord::keys_node`); it never enters identity, which folds
-/// and compares the array word.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ShapeKeys {
-    arr: *const ArrayHeader,
-    /// The count the node names; a node is recorded only for that count.
-    count: u32,
-    node: u32,
-}
-
-impl ShapeKeys {
-    #[inline]
-    pub(crate) fn arr(self) -> *const ArrayHeader {
-        self.arr
-    }
-
-    /// The trie node of the list of `count` keys of this array, if the holder
-    /// carried that list's node, else `canonical_keys::NO_NODE`.
-    #[inline]
-    pub(crate) fn node_for(self, count: u32) -> u32 {
-        if self.count == count {
-            self.node
-        } else {
-            crate::object::canonical_keys::NO_NODE
-        }
-    }
-
-    /// The trie node of the list of `count` keys of this array (CKI S2): the
-    /// node its holder carried or, for a holder that brought none, the node
-    /// that publishes exactly this list, found from the list's content.
-    /// `NO_NODE` for an owned list. The mint records it, and it is the list's
-    /// word in the exact-facts fold and its family's home, so it must not
-    /// depend on the holder: every spelling of one list answers the same
-    /// node. A carried node is trusted: a holder keeps its array live, and a
-    /// node is freed or rewitnessed only after its array dies
-    /// (`canonical_keys::CanonicalKeys`'s invariant), so the node a live
-    /// holder carries still publishes its list. Debug builds check it.
-    #[inline]
-    pub(crate) fn resolved_node(self, count: u32) -> u32 {
-        let carried = self.node_for(count);
-        if carried != NO_NODE {
-            debug_assert!(
-                crate::object::canonical_keys::node_publishes(self.arr, count, carried),
-                "a live holder carried a node that no longer publishes its list"
-            );
-            return carried;
-        }
-        // SAFETY: a mint's keys array is live with at least `count` slots.
-        unsafe { crate::object::canonical_keys::published_node_of(self.arr, count) }
-    }
-}
-
-impl From<*const ArrayHeader> for ShapeKeys {
-    #[inline]
-    fn from(arr: *const ArrayHeader) -> Self {
-        ShapeKeys {
-            arr,
-            count: u32::MAX,
-            node: crate::object::canonical_keys::NO_NODE,
-        }
-    }
-}
-
-impl From<*mut ArrayHeader> for ShapeKeys {
-    #[inline]
-    fn from(arr: *mut ArrayHeader) -> Self {
-        ShapeKeys::from(arr as *const ArrayHeader)
-    }
-}
-
-impl From<crate::object::canonical_keys::CanonicalKeys> for ShapeKeys {
-    #[inline]
-    fn from(keys: crate::object::canonical_keys::CanonicalKeys) -> Self {
-        ShapeKeys {
-            arr: keys.as_const_ptr(),
-            count: keys.len(),
-            node: keys.node(),
-        }
-    }
-}
-
-impl From<crate::object::ObjectKeys> for ShapeKeys {
-    #[inline]
-    fn from(keys: crate::object::ObjectKeys) -> Self {
-        ShapeKeys {
-            arr: keys.arr(),
-            count: keys.count(),
-            node: keys.node(),
-        }
-    }
 }
 
 /// The twin of an existing shape that differs only in `object_kind` (charter
@@ -2918,12 +2877,14 @@ pub(crate) fn shape_record_of_function_receiver(shape_id: u32) -> Option<ShapeRe
 /// general lookup's band selection. No prototype word or pointer is memoized.
 #[inline(always)]
 pub(crate) fn plain_birth_rep_for_word(shape_id: LayoutWord, field_count: u32) -> Option<u64> {
-    // Unchecked on purpose (it runs on every object-literal birth): the callers'
-    // words come from the carried keyless-birth memo or from published literal
-    // layouts, both of which keep their records alive.
+    // The word is a held one: a memo that a collection may have pruned and
+    // whose row may have been reused for another shape. The row's occupant
+    // must be the one the word names, or the birth would stamp a stale word
+    // that receiver readers trust. The check is one compare of the generation
+    // bits on a record already loaded, and no code at all on 64-bit targets.
     // SAFETY: the directory is this agent's live published ordinary band.
     let record =
-        unsafe { ShapeSlab::ordinary_record_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
+        unsafe { ShapeSlab::ordinary_record_checked_in(ShapeSlab::ordinary_dir_addr(), shape_id) }?;
     // A word that names no ordinary row is rejected above; one that names a
     // row must name a live record.
     debug_assert!(
@@ -2945,55 +2906,6 @@ pub(crate) fn layout_record(shape_id: LayoutWord) -> Option<ShapeRecordRef> {
         Some(record) if record.present() => Some(ShapeRecordRef(std::ptr::NonNull::from(record))),
         _ => shape_record_for_word(shape_id),
     }
-}
-
-/// Whether a previously published ShapeId no longer names a live record in
-/// this agent's shape table. ShapeIds are never reused: a retired receiver
-/// cannot compete with a live one in a read cache.
-/// Miss paths only; hit paths validate their existing shape/holder/lane facts.
-#[cfg(test)]
-pub(crate) fn shape_is_retired(shape_id: LayoutWord) -> bool {
-    // A test may retain a scalar after its owner dies. Inspect the identity
-    // directory census; never dereference that retired Region address.
-    let mut found = false;
-    crate::state::state()
-        .shapes
-        .slab()
-        .for_each_handle(|word, _| {
-            found |= word == shape_id;
-        });
-    !found
-}
-
-/// Test-only: a word a test kept after its owner died. Production holders are
-/// carriers (never retired while named), so only tests may ask this question.
-#[cfg(test)]
-pub(crate) fn test_descriptor_for_retained_word(shape_id: LayoutWord) -> Option<ShapeDescriptor> {
-    if shape_is_retired(shape_id) {
-        None
-    } else {
-        shape_descriptor_for_word(shape_id)
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn test_worker_seed_len() -> usize {
-    shapes_worker_seed::worker_shape_seed().test_len()
-}
-#[cfg(test)]
-pub(crate) fn test_row_committed(word: u32) -> bool {
-    crate::state::state()
-        .shapes
-        .slab()
-        .region_row_committed(crate::codegen_abi::LayoutWord(word).row().0 as usize)
-}
-#[cfg(test)]
-pub(crate) fn test_region_rows_per_page() -> usize {
-    crate::state::state().shapes.slab().region_rows_per_page()
-}
-#[cfg(test)]
-pub(crate) fn test_record_count() -> usize {
-    crate::state::state().shapes.slab().len()
 }
 
 /// The field-representation word (`field_rep`) of `shape_id` in this agent,
@@ -3091,71 +3003,6 @@ pub(crate) unsafe fn old_generation_carrier_already_noted(record: Option<ShapeRe
     };
     let record = record.0.as_ptr();
     (*record).has(RECORD_FLAG_OLD_CARRIER) && (*record).has(RECORD_FLAG_OLD_CARRIER_SEEN)
-}
-
-/// Note that a complete full trace visited a receiver carrying this shape.
-/// Unlike the old-generation gate, this answers receiver liveness regardless
-/// of generation and is consumed by post-trace descriptor retirement.
-#[inline]
-pub(crate) unsafe fn note_full_trace_carrier(record: Option<ShapeRecordRef>) {
-    let Some(record) = record else {
-        return;
-    };
-    (*record.0.as_ptr()).set(RECORD_FLAG_CARRIED_SEEN, true);
-}
-
-#[inline]
-pub(crate) unsafe fn note_external_carrier_of_word(id: u32) {
-    // The flag lives on the record: no descriptor is lifted to set it.
-    if let Some(record) =
-        ShapeSlab::agent_record_for_word_present(crate::codegen_abi::LayoutWord(id))
-    {
-        (*record).set(RECORD_FLAG_EXTERNAL_CARRIER, true);
-    }
-}
-
-/// [`note_external_carrier_of_word`] for a descriptor already in hand.
-pub(crate) unsafe fn note_external_shape_carrier(descriptor: Option<ShapeDescriptor>) {
-    let Some(descriptor) = descriptor else {
-        return;
-    };
-    if descriptor.record != 0 {
-        (*(descriptor.record as *mut ShapeRecord)).set(RECORD_FLAG_EXTERNAL_CARRIER, true);
-    }
-}
-
-/// Retain a descriptor while an agent-local optimization cache can reinstall
-/// its ShapeId. Cache tables live with `RuntimeState`; the bit is recomputed
-/// from live table occupancy after every full trace
-/// (`array_tail_transition::recompute_cache_carriers_after_full_trace`), so a
-/// descriptor whose last entry was evicted stops being rooted at the next full
-/// trace — the same cadence as `old_carrier`.
-/// [`note_cache_carrier`] for a live record handle.
-#[inline]
-pub(crate) unsafe fn note_cache_carrier_record(record: ShapeRecordRef) {
-    let ptr = record.0.as_ptr();
-    let newly_armed = !(*ptr).has(RECORD_FLAG_CACHE_CARRIER);
-    // GC_STORE_AUDIT(POINTER_FREE): liveness bookkeeping bit, never a heap reference.
-    (*ptr).set(RECORD_FLAG_CACHE_CARRIER, true);
-    if newly_armed {
-        note_shape_carrier_candidate((*ptr).keys);
-    }
-}
-
-pub(crate) unsafe fn note_cache_carrier(descriptor: Option<ShapeDescriptor>) {
-    let Some(descriptor) = descriptor else {
-        return;
-    };
-    if descriptor.record == 0 {
-        return;
-    }
-    let record = descriptor.record as *mut ShapeRecord;
-    let newly_armed = !(*record).has(RECORD_FLAG_CACHE_CARRIER);
-    // GC_STORE_AUDIT(POINTER_FREE): liveness bookkeeping bit, never a heap reference.
-    (*record).set(RECORD_FLAG_CACHE_CARRIER, true);
-    if newly_armed {
-        note_shape_carrier_candidate(descriptor.keys);
-    }
 }
 
 /// The post-birth publication point for a ShapeId into a receiver's header
@@ -3286,6 +3133,16 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
     if marked {
         crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
     }
+    // An incremental full's mark: the table holds the new shape's keys array
+    // only weakly, and a young receiver emits the edge only when it is traced.
+    // One traced before this stamp, or born marked, never is again, so the
+    // keys array could be swept while the receiver still names it. Log it
+    // like a dropped word so this cycle shades it.
+    if crate::gc::satb_marking()
+        && let Some(record) = shape_record_of_receiver(id.0)
+    {
+        crate::gc::satb_pre_store(record.keys_slot());
+    }
     if !crate::arena::pointer_in_nursery(obj as usize) {
         // The header store above made `obj` the carrier of `id`.
         let record = shape_record_of_receiver((id).0);
@@ -3297,6 +3154,9 @@ unsafe fn stamp_object_shape_id_with_carrier_note_impl(
         if let Some(record) = record {
             note_shape_carrier_candidate(record.keys());
         }
+        // A program image cell is a root of a full trace only while
+        // remembered: one on a record that needs a carrier is remembered.
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     }
     // Charter step 3 (R6): every publication is checked in debug builds and
     // under `shape-fact-audit`; compiled out otherwise.
@@ -3875,6 +3735,7 @@ pub const REGION_LOOP_WORD_VALUE_TEST: u64 = 1 << 63;
 /// so F is entered only through the full guard.
 pub const REGION_LOOP_WORD_PRESENCE_TEST: u64 = 1 << 62;
 
+crate::cteval!(pure);
 /// Compute a loop region's word ([`js_region_loop_pack`]) and publish it; the
 /// loop-region publisher, with a single atomic word for the id and slots.
 /// `last` is non-zero on the site's final bounded attempt: a refusal then
@@ -4027,7 +3888,8 @@ thread_local! {
 /// The cache strongly roots `target_keys`, so copying GC rewrites both that
 /// edge and the descriptor named by `target_shape_id` while the stable IDs stay
 /// unchanged. Entries are learned only after the slow path has published the
-/// successor, and ShapeIds are never reused.
+/// successor, and a ShapeId is never reused (a dense row may be, at the next
+/// generation of its word, which a held word's checked read compares).
 #[inline]
 pub(crate) unsafe fn install_cached_object_shape_transition(
     obj: *mut crate::object::ObjectHeader,
@@ -4180,6 +4042,9 @@ unsafe fn install_cached_object_shape_version_impl(
         if marked {
             crate::object::proto_validity::note_marked_object_shape_stamped(obj as usize);
         }
+        // The cache roots the record, but a program image cell still owes
+        // the full trace its visit (`gc::image_cells::root_cells`).
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     } else if let Some(key) = added_key {
         stamp_key_add_shape_id_with_carrier_note(obj, target_shape_id, key);
     } else {
@@ -5331,7 +5196,7 @@ pub(crate) unsafe fn restamp_object_proto_id(obj: *mut crate::object::ObjectHead
 // ---------------------------------------------------------------------------
 
 /// The default prototype identity: the realm's `Object.prototype`.
-pub(crate) const PROTO_ID_DEFAULT: u64 = 0;
+pub(crate) const PROTO_ID_DEFAULT: u64 = perry_abi::facts::PROTO_ID_DEFAULT;
 /// A null [[Prototype]].
 pub(crate) const PROTO_ID_NULL: u64 = u64::MAX;
 const PROTO_ID_TAG_SHIFT: u32 = 62;
@@ -5533,9 +5398,10 @@ pub(crate) fn shape_is_keyless_birth_of(
 /// identity `proto_id`, whose `count` keys are its `count` live inline
 /// slots, generation 0, no tombstones, default attributes and no special
 /// (ConstFn) lane? That is the construction's recorded FINAL shape (the one
-/// its full sequence of transitions reached). ShapeIds are never reused, so a
-/// present record still names the key list it was recorded with. One
-/// directory read; no descriptor copy.
+/// its full sequence of transitions reached). A ShapeId is never reused and
+/// the read is checked against the word's generation, so a present record
+/// still names the key list it was recorded with. One directory read; no
+/// descriptor copy.
 #[inline]
 pub(crate) fn shape_is_filled_birth(
     id: LayoutWord,
@@ -5974,6 +5840,8 @@ pub(crate) unsafe fn object_shape_descriptor(
 pub(crate) unsafe fn object_shape_record(
     obj: *const crate::object::ObjectHeader,
 ) -> Option<ShapeRecordRef> {
+    #[cfg(debug_assertions)]
+    super::static_shapes::debug_assert_static_row_born((object_shape_stamp(obj)).0);
     shape_record_of_receiver((object_shape_stamp(obj)).0)
 }
 
@@ -6399,6 +6267,7 @@ pub(crate) fn shape_keys_grown(old_keys: usize, new_keys: *const ArrayHeader) {
 /// compacted/retired (delete path). Descriptors are weak and exact-fact gated,
 /// but are not eagerly removed: another live sibling may still name one. The
 /// post-trace dead-key fan-out retires them when the array is actually dead.
+#[cfg(test)]
 pub(crate) fn shape_drop(keys: *const ArrayHeader) {
     let keys = keys as usize;
     let mut inner = crate::state::state().shapes.inner.borrow_mut();
@@ -6440,8 +6309,63 @@ pub(crate) fn prune_uncarried_shape_descriptors_after_full_trace() {
         let record = unsafe { &*record };
         // #10905: a keyless birth shape an allocation consulted this epoch
         // keeps the width it learned, though its births sit on wider shapes.
-        if !record.has(RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_BIRTH_OWNER)
-            && !record.cache_carrier()
+        if !record.survives_full_trace() {
+            stale.push(id);
+        }
+    });
+    for id in stale {
+        remove_descriptor_and_reverse_indices(&mut inner, id);
+    }
+}
+
+/// The shape records whose identity names its prototype through a word
+/// (`shapes_prototype::proto_id_carries_word`): the records the dead-prototype
+/// retirement governs (the realm-drop fixture's O1 rows).
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn shape_records_with_identity_word() -> usize {
+    let mut count = 0;
+    crate::state::state()
+        .shapes
+        .slab()
+        .for_each_handle(|_, record| count += usize::from(unsafe { (*record).proto_cell } != 0));
+    count
+}
+
+/// Retire every shape record whose identity's prototype died in this trace.
+///
+/// `dead_cells` are the identity cells [`prune_dead_shape_prototypes`] just
+/// cleared. Prototype death proves no carrier: a receiver carrying a record
+/// traces its identity's word, so a live carrier would have kept the
+/// prototype alive. The whole family and transition tree below such a record
+/// names the same identity, so it retires in the same walk. A cache that
+/// still names one of these ids resolves it per use, and a retired id reads
+/// absent (`ShapeSlab::remove`). The removal is the ordinary retire path:
+/// membership, probe and row cleared, both reverse indices dropped, extras
+/// released, and the Region page discarded with its last record.
+///
+/// Two kinds stay. A static row is an image or intrinsic layout that
+/// generated code names as an immediate. A CLASS identity's word is
+/// republished when the class builds its holder again, and an external
+/// carrier (a module global) may stamp its id after that. Every other
+/// identity names one prototype for its lifetime, so an external carrier of
+/// a dead one can never stamp a receiver again.
+pub(super) fn retire_shapes_of_dead_prototypes(mut dead_cells: Vec<u64>) {
+    if dead_cells.is_empty() {
+        return;
+    }
+    dead_cells.sort_unstable();
+    let table = &crate::state::state().shapes;
+    let mut inner = table.inner.borrow_mut();
+    let mut stale = Vec::new();
+    let slab = table.slab();
+    slab.for_each_handle(|id, record| {
+        // SAFETY: live slab record, read immediately under agent ownership.
+        let record = unsafe { &*record };
+        if record.proto_cell != 0
+            && dead_cells.binary_search(&record.proto_cell).is_ok()
+            && !slab.row_is_static(id)
+            && !(record.has(RECORD_FLAG_EXTERNAL_CARRIER)
+                && record.proto_id & (3 << PROTO_ID_TAG_SHIFT) == PROTO_ID_CLASS)
         {
             stale.push(id);
         }
@@ -7295,7 +7219,7 @@ pub(crate) fn recompute_record_handle_carriers() {
         // (`prune_uncarried_shape_descriptors_after_full_trace`). An old-carrier
         // mark alone only roots keys during the trace; it does not keep the
         // record, so it must not keep the record's owned handles either.
-        if r.has(RECORD_FLAG_CARRIED_SEEN | RECORD_FLAG_BIRTH_OWNER) || r.cache_carrier() {
+        if r.survives_full_trace() {
             pending.extend(
                 r.owned_handles()
                     .into_iter()
@@ -7303,6 +7227,12 @@ pub(crate) fn recompute_record_handle_carriers() {
             );
         }
     });
+    close_handle_carriers(pending, &mut Vec::new());
+}
+
+/// Arm every word in `pending` and, through their owned handles, every record
+/// they keep. Each record this arms is pushed to `armed`.
+fn close_handle_carriers(mut pending: Vec<LayoutWord>, armed: &mut Vec<LayoutWord>) {
     while let Some(word) = pending.pop() {
         // A handle is weak: the record it names may have been retired by an
         // earlier prune. An absent word answers the shared read-only
@@ -7314,6 +7244,7 @@ pub(crate) fn recompute_record_handle_carriers() {
             let r = &*ptr;
             if !r.has(RECORD_FLAG_CACHE_CARRIER) {
                 note_cache_carrier(Some(r.lift(ptr)));
+                armed.push(word);
                 pending.extend(
                     r.owned_handles()
                         .into_iter()
@@ -7321,6 +7252,42 @@ pub(crate) fn recompute_record_handle_carriers() {
                 );
             }
         }
+    }
+}
+
+/// Does `word` name a record that survives the uncarried prune as things
+/// stand (carried this trace, a birth owner, or armed by an owner)?
+pub(crate) fn shape_word_survives_full_trace(word: LayoutWord) -> bool {
+    ShapeSlab::agent_record_for_word_present(word)
+        .is_some_and(|ptr| unsafe { (*ptr).survives_full_trace() })
+}
+
+/// The ephemeron half of [`shape_carriers::recompute_after_full_trace`]:
+/// `waiting` holds the (predecessor, target) of every owning transition entry
+/// whose predecessor was not live when the entry was visited. A target is
+/// armed once its predecessor is live, and every record that arms (a target or
+/// a record its handles keep) may be the predecessor of another waiting entry.
+/// What is left names predecessors no receiver carries and no owner keeps: the
+/// prune retires them and the dead-key fan-out drops their entries.
+pub(crate) fn arm_targets_of_live_predecessors(mut waiting: Vec<(LayoutWord, LayoutWord)>) {
+    if waiting.is_empty() {
+        return;
+    }
+    waiting.sort_unstable_by_key(|&(pred, target)| (pred.0, target.0));
+    let mut armed: Vec<LayoutWord> = Vec::new();
+    for &(pred, _) in &waiting {
+        if armed.last() != Some(&pred) && shape_word_survives_full_trace(pred) {
+            armed.push(pred);
+        }
+    }
+    while let Some(pred) = armed.pop() {
+        let start = waiting.partition_point(|&(p, _)| p.0 < pred.0);
+        let targets: Vec<LayoutWord> = waiting[start..]
+            .iter()
+            .take_while(|&&(p, _)| p == pred)
+            .map(|&(_, target)| target)
+            .collect();
+        close_handle_carriers(targets, &mut armed);
     }
 }
 
@@ -7829,367 +7796,8 @@ pub(crate) fn snap_image_mint_check(
 }
 
 #[cfg(test)]
-mod snap_image_delta_tests {
-    use super::*;
-
-    const DYN0: u32 = DYNAMIC_BASE_ROWS;
-    const ORD0: u32 = 0x8040_0000;
-
-    #[test]
-    fn snap_image_mint_order_places_a_lazy_row_by_its_draw() {
-        // dynamic ids 3 and 0x61 with a lazy row (low row) whose id lies between them.
-        let keys = [(ORD0 + 0x61, DYN0 + 1), (ORD0 + 3, DYN0), (ORD0 + 0x60, 12)];
-        assert_eq!(snap_image_mint_order(&keys), vec![1, 2, 0]);
-        // A lazy row above every dynamic id of its family goes last; another family does not move it.
-        let keys = [
-            (ORD0 + 3, DYN0),
-            (0x8020_0009, DYN0 + 1),
-            (ORD0 + 0x60, 12),
-            (0x0000_0005, 7),
-        ];
-        assert_eq!(snap_image_mint_order(&keys), vec![0, 1, 2, 3]);
-    }
-
-    #[test]
-    fn snap_image_mint_check_exempts_lazy_rows_from_row_order() {
-        let seq = [
-            (ORD0 + 3, DYN0, true),
-            (ORD0 + 0x60, 12, true),
-            (ORD0 + 0x61, DYN0 + 1, true),
-        ];
-        assert_eq!(snap_image_mint_sequence_bad(&seq), None);
-    }
-
-    #[test]
-    fn snap_image_mint_check_names_a_lazy_row_out_of_draw_order() {
-        let seq = [(ORD0 + 0xa4, 20, true), (ORD0 + 2, DYN0, true)];
-        assert_eq!(
-            snap_image_mint_sequence_bad(&seq),
-            Some((1, crate::snap_image::format::MINT_BAD_ORDER))
-        );
-        // Dynamic rows still must grow.
-        let seq = [(ORD0 + 2, DYN0 + 1, true), (ORD0 + 3, DYN0, true)];
-        assert_eq!(
-            snap_image_mint_sequence_bad(&seq),
-            Some((1, crate::snap_image::format::MINT_BAD_ORDER))
-        );
-    }
-
-    #[test]
-    fn snap_image_mint_check_names_a_lazy_row_with_a_foreign_word() {
-        let seq = [(ORD0 + 2, DYN0, true), (ORD0 + 0x60, 12, false)];
-        assert_eq!(
-            snap_image_mint_sequence_bad(&seq),
-            Some((1, crate::snap_image::format::MINT_BAD_LAZY_ROW))
-        );
-        // No descriptor at all names no word.
-        assert!(!super::super::layout_desc::snap_image_static_row_names_word(0x7fff_ffff));
-    }
-
-    fn st(recs: &[(u32, u8)]) -> SnapShapeState {
-        SnapShapeState {
-            records: recs.iter().map(|&(i, b)| (i, vec![b])).collect(),
-            next: [0; 4],
-            exotic: [0; 4],
-            semantic: 0,
-            unique: 0,
-            serial: 0,
-        }
-    }
-    const S: u32 = SHAPE_ID_BASE + 5;
-    const O: u32 = STATIC_SHAPE_ID_END + 7;
-    const D: u32 = SITE_SHAPE_ID_END + 3;
-    const X: u32 = EXOTIC_SHAPE_ID_BASE + 9;
-
-    #[test]
-    fn snap_image_delta_counts_records_per_band() {
-        let a = st(&[(S, 0)]);
-        let b = st(&[
-            (S, 0),
-            (S + 1, 0),
-            (O, 0),
-            (O + 1, 0),
-            (O + 2, 0),
-            (D, 0),
-            (X, 0),
-        ]);
-        let d = snap_image_shape_delta(&a, &b);
-        assert_eq!((d.minted, d.changed, d.retired), ([1, 3, 1, 1], 0, 0));
-        assert_eq!(snap_image_delta_minted_total(&d), 6);
-        assert!(snap_image_delta_any(&d));
-        assert!(!snap_image_delta_any(&snap_image_shape_delta(&b, &b)));
-    }
-
-    #[test]
-    fn snap_image_delta_sees_a_changed_pre_existing_record() {
-        let d = snap_image_shape_delta(&st(&[(O, 0), (O + 1, 0)]), &st(&[(O, 0), (O + 1, 1)]));
-        assert_eq!(
-            (snap_image_delta_minted_total(&d), d.changed, d.retired),
-            (0, 1, 0)
-        );
-        assert!(snap_image_delta_any(&d));
-    }
-
-    #[test]
-    fn snap_image_delta_sees_a_retired_record() {
-        let d = snap_image_shape_delta(&st(&[(O, 0), (O + 1, 0)]), &st(&[(O + 1, 0)]));
-        assert_eq!(
-            (snap_image_delta_minted_total(&d), d.changed, d.retired),
-            (0, 0, 1)
-        );
-        assert!(snap_image_delta_any(&d));
-    }
-
-    #[test]
-    fn snap_image_delta_sees_a_static_id_birth_that_moves_no_counter() {
-        let d = snap_image_shape_delta(&st(&[]), &st(&[(S, 0)]));
-        assert_eq!((d.minted, d.drawn, d.generations), ([1, 0, 0, 0], 0, 0));
-        assert!(snap_image_delta_any(&d));
-    }
-
-    #[test]
-    fn snap_image_delta_counts_exotic_band_records_and_counter() {
-        let mut b = st(&[(X, 0)]);
-        b.exotic[1] = 2;
-        let d = snap_image_shape_delta(&st(&[]), &b);
-        assert_eq!((d.minted, d.drawn), ([0, 0, 0, 1], 2));
-        let mut c = st(&[]);
-        c.exotic[3] = 4;
-        assert_eq!(snap_image_shape_delta(&st(&[]), &c).drawn, 4);
-    }
-
-    #[test]
-    fn snap_image_delta_counts_an_id_space_jump_as_steps_not_the_granule() {
-        let a = st(&[]);
-        let mut a = a;
-        a.next[2] = STATIC_SHAPE_ID_END;
-        let mut b = st(&[]);
-        b.next[2] = SHAPE_ID_BASE + (2 << SHAPE_ID_KIND_SHIFT) + 1;
-        b.semantic = 3;
-        let d = snap_image_shape_delta(&a, &b);
-        assert_eq!((d.drawn, d.generations), (1, 3));
-    }
-
-    fn fresh_key(tag: &str) -> *const crate::StringHeader {
-        use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
-        static N: AtomicU32 = AtomicU32::new(0);
-        let s = format!("{tag}{}", N.fetch_add(1, Relaxed));
-        crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32)
-    }
-
-    #[test]
-    fn snap_image_delta_live_mint_is_a_few_records_not_an_id_jump() {
-        let o = crate::object::js_object_alloc(0, 0);
-        let before = snap_image_shape_state();
-        crate::object::js_object_set_field_by_name(o, fresh_key("snapimgmint"), 1.0);
-        let d = snap_image_shape_delta(&before, &snap_image_shape_state());
-        assert!(
-            snap_image_delta_any(&d)
-                && snap_image_delta_minted_total(&d) >= 1
-                && snap_image_delta_minted_total(&d) < 8,
-            "{d:?}"
-        );
-        assert!(d.drawn >= 1 && d.drawn < 100, "{d:?}");
-    }
-
-    #[test]
-    fn snap_image_delta_live_freeze_changes_the_existing_record() {
-        let o = crate::object::js_object_alloc(0, 0);
-        crate::object::js_object_set_field_by_name(o, fresh_key("snapimgfrz"), 1.0);
-        let before = snap_image_shape_state();
-        crate::object::js_object_freeze(crate::value::js_nanbox_pointer(o as i64));
-        let d = snap_image_shape_delta(&before, &snap_image_shape_state());
-        assert!(d.changed >= 1, "{d:?}");
-    }
-
-    /// Live shapes minted after a baseline, one of them with attached state (a freeze
-    /// leaves integrity targets in its extension).
-    fn live_mints(tag: &str) -> (SnapShapeState, Vec<crate::snap_image::format::MintRec>) {
-        let before = snap_image_shape_state();
-        let o = crate::object::js_object_alloc(0, 0);
-        crate::object::js_object_set_field_by_name(o, fresh_key(tag), 1.0);
-        crate::object::js_object_set_field_by_name(o, fresh_key(tag), 2.0);
-        crate::object::js_object_freeze(crate::value::js_nanbox_pointer(o as i64));
-        let recs = snap_image_mint_collect(&before);
-        (before, recs)
-    }
-
-    fn through_the_file(
-        recs: &[crate::snap_image::format::MintRec],
-    ) -> Vec<crate::snap_image::format::MintRec> {
-        let blob = crate::snap_image::format::mint_blob(recs);
-        let (back, used) = crate::snap_image::format::parse_mint_blob(&blob).expect("parses");
-        assert_eq!(used, blob.len());
-        back
-    }
-
-    #[test]
-    fn snap_image_mint_record_holds_only_the_new_records_and_rebuilds_equal() {
-        let (before, recs) = live_mints("snapmintrec");
-        assert!(recs.len() >= 2, "{}", recs.len());
-        assert!(recs
-            .iter()
-            .all(|r| before.records.binary_search_by_key(&r.id, |x| x.0).is_err()));
-        let back = through_the_file(&recs);
-        assert_eq!(back, recs);
-        assert_eq!(snap_image_mint_check(&back), None);
-    }
-
-    #[test]
-    fn snap_image_mint_record_carries_the_attached_state_of_a_record() {
-        let (_, recs) = live_mints("snapmintext");
-        assert!(
-            recs.iter().any(|r| r.handles.iter().any(|&h| h != 0)),
-            "{recs:?}"
-        );
-        assert!(recs.iter().any(|r| !r.edges.is_empty()), "{recs:?}");
-        // The state read back from the file is what the live record holds.
-        assert_eq!(snap_image_mint_check(&through_the_file(&recs)), None);
-    }
-
-    #[test]
-    fn snap_image_mint_check_names_a_record_whose_recorded_field_differs() {
-        use crate::snap_image::format::*;
-        let (_, recs) = live_mints("snapmintfld");
-        let mut back = through_the_file(&recs);
-        let i = back
-            .iter()
-            .position(|r| r.handles.iter().any(|&h| h != 0))
-            .expect("a record with a handle");
-        let h = back[i].handles.iter().position(|&h| h != 0).unwrap_or(0);
-        back[i].handles[h] ^= 1 << 8;
-        assert_eq!(snap_image_mint_check(&back), Some((i, MINT_BAD_FIELDS)));
-    }
-
-    #[test]
-    fn snap_image_mint_route_names_each_birth() {
-        use crate::snap_image::format::*;
-        assert_eq!(
-            snap_image_mint_route_of(S, DYN0 + 3, false),
-            MINT_ROUTE_STATIC
-        );
-        assert_eq!(snap_image_mint_route_of(S, 12, true), MINT_ROUTE_STATIC);
-        assert_eq!(
-            snap_image_mint_route_of(O, DYN0 + 3, false),
-            MINT_ROUTE_DYNAMIC
-        );
-        assert_eq!(snap_image_mint_route_of(O, 12, true), MINT_ROUTE_RUNTIME);
-        assert_eq!(snap_image_mint_route_of(O, 12, false), MINT_ROUTE_LAZY);
-        let (_, recs) = live_mints("snapmintroute");
-        assert!(
-            recs.iter().all(|r| r.route == MINT_ROUTE_DYNAMIC),
-            "{recs:?}"
-        );
-    }
-
-    #[test]
-    fn snap_image_mint_row_jumps_names_a_gap_and_allows_a_chunk_boundary() {
-        let c = shapes_store::DYNAMIC_CHUNK_ROWS;
-        assert!(!snap_image_mint_row_jumps(DYN0, DYN0 + 1));
-        assert!(snap_image_mint_row_jumps(DYN0, DYN0 + 2));
-        assert!(snap_image_mint_row_jumps(DYN0 + 5, DYN0 + 5));
-        // A chunk ended: the next chunk starts at another multiple of the chunk size.
-        assert!(!snap_image_mint_row_jumps(DYN0 + c - 1, DYN0 + 3 * c));
-        assert!(snap_image_mint_row_jumps(DYN0 + c - 2, DYN0 + 3 * c));
-        assert!(snap_image_mint_row_jumps(DYN0 + c - 1, DYN0 + 3 * c + 1));
-        assert!(snap_image_mint_row_jumps(DYN0 + 2 * c - 1, DYN0 + c));
-    }
-
-    #[test]
-    fn snap_image_mint_successor_names_holes_and_a_family_that_is_not_the_carriers() {
-        assert!(!snap_image_mint_successor(0, &[1, 2], &[1, 2]));
-        assert!(snap_image_mint_successor(1, &[1, 2], &[1, 2]));
-        assert!(snap_image_mint_successor(0, &[1], &[1, 2]));
-        assert!(snap_image_mint_successor(0, &[1, 2], &[1]));
-    }
-
-    #[test]
-    fn snap_image_mint_flags_see_a_fresh_shape_as_plain() {
-        use crate::snap_image::format::*;
-        let (_, recs) = live_mints("snapmintflags");
-        let flags = snap_image_mint_replay_flags(&recs);
-        assert_eq!(flags.len(), recs.len());
-        for (r, f) in recs.iter().zip(&flags) {
-            assert_eq!(f & (MINT_FLAG_SUCCESSOR | MINT_FLAG_ROW_GAP), 0, "{r:?}");
-            assert_eq!(f & MINT_FLAG_CANONICAL != 0, r.node != NO_NODE, "{r:?}");
-        }
-    }
-
-    #[test]
-    fn snap_image_mint_flags_name_a_row_gap_and_the_node_of_a_live_record() {
-        use crate::snap_image::format::*;
-        let word = |row: u32| {
-            LayoutWord::new(perry_abi::layouts::LayoutRow(row), 1, SHAPE_ID_KIND_PLAIN)
-                .expect("a word")
-                .0
-        };
-        let mk = |row: u32| MintRec {
-            route: MINT_ROUTE_DYNAMIC,
-            node: NO_NODE,
-            keys: 0x1000_0000,
-            word: word(row),
-            ..MintRec::default()
-        };
-        let flags = snap_image_mint_replay_flags(&[mk(DYN0), mk(DYN0 + 1), mk(DYN0 + 3)]);
-        assert_eq!(
-            flags
-                .iter()
-                .map(|f| f & MINT_FLAG_ROW_GAP)
-                .collect::<Vec<_>>(),
-            vec![0, 0, MINT_FLAG_ROW_GAP]
-        );
-        // A static-id record leaves the row sequence alone.
-        let mut s = mk(DYN0 + 9);
-        s.route = MINT_ROUTE_STATIC;
-        let flags = snap_image_mint_replay_flags(&[mk(DYN0), s, mk(DYN0 + 1)]);
-        assert_eq!(flags[2] & MINT_FLAG_ROW_GAP, 0);
-        let (_, recs) = live_mints("snapmintnode");
-        let slab = crate::state::state().shapes.slab();
-        for r in &recs {
-            let p = slab.record_ptr(ShapeId(r.id)).expect("a present record");
-            assert_eq!(r.node, unsafe { &*p }.keys_node());
-        }
-    }
-
-    #[test]
-    fn snap_image_mint_check_names_a_record_whose_descriptor_index_differs() {
-        use crate::snap_image::format::*;
-        let (_, recs) = live_mints("snapmintdesc");
-        let mut back = through_the_file(&recs);
-        back[0].family_desc += 1;
-        assert_eq!(snap_image_mint_check(&back), Some((0, MINT_BAD_FIELDS)));
-    }
-
-    #[test]
-    fn snap_image_mint_check_names_a_record_whose_facts_do_not_reach_its_word() {
-        use crate::snap_image::format::*;
-        let (_, recs) = live_mints("snapmintid");
-        let mut back = through_the_file(&recs);
-        let i = back.len() - 1;
-        back[i].proto_cell ^= 8;
-        back[i].generation += 1;
-        assert_eq!(snap_image_mint_check(&back), Some((i, MINT_BAD_IDENTITY)));
-    }
-
-    #[test]
-    fn snap_image_mint_check_names_records_out_of_mint_order() {
-        use crate::snap_image::format::*;
-        let (_, recs) = live_mints("snapmintord");
-        let mut back = through_the_file(&recs);
-        back.reverse();
-        let got = snap_image_mint_check(&back);
-        assert!(matches!(got, Some((_, MINT_BAD_ORDER))), "{got:?}");
-    }
-
-    #[test]
-    fn snap_image_mint_check_refuses_a_dictionary_band_record() {
-        use crate::snap_image::format::*;
-        let (_, recs) = live_mints("snapmintdict");
-        let mut back = through_the_file(&recs);
-        back[0].id = SITE_SHAPE_ID_END + 1;
-        assert_eq!(snap_image_mint_check(&back), Some((0, MINT_BAD_DICTIONARY)));
-    }
-}
+#[path = "shapes_snap_image_delta_tests.rs"]
+mod snap_image_delta_tests;
 
 /// Image replay (R1): position the id counter of `id`'s family so that its next draw is `id`.
 #[cfg(test)]

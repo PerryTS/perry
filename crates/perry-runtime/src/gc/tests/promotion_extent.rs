@@ -119,7 +119,7 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
 
     // A 90%-live nursery: YOUNG_LIVE of YOUNG_STRINGS strings stay reachable
     // from a young array rooted in shadow slot 0.
-    unsafe {
+    {
         let mut array = crate::array::js_array_alloc(YOUNG_STRINGS as u32);
         js_shadow_slot_set(0, ptr_bits(array as usize));
         for i in 0..YOUNG_STRINGS {
@@ -147,7 +147,7 @@ fn a_fully_live_minor_promotes_into_whole_extents_not_per_object_holes() {
         "the extent closes with the minor"
     );
 
-    let survivors: Vec<usize> = unsafe {
+    let survivors: Vec<usize> = {
         let array = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::array::ArrayHeader;
         assert_eq!(crate::array::js_array_length(array) as usize, YOUNG_LIVE);
         (0..YOUNG_LIVE as u32)

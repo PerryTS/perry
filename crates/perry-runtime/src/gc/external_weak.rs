@@ -178,7 +178,7 @@ pub unsafe extern "C" fn perry_gc_visit_weak_collection_v2(
     1
 }
 
-thread_local! {
+crate::perry_thread_local! {
     /// Advances whenever a collection unlinks a dead weak key on this thread.
     static WEAK_CLEARED_EPOCH: Cell<u64> = const { Cell::new(0) };
 }

@@ -41,6 +41,10 @@ pub(crate) fn local_wall_clock_to_utc(local_ms: f64) -> f64 {
         return f64::NAN;
     }
     let local_secs = (local_ms as i64).div_euclid(1000);
+    #[cfg(target_os = "wasi")]
+    if let Some(offset) = page_zone_offset(local_secs, true) {
+        return local_ms - offset as f64 * 1000.0;
+    }
     #[cfg(feature = "native-host-objects")]
     if let Some(offset) = native_zone_offset("", local_secs, true) {
         return local_ms - offset as f64 * 1000.0;
@@ -74,13 +78,23 @@ fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32
     }
 }
 
+/// The browser's offset at `secs`, a UTC instant or (with `local`) a wall clock.
+#[cfg(target_os = "wasi")]
+fn page_zone_offset(secs: i64, local: bool) -> Option<i64> {
+    let mut request = secs.to_le_bytes().to_vec();
+    request.push(local as u8);
+    let reply = crate::web_host::call(crate::web_host::TIME_ZONE_OFFSET, &request)?;
+    Some(i32::from_le_bytes(*reply.first_chunk()?) as i64)
+}
+
 /// WASI (#11377) has no time-zone database (wasi-libc's `localtime` is UTC),
-/// so local time is UTC with a zero offset.
+/// so local time is UTC with a zero offset outside a browser.
 #[cfg(target_os = "wasi")]
 fn timestamp_to_local_components_platform(secs: i64) -> (i32, u32, u32, u32, u32, u32, i64) {
     crate::effect!(host_read, tz);
-    let (y, m, d, h, mi, s) = timestamp_to_components(secs);
-    (y, m, d, h, mi, s, 0)
+    let offset = page_zone_offset(secs, false).unwrap_or(0);
+    let (y, m, d, h, mi, s) = timestamp_to_components(secs.saturating_add(offset));
+    (y, m, d, h, mi, s, offset)
 }
 
 #[cfg(windows)]

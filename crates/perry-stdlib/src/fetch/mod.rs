@@ -945,30 +945,6 @@ pub unsafe extern "C" fn js_fetch_response_json(handle: f64) -> *mut perry_runti
     body_read::read(handle, body_read::Kind::Json)
 }
 
-/// Simple fetch that returns text directly (convenience function)
-/// fetchText(url) -> Promise<string>
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_fetch_text(
-    url_ptr: *const StringHeader,
-) -> *mut perry_runtime::Promise {
-    let promise = perry_runtime::js_promise_new_cross_thread();
-    let promise_ptr = promise as usize;
-
-    let url = match string_from_header(url_ptr) {
-        Some(u) => u,
-        None => {
-            let err_msg = "Invalid URL";
-            let err_bits = fetch_error_bits(err_msg);
-            queue_promise_resolution(promise_ptr, false, err_bits);
-            return promise;
-        }
-    };
-
-    turnloop_bridge::dispatch_text(url, promise_ptr);
-
-    promise
-}
-
 // ========================================================================
 // SSE Streaming Functions
 // ========================================================================

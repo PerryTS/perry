@@ -74,6 +74,18 @@ impl ReexportPruner {
             .any(|e| !e.active && (e.source_path == path || e.target == path))
     }
 
+    /// `from`'s re-export of `target` is one this pass postponed, although
+    /// another edge (a dynamic `import()`, a direct import elsewhere)
+    /// collected `target`: no edge of `from` to it is active.
+    pub(crate) fn postponed_from(&self, from: &Path, target: &Path) -> bool {
+        let mut edges = self
+            .edges
+            .iter()
+            .filter(|e| e.from == from && (e.target == target || e.source_path == target))
+            .peekable();
+        edges.peek().is_some() && edges.all(|e| !e.active)
+    }
+
     fn demand(&mut self, path: &Path, incoming: Demand) -> bool {
         let current = self.demands.entry(path.to_owned()).or_default();
         if current.all {

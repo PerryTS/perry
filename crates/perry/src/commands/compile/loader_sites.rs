@@ -1,0 +1,320 @@
+//! Does a module hold a function that loads modules by a run-time name?
+//!
+//! Asked of the lowered module and its resolved imports, so a parameter that
+//! happens to be called `self` or `require` is no loader. It answers for the
+//! loaders a module shows: an import of a builtin module with a loader API, a
+//! computed `require`, `require` as a value, and `getBuiltinModule` read by a
+//! known name. A loader reached in another way (a computed key on `process`,
+//! an escaped global object, interpreted source) is not seen here; the start
+//! check of an importer with folded reads answers for it
+//! (`perry-codegen`, `codegen/entry/folded_owners.rs`).
+
+use perry_hir::tdz_check::{for_each_module_expr, for_each_module_stmt_list};
+use perry_hir::types::LocalId;
+use perry_hir::{CompareOp, Expr, ImportSpecifier, Module, Stmt};
+
+use super::cjs_wrap::run_once_syntax::native_capability;
+use super::cjs_wrap::support::SPECIFIER as CJS_SUPPORT;
+
+const GET_BUILTIN: &str = "getBuiltinModule";
+
+/// The loader `module` shows, or `None`.
+pub(super) fn visible_loader(module: &Module) -> Option<&'static str> {
+    // The wrapper of a CommonJS module and the support module have loader
+    // surfaces of their own. They run for the module's `require` only, which
+    // is looked at below.
+    let wrapped = module.imports.iter().any(|i| i.source == CJS_SUPPORT);
+    let own = |specifier: &ImportSpecifier| {
+        let (ImportSpecifier::Named { local, .. }
+        | ImportSpecifier::Default { local }
+        | ImportSpecifier::Namespace { local }) = specifier;
+        local.starts_with("__perry_cjs")
+    };
+    let imports = module.imports.iter().any(|import| {
+        !import.type_only
+            && !import.runtime_erased
+            && loads_modules(&import.source)
+            && (import.specifiers.is_empty() || !import.specifiers.iter().all(own))
+    });
+    let mut exports = module
+        .exports
+        .iter()
+        .filter_map(super::import_cycles::export_source);
+    if imports || exports.any(loads_modules) {
+        return Some("a builtin module with a loader");
+    }
+    if wrapped && let Some(reason) = wrapped_require(module) {
+        return Some(reason);
+    }
+
+    let mut found = None;
+    // Reads of `getBuiltinModule`, and those that only test it or call it for
+    // a builtin without a loader.
+    let (mut reads, mut harmless) = (0usize, 0usize);
+    for_each_module_expr(module, &mut |expr| {
+        reads += usize::from(reads_get_builtin(expr));
+        harmless += harmless_reads(expr);
+        found = found.or(match expr {
+            Expr::DynamicImport {
+                synchronous: true, ..
+            } => Some("a computed `require`"),
+            Expr::DynamicImport { paths, arg, .. }
+                if paths.iter().any(|path| loads_modules(path))
+                    || matches!(arg.as_ref(), Expr::String(path) if loads_modules(path)) =>
+            {
+                Some("a builtin module with a loader")
+            }
+            Expr::NativeModuleRef(name) | Expr::NativeMethodCall { module: name, .. }
+                if !wrapped && loads_modules(name) =>
+            {
+                Some("a builtin module with a loader")
+            }
+            Expr::NativeMethodCall { method, args, .. }
+                if method == GET_BUILTIN && !names_plain_builtin(args) =>
+            {
+                Some("`getBuiltinModule`")
+            }
+            Expr::PropertyGet {
+                object, property, ..
+            } if property == "require" && matches!(object.as_ref(), Expr::GlobalGet(0)) => {
+                Some("`require` as a value")
+            }
+            Expr::Call { callee, args, .. } if bare_require(callee, args) => {
+                Some("`require` as a value")
+            }
+            _ => None,
+        });
+    });
+    found.or((reads > harmless).then_some("`getBuiltinModule`"))
+}
+
+/// A builtin module whose API loads or runs modules. Not `process`: its
+/// object is the global `process`, whose one loader is `getBuiltinModule`.
+fn loads_modules(source: &str) -> bool {
+    let name = source
+        .strip_suffix(".default")
+        .or_else(|| source.strip_suffix(".namespace"))
+        .unwrap_or(source);
+    !matches!(name, "process" | "node:process") && native_capability(name)
+}
+
+/// A `require` no binding declares: a package's module gets a loader of its
+/// own for it, any other ES module looks the name up on the global object.
+fn bare_require(callee: &Expr, args: &[Expr]) -> bool {
+    matches!(callee, Expr::ExternFuncRef { name, .. }
+        if name == "js_module_create_require_devirt"
+            || (name == "js_global_get_or_throw_unresolved"
+                && matches!(args, [Expr::String(global)] if global == "require")))
+}
+
+fn reads_get_builtin(expr: &Expr) -> bool {
+    match expr {
+        Expr::PropertyGet { property, .. } => property == GET_BUILTIN,
+        Expr::IndexGet { index, .. } | Expr::RegionOut { index, .. } => {
+            matches!(index.as_ref(), Expr::String(key) if key == GET_BUILTIN)
+        }
+        _ => false,
+    }
+}
+
+fn names_plain_builtin(args: &[Expr]) -> bool {
+    matches!(args, [Expr::String(name)] if !loads_modules(name))
+}
+
+/// How many `getBuiltinModule` reads directly inside `expr` end there.
+fn harmless_reads(expr: &Expr) -> usize {
+    let read = |e: &Expr| usize::from(reads_get_builtin(e));
+    match expr {
+        Expr::Call { callee, args, .. } if names_plain_builtin(args) => read(callee),
+        Expr::TypeOf(value) => read(value),
+        Expr::Conditional { condition, .. } => read(condition),
+        Expr::Compare {
+            op: CompareOp::Eq | CompareOp::Ne | CompareOp::LooseEq | CompareOp::LooseNe,
+            left,
+            right,
+            ..
+        } => read(left) + read(right),
+        _ => 0,
+    }
+}
+
+/// A wrapped CommonJS module calls its `require` with a literal, and nothing
+/// else reads it. The wrapper stores the loader's own properties on it
+/// (`require.resolve`, `require.cache`) and calls it in `module.require`.
+fn wrapped_require(module: &Module) -> Option<&'static str> {
+    let mut require: Option<LocalId> = None;
+    for_each_module_stmt_list(module, &mut |list| {
+        for stmt in list {
+            if let Stmt::Let {
+                id,
+                name,
+                init: Some(Expr::Closure { body, .. }),
+                ..
+            } = stmt
+                && name == "require"
+                && body.iter().any(calls_require_computed)
+            {
+                require = Some(*id);
+            }
+        }
+    });
+    // A closed program has no computed `require` (`cjs_link`).
+    let require = require?;
+    let is = |e: &Expr| usize::from(matches!(e, Expr::LocalGet(id) if *id == require));
+    let (mut reads, mut accounted, mut computed) = (0usize, 0usize, 0usize);
+    let mut builtin = false;
+    for_each_module_expr(module, &mut |expr| {
+        reads += is(expr);
+        match expr {
+            Expr::Call { callee, args, .. } if is(callee) == 1 => {
+                accounted += 1;
+                match args.as_slice() {
+                    [Expr::String(source)] => builtin |= loads_modules(source),
+                    _ => computed += 1,
+                }
+            }
+            Expr::PropertyGet { object, .. } => accounted += is(object),
+            Expr::PutValueSet {
+                target,
+                key,
+                receiver,
+                ..
+            } if matches!(key.as_ref(), Expr::String(_)) => {
+                accounted += is(target) + is(receiver);
+            }
+            Expr::PropertySet { object, .. } => accounted += is(object),
+            Expr::TypeOf(value) => accounted += is(value),
+            _ => {}
+        }
+    });
+    if builtin {
+        Some("a builtin module with a loader")
+    } else if computed > 1 {
+        // One is the wrapper's own `module.require`.
+        Some("a computed `require`")
+    } else {
+        (reads > accounted).then_some("`require` as a value")
+    }
+}
+
+fn calls_require_computed(stmt: &Stmt) -> bool {
+    let mut found = false;
+    perry_hir::tdz_check::for_each_stmts_expr(std::slice::from_ref(stmt), &mut |expr| {
+        found |= matches!(expr, Expr::ExternFuncRef { name, .. }
+            if name == "__perry_cjs_require_computed");
+    });
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loader(source: &str) -> Option<&'static str> {
+        let ast = perry_parser::parse_typescript(source, "/p/m.ts").unwrap();
+        let module = perry_hir::lower_module(&ast, "m", "/p/m.ts").unwrap();
+        visible_loader(&module)
+    }
+
+    /// In a package `require` is a loader although nothing declares it.
+    #[test]
+    fn a_package_module_has_a_require() {
+        for (source, shown) in [
+            ("export const f = (n: string) => require(n);", true),
+            (
+                "const r = require; export const f = (n: string) => r(n);",
+                true,
+            ),
+            (
+                "export const f = (n: string) => import.meta.require(n);",
+                true,
+            ),
+            ("export const f = (require: any) => require('x');", false),
+            ("export const f = () => typeof Number;", false),
+        ] {
+            let ast = perry_parser::parse_typescript(source, "/p/m.ts").unwrap();
+            let (module, _) = perry_hir::lower_module_full(
+                &ast, "m", "/p/m.ts", 1, None, None, None, false, true,
+            )
+            .unwrap();
+            assert_eq!(visible_loader(&module).is_some(), shown, "{source}");
+        }
+    }
+
+    #[test]
+    fn each_visible_loader_is_seen() {
+        for source in [
+            "import { createRequire } from 'node:module'; createRequire(import.meta.url)('./x.ts');",
+            "import * as m from 'module'; export const r = m;",
+            "import 'node:module';",
+            "export { createRequire } from 'node:module';",
+            "export * from 'node:module';",
+            "import vm from 'node:vm'; vm.runInThisContext('1');",
+            "export const f = () => import('node:module');",
+            "export const f = (n: string) => (process as any).getBuiltinModule(n);",
+            "export const f = () => (process as any).getBuiltinModule('module');",
+            "export const f = () => (globalThis as any).process?.getBuiltinModule?.('node:module');",
+            "export const f = (o: any) => o['getBuiltinModule'];",
+            "export const f = (o: any) => { const g = o.getBuiltinModule; return g('fs'); };",
+            "export const f = (o: any) => { const { getBuiltinModule: g } = o; return g; };",
+            "const r = require; export const f = (n: string) => r(n);",
+            "export const f = (n: string) => require(n);",
+            "export const f = (g: any) => g(require);",
+        ] {
+            assert!(loader(source).is_some(), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_name_alone_is_no_loader() {
+        for source in [
+            "export const f = (self: any, module: any, require: any) => self.x + module + require(self);",
+            "export const f = (a: any) => globalThis.Number.isNaN(a);",
+            "export const f = (o: any, k: string) => Reflect.get(o, k);",
+            "export const f = (o: any) => o.constructor.name + o.cache + o.require;",
+            "export const f = (o: any) => Object.getPrototypeOf(o).__proto__;",
+            "export const g = globalThis; export const p = process;",
+            "import process from 'node:process'; export const p = () => process.argv;",
+            "import type { Module } from 'node:module'; export const f = (m: Module) => m;",
+            "import * as fs from 'node:fs'; export const f = () => fs.existsSync('x');",
+            "export const f = () => (process as any).getBuiltinModule('fs');",
+            "export const f = () => \
+             (globalThis as any).process?.getBuiltinModule?.('node:async_hooks')?.AsyncResource;",
+            "export const f = (o: any) => typeof o.getBuiltinModule === 'function';",
+            "export const f = (n: string) => import(n);",
+        ] {
+            assert_eq!(loader(source), None, "{source}");
+        }
+    }
+
+    /// A CommonJS module through the wrapper, in a program that is not closed.
+    fn wrapped(source: &str) -> Option<&'static str> {
+        let text = super::super::cjs_wrap::wrap_commonjs(source, std::path::Path::new("/p/m.cjs"));
+        let ast = perry_parser::parse_typescript(&text, "/p/m.cjs").unwrap();
+        let mut module = perry_hir::lower_module(&ast, "m", "/p/m.cjs").unwrap();
+        super::super::cjs_link::resolve_open_sites(&mut module, false).unwrap();
+        visible_loader(&module)
+    }
+
+    #[test]
+    fn a_commonjs_module_shows_what_its_own_require_does() {
+        for source in [
+            "exports.f = (self) => self.x;",
+            "const p = require('node:path'); exports.f = () => require('./x.cjs').y + p.sep;",
+            "exports.f = (self) => typeof globalThis.Number + self.constructor.name;",
+            "exports.f = (o) => o.cache; module.exports.g = require.main === module;",
+        ] {
+            assert_eq!(wrapped(source), None, "{source}");
+        }
+        for source in [
+            "const r = require; exports.f = (n) => r(n);",
+            "exports.f = (n) => require(n);",
+            "exports.f = (n) => require('./' + n);",
+            "exports.f = (g) => g(require);",
+            "const { createRequire } = require('node:module'); exports.c = createRequire;",
+            "exports.f = () => process.getBuiltinModule('module');",
+        ] {
+            assert!(wrapped(source).is_some(), "{source}");
+        }
+    }
+}

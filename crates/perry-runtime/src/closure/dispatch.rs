@@ -20,6 +20,7 @@ mod bind_creation_tests;
 pub(super) mod bound;
 pub(super) mod bound_intrinsic;
 mod calln;
+mod calln_text;
 mod direct;
 mod errors;
 mod explicit_this;
@@ -34,13 +35,14 @@ pub(crate) use bound::{
 pub use bound::{dispatch_bound_function, dispatch_bound_method, js_function_bind};
 
 pub(crate) use errors::reset_throw_not_callable_counter;
-pub use errors::throw_not_callable;
+pub use errors::{throw_not_callable, throw_not_callable_named};
 pub(crate) use explicit_this::{
     call_with_explicit_this, forward_with_explicit_this, receiver_may_box, ReceiverBinding,
 };
 
 pub use validate::{
-    clean_closure_ptr, dispatch_proxy_callee_or_throw, get_valid_func_ptr, get_valid_info,
+    clean_closure_ptr, dispatch_proxy_callee_or_throw, dispatch_proxy_callee_or_throw_named,
+    get_valid_func_ptr, get_valid_info, throw_unless_callable_named,
 };
 
 pub use calln::{

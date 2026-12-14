@@ -129,18 +129,6 @@ fn note_full_cycle_started() {
     GC_FULL_CYCLE_PRE_OLD_IN_USE_BYTES.with(|bytes| bytes.set(pacing_old_in_use_bytes()));
 }
 
-/// One old-generation basis for the escalation predicate, its post-full
-/// baseline and its yield. Nursery occupancy and block capacity are not old
-/// growth. Swept holes are already reusable and do not count as pressure.
-/// Old bytes known live: what the last full left, raised only by a traced
-/// copying minor that measured the young generation retaining
-/// (`note_copying_minor_young_survival`). Unlike old-gen occupancy it never
-/// counts bytes a minor promoted without measuring them, nor old bytes the
-/// last full found dead.
-pub(in crate::gc) fn old_gen_live_after_full_bytes() -> usize {
-    GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.get())
-}
-
 pub(super) fn pacing_old_in_use_bytes() -> usize {
     #[cfg(test)]
     if let Some(bytes) = TEST_PACING_ARENA_IN_USE.with(|cell| cell.get()) {
@@ -387,7 +375,7 @@ fn arena_growth_full_escalation_due_inner() -> bool {
 /// named a boundary the collector does not use. A probe that misreports the
 /// quantity it exists to prove is this repo's most expensive recurring bug, so
 /// the fix is one source of truth, not two that match.
-fn major_pacing_escalation_threshold_bytes() -> Option<usize> {
+pub(super) fn major_pacing_escalation_threshold_bytes() -> Option<usize> {
     let (floor_bytes, growth_num) = major_pacing_config();
     let baseline = GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.get());
     // Yield-adaptive: a full that reclaimed almost nothing pushes the next

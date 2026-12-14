@@ -827,8 +827,8 @@ mod tests {
             let source = format!("console.log(new Date(0).getTime(), process.argv.length); {lookup}");
             detect(&mut ctx, &source, "numeric.ts");
             assert!(ctx.uses_date, "{source}");
-            assert!(!ctx.uses_temporal, "{source}");
-            assert!(!ctx.uses_diagnostics, "{source}");
+            assert!(!ctx.temporal_reached(), "{source}");
+            assert!(!ctx.diagnostics_reached(), "{source}");
         }
     }
 
@@ -903,7 +903,7 @@ mod tests {
                 perry_hir::lower_module(&ast, "entry.ts", "entry.ts").expect("lower consumer");
             module.imports[0].resolved_path = Some("/tmp/types.ts".into());
             super::super::detect_optional_feature_usage(&mut ctx, &module);
-            assert_eq!(ctx.uses_temporal, expected, "{producer}");
+            assert_eq!(ctx.temporal_reached(), expected, "{producer}");
         }
     }
 
@@ -950,7 +950,7 @@ mod tests {
         module.imports[0].resolved_path = Some("/tmp/types.js".into());
         super::super::detect_optional_feature_usage(&mut ctx, &module);
         assert!(ctx.uses_date);
-        assert!(!ctx.uses_temporal);
+        assert!(!ctx.temporal_reached());
     }
 
     #[test]
@@ -970,7 +970,7 @@ mod tests {
             "classes.ts",
         );
         assert!(ctx.uses_date);
-        assert!(!ctx.uses_temporal);
+        assert!(!ctx.temporal_reached());
     }
 
     #[test]
@@ -990,7 +990,7 @@ mod tests {
             "classes.js",
         );
         assert!(ctx.uses_date);
-        assert!(!ctx.uses_temporal);
+        assert!(!ctx.temporal_reached());
     }
 
     #[test]
@@ -1005,7 +1005,7 @@ mod tests {
         ] {
             let (ctx, _) = detect_transformed(source, "date.ts");
             assert!(ctx.uses_date, "{source}");
-            assert!(ctx.uses_temporal, "{source}");
+            assert!(ctx.temporal_reached(), "{source}");
         }
     }
 
@@ -1033,7 +1033,7 @@ mod tests {
             "array.ts");
         assert!(super::scan(&module, &Default::default()).opaque_members);
         assert!(ctx.uses_date);
-        assert!(!ctx.uses_temporal);
+        assert!(!ctx.temporal_reached());
     }
 
     #[test]
@@ -1047,7 +1047,7 @@ mod tests {
             for i in order {
                 detect(&mut ctx, sources[i], &format!("date{i}.ts"));
             }
-            assert!(ctx.uses_temporal);
+            assert!(ctx.temporal_reached());
         }
     }
 
@@ -1057,8 +1057,8 @@ mod tests {
             "class C { #items = []; *[Symbol.iterator]() { for (let i = this.#items.length - 1; i >= 0; i--) yield this.#items[i]; } } console.log(process.argv.length, new Date(0).getTime());",
             "generator.ts");
         assert!(!super::scan(&module, &Default::default()).opaque_members);
-        assert!(!ctx.uses_diagnostics);
-        assert!(!ctx.uses_temporal);
+        assert!(!ctx.diagnostics_reached());
+        assert!(!ctx.temporal_reached());
     }
 
     #[cfg(not(feature = "native-frontend-host"))]
@@ -1166,6 +1166,6 @@ mod tests {
         }
         super::super::detect_program_optional_feature_usage(&mut ctx);
         assert!(ctx.uses_date);
-        assert!(ctx.uses_temporal);
+        assert!(ctx.temporal_reached());
     }
 }

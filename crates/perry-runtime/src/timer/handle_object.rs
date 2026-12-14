@@ -47,23 +47,23 @@ const TIMER_STATE_IMMEDIATE: u64 = 1 << 1;
 const TIMER_STATE_ID_SHIFT: u32 = 8;
 
 crate::perry_thread_local! {
-    static TIMEOUT_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
-    static IMMEDIATE_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static TIMEOUT_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
+    pub(crate) static IMMEDIATE_PROTOTYPE_SLOT: AtomicI64 = const { AtomicI64::new(0) };
 }
 
 /// The two prototype singletons, one per realm. Every timer handle's
 /// `[[Prototype]]` points at one of them, so they must outlive every timer —
 /// the same rooting contract as the `%IteratorPrototype%` tower, and scanned
 /// from the same place (`object::scan_object_cache_roots_mut`).
-pub(crate) static TIMEOUT_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static TIMEOUT_PROTOTYPE_PTR: crate::object::RealmAtomicI64<TIMEOUT_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&TIMEOUT_PROTOTYPE_SLOT);
-pub(crate) static IMMEDIATE_PROTOTYPE_PTR: crate::object::RealmAtomicI64 =
+pub(crate) static IMMEDIATE_PROTOTYPE_PTR: crate::object::RealmAtomicI64<IMMEDIATE_PROTOTYPE_SLOT> =
     crate::object::RealmAtomicI64::new(&IMMEDIATE_PROTOTYPE_SLOT);
 
 /// GC roots for the prototype singletons. Called from
 /// `object::scan_object_cache_roots_mut`, beside the iterator tower.
 pub(crate) fn scan_timer_prototype_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
-    for slot in [&TIMEOUT_PROTOTYPE_PTR, &IMMEDIATE_PROTOTYPE_PTR] {
+    for slot in [TIMEOUT_PROTOTYPE_PTR.erase(), IMMEDIATE_PROTOTYPE_PTR.erase()] {
         slot.with_slot(|slot| {
             visitor.visit_atomic_i64_slot(slot, Ordering::Acquire, Ordering::Release);
         });
@@ -230,9 +230,9 @@ pub(crate) unsafe fn try_timer_method_fast_dispatch(object: f64, name: &[u8]) ->
     let (id, is_immediate) = timer_handle_parts(object)?;
     let obj = (object.to_bits() & crate::value::POINTER_MASK) as *const crate::object::ObjectHeader;
     let slot = if is_immediate {
-        &IMMEDIATE_PROTOTYPE_PTR
+        IMMEDIATE_PROTOTYPE_PTR.erase()
     } else {
-        &TIMEOUT_PROTOTYPE_PTR
+        TIMEOUT_PROTOTYPE_PTR.erase()
     };
     let proto = slot.load(Ordering::Acquire) as *const crate::object::ObjectHeader;
     if proto.is_null() {
@@ -413,8 +413,8 @@ fn build_timer_prototypes() {
     // the iterator tower does (#7251).
     let _no_move = crate::gc::GcSuppressScope::new();
     for (name, slot, is_immediate) in [
-        ("Timeout", &TIMEOUT_PROTOTYPE_PTR, false),
-        ("Immediate", &IMMEDIATE_PROTOTYPE_PTR, true),
+        ("Timeout", TIMEOUT_PROTOTYPE_PTR.erase(), false),
+        ("Immediate", IMMEDIATE_PROTOTYPE_PTR.erase(), true),
     ] {
         if slot.load(Ordering::Acquire) != 0 {
             continue;
@@ -501,8 +501,8 @@ pub(crate) fn timer_prototypes_for_tests() -> [*mut crate::object::ObjectHeader;
 
 fn timer_prototype(kind: CallbackTimerKind) -> *mut crate::object::ObjectHeader {
     let slot = match kind {
-        CallbackTimerKind::Immediate => &IMMEDIATE_PROTOTYPE_PTR,
-        _ => &TIMEOUT_PROTOTYPE_PTR,
+        CallbackTimerKind::Immediate => IMMEDIATE_PROTOTYPE_PTR.erase(),
+        _ => TIMEOUT_PROTOTYPE_PTR.erase(),
     };
     let existing = slot.load(Ordering::Acquire);
     if existing != 0 {

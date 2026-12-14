@@ -43,6 +43,9 @@ pub(crate) struct MethodKey<'a> {
     pub(crate) atom: *const crate::StringHeader,
     /// `key_bytes_hash(bytes)`, when the call site carries it.
     pub(crate) hash: Option<u64>,
+    /// The call's callee as its source spells it (`o.a.b`), a static
+    /// NUL-terminated string, or null. Decoded only when the call throws.
+    pub(crate) callee_text: *const std::ffi::c_char,
 }
 
 impl<'a> MethodKey<'a> {
@@ -53,7 +56,19 @@ impl<'a> MethodKey<'a> {
             text: None,
             atom: std::ptr::null(),
             hash: None,
+            callee_text: std::ptr::null(),
         }
+    }
+
+    /// The callee text a throwing call site names, if it passed one.
+    ///
+    /// # Safety
+    /// `callee_text` is null or a NUL-terminated string that outlives the call.
+    pub(crate) unsafe fn callee_text(&self) -> Option<&'static str> {
+        if self.callee_text.is_null() {
+            return None;
+        }
+        std::ffi::CStr::from_ptr(self.callee_text).to_str().ok()
     }
 
     /// The name as text: the proven `text`, else the bytes validated.
@@ -63,6 +78,37 @@ impl<'a> MethodKey<'a> {
             Some(text) => Some(text),
             None => std::str::from_utf8(self.bytes).ok(),
         }
+    }
+
+    /// `Get(function, name)` for this call's `name`. The read can run an
+    /// inherited getter, or build a kind intrinsic, and collect. A computed
+    /// name borrows the bytes of its heap string: that string is rooted across
+    /// the read, and the name is returned again from where it now lives. A
+    /// static name is an image string and never moves.
+    ///
+    /// # Safety
+    /// `function` is a live closure and `name` is this key's text.
+    pub(crate) unsafe fn read_off_closure(
+        &mut self,
+        function: usize,
+        name: &str,
+    ) -> (f64, Option<&'a str>) {
+        if self.hash.is_some() || self.atom.is_null() {
+            return (
+                crate::closure::closure_get_dynamic_prop(function, name),
+                None,
+            );
+        }
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let atom = scope.root_nanbox_f64(crate::value::js_nanbox_string(self.atom as i64));
+        let value = crate::closure::closure_get_dynamic_prop(function, name);
+        self.atom =
+            (atom.get_nanbox_u64() & crate::value::POINTER_MASK) as *const crate::StringHeader;
+        self.text = crate::string::header_str_checked(self.atom);
+        if let Some(text) = self.text {
+            self.bytes = text.as_bytes();
+        }
+        (value, self.text)
     }
 }
 

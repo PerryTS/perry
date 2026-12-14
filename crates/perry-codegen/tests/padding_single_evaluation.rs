@@ -13,6 +13,7 @@ fn value_call() -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

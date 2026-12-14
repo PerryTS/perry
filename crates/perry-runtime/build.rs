@@ -524,6 +524,29 @@ fn emit_instrument_cfgs() -> bool {
     variant
 }
 
+/// The CTEVAL runner's runtime (`scripts/build_cteval_runtime.sh`, archives
+/// `libperry_runtime_cteval.a` / `libperry_stdlib_cteval.a`) compiles under
+/// `cfg(perry_cteval_runner)`: every runtime funnel that enters a callee's
+/// body checks the callee while a candidate init runs (`cteval_callee!`).
+/// Only the runner's link uses these archives; a program links the ordinary
+/// ones, which carry no check at all. An env var, as for the instruments: the
+/// ext crates co-built with the runtime would switch a feature on by Cargo's
+/// unification.
+fn emit_cteval_runner_cfg() {
+    println!("cargo:rerun-if-env-changed=PERRY_RUNTIME_CTEVAL_RUNNER");
+    println!("cargo:rustc-check-cfg=cfg(perry_cteval_runner)");
+    if std::env::var("PERRY_RUNTIME_CTEVAL_RUNNER").is_ok_and(|v| v == "1") {
+        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        assert!(
+            var("CARGO_CFG_TARGET_OS") == "linux"
+                && var("CARGO_CFG_TARGET_ARCH") == "x86_64"
+                && var("CARGO_CFG_TARGET_ENV") == "gnu",
+            "PERRY_RUNTIME_CTEVAL_RUNNER=1: the CTEVAL runner runs on Linux x86_64 (gnu) only"
+        );
+        println!("cargo:rustc-cfg=perry_cteval_runner");
+    }
+}
+
 /// Compile the runtime-catch shim `src/ffi/perry_trap.ll` (ehfree 2b) into
 /// `libperry_trap.a`. It is built once, here, with the runtime; generated
 /// programs never emit it.
@@ -610,7 +633,11 @@ fn write_family_table(out: &Path) {
 fn write_family_bits(out: &Path) {
     let bit = perry_runtime_manifest::families::family_bit("typedarray");
     assert!(bit != 0, "the family table names typedarray");
-    let text = format!("pub(crate) const BYTE_CELLS: u64 = {bit:#x};\n");
+    let temporal = perry_runtime_manifest::families::family_bit("temporal");
+    assert!(temporal != 0, "the family table names temporal");
+    let text = format!(
+        "pub(crate) const BYTE_CELLS: u64 = {bit:#x};\npub(crate) const TEMPORAL: u64 = {temporal:#x};\n"
+    );
     std::fs::write(out.join("family_bits.rs"), text).expect("emit family bits");
 }
 
@@ -627,6 +654,45 @@ fn write_worker_shape(out: &Path) {
     std::fs::write(out.join("worker_shape.rs"), text).expect("emit worker shape");
 }
 
+/// Each realm constructor's own static keys after `length`, `name` and
+/// `prototype`, in its realm source's own-key order
+/// (`phase_rows::constructor_statics`): the declared statics of a lazy
+/// constructor come from the one realm declaration, not a hand list.
+fn write_constructor_statics(realm: &perry_runtime_manifest::realm_json::Value, out: &Path) {
+    use perry_runtime_manifest::realm_json::Value;
+    let declarations = realm
+        .get("declarations")
+        .and_then(Value::array)
+        .expect("realm declarations");
+    let mut seen = std::collections::BTreeSet::new();
+    let mut text = String::from("const CONSTRUCTOR_STATICS: &[(&str, &[&str])] = &[\n");
+    for declaration in declarations {
+        if declaration.get("kind").and_then(Value::string) != Some("constructor") {
+            continue;
+        }
+        let Some(name) = declaration.get("name").and_then(Value::string) else {
+            continue;
+        };
+        if !seen.insert(name.to_string()) {
+            continue;
+        }
+        let keys: Vec<&str> = declaration
+            .get("own_key_order")
+            .and_then(Value::array)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(Value::string)
+            .filter(|key| !matches!(*key, "length" | "name" | "prototype"))
+            .collect();
+        if keys.is_empty() {
+            continue;
+        }
+        writeln!(text, "    ({name:?}, &{keys:?}),").unwrap();
+    }
+    text.push_str("];\n");
+    std::fs::write(out.join("constructor_statics.rs"), text).expect("emit constructor statics");
+}
+
 fn main() {
     static_exports_build::emit(Path::new(&std::env::var("OUT_DIR").unwrap()));
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -636,12 +702,14 @@ fn main() {
     write_family_table(&out);
     write_family_bits(&out);
     write_worker_shape(&out);
+    write_constructor_statics(&realm, &out);
 
     println!("cargo:rerun-if-env-changed=PERRY_CHECK_CONTRACTS");
     println!("cargo:rustc-check-cfg=cfg(wasm_discard)");
     println!("cargo:rustc-check-cfg=cfg(perry_check_contracts)");
     println!("cargo:rustc-check-cfg=cfg(perry_contract_checks)");
     let instrumented_variant = emit_instrument_cfgs();
+    emit_cteval_runner_cfg();
     if std::env::var("PERRY_CHECK_CONTRACTS").as_deref() == Ok("1") || instrumented_variant {
         println!("cargo:rustc-cfg=perry_check_contracts");
     }

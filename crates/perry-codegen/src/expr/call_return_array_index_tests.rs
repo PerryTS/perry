@@ -54,6 +54,7 @@ fn call_get_data(selector: i64) -> Expr {
         args: vec![Expr::Integer(selector)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

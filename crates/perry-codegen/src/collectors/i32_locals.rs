@@ -1533,7 +1533,16 @@ pub fn collect_localset_ids_in_expr_filtered(
                 walk(e, out);
             }
         }
-        Expr::ObjectRest { object, .. } => walk(object, out),
+        Expr::ObjectRest {
+            object,
+            computed_keys,
+            ..
+        } => {
+            walk(object, out);
+            for key in computed_keys {
+                walk(key, out);
+            }
+        }
         Expr::ObjectIs(a, b) | Expr::ObjectHasOwn(a, b) => {
             walk(a, out);
             walk(b, out);

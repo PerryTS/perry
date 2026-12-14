@@ -170,6 +170,39 @@ pub(crate) fn normalize_callable_value(value: f64) -> f64 {
     value
 }
 
+/// R-UNBORN-CALL for the collection constructors: whether the constructor's
+/// `Get(receiver, adder)` is the declared builtin `adder` of `family`'s
+/// UNBORN prototype (`%Map.prototype%` / `%Set.prototype%`), so the adder
+/// runs natively without the `Get` (which would birth the family).
+///
+/// * `receiver` is fresh from the constructor (no code has run with it), so
+///   it has no own key;
+/// * it records no `[[Prototype]]` (a custom `new.target` records one,
+///   `native_receiver::apply_prototype`), so its prototype is this realm's
+///   `%Map.prototype%` / `%Set.prototype%`, the one the `Get` reads;
+/// * that prototype is unborn: it holds exactly its declared keys
+///   (`runtime_layouts::MAP_PROTOTYPE` / `SET_PROTOTYPE`), and `adder` is a
+///   declared data METHOD there. A born prototype answers `false` (its `Get`
+///   reads structure and births nothing; a patched adder is seen there).
+///
+/// GC leaf: allocates nothing and runs no code.
+pub(crate) fn constructor_adder_declared(
+    family: crate::object::BuiltinConstructorIdentity,
+    receiver_addr: usize,
+    adder: &[u8],
+) -> bool {
+    use crate::object::runtime_layouts as rl;
+    use crate::object::BuiltinConstructorIdentity as I;
+    let atoms = match family {
+        I::Map => rl::MAP_PROTOTYPE::ATOMS,
+        I::Set => rl::SET_PROTOTYPE::ATOMS,
+        _ => return false,
+    };
+    crate::array::intrinsic_prototype_addr_if_bound(family) == 0
+        && crate::object::prototype_chain::object_static_prototype(receiver_addr).is_none()
+        && rl::declared_key(atoms, adder) == rl::DeclaredKey::Method
+}
+
 /// The constructor's spec Get(receiver, adder): its actual prototype,
 /// including a subclass or custom new.target, decides the method.
 pub(crate) fn constructor_adder(method_name: &str, receiver: f64) -> f64 {

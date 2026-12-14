@@ -554,6 +554,10 @@ fn compute_object_cache_key_with_env(
         "native_provider_installs",
         &opts.app_metadata.native_provider_installs.join("|"),
     );
+    h.field(
+        "imported_const_owners",
+        &format!("{:?}", opts.app_metadata.imported_const_owners),
+    );
 
     // Ordered lists (order is significant — topological init, FFI index,
     // bundled extension order, etc.)
@@ -592,6 +596,18 @@ fn compute_object_cache_key_with_env(
     h.field(
         "async_graph",
         if opts.module_graph_has_tla { "1" } else { "0" },
+    );
+    h.field(
+        "performance_clock",
+        if opts.performance_now_is_clock { "1" } else { "0" },
+    );
+    h.field(
+        "loader_hooks",
+        if opts.program_may_register_loader_hooks {
+            "1"
+        } else {
+            "0"
+        },
     );
     // Issue #842: side-effect-only dynamic-import targets emit a
     // `@__perry_ns_<prefix>` global + populator regardless of
@@ -704,6 +720,18 @@ fn compute_object_cache_key_with_env(
             .collect::<Vec<_>>()
             .join(",");
         h.field("import_fn_prefixes", &s);
+    }
+
+    // `declare function` bindings: `--target web-runtime` calls them through the host.
+    {
+        let mut v: Vec<(&String, &String)> = opts.import_function_ffi_aliases.iter().collect();
+        v.sort_by(|a, b| a.0.cmp(b.0));
+        let s: String = v
+            .iter()
+            .map(|(k, vv)| format!("{}={}", k, vv))
+            .collect::<Vec<_>>()
+            .join(",");
+        h.field("import_fn_ffi_aliases", &s);
     }
 
     // Issue #678: include the origin-name overrides in the cache key.
@@ -1095,6 +1123,16 @@ fn compute_object_cache_key_with_env(
             "imported_rest_and_arguments",
             &v.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(","),
         );
+    }
+    {
+        let mut v: Vec<_> = opts.imported_func_receivers.iter().collect();
+        v.sort_by_key(|(name, _)| *name);
+        let s = v
+            .iter()
+            .map(|(name, receiver)| format!("{name}={receiver:?}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        h.field("imported_receivers", &s);
     }
 
     // Imported return types (HashMap — MUST sort). Type can contain nested

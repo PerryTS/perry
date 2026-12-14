@@ -1,0 +1,1 @@
+- Runtime: Math/JSON/Reflect members are born without their name/length bag; globalThis.performance is node's lazy accessor; accessor globals are read by a compiled getter call without birthing the global object; wpfacts proves reads of realm-declared accessor globals unless the key is redefined or deleted (#16537).

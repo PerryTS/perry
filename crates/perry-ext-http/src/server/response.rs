@@ -1670,12 +1670,12 @@ pub extern "C" fn js_node_http_outgoing_message_new() -> i64 {
 // #4904: standalone `new http.ServerResponse(req)` + `assignSocket` support
 // ============================================================================
 
-/// `new http.ServerResponse(req)` — a response not bound to a live
-/// connection. `req` contributes only the method (Node skips the body on
-/// flush when it was a HEAD request); writes buffer until `.end()`, which
-/// flushes through the socket assigned via `res.assignSocket(socket)`.
-/// Born on the response layout (`SERVER_RESPONSE`); node's constructor reads
-/// the request's `method`, its HTTP version and, below 1.1, `headers.te`.
+// `new http.ServerResponse(req)` — a response not bound to a live
+// connection. `req` contributes only the method (Node skips the body on
+// flush when it was a HEAD request); writes buffer until `.end()`, which
+// flushes through the socket assigned via `res.assignSocket(socket)`.
+// Born on the response layout (`SERVER_RESPONSE`); node's constructor reads
+// the request's `method`, its HTTP version and, below 1.1, `headers.te`.
 perry_ffi::realm_decl! { "node:http.ServerResponse", effects = { reads(field(arg(0), method), field(arg(0), httpVersionMajor), field(arg(0), httpVersionMinor), field(field(arg(0), headers), te)); returns(born(SERVER_RESPONSE, proto = "node:http.ServerResponse.prototype")) } }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_node_http_server_response_standalone_new(req: f64) -> i64 {

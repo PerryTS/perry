@@ -35,7 +35,7 @@ pub extern "C" fn perry_reflect_set_default_receiver_v1(target: f64, key: f64, v
     )
 }
 
-thread_local! {
+crate::perry_thread_local! {
     // Code pointers only. Native peers retain managed state through tracing.
     static HAS: std::cell::Cell<Option<Has>> = const { std::cell::Cell::new(None) };
     static SET: std::cell::Cell<Option<Set>> = const { std::cell::Cell::new(None) };

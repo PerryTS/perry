@@ -1,0 +1,1 @@
+perry/ui: the reactive state core (states, bindings, `state.set`, ForEach rendering, `onChange`, the GC root scan) is one implementation in `perry-ui` instead of a copy per backend; each backend supplies only its native setters. No behavior change.

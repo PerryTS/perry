@@ -257,7 +257,26 @@ pub(crate) fn lower_module_decl(
                                 // expression lowering, so a genuine bad import still errors).
                                 ctx.deferred_unknown_native_imports.insert(
                                     local.clone(),
-                                    (imported.clone(), raw_source.clone(), named.span),
+                                    super::DeferredNamedImport::MissingExport {
+                                        imported: imported.clone(),
+                                        raw_source: raw_source.clone(),
+                                        span: named.span,
+                                    },
+                                );
+                                continue;
+                            }
+                            // `import { fetchText } from "node-fetch"`: a name the
+                            // shim's manifest lacks binds nothing either.
+                            if !is_node_core
+                                && imported != "default"
+                                && perry_api_manifest::module_lacks_member(&source, &imported)
+                            {
+                                ctx.deferred_unknown_native_imports.insert(
+                                    local.clone(),
+                                    super::DeferredNamedImport::Unimplemented {
+                                        module: source.clone(),
+                                        imported: imported.clone(),
+                                    },
                                 );
                                 continue;
                             }
@@ -379,7 +398,14 @@ pub(crate) fn lower_module_decl(
                             // — matching what the origin module emits. When
                             // `local == imported` (the common no-alias case)
                             // this is identical to the previous behavior.
-                            ctx.register_imported_func(local.clone(), local.clone());
+                            //
+                            // A type-only specifier binds no value: tsc erases
+                            // it, so the same name in a value position is the
+                            // enclosing binding (a global such as `Array`). The
+                            // specifier is still recorded below for class metadata.
+                            if !spec_type_only {
+                                ctx.register_imported_func(local.clone(), local.clone());
+                            }
                         }
                         specifiers.push(ImportSpecifier::Named { imported, local });
                     }
@@ -1336,6 +1362,7 @@ pub(crate) fn lower_module_decl(
                 }
                 ast::Decl::Class(class_decl) => {
                     let mut class = lower_class_decl(ctx, class_decl, true)?;
+                    super::stmt::push_class_start(ctx, module, &class, class_decl.class.span.lo.0);
                     // R9BIRTH6: the init index its evaluation starts at.
                     class.decl_stmt = (!class.is_nested).then_some(module.init.len() as u32);
                     let class_name = class.name.clone();
@@ -1367,6 +1394,12 @@ pub(crate) fn lower_module_decl(
                             &class.static_fields,
                             &class.static_methods,
                         ),
+                    );
+                    super::stmt::push_class_binding(
+                        ctx,
+                        module,
+                        &class,
+                        class_decl.class.span.lo.0,
                     );
                     append_legacy_decorator_init_for_class(ctx, &mut module.init, &class);
                     push_class_dedup(module, class);
@@ -1889,6 +1922,7 @@ pub(crate) fn lower_module_decl(
                         class: class_expr.class.clone(),
                     };
                     let class = lower_class_decl(ctx, &synth_class_decl, true)?;
+                    super::stmt::push_class_start(ctx, module, &class, class_expr.class.span.lo.0);
                     let class_name = class.name.clone();
                     // Issue #711: dynamic parent-class registration at the
                     // source position (see non-export class arm for
@@ -1918,6 +1952,12 @@ pub(crate) fn lower_module_decl(
                             &class.static_fields,
                             &class.static_methods,
                         ),
+                    );
+                    super::stmt::push_class_binding(
+                        ctx,
+                        module,
+                        &class,
+                        class_expr.class.span.lo.0,
                     );
                     append_legacy_decorator_init_for_class(ctx, &mut module.init, &class);
                     push_class_dedup(module, class);

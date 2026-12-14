@@ -1,0 +1,97 @@
+//! R3: the no-match arm of an `import()` whose specifier is a string literal
+//! that resolved to a compiled module names no builtin when the program
+//! cannot register loader hooks. It rejects through
+//! `js_module_dynamic_import_not_found` and does not reference
+//! `js_module_dynamic_import_fallback`, whose builtin install links every
+//! builtin module. Every other site keeps the fallback.
+
+use std::collections::HashMap;
+
+const FALLBACK: &str = "@js_module_dynamic_import_fallback(";
+const NOT_FOUND: &str = "@js_module_dynamic_import_not_found(";
+
+/// The IR of `source` with each `import()` site's `paths` set to `paths`
+/// and the dispatch map `targets` (specifier -> target prefix).
+fn ir_of(source: &str, paths: &[&str], targets: &[(&str, &str)], hooks: bool) -> String {
+    let ast = perry_parser::parse_typescript(source, "main.ts").expect("parses");
+    let mut module = perry_hir::lower_module(&ast, "main", "main.ts").expect("lowers");
+    let mut sites = 0;
+    perry_hir::for_each_dynamic_import_mut(&mut module, &mut |expr| {
+        if let perry_hir::Expr::DynamicImport { paths: p, .. } = expr {
+            *p = paths.iter().map(|s| s.to_string()).collect();
+            sites += 1;
+        }
+    });
+    assert_eq!(sites, 1, "one import() site in {source}");
+    let dynamic_import_path_to_prefix: HashMap<String, String> = targets
+        .iter()
+        .map(|(spec, prefix)| (spec.to_string(), prefix.to_string()))
+        .collect();
+    String::from_utf8(
+        crate::compile_module(
+            &module,
+            crate::CompileOptions {
+                emit_ir_only: true,
+                is_entry_module: true,
+                target: Some("x86_64-unknown-linux-gnu".into()),
+                dynamic_import_path_to_prefix,
+                program_may_register_loader_hooks: hooks,
+                ..Default::default()
+            },
+        )
+        .expect("compiles"),
+    )
+    .expect("utf8")
+}
+
+/// A `call` or `invoke` (inside a try region) of `callee`.
+fn calls(ir: &str, callee: &str) -> bool {
+    ir.lines()
+        .any(|l| (l.contains("call ") || l.contains("invoke ")) && l.contains(callee))
+}
+
+const LITERAL: &str =
+    "async function f() { const m: any = await import(\"./ui.ts\"); return m.Ui; }\nf();\n";
+
+#[test]
+fn a_literal_import_of_a_compiled_module_has_no_builtin_fallback() {
+    let ir = ir_of(LITERAL, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);
+    assert!(calls(&ir, NOT_FOUND), "{ir}");
+    assert!(!calls(&ir, FALLBACK), "{ir}");
+}
+
+#[test]
+fn a_program_that_may_register_hooks_keeps_the_fallback() {
+    let ir = ir_of(LITERAL, &["./ui.ts"], &[("./ui.ts", "ui_ts")], true);
+    assert!(calls(&ir, FALLBACK), "{ir}");
+    assert!(!calls(&ir, NOT_FOUND), "{ir}");
+}
+
+#[test]
+fn a_computed_specifier_keeps_the_fallback() {
+    let source = "async function f(p: any) { const m: any = await import(p); return m.Ui; }\nf(process.argv[2]);\n";
+    let ir = ir_of(source, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);
+    assert!(calls(&ir, FALLBACK), "{ir}");
+    assert!(!calls(&ir, NOT_FOUND), "{ir}");
+}
+
+#[test]
+fn a_literal_builtin_or_unresolved_specifier_keeps_the_fallback() {
+    let vm =
+        "async function f() { const m: any = await import(\"node:vm\"); return m.Script; }\nf();\n";
+    let ir = ir_of(vm, &["node:vm"], &[("node:vm", "__native_mod__vm")], false);
+    assert!(calls(&ir, FALLBACK), "{ir}");
+    assert!(!calls(&ir, NOT_FOUND), "{ir}");
+    let package = "async function f() { const m: any = await import(\"not-installed\"); return m.x; }\nf();\n";
+    let ir = ir_of(package, &[], &[], false);
+    assert!(calls(&ir, FALLBACK), "{ir}");
+    assert!(!calls(&ir, NOT_FOUND), "{ir}");
+}
+
+#[test]
+fn import_attributes_keep_the_fallback() {
+    let source = "async function f() { const m: any = await import(\"./ui.ts\", { with: { type: \"json\" } }); return m.default; }\nf();\n";
+    let ir = ir_of(source, &["./ui.ts"], &[("./ui.ts", "ui_ts")], false);
+    assert!(calls(&ir, FALLBACK), "{ir}");
+    assert!(!calls(&ir, NOT_FOUND), "{ir}");
+}

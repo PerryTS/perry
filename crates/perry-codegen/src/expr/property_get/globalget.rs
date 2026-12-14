@@ -62,6 +62,7 @@ fn global_object_expr(name: &str) -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -79,6 +80,7 @@ pub(crate) fn global_object_value() -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

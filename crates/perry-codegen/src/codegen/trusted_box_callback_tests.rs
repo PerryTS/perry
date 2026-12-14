@@ -85,6 +85,7 @@ fn outer_function(direct_literal: bool) -> Function {
         args: vec![call_arg],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     Function {
         byte_offset: 0,
@@ -234,6 +235,7 @@ fn emit_with_tdz(direct_literal: bool, tdz: bool) -> String {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
 
     let opts = CompileOptions {
@@ -264,6 +266,7 @@ fn emit_versioned_callback_with(callback: Expr) -> String {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     let opts = CompileOptions {
         emit_ir_only: true,
@@ -319,6 +322,7 @@ fn erased_captured_closure_ir(reassigned: bool, under_applied: bool) -> String {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
     );
     if let Expr::Closure {
@@ -615,6 +619,7 @@ fn versioned_callback_selector_rejects_calls_and_heap_writes() {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })],
         vec![Stmt::Expr(Expr::PropertySet {
             object: Box::new(Expr::LocalGet(30)),
@@ -763,6 +768,7 @@ fn captured_scope_callee_resolution_uses_a_decoded_base() {
                         args: Vec::new(),
                         type_args: Vec::new(),
                         byte_offset: 0,
+                        callee_text: None,
                     }),
                     Stmt::Expr(Expr::Update {
                         id: COUNT,

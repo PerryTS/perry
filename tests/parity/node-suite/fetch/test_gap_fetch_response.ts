@@ -159,7 +159,6 @@ crates/perry-stdlib/src/fetch.rs:
   - js_fetch_stream_poll
   - js_fetch_stream_start
   - js_fetch_stream_status
-  - js_fetch_text
   - js_fetch_with_options
   - js_headers_delete
   - js_headers_entries

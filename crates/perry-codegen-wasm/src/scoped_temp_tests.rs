@@ -26,7 +26,7 @@ await bootPerryWasm("{b64}");
 await new Promise(resolve => setImmediate(resolve));
 }})().catch(e => {{ console.error(e); process.exitCode = 1; }});
 "#,
-        runtime = WASM_RUNTIME_JS,
+        runtime = WASM_RUNTIME_JS.as_str(),
         async_js = output.async_js
     );
     let mut child = Command::new("node")
@@ -128,6 +128,7 @@ fn scoped_binding_shadows_module_global_only_inside_body_and_restores_outer() {
             args: vec![value],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })
     };
     let inner = Expr::ScopedTemp {

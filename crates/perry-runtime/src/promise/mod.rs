@@ -17,6 +17,8 @@ use crate::async_context::{
     capture_context, restore_context, scan_snapshot_roots_mut, AsyncContextSnapshot,
 };
 
+mod all_slot;
+pub(crate) mod api_hooks;
 pub mod assimilate;
 pub mod async_step;
 mod await_reaction;
@@ -137,9 +139,8 @@ pub use then::{
 #[cfg(test)]
 pub(crate) use scanners::{
     test_async_step_thunk_cache, test_clear_promise_scanner_roots, test_current_microtask_value,
-    test_promise_scanner_snapshot, test_seed_async_step_thunk_cache,
-    test_seed_many_promise_task_roots, test_seed_promise_context, test_seed_promise_scanner_roots,
-    test_store_with_resolvers_result_fields,
+    test_promise_scanner_snapshot, test_seed_async_step_thunk_cache, test_seed_promise_context,
+    test_seed_promise_scanner_roots, test_store_with_resolvers_result_fields,
 };
 
 // Cached `PERRY_MT_PROFILE` flag, populated once at process start.
@@ -153,7 +154,7 @@ pub(crate) static MT_PROFILE_ENABLED: AtomicBool = AtomicBool::new(false);
 
 #[inline(always)]
 pub(crate) fn mt_profile_enabled() -> bool {
-    MT_PROFILE_ENABLED.load(Ordering::Relaxed)
+    cfg!(perry_diagnostics) && MT_PROFILE_ENABLED.load(Ordering::Relaxed)
 }
 
 /// Bump an instrumentation counter only when profiling is enabled.
@@ -333,7 +334,7 @@ pub(crate) fn mt_profile_register() {
         // entirely. The atexit hook is only registered when profiling
         // is enabled — otherwise the printer would emit a zero report
         // at every process exit.
-        let enabled = std::env::var_os("PERRY_MT_PROFILE").is_some();
+        let enabled = cfg!(perry_diagnostics) && std::env::var_os("PERRY_MT_PROFILE").is_some();
         MT_PROFILE_ENABLED.store(enabled, Ordering::Relaxed);
         if enabled {
             unsafe {
@@ -926,7 +927,7 @@ pub(crate) fn set_promise_context_snapshot(promise: *mut Promise, snapshot: Asyn
         // an explicitly captured EMPTY context without allocating a holder.
         (*promise)._shape_word_pad[0] = 1;
         if !snapshot.is_empty() {
-            crate::gc::satb_pre_store(std::ptr::addr_of!((*promise).callback_context) as *const u64);
+            crate::gc::satb_pre_store_ptr(std::ptr::addr_of!((*promise).callback_context));
             (*promise).callback_context = crate::async_context::alloc_snapshot_holder(snapshot);
             crate::gc::runtime_write_barrier_resolved_slot(
                 promise as usize,

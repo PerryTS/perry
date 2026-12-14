@@ -1310,3 +1310,103 @@ fn native_host_kind_uses_the_high_kind_bit() {
         ShapeObjectKind::OrdinaryIndexed
     );
 }
+
+/// R-SEED-IMAGE P3 identity: a list the driver calls plain
+/// (`perry_abi::key_spelling_is_plain` on every key, no attributes) reads as
+/// `ListFacts::PLAIN`, and the record facts derived from the image's answer
+/// equal those derived from the read one. Index, internal and
+/// `call`/`apply`/`bind` keys are not plain and do not read as plain.
+#[test]
+fn plain_seed_keys_read_as_the_plain_list_facts() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let cases: &[(&[&[u8]], bool)] = &[
+        (&[b"a", b"bb"], true),
+        (&[b"length", b"name", b"constructor"], true),
+        (&[b"x", b"0"], false),
+        (&[b"12"], false),
+        (&[b"call"], false),
+        (&[b"y", b"apply"], false),
+        (&[b"bind", b"z"], false),
+        (&[b"__perry_ctor_caps"], false),
+        (&[b"__wasi_state"], false),
+    ];
+    for &(names, reads_plain) in cases {
+        let keys = unsafe { crate::object::static_shapes::canonical_keys_for_names(names) };
+        let n = names.len() as u32;
+        let mut read = ShapeRecord::new(keys.arr() as u64, n, n, 0, ShapeObjectKind::Ordinary, 0);
+        let facts = unsafe { ListFacts::of(&read) };
+        let plain = names.iter().all(|name| perry_abi::key_spelling_is_plain(name));
+        assert_eq!(plain, reads_plain, "{names:?}: the plain rule");
+        assert_eq!(facts == ListFacts::PLAIN, reads_plain, "{names:?}: {facts:?}");
+        if plain {
+            let mut imaged = read;
+            imaged.refresh_key_list_facts(&ListFacts::PLAIN);
+            read.refresh_key_list_facts(&facts);
+            assert_eq!(imaged, read, "{names:?}");
+        }
+    }
+}
+
+/// R-LEAF-NO-SCAN, the record's half: every live lane non-pointer, no ConstFn
+/// lane, no boxed extras, and a keys edge the minor's table roots with the
+/// old-carrier note a no-op (`holds_no_minor_edge`). Each condition alone
+/// turns the answer to no.
+#[test]
+fn a_record_holds_no_minor_edge_only_when_every_condition_holds() {
+    use crate::object::field_rep::{with_slot_rep, REP_ANY, REP_F64, REP_F64_DEPRECATED, REP_SPECIAL};
+    const NOTED: u8 = RECORD_FLAG_OLD_CARRIER | RECORD_FLAG_OLD_CARRIER_SEEN;
+    let lanes = |n: u32, lane: u64| (0..n).fold(REP_ANY, |rep, slot| with_slot_rep(rep, slot, lane));
+    let record = |n: u32, rep: u64, flags: u8| {
+        let mut r = ShapeRecord::new(0x1000, n, n, 0, ShapeObjectKind::Ordinary, 0).with_rep(rep);
+        r.set(flags, true);
+        r
+    };
+    // (5): unflagged, nothing roots the keys edge.
+    let bare = record(3, lanes(3, REP_F64), 0);
+    assert!(!bare.holds_no_minor_edge(true) && !bare.holds_no_minor_edge(false));
+    // A copy that stays young needs only the table root's gate.
+    for flag in [
+        RECORD_FLAG_EXTERNAL_CARRIER,
+        RECORD_FLAG_CACHE_CARRIER,
+        RECORD_FLAG_OLD_CARRIER,
+    ] {
+        let r = record(3, lanes(3, REP_F64), flag);
+        assert!(r.holds_no_minor_edge(true), "flag {flag:#x} roots the keys of a young copy");
+        assert!(
+            !r.holds_no_minor_edge(false),
+            "flag {flag:#x} alone leaves the old-carrier note to make"
+        );
+    }
+    // Any other receiver needs the note to be a no-op: both old-carrier flags.
+    assert!(!record(3, lanes(3, REP_F64), RECORD_FLAG_OLD_CARRIER_SEEN).holds_no_minor_edge(false));
+    let noted = record(3, lanes(3, REP_F64), NOTED);
+    assert!(noted.holds_no_minor_edge(false) && noted.holds_no_minor_edge(true));
+    // (2)-(3): lanes. Zero slots, deprecated F64 and NoPointer specials are leaves.
+    assert!(record(0, 0, NOTED).holds_no_minor_edge(false));
+    assert!(record(32, lanes(32, REP_F64), NOTED).holds_no_minor_edge(false));
+    assert!(record(4, lanes(4, REP_F64_DEPRECATED), NOTED).holds_no_minor_edge(false));
+    let mut special = ShapeRecord::new(0x1000, 2, 2, 0, ShapeObjectKind::Ordinary, 0)
+        .with_special_facts(lanes(2, REP_SPECIAL), &[], &[]);
+    special.set(NOTED, true);
+    assert!(special.holds_no_minor_edge(false), "a NoPointer special lane holds no pointer");
+    // One Any lane anywhere, a slot past the 32 lanes, or a ConstFn lane: not a leaf.
+    for any in 0..5 {
+        let rep = with_slot_rep(lanes(5, REP_F64), any, REP_ANY);
+        assert!(!record(5, rep, NOTED).holds_no_minor_edge(false), "Any lane {any}");
+    }
+    assert!(!record(33, lanes(32, REP_F64), NOTED).holds_no_minor_edge(false));
+    let mut constfn = ShapeRecord::new(0x1000, 2, 2, 0, ShapeObjectKind::Ordinary, 0)
+        .with_special_facts(lanes(2, REP_SPECIAL), &[ConstFnSlotInfo { slot: 1, info: 1 }], &[]);
+    constfn.set(NOTED, true);
+    assert!(!constfn.holds_no_minor_edge(false), "a ConstFn lane holds a function");
+    unsafe { constfn.release_extras() };
+    // (4): a tagged rollback parent is no holder; boxed extras (brands) may be.
+    let mut tagged = record(3, lanes(3, REP_F64), NOTED);
+    tagged.note_rollback_parent(LayoutWord(SHAPE_ID_BASE));
+    assert!(!tagged.has_boxed_extras() && tagged.holds_no_minor_edge(false));
+    let mut branded = ShapeRecord::new(0x1000, 3, 3, 0, ShapeObjectKind::Ordinary, 0)
+        .with_special_facts(lanes(3, REP_F64), &[], &[17]);
+    branded.set(NOTED, true);
+    assert!(branded.has_boxed_extras() && !branded.holds_no_minor_edge(false));
+    unsafe { branded.release_extras() };
+}

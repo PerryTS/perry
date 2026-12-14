@@ -45,7 +45,14 @@ pub(crate) fn lower_for(
     // PR-D: the element bases this loop holds (`stmt::field_base`).
     let controls: Vec<&perry_hir::Expr> = condition.into_iter().chain(update).collect();
     let based = super::field_base::begin(ctx, condition, &controls, body)?;
-    let lowered = lower_for_after_bases(ctx, init, condition, update, body);
+    let lowered = super::super::nopoll_clone::lower(
+        ctx,
+        init,
+        condition,
+        update,
+        body,
+        lower_for_after_bases,
+    );
     super::field_base::end(ctx, based);
     lowered
 }
@@ -134,14 +141,17 @@ fn lower_for_tiers(
         }
     }
 
-    if lower_packed_f64_versioned_for(ctx, init, condition, update, body)? {
+    // R-TA-KIND: a receiver the facts prove a typed-array owner is never a
+    // packed Array: its loop goes to the indexed-owner region below.
+    let typed_owner = super::indexed_owner_loop::indexes_proven_owner(ctx, body);
+    if !typed_owner && lower_packed_f64_versioned_for(ctx, init, condition, update, body)? {
         return Ok(());
     }
 
     // #6011: `i < N`-bounded loops (N an integer literal or loop-invariant
     // local/module-global) with `a[i ± c]` accesses — EMA-style recurrences.
     // Tried only after the `i < arr.length` matcher above declined.
-    if lower_packed_f64_range_versioned_for(ctx, init, condition, update, body)? {
+    if !typed_owner && lower_packed_f64_range_versioned_for(ctx, init, condition, update, body)? {
         return Ok(());
     }
 

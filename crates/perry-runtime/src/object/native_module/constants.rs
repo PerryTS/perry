@@ -680,26 +680,26 @@ pub(crate) unsafe fn selected_normalized_constant(
             }
             "constants" => Some(create_cached_sub_namespace(
                 "os.constants",
-                &crate::object::OS_CONSTANTS_CACHE,
+                crate::object::OS_CONSTANTS_CACHE.erase(),
             )),
             _ => None,
         },
         "os.constants" => match property {
             "signals" => Some(create_cached_sub_namespace(
                 "os.constants.signals",
-                &crate::object::OS_CONSTANTS_SIGNALS_CACHE,
+                crate::object::OS_CONSTANTS_SIGNALS_CACHE.erase(),
             )),
             "errno" => Some(create_cached_sub_namespace(
                 "os.constants.errno",
-                &crate::object::OS_CONSTANTS_ERRNO_CACHE,
+                crate::object::OS_CONSTANTS_ERRNO_CACHE.erase(),
             )),
             "priority" => Some(create_cached_sub_namespace(
                 "os.constants.priority",
-                &crate::object::OS_CONSTANTS_PRIORITY_CACHE,
+                crate::object::OS_CONSTANTS_PRIORITY_CACHE.erase(),
             )),
             "dlopen" => Some(create_cached_sub_namespace(
                 "os.constants.dlopen",
-                &crate::object::OS_CONSTANTS_DLOPEN_CACHE,
+                crate::object::OS_CONSTANTS_DLOPEN_CACHE.erase(),
             )),
             // Top-level libuv constant — sits directly on `os.constants`, not
             // inside one of the nested tables. Node's UDP socket impl uses it

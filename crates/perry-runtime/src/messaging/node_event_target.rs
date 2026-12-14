@@ -129,12 +129,14 @@ pub(super) fn setup_port_referencing(port: *mut ObjectHeader) {
             crate::closure::js_closure_alloc(info, 0) as i64,
         ));
         let name = scope.root_nanbox_f64(crate::value::js_nanbox_string(key(name) as i64));
-        et::add_node_style_listener(
-            port.get_raw_mut_ptr(),
-            name.get_nanbox_f64(),
-            listener.get_nanbox_f64(),
-            false,
-        );
+        port.with_mut_ptr(|port| {
+            et::add_node_style_listener(
+                port,
+                name.get_nanbox_f64(),
+                listener.get_nanbox_f64(),
+                false,
+            )
+        });
     }
 }
 

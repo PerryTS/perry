@@ -27,7 +27,10 @@ pub(super) fn emit(
                 family_live,
             );
         let stdlib_symbols = (ctx.needs_stdlib && stdlib_lib_resolved.is_some()).then(|| {
-            crate::commands::stdlib_installs::installer_callees(&optimized_libs.stdlib_installs)
+            crate::commands::stdlib_installs::member_installer_callees(
+                &optimized_libs.stdlib_installs,
+                ctx.crypto_names_open || objects_reach_crypto_by_name(obj_paths),
+            )
         });
         if matches!(format, OutputFormat::Text) && verbose > 0 {
             eprintln!("  runtime installs: {}", runtime_symbols.join(", "));
@@ -62,4 +65,54 @@ pub(super) fn emit(
         obj_fingerprints.push(None);
     }
     Ok(())
+}
+
+/// The runtime entries through which compiled code reaches a `node:crypto`
+/// member by name, so through perry-stdlib's crypto routers: the namespace
+/// install codegen emits wherever it materializes the namespace
+/// (`nm_install::nm_install_symbol`), the install-all fallback of a builtin
+/// required by a run-time name, and a member's export value
+/// (`perry_dispatch::native_callable_exports::export_value_symbol`: a member
+/// read as a value, captured, spread or called through a value), whose calls
+/// resolve the member by name.
+const CRYPTO_NAMESPACE_INSTALLS: &[&str] = &[
+    "js_nm_install_crypto",
+    "js_nm_install_all",
+    "js_nm_enable_install_all",
+];
+
+/// Whether a compiled object references a route of
+/// [`CRYPTO_NAMESPACE_INSTALLS`] or an export value of `node:crypto` or one of
+/// its sub-namespaces (`crypto.webcrypto`, ...). These are the objects the link
+/// uses, cached or not, so the answer is what the program's code names. An
+/// object that cannot be read counts as reaching them.
+fn objects_reach_crypto_by_name(paths: &[PathBuf]) -> bool {
+    use object::{Object, ObjectSymbol};
+    let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let export_prefix = format!("js_native_export_{}", hex("crypto"));
+    paths
+        .iter()
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "o" || ext == "obj")
+        })
+        .any(|path| {
+            let Ok(bytes) = fs::read(path) else {
+                return true;
+            };
+            let Ok(file) = object::File::parse(&*bytes) else {
+                return true;
+            };
+            file.symbols().any(|symbol| {
+                symbol.is_undefined()
+                    && symbol.name().is_ok_and(|name| {
+                        let name = name
+                            .strip_prefix('_')
+                            .filter(|n| n.starts_with("js_"))
+                            .unwrap_or(name);
+                        CRYPTO_NAMESPACE_INSTALLS.contains(&name)
+                            || name.starts_with(&export_prefix)
+                    })
+            })
+        })
 }

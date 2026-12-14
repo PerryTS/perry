@@ -87,7 +87,8 @@ const ISSUE_11522: &[&str] = &[
 /// ordinary `GcRootRegistryGuard` the release can flush a deferred
 /// collection. The registry uses `NonCollectingRootRegistryGuard`, whose drop
 /// has no path to `flush_deferred_gc_request`, so the table proves them Leaf
-/// again, except six that reenter on their own paths.
+/// again, except five that reenter on their own paths (`js_array_note_numeric_write`
+/// is a leaf since BARLEAF2).
 const ISSUE_11523: &[&str] = &[
     "js_gc_note_slot_layout",
     "js_gc_note_slot_layout_aware",
@@ -133,18 +134,55 @@ const PINNED_LEAF: &[&str] = &[
     "js_box_scope_release",
     "js_tdz_suppress_begin",
     "js_tdz_suppress_end",
-    // #11522's split: the plain-array fast lane; RFC S2's IC hit (the store
-    // probe; #12743: its keys-array length fallback must not reach the
-    // generic, JS-capable `js_array_length`).
+    // #11522's split: the plain-array fast lane (#12743: the store probe's
+    // keys-array length fallback must not reach the generic, JS-capable
+    // `js_array_length`).
     "js_array_length_leaf",
-    "perry_probe_set",
+    // R-HEAL-HOLDER's resolver: forwarding only, so the heal arm holds its
+    // container across it with no root reload.
+    "js_array_forwarded_head",
     // The inline slot store's out-of-line obligations (string alias demotion,
     // the gated slot barrier): its call site carries no statepoint.
     "js_slot_store_obligations",
     // #9480's own-field dispatch probe; it walks a shape's keys array the
     // same way.
     "js_object_get_own_field_or_undef",
+    // EFFECTS2. The no-collect push grow answers null where it would need a
+    // collection or the RangeError: it has no edge to either.
+    "js_array_grow_for_push",
+    // Rooting an SSO argument's bytes for a native call: const thread-local
+    // storage, no lazy initialiser.
+    "js_ffi_arg_ptr",
+    // A family run's admission walk reads prototypes and atoms only; each
+    // realm slot it touches resolves through its own storage.
+    "perry_family_run_admits",
 ];
+
+/// The store barriers and notes codegen emits beside every pointer store and
+/// element store (BARLEAF2). Each is a GC leaf by the graph: every
+/// thread-local key resolves through its own initializer, the slot claim
+/// builds no `fmt` string, and the notes never materialize a lazy array.
+/// Codegen's root-reload list (`root_reload.rs` `NON_COLLECTING`) names all
+/// of them; this keeps the sidecar agreeing with it.
+const BARRIER_LEAVES: &[&str] = &[
+    "js_write_barrier_slot",
+    "js_write_barrier_slot_array_element",
+    "js_write_barrier_slot_validated_parent",
+    "js_slot_store_obligations",
+    "js_gc_note_slot_layout",
+    "js_array_note_numeric_write",
+    "js_array_live_head",
+];
+
+#[test]
+#[ignore = "needs built archives: set PERRY_GC_EFFECTS_SIDECAR (see the module docs)"]
+fn workspace_sidecar_proves_the_store_barriers_and_notes_leaf() {
+    let t = table();
+    for name in BARRIER_LEAVES {
+        assert_eq!(class(&t, name), Class::Leaf, "{name} is no longer Leaf");
+        assert!(!throws(&t, name), "{name} must not throw");
+    }
+}
 
 #[test]
 #[ignore = "needs built archives: set PERRY_GC_EFFECTS_SIDECAR (see the module docs)"]
@@ -180,7 +218,7 @@ fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
         );
         leaf += usize::from(class(&t, name) == Class::Leaf);
     }
-    assert_eq!(leaf, ISSUE_11523.len() - 6, "#11523 Leaf census changed");
+    assert_eq!(leaf, ISSUE_11523.len() - 5, "#11523 Leaf census changed");
 
     // The native shadow-stack helpers were removed (#12023): no export, no
     // leaf claim.
@@ -239,6 +277,10 @@ fn workspace_sidecar_pins_the_runtime_facts_codegen_relies_on() {
         "js_value_length_property_f64",
         "js_value_length_property_key_f64",
         "js_array_get_f64",
+        // RFC S2's store probe: a store onto a locked built-in prototype
+        // throws DEC 250's TypeError (`builtin_proto::throw_locked`), which
+        // allocates its message and error object.
+        "perry_probe_set",
     ] {
         assert_ne!(effect(&t, name), Effect::CannotCollect, "{name}");
     }

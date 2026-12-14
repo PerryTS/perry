@@ -177,7 +177,7 @@ pub extern "C" fn js_event_emitter_subclass_init(this: f64, options: f64) -> f64
     f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
-/// The receiver and options of the public EventEmitter.init function.
+// The receiver and options of the public EventEmitter.init function.
 crate::realm_decl! { "node:events.init", effects = {
     get_once(field(this, _events));
     choose({

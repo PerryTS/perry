@@ -454,6 +454,59 @@ fn the_add_locked_prototypes_refuse_every_new_key() {
     }
 }
 
+/// G1 (owner 2026-12-13): no locked prototype gains an own `"__proto__"`,
+/// whichever funnel reports the add; any other new key stays admitted where
+/// it was. The image accessor of `%Object.prototype%` stays a redefinition.
+#[test]
+fn no_locked_prototype_gains_an_own_proto_key() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _no_move = crate::gc::GcSuppressScope::new();
+    unsafe {
+        for family in [BuiltinProto::Map, BuiltinProto::Function, BuiltinProto::Promise] {
+            let proto = sealed(family);
+            let meta = meta_of(proto);
+            assert_eq!(
+                locked_violation(proto, meta, Mutation::Add(Key::Bytes(b"__proto__"))),
+                Some(Violation::Add(".__proto__".into())),
+                "{family:?}"
+            );
+            assert_eq!(
+                locked_violation(proto, meta, Mutation::Redefine(Key::Bytes(b"__proto__"))),
+                Some(Violation::Add(".__proto__".into())),
+                "{family:?}: defining a key that is not own adds it"
+            );
+            let twin = crate::object::js_object_alloc(0, 2);
+            add_key(twin, b"k", 1.0);
+            // A definition, not a store: a store of `__proto__` runs the setter.
+            let key = crate::string::js_string_from_bytes(b"__proto__".as_ptr(), 9);
+            let bag = crate::object::js_object_alloc(0, 4);
+            for name in [&b"value"[..], b"writable", b"enumerable", b"configurable"] {
+                add_key(bag, name, f64::from_bits(crate::JSValue::bool(true).bits()));
+            }
+            crate::object::object_ops::js_object_define_property(
+                crate::value::js_nanbox_pointer(twin as i64),
+                crate::value::js_nanbox_string(key as i64),
+                crate::value::js_nanbox_pointer(bag as i64),
+            );
+            assert_eq!(
+                locked_violation(proto, meta, Mutation::Stamp((*twin).parent_class_id)),
+                Some(Violation::Add(".__proto__".into())),
+                "{family:?}: a stamp that appends the key is an add"
+            );
+        }
+        let map = sealed(BuiltinProto::Map);
+        let meta = meta_of(map);
+        assert_eq!(
+            locked_violation(map, meta, Mutation::Add(Key::Bytes(b"__proto_"))),
+            None
+        );
+        assert_eq!(
+            locked_violation(map, meta, Mutation::Redefine(Key::Bytes(b"proto"))),
+            None
+        );
+    }
+}
+
 /// DEC 250 (i): the iterator prototypes are sealed by their builder, carry
 /// their own families, and refuse replacement and adds alike.
 #[test]
@@ -852,12 +905,12 @@ fn the_generator_prototypes_lock_their_image_and_take_adds() {
     crate::object::ensure_generator_intrinsics();
     for (slot, family, name) in [
         (
-            &crate::object::GENERATOR_PROTOTYPE_PTR,
+            crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
             GENERATOR_FAMILY,
             "%GeneratorPrototype%",
         ),
         (
-            &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
+            crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
             ASYNC_GENERATOR_FAMILY,
             "%AsyncGeneratorPrototype%",
         ),
@@ -909,22 +962,22 @@ fn the_collection_and_string_iterator_prototypes_lock_their_image_and_take_adds(
     ip::ensure_iterator_prototypes();
     for (slot, family, name) in [
         (
-            &ip::MAP_ITERATOR_PROTOTYPE_PTR,
+            ip::MAP_ITERATOR_PROTOTYPE_PTR.erase(),
             MAP_ITERATOR_FAMILY,
             "%MapIteratorPrototype%",
         ),
         (
-            &ip::SET_ITERATOR_PROTOTYPE_PTR,
+            ip::SET_ITERATOR_PROTOTYPE_PTR.erase(),
             SET_ITERATOR_FAMILY,
             "%SetIteratorPrototype%",
         ),
         (
-            &ip::STRING_ITERATOR_PROTOTYPE_PTR,
+            ip::STRING_ITERATOR_PROTOTYPE_PTR.erase(),
             STRING_ITERATOR_FAMILY,
             "%StringIteratorPrototype%",
         ),
         (
-            &ip::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
+            ip::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase(),
             REGEXP_STRING_ITERATOR_FAMILY,
             "%RegExpStringIteratorPrototype%",
         ),

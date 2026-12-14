@@ -17,6 +17,19 @@ impl<'a> Gen<'a> {
     pub(crate) fn expr(&mut self, fx: &Fx, e: &Expr) -> NodeId {
         let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
         let zs_ok = std::mem::take(&mut self.zs_ok);
+        // R-B1-CONV: only the operand itself is converted; every nested
+        // `expr` takes the flag again, so no wrapper passes it on.
+        let conv = std::mem::take(&mut self.conv_operand);
+        self.conv_here = conv
+            && matches!(
+                e,
+                Expr::IndexGet { .. } | Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. }
+            );
+        self.conv_wrap = conv
+            && matches!(
+                e,
+                Expr::Sequence(..) | Expr::Conditional { .. } | Expr::Logical { .. }
+            );
         let seq = self.expr_seq;
         self.expr_seq += 1;
         let member_ops = self.member_ops.len();
@@ -45,7 +58,18 @@ impl<'a> Gen<'a> {
             None => None,
         };
         self.webs_note_expr(fx.module, e);
+        // DECISIONS 217: every store site `e` itself makes is checked by the
+        // program when `e` is a [[Set]] with a non-literal key
+        // (`perry_hir::proto_key`, the definition codegen uses); a nested
+        // expression takes its own answer and gives this one back.
+        let set_checked = std::mem::replace(
+            &mut self.set_checked,
+            perry_hir::proto_key::checked_set_key(e).is_some(),
+        );
         let n = self.expr_inner(fx, e);
+        self.set_checked = set_checked;
+        self.conv_here = false;
+        self.conv_wrap = false;
         if let (Some(p0), Some(s)) = (pos0, self.m.stop_top.as_mut()) {
             (s.gen_pos, s.gen_kind) = p0;
         }

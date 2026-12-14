@@ -1,0 +1,1 @@
+- process.stdout and process.stderr stream getters (closed, writable, writableLength, ...) declare their node result types, so reading them no longer panics the wpfacts activation pass with "REALMVAL: process.stdout member closed has no modelled value".

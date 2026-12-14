@@ -9,24 +9,132 @@ impl ShapeRecord {
         self.family_and_enum & RECORD_KEYS_NO_SYMBOLS != 0
     }
 
+    #[cfg(test)]
     pub(super) fn refresh_symbol_presence(&mut self) {
+        let facts = unsafe { ListFacts::of(self) };
+        self.refresh_symbol_presence_with(&facts);
+    }
+
+    fn refresh_symbol_presence_with(&mut self, facts: &ListFacts) {
         let absent = self.kind_is(ShapeObjectKind::Ordinary)
             && self.proto_id != super::super::PROTO_ID_PER_OBJECT
             && ((self.logical_key_count == 0 && self.keys == 0)
-                || unsafe {
-                    let keys = self.keys as usize as *const crate::ArrayHeader;
-                    if !super::super::keys_prefix_is_immutable(keys) {
-                        false
-                    } else {
-                        let (slots, available) = crate::object::keys_array_dense_slots(keys);
-                        available >= self.logical_key_count as usize
-                            && (0..self.logical_key_count as usize).all(|i| {
-                                !crate::JSValue::from_bits((*slots.add(i)).to_bits()).is_pointer()
-                            })
-                    }
-                });
+                || (facts.immutable && facts.dense && facts.no_pointer));
         self.family_and_enum = (self.family_and_enum & !RECORD_KEYS_NO_SYMBOLS)
             | if absent { RECORD_KEYS_NO_SYMBOLS } else { 0 };
+    }
+
+    /// Derive every key-list fact of the record (symbol absence, element
+    /// kind, function-method absence, the enumeration bits and the ENUM facts
+    /// byte) from `facts`, the facts of its key list ([`ListFacts::of`], or
+    /// an image's for a list it proved plain).
+    pub(super) fn refresh_key_list_facts(&mut self, facts: &ListFacts) {
+        self.refresh_symbol_presence_with(facts);
+        self.refresh_element_kind_with(facts);
+        self.refresh_function_method_absence_with(facts);
+        self.refresh_enum_facts_with(facts);
+    }
+}
+
+/// What the record refreshes read from a key list, gathered in one pass
+/// ([`Self::of`]). A function of the list, its length and the record's
+/// attribute summary only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ListFacts {
+    /// The keys are an immutable prefix (`keys_prefix_is_immutable`).
+    immutable: bool,
+    /// ... with at least `logical_key_count` dense slots.
+    dense: bool,
+    /// No key is a pointer value (a symbol).
+    no_pointer: bool,
+    /// Every string key is readable and none is a
+    /// [`perry_abi::FUNCTION_METHOD_KEYS`] name.
+    no_function_method: bool,
+    /// A key with attributes is `length` or an array index.
+    element_descriptors: bool,
+    /// The keys' enumeration bits (`key_attrs::key_enum_bits`).
+    enum_bits: u32,
+}
+
+impl ListFacts {
+    /// Nothing proven: no keys array, or a mutable list.
+    const UNPROVEN: ListFacts = ListFacts {
+        immutable: false,
+        dense: false,
+        no_pointer: false,
+        no_function_method: false,
+        element_descriptors: false,
+        enum_bits: 0,
+    };
+
+    /// The facts of a non-empty image list whose keys are all strings
+    /// without attributes and plain spellings (`perry_abi::SEED_KEYS_PLAIN`,
+    /// `perry_abi::key_spelling_is_plain`), for a record with summary 0.
+    pub(crate) const PLAIN: ListFacts = ListFacts {
+        immutable: true,
+        dense: true,
+        no_pointer: true,
+        no_function_method: true,
+        element_descriptors: false,
+        enum_bits: crate::object::key_attrs::ENUM_ANY,
+    };
+
+    /// The facts of `record`'s key list, read key by key.
+    ///
+    /// # Safety
+    /// `record.keys` is 0 or a live keys array of the record.
+    pub(crate) unsafe fn of(record: &ShapeRecord) -> ListFacts {
+        use crate::object::key_attrs as ka;
+        let keys = record.keys as usize as *const crate::ArrayHeader;
+        if record.keys == 0 || !super::super::keys_prefix_is_immutable(keys) {
+            return Self::UNPROVEN;
+        }
+        let n = record.logical_key_count;
+        let summary = record.summary();
+        let (slots, available) = crate::object::keys_array_dense_slots(keys);
+        if available < n as usize {
+            return ListFacts {
+                immutable: true,
+                element_descriptors: summary != 0
+                    && crate::array::named_props::keys_hold_element_descriptors(keys, n),
+                ..Self::UNPROVEN
+            };
+        }
+        let enum_attrs = summary & (ka::SUMMARY_NON_ENUMERABLE | ka::SUMMARY_PRIVATE) != 0;
+        let mut facts = ListFacts {
+            immutable: true,
+            dense: true,
+            no_pointer: true,
+            no_function_method: true,
+            element_descriptors: false,
+            enum_bits: 0,
+        };
+        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+        for i in 0..n {
+            let bits = (*slots.add(i as usize)).to_bits();
+            let v = crate::JSValue::from_bits(bits);
+            let entry = if summary != 0 { ka::keys_entry(keys, i) } else { 0 };
+            facts.no_pointer &= !v.is_pointer();
+            facts.enum_bits |= ka::key_enum_bits(bits, if enum_attrs { entry } else { 0 });
+            let string = v.is_any_string();
+            if !string && entry == 0 {
+                continue;
+            }
+            let bytes = crate::string::js_string_key_bytes(v, &mut scratch);
+            if string {
+                facts.no_function_method &= bytes
+                    .is_some_and(|b| !perry_abi::FUNCTION_METHOD_KEYS.contains(&b));
+            }
+            if entry != 0
+                && bytes.is_some_and(|b| {
+                    b == b"length"
+                        || crate::object::canonical_array_index_bytes(b).is_some()
+                })
+            {
+                facts.element_descriptors = true;
+            }
+        }
+        facts
     }
 }
 
@@ -37,28 +145,9 @@ impl ShapeRecord {
         self.keys_node_and_element_kind & RECORD_KEYS_NO_FUNCTION_METHODS != 0
     }
 
-    pub(super) fn refresh_function_method_absence(&mut self) {
+    fn refresh_function_method_absence_with(&mut self, facts: &ListFacts) {
         let absent = (self.logical_key_count == 0 && self.keys == 0)
-            || unsafe {
-                let keys = self.keys as usize as *const crate::ArrayHeader;
-                if self.keys == 0 || !super::super::keys_prefix_is_immutable(keys) {
-                    false
-                } else {
-                    let (slots, available) = crate::object::keys_array_dense_slots(keys);
-                    available >= self.logical_key_count as usize
-                        && (0..self.logical_key_count as usize).all(|i| {
-                            let v = crate::JSValue::from_bits((*slots.add(i)).to_bits());
-                            if !v.is_any_string() {
-                                return true;
-                            }
-                            let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-                            match crate::string::js_string_key_bytes(v, &mut scratch) {
-                                Some(b) => !matches!(b, b"call" | b"apply" | b"bind"),
-                                None => false,
-                            }
-                        })
-                }
-            };
+            || (self.keys != 0 && facts.immutable && facts.dense && facts.no_function_method);
         self.keys_node_and_element_kind = (self.keys_node_and_element_kind
             & !RECORD_KEYS_NO_FUNCTION_METHODS)
             | if absent {
@@ -68,25 +157,15 @@ impl ShapeRecord {
             };
     }
 
-    pub(super) fn refresh_element_kind(&mut self) {
+    fn refresh_element_kind_with(&mut self, facts: &ListFacts) {
         let kind: u8 = if self.summary() == 0 {
             0
-        } else if self.keys == 0 {
+        } else if self.keys == 0 || !facts.immutable {
             2
+        } else if facts.element_descriptors {
+            1
         } else {
-            unsafe {
-                let keys = self.keys as usize as *const crate::ArrayHeader;
-                if !super::super::keys_prefix_is_immutable(keys) {
-                    2
-                } else if crate::array::named_props::keys_hold_element_descriptors(
-                    keys,
-                    self.logical_key_count,
-                ) {
-                    1
-                } else {
-                    0
-                }
-            }
+            0
         };
         // The kind owns the word's low byte, so this is one byte store and
         // the node above it is untouched.
@@ -181,34 +260,14 @@ impl ShapeRecord {
     /// E2: the enumeration bits (`key_attrs::ENUM_*`) of this record's key
     /// prefix, derived once when the record is published, like its symbol
     /// presence. A list that is not an immutable prefix proves nothing.
-    pub(super) fn refresh_enum_facts(&mut self) {
+    fn refresh_enum_facts_with(&mut self, facts: &ListFacts) {
         use crate::object::key_attrs as ka;
         let bits = if self.logical_key_count == 0 {
             0
-        } else if self.keys == 0 {
+        } else if self.keys == 0 || !facts.immutable || !facts.dense {
             ka::ENUM_BITS
         } else {
-            unsafe {
-                let keys = self.keys as usize as *const crate::ArrayHeader;
-                if !super::super::keys_prefix_is_immutable(keys) {
-                    ka::ENUM_BITS
-                } else {
-                    let (slots, available) = crate::object::keys_array_dense_slots(keys);
-                    if available < self.logical_key_count as usize {
-                        ka::ENUM_BITS
-                    } else {
-                        let attrs = self.summary()
-                            & (ka::SUMMARY_NON_ENUMERABLE | ka::SUMMARY_PRIVATE)
-                            != 0;
-                        let mut b = 0;
-                        for i in 0..self.logical_key_count {
-                            let entry = if attrs { ka::keys_entry(keys, i) } else { 0 };
-                            b |= ka::key_enum_bits((*slots.add(i as usize)).to_bits(), entry);
-                        }
-                        b
-                    }
-                }
-            }
+            facts.enum_bits
         };
         self.keys_node_and_element_kind = (self.keys_node_and_element_kind & !RECORD_ENUM_MASK)
             | ((bits >> 8) << RECORD_ENUM_SHIFT);

@@ -1,0 +1,1 @@
+`perry-abi` unit-tests the layout word boundaries its existing tests missed: the shadow bit, row bits, the exclusive receiver-admission bounds, the image's row-limit and serial bounds, the "may differ" and intrinsic function words, and the realm member slots.

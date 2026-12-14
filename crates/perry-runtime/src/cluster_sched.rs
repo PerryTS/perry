@@ -235,7 +235,7 @@ pub fn worker_recv_loop(
             iov_len: data.len(),
         };
         let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
-        msg.msg_iov = &mut iov;
+        msg.msg_iov = std::ptr::addr_of_mut!(iov);
         msg.msg_iovlen = 1;
         msg.msg_control = cmsg_buf.as_mut_ptr() as *mut libc::c_void;
         msg.msg_controllen = cmsg_buf.len() as _;
@@ -965,8 +965,8 @@ fn send_frame(
                 return Err(io::ErrorKind::WriteZero.into());
             }
             offset += n as usize;
-            iov.iov_base = frame[offset..].as_ptr().cast_mut().cast();
-            iov.iov_len = frame.len() - offset;
+            (*msg.msg_iov).iov_base = frame[offset..].as_ptr().cast_mut().cast();
+            (*msg.msg_iov).iov_len = frame.len() - offset;
             msg.msg_control = std::ptr::null_mut();
             msg.msg_controllen = 0;
         }

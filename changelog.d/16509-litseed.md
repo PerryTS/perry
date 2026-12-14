@@ -1,0 +1,1 @@
+- fix: a for-of over a fresh array literal no longer crashes module init under a native host whose realm is the host's (lazy %Array% never born); the literal test fixtures follow the seed key list cell of R-CLASS-KEYS-IMAGE

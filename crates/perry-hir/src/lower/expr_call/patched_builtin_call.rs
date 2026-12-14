@@ -215,6 +215,7 @@ pub(super) fn dynamic_member_call(
             callee,
             args,
             type_args: Vec::new(),
+            callee_text: None,
         };
     }
     Expr::Call {
@@ -223,5 +224,6 @@ pub(super) fn dynamic_member_call(
         args,
         type_args: Vec::new(),
         byte_offset: crate::lower::call_token(call),
+        callee_text: None,
     }
 }

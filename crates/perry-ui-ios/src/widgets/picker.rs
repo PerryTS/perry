@@ -12,7 +12,7 @@ thread_local! {
     static PICKER_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_ios_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     PICKER_CALLBACKS.with(|callbacks| {
         for callback in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);

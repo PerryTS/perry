@@ -42,6 +42,9 @@ use host::*;
 mod calls;
 pub(crate) use calls::js_to_wasm_i64_bits;
 use calls::*;
+#[path = "webassembly_memory.rs"]
+mod memory;
+use memory::*;
 #[path = "webassembly_table.rs"]
 mod table;
 use table::*;
@@ -604,7 +607,6 @@ impl ImportException {
 }
 
 struct ActiveWasmCall {
-    instance: usize,
     context: usize,
     exception: Option<ImportException>,
 }
@@ -627,10 +629,9 @@ fn import_exception() -> Option<ImportException> {
 }
 struct ActiveInstanceGuard;
 impl ActiveInstanceGuard {
-    fn enter(inst: *mut c_void, context: f64) -> Self {
+    fn enter(context: f64) -> Self {
         ACTIVE_WASM_INSTANCES.with(|stack| {
             stack.borrow_mut().push(ActiveWasmCall {
-                instance: inst as usize,
                 context: crate::wasm_instance_state::token(context) as usize,
                 exception: None,
             })
@@ -702,122 +703,6 @@ pub(crate) fn scan_active_wasm_call_roots_mut(visitor: &mut crate::gc::RuntimeRo
     });
 }
 
-fn instance_memory_span(inst: *mut c_void) -> (*mut u8, usize) {
-    let mut len = 0usize;
-    let data = unsafe { perry_wasm_host_instance_memory_span(inst, &mut len) };
-    if data.is_null() {
-        return (std::ptr::null_mut(), 0);
-    }
-    // A `BufferHeader` length is an i32-domain byte count; a wasm32 memory can
-    // in principle exceed that, and the excess simply stays invisible to JS
-    // rather than wrapping the header's length.
-    (data, len.min(i32::MAX as usize))
-}
-
-/// Allocate the `ArrayBuffer` that exposes `data[..len]` — wasmi's own linear
-/// memory — and record it as the instance's published span.
-fn publish_memory_buffer(context: f64, data: *mut u8, len: usize) -> f64 {
-    let _no_move = crate::gc::GcSuppressScope::new();
-    let buffer = crate::buffer::store::store_alloc(
-        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
-        len as u32,
-        crate::buffer::store::Init::Foreign(data),
-    );
-    if buffer.is_null() {
-        return nanbox_undefined();
-    }
-
-    let value = crate::value::js_nanbox_pointer(buffer as i64);
-    crate::wasm_instance_state::set_buffer(context, value);
-    crate::wasm_instance_state::set_memory_span(
-        context,
-        crate::wasm_instance_state::MemorySpan {
-            instance: crate::wasm_instance_state::memory_span(context).map_or(0, |s| s.instance),
-            data: data as usize,
-            len,
-            rebound: false,
-        },
-    );
-    value
-}
-
-/// Re-point every active instance's published buffer at its current linear
-/// memory. Called before wasm re-enters JS through an imported function: wasm
-/// may have grown the memory since the buffer was published, and the JS import
-/// handler is about to read and write `memory.buffer` (this is exactly what
-/// wasm-bindgen glue does), which without this would dereference the `Vec`
-/// allocation the grow freed.
-///
-/// The published buffer keeps its identity here — swapping in a fresh
-/// `ArrayBuffer` needs the `WebAssembly.Memory` object, which this path does
-/// not hold — and the `rebound` flag defers that to the end of the call.
-fn rebind_active_wasm_memories() {
-    ACTIVE_WASM_INSTANCES.with(|stack| {
-        for frame in stack.borrow().iter() {
-            let (data, len) = instance_memory_span(frame.instance as *mut c_void);
-            if data.is_null() {
-                continue;
-            }
-            let context = crate::value::js_nanbox_pointer(frame.context as i64);
-            let Some(binding) = crate::wasm_instance_state::memory_span(context) else {
-                continue;
-            };
-            if binding.data == data as usize && binding.len == len {
-                continue;
-            }
-            let buffer = unbox_pointer(crate::wasm_instance_state::buffer(context)) as usize;
-            if buffer != 0 && crate::buffer::rebind_foreign_buffer(buffer, data, len as u32) {
-                crate::wasm_instance_state::set_memory_span(
-                    context,
-                    crate::wasm_instance_state::MemorySpan {
-                        instance: binding.instance,
-                        data: data as usize,
-                        len,
-                        rebound: true,
-                    },
-                );
-            }
-        }
-    });
-}
-
-/// Bring `memory.buffer` back in sync with the instance's linear memory after
-/// an exported call. In the overwhelmingly common case — the call did not grow
-/// the memory — this is one pointer and one length compare and nothing else.
-///
-/// After a grow it does what node does: publish a FRESH `ArrayBuffer` over the
-/// new span and detach the old one, so a JS view captured before the grow
-/// reports `byteLength === 0` instead of aliasing a freed allocation.
-fn resync_memory_after_call(inst: *mut c_void, memory: f64, context: f64) {
-    let (data, len) = instance_memory_span(inst);
-    if data.is_null() {
-        return;
-    }
-    let stale = match crate::wasm_instance_state::memory_span(context) {
-        Some(binding) => binding.rebound || binding.data != data as usize || binding.len != len,
-        None => true,
-    };
-    if !stale {
-        return;
-    }
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let memory = scope.root_nanbox_f64(memory);
-    let memory_value = JSValue::from_bits(memory.get_nanbox_f64().to_bits());
-    if !memory_value.is_pointer() {
-        return;
-    }
-    let previous = unbox_pointer(crate::wasm_instance_state::buffer(context)) as usize;
-    let buffer = scope.root_nanbox_f64(publish_memory_buffer(context, data, len));
-    let memory_ptr = JSValue::from_bits(memory.get_nanbox_f64().to_bits())
-        .as_pointer::<crate::object::ObjectHeader>()
-        as *mut crate::object::ObjectHeader;
-    let _ = set_memory_buffer(memory_ptr, buffer.get_nanbox_f64());
-    let replacement = unbox_pointer(buffer.get_nanbox_f64()) as usize;
-    if previous != 0 && previous != replacement {
-        crate::buffer::detach_array_buffer(previous);
-    }
-}
-
 fn wasm_import_value(
     context: u64,
     module: *const u8,
@@ -887,9 +772,14 @@ unsafe extern "C" fn resolve_wasm_import(
         let closure = pointer as *const crate::closure::ClosureHeader;
         let fp = (*closure).code();
         if is_wasm_export_call_shim(fp) {
-            return crate::closure::wasm_funcref::external_from_capture(
+            let external = crate::closure::wasm_funcref::external_from_capture(
                 crate::closure::js_closure_get_capture_f64(closure, 6),
             );
+            crate::wasm_instance_state::link(
+                crate::value::js_nanbox_pointer(context as i64),
+                wasm_function_context(value),
+            );
+            return external;
         }
         return std::ptr::null_mut();
     }
@@ -899,9 +789,22 @@ unsafe extern "C" fn resolve_wasm_import(
         WASM_EXTERN_KIND_GLOBAL => b"global",
         _ => return std::ptr::null_mut(),
     };
-    crate::object::registered_extern_handle(pointer, expected_kind)
-        .map(|handle| handle as *mut c_void)
-        .unwrap_or(std::ptr::null_mut())
+    let handle = crate::object::registered_extern_handle(pointer, expected_kind).unwrap_or(0);
+    if handle != 0 {
+        let context = crate::value::js_nanbox_pointer(context as i64);
+        if kind == WASM_EXTERN_KIND_MEMORY {
+            // The host resolves imports in module order, so this is the next
+            // index of the instance's memory index space.
+            let index = crate::wasm_instance_state::memory_count(context);
+            crate::wasm_instance_state::set_memory(context, index, value);
+        } else {
+            crate::wasm_instance_state::link(
+                context,
+                crate::wasm_instance_state::from_owner(value),
+            );
+        }
+    }
+    handle as *mut c_void
 }
 
 unsafe extern "C" fn call_wasm_import(
@@ -927,8 +830,8 @@ unsafe extern "C" fn call_wasm_import(
 
     // wasm may have grown its memory before reaching this import, which
     // reallocates wasmi's backing store; the JS handler is about to read and
-    // write `memory.buffer`, so re-point it at the live span first (#9611).
-    rebind_active_wasm_memories();
+    // write `memory.buffer`, so publish the live span first (#9611).
+    sync_active_memories();
 
     // `context` is an import TOKEN, not an object address: the host cannot be
     // told that a collection moved the imports object, so it never holds one.
@@ -1022,7 +925,6 @@ fn call_captured_wasm_export(closure: *const crate::closure::ClosureHeader, args
     let scope = crate::gc::RuntimeHandleScope::new();
     let inst = crate::closure::js_closure_get_capture_f64(closure, 0) as usize as *mut c_void;
     let name = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 1));
-    let memory = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 2));
     let instance = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 3));
     let imports = scope.root_nanbox_f64(crate::closure::js_closure_get_capture_f64(closure, 4));
     let handle = crate::closure::js_closure_get_capture_f64(closure, 5) as usize;
@@ -1032,13 +934,7 @@ fn call_captured_wasm_export(closure: *const crate::closure::ClosureHeader, args
         crate::closure::wasm_funcref::external_from_capture(external_owner.get_nanbox_f64());
     // No per-call import-context store: the token the host holds was fixed at
     // instantiation and cannot go stale, which is the bug this replaced.
-    let call_instance = if inst.is_null() {
-        crate::wasm_instance_state::memory_span(imports.get_nanbox_f64())
-            .map_or(std::ptr::null_mut(), |s| s.instance as *mut c_void)
-    } else {
-        inst
-    };
-    let _active = ActiveInstanceGuard::enter(call_instance, imports.get_nanbox_f64());
+    let _active = ActiveInstanceGuard::enter(imports.get_nanbox_f64());
     let outcome = crate::exception::catch_thrown(|| {
         if inst.is_null() && !external.is_null() {
             call_external_function(external, args)
@@ -1058,19 +954,7 @@ fn call_captured_wasm_export(closure: *const crate::closure::ClosureHeader, args
         Ok(value) => Ok(scope.root_nanbox_f64(value)),
         Err(error) => Err(error.root(&scope)),
     };
-    if !JSValue::from_bits(memory.get_nanbox_f64().to_bits()).is_pointer() {
-        memory.set_nanbox_f64(crate::wasm_instance_state::memory(imports.get_nanbox_f64()));
-    }
-    // A module with no exported memory has nothing to resync, and asking the
-    // host for a span it does not have would put an FFI call back on a hot
-    // path that no longer needs one.
-    if JSValue::from_bits(memory.get_nanbox_f64().to_bits()).is_pointer() {
-        resync_memory_after_call(
-            call_instance,
-            memory.get_nanbox_f64(),
-            imports.get_nanbox_f64(),
-        );
-    }
+    sync_active_memories();
     drop(_active);
     let mut exit_code = 0;
     if unsafe { perry_wasm_host_instance_take_exit_code(inst, &mut exit_code) } != 0 {
@@ -1108,12 +992,10 @@ fn make_export_function(
     inst: *mut c_void,
     name: &[u8],
     arity: usize,
-    memory: f64,
     instance: f64,
     imports: f64,
 ) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let memory = scope.root_nanbox_f64(memory);
     let instance = scope.root_nanbox_f64(instance);
     let imports = scope.root_nanbox_f64(imports);
     let (info, _declared_arity) = wasm_export_call_shim_for_arity(arity);
@@ -1138,7 +1020,7 @@ fn make_export_function(
     let closure_ptr = closure.get_raw_mut_ptr::<crate::closure::ClosureHeader>();
     crate::closure::js_closure_set_capture_f64(closure_ptr, 0, inst as usize as f64);
     crate::closure::js_closure_set_capture_f64(closure_ptr, 1, name_value.get_nanbox_f64());
-    crate::closure::js_closure_set_capture_f64(closure_ptr, 2, memory.get_nanbox_f64());
+    crate::closure::js_closure_set_capture_f64(closure_ptr, 2, nanbox_undefined());
     crate::closure::js_closure_set_capture_f64(closure_ptr, 3, instance.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure_ptr, 4, imports.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure_ptr, 5, handle as f64);
@@ -1325,12 +1207,17 @@ pub extern "C" fn js_webassembly_table_new(descriptor: f64, receiver: f64) -> f6
             "WebAssembly.Table(): allocation failed",
         ));
     }
-    make_table_object(
+    let table = scope.root_nanbox_f64(make_table_object(
         external,
         std::ptr::null_mut(),
         nanbox_undefined(),
         receiver.get_nanbox_f64(),
-    )
+    ));
+    // The table links the instances that import it, and the functions JS
+    // stores in it, as an instance's own table does.
+    let context = crate::wasm_instance_state::new(nanbox_undefined());
+    crate::wasm_instance_state::attach(table.get_nanbox_f64(), context);
+    table.get_nanbox_f64()
 }
 
 #[unsafe(no_mangle)]
@@ -1367,133 +1254,29 @@ pub extern "C" fn js_webassembly_global_new(descriptor: f64, initial: f64, recei
     make_global_object(external, receiver.get_nanbox_f64())
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn js_webassembly_memory_new(initial: u32, maximum: u32, receiver: f64) -> f64 {
+/// Instantiate a module; null with `err` set when it fails. The start function
+/// and the import callbacks it makes run under the new instance's frame, and
+/// it may have grown a memory even when it then trapped.
+fn instantiate_in_host(module: *mut c_void, context: f64, err: &mut *mut c_char) -> *mut c_void {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let receiver = scope.root_nanbox_f64(receiver);
-    let external = unsafe { perry_wasm_host_memory_new(initial, maximum) };
-    if external.is_null() {
-        crate::exception::throw_core(wasm_error_from_host(
-            b"RuntimeError",
-            std::ptr::null_mut(),
-            "WebAssembly.Memory(): allocation failed",
-        ));
-    }
-    let mut len = 0usize;
-    let data = unsafe { perry_wasm_host_memory_span(external, &mut len) };
-    let buffer = crate::buffer::store::store_alloc(
-        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
-        len.min(crate::object::shape_rule3::MAX_PLUS_FOUR_WORD as usize) as u32,
-        crate::buffer::store::Init::Foreign(data),
-    );
-    if buffer.is_null() {
-        return nanbox_undefined();
-    }
-
-    let buffer = scope.root_nanbox_f64(crate::value::js_nanbox_pointer(buffer as i64));
-    let born = scope.root_nanbox_f64(wrapper_birth(b"Memory", receiver.get_nanbox_f64()));
-    let object = JSValue::from_bits(born.get_nanbox_f64().to_bits())
-        .as_pointer::<crate::object::ObjectHeader>()
-        as *mut crate::object::ObjectHeader;
-    let object = scope.root_raw_mut_ptr(set_memory_buffer(object, buffer.get_nanbox_f64()));
-    crate::object::register_wasm_extern_wrapper(
-        object.get_raw_mut_ptr::<crate::object::ObjectHeader>() as usize,
-        b"memory",
-        external as usize,
-    );
-    object_value(object.get_raw_mut_ptr())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn js_webassembly_memory_grow(memory_value: f64, delta: u32) -> f64 {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let memory = scope.root_nanbox_f64(memory_value);
-    let value = JSValue::from_bits(memory.get_nanbox_f64().to_bits());
-    if !value.is_pointer() {
-        return -1.0;
-    }
-    let object =
-        value.as_pointer::<crate::object::ObjectHeader>() as *mut crate::object::ObjectHeader;
-    let Some(handle) = crate::object::registered_extern_handle(object as usize, b"memory") else {
-        return -1.0;
+    let context = scope.root_nanbox_f64(context);
+    let _active = ActiveInstanceGuard::enter(context.get_nanbox_f64());
+    let inst = unsafe {
+        perry_wasm_host_instance_new(
+            module,
+            Some(call_wasm_import),
+            Some(resolve_wasm_import),
+            crate::wasm_instance_state::token(context.get_nanbox_f64()),
+            err,
+        )
     };
-    let context = scope.root_nanbox_f64(crate::wasm_instance_state::from_owner(
-        memory.get_nanbox_f64(),
-    ));
-    let old_pages = unsafe { perry_wasm_host_memory_grow(handle as *mut c_void, delta) };
-    if old_pages < 0 {
-        return -1.0;
-    }
-    let previous = crate::object::js_object_get_field_by_name_f64(object, named_key(b"buffer"));
-    let previous = unbox_pointer(previous) as usize;
-    let mut len = 0usize;
-    let data = unsafe { perry_wasm_host_memory_span(handle as *mut c_void, &mut len) };
-    let buffer = crate::buffer::store::store_alloc(
-        crate::gc::GC_TYPE_BUFFER_ARRAY_BUFFER,
-        len.min(crate::object::shape_rule3::MAX_PLUS_FOUR_WORD as usize) as u32,
-        crate::buffer::store::Init::Foreign(data),
-    );
-    if buffer.is_null() {
-        return -1.0;
-    }
-
-    let object = JSValue::from_bits(memory.get_nanbox_f64().to_bits())
-        .as_pointer::<crate::object::ObjectHeader>()
-        as *mut crate::object::ObjectHeader;
-    let _ = set_memory_buffer(object, crate::value::js_nanbox_pointer(buffer as i64));
-    if let Some(binding) = crate::wasm_instance_state::memory_span(context.get_nanbox_f64()) {
-        crate::wasm_instance_state::set_buffer(
-            context.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(buffer as i64),
-        );
-        crate::wasm_instance_state::set_memory_span(
-            context.get_nanbox_f64(),
-            crate::wasm_instance_state::MemorySpan {
-                instance: binding.instance,
-                data: data as usize,
-                len: len.min(crate::object::shape_rule3::MAX_PLUS_FOUR_WORD as usize),
-                rebound: false,
-            },
-        );
-    }
-    if previous != 0 && previous != buffer as usize {
-        crate::buffer::detach_array_buffer(previous);
-    }
-    old_pages as f64
+    sync_active_memories();
+    inst
 }
 
 fn make_instance_value(module: *mut c_void, inst: *mut c_void, imports: f64, receiver: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let imports = scope.root_nanbox_f64(imports);
-    crate::wasm_instance_state::set_memory_span(
-        imports.get_nanbox_f64(),
-        crate::wasm_instance_state::MemorySpan {
-            instance: inst as usize,
-            data: 0,
-            len: 0,
-            rebound: false,
-        },
-    );
-    let (memory_data, memory_len) = instance_memory_span(inst);
-    let memory = if memory_data.is_null() {
-        scope.root_nanbox_f64(nanbox_undefined())
-    } else {
-        let buffer = scope.root_nanbox_f64(publish_memory_buffer(
-            imports.get_nanbox_f64(),
-            memory_data,
-            memory_len,
-        ));
-        let born = scope.root_nanbox_f64(wrapper_birth(b"Memory", nanbox_undefined()));
-        let object = JSValue::from_bits(born.get_nanbox_f64().to_bits())
-            .as_pointer::<crate::object::ObjectHeader>()
-            as *mut crate::object::ObjectHeader;
-        let object = set_memory_buffer(object, buffer.get_nanbox_f64());
-        let object_value = scope.root_nanbox_f64(object_value(object));
-        let external =
-            unsafe { perry_wasm_host_instance_export_extern(inst, b"memory".as_ptr().cast(), 6) };
-        crate::object::register_wasm_extern_wrapper(object as usize, b"memory", external as usize);
-        object_value
-    };
     // `new WebAssembly.Instance(...)` arrives with a receiver whose
     // [[Prototype]] was already linked to `WebAssembly.Instance.prototype` by
     // the generic construct path. Populate that object in place so
@@ -1506,7 +1289,6 @@ fn make_instance_value(module: *mut c_void, inst: *mut c_void, imports: f64, rec
     } else {
         object_value(crate::object::js_object_alloc(0, 0))
     });
-    crate::wasm_instance_state::set_memory(imports.get_nanbox_f64(), memory.get_nanbox_f64());
     crate::wasm_instance_state::attach(instance.get_nanbox_f64(), imports.get_nanbox_f64());
     let exports = scope.root_raw_mut_ptr(crate::object::js_object_alloc(0, 0));
     let exports_len = unsafe { perry_wasm_host_module_exports_len(module) };
@@ -1527,16 +1309,22 @@ fn make_instance_value(module: *mut c_void, inst: *mut c_void, imports: f64, rec
                 inst,
                 name,
                 unsafe { perry_wasm_host_module_export_func_arity(module, index) },
-                memory.get_nanbox_f64(),
                 instance.get_nanbox_f64(),
                 imports.get_nanbox_f64(),
             ),
-            WASM_EXTERN_KIND_MEMORY => memory.get_nanbox_f64(),
+            WASM_EXTERN_KIND_MEMORY => export_memory(
+                inst,
+                name,
+                unsafe { perry_wasm_host_module_export_index(module, index) },
+                imports.get_nanbox_f64(),
+            ),
             WASM_EXTERN_KIND_TABLE => make_export_table(inst, name),
             WASM_EXTERN_KIND_GLOBAL => make_export_global(inst, name),
             _ => nanbox_undefined(),
         });
-        if kind != WASM_EXTERN_KIND_FUNCTION
+        // A memory is shared by every instance that imports it, so it belongs
+        // to no single context; its object carries its own state.
+        if !matches!(kind, WASM_EXTERN_KIND_FUNCTION | WASM_EXTERN_KIND_MEMORY)
             && JSValue::from_bits(value.get_nanbox_f64().to_bits()).is_pointer()
         {
             crate::wasm_instance_state::attach(value.get_nanbox_f64(), imports.get_nanbox_f64());
@@ -1584,15 +1372,7 @@ pub extern "C" fn js_webassembly_instance_new(
 
     let context = scope.root_nanbox_f64(crate::wasm_instance_state::new(imports.get_nanbox_f64()));
     let mut err: *mut c_char = std::ptr::null_mut();
-    let inst = unsafe {
-        perry_wasm_host_instance_new(
-            module,
-            Some(call_wasm_import),
-            Some(resolve_wasm_import),
-            crate::wasm_instance_state::token(context.get_nanbox_f64()),
-            &mut err,
-        )
-    };
+    let inst = instantiate_in_host(module, context.get_nanbox_f64(), &mut err);
     if inst.is_null() {
         crate::exception::throw_core(wasm_error_from_host(
             b"LinkError",
@@ -1620,15 +1400,7 @@ pub extern "C" fn js_webassembly_instantiate(bytes_jsval: f64, imports_jsval: f6
     let context = scope.root_nanbox_f64(crate::wasm_instance_state::new(imports.get_nanbox_f64()));
     if let Some(module) = extract_module_handle(bytes_jsval) {
         let mut err: *mut c_char = std::ptr::null_mut();
-        let inst = unsafe {
-            perry_wasm_host_instance_new(
-                module,
-                Some(call_wasm_import),
-                Some(resolve_wasm_import),
-                crate::wasm_instance_state::token(context.get_nanbox_f64()),
-                &mut err,
-            )
-        };
+        let inst = instantiate_in_host(module, context.get_nanbox_f64(), &mut err);
         if inst.is_null() {
             return rejected_promise_value(wasm_error_value_from_host(
                 b"LinkError",
@@ -1659,15 +1431,7 @@ pub extern "C" fn js_webassembly_instantiate(bytes_jsval: f64, imports_jsval: f6
         ));
     }
     let mut err2: *mut c_char = std::ptr::null_mut();
-    let inst = unsafe {
-        perry_wasm_host_instance_new(
-            module,
-            Some(call_wasm_import),
-            Some(resolve_wasm_import),
-            crate::wasm_instance_state::token(context.get_nanbox_f64()),
-            &mut err2,
-        )
-    };
+    let inst = instantiate_in_host(module, context.get_nanbox_f64(), &mut err2);
     if inst.is_null() {
         unsafe { perry_wasm_host_module_drop(module) };
         return rejected_promise_value(wasm_error_value_from_host(
@@ -1689,14 +1453,12 @@ pub extern "C" fn js_webassembly_instantiate(bytes_jsval: f64, imports_jsval: f6
 /// only routes 0-4 args anyway.
 /// `WebAssembly.callExport(...)` — the ahead-of-time lowering
 /// (`Expr::WebAssemblyCallExport`), which reaches an export without the
-/// closure that owns the instance's `WebAssembly.Memory` object. The call can
-/// still grow the memory, so the published buffer is re-pointed at the live
-/// span in place; only the closure path can additionally hand out a fresh
-/// `ArrayBuffer` (it is the one that holds the memory object).
-fn call_export_named_rebinding(inst_jsval: f64, name_jsval: f64, args: &[f64]) -> f64 {
+/// export closure. The call can grow a memory all the same, so it ends with
+/// the same sync.
+fn call_export_named(inst_jsval: f64, name_jsval: f64, args: &[f64]) -> f64 {
     let inst = unbox_pointer(inst_jsval);
     let context = unsafe { perry_wasm_host_instance_import_context(inst) };
-    let _active = ActiveInstanceGuard::enter(inst, crate::value::js_nanbox_pointer(context as i64));
+    let _active = ActiveInstanceGuard::enter(crate::value::js_nanbox_pointer(context as i64));
     let outcome = crate::exception::catch_thrown(|| call_export_n(inst_jsval, name_jsval, args));
     let outcome = match import_exception() {
         Some(error) => Err(error),
@@ -1707,7 +1469,7 @@ fn call_export_named_rebinding(inst_jsval: f64, name_jsval: f64, args: &[f64]) -
         Ok(value) => Ok(scope.root_nanbox_f64(value)),
         Err(error) => Err(error.root(&scope)),
     };
-    rebind_active_wasm_memories();
+    sync_active_memories();
     drop(_active);
     match value {
         Ok(value) => value.get_nanbox_f64(),
@@ -1724,12 +1486,12 @@ fn call_export_named_rebinding(inst_jsval: f64, name_jsval: f64, args: &[f64]) -
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_0(inst_jsval: f64, name_jsval: f64) -> f64 {
-    call_export_named_rebinding(inst_jsval, name_jsval, &[])
+    call_export_named(inst_jsval, name_jsval, &[])
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_webassembly_call_export_1(inst_jsval: f64, name_jsval: f64, a: f64) -> f64 {
-    call_export_named_rebinding(inst_jsval, name_jsval, &[a])
+    call_export_named(inst_jsval, name_jsval, &[a])
 }
 
 #[unsafe(no_mangle)]
@@ -1739,7 +1501,7 @@ pub extern "C" fn js_webassembly_call_export_2(
     a: f64,
     b: f64,
 ) -> f64 {
-    call_export_named_rebinding(inst_jsval, name_jsval, &[a, b])
+    call_export_named(inst_jsval, name_jsval, &[a, b])
 }
 
 #[unsafe(no_mangle)]
@@ -1750,7 +1512,7 @@ pub extern "C" fn js_webassembly_call_export_3(
     b: f64,
     c: f64,
 ) -> f64 {
-    call_export_named_rebinding(inst_jsval, name_jsval, &[a, b, c])
+    call_export_named(inst_jsval, name_jsval, &[a, b, c])
 }
 
 #[unsafe(no_mangle)]
@@ -1762,5 +1524,5 @@ pub extern "C" fn js_webassembly_call_export_4(
     c: f64,
     d: f64,
 ) -> f64 {
-    call_export_named_rebinding(inst_jsval, name_jsval, &[a, b, c, d])
+    call_export_named(inst_jsval, name_jsval, &[a, b, c, d])
 }

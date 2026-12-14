@@ -88,6 +88,42 @@ const fn image_bytes<const N: usize>(bytes: &[u8]) -> ImageString<N> {
 // Atom, hash, attribute byte, storage slot (`None`: the key's position).
 pub(crate) type LayoutAtom = (*const StaticAtom, u64, u8, Option<u32>);
 
+/// What a prototype declaration says of the string key `name`
+/// (R-UNBORN-CALL). An unborn intrinsic prototype is unwritten (every route
+/// to a reference births it first, and a birth fills exactly the declared
+/// keys), so its declaration is its own-key answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum DeclaredKey {
+    /// Not declared: the lookup continues on the declared `[[Prototype]]`.
+    Absent,
+    /// A builtin method: a writable, configurable, non-enumerable data key
+    /// other than `constructor`. Asked only of layouts whose every such key
+    /// is born holding a runtime builtin method closure (premise test
+    /// `unborn_call_tests::declared_methods_are_born_builtins`).
+    Method,
+    /// Declared, and not a method: an accessor, read-only data, `constructor`.
+    Other,
+}
+
+/// [`DeclaredKey`] of `name` in the declaration `atoms` (a layout's
+/// `ATOMS`). Reads the declaration only: no program definition of the
+/// layout is needed. Allocation-free.
+pub(crate) fn declared_key(atoms: &[LayoutAtom], name: &[u8]) -> DeclaredKey {
+    let hash = atom_hash(name);
+    for &(atom, atom_hash, attrs, _) in atoms {
+        // SAFETY: a declaration's atoms are static image atoms.
+        if atom_hash != hash || unsafe { crate::object::layout_desc::atom_bytes(atom) } != Some(name) {
+            continue;
+        }
+        return if attrs == BUILTIN_METHOD && name != b"constructor" {
+            DeclaredKey::Method
+        } else {
+            DeclaredKey::Other
+        };
+    }
+    DeclaredKey::Absent
+}
+
 /// Does a declared key of `atoms` make its layout carry descriptors
 /// (`layout_desc::layout_key_declares_descriptor`)?
 pub(crate) const fn atoms_declare_descriptor(atoms: &[LayoutAtom]) -> bool {
@@ -173,13 +209,21 @@ macro_rules! runtime_layout {
     ($name:ident, $($args:tt)*) => {
         runtime_layout!(@layout typed, $name, $($args)*);
     };
+    // `chain_image = ROW`: the layout carries chain image row `ROW` of
+    // `builtin_chain_image` (CHAINIMG). The compiler emits the reference in
+    // the layout's descriptor (`PerryLayoutDesc::chain_image`), so the row is
+    // linked into a program exactly when its realm reaches the layout.
     (@layout $mode:ident, $name:ident, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
-        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*]);
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])? $(, chain_image = $row:ident)?) => {
+        runtime_layout!(@layout $mode, $name, kind = 0, $family, $variant, $proto, [$($keys)*] $(, chain_image = $row)?);
     };
     (@layout $mode:ident, $name:ident, kind = $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021,
-        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])?) => {
-        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*]);
+        [$($keys:tt)*] $(, realm = [$($owner:literal),* $(,)?])? $(, chain_image = $row:ident)?) => {
+        runtime_layout!(@descriptor $mode, $name, $kind, $family, $variant, $proto, [$($keys)*], [$($keys)*], [$($row)?]);
+    };
+    (@chain_image) => { std::ptr::null() };
+    (@chain_image $row:ident) => {
+        (&raw const crate::object::builtin_chain_image::$row).cast::<core::ffi::c_void>()
     };
     (@attrs) => { 0 };
     (@attrs $attrs:expr_2021) => { $attrs };
@@ -199,7 +243,7 @@ macro_rules! runtime_layout {
     // named after its atom (a type: the atom's static keeps its value
     // name); its writers take the declared type (`slot_value`).
     (@key $atom:ident, $slot:expr_2021, $ty:ty) => {
-        #[allow(non_camel_case_types)]
+        #[allow(non_camel_case_types, dead_code)]
         pub struct $atom {}
         impl $crate::object::runtime_layouts::key_seal::Sealed for $atom {}
         impl $crate::object::slot_value::LayoutKey for $atom {
@@ -265,7 +309,7 @@ macro_rules! runtime_layout {
                     bits: $crate::object::key_attrs::entry_to_attr_bits(runtime_layout!(@attrs $($attrs)?)),
                 };
                 install(descriptor, attrs, &|object| {
-                    Self::install_pair(object, $($side.get_raw_mut_ptr()),+);
+                    runtime_layout!(@install_pair object; []; $($side),+);
                 });
             }
             /// Initialize this accessor on a fresh instance of its layout.
@@ -280,6 +324,14 @@ macro_rules! runtime_layout {
             }
         }
         runtime_layout!(@keys $mode, $($rest)*);
+    };
+    (@install_pair $object:ident; [$($done:ident),+];) => {
+        Self::install_pair($object, $($done),+)
+    };
+    (@install_pair $object:ident; [$($done:ident),*]; $head:ident $(, $tail:ident)*) => {
+        $head.with_mut_ptr::<$crate::closure::ClosureHeader, _>(|$head| {
+            runtime_layout!(@install_pair $object; [$($done,)* $head]; $($tail),*)
+        })
     };
     (@pair $get:ident, $set:ident) => {
         runtime_layout!(@ordered_pair [$get, $set] $get, $set)
@@ -353,7 +405,7 @@ macro_rules! runtime_layout {
     // `<NAME>::desc()`, a weak reference to that symbol. Tests, which link
     // no program, expand the same declaration into a definition of their own
     // (item 10): `image_keys` null, so their births take the heap-list path.
-    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?]) => {
+    (@descriptor $mode:ident, $name:ident, $kind:expr_2021, $family:expr_2021, $variant:expr_2021, $proto:expr_2021, [$($keys:tt)*], [$($atom:ident $(: $ty:tt)? $(@ $slot:expr_2021)? $(=> $attrs:expr_2021)?),* $(,)?], [$($row:ident)?]) => {
         #[allow(non_snake_case)]
         pub mod $name {
             use super::*;
@@ -437,6 +489,14 @@ macro_rules! runtime_layout {
                     definition()
                 }
             }
+            /// Whether this program defines the layout (its realm reaches
+            /// it). A birth that may run in a program without it asks first
+            /// and takes another path instead of aborting in [`desc`].
+            #[inline(always)]
+            #[allow(dead_code)]
+            pub fn defined() -> bool {
+                !definition().is_null()
+            }
             /// The layout symbol's address, or null when the program does
             /// not define it.
             #[cfg(not(target_os = "windows"))]
@@ -493,7 +553,8 @@ macro_rules! runtime_layout {
             index: $name::INDEX.as_ptr(),
             class_id: 0, parent_class_id: 0, methods: std::ptr::null(),
             gc_header_word: crate::object::layout_desc::layout_gc_header_word($name::SLOT_COUNT as u32),
-            _tail_pad: [0; 32],
+            chain_image: runtime_layout!(@chain_image $($row)?),
+            _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
         };
     };
 }
@@ -512,7 +573,14 @@ pub static perry_test_layout_descriptors: u8 = 1;
 #[cold]
 #[inline(never)]
 pub(crate) fn undefined_runtime_layout(name: &'static str) -> ! {
-    eprintln!("Perry internal error: runtime layout {name} is born, but the program's realm does not reach it");
+    // Through `raw_stderr`, not `eprintln!`: layout derivation sits under GC
+    // leaves (`perry_family_run_admits`), whose graph must not hold `core::fmt`
+    // or an `io::Error` drop.
+    crate::raw_stderr::Line::new()
+        .str("Perry internal error: runtime layout ")
+        .str(name)
+        .str(" is born, but the program's realm does not reach it")
+        .emit();
     std::process::abort()
 }
 
@@ -557,11 +625,6 @@ pub(crate) mod intrinsic_private_atoms {
         "#<perry:private-value:0:@0:[[RegExpMatcher]]>",
         "233c70657272793a707269766174652d76616c75653a303a40303a5b5b5265674578704d6174636865725d5d3e"
     );
-    runtime_atom!(
-        REGEXP_PROTOTYPE,
-        "#<perry:private-value:0:@0:[[RegExpPrototype]]>",
-        "233c70657272793a707269766174652d76616c75653a303a40303a5b5b52656745787050726f746f747970655d5d3e"
-    );
     // A sync generator instance's resume record (`generator_state`).
     runtime_atom!(
         GENERATOR_STATE,
@@ -583,6 +646,8 @@ pub(crate) mod intrinsic_private_atoms {
     );
 }
 include!("runtime_layouts/builtin_prototypes.rs");
+include!("runtime_layouts/family_prototypes.rs");
+include!("runtime_layouts/typed_array_prototypes.rs");
 include!("runtime_layouts/node_prototypes.rs");
 include!("runtime_layouts/node_prototype_birth.rs");
 
@@ -1330,6 +1395,63 @@ const fn runtime_layout_word(name: &str) -> u32 {
     if same(name, "FUNCTION_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("FUNCTION_PROTOTYPE", 0);
     }
+    if same(name, "MAP_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("MAP_PROTOTYPE", 0);
+    }
+    if same(name, "TYPED_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("TYPED_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "INT8_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("INT8_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT8_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT8_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT8_CLAMPED_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT8_CLAMPED_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "INT16_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("INT16_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT16_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT16_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "INT32_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("INT32_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "UINT32_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("UINT32_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "FLOAT16_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("FLOAT16_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "FLOAT32_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("FLOAT32_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "FLOAT64_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("FLOAT64_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "BIGINT64_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("BIGINT64_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "BIGUINT64_ARRAY_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("BIGUINT64_ARRAY_PROTOTYPE", 0);
+    }
+    if same(name, "SET_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("SET_PROTOTYPE", 0);
+    }
+    if same(name, "REGEXP_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("REGEXP_PROTOTYPE", 0);
+    }
+    if same(name, "TEXT_DECODER_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("TEXT_DECODER_PROTOTYPE", 0);
+    }
+    if same(name, "EVENT_TARGET_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("EVENT_TARGET_PROTOTYPE", 0);
+    }
+    if same(name, "ERROR_PROTOTYPE") {
+        return crate::codegen_abi::native_layout_word("ERROR_PROTOTYPE", 0);
+    }
     if same(name, "HTTP_SERVER") {
         return crate::codegen_abi::native_layout_word("HTTP_SERVER", 1);
     }
@@ -1712,7 +1834,8 @@ const TEST_LAYOUT_ROWS: u32 = 13;
 #[cfg(not(test))]
 const TEST_LAYOUT_ROWS: u32 = 0;
 
-/// The word of test-band row `k` (`k < TEST_LAYOUT_ROWS`): rows 0..10 are
+/// The word of test-band row `k`; `k >= TEST_LAYOUT_ROWS` names a row past
+/// the band (the family rows a literal test descriptor takes). Rows 0..10 are
 /// the `runtime_layout!` test layouts above, 10..13 the hand-written test
 /// descriptors (`decl_prototype_birth_tests`, `class_family_birth`,
 /// `hole_tests`). Counted from the native rows, so a native row added on

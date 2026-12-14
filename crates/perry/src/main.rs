@@ -6,6 +6,7 @@ mod apple_jwt;
 mod cli;
 mod commands;
 mod compat_reports;
+mod embedded_wasm_ld;
 mod install_channel;
 #[cfg(test)]
 mod panic_profile_contract;
@@ -18,6 +19,13 @@ mod update_checker;
 mod update_policy;
 
 use crate::cli::{dotenv, logger, terminal_progress, utc};
+
+
+// mimalloc for the compiler process (compiled programs get theirs from perry-runtime).
+// Not in test builds: the dev-dependency perry-runtime already sets a global allocator there.
+#[cfg(all(unix, target_pointer_width = "64", not(test)))]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -288,6 +296,7 @@ pub(crate) fn compiler_stack_bytes() -> usize {
 }
 
 fn main() -> Result<()> {
+    embedded_wasm_ld::run_if_requested();
     // Install a panic hook that prints a Perry-formatted `Error:` line before
     // the default backtrace dump. Without this, a panic deep in the compile
     // pipeline (or a stack overflow that DOES surface as a panic before the

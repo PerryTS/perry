@@ -15,13 +15,13 @@ const SMALL_MAX: usize = 48;
 /// A set of token ids: none or one member by value, more as shared storage.
 #[derive(Clone, Debug)]
 pub enum Pts {
-    Small(Vec<u32>),
+    Small(Option<u32>),
     Set(Rc<SetData>),
 }
 
 impl Default for Pts {
     fn default() -> Self {
-        Pts::Small(Vec::new())
+        Pts::Small(None)
     }
 }
 
@@ -54,7 +54,7 @@ impl Clone for SetData {
 
 /// One member's share of the content hash (a sum, so the order of arrival
 /// does not matter).
-fn mix(t: u32) -> u64 {
+pub(crate) fn mix(t: u32) -> u64 {
     let mut z = (t as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
@@ -123,7 +123,7 @@ impl SetData {
 impl Pts {
     pub fn contains_tok(&self, t: u32) -> bool {
         match self {
-            Pts::Small(v) => v.contains(&t),
+            Pts::Small(v) => *v == Some(t),
             Pts::Set(s) => s.contains(t),
         }
     }
@@ -132,7 +132,7 @@ impl Pts {
     /// `other`, or the same interned storage (equal content).
     pub(crate) fn covered_by(&self, other: &Self) -> bool {
         match (self, other) {
-            (Pts::Small(a), _) => a.len() == 1 && other.contains_tok(a[0]),
+            (Pts::Small(a), _) => matches!(*a, Some(t) if other.contains_tok(t)),
             (Pts::Set(a), Pts::Set(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
@@ -163,15 +163,15 @@ impl Pts {
     pub(crate) fn insert(&mut self, t: u32) -> bool {
         match self {
             Pts::Small(v) => {
-                if v.contains(&t) {
+                if *v == Some(t) {
                     return false;
                 }
-                if v.is_empty() {
-                    v.push(t);
-                } else {
-                    let mut all = vec![v[0], t];
+                if let Some(a) = *v {
+                    let mut all = vec![a, t];
                     all.sort_unstable();
                     *self = Pts::Set(Rc::new(SetData::from_sorted(all)));
+                } else {
+                    *v = Some(t);
                 }
                 true
             }
@@ -187,7 +187,7 @@ impl Pts {
 
     pub(crate) fn len(&self) -> usize {
         match self {
-            Pts::Small(v) => v.len(),
+            Pts::Small(v) => v.is_some() as usize,
             Pts::Set(s) => s.len(),
         }
     }
@@ -199,14 +199,26 @@ impl Pts {
     /// Append the members, sorted, to `out` (a reused buffer).
     pub(crate) fn sorted_into(&self, out: &mut Vec<u32>) {
         match self {
-            Pts::Small(v) => out.extend_from_slice(v),
+            Pts::Small(v) => out.extend(*v),
             Pts::Set(s) => match &s.items {
                 Items::Sorted(v) => out.extend_from_slice(v),
                 Items::Hashed(h) => {
                     let at = out.len();
                     out.extend(h.iter().copied());
-                    out[at..].sort_unstable();
+                    sort_u32(&mut out[at..]);
                 }
+            },
+        }
+    }
+
+    /// Append the members to `out` in storage order (for order-free uses:
+    /// a membership test over every member).
+    pub(crate) fn members_into(&self, out: &mut Vec<u32>) {
+        match self {
+            Pts::Small(v) => out.extend(*v),
+            Pts::Set(s) => match &s.items {
+                Items::Sorted(v) => out.extend_from_slice(v),
+                Items::Hashed(h) => out.extend(h.iter().copied()),
             },
         }
     }
@@ -217,6 +229,62 @@ impl Pts {
         self.sorted_into(&mut v);
         v
     }
+}
+
+thread_local! {
+    static RADIX_TMP: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Sorts `v` ascending. A hashed set's members (more than `SMALL_MAX`) take
+/// a least-significant-digit radix sort over the 11-bit digits their
+/// largest member uses: two passes for any id below 2^22, where a
+/// comparison sort costs n log n. Ascending order of u32 values is one
+/// order, so the result is exactly the comparison sort's.
+pub(crate) fn sort_u32(v: &mut [u32]) {
+    const RADIX_MIN: usize = 128;
+    const BITS: u32 = 11;
+    const MASK: u32 = (1 << BITS) - 1;
+    if v.len() < RADIX_MIN {
+        v.sort_unstable();
+        return;
+    }
+    fn pass(src: &[u32], dst: &mut [u32], shift: u32) {
+        let mut at = [0usize; 1 << BITS];
+        for &x in src {
+            at[((x >> shift) & MASK) as usize] += 1;
+        }
+        let mut sum = 0;
+        for c in at.iter_mut() {
+            let n = *c;
+            *c = sum;
+            sum += n;
+        }
+        for &x in src {
+            let d = ((x >> shift) & MASK) as usize;
+            dst[at[d]] = x;
+            at[d] += 1;
+        }
+    }
+    let max = v.iter().copied().max().unwrap_or(0);
+    RADIX_TMP.with(|t| {
+        let mut tmp = t.borrow_mut();
+        tmp.clear();
+        tmp.resize(v.len(), 0);
+        let mut in_v = true;
+        let mut shift = 0;
+        while shift < 32 && (shift == 0 || max >> shift != 0) {
+            if in_v {
+                pass(v, &mut tmp, shift);
+            } else {
+                pass(&tmp, v, shift);
+            }
+            in_v = !in_v;
+            shift += BITS;
+        }
+        if !in_v {
+            v.copy_from_slice(&tmp);
+        }
+    });
 }
 
 /// One solve's interned sets: content hash -> the one interned set of that
@@ -309,14 +377,14 @@ impl SetTable {
         match old {
             Pts::Small(v) => {
                 if len == 1 {
-                    return Pts::Small(new.to_vec());
+                    return Pts::Small(Some(new[0]));
                 }
                 let hash = v.iter().fold(hash, |h, &t| h.wrapping_add(mix(t)));
                 let eq = |o: &SetData| v.iter().chain(new).all(|&t| o.contains(t));
                 if let Some(found) = self.find(hash, len, eq) {
                     return Pts::Set(found);
                 }
-                let mut all = v;
+                let mut all: Vec<u32> = v.into_iter().collect();
                 all.extend_from_slice(new);
                 all.sort_unstable();
                 let s = Rc::new(SetData::from_sorted(all));
@@ -368,7 +436,7 @@ impl SetTable {
         }
         self.release(old);
         if v.len() <= 1 {
-            return Pts::Small(v);
+            return Pts::Small(v.first().copied());
         }
         let hash = v.iter().fold(0u64, |h, &t| h.wrapping_add(mix(t)));
         if let Some(found) = self.find(hash, v.len(), |o| v.iter().all(|&t| o.contains(t))) {

@@ -793,7 +793,11 @@ fn number_facts_from_reads(
 fn emit_number_entry_tests(ctx: &mut FnCtx<'_>, ids: &[u32]) -> Result<String> {
     let mut ok = "true".to_string();
     for &id in ids {
-        let value = lower_expr(ctx, &Expr::LocalGet(id))?;
+        // The test reads only the tag: it names no second holder of a
+        // sole-owned string, so the read must not addref it.
+        let value = crate::expr::with_non_escaping_read(ctx, id, |ctx| {
+            lower_expr(ctx, &Expr::LocalGet(id))
+        })?;
         let number = crate::stmt::loops::emit_js_value_is_number(ctx, &value);
         ok = ctx.block().and(I1, &ok, &number);
     }
@@ -1275,6 +1279,8 @@ pub(crate) fn lower_split(
     if valid_slot.is_none() && direct.is_none() && !static_direct && !entry_tests.is_empty() {
         let number_ok = emit_number_entry_tests(ctx, &entry_tests)?;
         decide.1 = ctx.block().and(I1, &decide.1, &number_ok);
+        // The tests may open blocks: the entry branch belongs to the last one.
+        decide.0 = ctx.current_block;
     }
 
     // F-body, once per layout; each copy is verified on its own IR.

@@ -41,6 +41,7 @@ fn call(fid: u32, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

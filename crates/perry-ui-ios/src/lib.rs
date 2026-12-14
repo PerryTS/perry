@@ -1,4 +1,6 @@
 #![cfg(target_os = "ios")]
+// The tvOS, visionOS and watchOS crates compile some of these files through
+// `#[path]`: an edit here must still `cargo check` on their `-sim` targets.
 
 pub mod adaptive_layout;
 pub mod app;

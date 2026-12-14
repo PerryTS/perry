@@ -162,7 +162,7 @@ pub(crate) fn new_legacy_stream(proto: f64, options: f64) -> f64 {
     instance.get_nanbox_f64()
 }
 
-/// `new EventEmitter(opts)`.
+// `new EventEmitter(opts)`.
 crate::realm_decl! { "node:events.EventEmitter", effects = {
     get_once(field(native("node:events.EventEmitter"), init));
     get_once(field(local(0), call));

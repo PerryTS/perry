@@ -7,6 +7,7 @@ pub unsafe extern "C" fn js_crypto_create_sign(alg_ptr: i64) -> f64 {
         Some(alg) => alg,
         None => return f64::from_bits(0x7FFC_0000_0000_0001),
     };
+    crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(SignHandle {
         alg,
         data: std::sync::Mutex::new(Vec::new()),
@@ -22,6 +23,7 @@ pub unsafe extern "C" fn js_crypto_create_verify(alg_ptr: i64) -> f64 {
         Some(alg) => alg,
         None => return f64::from_bits(0x7FFC_0000_0000_0001),
     };
+    crate::crypto::install_at_birth();
     let handle: Handle = crate::common::register_reclaimable_handle(VerifyHandle {
         alg,
         data: std::sync::Mutex::new(Vec::new()),
@@ -38,6 +40,7 @@ pub unsafe extern "C" fn js_crypto_create_ecdh(curve_ptr: i64) -> f64 {
     if !matches!(curve.as_str(), "prime256v1" | "secp256r1" | "p-256") {
         return f64::from_bits(0x7FFC_0000_0000_0001);
     }
+    crate::crypto::install_at_birth();
     let handle: Handle = register_handle(EcdhHandle {
         private_key: std::sync::Mutex::new(None),
     });
@@ -82,6 +85,7 @@ pub unsafe extern "C" fn js_crypto_create_diffie_hellman(
 
     let prime = decode_dh_prime_value(prime_val, prime_encoding);
     let generator = decode_dh_generator_value(generator_value, generator_encoding);
+    crate::crypto::install_at_birth();
     let handle: Handle = register_handle(DiffieHellmanHandle {
         prime,
         generator,
@@ -93,6 +97,7 @@ pub unsafe extern "C" fn js_crypto_create_diffie_hellman(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_get_diffie_hellman(_group_val: f64) -> f64 {
+    crate::crypto::install_at_birth();
     let handle: Handle = register_handle(DiffieHellmanHandle {
         prime: dh_default_prime(),
         generator: dh_default_generator(),

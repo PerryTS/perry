@@ -77,6 +77,7 @@ pub fn build_async_step_driver_direct(
         args: vec![arg],
         type_args: vec![],
         byte_offset: fn_offset,
+        callee_text: None,
     };
     let promise_reject = |arg: Expr| Expr::Call {
         byte_end: 0,
@@ -89,6 +90,7 @@ pub fn build_async_step_driver_direct(
         args: vec![arg],
         type_args: vec![],
         byte_offset: fn_offset,
+        callee_text: None,
     };
 
     // Rewrite every Return inside next_body to LabeledBreak(__step_done)
@@ -236,7 +238,9 @@ pub fn build_async_step_driver_direct(
     // The awaited value is read from the iter-result cell once and handed on
     // by value: to the probe, to the decline publication, and (as the probe's
     // result) to the next resume. The probe returns the TDZ sentinel on a
-    // decline, which `AsyncStepDeclined` tests.
+    // decline, which `AsyncStepDeclined` tests: `__step_resumed` holds the
+    // settled value OR that sentinel, so the next resume value is read
+    // through `AsyncStepAdmitted`, the settled value alone.
     let continue_in_place = vec![
         Stmt::Let {
             lexical: false,
@@ -271,7 +275,10 @@ pub fn build_async_step_driver_direct(
             else_branch: Some(vec![
                 Stmt::Expr(Expr::LocalSet(
                     value_param_id,
-                    Box::new(Expr::LocalGet(resumed_id)),
+                    Box::new(Expr::AsyncStepAdmitted {
+                        resumed: Box::new(Expr::LocalGet(resumed_id)),
+                        awaited: Box::new(Expr::LocalGet(awaited_id)),
+                    }),
                 )),
                 Stmt::Expr(Expr::LocalSet(
                     is_error_param_id,
@@ -302,6 +309,7 @@ pub fn build_async_step_driver_direct(
                             args: vec![Expr::LocalGet(catch_e_id), Expr::Bool(true)],
                             type_args: vec![],
                             byte_offset: fn_offset,
+                            callee_text: None,
                         }),
                         fn_offset,
                     ),

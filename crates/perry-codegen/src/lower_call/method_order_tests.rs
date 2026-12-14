@@ -40,6 +40,7 @@ fn method_call(recv: Expr, args: Vec<Expr>) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -50,6 +51,7 @@ fn effectful_arg() -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

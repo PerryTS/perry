@@ -170,6 +170,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         I64,
         &[I64, I32, DOUBLE, I32, DOUBLE],
     );
+    module.declare_function(
+        "js_typed_array_subarray_call",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, DOUBLE, I32],
+    );
     // Object introspection / mutation (Agent A's accessor-descriptor work).
     module.declare_function("js_object_has_own", DOUBLE, &[DOUBLE, DOUBLE]);
     // #11915: `Object.prototype.<m>.call(x, …)` under the builtin-prototype
@@ -816,8 +821,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_array_find_last", DOUBLE, &[I64, I64]);
     module.declare_function("js_array_find_last_index", I32, &[I64, I64]);
     module.declare_function("js_array_some", DOUBLE, &[I64, I64]);
-    module.declare_function("js_array_some_captureless", DOUBLE, &[I64, PTR]);
     module.declare_function("js_array_every", DOUBLE, &[I64, I64]);
+    module.declare_function("js_array_callback_element", DOUBLE, &[I64, I32]);
 
     // Phase E: async/await runtime support.
     // Promise polling: state is 0=pending, 1=fulfilled, 2=rejected.
@@ -1008,6 +1013,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, PTR, I64, PTR, I64],
     );
+    module.declare_function(
+        "js_native_call_method_text",
+        DOUBLE,
+        &[DOUBLE, PTR, I64, PTR, I64, PTR],
+    );
     // #11394: same ABI; looks the method up first because the program writes
     // this name onto a builtin prototype.
     module.declare_function(
@@ -1046,6 +1056,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         DOUBLE,
         &[DOUBLE, I64, I64],
     );
+    module.declare_function(
+        "js_native_call_method_apply_by_id_text",
+        DOUBLE,
+        &[DOUBLE, I64, I64, PTR],
+    );
     // v0.5.754: dispatch obj[strKey](args) — computed-key method call.
     // Takes a StringHeader pointer (already-unboxed) for the method name.
     module.declare_function(
@@ -1061,6 +1076,11 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
         "js_native_call_method_value",
         DOUBLE,
         &[DOUBLE, DOUBLE, PTR, I64],
+    );
+    module.declare_function(
+        "js_native_call_method_value_text",
+        DOUBLE,
+        &[DOUBLE, DOUBLE, PTR, I64, PTR],
     );
     // Apply form of obj[key](...args): runtime-value key + args as a JS array
     // handle. Materialises the array and forwards to js_native_call_method_value
@@ -1140,6 +1160,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // Normalize a Request/Response subclass object (for example NextResponse)
     // to its native Fetch registry handle; bare handles pass through.
     module.declare_function("js_fetch_unwrap_handle", DOUBLE, &[DOUBLE]);
+    module.declare_function("js_fetch_is_userland_object", crate::types::I32, &[DOUBLE]);
     // Response BodyInit metadata is reset before argument evaluation so a
     // throwing init expression cannot leak it into a later construction.
     module.declare_function("js_response_body_init_reset", DOUBLE, &[]);

@@ -811,29 +811,42 @@ pub unsafe extern "C" fn js_event_target_add_event_listener_with_options(
     }
     // Only private storage operations follow; option getters have already run.
     let _gc = crate::gc::GcSuppressScope::new();
-    let target = target_h.get_raw_mut_ptr();
-    let event_name_ptr = name_h.get_raw_const_ptr();
-    let callback_ptr = callback_h.get_raw_mut_ptr::<crate::closure::ClosureHeader>() as i64;
-    let listener = boxed_ptr(callback_ptr as *mut u8);
-    if !push_listener_record(target, event_name_ptr, listener, capture, once, false) {
-        return;
-    }
-    if let Some(signal) = signal_h {
-        let signal = signal.get_raw_mut_ptr();
-        let abort_listener = crate::closure::js_closure_alloc(
-            crate::fn_info!(event_target_abort_remove_listener, 0; with_declared(0)),
-            4,
-        );
-        crate::closure::closure_set_capture_ref(abort_listener, 0, target as i64);
-        crate::closure::closure_set_capture_ref(abort_listener, 1, event_name_ptr as i64);
-        crate::closure::closure_set_capture_ref(abort_listener, 2, callback_ptr);
-        crate::closure::js_closure_set_capture_f64(abort_listener, 3, bool_value(capture));
-        crate::url::js_abort_signal_add_listener(
-            signal,
-            string_value(b"abort"),
-            boxed_ptr(abort_listener),
-        );
-    }
+    target_h.with_mut_ptr(|target: *mut ObjectHeader| {
+        name_h.with_const_ptr(|event_name_ptr: *const StringHeader| {
+            callback_h.with_mut_ptr(|callback: *mut crate::closure::ClosureHeader| {
+                let callback_ptr = callback as i64;
+                let listener = boxed_ptr(callback as *mut u8);
+                if !push_listener_record(target, event_name_ptr, listener, capture, once, false) {
+                    return;
+                }
+                if let Some(signal) = signal_h.as_ref() {
+                    let abort_listener = crate::closure::js_closure_alloc(
+                        crate::fn_info!(event_target_abort_remove_listener, 0; with_declared(0)),
+                        4,
+                    );
+                    crate::closure::closure_set_capture_ref(abort_listener, 0, target as i64);
+                    crate::closure::closure_set_capture_ref(
+                        abort_listener,
+                        1,
+                        event_name_ptr as i64,
+                    );
+                    crate::closure::closure_set_capture_ref(abort_listener, 2, callback_ptr);
+                    crate::closure::js_closure_set_capture_f64(
+                        abort_listener,
+                        3,
+                        bool_value(capture),
+                    );
+                    signal.with_mut_ptr(|signal| {
+                        crate::url::js_abort_signal_add_listener(
+                            signal,
+                            string_value(b"abort"),
+                            boxed_ptr(abort_listener),
+                        )
+                    });
+                }
+            })
+        })
+    });
 }
 
 /// Append a record unless a live one has the same (callback, capture), for
@@ -981,7 +994,8 @@ pub(crate) fn hybrid_dispatch(
         let mut any = false;
         let mut any_web = false;
         unsafe {
-            if let Some(arr) = listeners_bag(target_h.get_raw_mut_ptr())
+            if let Some(arr) = target_h
+                .with_mut_ptr(|target| listeners_bag(target))
                 .and_then(|bag| event_array(bag, name, false))
             {
                 for i in 0..js_array_length(arr) {
@@ -1001,12 +1015,16 @@ pub(crate) fn hybrid_dispatch(
     let event = any_web.then(|| scope.root_nanbox_f64(make_event()));
     let name_h = scope.root_string_ptr(string_from_value(type_h.get_nanbox_f64()));
     unsafe {
-        dispatch_records(
-            target_h.get_raw_mut_ptr(),
-            name_h.get_raw_const_ptr(),
-            event.as_ref().map(|event| event.get_nanbox_f64()),
-            Some(node_value.get_nanbox_f64()),
-        );
+        target_h.with_mut_ptr(|target| {
+            name_h.with_const_ptr(|name| {
+                dispatch_records(
+                    target,
+                    name,
+                    event.as_ref().map(|event| event.get_nanbox_f64()),
+                    Some(node_value.get_nanbox_f64()),
+                )
+            })
+        });
     }
     true
 }
@@ -1140,12 +1158,9 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
     let Some(event_name) = event_type_ptr(event_h.get_nanbox_f64()) else {
         return bool_value(true);
     };
-    dispatch_records(
-        target_h.get_raw_mut_ptr(),
-        event_name,
-        Some(event_h.get_nanbox_f64()),
-        None,
-    );
+    target_h.with_mut_ptr(|target| {
+        dispatch_records(target, event_name, Some(event_h.get_nanbox_f64()), None)
+    });
     bool_value(
         !(event_bool_field(
             crate::value::js_nanbox_get_pointer(event_h.get_nanbox_f64()) as *mut ObjectHeader,
@@ -1510,15 +1525,27 @@ unsafe fn bound_listener_call(
 
     let name_handle = scope.root_string_ptr(string_from_value(event_type));
 
-    let target = target_handle.get_raw_mut_ptr::<ObjectHeader>();
-    let name = name_handle.get_raw_const_ptr::<StringHeader>();
     let callback_ptr = crate::value::js_nanbox_get_pointer(listener_handle.get_nanbox_f64());
     let options = options_handle.get_nanbox_f64();
-    if add {
-        js_event_target_add_event_listener_with_options(target, name, callback_ptr, options);
-    } else {
-        js_event_target_remove_event_listener_with_options(target, name, callback_ptr, options);
-    }
+    target_handle.with_mut_ptr(|target: *mut ObjectHeader| {
+        name_handle.with_const_ptr(|name: *const StringHeader| {
+            if add {
+                js_event_target_add_event_listener_with_options(
+                    target,
+                    name,
+                    callback_ptr,
+                    options,
+                );
+            } else {
+                js_event_target_remove_event_listener_with_options(
+                    target,
+                    name,
+                    callback_ptr,
+                    options,
+                );
+            }
+        })
+    });
     undefined_value()
 }
 

@@ -327,5 +327,6 @@ pub(crate) fn try_desugar_reactive_animate(
         args: vec![],
         type_args: vec![],
         byte_offset: crate::lower::call_token(call),
+        callee_text: None,
     }))
 }

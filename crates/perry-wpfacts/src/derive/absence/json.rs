@@ -45,7 +45,7 @@ pub(in crate::derive) fn json_relink_closed(
         let Some(protos) = m.proto_node.get(&h).map(|&pn| &m.nodes[pn as usize]) else {
             return Err("relink: no prototype set".into());
         };
-        if protos.dropped || protos.prim & !crate::model::prim::NULL != 0 {
+        if protos.dropped() || protos.prim & !crate::model::prim::NULL != 0 {
             return Err("relink: the prototype set is not whole".into());
         }
         null |= protos.prim & crate::model::prim::NULL != 0;

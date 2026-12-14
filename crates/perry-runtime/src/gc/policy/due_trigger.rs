@@ -9,7 +9,7 @@ pub(in crate::gc) fn gc_old_reclaim_debt_bytes(old_in_use: usize, baseline: usiz
     // absolute first-crossing arm it used to mirror no longer exists, and a
     // debt computed against a trigger the predicate does not use is exactly
     // the #7024 two-predicates-collapse the shared helper exists to prevent.
-    let trigger = baseline.saturating_add(gc_old_reclaim_growth_band_bytes(baseline));
+    let trigger = baseline.saturating_add(super::old_reclaim::old_reclaim_open_bytes(baseline));
     old_in_use.saturating_sub(trigger) as u64
 }
 
@@ -76,6 +76,10 @@ pub(crate) fn trigger_path_hot_slot_indices() -> Vec<(&'static str, u32)> {
             crate::arena::old_gen_in_use_bytes_slot_index(),
         ),
         ("OLD_FREE_BYTES", super::old_free_bytes_slot_index()),
+        (
+            "OLD_FREE_FORGOTTEN_BYTES",
+            super::old_free_forgotten_bytes_slot_index(),
+        ),
         ("MALLOC_STATE", super::malloc_state_slot_index()),
     ]
 }
@@ -174,7 +178,18 @@ pub(super) fn gc_budgeted_due_trigger_probe() -> (Option<BudgetedGcTrigger>, boo
         }
         return (Some(BudgetedGcTrigger::OldReclaim), true, RETIRED);
     }
+    gc_budgeted_young_due_probe()
+}
 
+/// The young rungs of [`gc_budgeted_due_trigger_probe`]: nursery and malloc
+/// pressure, no old reclaim. R-PACE-OLD (TRIGFULL1): while a budgeted full
+/// that holds the young space outside itself is open, this is the whole
+/// ladder of a precise safepoint and of the allocation point's nursery arm:
+/// the open full IS the old reclaim, and the minor these rungs ask for runs
+/// beside it (`minor_in_cycle`).
+pub(super) fn gc_budgeted_young_due_probe() -> (Option<BudgetedGcTrigger>, bool, TriggerWatermark)
+{
+    const RETIRED: TriggerWatermark = TriggerWatermark::RETIRED;
     // Two separately-scoped arena arms (see `young_scavenge_cap_due` for why
     // they must not share a basis): the adaptive base trigger against the
     // whole arena, and the scavenge nursery cap against the young generation

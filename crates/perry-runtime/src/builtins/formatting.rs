@@ -36,6 +36,7 @@ mod identity_equality;
 mod prototype_equality;
 mod strip_vt;
 mod typed_array_equality;
+mod url_search_params;
 mod util_format;
 pub(crate) use util_format::install_json_format;
 mod value_repr;
@@ -1189,6 +1190,11 @@ unsafe fn format_object_as_json(
             return run_inspect_custom_hook(hook, None, obj_ptr, depth);
         }
     }
+    // Node's own `[util.inspect.custom]` on URLSearchParams and its iterator;
+    // a user-defined hook above still wins.
+    if let Some(body) = url_search_params::format_url_search_params(obj_ptr, depth) {
+        return body;
+    }
 
     let boxed_base = boxed_primitives::boxed_primitive_base_for_object(obj_ptr);
     // A boxed `String` exposes its characters as integer-index own properties
@@ -1669,9 +1675,13 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
                         }
                         let keys_array_view = crate::object::object_keys(obj_ptr);
                         let keys_array = keys_array_view.arr();
-                        let body_str = if !keys_array.is_null()
+                        // A URLSearchParams iterator holds only reserved
+                        // fields, so it has no keys array to vet.
+                        let body_str = if (!keys_array.is_null()
                             && (keys_array as usize) > 0x10000
-                            && ((keys_array as u64) >> 48) == 0
+                            && ((keys_array as u64) >> 48) == 0)
+                            || (*obj_ptr).class_id
+                                == crate::url::search_params_iter::URL_SEARCH_PARAMS_ITERATOR_CLASS_ID
                         {
                             format_object_as_json(obj_ptr, depth)
                         } else {
@@ -1727,22 +1737,6 @@ fn format_jsvalue_for_json(value: f64, depth: usize) -> String {
     }
 }
 
-/// Escape special characters in a string for display
-fn escape_string(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '\\' => result.push_str("\\\\"),
-            '\'' => result.push_str("\\'"),
-            '\n' => result.push_str("\\n"),
-            '\r' => result.push_str("\\r"),
-            '\t' => result.push_str("\\t"),
-            _ => result.push(c),
-        }
-    }
-    result
-}
-
 /// Render an own-property name the way Node's `util.inspect` does: the
 /// conservative ASCII identifier subset stays bare, while punctuation,
 /// whitespace, numeric-leading, and non-ASCII names are quoted. `$` is a
@@ -1758,24 +1752,7 @@ fn format_inspect_property_key(key: &str) -> String {
         return key.to_string();
     }
 
-    // Node prefers the delimiter that avoids an escape when exactly one kind
-    // of quote occurs in the key.
-    if key.contains('\'') && !key.contains('"') {
-        let escaped = key
-            .chars()
-            .flat_map(|c| match c {
-                '\\' => "\\\\".chars().collect::<Vec<_>>(),
-                '"' => "\\\"".chars().collect(),
-                '\n' => "\\n".chars().collect(),
-                '\r' => "\\r".chars().collect(),
-                '\t' => "\\t".chars().collect(),
-                _ => vec![c],
-            })
-            .collect::<String>();
-        format!("\"{}\"", escaped)
-    } else {
-        format!("'{}'", escape_string(key))
-    }
+    array_layout::quote_inspect_string(key)
 }
 
 #[cfg(test)]

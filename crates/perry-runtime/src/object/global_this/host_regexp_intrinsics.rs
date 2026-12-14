@@ -1,6 +1,7 @@
 //! Realm-owned RegExp graph. Algorithms and matcher storage remain current Perex.
 use super::host_core_intrinsics::{
-    completion, define_data, factory_function, intrinsic_default_prototype, protected,
+    completion, concat_strings, define_data, factory_function, intrinsic_default_prototype,
+    protected,
 };
 use crate::regex::{native_intrinsics as native, perex_api as api, perex_dispatch as dispatch};
 use crate::{
@@ -193,17 +194,10 @@ extern "C" fn to_string(_c: *const ClosureHeader, t: JsThis) -> f64 {
         let flags = scope.root_nanbox_f64(dispatch::get(&receiver, b"flags")?);
         let flags = scope.root_string_ptr(dispatch::to_string(&flags)?);
         let slash = scope.root_string_ptr(crate::string::js_string_from_bytes(b"/".as_ptr(), 1));
-        let result = scope.root_string_ptr(crate::string::js_string_concat(
-            slash.get_raw_const_ptr(),
-            source.get_raw_const_ptr(),
-        ));
-        result.set_raw_const_ptr(crate::string::js_string_concat(
-            result.get_raw_const_ptr(),
-            slash.get_raw_const_ptr(),
-        ));
+        let result = scope.root_string_ptr(concat_strings(&slash, &source));
+        result.set_raw_const_ptr(concat_strings(&result, &slash));
         Ok(crate::value::js_nanbox_string(
-            crate::string::js_string_concat(result.get_raw_const_ptr(), flags.get_raw_const_ptr())
-                as i64,
+            concat_strings(&result, &flags) as i64,
         ))
     })())
 }
@@ -541,17 +535,18 @@ pub extern "C" fn perry_host_regexp_constructor_new_v1(
         let constructor = scope.root_raw_mut_ptr(
             global_this_tables::alloc_builtin_constructor_with_extra_captures(Identity::RegExp, 1),
         );
-        crate::closure::closure_set_static_prototype(
-            constructor.get_raw_mut_ptr::<ClosureHeader>() as usize,
-            function_proto.get_nanbox_u64(),
-        );
-        crate::object::native_module::set_bound_native_closure_metadata(
-            constructor.get_raw_mut_ptr(),
-            "RegExp",
-            2,
-        );
+        constructor.with_mut_ptr(|raw: *mut ClosureHeader| {
+            crate::closure::closure_set_static_prototype(
+                raw as usize,
+                function_proto.get_nanbox_u64(),
+            )
+        });
+        // Roots its closure argument before allocating the name string.
+        constructor.with_mut_ptr(|raw| {
+            crate::object::native_module::set_bound_native_closure_metadata(raw, "RegExp", 2)
+        });
         let constructor =
-            scope.root_nanbox_f64(boxed(constructor.get_raw_mut_ptr::<ClosureHeader>()));
+            scope.root_nanbox_f64(constructor.with_mut_ptr(|raw: *mut ClosureHeader| boxed(raw)));
         native::legacy_initialize(&constructor);
         define_data(
             constructor.get_nanbox_u64(),

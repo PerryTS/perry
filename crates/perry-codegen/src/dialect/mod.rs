@@ -571,14 +571,24 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
     fn value_inst(&mut self, dst: &str, op: &str, rest: &str) -> Result<()> {
         let v: BasicValueEnum = match op {
             "alloca" => {
-                // `alloca T[, align N]`
-                let ty_tok = rest.split(',').next().unwrap_or(rest).trim();
-                let ty = basic_type(self.ctx, ty_tok)?;
+                // `alloca T[, align N][, !kind !node]...`
+                let parts = split_top_level(rest);
+                let ty = basic_type(self.ctx, parts.first().map_or(rest, String::as_str))?;
                 let p = self
                     .builder
                     .build_alloca(ty, dst.trim_start_matches('%'))
                     .map_err(be)?;
-                set_alignment_if_any(p.as_instruction_value(), rest);
+                let meta = parts
+                    .iter()
+                    .position(|part| part.starts_with('!'))
+                    .unwrap_or(parts.len());
+                set_alignment_if_any(p.as_instruction_value(), &parts[..meta].join(", "));
+                attach_trailing_metadata(
+                    self.ctx,
+                    self.metadata,
+                    p.as_instruction_value(),
+                    &parts[meta..],
+                )?;
                 p.into()
             }
             "load" => {
@@ -1118,6 +1128,21 @@ impl<'ctx, 'm> FnReader<'ctx, 'm> {
                     self.ctx.create_enum_attribute(kind, 0),
                 );
             }
+            rest.trim_start()
+        } else {
+            trailing_attr
+        };
+        // `nounwind` (the root box, `function/precise_roots.rs`): keeps the
+        // asm a `call` when a body is inlined into a `try`.
+        let trailing_attr = if let Some(rest) = trailing_attr.strip_prefix("nounwind") {
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                bail!("malformed inline-asm callsite attribute `{trailing_attr}`");
+            }
+            let kind = inkwell::attributes::Attribute::get_named_enum_kind_id("nounwind");
+            site.add_attribute(
+                inkwell::attributes::AttributeLoc::Function,
+                self.ctx.create_enum_attribute(kind, 0),
+            );
             rest.trim_start()
         } else {
             trailing_attr

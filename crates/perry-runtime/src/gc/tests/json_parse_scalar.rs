@@ -193,7 +193,7 @@ fn json_small_object_template_survives_evacuation() {
         crate::JSValue::from_bits(first.get_nanbox_u64()).as_pointer::<crate::ObjectHeader>();
     let template_shape = unsafe { crate::object::shapes::object_shape_stamp(first_object) };
     crate::json::PARSE_SHAPE_CACHE.with(|cache| cache.borrow_mut().clear());
-    crate::object::shape_carriers::recompute_after_full_trace();
+    crate::object::shape_carriers::recompute_after_full_trace(true);
     assert!(
         crate::object::shapes::test_descriptor_for_retained_word(template_shape)
             .is_some_and(|descriptor| descriptor.cache_carrier),

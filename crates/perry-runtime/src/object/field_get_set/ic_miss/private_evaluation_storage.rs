@@ -124,6 +124,11 @@ fn private_storage_evaluation_id(class_id: u32, receiver: Option<f64>, owner: Op
     else {
         return PRIVATE_TEMPLATE_EVALUATION_ID;
     };
+    // The template's own class value is a closure cell, not an evaluation
+    // object: it names the first evaluation, whose storage is the template's.
+    if super::super::class_ref_id(f64::from_bits(brand)).is_some() {
+        return PRIVATE_TEMPLATE_EVALUATION_ID;
+    }
     let object = JSValue::from_bits(brand).as_pointer::<ObjectHeader>();
     unsafe {
         // A1_UNPROVEN: record-first: ic_miss entry (kind-A/B question for S0f).

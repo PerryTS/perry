@@ -537,6 +537,20 @@ impl WasmModuleEmitter {
                             .cloned()
                             .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
                     }
+                    Expr::ExternFuncRef { name, .. }
+                        if matches!(
+                            name.as_str(),
+                            "js_to_property_key" | "js_object_literal_to_property_key"
+                        ) =>
+                    {
+                        format!(
+                            "fromJsValue(__memDispatch.to_property_key(toJsValue({})))",
+                            args_js
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "u64ToF64(TAG_UNDEFINED)".to_string())
+                        )
+                    }
                     // The Set/Map `for...of` cursor calls the bridges the WASM arm calls.
                     Expr::ExternFuncRef { name, .. }
                         if matches!(
@@ -1009,8 +1023,17 @@ impl WasmModuleEmitter {
             Expr::ObjectRest {
                 object,
                 exclude_keys,
+                computed_keys,
             } => {
-                let keys: Vec<String> = exclude_keys.iter().map(|k| js_string_literal(k)).collect();
+                let keys: Vec<String> = exclude_keys
+                    .iter()
+                    .map(|k| js_string_literal(k))
+                    .chain(
+                        computed_keys
+                            .iter()
+                            .map(|k| format!("toJsValue({})", self.emit_js_expr(k, locals))),
+                    )
+                    .collect();
                 format!(
                     "fromJsValue(__memDispatch.object_rest(toJsValue({}), [{}]))",
                     self.emit_js_expr(object, locals),

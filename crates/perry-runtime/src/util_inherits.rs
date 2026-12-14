@@ -114,12 +114,12 @@ fn set_super_property(ctor: f64, super_ctor: f64) {
     crate::object::set_property_attrs(obj as usize, "super_".to_string(), attrs);
 }
 
-/// `util.inherits(constructor, superConstructor)` -> undefined.
-///
-/// Node lib/util.js `inherits`: reads both `prototype`s, keeps `superCtor`
-/// in `ctor.super_` and sets the [[Prototype]] of `ctor.prototype` to
-/// `superCtor.prototype` (Object.setPrototypeOf); it calls nothing of the
-/// program's.
+// `util.inherits(constructor, superConstructor)` -> undefined.
+//
+// Node lib/util.js `inherits`: reads both `prototype`s, keeps `superCtor`
+// in `ctor.super_` and sets the [[Prototype]] of `ctor.prototype` to
+// `superCtor.prototype` (Object.setPrototypeOf); it calls nothing of the
+// program's.
 crate::realm_decl! { "node:sys.inherits", effects = { reads(field(arg(0), prototype), field(arg(1), prototype)); stores(arg(1) -> field(arg(0), super_)); sets_proto(field(arg(0), prototype), field(arg(1), prototype)); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_inherits(ctor: f64, super_ctor: f64) -> f64 {

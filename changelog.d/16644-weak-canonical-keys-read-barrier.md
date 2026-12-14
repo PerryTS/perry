@@ -1,0 +1,1 @@
+- Runtime: key lists handed out by the weak canonical-keys trie pass through a read barrier (defense in depth) (#16644).

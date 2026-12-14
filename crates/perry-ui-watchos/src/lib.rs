@@ -8,6 +8,7 @@
 
 pub mod app;
 pub mod audio;
+#[path = "../../perry-ui-ios/src/audio_playback.rs"]
 pub mod audio_playback;
 pub mod background;
 pub mod drag_drop;

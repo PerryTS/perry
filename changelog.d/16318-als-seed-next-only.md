@@ -1,0 +1,1 @@
+- Fix: a program that imports an npm package no longer gets the Next.js-only `globalThis.AsyncLocalStorage` seed (node has no such global), and no longer builds the whole realm at startup because of it.

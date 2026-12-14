@@ -735,6 +735,7 @@ mod tests {
             args,
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }
     }
 

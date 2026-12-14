@@ -99,14 +99,55 @@ pub unsafe extern "C" fn js_has_own_in(dir: *const u8, this: f64, key: f64) -> f
 
 /// [`js_has_own_in`] for a key the leaf resolved (`k`, hash `h`) on a heap
 /// receiver: an own slot holding it is `probe_has`'s first answer (both
-/// conversions are inert for such a `this` and key), a leaf; anything else
-/// is one tail call, [`has_own_resolved`].
+/// conversions are inert for such a `this` and key), a leaf; a receiver
+/// with no ordinary record is one tail call, [`has_own_no_record`];
+/// anything else is one tail call, [`has_own_resolved`].
 #[inline(never)]
 unsafe fn has_own_keyed(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
-    if crate::object::layout_probe::keyed_own_slot(dir, this.to_bits(), k) {
-        return f64::from_bits(crate::value::TAG_TRUE);
+    use crate::object::layout_probe::OwnSlot;
+    match crate::object::layout_probe::keyed_own_slot(dir, this.to_bits(), k) {
+        OwnSlot::Holds => f64::from_bits(crate::value::TAG_TRUE),
+        OwnSlot::NoRecord => has_own_no_record(dir, this, key, k, h),
+        OwnSlot::Unknown => has_own_resolved(dir, this, key, k, h),
     }
-    has_own_resolved(dir, this, key, k, h)
+}
+
+/// [`has_own_keyed`] for a receiver with no ordinary record: a function
+/// object on its own family word answers by its family record (it lists
+/// every own key: present and absent alike); one off its family word (a
+/// store, a built-in, a class) by its store's walk ([`has_own_store`]);
+/// any other receiver, or a record that cannot say, as the presence walk
+/// would leave it.
+#[inline(never)]
+unsafe fn has_own_no_record(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
+    use crate::object::layout_probe::{NoRecord, Presence};
+    match crate::object::layout_probe::no_record_presence(dir, this.to_bits(), k, h) {
+        NoRecord::Family(Presence::Present) => f64::from_bits(crate::value::TAG_TRUE),
+        NoRecord::Family(Presence::Absent) => f64::from_bits(crate::value::TAG_FALSE),
+        NoRecord::Family(Presence::Unknown) => has_own_resolved(dir, this, key, k, h),
+        NoRecord::Store => has_own_store(dir, this, key, k, h),
+        NoRecord::Other => has_own_left(this, key),
+    }
+}
+
+/// [`has_own_no_record`] for a function object off its family word: its
+/// store's own walk, else the complete operation.
+#[cold]
+#[inline(never)]
+unsafe fn has_own_store(dir: *const u8, this: f64, key: f64, k: u64, h: u64) -> f64 {
+    match crate::object::layout_probe::no_record_store_has::<true>(dir, this.to_bits(), k, h) {
+        1 => f64::from_bits(crate::value::TAG_TRUE),
+        0 => f64::from_bits(crate::value::TAG_FALSE),
+        _ => has_own_unanswered(this, key),
+    }
+}
+
+/// [`has_own_no_record`] for a receiver the presence walk cannot answer:
+/// the complete operation.
+#[cold]
+#[inline(never)]
+fn has_own_left(this: f64, key: f64) -> f64 {
+    has_own_unanswered(this, key)
 }
 
 /// [`has_own_keyed`] past the own-slot answer: the own-only presence walk,

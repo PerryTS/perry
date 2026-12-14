@@ -154,6 +154,7 @@ impl Model {
                 shape: 0,
                 enumerable: false,
                 kept: false,
+                conv: false,
                 region: self.thrown,
             },
         );
@@ -482,6 +483,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    top_recv: false,
                 }
             });
         }
@@ -504,6 +506,7 @@ pub(in crate::builtins) fn function_method(
                                 shape: 0,
                                 enumerable: false,
                                 kept: false,
+                                conv: false,
                                 region: m.thrown,
                             },
                         );
@@ -521,6 +524,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    top_recv: false,
                 }
             });
         }
@@ -563,6 +567,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: c.region,
                     fwd_of: None,
+                    top_recv: false,
                 }
             });
         }
@@ -678,6 +683,7 @@ pub(in crate::builtins) fn function_method(
                     site: c.site,
                     region: m.calls[call as usize].region,
                     fwd_of: None,
+                    top_recv: false,
                 },
             );
             m.call_tok(call2, t, Some(t));

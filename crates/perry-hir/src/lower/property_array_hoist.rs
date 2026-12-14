@@ -1165,6 +1165,7 @@ fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
             type_args,
             byte_offset,
             byte_end,
+            callee_text,
         } => {
             let callee = r(callee, f);
             Expr::Call {
@@ -1173,6 +1174,7 @@ fn map_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> Option<Expr>) -> Expr {
                 type_args: type_args.clone(),
                 byte_offset: *byte_offset,
                 byte_end: *byte_end,
+                callee_text: callee_text.clone(),
             }
         }
         other => other.clone(),

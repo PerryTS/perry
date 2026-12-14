@@ -36,19 +36,13 @@ pub unsafe extern "C-unwind" fn js_bm_copyWithin1(
     key: u64,
     method_id: i64,
     a0: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if byte_view_ok(recv) {
         return super::super::buffer_dispatch::byte_view_copy_within(recv, a0, 0.0, UNDEFINED);
     }
     let args: [f64; 1] = [a0];
-    super::super::method_call::js_method_call_slow(
-        site,
-        recv,
-        key,
-        method_id,
-        args.as_ptr(),
-        args.len(),
-    )
+    super::slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.copyWithin(a0, a1)` (families B).
@@ -60,19 +54,13 @@ pub unsafe extern "C-unwind" fn js_bm_copyWithin2(
     method_id: i64,
     a0: f64,
     a1: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if byte_view_ok(recv) {
         return super::super::buffer_dispatch::byte_view_copy_within(recv, a0, a1, UNDEFINED);
     }
     let args: [f64; 2] = [a0, a1];
-    super::super::method_call::js_method_call_slow(
-        site,
-        recv,
-        key,
-        method_id,
-        args.as_ptr(),
-        args.len(),
-    )
+    super::slow(site, recv, key, method_id, &args, callee_text)
 }
 
 /// `recv.copyWithin(a0, a1, a2)` (families B).
@@ -85,19 +73,13 @@ pub unsafe extern "C-unwind" fn js_bm_copyWithin3(
     a0: f64,
     a1: f64,
     a2: f64,
+    callee_text: *const std::ffi::c_char,
 ) -> f64 {
     if byte_view_ok(recv) {
         return super::super::buffer_dispatch::byte_view_copy_within(recv, a0, a1, a2);
     }
     let args: [f64; 3] = [a0, a1, a2];
-    super::super::method_call::js_method_call_slow(
-        site,
-        recv,
-        key,
-        method_id,
-        args.as_ptr(),
-        args.len(),
-    )
+    super::slow(site, recv, key, method_id, &args, callee_text)
 }
 
 #[cfg(test)]

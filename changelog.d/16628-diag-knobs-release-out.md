@@ -1,0 +1,1 @@
+- Release runtimes no longer carry 17 diagnostic PERRY_* knobs; they work in debug and instrumented (perry_diagnostics) builds (hello2/Freehand -70 KB) (#16628).

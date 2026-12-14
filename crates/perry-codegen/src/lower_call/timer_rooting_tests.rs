@@ -88,6 +88,7 @@ fn timer_call(timer: &str, delay: Expr) -> Vec<Stmt> {
         ],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })]
 }
 

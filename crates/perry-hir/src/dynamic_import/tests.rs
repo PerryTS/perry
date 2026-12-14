@@ -728,6 +728,7 @@ fn resolve_cjs_path_default_join_over_replaced_dirname_local() {
             ],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     });
 
@@ -750,6 +751,7 @@ fn resolve_cjs_path_default_join_over_replaced_dirname_local() {
         ],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
 
     let consts = collect_module_const_locals(&module);

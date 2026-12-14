@@ -65,6 +65,7 @@ fn rejects_producer_with_out_passed_to_call() {
         args: vec![Expr::LocalGet(10)],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     });
     assert!(analyze_producer(&func).is_none());
 }
@@ -190,6 +191,7 @@ fn rejects_producer_called_inside_closure() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             // return v.length;
@@ -293,6 +295,7 @@ fn still_deforests_when_caller_is_not_a_closure() {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         }],
         is_async: false,
@@ -361,6 +364,7 @@ fn deforests_producer_called_from_class_method() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::Return(
@@ -510,6 +514,7 @@ fn producer_and_plain_caller() -> Module {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::Return(Some(Expr::LocalGet(30)), 0),
@@ -636,6 +641,7 @@ fn rejects_deforest_when_class_method_uses_super() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             // return super.foo;
@@ -736,6 +742,7 @@ fn still_deforests_when_method_has_no_super() {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::Return(
@@ -901,6 +908,7 @@ fn the_recursive_fuse_inside_a_producer_body_counts() {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
         },
     );
@@ -1003,6 +1011,7 @@ fn fuse_consumer(id: FuncId, producer: FuncId, base: LocalId) -> Function {
                     args: vec![],
                     type_args: vec![],
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             Stmt::For {

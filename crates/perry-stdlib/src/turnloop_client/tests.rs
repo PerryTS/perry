@@ -616,6 +616,30 @@ fn an_https_target_behind_a_proxy_tunnels_and_keeps_origin_form() {
     );
 }
 
+/// Inside a CONNECT tunnel TLS talks to the ORIGIN, so SNI and the
+/// certificate check name the target host, not the proxy (#15624). A proxy
+/// given as an IP made the ClientHello carry no SNI at all.
+#[test]
+fn a_tunnelled_tls_session_names_the_target_not_the_proxy() {
+    let target = url::Url::parse("https://origin.test:8443/x").expect("target url");
+    let proxy = url::Url::parse("http://127.0.0.1:3128").expect("proxy url");
+    let (peer, port, tls_host) = super::exchange::peer_and_tls_host(&target, Some(&proxy));
+    assert_eq!(
+        (peer.as_str(), port),
+        ("127.0.0.1", 3128),
+        "the socket dials the proxy"
+    );
+    assert_eq!(
+        tls_host, "origin.test",
+        "TLS names the origin inside the tunnel"
+    );
+    let (peer, port, tls_host) = super::exchange::peer_and_tls_host(&target, None);
+    assert_eq!(
+        (peer.as_str(), port, tls_host.as_str()),
+        ("origin.test", 8443, "origin.test")
+    );
+}
+
 /// An `http` target behind the same proxy must NOT tunnel: it goes to the proxy
 /// as an ordinary request with an absolute-form line. Getting this wrong is
 /// invisible in a green build — the request still reaches somewhere.

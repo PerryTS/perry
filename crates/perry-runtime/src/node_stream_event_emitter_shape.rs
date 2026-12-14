@@ -163,6 +163,7 @@ pub(super) fn own_get(target: f64, key_bits: u64, bytes: &[u8]) -> Option<f64> {
 /// The storage position of the state key `name` on `target`, from the
 /// shape's own key list. `None` when `target`'s shape does not hold the key
 /// as own plain data.
+#[cfg(test)]
 pub(super) fn state_slot(
     target: f64,
     name: &[u8],
@@ -171,7 +172,7 @@ pub(super) fn state_slot(
     state_slot_in(target, obj, name).map(|slot| (obj, slot, flags))
 }
 
-/// [`state_slot`] for `target`, already validated as the ordinary object
+/// `state_slot` for `target`, already validated as the ordinary object
 /// `obj` with nothing allocated since.
 pub(super) fn state_slot_in(
     target: f64,

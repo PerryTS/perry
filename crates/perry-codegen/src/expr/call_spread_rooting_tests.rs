@@ -167,6 +167,7 @@ fn an_interleaved_spread_bundle_rereads_its_accumulator_below_the_array_conversi
                 CallArg::Spread(allocating("c")),
             ],
             type_args: Vec::new(),
+            callee_text: None,
         })],
     );
     assert_every_fold_rereads_the_accumulator(&ir, "interleaved spread bundle");
@@ -187,6 +188,7 @@ fn a_multi_spread_bundle_rereads_its_accumulator_below_the_array_conversion() {
                 CallArg::Spread(allocating("b")),
             ],
             type_args: Vec::new(),
+            callee_text: None,
         })],
     );
     assert_every_fold_rereads_the_accumulator(&ir, "multi-spread bundle");
@@ -211,6 +213,7 @@ fn a_spread_new_bundle_rereads_its_accumulator_below_the_array_conversion() {
                 CallArg::Expr(allocating("s")),
             ],
             byte_offset: 0,
+            callee_text: None,
         })],
     );
     // Liveness first: the arm under test must have lowered at all.
@@ -240,6 +243,7 @@ fn a_spread_new_rereads_its_callee_below_the_bundle() {
                 CallArg::Expr(allocating("s")),
             ],
             byte_offset: 0,
+            callee_text: None,
         })],
     );
     let dispatches = call_lines(&ir, "js_new_function_construct_apply");
@@ -289,6 +293,7 @@ fn an_all_inert_spread_bundle_still_roots_its_accumulator() {
                 CallArg::Spread(Expr::Array(vec![Expr::Number(4.0)], None)),
             ],
             type_args: Vec::new(),
+            callee_text: None,
         })],
     );
     assert_every_fold_rereads_the_accumulator(&ir, "all-inert spread bundle");

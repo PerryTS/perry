@@ -196,9 +196,9 @@ pub(crate) unsafe fn construct_direct(function: f64, args: &[f64], new_target: f
                 function.get_nanbox_f64(),
                 ffi::perry_wasm_host_extern_drop,
             ));
-            owners::adopt(cell.get_raw_mut_ptr(), owners::Kind::External, native.0);
+            cell.with_mut_ptr(|c| owners::adopt(c, owners::Kind::External, native.0));
             let result =
-                scope.root_nanbox_f64(surface::new(native.2, cell.get_raw_mut_ptr(), native.1));
+                scope.root_nanbox_f64(cell.with_mut_ptr(|c| surface::new(native.2, c, native.1)));
             if kind == 2 {
                 super::memory_buffer::initialize(result.get_nanbox_f64());
             }

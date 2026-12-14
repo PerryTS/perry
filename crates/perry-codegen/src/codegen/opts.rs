@@ -5,6 +5,22 @@
 //! All types here are re-exported from `crate::codegen` so the public path
 //! (`perry_codegen::AppMetadata`, etc.) is unchanged.
 
+/// Next.js wall 54 (part 2): true for a module discovered under a standalone
+/// bundle's `.next/server/**` tree (page/route/chunk modules loaded by a
+/// runtime-computed path). Matched by the `.next` then `server` path-component
+/// sequence so it never false-matches a user file merely named `next` or a
+/// `node_modules/.next-*` package. The driver uses it for init classification
+/// (these modules must be eager so they self-register under their path at
+/// startup) and topo ordering (chunks before the page loaders that `R.c()`
+/// them); the entry uses it to decide the `globalThis.AsyncLocalStorage` seed.
+pub fn is_nextjs_runtime_module(path: &std::path::Path) -> bool {
+    path.components()
+        .map(|c| c.as_os_str())
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|w| w[0] == ".next" && w[1] == "server")
+}
+
 /// Per-application metadata read from `perry.toml` by the CLI and baked into
 /// compile-time system APIs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +64,10 @@ pub struct AppMetadata {
     /// `createRequire` — already reach the provider's export dispatcher.
     /// (#10428, #10429)
     pub native_provider_installs: Vec<String>,
+    /// The modules whose `const`s this module reads as literals
+    /// (R-IMPORT-CONST), each as its symbol prefix and the name of one such
+    /// binding. The module's start checks that they have finished.
+    pub imported_const_owners: Vec<(String, String)>,
 }
 
 impl Default for AppMetadata {
@@ -62,6 +82,7 @@ impl Default for AppMetadata {
             module_source_path: None,
             entry_declared_esm: None,
             native_provider_installs: Vec::new(),
+            imported_const_owners: Vec::new(),
         }
     }
 }
@@ -128,6 +149,47 @@ pub fn namespace_member_class_key(namespace: &str, member: &str) -> String {
 /// checks)` look like a rest function in every module that imports both.
 pub fn namespace_member_func_key(namespace: &str, member: &str) -> String {
     format!("\0perry_namespace_func\0{namespace}\0{member}")
+}
+
+/// What an exported function does with the receiver of `ns.f()`, the namespace
+/// object. It decides which entry of the function a consumer calls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportReceiver {
+    /// It never reads `this`.
+    Ignored,
+    /// It reads `this`; its value wrapper takes the slots of its public symbol.
+    Bound,
+    /// It reads `this`, and its value wrapper's trailing slot is the argument
+    /// count (R-ARGC).
+    BoundCounted,
+}
+
+impl ExportReceiver {
+    /// For a declared function.
+    pub fn of_function(f: &perry_hir::Function) -> Self {
+        if !perry_hir::analysis::body_reads_dynamic_this(&f.body) {
+            ExportReceiver::Ignored
+        } else if super::arguments::reads_only_argument_count(&f.params, &f.body) {
+            ExportReceiver::BoundCounted
+        } else {
+            ExportReceiver::Bound
+        }
+    }
+
+    /// For a variable export's initializer, which a `const` keeps. `None`
+    /// when the value is not a function written there.
+    pub fn of_initializer(init: &perry_hir::Expr) -> Option<Self> {
+        let perry_hir::Expr::Closure { is_arrow, body, .. } = init else {
+            return None;
+        };
+        Some(
+            if *is_arrow || !perry_hir::analysis::body_reads_dynamic_this(body) {
+                ExportReceiver::Ignored
+            } else {
+                ExportReceiver::Bound
+            },
+        )
+    }
 }
 
 /// Options controlling code generation for a single module.
@@ -331,6 +393,10 @@ pub struct CompileOptions {
     /// just trailing), matching `arguments.length` semantics.
     pub imported_func_synthetic_arguments: std::collections::HashSet<String>,
     pub imported_func_rest_and_arguments: std::collections::HashSet<String>,
+    /// What each namespace member does with the namespace `ns.f()` passes as
+    /// `this`, keyed by [`namespace_member_func_key`]. A variable export the
+    /// driver could not answer for has no entry.
+    pub imported_func_receivers: std::collections::HashMap<String, ExportReceiver>,
     /// Imported function return types, keyed by local function name.
     pub imported_func_return_types: std::collections::HashMap<String, perry_hir::types::Type>,
     /// Names of imports that are exported VARIABLES (not functions). Bare keys
@@ -468,10 +534,12 @@ pub struct CompileOptions {
     pub dynamic_import_path_to_prefix: std::collections::HashMap<String, String>,
 
     /// Next.js wall 54 (part 2): `(absolute_source_path, sanitized_prefix)` for
-    /// every Deferred `.next/server/**` module. The entry's `main` or
-    /// `perry_module_init` emits a `js_register_path_init` for each so a runtime
-    /// `require(absolutePath)` can lazily trigger the module's init. Only
-    /// populated for the entry module; empty otherwise.
+    /// every module a runtime `require(absolutePath)` may load: the
+    /// `.next/server/**` modules ([`is_nextjs_runtime_module`]) and the
+    /// `perry.compilePackages` modules. The entry's `main` or
+    /// `perry_module_init` emits a `js_register_path_init` for each so such a
+    /// require can lazily trigger the module's init. Only populated for the
+    /// entry module; empty otherwise.
     pub nextjs_path_init_modules: Vec<(String, String)>,
     /// The same pairs for the on-demand CommonJS modules of a program that is
     /// not closed (design CJS_LINK §2.2): registered by one generated
@@ -503,6 +571,17 @@ pub struct CompileOptions {
     pub module_deferred_readiness: Vec<String>,
     /// Selects async module evaluation only for a program containing TLA.
     pub program_has_tla: bool,
+    /// The program may register module loader hooks (`module.register` /
+    /// `module.registerHooks`): it can reach `node:module`. When false, a
+    /// dynamic `import()` of a string literal that resolved to a compiled
+    /// module has no run-time builtin fallback in its no-match arm.
+    pub program_may_register_loader_hooks: bool,
+    /// No module reads `performance` except as `performance.now()` with no
+    /// arguments, and the perf_hooks family is not linked
+    /// (`optimized_libs::links_perf_hooks`): nothing can observe or replace
+    /// the object's members, so each such call is the clock
+    /// (`js_performance_now`). False keeps the property read.
+    pub performance_now_is_clock: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
 
@@ -994,6 +1073,10 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// sloppy/strict `this` resolution sees "no receiver" instead of a
     /// leaked receiver from an enclosing method dispatch (#3576).
     pub funcs_reading_dynamic_this: std::collections::HashSet<u32>,
+    /// R-ARGC: FuncIds of plain functions that use `arguments` only for its
+    /// `.length` (`arguments::reads_only_argument_count`). Their body takes
+    /// the argument count; the public symbol adapts a caller's bundle to it.
+    pub funcs_counting_arguments: std::collections::HashSet<u32>,
     /// #10906: closed-shape object-literal method closure `func_id` ->
     /// the `__AnonShape_*` class its literal allocates. A guarded-candidate
     /// class for `this` in that method body (see
@@ -1035,6 +1118,7 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// just trailing), matching `arguments.length` semantics.
     pub imported_func_synthetic_arguments: std::collections::HashSet<String>,
     pub imported_func_rest_and_arguments: std::collections::HashSet<String>,
+    pub imported_func_receivers: std::collections::HashMap<String, ExportReceiver>,
     pub imported_func_return_types: std::collections::HashMap<String, perry_hir::types::Type>,
     /// Refs #915 (gap 3 / #321 follow-up): function ids in THIS module
     /// whose body unconditionally returns a `ClassRef` (or transitively
@@ -1426,6 +1510,12 @@ pub(crate) struct CrossModuleCtx<'a> {
     pub module_deferred_readiness: Vec<String>,
     /// Selects async module evaluation only for a program containing TLA.
     pub program_has_tla: bool,
+    /// The program may register module loader hooks (`module.register` /
+    /// `module.registerHooks`): it can reach `node:module`. When false, a
+    /// dynamic `import()` of a string literal that resolved to a compiled
+    /// module has no run-time builtin fallback in its no-match arm.
+    pub program_may_register_loader_hooks: bool,
+    pub performance_now_is_clock: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
     /// Issue #842: true iff this module is the target of at least one

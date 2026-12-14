@@ -1,0 +1,1 @@
+Generator and async generator function expressions no longer crash at their first `next()`: a closure is now born with exactly the own slots its function info names (its kind is known before any body compiles), and a fixed-state generator's resume record no longer names two own slots it was never given.

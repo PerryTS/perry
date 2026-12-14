@@ -1060,6 +1060,7 @@ fn arithmetic_getter_operand_requires_generic_recheck() {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
         property: "x".to_string(),
         byte_offset: 0,
@@ -1114,6 +1115,7 @@ fn post_read_mutation_call_forces_next_iteration_recheck() {
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     let ir = loop_ir_with_bound(

@@ -1,0 +1,1 @@
+tvOS, visionOS and watchOS compile their shared UIKit sources from `perry-ui-ios` through `#[path]` instead of carrying copies (62 files, about 17k lines). GC root scanners in the four crates drop their platform prefix, and tvOS and visionOS register the iOS ObjC class names. No behavior change.

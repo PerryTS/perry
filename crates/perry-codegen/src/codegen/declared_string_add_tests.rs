@@ -82,6 +82,7 @@ fn module_with(function: Function) -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
         interfaces: Vec::new(),
@@ -262,6 +263,7 @@ fn a_string_method_on_a_proven_receiver_keeps_the_fused_concat() {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             Expr::LocalGet(1),
         ),
@@ -293,6 +295,7 @@ fn a_string_method_name_on_an_unproven_receiver_is_guarded() {
                 args: vec![Expr::Number(0.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
             Expr::Number(7.0),
         ),
@@ -424,6 +427,7 @@ fn string_concat_method_fuses_four_arguments_into_one_chain_call() {
                 .collect(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         },
     );
 

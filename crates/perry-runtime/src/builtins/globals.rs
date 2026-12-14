@@ -531,6 +531,27 @@ pub unsafe extern "C" fn js_queue_next_tick_args(callback: i64, args_ptr: *const
     queue_microtask_with_type(callback, "TickObject", args);
 }
 
+/// Queue a host job as a tick with no async resource. Node runs such jobs
+/// (FinalizationRegistry cleanup) as platform tasks: no hook sees an init,
+/// and `executionAsyncId()` inside is the enclosing one. Nothing here can
+/// collect, so `callback` and `args` are stored as given.
+pub(crate) fn queue_host_job_tick(callback: *mut crate::closure::ClosureHeader, args: &[f64]) {
+    let mut context = crate::async_context::capture_context();
+    if !context.prepare_job_enqueue() {
+        return;
+    }
+    QUEUED_MICROTASKS.with(|q| {
+        q.borrow_mut().push_back(QueuedMicrotask {
+            callback: callback as i64,
+            context,
+            async_id: 0,
+            trigger_async_id: 0,
+            resource: f64::from_bits(crate::value::TAG_UNDEFINED),
+            args: args.to_vec(),
+        });
+    });
+}
+
 fn queue_microtask_with_type(callback: i64, type_name: &str, args: Vec<f64>) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callback_handle =

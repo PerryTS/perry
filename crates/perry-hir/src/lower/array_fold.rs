@@ -21,13 +21,14 @@ use crate::ir::*;
 /// array method name and the arity matches; returns `None` otherwise so the
 /// caller can fall back to the generic `Expr::Call` form.
 pub(crate) fn try_fold_array_method_call(call: Expr) -> Expr {
-    let (callee, args, byte_offset) = match call {
+    let (callee, args, byte_offset, callee_text) = match call {
         Expr::Call {
             callee,
             args,
             byte_offset,
+            callee_text,
             ..
-        } => (callee, args, byte_offset),
+        } => (callee, args, byte_offset, callee_text),
         other => return other,
     };
     let (object, property) = match *callee {
@@ -41,6 +42,7 @@ pub(crate) fn try_fold_array_method_call(call: Expr) -> Expr {
                 args,
                 type_args: Vec::new(),
                 byte_offset,
+                callee_text,
             };
         }
     };
@@ -56,6 +58,7 @@ pub(crate) fn try_fold_array_method_call(call: Expr) -> Expr {
         args,
         type_args: Vec::new(),
         byte_offset,
+        callee_text: callee_text.clone(),
     };
     match property.as_str() {
         "map" if !args.is_empty() => {

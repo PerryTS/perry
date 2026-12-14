@@ -8,6 +8,7 @@ pub fn write(declarations: &[Value], out: &Path) -> Result<(), String> {
         "#[test]\nfn all_runtime_layout_manifest_facts_match_compiled_descriptors() {\nunsafe {\n",
     );
     let mut count = 0;
+    let mut rows = 0;
     for declaration in declarations {
         let Some(storage) = declaration.get("storage") else {
             continue;
@@ -84,7 +85,18 @@ pub fn write(declarations: &[Value], out: &Path) -> Result<(), String> {
                     key.get("attributes").ok_or("missing attributes")?.encode()
                 ));
             }
-            writeln!(source, "{cfg}\ncheck_source_layout(std::ptr::addr_of!(D{count}), {symbol:?}, ({scalar}), {prototype}, &[{}]);", keys.join(", ")).unwrap();
+            // The chain image row the compiler names in this descriptor
+            // (`chain_image`) is the runtime's row of that symbol.
+            let chain_image = match variant.get("chain_image") {
+                None => "std::ptr::null()".to_string(),
+                Some(row) => {
+                    let row = row.string().ok_or("invalid chain image row")?;
+                    writeln!(source, "unsafe extern \"C\" {{ #[link_name = {row:?}] static R{rows}: u8; }}").unwrap();
+                    rows += 1;
+                    format!("std::ptr::addr_of!(R{}).cast::<core::ffi::c_void>()", rows - 1)
+                }
+            };
+            writeln!(source, "{cfg}\ncheck_source_layout(std::ptr::addr_of!(D{count}), {symbol:?}, ({scalar}), {prototype}, &[{}], {chain_image});", keys.join(", ")).unwrap();
         }
         count += 1;
     }
@@ -98,8 +110,9 @@ pub fn write(declarations: &[Value], out: &Path) -> Result<(), String> {
     source.push_str(r#"
 unsafe fn check_source_layout(desc: *const super::PerryLayoutDesc, name: &str,
     scalar: (u32, u16, u8, u8, u64, u32, u32), prototype: (u8, u64),
-    keys: &[(u8, u32, Option<&str>, Option<bool>, u32, u8)]) {
+    keys: &[(u8, u32, Option<&str>, Option<bool>, u32, u8)], chain_image: *const core::ffi::c_void) {
     let d = unsafe { &*desc };
+    assert_eq!(d.chain_image, chain_image, "{name}: chain image row");
     assert_eq!((d.family, d.variant, d.kind, d.integrity, d.rep, d.class_id, d.parent_class_id), scalar, "{name}");
     assert!(d.methods.is_null(), "{name}");
     // The compiler writes `native_layout_word(name, proto code)` into each

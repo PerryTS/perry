@@ -19,54 +19,16 @@
 //! dispatch path, mirroring the `StaticMethodCall` path. Expected outputs are
 //! byte-for-byte what `node --experimental-strip-types` prints.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// Scalar default param on a class-expression static method, called with no
 /// args. Pre-fix this printed `0` (uninitialized register), then `9`.
 #[test]
 fn class_expr_static_scalar_default_param() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 var C = class {
@@ -88,7 +50,7 @@ console.log(C.m(9));
 #[test]
 fn class_expr_static_destructuring_default_param() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 var C = class {
@@ -114,7 +76,7 @@ console.log(C.m([1, 2]));
 #[test]
 fn class_expr_static_leading_param_with_arguments() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 var C = class {
@@ -141,7 +103,7 @@ C.method(7, 8, 9);
 #[test]
 fn class_expr_static_arguments_only_unregressed() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 var C = class {
@@ -163,7 +125,7 @@ console.log(C.pipe(1, 2, 3));
 #[test]
 fn class_expr_static_async_gen_destructuring_default() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 var C = class {
@@ -195,7 +157,7 @@ var C = class {
 #[test]
 fn class_expr_static_setter_default_param_scope() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_no_cache(
         dir.path(),
         r#"
 var x = "outside";

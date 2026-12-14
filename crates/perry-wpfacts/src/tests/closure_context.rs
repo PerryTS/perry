@@ -55,7 +55,15 @@ fn an_arrow_that_never_reads_this_has_no_context() {
         const f1 = mk(); const f2 = mk();
         console.log(f1(new A()), f2(new A()));"
     ));
-    assert_eq!(pf.stats.contexts, 0, "{}", pf.dump_text());
+    // No `this` context. Rule R-FN-BIRTH: each run of `mk` makes its own
+    // function object (ECMA-262 10.2.3 OrdinaryFunctionCreate; node:
+    // `const mk=()=>(n)=>n; mk()!==mk()` is true), so the two runs are two
+    // contexts, one per run, and none is keyed by a receiver.
+    let runs = match std::env::var("PERRY_FACTS_FNBIRTH").as_deref() {
+        Ok("0") => 0,
+        _ => 2,
+    };
+    assert_eq!(pf.stats.contexts, runs, "{}", pf.dump_text());
     exact(&pf, "x", 1);
 }
 

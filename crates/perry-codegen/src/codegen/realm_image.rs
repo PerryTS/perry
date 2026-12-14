@@ -30,6 +30,7 @@ use crate::types::{DOUBLE, I64, I8, VOID};
 #[cfg(test)]
 pub(crate) mod arrays;
 pub(crate) mod atoms;
+pub(crate) mod captured;
 #[cfg(test)]
 pub(crate) mod functions;
 #[cfg(test)]
@@ -70,6 +71,19 @@ pub(crate) fn section(triple: &str) -> &'static str {
         ".perryrealm$m"
     } else {
         "perry_realm"
+    }
+}
+
+/// The CTEVAL program image's section per object format (perry-runtime
+/// `value::addr_class::program_image`): build-time module values, which the
+/// program writes and grows, kept apart from the static realm cells.
+pub(crate) fn program_section(triple: &str) -> &'static str {
+    if triple.contains("apple") {
+        "__DATA,__perry_program"
+    } else if triple.contains("windows") {
+        ".perryprog$m"
+    } else {
+        "perry_program"
     }
 }
 
@@ -118,7 +132,7 @@ fn pointer_slots(triple: &str) -> PointerSlots {
     }
 }
 
-fn llvm_identifier(name: &str) -> String {
+pub(crate) fn llvm_identifier(name: &str) -> String {
     if !name.is_empty()
         && !name.as_bytes()[0].is_ascii_digit()
         && name
@@ -199,6 +213,14 @@ fn slot_init(triple: &str, slot: &Slot) -> (&'static str, String, Option<u64>) {
             (tag != 0).then_some(tag),
         ),
     }
+}
+
+/// A module global holding an image word (CTEVAL): `(llvm type, initializer)`
+/// under the slot rule. Only targets whose relocations carry the tag.
+pub(crate) fn global_word(triple: &str, slot: &Slot) -> (&'static str, String) {
+    let (ty, init, tag) = slot_init(triple, slot);
+    assert!(tag.is_none(), "a module global word needs no startup tag");
+    (ty, init)
 }
 
 /// All mutable fields of a function cell are born with the function. Its
@@ -393,23 +415,37 @@ pub(crate) fn emit_object_cell_with_fields(
 /// `owner` is the global that names the list, defined before it
 /// ([`ArrayCell::owner`]). Returns the slots startup code must tag
 /// ([`emit_tag_fixups`]).
+///
+/// The cell is linkable under `name`: it is the static seed unit's list of
+/// one key sequence (`stubs::seed_list_symbol`), defined once per program,
+/// and a module's class keys global with those keys names it as its
+/// link-time value (R-CLASS-KEYS-IMAGE).
 pub(crate) fn emit_key_list_cell(
     llmod: &mut LlModule,
     name: &str,
     records: &[String],
     owner: &str,
 ) -> Vec<TagFixup> {
-    emit_array_cell(
+    let slots = records
+        .iter()
+        .cloned()
+        .map(Slot::ImageString)
+        .collect::<Vec<_>>();
+    let count = u32::try_from(records.len()).expect("realm array length fits u32");
+    emit_array_cell_with_fields(
         llmod,
         name,
-        &records
-            .iter()
-            .cloned()
-            .map(Slot::ImageString)
-            .collect::<Vec<_>>(),
-        records.len(),
-        perry_abi::GC_LAYOUT_SIDE_MASK | perry_abi::GC_LAYOUT_ALL_POINTERS,
-        Some(owner),
+        &ArrayCell {
+            exported: true,
+            shared: true,
+            reserved: perry_abi::GC_LAYOUT_SIDE_MASK | perry_abi::GC_LAYOUT_ALL_POINTERS,
+            length: count,
+            capacity: count,
+            dense_prefix: 0,
+            named: None,
+            slots: &slots,
+            owner: Some(owner),
+        },
     )
 }
 
@@ -555,6 +591,27 @@ pub(crate) struct ArrayCell<'a> {
     pub(crate) owner: Option<&'a str>,
 }
 
+/// An image key list cell (layout descriptors, static seeds, class prototype
+/// key lists) is a writable `internal global` that no collector traces unless
+/// a barriered store put it in the image remembered set (`gc/image_cells.rs`).
+/// Its rules for writers, in perry-runtime `object/`:
+/// * it is emitted full (`capacity: count` below), so the only in-place
+///   append, `canonical_keys.rs` `append_at_tip`, refuses it (`:1381`) and the
+///   child list is a fresh heap backing (`extend_token`, `:1241`);
+/// * it carries `GC_FLAG_SHAPE_SHARED` (`KEY_LIST_FLAGS`), which the owned-list
+///   in-place writers refuse (`delete_rest.rs:650`,
+///   `field_set_by_name/fast_paths.rs:593`, `:682`);
+/// * deletes and attribute changes build new lists (`canonical_keys.rs`
+///   `rebuild_removing` `:1813`, `rebuild_moving_last` `:1859`,
+///   `rebuild_with_entries` `:1491`), or copy the keys into the object's
+///   overflow table first (`overflow.rs` `ensure_adding` `:445`), which every
+///   later dictionary write targets (`object/mod.rs:1843`);
+/// * `attrs_write_token` runs only on a fresh backing (`canonical_keys.rs:1301`)
+///   or at the refused tip (`:1409`);
+/// * the only stores into the cell itself are `image_keys::prepare` (once, at
+///   link, an image string or a process-lifetime symbol) and `adopt_image_key`,
+///   which returns when the slot already holds an image string (`:138`).
+/// A new writer keeps to these rules, or stores through the write barrier.
 fn emit_array_cell(
     llmod: &mut LlModule,
     name: &str,

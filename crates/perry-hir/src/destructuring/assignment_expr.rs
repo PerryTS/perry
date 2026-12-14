@@ -158,12 +158,12 @@ pub(crate) fn lower_destructuring_assignment(
             //   expr (result)
 
             let mut exprs = Vec::new();
-            // Computed keys destructured here (`{ [k]: t }`), lowered once for the
-            // rest exclusion below. This is the value-used assignment-expression
-            // form (`y = ({ [k]: t, ...rest } = o)`); it builds a pure-expression
-            // Sequence with no statement slots, so a computed key can't be spilled
-            // to a shared temp and is re-lowered for the exclusion — a
-            // side-effecting computed key evaluates twice in this rare form.
+            // Computed keys destructured here (`{ [k]: t }`), for the rest
+            // exclusion below. A pure-expression Sequence has no statement slot
+            // to spill a key to, so the key is lowered again for the exclusion.
+            // Only a pattern holding an `await` or `yield` reaches this with a
+            // rest; every other one runs the statement lowering
+            // (`expr_assign::assignment_iife`), which evaluates each key once.
             let mut computed_excl_keys: Vec<Expr> = Vec::new();
 
             // Now assign each property
@@ -270,28 +270,21 @@ pub(crate) fn lower_destructuring_assignment(
                         // bind the rest to a fresh object of the remaining own keys.
                         let exclude_keys =
                             super::helpers::collect_static_object_pattern_keys(&obj_pat.props);
+                        // Computed keys are excluded from the copy, not deleted
+                        // after it, so their getters run once (#15122).
                         let rest_expr = Expr::ObjectRest {
                             object: value.clone(),
                             exclude_keys,
+                            computed_keys: computed_excl_keys
+                                .drain(..)
+                                .map(super::helpers::to_property_key)
+                                .collect(),
                         };
                         match &*rest.arg {
                             ast::Pat::Ident(ident) => {
                                 let name = ident.id.sym.to_string();
                                 if let Some(id) = ctx.lookup_local(&name) {
                                     exprs.push(Expr::LocalSet(id, Box::new(rest_expr)));
-                                    // ObjectRest only excludes statically-named
-                                    // keys; delete the computed ones from the fresh
-                                    // rest object (a private copy, so the source is
-                                    // untouched).
-                                    for key in computed_excl_keys.drain(..) {
-                                        exprs.push(Expr::Delete(Box::new(Expr::IndexGet {
-                                            element_offset: 0,
-                                            byte_offset: rest.span.lo.0,
-                                            byte_end: 0,
-                                            object: Box::new(Expr::LocalGet(id)),
-                                            index: Box::new(key),
-                                        })));
-                                    }
                                 } else {
                                     return Err(anyhow!(
                                         "Assignment to undeclared variable in destructuring rest: {}",

@@ -1,0 +1,1 @@
+- `s.slice(a, b) === t`, `s.substring(a, b) === t`, `s.substr(a, n) === t` and `s[i] === "c"` compare the string in place instead of building the part first (#16484).

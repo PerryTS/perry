@@ -975,6 +975,7 @@ fn extern_call(name: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -1053,6 +1054,7 @@ fn rewrite_site(list: &mut Vec<Stmt>, i: usize, site: &SegmentForOfSite, fresh: 
         args: vec![Expr::LocalGet(inp)],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
 
     // Head rewrite.
@@ -1595,6 +1597,7 @@ fn rewrite_uses_in_expr(e: &mut Expr, seg: u32, cur: u32, fresh: &mut u32, out: 
                             )],
                             type_args: vec![],
                             byte_offset: 0,
+                            callee_text: None,
                         }),
                         else_expr: Box::new(Expr::LocalGet(t_res)),
                     },

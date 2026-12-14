@@ -681,10 +681,11 @@ impl Tower<'_, '_> {
         let mut phi = self.emit_direct_switch(ctx, recv_box, &parts, &generic_l, &merge_l)?;
         ctx.current_block = generic_idx;
         let by_id = |ctx: &mut FnCtx<'_>| {
-            ctx.block().call(
-                DOUBLE,
-                "js_native_call_method_apply_by_id",
-                &[(DOUBLE, recv_box), (I64, self.method_id), (I64, vector)],
+            crate::expr::call_spread::emit_method_apply_by_id(
+                ctx,
+                recv_box,
+                &self.method_id,
+                vector,
             )
         };
         let v = match pre_value {

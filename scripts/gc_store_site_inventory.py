@@ -601,14 +601,13 @@ CODEGEN_TESTS_SUFFIX = "_tests.rs"
 STEM_EMITTER_ARG_INDEX = {
     "emit_write_barrier_slot_generation_tested": 5,
     "emit_write_barrier_slot_value_and_generation_tested": 5,
-    # 8a51a41b5 retired the layout-note/header-state parameters (object
-    # layout notes are gone after ShapeId tracing): 12 args -> 9, and the
-    # static-key bookkeeping 8 -> 6. The stems themselves are unchanged.
-    "emit_jsvalue_slot_store_pointer_tested": 8,
+    # The stem follows the slot-store parameters (ctx, slot, value, layout
+    # parent, barrier parent, slot address, barrier needed), at index 7.
+    "emit_jsvalue_slot_store_pointer_tested": 7,
     # 0b12532106 split the body into `_known` (the caller states whether the
     # value is a heap pointer); the class-field store calls it directly, with
     # the stem at the same index. The plain emitter forwards its stem to it.
-    "emit_jsvalue_slot_store_pointer_tested_known": 8,
+    "emit_jsvalue_slot_store_pointer_tested_known": 7,
     "emit_guarded_inbounds_array_store": 4,
     "emit_guarded_inbounds_array_store_keyed": 4,
     # The static-key store IC (`expr/put_value_store_ic.rs`): its bookkeeping

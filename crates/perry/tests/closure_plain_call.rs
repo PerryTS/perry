@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -244,6 +247,7 @@ fn compile(dir: &Path) -> PathBuf {
         .arg(&bin)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_GC_INSTRUMENTS", "1")
+        .envs(gc_verify::COMPILE_ENV)
         .env(
             "PERRY_RUNTIME_DIR",
             perry_bin().parent().expect("runtime directory"),
@@ -260,8 +264,16 @@ fn run(bin: &Path, dir: &Path, env: &[(&str, &str)]) -> String {
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // A run that asks for the verifier must show it ran.
+    let verified = env.contains(&gc_verify::COMPILE_ENV[0]);
+    if verified {
+        cmd.envs(gc_verify::RUN_ENV);
+    }
     let out = cmd.output().expect("run compiled fixture");
     assert_success(&format!("compiled fixture {env:?}"), &out);
+    if verified {
+        gc_verify::assert_output_verified(&out, &format!("{env:?}"));
+    }
     if env.iter().any(|(key, _)| *key == "PERRY_GC_FORCE_EVACUATE") {
         let diagnostics = String::from_utf8_lossy(&out.stderr);
         assert!(
@@ -288,7 +300,6 @@ fn plain_closure_calls_match_node_on_every_call_shape() {
             &[
                 ("PERRY_GC_FORCE_EVACUATE", "1"),
                 ("PERRY_GC_VERIFY_EVACUATION", "1"),
-                ("PERRY_GC_DIAG", "1"),
             ],
         ),
         EXPECTED,

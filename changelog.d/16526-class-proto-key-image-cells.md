@@ -1,0 +1,1 @@
+- Codegen: a class prototype whose key list is known at compile time links a read-only image key list at first construction instead of building it key by key (#16526).

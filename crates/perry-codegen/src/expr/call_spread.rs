@@ -40,11 +40,12 @@
 use anyhow::Result;
 use perry_hir::{CallArg, Expr};
 
+use crate::lower_call::imported_call::ImportedCallee;
 use crate::nanbox::double_literal;
 use crate::native_value::MaterializationReason;
 use crate::rooting::{self, Arg, Repr};
 use crate::type_analysis::receiver_class_name;
-use crate::types::{DOUBLE, I32, I64};
+use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{downgrade_buffer_aliases_in_expr, lower_expr, nanbox_pointer_inline, FnCtx};
 
@@ -196,6 +197,40 @@ fn emit_elided_arguments_spread_handle(ctx: &mut FnCtx<'_>, bundle: &str) -> Str
 }
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    let text = match expr {
+        Expr::CallSpread { callee_text, .. } => callee_text.clone(),
+        _ => None,
+    };
+    let enclosing_text = ctx.strings.replace_pending_callee_text(text);
+    let value = lower_call_spread(ctx, expr);
+    ctx.strings.replace_pending_callee_text(enclosing_text);
+    value
+}
+
+/// The by-name apply call of `recv.method(...args)`: the entry that takes the
+/// call's callee text when it has one, for the not-a-function TypeError.
+pub(crate) fn emit_method_apply_by_id(
+    ctx: &mut FnCtx<'_>,
+    recv: &str,
+    method_id: &str,
+    array: &str,
+) -> String {
+    let text = ctx.strings.pending_callee_text_operand();
+    if text == "null" {
+        return ctx.block().call(
+            DOUBLE,
+            "js_native_call_method_apply_by_id",
+            &[(DOUBLE, recv), (I64, method_id), (I64, array)],
+        );
+    }
+    ctx.block().call(
+        DOUBLE,
+        "js_native_call_method_apply_by_id_text",
+        &[(DOUBLE, recv), (I64, method_id), (I64, array), (PTR, &text)],
+    )
+}
+
+fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::CallSpread {
             callee,
@@ -325,6 +360,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                             )),
                             args: args.to_vec(),
                             type_args: Vec::new(),
+                            callee_text: None,
                         };
                         return lower_expr(ctx, &real);
                     }
@@ -474,11 +510,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                                     ctx.block(),
                                     &dispatch_global,
                                 );
-                                ctx.block().call(
-                                    DOUBLE,
-                                    "js_native_call_method_apply_by_id",
-                                    &[(DOUBLE, &p.recv), (I64, &method_id), (I64, &p.array)],
-                                )
+                                emit_method_apply_by_id(ctx, &p.recv, &method_id, &p.array)
                             },
                         );
                     }
@@ -495,11 +527,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         // the accumulator's final read and the dispatch.
                         let method_id =
                             crate::strings::emit_static_dispatch_id(ctx.block(), &dispatch_global);
-                        Ok(ctx.block().call(
-                            DOUBLE,
-                            "js_native_call_method_apply_by_id",
-                            &[(DOUBLE, &recv_box), (I64, &method_id), (I64, acc)],
-                        ))
+                        Ok(emit_method_apply_by_id(ctx, &recv_box, &method_id, acc))
                     });
                     receiver_group.release(ctx);
                     return result;
@@ -568,90 +596,47 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
             }
 
-            // #6475: `ns.fn(...spread)` where `ns` is a namespace import and
-            // `fn` is a REST function export (effect's
-            // `Schema.Union(...Array.from(...))`). The regular-call path routes
-            // through `try_lower_namespace_member_call`, which resolves the
-            // export's `perry_fn_<src>__fn` symbol directly. The spread path
-            // instead fell to `lower_expr(callee)` below, which resolves
-            // `ns.fn` as a VALUE — and `property_get`'s bare-name `class_ids`
-            // lookup returns a same-named CLASS ref for the collision
-            // `Schema.Union` (a Union CLASS exists in an unrelated module),
-            // baking it as the spread callee → "value is not a function". A
-            // rest function's `perry_fn` symbol takes its trailing args as a
-            // single bundled array, so bundle the whole spread into that rest
-            // slot and call the symbol directly, exactly as the regular path
-            // does for `fixed_count == 0`. Gated on a known rest-function
-            // export, so class members and non-rest shapes are untouched.
-            if let Expr::PropertyGet {
-                object, property, ..
-            } = callee.as_ref()
-            {
-                if let Expr::ExternFuncRef { name: ns_name, .. } = object.as_ref() {
-                    let scoped_func_key = crate::namespace_member_func_key(ns_name, property);
-                    let scoped_declared_count = ctx
-                        .imported_func_param_counts
-                        .get(&scoped_func_key)
-                        .copied();
-                    let declared_count = scoped_declared_count
-                        .or_else(|| ctx.imported_func_param_counts.get(property).copied())
-                        .unwrap_or(1);
-                    let has_rest = if scoped_declared_count.is_some() {
-                        ctx.imported_func_has_rest.contains(&scoped_func_key)
-                    } else {
-                        ctx.imported_func_has_rest.contains(property)
-                    };
-                    // #10197: a `let`/`const`-bound export (`export const
-                    // mergeAll = (...ctxs) => …`) has no callable
-                    // `perry_fn_<src>__<name>` — that symbol is its zero-arg
-                    // VALUE getter — so bundling the spread into it returns
-                    // the closure instead of calling it (effect's
-                    // `Context.mergeAll(...contexts)` in `Layer.mergeAll`).
-                    // Mirror `try_lower_namespace_member_call`: vars take the
-                    // closure-callee path below, which reads the value and
-                    // applies the spread through
-                    // `js_closure_call_apply_with_spread`.
-                    let is_var = ctx
-                        .imported_vars
-                        .contains(&crate::namespace_member_var_key(ns_name, property));
-                    if ctx.namespace_imports.contains(ns_name)
-                        && crate::expr::property_get::cjs_interop_exports_receiver(
-                            ctx, ns_name, property,
-                        )
-                        .is_none()
-                        && has_rest
-                        && declared_count == 1
-                        && !is_var
+            // `ns.f(...xs)` on a compiled module's namespace: a method call, so
+            // a callee that reads `this` gets the namespace below.
+            let namespace_callee = match callee.as_ref() {
+                Expr::PropertyGet {
+                    object, property, ..
+                } => match object.as_ref() {
+                    Expr::ExternFuncRef { name, .. }
+                        if ctx.namespace_imports.contains(name)
+                            && crate::expr::property_get::cjs_interop_exports_receiver(
+                                ctx, name, property,
+                            )
+                            .is_none() =>
                     {
-                        let source_prefix_opt = ctx
-                            .namespace_member_prefixes
-                            .get(&(ns_name.clone(), property.clone()))
-                            .cloned()
-                            .or_else(|| ctx.import_function_prefixes.get(property).cloned());
-                        if let Some(source_prefix) = source_prefix_opt {
-                            let origin_suffix = crate::expr::import_origin_suffix_ns(
-                                ctx.import_function_origin_names,
-                                ctx.namespace_member_origin_names,
-                                ns_name,
-                                property,
-                            );
-                            let symbol =
-                                crate::symbol_names::function(&source_prefix, &origin_suffix);
-                            // Bundle every arg (regular + spread) into the single
-                            // rest array, in source order.
-                            ctx.pending_declares
-                                .push((symbol.clone(), DOUBLE, vec![DOUBLE]));
-                            return bundle_args_rooted(ctx, args, false, |ctx, acc| {
-                                // `nanbox_pointer_inline` is an `or` with the
-                                // POINTER_TAG constant — pure, so the final read
-                                // above it still dominates the call.
-                                let rest_box = nanbox_pointer_inline(ctx.block(), acc);
-                                Ok(ctx.block().call(DOUBLE, &symbol, &[(DOUBLE, &rest_box)]))
-                            });
-                        }
+                        ImportedCallee::namespace_member(ctx, name, property)
+                            .map(|imported| (object.as_ref(), imported))
                     }
-                }
+                    _ => None,
+                },
+                _ => None,
+            };
+            // #6475: a function whose one slot is the array of its arguments
+            // (effect's `Schema.Union(...members)`) is called directly. Reading
+            // `ns.f` as a value there found a same-named class of an unrelated
+            // module.
+            if let Some((_, imported)) = namespace_callee
+                .as_ref()
+                .filter(|(_, imported)| imported.takes_only_a_bundle(ctx))
+            {
+                let symbol = imported.symbol.clone();
+                ctx.pending_declares
+                    .push((symbol.clone(), DOUBLE, vec![DOUBLE]));
+                return bundle_args_rooted(ctx, args, false, |ctx, acc| {
+                    // `nanbox_pointer_inline` is pure, so the final read above
+                    // it still dominates the call.
+                    let bundle = nanbox_pointer_inline(ctx.block(), acc);
+                    Ok(ctx.block().call(DOUBLE, &symbol, &[(DOUBLE, &bundle)]))
+                });
             }
+            let receiver = namespace_callee
+                .filter(|(_, imported)| imported.takes_receiver())
+                .map(|(namespace, _)| namespace);
 
             // Closure callee path: `cb(reg0, reg1, ..., ...spread)` where
             // `cb` is a closure value (not a known FuncRef). We lower the
@@ -684,7 +669,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // source unconditionally, so the window allocates in every
             // instance of this arm. Nothing to narrow, as opposed to nothing
             // narrowed.
-            let mut callee_group = crate::rooting::open_rooted_group(1);
+            let mut callee_group = crate::rooting::open_rooted_group(2);
+            let this_root = receiver
+                .map(|namespace| callee_group.lower(ctx, namespace, true))
+                .transpose()?;
             let cb_box = lower_expr(ctx, callee)?;
             let cb_root = callee_group.adopt(ctx, callee, &cb_box, true);
 
@@ -784,13 +772,20 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // Re-read below every allocation above: the slot is a mutable root
             // an evacuating cycle rewrites in place.
             let cb_box = callee_group.reread(ctx, cb_root)?;
-            let result = ctx.block().call(
-                DOUBLE,
+            let this = match this_root {
+                Some(root) => {
+                    let namespace = callee_group.reread(ctx, root)?;
+                    ctx.block().bitcast_double_to_i64(&namespace)
+                }
+                // `f(...xs)`: a plain call.
+                None => crate::expr::body_call::JS_THIS_UNDEFINED.to_string(),
+            };
+            let result = crate::lower_call::call_naming_callee(
+                ctx,
                 "js_closure_call_apply_with_spread",
                 &[
                     (DOUBLE, &cb_box),
-                    // `f(...xs)`: a plain call.
-                    (I64, crate::expr::body_call::JS_THIS_UNDEFINED),
+                    (I64, &this),
                     (crate::types::PTR, &regs_ptr),
                     (I64, &regs_len),
                     (I64, &spread_handle),

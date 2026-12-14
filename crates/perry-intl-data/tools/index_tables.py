@@ -1,6 +1,7 @@
 """Index CLDR 48 text tables and pack ICU 78.2 break dictionaries.
 
-Usage: python3 tools/index_tables.py <icu/source/data/brkitr/dictionaries>
+Usage: python3 tools/index_tables.py [<icu/source/data/brkitr/dictionaries>]
+Without the dictionaries directory only the CLDR tables are indexed.
 All offsets are byte offsets, little endian, including the end sentinel.
 """
 from pathlib import Path
@@ -20,10 +21,13 @@ def write_offsets(path, lengths):
     path.write_bytes(offsets)
 
 
-for name in ("numbers", "units", "date_fields", "display_names"):
+for name in ("numbers", "units", "date_fields", "display_names", "intervals"):
     path = ROOT / "cldr" / name
     with path.with_suffix(".txt").open("rb") as source:
         write_offsets(path.with_suffix(".idx"), map(len, source))
+
+if len(sys.argv) < 2:
+    sys.exit(0)
 
 dest = ROOT / "dictionaries"
 dest.mkdir(exist_ok=True)

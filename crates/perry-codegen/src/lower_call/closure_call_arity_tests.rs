@@ -84,6 +84,7 @@ fn closure_value_call_ir(file: &str, argc: usize) -> String {
         args: (1..=argc).map(|i| Expr::Number(i as f64)).collect(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }));
     ir(&module)
 }

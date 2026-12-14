@@ -34,6 +34,7 @@ pub(super) fn build(
         program_has_thread_agents,
         program_has_worker,
         program_is_synchronous,
+        program_may_register_loader_hooks,
         target,
         thread_literal_module_prefixes,
         verify_native_regions,
@@ -71,6 +72,7 @@ pub(super) fn build(
         imported_has_rest,
         imported_synthetic_arguments,
         imported_rest_and_arguments,
+        imported_receivers,
         imported_vars,
     } = routes;
     // Type aliases from all modules
@@ -169,6 +171,7 @@ pub(super) fn build(
         imported_func_has_rest: imported_has_rest,
         imported_func_synthetic_arguments: imported_synthetic_arguments,
         imported_func_rest_and_arguments: imported_rest_and_arguments,
+        imported_func_receivers: imported_receivers,
         imported_func_return_types: imported_return_types,
         imported_vars,
 
@@ -197,6 +200,7 @@ pub(super) fn build(
             is_entry,
             &args.output_type,
             &native_provider_installs,
+            super::super::super::import_consts::owners(ctx, path),
         ),
         // Issue #100: namespace_entries empty unless this
         // module is a dynamic-import target; the consumer-side
@@ -217,6 +221,10 @@ pub(super) fn build(
         module_deferred_init_deps: Vec::new(),
         module_deferred_readiness: deferred_readiness.get(path).cloned().unwrap_or_default(),
         program_has_tla,
+        program_may_register_loader_hooks,
+        performance_now_is_clock: !crate::commands::compile::optimized_libs::links_perf_hooks(
+            ctx,
+        ),
         module_graph_has_tla,
         // Issue #842: signal side-effect-only dynamic-import
         // targets to codegen so it still emits

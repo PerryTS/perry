@@ -6,6 +6,7 @@ accessor	%Global%	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__
 accessor	%Global%	crypto	crypto.<get>
 accessor	%Global%	localStorage	localStorage.<get>	localStorage.<set>
 accessor	%Global%	navigator	navigator.<get>
+accessor	%Global%	performance	performance.<get>	performance.<set>
 accessor	%Global%	sessionStorage	sessionStorage.<get>	sessionStorage.<set>
 accessor	%IteratorPrototype%	constructor	%IteratorPrototype%.constructor.<get>	%IteratorPrototype%.constructor.<set>
 accessor	%ReadableStatePrototype%	autoDestroy	%ReadableStatePrototype%.autoDestroy.<get>	%ReadableStatePrototype%.autoDestroy.<set>
@@ -735,6 +736,7 @@ accessor	node:module.SourceMap.prototype	payload	node:module.SourceMap.prototype
 accessor	node:module._extensions	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:module.builtinModules	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:net.BlockList.prototype	rules	node:net.BlockList.prototype.rules.<get>
+accessor	node:net.Server.prototype	listening	node:net.Server.prototype.listening.<get>
 accessor	node:net.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:os.constants	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	node:os.default	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
@@ -912,8 +914,26 @@ accessor	process.moduleLoadList	__proto__	Object.prototype.__proto__.<get>	Objec
 accessor	process.release	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.report	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.stderr	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	process.stderr	closed	node:stream.Writable.prototype.closed.<get>
+accessor	process.stderr	destroyed	node:stream.Writable.prototype.destroyed.<get>	node:stream.Writable.prototype.destroyed.<set>
+accessor	process.stderr	errored	node:stream.Writable.prototype.errored.<get>
+accessor	process.stderr	writableAborted	node:stream.Writable.prototype.writableAborted.<get>
+accessor	process.stderr	writableBuffer	node:stream.Writable.prototype.writableBuffer.<get>
+accessor	process.stderr	writableCorked	node:stream.Writable.prototype.writableCorked.<get>
+accessor	process.stderr	writableEnded	node:stream.Writable.prototype.writableEnded.<get>
+accessor	process.stderr	writableFinished	node:stream.Writable.prototype.writableFinished.<get>
+accessor	process.stderr	writableObjectMode	node:stream.Writable.prototype.writableObjectMode.<get>
 accessor	process.stdin	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 accessor	process.stdout	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
+accessor	process.stdout	closed	node:stream.Writable.prototype.closed.<get>
+accessor	process.stdout	destroyed	node:stream.Writable.prototype.destroyed.<get>	node:stream.Writable.prototype.destroyed.<set>
+accessor	process.stdout	errored	node:stream.Writable.prototype.errored.<get>
+accessor	process.stdout	writableAborted	node:stream.Writable.prototype.writableAborted.<get>
+accessor	process.stdout	writableBuffer	node:stream.Writable.prototype.writableBuffer.<get>
+accessor	process.stdout	writableCorked	node:stream.Writable.prototype.writableCorked.<get>
+accessor	process.stdout	writableEnded	node:stream.Writable.prototype.writableEnded.<get>
+accessor	process.stdout	writableFinished	node:stream.Writable.prototype.writableFinished.<get>
+accessor	process.stdout	writableObjectMode	node:stream.Writable.prototype.writableObjectMode.<get>
 accessor	process.versions	__proto__	Object.prototype.__proto__.<get>	Object.prototype.__proto__.<set>
 enum	%Global%	Performance
 enum	%Global%	PerformanceEntry
@@ -4451,7 +4471,12 @@ native	node:crypto.Certificate	valueOf	Object.prototype.valueOf
 native	node:crypto.Cipheriv.prototype	constructor	node:crypto.Cipheriv
 native	node:crypto.Decipheriv.prototype	constructor	node:crypto.Decipheriv
 native	node:crypto.Hash.prototype	constructor	node:crypto.Hash.prototype.constructor
+native	node:crypto.Hash.prototype	copy	node:crypto.Hash.prototype.copy
+native	node:crypto.Hash.prototype	digest	node:crypto.Hash.prototype.digest
+native	node:crypto.Hash.prototype	update	node:crypto.Hash.prototype.update
 native	node:crypto.Hmac.prototype	constructor	node:crypto.Hmac.prototype.constructor
+native	node:crypto.Hmac.prototype	digest	node:crypto.Hmac.prototype.digest
+native	node:crypto.Hmac.prototype	update	node:crypto.Hmac.prototype.update
 native	node:crypto.KeyObject.prototype	constructor	node:crypto.KeyObject
 native	node:crypto.Sign.prototype	constructor	node:crypto.Sign
 native	node:crypto.Verify.prototype	constructor	node:crypto.Verify
@@ -5327,7 +5352,11 @@ native	node:http.STATUS_CODES	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:http.STATUS_CODES	toLocaleString	Object.prototype.toLocaleString
 native	node:http.STATUS_CODES	toString	Object.prototype.toString
 native	node:http.STATUS_CODES	valueOf	Object.prototype.valueOf
+native	node:http.Server.prototype	close	node:http.Server.prototype.close
+native	node:http.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
+native	node:http.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
 native	node:http.Server.prototype	constructor	node:http.Server
+native	node:http.Server.prototype	setTimeout	node:http.Server.prototype.setTimeout
 native	node:http.ServerResponse.prototype	_finish	node:http.ServerResponse.prototype._finish
 native	node:http.ServerResponse.prototype	_implicitHeader	node:http.ServerResponse.prototype._implicitHeader
 native	node:http.ServerResponse.prototype	assignSocket	node:http.ServerResponse.prototype.assignSocket
@@ -5815,8 +5844,13 @@ native	node:net.BlockList.prototype	check	node:net.BlockList.prototype.check
 native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
+native	node:net.Server.prototype	address	node:net.Server.prototype.address
+native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server
+native	node:net.Server.prototype	getConnections	node:net.Server.prototype.getConnections
 native	node:net.Server.prototype	listen	node:net.Server.prototype.listen
+native	node:net.Server.prototype	ref	node:net.Server.prototype.ref
+native	node:net.Server.prototype	unref	node:net.Server.prototype.unref
 native	node:net.Socket.prototype	constructor	node:net.Socket
 native	node:net.default	BlockList	node:net.BlockList
 native	node:net.default	Server	node:net.Server
@@ -6092,6 +6126,7 @@ native	node:process	threadCpuUsage	node:process.threadCpuUsage
 native	node:process	umask	node:process.umask
 native	node:process	unref	process.unref
 native	node:process	uptime	process.uptime
+native	node:process.NodeEnvironmentFlagsSet.prototype	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	node:process._events	__defineGetter__	Object.prototype.__defineGetter__
 native	node:process._events	__defineSetter__	Object.prototype.__defineSetter__
 native	node:process._events	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -6163,7 +6198,7 @@ native	node:process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
 native	node:process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	node:process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	node:process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
-native	node:process.allowedNodeEnvironmentFlags	has	Set.prototype.has
+native	node:process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	node:process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	node:process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
 native	node:process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
@@ -9347,6 +9382,7 @@ native	node:tty.WriteStream.prototype	getColorDepth	node:tty.WriteStream.prototy
 native	node:tty.WriteStream.prototype	getWindowSize	node:tty.WriteStream.prototype.getWindowSize
 native	node:tty.WriteStream.prototype	hasColors	node:tty.WriteStream.prototype.hasColors
 native	node:tty.WriteStream.prototype	moveCursor	node:tty.WriteStream.prototype.moveCursor
+native	node:tty.WriteStream.prototype	write	node:tty.WriteStream.prototype.write
 native	node:tty.default	ReadStream	node:tty.ReadStream
 native	node:tty.default	WriteStream	node:tty.WriteStream
 native	node:tty.default	__defineGetter__	Object.prototype.__defineGetter__
@@ -9913,19 +9949,30 @@ native	process	_tickCallback	process._tickCallback
 native	process	abort	process.abort
 native	process	addListener	process.addListener
 native	process	addUncaughtExceptionCaptureCallback	process.addUncaughtExceptionCaptureCallback
+native	process	availableMemory	node:process.availableMemory
 native	process	binding	process.binding
 native	process	chdir	process.chdir
+native	process	constrainedMemory	node:process.constrainedMemory
 native	process	constructor	Object
 native	process	cpuUsage	process.cpuUsage
 native	process	cwd	process.cwd
 native	process	dlopen	process.dlopen
+native	process	emitWarning	node:process.emitWarning
 native	process	eventNames	process.eventNames
 native	process	execve	process.execve
+native	process	exit	node:process.exit
 native	process	getActiveResourcesInfo	process.getActiveResourcesInfo
 native	process	getBuiltinModule	process.getBuiltinModule
 native	process	getMaxListeners	process.getMaxListeners
+native	process	getegid	node:process.getegid
+native	process	geteuid	node:process.geteuid
+native	process	getgid	node:process.getgid
+native	process	getgroups	node:process.getgroups
+native	process	getuid	node:process.getuid
 native	process	hasOwnProperty	Object.prototype.hasOwnProperty
+native	process	hasUncaughtExceptionCaptureCallback	node:process.hasUncaughtExceptionCaptureCallback
 native	process	hrtime	process.hrtime
+native	process	initgroups	node:process.initgroups
 native	process	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process	kill	process.kill
 native	process	listenerCount	process.listenerCount
@@ -9947,8 +9994,16 @@ native	process	removeListener	process.removeListener
 native	process	resourceUsage	process.resourceUsage
 native	process	setMaxListeners	process.setMaxListeners
 native	process	setSourceMapsEnabled	process.setSourceMapsEnabled
+native	process	setUncaughtExceptionCaptureCallback	node:process.setUncaughtExceptionCaptureCallback
+native	process	setegid	node:process.setegid
+native	process	seteuid	node:process.seteuid
+native	process	setgid	node:process.setgid
+native	process	setgroups	node:process.setgroups
+native	process	setuid	node:process.setuid
+native	process	threadCpuUsage	node:process.threadCpuUsage
 native	process	toLocaleString	Object.prototype.toLocaleString
 native	process	toString	Object.prototype.toString
+native	process	umask	node:process.umask
 native	process	unref	process.unref
 native	process	uptime	process.uptime
 native	process	valueOf	Object.prototype.valueOf
@@ -10023,7 +10078,7 @@ native	process.allowedNodeEnvironmentFlags	delete	Set.prototype.delete
 native	process.allowedNodeEnvironmentFlags	difference	Set.prototype.difference
 native	process.allowedNodeEnvironmentFlags	entries	Set.prototype.entries
 native	process.allowedNodeEnvironmentFlags	forEach	Set.prototype.forEach
-native	process.allowedNodeEnvironmentFlags	has	Set.prototype.has
+native	process.allowedNodeEnvironmentFlags	has	node:process.NodeEnvironmentFlagsSet.prototype.has
 native	process.allowedNodeEnvironmentFlags	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.allowedNodeEnvironmentFlags	intersection	Set.prototype.intersection
 native	process.allowedNodeEnvironmentFlags	isDisjointFrom	Set.prototype.isDisjointFrom
@@ -10430,29 +10485,47 @@ native	process.report	toLocaleString	Object.prototype.toLocaleString
 native	process.report	toString	Object.prototype.toString
 native	process.report	valueOf	Object.prototype.valueOf
 native	process.report	writeReport	process.report.writeReport
+native	process.stderr	@@asyncDispose	node:stream.Writable.prototype["@@asyncDispose"]
+native	process.stderr	@for:nodejs.rejection	node:stream.Writable.prototype["@runtime:nodejs.rejection"]
 native	process.stderr	__defineGetter__	Object.prototype.__defineGetter__
 native	process.stderr	__defineSetter__	Object.prototype.__defineSetter__
 native	process.stderr	__lookupGetter__	Object.prototype.__lookupGetter__
 native	process.stderr	__lookupSetter__	Object.prototype.__lookupSetter__
+native	process.stderr	_destroy	node:stream.Writable.prototype._destroy
+native	process.stderr	_undestroy	node:stream.Writable.prototype._undestroy
+native	process.stderr	_write	node:stream.Writable.prototype._write
 native	process.stderr	addListener	process.stderr.addListener
-native	process.stderr	constructor	Object
+native	process.stderr	constructor	node:stream.Writable
+native	process.stderr	cork	node:stream.Writable.prototype.cork
 native	process.stderr	destroy	process.stderr.destroy
 native	process.stderr	emit	process.stderr.emit
+native	process.stderr	end	node:stream.Writable.prototype.end
+native	process.stderr	eventNames	node:stream.Stream.prototype.eventNames
+native	process.stderr	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
 native	process.stderr	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.stderr	isPrototypeOf	Object.prototype.isPrototypeOf
+native	process.stderr	listenerCount	node:events.EventEmitter.prototype.listenerCount
+native	process.stderr	listeners	node:events.EventEmitter.prototype.listeners
 native	process.stderr	off	process.stderr.off
 native	process.stderr	on	process.stderr.on
 native	process.stderr	once	process.stderr.once
 native	process.stderr	pause	process.stderr.pause
+native	process.stderr	pipe	node:stream.Writable.prototype.pipe
+native	process.stderr	prependListener	node:events.EventEmitter.prototype.prependListener
+native	process.stderr	prependOnceListener	node:events.EventEmitter.prototype.prependOnceListener
 native	process.stderr	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	process.stderr	rawListeners	node:events.EventEmitter.prototype.rawListeners
 native	process.stderr	removeAllListeners	process.stderr.removeAllListeners
 native	process.stderr	removeListener	process.stderr.removeListener
 native	process.stderr	resume	process.stderr.resume
+native	process.stderr	setDefaultEncoding	node:stream.Writable.prototype.setDefaultEncoding
+native	process.stderr	setMaxListeners	node:events.EventEmitter.prototype.setMaxListeners
 native	process.stderr	toLocaleString	Object.prototype.toLocaleString
 native	process.stderr	toString	Object.prototype.toString
+native	process.stderr	uncork	node:stream.Writable.prototype.uncork
 native	process.stderr	unref	process.stderr.unref
 native	process.stderr	valueOf	Object.prototype.valueOf
-native	process.stderr	write	process.stderr.write
+native	process.stderr	write	process.stdio.<prototype>.write
 native	process.stdin	@@asyncIterator	process.stdin["@@asyncIterator"]
 native	process.stdin	__defineGetter__	Object.prototype.__defineGetter__
 native	process.stdin	__defineSetter__	Object.prototype.__defineSetter__
@@ -10463,12 +10536,15 @@ native	process.stdin	constructor	Object
 native	process.stdin	destroy	process.stdin.destroy
 native	process.stdin	emit	process.stdin.emit
 native	process.stdin	hasOwnProperty	Object.prototype.hasOwnProperty
+native	process.stdin	isPaused	process.stdin.isPaused
 native	process.stdin	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process.stdin	listeners	process.stdin.listeners
 native	process.stdin	off	process.stdin.off
 native	process.stdin	on	process.stdin.on
 native	process.stdin	once	process.stdin.once
 native	process.stdin	pause	process.stdin.pause
+native	process.stdin	prependListener	process.stdin.prependListener
+native	process.stdin	prependOnceListener	process.stdin.prependOnceListener
 native	process.stdin	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
 native	process.stdin	read	process.stdin.read
 native	process.stdin	ref	process.stdin.ref
@@ -10481,29 +10557,47 @@ native	process.stdin	toString	Object.prototype.toString
 native	process.stdin	unref	process.stdin.unref
 native	process.stdin	valueOf	Object.prototype.valueOf
 native	process.stdin	write	process.stdin.write
+native	process.stdout	@@asyncDispose	node:stream.Writable.prototype["@@asyncDispose"]
+native	process.stdout	@for:nodejs.rejection	node:stream.Writable.prototype["@runtime:nodejs.rejection"]
 native	process.stdout	__defineGetter__	Object.prototype.__defineGetter__
 native	process.stdout	__defineSetter__	Object.prototype.__defineSetter__
 native	process.stdout	__lookupGetter__	Object.prototype.__lookupGetter__
 native	process.stdout	__lookupSetter__	Object.prototype.__lookupSetter__
+native	process.stdout	_destroy	node:stream.Writable.prototype._destroy
+native	process.stdout	_undestroy	node:stream.Writable.prototype._undestroy
+native	process.stdout	_write	node:stream.Writable.prototype._write
 native	process.stdout	addListener	process.stdout.addListener
-native	process.stdout	constructor	Object
+native	process.stdout	constructor	node:stream.Writable
+native	process.stdout	cork	node:stream.Writable.prototype.cork
 native	process.stdout	destroy	process.stdout.destroy
 native	process.stdout	emit	process.stdout.emit
+native	process.stdout	end	node:stream.Writable.prototype.end
+native	process.stdout	eventNames	node:stream.Stream.prototype.eventNames
+native	process.stdout	getMaxListeners	node:events.EventEmitter.prototype.getMaxListeners
 native	process.stdout	hasOwnProperty	Object.prototype.hasOwnProperty
 native	process.stdout	isPrototypeOf	Object.prototype.isPrototypeOf
+native	process.stdout	listenerCount	node:events.EventEmitter.prototype.listenerCount
+native	process.stdout	listeners	node:events.EventEmitter.prototype.listeners
 native	process.stdout	off	process.stdout.off
 native	process.stdout	on	process.stdout.on
 native	process.stdout	once	process.stdout.once
 native	process.stdout	pause	process.stdout.pause
+native	process.stdout	pipe	node:stream.Writable.prototype.pipe
+native	process.stdout	prependListener	node:events.EventEmitter.prototype.prependListener
+native	process.stdout	prependOnceListener	node:events.EventEmitter.prototype.prependOnceListener
 native	process.stdout	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	process.stdout	rawListeners	node:events.EventEmitter.prototype.rawListeners
 native	process.stdout	removeAllListeners	process.stdout.removeAllListeners
 native	process.stdout	removeListener	process.stdout.removeListener
 native	process.stdout	resume	process.stdout.resume
+native	process.stdout	setDefaultEncoding	node:stream.Writable.prototype.setDefaultEncoding
+native	process.stdout	setMaxListeners	node:events.EventEmitter.prototype.setMaxListeners
 native	process.stdout	toLocaleString	Object.prototype.toLocaleString
 native	process.stdout	toString	Object.prototype.toString
+native	process.stdout	uncork	node:stream.Writable.prototype.uncork
 native	process.stdout	unref	process.stdout.unref
 native	process.stdout	valueOf	Object.prototype.valueOf
-native	process.stdout	write	process.stdout.write
+native	process.stdout	write	process.stdio.<prototype>.write
 native	process.versions	__defineGetter__	Object.prototype.__defineGetter__
 native	process.versions	__defineSetter__	Object.prototype.__defineSetter__
 native	process.versions	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -13000,28 +13094,39 @@ ns	process	allowedNodeEnvironmentFlags
 ns	process	arch
 ns	process	argv
 ns	process	argv0
+ns	process	availableMemory
 ns	process	binding
 ns	process	channel
 ns	process	chdir
 ns	process	config
 ns	process	connected
+ns	process	constrainedMemory
 ns	process	cpuUsage
 ns	process	cwd
 ns	process	debugPort
 ns	process	disconnect
 ns	process	dlopen
 ns	process	domain
+ns	process	emitWarning
 ns	process	env
 ns	process	eventNames
 ns	process	execArgv
 ns	process	execPath
 ns	process	execve
+ns	process	exit
 ns	process	features
 ns	process	finalization
 ns	process	getActiveResourcesInfo
 ns	process	getBuiltinModule
 ns	process	getMaxListeners
+ns	process	getegid
+ns	process	geteuid
+ns	process	getgid
+ns	process	getgroups
+ns	process	getuid
+ns	process	hasUncaughtExceptionCaptureCallback
 ns	process	hrtime
+ns	process	initgroups
 ns	process	kill
 ns	process	listenerCount
 ns	process	listeners
@@ -13032,6 +13137,7 @@ ns	process	off
 ns	process	on
 ns	process	once
 ns	process	openStdin
+ns	process	permission
 ns	process	pid
 ns	process	platform
 ns	process	ppid
@@ -13048,11 +13154,19 @@ ns	process	resourceUsage
 ns	process	send
 ns	process	setMaxListeners
 ns	process	setSourceMapsEnabled
+ns	process	setUncaughtExceptionCaptureCallback
+ns	process	setegid
+ns	process	seteuid
+ns	process	setgid
+ns	process	setgroups
+ns	process	setuid
 ns	process	sourceMapsEnabled
 ns	process	stderr
 ns	process	stdin
 ns	process	stdout
+ns	process	threadCpuUsage
 ns	process	title
+ns	process	umask
 ns	process	unref
 ns	process	uptime
 ns	process	version

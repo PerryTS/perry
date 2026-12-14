@@ -61,7 +61,7 @@
 use anyhow::Result;
 use perry_hir::{Expr, WithSetFallback};
 
-use crate::nanbox::{double_literal, i64_literal, POINTER_MASK_I64};
+use crate::nanbox::{double_literal, POINTER_MASK_I64};
 use crate::rooting;
 use crate::type_analysis::is_string_expr;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};

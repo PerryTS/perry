@@ -10,7 +10,6 @@ use crate::{
         global_this_tables::{self, BuiltinConstructorIdentity as Identity},
         host_objects::HostObjectResult,
     },
-    value::JSValue,
 };
 
 mod extras;
@@ -221,25 +220,31 @@ extern "C" fn call(
     let identity = global_this_tables::constructor_identity(function.get_nanbox_f64())
         .expect("Error call requires its immutable constructor declaration");
     let kind = identity_kind(identity).expect("Error call declaration kind");
-    let message = arguments
-        .first()
-        .map_or_else(undefined, |arg| arg.get_nanbox_f64());
-    if !crate::gc::host_active() {
-        // Keep the existing standalone declaration-call algorithm unchanged.
-        return boxed(crate::error::js_error_new_kind_from_value(kind, message));
-    }
+    let arg = |index: usize| {
+        arguments
+            .get(index)
+            .map_or_else(undefined, |arg| arg.get_nanbox_f64())
+    };
+    let standalone = !crate::gc::host_active();
     if kind == crate::error::ERROR_KIND_AGGREGATE_ERROR {
+        if standalone {
+            return boxed(crate::error::js_aggregateerror_new_full(
+                arg(0),
+                arg(1),
+                arg(2),
+            ));
+        }
         let arguments: Vec<f64> = arguments.iter().map(|arg| arg.get_nanbox_f64()).collect();
         return extras::construct_aggregate_args(function.get_nanbox_f64(), &arguments);
     }
-    construct(
-        kind,
-        function.get_nanbox_f64(),
-        message,
-        arguments
-            .get(1)
-            .map_or_else(undefined, |arg| arg.get_nanbox_f64()),
-    )
+    if standalone {
+        return boxed(crate::error::js_error_new_kind_with_options_from_value(
+            kind,
+            arg(0),
+            arg(1),
+        ));
+    }
+    construct(kind, function.get_nanbox_f64(), arg(0), arg(1))
 }
 
 pub(crate) const fn call_info() -> *const JsFunctionInfo {
@@ -264,9 +269,10 @@ extern "C" fn to_string_method(_closure: *const ClosureHeader, this: JsThis) -> 
     } else {
         to_string(message.get_nanbox_f64())
     });
-    let length = |value: f64| {
-        crate::string::js_string_length(JSValue::from_bits(value.to_bits()).as_string_ptr())
-    };
+    // `name` and `message` may be inline (SSO) strings, which have no
+    // StringHeader: measure them through the SSO-aware byte view.
+    let length =
+        |value: f64| crate::string::with_string_value_bytes(value, |b| b.len()).unwrap_or(0);
     if length(name.get_nanbox_f64()) == 0 {
         return message.get_nanbox_f64();
     }
@@ -408,11 +414,11 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
         let prototype = scope.root_nanbox_u64(error_prototype);
         let constructor =
             scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
-        crate::closure::closure_set_static_prototype(
-            constructor.get_raw_mut_ptr::<ClosureHeader>() as usize,
-            parent.get_nanbox_u64(),
-        );
-        let value = scope.root_nanbox_f64(boxed(constructor.get_raw_mut_ptr::<ClosureHeader>()));
+        constructor.with_mut_ptr(|raw: *mut ClosureHeader| {
+            crate::closure::closure_set_static_prototype(raw as usize, parent.get_nanbox_u64())
+        });
+        let value =
+            scope.root_nanbox_f64(constructor.with_mut_ptr(|raw: *mut ClosureHeader| boxed(raw)));
         let name = scope.root_nanbox_f64(text(identity.name()));
         define_data(
             value.get_nanbox_u64(),
@@ -487,4 +493,87 @@ pub extern "C" fn perry_host_error_constructor_new_v1(
         }
         value.get_nanbox_f64()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standalone_call_preserves_cause_for_all_error_kinds() {
+        let _lock = crate::gc::global_side_table_test_lock();
+        let _no_move = crate::gc::GcSuppressScope::new();
+        assert!(!crate::gc::host_active());
+        let scope = RuntimeHandleScope::new();
+
+        let kinds = [
+            (Identity::Error, crate::error::ERROR_KIND_ERROR),
+            (Identity::TypeError, crate::error::ERROR_KIND_TYPE_ERROR),
+            (Identity::RangeError, crate::error::ERROR_KIND_RANGE_ERROR),
+            (
+                Identity::ReferenceError,
+                crate::error::ERROR_KIND_REFERENCE_ERROR,
+            ),
+            (Identity::SyntaxError, crate::error::ERROR_KIND_SYNTAX_ERROR),
+            (Identity::EvalError, crate::error::ERROR_KIND_EVAL_ERROR),
+            (Identity::URIError, crate::error::ERROR_KIND_URI_ERROR),
+        ];
+
+        let opts_with_cause = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
+        let cause_key = scope.root_nanbox_f64(text("cause"));
+        // [[Set]] by value: "cause" is short enough to be an inline string,
+        // which has no header to mask out.
+        crate::object::property_ops::reflect::js_reflect_set(
+            opts_with_cause.get_nanbox_f64(),
+            cause_key.get_nanbox_f64(),
+            42.0,
+            opts_with_cause.get_nanbox_f64(),
+        );
+
+        let opts_empty = scope.root_nanbox_f64(boxed(crate::object::js_object_alloc(0, 0)));
+        let msg = scope.root_nanbox_f64(text("m"));
+
+        for (identity, expected_kind) in kinds {
+            let ctor =
+                scope.root_raw_mut_ptr(global_this_tables::alloc_builtin_constructor(identity));
+
+            let args = [msg.get_nanbox_f64(), opts_with_cause.get_nanbox_f64()];
+            let result = ctor.with_mut_ptr(|raw: *mut ClosureHeader| {
+                call(
+                    raw,
+                    JsThis::from_f64(undefined()),
+                    args.as_ptr(),
+                    args.len(),
+                )
+            });
+            let err =
+                (result.to_bits() & crate::value::POINTER_MASK) as *mut crate::error::ErrorHeader;
+            unsafe {
+                assert_eq!((*err).error_kind, expected_kind);
+                assert!(
+                    crate::error::js_error_has_builtin_own_property(err, "cause"),
+                    "{:?} call without host must preserve options.cause",
+                    identity
+                );
+                assert_eq!((*err).cause.to_bits(), 42.0_f64.to_bits());
+            }
+
+            let args_empty = [msg.get_nanbox_f64(), opts_empty.get_nanbox_f64()];
+            let result_empty = ctor.with_mut_ptr(|raw: *mut ClosureHeader| {
+                call(
+                    raw,
+                    JsThis::from_f64(undefined()),
+                    args_empty.as_ptr(),
+                    args_empty.len(),
+                )
+            });
+            let err_empty = (result_empty.to_bits() & crate::value::POINTER_MASK)
+                as *mut crate::error::ErrorHeader;
+            unsafe {
+                assert!(!crate::error::js_error_has_builtin_own_property(
+                    err_empty, "cause"
+                ));
+            }
+        }
+    }
 }

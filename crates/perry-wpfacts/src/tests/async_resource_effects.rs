@@ -151,7 +151,9 @@ fn ids_are_numbers_and_emit_destroy_returns_this() {
     for key in ["q1", "q2"] {
         let s = site(&pf, key);
         assert!(
-            !s.top && s.receiver_values.is_empty() && s.receiver_prims & !(prim::NUM | prim::UNDEF) == 0,
+            !s.top
+                && s.receiver_values.is_empty()
+                && s.receiver_prims & !(prim::NUM | prim::UNDEF) == 0,
             ".{key}: {s:?}\n{}",
             pf.dump_text()
         );
@@ -174,7 +176,11 @@ fn own_run_in_async_scope_store_is_honored() {
     "#,
     );
     let s = site(&pf, "q");
-    assert!(s.receivers.iter().any(|r| r.ends_with(":X")), "{s:?}\n{}", pf.dump_text());
+    assert!(
+        s.receivers.iter().any(|r| r.ends_with(":X")),
+        "{s:?}\n{}",
+        pf.dump_text()
+    );
 }
 
 /// A program that stores onto the resource from code a hook may run: what
@@ -215,7 +221,11 @@ fn create_hook_reachable_makes_resources_escape() {
     for order in [true, false] {
         let hook = r#"require("async_hooks").createHook({ init(id: any, type: any, tid: any, res: any) { res.foo = { z1: 1 }; } }).enable();"#;
         let make = r#"const r: any = new (require("async_hooks").AsyncResource)("t"); console.log(r.foo.z1);"#;
-        let src = if order { format!("{hook}\n{make}") } else { format!("{make}\n{hook}") };
+        let src = if order {
+            format!("{hook}\n{make}")
+        } else {
+            format!("{make}\n{hook}")
+        };
         escapes(&facts(&src));
     }
 }
@@ -234,4 +244,33 @@ fn without_hooks_the_resource_stays_known() {
     "#,
     );
     assert!(only(site(&pf, "z1"), ":F"), "{}", pf.dump_text());
+}
+
+/// A program class that is only NAMED `AsyncResource` (undici's stub, a
+/// local class expression) is an ordinary parent: a subclass instance
+/// inherits its methods, so the inherited call resolves to the program
+/// method and its result is that method's return value. Before, the parent
+/// was taken for node's native class by its name alone (native_extends), so
+/// the program class was not the parent and the inherited call was ⊤.
+#[test]
+fn program_class_named_async_resource_is_an_ordinary_parent() {
+    for parent in [
+        "class AsyncResource { tag: string; constructor(t: string) { this.tag = t; } make(): any { return new R(); } }",
+        "const AsyncResource = class { tag: string; constructor(t: string) { this.tag = t; } make(): any { return new R(); } };",
+    ] {
+        let pf = facts(&format!(
+            r#"
+            class R {{ q = 4; }}
+            {parent}
+            class Handler extends AsyncResource {{ constructor() {{ super("h"); }} }}
+            function probe(x: any) {{ return x.q; }}
+            const h: any = new Handler();
+            console.log(probe(h.make()));
+        "#
+        ));
+        let call = site(&pf, "make");
+        assert!(only(call, ":Handler"), "{parent} .make: {call:?}\n{}", pf.dump_text());
+        let read = site(&pf, "q");
+        assert!(only(read, ":R"), "{parent} .q: {read:?}\n{}", pf.dump_text());
+    }
 }

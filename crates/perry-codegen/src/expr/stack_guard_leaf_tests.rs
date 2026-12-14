@@ -32,6 +32,7 @@ fn call(id: u32) -> Expr {
         args: Vec::new(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -125,6 +126,7 @@ fn a_call_on_one_branch_moves_the_check_in_front_of_its_block() {
         args: vec![Expr::Bool(true)],
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })];
     m.init_kind = ModuleInitKind::Eager;
     let ir = String::from_utf8(compile_module(&m, guarded_opts()).unwrap()).unwrap();

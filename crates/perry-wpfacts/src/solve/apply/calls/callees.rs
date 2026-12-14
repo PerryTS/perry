@@ -34,6 +34,11 @@ impl Model {
                         self.builtin_callee.insert(n);
                         let sites = self.callee_sites.get(&n).cloned().unwrap_or_default();
                         for (call, origin) in sites {
+                            // R-TOP-ARM: no native model at a call whose
+                            // callee holds ⊤.
+                            if self.top_arm_skips(n, t, call) {
+                                continue;
+                            }
                             self.call_tok(call, t, Some(origin));
                         }
                     }
@@ -119,6 +124,7 @@ impl Model {
                         TokKind::Func(f, _) => {
                             let tm = self.fn_inst_template(f);
                             let inst = self.tok(TokKind::Obj(tm, NO_CTX));
+                            self.fn_inst_proto_from(t, inst);
                             self.mark_hard(inst, Hard::E11ReflectConstruct, reason);
                         }
                         _ => {}

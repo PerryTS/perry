@@ -3,6 +3,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -67,6 +70,8 @@ fn compile(dir: &std::path::Path, spill_threshold: &str) -> (PathBuf, String) {
         .arg("--no-auto-optimize")
         // Every execution arm enables GC verifiers; select their runtime at link time.
         .env("PERRY_GC_INSTRUMENTS", "1")
+        // The evacuation verifier is compiled in only if a GC diagnostics knob is on WHILE COMPILING.
+        .envs(gc_verify::COMPILE_ENV)
         .env("PERRY_SAVE_LL", &ir)
         .env("PERRY_ROOT_SPILL_RELOCATIONS", spill_threshold)
         .output()
@@ -114,8 +119,10 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
 
     arms.extend([
         vec![("PERRY_GC_FORCE_EVACUATE", "1")],
+        // Scheduled collections (the seed implies forced evacuation) with both verifiers.
         vec![
-            ("PERRY_GC_FORCE_EVACUATE", "1"),
+            ("PERRY_GC_SCHEDULE_SEED", "1"),
+            ("PERRY_GC_SCHEDULE_RATE", "1"),
             ("PERRY_GC_VERIFY_EVACUATION", "1"),
             ("PERRY_GC_VERIFY_MARK", "1"),
         ],
@@ -135,6 +142,10 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
         for (k, v) in arm {
             cmd.env(k, v);
         }
+        let verified = arm.contains(&gc_verify::COMPILE_ENV[0]);
+        if verified {
+            cmd.envs(gc_verify::RUN_ENV);
+        }
         let run = cmd.output().expect("run compiled binary");
         let arm_label = if arm.is_empty() {
             format!("{label}/default")
@@ -153,6 +164,9 @@ fn run_arms(binary: &std::path::Path, dir: &std::path::Path, label: &str) -> Str
             run.status.code(),
             String::from_utf8_lossy(&run.stderr),
         );
+        if verified {
+            gc_verify::assert_output_verified(&run, &arm_label);
+        }
         let stdout = String::from_utf8_lossy(&run.stdout).into_owned();
         match &first {
             None => first = Some(stdout),

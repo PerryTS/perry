@@ -20,7 +20,7 @@ pub(crate) use proto_chain::{
     array_custom_prototype, array_holes_are_absent, array_spec_get, array_spec_has_index,
 };
 use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
-pub(crate) use read_cold::perry_array_read_cold_shared;
+pub(crate) use read_cold::{cteval_read_runs_no_code, perry_array_read_cold_shared};
 
 const MAX_DENSE_ARRAY_GROW_LENGTH: u32 = 1_000_000;
 
@@ -74,7 +74,10 @@ pub(crate) fn object_prototype_has_index_flag() -> bool {
 /// the array element-write paths; cheap (two relaxed atomic loads + compare).
 #[inline]
 pub(crate) fn note_array_index_write(arr: usize) {
-    if arr != 0 && arr == array_prototype_addr() && !ARRAY_PROTO_HAS_INDEX.load(Ordering::Relaxed) {
+    if arr != 0
+        && arr == array_prototype_addr_if_resolved()
+        && !ARRAY_PROTO_HAS_INDEX.load(Ordering::Relaxed)
+    {
         // DEC 250 (i): the program never adds an index to %Array.prototype%.
         crate::object::builtin_proto::refuse_index_add(
             crate::object::builtin_proto::BuiltinProto::Array,
@@ -283,6 +286,7 @@ crate::entry_contracts::kind_entry! {
     }
 }
 
+crate::cteval!(pure);
 /// Perry-GC leaf half of `.length` (#11522): the plain-array fast lane, or
 /// `-1` for every receiver it cannot serve.
 ///
@@ -300,10 +304,32 @@ pub extern "C" fn js_array_length_leaf(arr: *const ArrayHeader) -> i64 {
     }
 }
 
+/// R-LEN-FWD: `value.length` for an Array value, also one whose binding still
+/// names the stub its storage left when it grew (#233). An Array's `length`
+/// is an own data property (ECMA-262 10.4.2) that no accessor or prototype
+/// shadows, so it is the live head's header length. The head comes from the
+/// shared resolver (`clean_arr_ptr`, which follows the forwarding chain);
+/// `None` for any other value, or a head the plain lane cannot serve (a
+/// sparse length past its store), which keeps the generic `Get`.
+pub(crate) fn array_value_length(value: f64) -> Option<f64> {
+    let bits = value.to_bits();
+    let header = crate::value::addr_class::pointer_value_header(bits)?;
+    if crate::gc_type_is_not_array!(header.obj_type) {
+        return None;
+    }
+    let live = clean_arr_ptr(bits as *const ArrayHeader);
+    if live.is_null() {
+        return None;
+    }
+    let tagged = live as u64 | crate::value::POINTER_TAG;
+    array_length_fast_lane(tagged as *const ArrayHeader).map(f64::from)
+}
+
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
 static KEEP_ARRAY_LENGTH_LEAF: extern "C" fn(*const ArrayHeader) -> i64 = js_array_length_leaf;
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_length(arr: *const ArrayHeader) -> u32 {
     // Fast lane: a live plain array on an arena page. The proxy, Set/Map,
@@ -1185,7 +1211,7 @@ pub(crate) unsafe fn try_strict_dense_number_store(
     // object type — so the obj_type test above already answered both. Only
     // `Array.prototype` itself still needs the address compare: an index
     // write there must flip `ARRAY_PROTO_HAS_INDEX` on the slow path.
-    if raw == array_prototype_addr() {
+    if raw == array_prototype_addr_if_resolved() {
         return None;
     }
     // The raw-f64 layouts store the canonical double (what the general path's
@@ -1287,7 +1313,7 @@ pub(crate) unsafe fn try_strict_dense_pointer_overwrite(
     if old_bits & crate::value::TAG_MASK != crate::value::POINTER_TAG {
         return None;
     }
-    if raw == array_prototype_addr() {
+    if raw == array_prototype_addr_if_resolved() {
         return None;
     }
     // GC_STORE_AUDIT(BARRIERED): the resolved store performs the layout note

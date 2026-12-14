@@ -112,6 +112,7 @@ fn const_literal_length_local_routes_float64array_helper_to_raw_specialized_entr
             args: vec![Expr::LocalGet(2), Expr::LocalGet(1)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
 

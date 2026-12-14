@@ -27,6 +27,9 @@
 //! Installed onto each per-kind typed-array `.prototype` by
 //! `global_this::populate_builtin_prototype_methods`.
 
+// CTEVAL: filling the receiver view is a value of its operands.
+crate::cteval!(pure: %TypedArray%.prototype.fill);
+
 use super::*;
 
 enum TypedArrayProtoReceiver {
@@ -82,7 +85,7 @@ enum TypedArrayProtoReceiver {
 /// these are not the shared no-op thunk, a `.call`/`.apply` on the value flows
 /// through the normal closure-dispatch path straight into the thunk, where the
 /// brand check runs.
-pub(super) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
+pub(crate) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
     // `TYPED_ARRAY_PROTO_METHODS` is in node's own-key order (`Reflect.ownKeys`).
     use super::global_this::install_proto_method as ipm;
     for &(name, arity) in TYPED_ARRAY_PROTO_METHODS {
@@ -350,12 +353,29 @@ unsafe fn uint8_set(addr: usize, index: usize, value: u8) {
     );
 }
 
-unsafe fn uint8_alloc_like(source_addr: usize, len: usize) -> *mut crate::buffer::BufferHeader {
+/// The species default for `map` and `filter`: a `Buffer` stays a `Buffer`.
+unsafe fn uint8_alloc_keep_brand(
+    source_addr: usize,
+    len: usize,
+) -> *mut crate::buffer::BufferHeader {
     let brand = if crate::buffer::is_uint8array_buffer(source_addr) {
         crate::buffer::bytes::Brand::Uint8Array
     } else {
         crate::buffer::bytes::Brand::Buffer
     };
+    uint8_alloc(brand, len)
+}
+
+/// TypedArrayCreateSameType (`with`, `toReversed`, `toSorted`) builds the
+/// intrinsic `Uint8Array`, even from a `Buffer` receiver (#16110).
+unsafe fn uint8_alloc_same_type(len: usize) -> *mut crate::buffer::BufferHeader {
+    uint8_alloc(crate::buffer::bytes::Brand::Uint8Array, len)
+}
+
+unsafe fn uint8_alloc(
+    brand: crate::buffer::bytes::Brand,
+    len: usize,
+) -> *mut crate::buffer::BufferHeader {
     let (value, pin) =
         crate::buffer::bytes::new_bytes(brand, len, crate::buffer::bytes::Init::Uninit);
     drop(pin);
@@ -433,7 +453,7 @@ unsafe fn uint8_species_slice(
 
 unsafe fn uint8_copy_to_new(source_addr: usize) -> *mut crate::buffer::BufferHeader {
     let len = uint8_len(source_addr);
-    let out = uint8_alloc_like(source_addr, len);
+    let out = uint8_alloc_same_type(len);
     for i in 0..len {
         uint8_set(out as usize, i, uint8_get(source_addr, i));
     }
@@ -450,20 +470,17 @@ fn string_value(value: *mut crate::string::StringHeader) -> f64 {
     f64::from_bits(crate::value::JSValue::string_ptr(value).bits())
 }
 
-unsafe fn uint8_materialize_array(addr: usize) -> *mut crate::array::ArrayHeader {
-    crate::buffer::buffer_to_array(addr as *const crate::buffer::BufferHeader)
-}
-
+/// `values` / `keys` / `entries` of a `Uint8Array` byte cell: an Array
+/// Iterator over the cell itself, read live at each step
+/// (`array::typed_view_iter`), not over a copy of its bytes.
 unsafe fn uint8_iterator(addr: usize, method: &str) -> f64 {
-    let arr = uint8_materialize_array(addr);
-    let iter = match method {
-        "keys" => crate::array::js_array_keys_iter_obj(arr as *const crate::array::ArrayHeader),
-        "entries" => {
-            crate::array::js_array_entries_iter_obj(arr as *const crate::array::ArrayHeader)
-        }
-        _ => crate::array::js_array_values_iter_obj(arr as *const crate::array::ArrayHeader),
+    let cell = crate::value::js_nanbox_pointer(addr as i64);
+    let which = match method {
+        "keys" => 1,
+        "entries" => 2,
+        _ => 0,
     };
-    pointer_value(iter as usize)
+    crate::array::typed_view_iter(cell, which)
 }
 
 fn uint8_at_index(args: &[f64], len: usize) -> Option<usize> {
@@ -911,6 +928,15 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
     method: &str,
     args: &[f64],
 ) -> Option<f64> {
+    crate::typedarray_hook_slots::uint8_dispatch()(addr, method, args)
+}
+
+/// The body of [`dispatch_uint8_buffer_method`], reached through its install.
+pub(crate) unsafe fn dispatch_installed_uint8_method(
+    addr: usize,
+    method: &str,
+    args: &[f64],
+) -> Option<f64> {
     let len = uint8_len(addr);
     // Root the receiver for the whole dispatch. Its ADDRESS is then taken from
     // the root once per arm — after the callback validation, before the loop —
@@ -992,12 +1018,13 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 }
                 return Some(made.get_nanbox_f64());
             }
-            // `uint8_alloc_like` allocates, so the receiver read is
+            // `uint8_alloc_keep_brand` allocates, so the receiver read is
             // sequenced AFTER it.
             // Keep the fresh output live while the callback can run a full
             // mark-sweep. Unlike a copying minor, the full collector can
             // reclaim an old-arena Buffer that exists only in a Rust local.
-            let out = RootedUint8Buffer::new(&scope, uint8_alloc_like(recv.live().0, len) as usize);
+            let out =
+                RootedUint8Buffer::new(&scope, uint8_alloc_keep_brand(recv.live().0, len) as usize);
             let (addr, receiver) = recv.live();
             let out_addr = out.live().0;
             for i in 0..len {
@@ -1037,7 +1064,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
                 }
                 return Some(made.get_nanbox_f64());
             }
-            let out = uint8_alloc_like(recv.live().0, kept.len());
+            let out = uint8_alloc_keep_brand(recv.live().0, kept.len());
             for (i, value) in kept.into_iter().enumerate() {
                 uint8_set(out as usize, i, value);
             }
@@ -1228,7 +1255,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
             }
         }
         "toReversed" => {
-            let out = uint8_alloc_like(recv.live().0, len);
+            let out = uint8_alloc_same_type(len);
             let (addr, _) = recv.live();
             for i in 0..len {
                 uint8_set(out as usize, i, uint8_get(addr, len - 1 - i));
@@ -1244,7 +1271,7 @@ pub(crate) unsafe fn dispatch_uint8_buffer_method(
             let Some(index) = index.filter(|&i| i < uint8_len(recv.live().0)) else {
                 crate::typedarray_hook_slots::throw_range_error(b"Invalid typed array index");
             };
-            let out = uint8_alloc_like(recv.live().0, len);
+            let out = uint8_alloc_same_type(len);
             let (addr, _) = recv.live();
             let live_len = uint8_len(addr);
             for i in 0..len {

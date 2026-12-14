@@ -63,7 +63,9 @@ pub(crate) fn expression_has_numeric_length(ctx: &FnCtx<'_>, object: &Expr) -> b
                 }
                 _ => false,
             };
-            proven || (!ctx.wpfacts_off && ctx.wpfacts.length_number_inputs.contains(id))
+            proven
+                || crate::codegen::arguments::local_length_is_argument_count(ctx, *id)
+                || (!ctx.wpfacts_off && ctx.wpfacts.length_number_inputs.contains(id))
         }
         _ => false,
     }

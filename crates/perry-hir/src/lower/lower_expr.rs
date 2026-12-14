@@ -235,8 +235,13 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
             if let Some(image) = enum_image::lower_enum_image(ctx, call)? {
                 return Ok(image);
             }
-            let call = expr_call::lower_call(ctx, call)?;
-            Ok(crate::lower_decl::guard_shared_first_static_call(ctx, call))
+            let mut lowered = expr_call::lower_call(ctx, call)?;
+            if let ast::Callee::Expr(callee) = &call.callee {
+                super::call_site_text::attach_callee_text(callee, &mut lowered);
+            }
+            Ok(crate::lower_decl::guard_shared_first_static_call(
+                ctx, lowered,
+            ))
         }
         ast::Expr::Member(member) => {
             let read = expr_member::lower_member(ctx, member)?;
@@ -345,7 +350,8 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
             Ok(Expr::This)
         }
         ast::Expr::New(new_expr) => {
-            let construct = expr_new::lower_new(ctx, new_expr)?;
+            let mut construct = expr_new::lower_new(ctx, new_expr)?;
+            super::call_site_text::attach_callee_text(&new_expr.callee, &mut construct);
             Ok(crate::lower_decl::guard_shared_first_new(ctx, construct))
         }
         ast::Expr::Arrow(arrow) => expr_function::lower_arrow(ctx, arrow),
@@ -354,7 +360,13 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         ast::Expr::SuperProp(super_prop) => expr_misc::lower_super_prop(ctx, super_prop),
         ast::Expr::Update(update) => expr_misc::lower_update(ctx, update),
         ast::Expr::Tpl(tpl) => expr_misc::lower_tpl(ctx, tpl),
-        ast::Expr::OptChain(opt_chain) => lower_opt_chain_expr(ctx, opt_chain),
+        ast::Expr::OptChain(opt_chain) => {
+            let mut lowered = lower_opt_chain_expr(ctx, opt_chain)?;
+            if let ast::OptChainBase::Call(call) = opt_chain.base.as_ref() {
+                super::call_site_text::attach_callee_text(&call.callee, &mut lowered);
+            }
+            Ok(lowered)
+        }
         ast::Expr::TsAs(ts_as) => {
             // TypeScript 'as' type assertion - at runtime, just evaluate the expression
             // The type assertion is compile-time only
@@ -496,6 +508,7 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
                 args: call_args,
                 type_args: vec![],
                 byte_offset: tagged.span.lo.0,
+                callee_text: None,
             })
         }
         // Class expression used as a value (not in `new` context) —

@@ -90,6 +90,7 @@ pub(super) fn try_module_class_static(
                                 args: call_args,
                                 type_args: Vec::new(),
                                 byte_offset: crate::lower::call_token(call),
+                                callee_text: None,
                             }));
                         }
                         // Unimplemented-API gate (#463) for the chained
@@ -99,49 +100,14 @@ pub(super) fn try_module_class_static(
                         // `NativeMethodCall` without recursing through
                         // lower_member. Without this, `crypto.subtle.encrypt(...)`
                         // built cleanly and silently returned undefined.
-                        if perry_api_manifest::module_has_any_entries(module_name)
-                            && perry_api_manifest::module_has_symbol(module_name, class_name)
-                                .is_none()
-                        {
-                            // #925: append a replacement hint if
-                            // we have one for this exact shape.
-                            let hint = super::super::unimpl_hints::module_member_hint(
-                                module_name,
+                        if perry_api_manifest::module_lacks_member(module_name, class_name) {
+                            let module_name = module_name.to_string();
+                            return Ok(Ok(super::super::unimpl_hints::gate_unimplemented_member(
+                                ctx,
+                                &module_name,
                                 class_name,
-                            )
-                            .map(|h| format!(" {h}"))
-                            .unwrap_or_default();
-                            let msg = format!(
-                                "`{}.{}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
-                                 or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){}",
-                                module_name, class_name, hint,
-                            );
-                            // #5245: default → throw-on-reach + notice; strict →
-                            // hard #463 refusal. #2309 tree-shake handled inside.
-                            let api = format!("{module_name}.{class_name}");
-                            let location = crate::eval_classifier::location_string(
-                                &ctx.source_file_path,
-                                outer_member.span.lo.0,
-                            );
-                            match crate::check_unimplemented_api(
-                                &msg,
-                                &api,
-                                &location,
-                                outer_member.span.lo.0,
-                            ) {
-                                crate::UnimplementedDecision::Refuse => {
-                                    crate::lower_bail!(outer_member.span, "{}", msg);
-                                }
-                                crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
-                                    return Ok(Ok(
-                                        super::super::const_fold_fn::synth_deferred_throw_value(
-                                            ctx,
-                                            &runtime_msg,
-                                            outer_member.span,
-                                        )?,
-                                    ));
-                                }
-                            }
+                                outer_member.span,
+                            )?));
                         }
                         // Preserve genuine native fast paths, including module-wide
                         // entries: codegen accepts class_filter: None for any class.
@@ -202,30 +168,21 @@ pub(super) fn try_module_class_static(
                                     let arg = args.into_iter().next().unwrap();
                                     return Ok(Ok(Expr::ProcessStdinSetRawMode(Box::new(arg))));
                                 }
-                                // `once` lowers here too. Without it, only
-                                // `on`/`addListener` reached readline's stdin
-                                // listener registry and `process.stdin.once(…)`
-                                // fell through to the generic member-call path,
-                                // which never registers with the fd-0 reader —
-                                // so the callback simply never fired.
-                                //
-                                // That is not a corner case: Claude Code's `-p`
-                                // stdin reader awaits
-                                // `race(stdin.once("end"), timeout(3000))`, so
-                                // with `once` dropped the `end` half could never
-                                // win. The race fell through to the timeout, and
-                                // because that timer is unref'd nothing kept the
-                                // loop alive — `echo hi | claude -p …` exited 0
-                                // having printed NOTHING (node prints the result).
-                                //
-                                // One-shot semantics are handled downstream by
-                                // the pump, which takes the `end` listener list
-                                // when it fires; `data`/`readable` listeners
-                                // registered via `once` are a documented
-                                // residual (they behave like `on`) — the streams
-                                // that matter here are EOF-driven.
-                                ("stdin", "on") | ("stdin", "addListener") | ("stdin", "once")
-                                    if args.len() >= 2 =>
+                                // `once` lowers here too for `end`/`close`.
+                                // Claude Code's `-p` stdin reader awaits
+                                // `race(stdin.once("end"), timeout(3000))`;
+                                // the pump takes the `end` list when it
+                                // fires, which makes it one-shot. Any other
+                                // literal `once` takes the generic member
+                                // call to the stdin object's `once`, which
+                                // registers a one-shot listener.
+                                ("stdin", method @ ("on" | "addListener" | "once"))
+                                    if args.len() >= 2
+                                        && (method != "once"
+                                            || matches!(
+                                                &args[0],
+                                                Expr::String(e) if e == "end" || e == "close"
+                                            )) =>
                                 {
                                     let mut iter = args.into_iter();
                                     let event = iter.next().unwrap();

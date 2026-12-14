@@ -63,12 +63,14 @@ pub(crate) fn stand_in_proto_value(m: &mut Model, t: Tok, dst: NodeId) {
         // A namespace whose [[Prototype]] the model does not describe
         // (`members::NsProto::Unknown`): a native prototype of its own.
         // STDOUT-CHAIN: `process.stdout` / `process.stderr` is the realm
-        // birth on %Object.prototype% (the `ObjectProto` the seed gives) or
-        // the TTY layout, whose [[Prototype]] is the declared
+        // birth on the declared `process.stdio.<prototype>` or the TTY
+        // layout, whose [[Prototype]] is the declared
         // `node:tty.WriteStream.prototype` (`members::stdio_layouts`).
         TokKind::Builtin(BuiltinNs::Stdout | BuiltinNs::Stderr) if members::stdout_chain() => {
-            let p = native_proto(m, members::TTY_WRITE_PROTO);
-            m.add_tok(dst, p);
+            for name in [members::STDIO_PROTO, members::TTY_WRITE_PROTO] {
+                let p = native_proto(m, name);
+                m.add_tok(dst, p);
+            }
         }
         TokKind::Builtin(ns)
             if matches!(
@@ -192,11 +194,18 @@ pub(crate) fn declared_proto(m: &mut Model, p: Tok) -> Result<Option<Tok>, ()> {
     let TokKind::NativeProto(n, _) = &m.toks[p as usize] else {
         return Err(());
     };
+    let is_proto = |e: &&perry_hir::realm_manifest::RealmEntry| {
+        e.kind == perry_hir::realm_manifest::RealmKind::Prototype
+    };
+    // An exact prototype name (`node:tty.WriteStream.prototype`,
+    // `process.stdio.<prototype>`) first, then a constructor's `.prototype`.
     let e = match n.starts_with('%') {
         true => members::realm_entry(n),
-        false => members::realm_entry(&format!("{n}.prototype")),
+        false => members::realm_entry(n)
+            .filter(is_proto)
+            .or_else(|| members::realm_entry(&format!("{n}.prototype"))),
     };
-    match e.filter(|e| e.kind == perry_hir::realm_manifest::RealmKind::Prototype) {
+    match e.filter(is_proto) {
         Some(e) => Ok(e.proto.map(|q| loads::realm_proto_tok(m, q))),
         None => Err(()),
     }

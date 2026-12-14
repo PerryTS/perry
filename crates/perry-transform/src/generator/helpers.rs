@@ -200,6 +200,7 @@ pub fn wrap_in_promise_resolve(value: Expr, byte_offset: u32) -> Expr {
         args: vec![value],
         type_args: vec![],
         byte_offset,
+        callee_text: None,
     }
 }
 

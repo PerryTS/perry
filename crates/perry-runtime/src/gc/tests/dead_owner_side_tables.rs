@@ -312,7 +312,7 @@ fn tenured_owner_still_in_the_nursery_is_pruned_on_a_minor() {
     }
 
     // The fan-out a non-copying minor runs after its trace.
-    crate::gc::dead_owner::prune_dead_owner_side_tables_post_trace(false, false);
+    crate::gc::dead_owner::prune_dead_owner_side_tables_post_trace(false, false, false);
 
     let dead_kept = crate::array::test_element_shape_record_exists(dead);
     let marked_kept = crate::array::test_element_shape_record_exists(marked);
@@ -1021,4 +1021,62 @@ fn a_property_atom_is_born_old_and_only_a_full_prunes_it() {
         crate::string::atom_lookup(text, hash).is_none(),
         "a full reclaims an unreferenced atom and prunes its entry"
     );
+}
+
+/// SEEDLINK S1, gc condition 2: a run-time atom interned into IMAGE storage
+/// (the first agent's driver-laid slot array) is weak exactly as in heap
+/// storage: a full reclaims it and prunes its entry, the table stays in the
+/// image, and every other entry (image strings) is still found. Returns
+/// (entry pruned, still image storage, image entries found).
+fn runtime_atom_in_image_storage_across_a_full(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> (bool, bool, bool) {
+    let _guard = GcTestIsolationGuard::new();
+    gc_register_mutable_root_scanner(crate::string::scan_property_atoms);
+    let (_, _, len) = crate::string::test_atom_storage();
+    crate::string::test_move_atoms_to_image_storage(crate::codegen_abi::atom_slot_capacity(
+        len + 64,
+    ));
+    let text = b"seedlink_image_storage_dead_atom";
+    let hash = crate::object::key_bytes_hash(text.as_ptr(), text.len());
+    let atom = unsafe { crate::string::property_atom_from_bytes(text) } as usize;
+    assert!(
+        !crate::value::addr_class::is_static_string_address(atom),
+        "premise: a run-time (heap) atom"
+    );
+    assert!(crate::string::test_atom_storage().0, "premise: the table is in image storage");
+    assert!(crate::string::test_atom_table_names(atom), "premise: interned into the image");
+    crate::string::sabotage_image_storage(sabotage);
+    full_gc_with_no_block_persistence();
+    crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+    let pruned = !crate::string::test_atom_table_names(atom)
+        && crate::string::atom_lookup(text, hash).is_none();
+    let image = crate::string::test_atom_storage().0;
+    let a = crate::object::runtime_layouts::PERRY_ASCII_CHARS.0[b'a' as usize];
+    let found = crate::string::atom_lookup(b"a", crate::object::key_bytes_hash(b"a".as_ptr(), 1))
+        == Some(a)
+        && crate::string::atom_lookup(
+            b"prototype",
+            crate::object::key_bytes_hash(b"prototype".as_ptr(), 9),
+        )
+        .is_some_and(|p| crate::value::addr_class::is_static_string_address(p as usize));
+    (pruned, image, found)
+}
+
+#[test]
+fn a_full_prunes_a_runtime_atom_in_image_storage_and_keeps_the_image_rows() {
+    let (pruned, image, found) =
+        runtime_atom_in_image_storage_across_a_full(crate::string::ImageStorageSabotage::None);
+    assert!(pruned, "the dead run-time atom's entry is cleared from image storage");
+    assert!(image, "the prune re-places in place: the table stays in image storage");
+    assert!(found, "image-string entries are untouched and still found");
+}
+
+/// Twin: a sweep that skips image storage leaves the dead atom's entry.
+#[test]
+fn sabotaged_sweep_skipping_image_storage_keeps_the_dead_entry() {
+    let (pruned, _, _) = runtime_atom_in_image_storage_across_a_full(
+        crate::string::ImageStorageSabotage::SweepSkipsImage,
+    );
+    assert!(!pruned, "the twin must go red: the dead entry stays when image storage is skipped");
 }

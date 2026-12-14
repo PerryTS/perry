@@ -228,6 +228,7 @@ impl<'a> Gen<'a> {
                             // Own enumerable keys of the source, key by key
                             // (getters run): `Cons::Spread`.
                             let site = self.store_site(mi, fx.f, "lit...".into(), Some(tm), true);
+                            self.m.stores[site as usize].copy_define = true;
                             if let Some(l) = self.m.lit_spread.get_mut(&tm) {
                                 l.sites.push((site, None));
                             }
@@ -252,15 +253,25 @@ impl<'a> Gen<'a> {
                     let sv = self.expr(fx, s);
                     let site = self.store_site(mi, fx.f, "Object.assign".into(), None, false);
                     self.m.stores[site as usize].assign = true;
+                    // DECISIONS 217: the runtime's Set funnel checks every key.
+                    self.m.stores[site as usize].proto_checked = true;
                     self.m.cons(sv, Cons::Spread { into: t, site });
                 }
                 t
             }
-            Expr::ObjectRest { object, .. } => {
+            Expr::ObjectRest {
+                object,
+                computed_keys,
+                ..
+            } => {
+                for key in computed_keys {
+                    self.expr(fx, key);
+                }
                 let o = self.expr(fx, object);
                 let (tm, t) = self.new_lit(mi, e, &[]);
                 let obj = self.tok_node(t);
                 let site = self.store_site(mi, fx.f, "rest".into(), Some(tm), true);
+                self.m.stores[site as usize].copy_define = true;
                 self.m.cons(o, Cons::Spread { into: obj, site });
                 obj
             }

@@ -30,6 +30,33 @@ pub(in crate::gc) fn old_reclaim_defer_within_slack(
 /// precise safepoint. Returns false when the slack is spent and the caller must
 /// collect here instead (the valve).
 fn defer_old_reclaim_to_precise_safepoint() -> bool {
+    if !defer_within_slack() {
+        return false;
+    }
+    // Sticky: the safepoint must run the full even if the pressure reading it
+    // makes is answered by an earlier arm first.
+    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
+    // The nursery arm measures ITS slack from the arena base whenever the poll
+    // is armed, so arming without it would hand that arm a stale base.
+    arm_precise_safepoint();
+    true
+}
+
+/// R-LIMIT-ASKED (TRIGFULL1 v2 step 1b): an open old full past its limit at an
+/// allocation point is drained at the next precise safepoint, which asks the
+/// limit first; the same slack and valve as an owed old reclaim (the open full
+/// IS the reclaim, so nothing new is owed). False: drain here.
+pub(super) fn defer_open_full_limit_to_precise_safepoint() -> bool {
+    if !gc_moving_loop_polls_enabled() || !defer_within_slack() {
+        return false;
+    }
+    arm_precise_safepoint();
+    true
+}
+
+/// The #11873 slack both deferrals share: measured from where the first one
+/// started, one growth band.
+fn defer_within_slack() -> bool {
     if GC_OLD_RECLAIM_VALVE_TEST_OVERRIDE.with(|forced| forced.replace(false)) {
         return false;
     }
@@ -43,15 +70,6 @@ fn defer_old_reclaim_to_precise_safepoint() -> bool {
     if deferred_at.is_none() {
         GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(Some(old_in_use)));
         super::diagnostic_hooks::site_trigger_decision("alloc_point_defer", "OldReclaim");
-    }
-    // Sticky: the safepoint must run the full even if the pressure reading it
-    // makes is answered by an earlier arm first.
-    GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
-    if !GC_SAFEPOINT_PENDING.with(Cell::get) {
-        // The nursery arm measures ITS slack from this base whenever the poll
-        // is armed, so arming without it would hand that arm a stale base.
-        GC_SAFEPOINT_DEFER_ARENA_BASE.with(|base| base.set(crate::arena::arena_total_bytes()));
-        set_safepoint_pending(true);
     }
     true
 }
@@ -127,7 +145,10 @@ pub(in crate::gc) const GC_OLD_GEN_RECLAIM_GROWTH_BYTES: usize = 32 * 1024 * 102
 /// lower the number they were watching (probe 12: 49/50 blocks pinned by
 /// scattered survivors, in-use immovable at ~105 MB).
 pub(in crate::gc) fn old_gen_reclaimable_pressure_bytes() -> usize {
-    crate::arena::old_gen_in_use_bytes().saturating_sub(super::old_free_bytes())
+    // R-READING-THROUGH-SWEEP (TRIGFULL1): holes a running sweep forgot until
+    // its rebuild are still free, so the forget at sweep start does not
+    // move this reading.
+    crate::arena::old_gen_in_use_bytes().saturating_sub(super::old_free_heap_bytes())
 }
 
 /// #7592: divisor for the proportional old-reclaim growth band — the next
@@ -234,7 +255,15 @@ pub(in crate::gc) fn old_reclaim_pressure_due(old_in_use: usize, baseline: usize
 /// unit tests can ask the question without answering it.
 #[inline]
 pub(in crate::gc) fn old_reclaim_pressure_due_inner(old_in_use: usize, baseline: usize) -> bool {
-    old_in_use.saturating_sub(baseline) >= gc_old_reclaim_growth_band_bytes(baseline)
+    old_in_use.saturating_sub(baseline) >= old_reclaim_open_bytes(baseline)
+}
+
+/// The growth past the baseline at which an old reclaim is due: the band.
+/// TRIGFULL1 v2 step 1 opens every arm at its threshold (lead 0); the full
+/// it opens has its limit there (R-LIMIT-AT-GOAL).
+#[inline]
+pub(in crate::gc) fn old_reclaim_open_bytes(baseline: usize) -> usize {
+    gc_old_reclaim_growth_band_bytes(baseline)
 }
 
 /// #10928: snapshot the live set this old-reclaim full is about to trace, for
@@ -260,8 +289,10 @@ fn old_reclaim_priced_in_use_bytes() -> usize {
 }
 
 /// Price the full that just finished against the band that scheduled it.
-fn price_finished_old_reclaim_full() {
-    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes());
+/// The census holds the `born_old` bytes born while it ran; what it reclaimed
+/// is judged without them (R-BASELINE-MARKED).
+fn price_finished_old_reclaim_full(born_old: usize) {
+    update_old_reclaim_backoff(old_reclaim_priced_in_use_bytes().saturating_sub(born_old));
 }
 
 /// Cap on the old-reclaim backoff, deliberately tighter than
@@ -346,7 +377,7 @@ pub(in crate::gc) fn test_clear_old_reclaim_pre_in_use_bytes() {
 
 #[cfg(test)]
 pub(in crate::gc) fn test_price_finished_old_reclaim_full() {
-    price_finished_old_reclaim_full();
+    price_finished_old_reclaim_full(0);
 }
 
 #[cfg(test)]
@@ -384,7 +415,7 @@ pub(in crate::gc) fn request_old_reclaim_for_untraced_promotions(bytes: usize) {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));
 }
 
-pub(in crate::gc) fn finish_full_old_reclaim_baseline() {
+pub(in crate::gc) fn finish_full_old_reclaim_baseline(born_old: usize) {
     // Medium-parse pacing (2026-09-14): the full this baseline records is the
     // collection the drained bytes were being held for, so the debt is paid
     // here — before the baseline is read, or the baseline would carry it into
@@ -394,15 +425,24 @@ pub(in crate::gc) fn finish_full_old_reclaim_baseline() {
     // delta in `old_reclaim_pressure_due` stays unit-consistent.
     let old_in_use = old_gen_reclaimable_pressure_bytes()
         .saturating_add(external_side_old_reclaim_pressure_bytes());
-    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(old_in_use));
+    // R-BASELINE-MARKED (TRIGFULL1): a budgeted full's baseline is what its
+    // snapshot held and its mark kept. The old bytes born while it ran are
+    // live (allocate-black, above TAMS) but are growth toward the next band.
+    // A synchronous full has no mutator window: `born_old` is 0.
+    let baseline = old_in_use.saturating_sub(born_old);
+    GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(|bytes| bytes.set(baseline));
+    if born_old != 0 && super::super::telemetry::gc_log_enabled() {
+        eprintln!("[gc-log] kind=baseline occupancy={old_in_use} born_old={born_old} baseline={baseline}");
+    }
     // #10182: this full verified everything old; the promoted cohort starts over.
     super::promoted_cohort::note_full_finished(old_in_use);
-    // Price escalation against old objects on both sides of the full.
-    let post_old = pacing_old_in_use_bytes();
+    // Price escalation against old objects on both sides of the full:
+    // R-BASELINE-MARKED for the growth arm's baseline and yield too.
+    let post_old = pacing_old_in_use_bytes().saturating_sub(born_old);
     GC_LAST_FULL_OLD_IN_USE_BYTES.with(|bytes| bytes.set(post_old));
     update_major_pacing_backoff(post_old);
     // #10928: and price THIS full against the old-reclaim band that scheduled it.
-    price_finished_old_reclaim_full();
+    price_finished_old_reclaim_full(born_old);
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(false));
     GC_OLD_RECLAIM_DEFER_BASE.with(|base| base.set(None));
     // #7742: the dead bytes that whole-block promotion parked in old-gen are

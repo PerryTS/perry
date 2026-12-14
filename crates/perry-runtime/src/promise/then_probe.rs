@@ -568,12 +568,13 @@ pub(crate) fn class_identity_empty(class_id: u32) -> bool {
 
 fn verify_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
-        matches!(
-            std::env::var("PERRY_THENABLE_VERIFY").as_deref(),
-            Ok("1") | Ok("on") | Ok("true")
-        )
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ON, || {
+            matches!(
+                std::env::var("PERRY_THENABLE_VERIFY").as_deref(),
+                Ok("1") | Ok("on") | Ok("true")
+            )
+        })
 }
 
 /// `PERRY_THENABLE_VERIFY=1`: re-run the unmodified spec lookup and abort if it

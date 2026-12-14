@@ -316,13 +316,7 @@ pub(super) fn set_fn_proto_kind(
     f: &mut crate::fn_info::FnInfoFacts,
     kind: perry_hir::fn_proto::FnProtoKind,
 ) {
-    use perry_hir::fn_proto::FnProtoKind;
-    match kind {
-        FnProtoKind::Function => {}
-        FnProtoKind::Async => f.set_async(),
-        FnProtoKind::Generator => f.set_generator(),
-        FnProtoKind::AsyncGenerator => f.set_async_generator(),
-    }
+    f.set_proto_kind(kind);
 }
 
 /// The predicate's kind of class member `id` of class `cid`.

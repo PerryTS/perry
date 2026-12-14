@@ -101,7 +101,8 @@ pub struct ObjectMeta {
     /// LayoutWord; high 32 bits: the constructor layout descriptor's identity
     /// (`function_family_birth::birth_tag`). Every use validates it
     /// as main validates its descriptor cell: the record is still present
-    /// (rows are never reused, so a present row is the record published)
+    /// (a retired row is reused only at the next generation of its word, which
+    /// the checked read compares, so a present word is the record published)
     /// and names this prototype identity and serial; a miss re-interns and
     /// rewrites it (`function_family_birth::allocate_layout`). A scalar, not
     /// traced. Zero elsewhere. (`instance_birth` is the keyless

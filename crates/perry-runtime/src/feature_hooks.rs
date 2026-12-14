@@ -45,6 +45,14 @@ impl<F: Copy> Hook<F> {
         self.bits.store(bits, Ordering::Release);
     }
 
+    /// The slot's value where perry's install selection guarantees one: an
+    /// empty slot is a defect in that selection, so it aborts.
+    #[inline]
+    pub(crate) fn installed(&self) -> F {
+        self.get()
+            .expect("perry: runtime entry reached without its install")
+    }
+
     /// The slot's value, without the unit-test fallback of [`Hook::get`]:
     /// for slots read while the runtime itself initializes (`gc_init`), where
     /// installing everything would re-enter it.
@@ -186,6 +194,9 @@ pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_event_target();
     js_runtime_install_navigator();
     js_runtime_install_typedarray();
+    js_runtime_install_byte_dispatch();
+    js_runtime_install_promise_api();
+    js_runtime_install_native_globals();
     #[cfg(feature = "dyn-eval")]
     js_runtime_install_dyn_eval();
     #[cfg(feature = "bun-cli-utils")]
@@ -648,6 +659,21 @@ pub extern "C" fn js_runtime_install_navigator() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_typedarray() {
     crate::typedarray_hook_slots::install();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_byte_dispatch() {
+    crate::typedarray_hook_slots::install_byte_dispatch();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_promise_api() {
+    crate::promise::api_hooks::install();
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_native_globals() {
+    crate::object::native_module::global_hooks::install();
 }
 
 #[cfg(test)]

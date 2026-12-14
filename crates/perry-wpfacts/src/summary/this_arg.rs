@@ -214,7 +214,9 @@ impl Model {
         // family narrowing until a proof exists; no runtime check backs it).
         for d in dsts {
             if !contract_only {
-                self.add_top(d, why);
+                // The receivers its callers hand: as its parameters.
+                let bound = crate::family_reach::param_bound(self, reason);
+                self.add_top_bounded(d, bound, why);
                 self.add_prim(d, prim::ALL);
             }
             // DECISIONS 107: the receivers the running units published.

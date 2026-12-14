@@ -35,6 +35,7 @@ pub(super) fn lower_runtime_for_await_iterator_body(
         args: vec![],
         type_args: vec![],
         byte_offset: for_of_stmt.span.lo.0,
+        callee_text: None,
     };
     let next_call = Expr::Await(Box::new(raw_next_call), for_of_stmt.span.lo.0);
     result.push(Stmt::Let {
@@ -47,36 +48,32 @@ pub(super) fn lower_runtime_for_await_iterator_body(
         init: Some(Expr::Undefined),
     });
 
-    let binding_pat = match &for_of_stmt.left {
-        ast::ForHead::VarDecl(var_decl) => var_decl
-            .decls
-            .first()
-            .map(|decl| &decl.name)
-            .ok_or_else(|| anyhow!("for-await-of requires a variable declaration"))?,
-        ast::ForHead::Pat(pat) => pat,
-        _ => return Err(anyhow!("Unsupported for-await-of left-hand side")),
-    };
-    let mut var_ids = Vec::new();
-    collect_for_of_pattern_leaves(ctx, binding_pat, &mut var_ids);
-    if var_ids.is_empty() {
-        return Err(anyhow!("Unsupported for-await-of binding pattern"));
-    }
-
-    let mut body_stmts = Vec::new();
-    let mut var_idx = 0;
-    emit_for_of_pattern_binding(
-        ctx,
-        binding_pat,
-        Expr::PropertyGet {
+    let binding = crate::lower::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;
+    let val_id = ctx.fresh_local();
+    let val_name = format!("__for_await_val_{val_id}");
+    ctx.locals.push((val_name.clone(), val_id, Type::Any));
+    // Materialize `IteratorValue(nextResult)` as the first statement so
+    // `async_iterator_close_driver` can mark the iterator active after reading
+    // `.value` and before destructuring/assignment (which may throw).
+    let mut body_stmts = vec![Stmt::Let {
+        lexical: false,
+        byte_offset: for_of_stmt.span.lo.0,
+        id: val_id,
+        name: val_name,
+        ty: Type::Any,
+        mutable: false,
+        init: Some(Expr::PropertyGet {
             byte_end: 0,
             byte_offset: for_of_stmt.span.lo.0,
             object: Box::new(Expr::LocalGet(result_id)),
             property: "value".to_string(),
-        },
-        &var_ids,
-        &mut var_idx,
-        &mut body_stmts,
-    )?;
+        }),
+    }];
+    body_stmts.extend(crate::lower::for_await_head_binding_stmts(
+        ctx,
+        &binding,
+        Expr::LocalGet(val_id),
+    )?);
     body_stmts.extend(lower_body_stmt(ctx, &for_of_stmt.body)?);
     crate::lower::async_iterator_close_driver(
         ctx,
@@ -90,4 +87,71 @@ pub(super) fn lower_runtime_for_await_iterator_body(
 
     ctx.pop_block_scope(scope_mark);
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn for_await_of_destructuring_patterns_lower() {
+        for (name, src) in [
+            (
+                "assign-array-member-target",
+                "async function f(iter: any) { const o: any = {}; for await ([o.x] of iter) {} }",
+            ),
+            (
+                "assign-empty-array",
+                "async function f(iter: any) { for await ([] of iter) {} }",
+            ),
+            (
+                "assign-empty-object",
+                "async function f(iter: any) { for await ({} of iter) {} }",
+            ),
+            (
+                "assign-object-member-target",
+                "async function f(iter: any) { const o: any = {}; for await ({ a: o.x } of iter) {} }",
+            ),
+            (
+                "assign-member-head",
+                "async function f(iter: any) { const o: any = {}; for await (o.x of iter) {} }",
+            ),
+            (
+                "decl-nested-array",
+                "async function f(iter: any) { for await (const [a, [b]] of iter) { console.log(a, b); } }",
+            ),
+            (
+                "top-level-assign-array-member",
+                "const o: any = {}; for await ([o.x] of ([] as any)) {}",
+            ),
+        ] {
+            let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+            crate::lower_module(&ast, "t", "t.ts")
+                .unwrap_or_else(|e| panic!("{name} failed to lower: {e}"));
+        }
+    }
+
+    /// `for await (const [a] of iter)` binds through the value's iterator
+    /// lazily (one step, then close), so the head must not materialize the
+    /// value with `ForOfToArray`, which drains the iterator first.
+    #[test]
+    fn for_await_of_decl_array_pattern_binds_lazily() {
+        for (name, src) in [
+            (
+                "function-body",
+                "async function f(iter: any) { for await (const [a] of iter) { console.log(a); } }",
+            ),
+            (
+                "top-level",
+                "const iter: any = null; for await (const [a] of iter) { console.log(a); }",
+            ),
+        ] {
+            let ast = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+            let module = crate::lower_module(&ast, "t", "t.ts")
+                .unwrap_or_else(|e| panic!("{name} failed to lower: {e}"));
+            let hir = format!("{module:?}");
+            assert!(
+                !hir.contains("ForOfToArray"),
+                "{name}: for-await array head drains the value eagerly: {hir}"
+            );
+        }
+    }
 }

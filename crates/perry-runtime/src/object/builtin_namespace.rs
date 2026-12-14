@@ -159,6 +159,14 @@ pub(crate) fn seal_namespaces(global: *mut ObjectHeader) {
             let Some(bits) = global_data_binding(global, name) else {
                 continue;
             };
+            // An unborn lazy constructor's holder is sealed by its birth.
+            let addr = (bits & crate::value::POINTER_MASK) as usize;
+            if bits & !crate::value::POINTER_MASK == crate::value::POINTER_TAG
+                && crate::closure::is_closure_ptr(addr)
+                && super::global_this::is_unborn_lazy_constructor(addr)
+            {
+                continue;
+            }
             seal_namespace(i, bits);
         }
         super::builtin_proto::seal_object_family(global, GLOBAL_FAMILY);
@@ -190,7 +198,13 @@ unsafe fn seal_namespace(i: usize, bits: u64) {
         snapshot_members(i, obj);
     }
     trace(name, "sealed", (*obj).parent_class_id);
-    if super::shapes::is_site_matchable_layout_word((*obj).parent_class_id) {
+    if std::ptr::eq(
+        holder(i).cast::<u64>(),
+        crate::agent_ptrs::PERRY_PATCHED_INTRINSIC.as_ptr(),
+    ) {
+        // The program rebound the global name before this (lazy) birth:
+        // the namespace stays withdrawn.
+    } else if super::shapes::is_site_matchable_layout_word((*obj).parent_class_id) {
         crate::agent_ptrs::publish_intrinsic_proto(FIRST + i, obj);
     } else {
         // Its word cannot carry the bit: never pristine.
@@ -252,7 +266,14 @@ pub(crate) unsafe fn note_write(
         None => None,
     };
     for (i, name) in crate::codegen_abi::BUILTIN_NAMESPACES.iter().enumerate() {
-        if !pristine(i) || !holder_is_live(holder(i)) {
+        if !pristine(i) {
+            continue;
+        }
+        // A namespace that is also a lazy family has no holder until its
+        // birth: the global binds its unborn constructor.
+        let live = holder_is_live(holder(i));
+        let unborn_ctor = if live { 0 } else { unborn_namespace_constructor(name) };
+        if !live && unborn_ctor == 0 {
             continue;
         }
         let rebound = match field {
@@ -264,14 +285,33 @@ pub(crate) unsafe fn note_write(
             // A funnel that reports before mutating sees the binding intact;
             // the publication after the change is reported again.
             None => match global_data_binding(obj, name) {
-                Some(bits) => holder_of_value(bits) as *const ObjectHeader != holder(i),
+                Some(bits) if live => holder_of_value(bits) as *const ObjectHeader != holder(i),
+                Some(bits) => bits != crate::value::js_nanbox_pointer(unborn_ctor as i64).to_bits(),
                 None => true,
             },
         };
-        if rebound {
+        if rebound && live {
             withdraw(i, site);
+        } else if rebound {
+            // Rebound before its birth: withdrawn now, and its birth keeps
+            // it withdrawn (`seal_namespace` publishes no pristine holder
+            // over the patched stand-in).
+            crate::agent_ptrs::publish_patched_intrinsic(FIRST + i);
+            trace(name, site, 0);
         }
     }
+}
+
+/// The realm's bound, unborn constructor of namespace `name` when it is a
+/// lazy family that has not been born yet, else 0.
+fn unborn_namespace_constructor(name: &str) -> usize {
+    let Some(identity) = crate::object::BuiltinConstructorIdentity::for_name(name) else {
+        return 0;
+    };
+    if crate::array::intrinsic_prototype_addr_if_bound(identity) != 0 {
+        return 0;
+    }
+    crate::array::intrinsic_constructor_addr_if_bound(identity)
 }
 
 /// The text of the string property key whose storage slot is `slot`, or

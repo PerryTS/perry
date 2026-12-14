@@ -16,7 +16,7 @@ const _: () = {
     assert!(std::mem::offset_of!(HostArrayGrowthV1, transfer) == 8);
     assert!(std::mem::offset_of!(HostArrayGrowthV1, identity) == 16);
 };
-thread_local! {static ARRAY_GROWTH:Cell<Option<HostArrayGrowthV1>>=const{Cell::new(None)};}
+crate::perry_thread_local! {static ARRAY_GROWTH:Cell<Option<HostArrayGrowthV1>>=const{Cell::new(None)};}
 fn mutator() -> bool {
     !TRACING.with(Cell::get)
         && PHASE.with(Cell::get) != 1
@@ -60,7 +60,7 @@ pub unsafe extern "C" fn perry_gc_set_host_array_growth_v1(table: *const HostArr
 unsafe fn array_header(address: usize) -> Option<std::ptr::NonNull<GcHeader>> {
     host_header(address).filter(|header| {
         let h = header.as_ref();
-        h.obj_type == GC_TYPE_ARRAY
+        crate::gc_type_is_array!(h.obj_type)
             && h.size as usize >= GC_HEADER_SIZE + std::mem::size_of::<crate::array::ArrayHeader>()
     })
 }

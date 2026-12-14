@@ -20,7 +20,7 @@ def keylist_contract_problems(entry: dict, root: Path | None) -> list[str]:
     requirements = {
         "object/canonical_keys.rs": [r"alloc_canonical_key_list\(", r"fn prune_dead_canonical_keys\("],
         "object/key_attrs.rs": [r"fn alloc_canonical_key_list\(", r"js_array_alloc_canonical_keys\("],
-        "array/alloc.rs": [r"arena_alloc_gc_old_born_tenured\(bytes, 8, crate::gc::GC_TYPE_ARRAY\)",
+        "array/alloc.rs": [r"arena_alloc_gc_realmless\(bytes, 8, crate::gc::GC_TYPE_ARRAY, true\)",
                            # The instruments-only census note (476d7d8a5a) may precede the store;
                            # nothing else may, so the flag stays unconditional on a canonical birth.
                            r"if canonical\s*\{\s*"
@@ -57,7 +57,7 @@ def keylist_contract_self_test(root: Path) -> list[str]:
         if keylist_contract_problems(entry, copied):
             failures.append("I3 contract rejects the production invariant")
         for file, before, after in [
-            ("array/alloc.rs", "arena_alloc_gc_old_born_tenured(bytes", "arena_alloc_gc(bytes"),
+            ("array/alloc.rs", "arena_alloc_gc_realmless(bytes, 8, crate::gc::GC_TYPE_ARRAY, true)", "arena_alloc_gc(bytes, 8, crate::gc::GC_TYPE_ARRAY)"),
             ("array/alloc.rs", "gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED", "gc_flags |= 0"),
             ("gc/oldgen.rs", "GC_FLAG_FORWARDED | GC_FLAG_PINNED | GC_FLAG_SHAPE_SHARED", "GC_FLAG_FORWARDED | GC_FLAG_PINNED"),
             ("gc/dead_owner.rs", "prune: crate::object::canonical_keys::prune_dead_canonical_keys", "prune: omitted"),

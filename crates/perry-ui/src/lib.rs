@@ -1,9 +1,11 @@
+pub mod binding;
 pub mod canvas_font;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod frame;
 pub mod key_dispatch;
 pub mod keys;
 pub mod link;
+pub mod reactive;
 pub mod sound_level;
 pub mod state;
 pub mod styling_matrix;
@@ -33,4 +35,5 @@ pub fn ensure_gc_scanner_registered() {
 
 fn scan_gc_roots(visitor: &mut GcRootVisitor<'_>) {
     key_dispatch::scan_key_dispatch_gc_roots(visitor);
+    reactive::scan_gc_roots(visitor);
 }

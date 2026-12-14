@@ -499,6 +499,7 @@ mod allocation_tests {
             args: vec![Expr::LocalGet(NUM)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })];
         assert!(may_allocate(&body, &[]));
     }
@@ -516,6 +517,7 @@ mod allocation_tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             },
         );
         assert!(may_allocate(&[], &[&e]));
@@ -533,6 +535,7 @@ mod allocation_tests {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             })],
         };
         assert!(may_allocate(&[inner], &[]));

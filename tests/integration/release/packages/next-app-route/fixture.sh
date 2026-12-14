@@ -132,8 +132,10 @@ grep -q "PASS: 21 production App Route requests" "$BUILD_DIR/node-oracle.log" ||
 cleanup_server
 
 echo "  [3/7] build coherent runtime and stdlib provider archives"
+# `--locked` keeps provider/Cargo.lock aligned with the root lock instead of
+# silently re-resolving on drift and dirtying the working tree.
 CARGO_TARGET_DIR="$BUILD_DIR/provider-target" cargo build \
-  --manifest-path provider/Cargo.toml --release \
+  --manifest-path provider/Cargo.toml --locked --release \
   -p perry-next-runtime-provider -p perry-next-stdlib-provider \
   >"$BUILD_DIR/provider-build.log" 2>&1
 RUNTIME_ARCHIVE="$BUILD_DIR/provider-target/release/libperry_next_runtime_provider.a"

@@ -25,6 +25,8 @@ Find the crate that already owns the behavior before writing: the pipeline order
 
 A comment earns its lines only by saying what the code cannot: the invariant, the ordering constraint, the reason the plainer form is wrong. Perry is public and long-lived, so every line a reader pays for must be one a fresh reader needs, not one the author happened to learn.
 
+- `scripts/check_comment_ratio.py` fails a pull request whose added non-blank lines in `crates/*.rs` are too often `//` comments; `MAX_SHARE` and `MIN_LINES` in the script set the limit and the diff size it applies from.
+
 - Write the present tense: the invariant as it holds now. A date, a `used to`, a `previously`, a `for now` describes the commit that wrote it, and the next change makes it false without touching it.
 - A PR or issue number may accompany the reason, never replace it. `#6117` alone points into a closed conversation, and it keeps reading as current long after the code moved.
 - Delete rather than paraphrase once a comment stops holding. The removed reasoning survives in `git log` and the pull request; the file holds the present.
@@ -34,14 +36,18 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 ## Building and testing
 
 ```bash
-cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static
-scripts/gc_call_effects/sidecars.sh target/release   # perry refuses to link without them
-RUST_TEST_THREADS=1 cargo test --release -p perry-runtime
+cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static
+scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
+RUST_TEST_THREADS=1 cargo test --profile perry-dev -p perry-runtime   # CI runs it with --release
+export PERRY_BIN=target/perry-dev/perry   # parity.py defaults to target/release/perry
 python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
-cargo run --release -- file.ts --trace hir --focus fnName   # one function's HIR
-cargo run --release -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
+cargo run --profile perry-dev -- file.ts --trace hir --focus fnName   # one function's HIR
+cargo run --profile perry-dev -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
 ```
 
+- Iterate with `perry-dev`: after a runtime edit it rebuilds the archives in about 25 s and the runtime test binary in about 65 s, where `--release` takes about 95 s and 140 s because it is not incremental and re-runs thin LTO. Programs print the same output. Run the suite once with `--release` before the PR, as CI does, and measure performance with `--release` or `prod`; `perry-dev` builds the runtime at `opt-level = 1`.
+- Some rebuilds are wider than the edit, by design: editing `perry-stdlib` or a `perry-ext-*` crate also rebuilds `perry-runtime`, and editing `perry-runtime` also rebuilds `perry-codegen`, `perry-wpfacts` and `perry`, because the realm generator, run by the build scripts of `perry-runtime` and `perry-realm-table` (which `perry-codegen` and `perry-wpfacts` depend on), reads the sources of every crate linked with the runtime.
+- A worktree nested inside another checkout also loads that checkout's `.cargo/config.toml`, and Cargo concatenates arrays across the two: `cargo build-perry` then fails with `unexpected argument 'build' found`, and `rustflags` carries the outer copy too. Pass the alias's `-p` list by hand there.
 - `perry-runtime` and `perry-stdlib` are rlib-only. The `.a` archives that `perry compile` links come only from the `*-static` wrapper crates.
 - `perry-runtime` tests share process-global state. Run them single-threaded; a fixture-precondition failure under parallel threads is interference, not a regression.
 - `crates/*/tests/*.rs` suites run on a PR only when the diff names them. Put acceptance coverage in unit tests.
@@ -63,7 +69,7 @@ The duplication worth deleting is a Rust test whose only assertion is output a p
 
 ## Program cases
 
-`scripts/parity.py` is the one runner: it compiles each case, runs it, and compares merged stdout+stderr and the exit status with `node --experimental-strip-types`. The oracle is Node `26.12.1`, pinned in `.node-version`; the runner refuses any other, because Node's output is the expected output. Select by subject or path: `python3 scripts/parity.py run node-suite/<module> --mode auto`. The builtin-module matrix (`node scripts/node_compat_matrix.mjs --module <name>`) uses its own pin, `tools.node.version` — currently **26.12.1**, in `external-tools.json`.
+`scripts/parity.py` is the one runner: it compiles each case, runs it, and compares merged stdout+stderr and the exit status with `node --experimental-strip-types`. The oracle is Node `26.12.1`, pinned in `.node-version`; the runner refuses any other, because Node's output is the expected output. Select by subject or path: `python3 scripts/parity.py run node-suite/<module> --mode auto`, with `PERRY_BIN` pointing at the build you just made, or it runs `target/release/perry`. The builtin-module matrix (`node scripts/node_compat_matrix.mjs --module <name>`) uses its own pin, `tools.node.version` — currently **26.12.1**, in `external-tools.json`.
 
 - `--suite test-files` is a logical compatibility selector for `tests/fixtures/programs/`; its bare IDs and `test-files` snapshot subject are retained. New program cases go to their parity subject.
 - Each subject has a snapshot in `tests/parity/snapshots/`, at `<platform>-<mode>/<subject>.json`, listing the cases that do not pass. It is checked both ways: a new failure is red, and so is a listed case that starts passing. Re-baseline with `--update`; never hand-edit a status. A crash is never accepted into a snapshot.

@@ -423,9 +423,6 @@ const json = await response.json();
 if (response.ok) {
   console.log('Success:', response.status);
 }
-
-// Convenience function for text
-const text2 = await fetch.fetchText('https://jsonplaceholder.typicode.com/posts/1');
 ```
 
 ### Response Properties

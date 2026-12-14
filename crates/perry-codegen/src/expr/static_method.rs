@@ -8,13 +8,14 @@ use anyhow::Result;
 use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
 
+use crate::lower_call::imported_call::{lower_imported_call, namespace_local, ImportedCallee};
 use crate::nanbox::double_literal;
 use crate::native_value::MaterializationReason;
 use crate::types::{DOUBLE, I32, I64, PTR};
 
 use super::{
-    downgrade_buffer_aliases_in_expr, emit_v8_export_call, emit_v8_member_method_call,
-    import_origin_suffix_ns, lower_expr, nanbox_pointer_inline, unbox_to_i64, FnCtx,
+    downgrade_buffer_aliases_in_expr, emit_v8_export_call, emit_v8_member_method_call, lower_expr,
+    nanbox_pointer_inline, unbox_to_i64, FnCtx,
 };
 
 /// A static-call site's guard (`js_class_static_call_guard`): the declared
@@ -621,12 +622,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         None,
                     );
                 }
-                let source_prefix_opt = ctx
-                    .namespace_member_prefixes
-                    .get(&(class_name.to_string(), method_name.to_string()))
-                    .cloned()
-                    .or_else(|| ctx.import_function_prefixes.get(method_name).cloned());
-                if let Some(source_prefix) = source_prefix_opt {
+                if let Some(imported) =
+                    ImportedCallee::namespace_member(ctx, class_name, method_name)
+                {
                     // Issue #678 followup: V8-fallback namespace member route —
                     // the origin module emits no native symbol, so dispatch
                     // through the runtime bridge.
@@ -640,140 +638,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         args_group.release(ctx);
                         return Ok(rooted_result);
                     }
-                    // Issue #678/#5924: namespace member resolved through a
-                    // re-export rename uses the origin name as the symbol
-                    // suffix. Namespace-scoped lookup first so a rename in a
-                    // different namespace imported into this file can't
-                    // clobber this namespace's unrenamed member of the same
-                    // name.
-                    let origin_suffix = import_origin_suffix_ns(
-                        ctx.import_function_origin_names,
-                        ctx.namespace_member_origin_names,
-                        class_name,
-                        method_name,
+                    return lower_imported_call(
+                        ctx,
+                        &imported,
+                        Some(&namespace_local(class_name)),
+                        args,
                     );
-                    let fn_name = crate::symbol_names::function(&source_prefix, &origin_suffix);
-                    // Issue #321: var-shaped exports (e.g. `export const succeed
-                    // = (v) => new EffectInst(v)`) emit a ZERO-ARG getter
-                    // `perry_fn_<src>__<name>()` returning the closure. The
-                    // previous code emitted a 1-arg direct call against that
-                    // 0-arg symbol — the source returned the function pointer
-                    // unchanged and the consumer saw `typeof Effect.succeed(42)
-                    // === "function"` (the closure itself, not the EffectInst).
-                    // Mirror the `lower_call.rs` var-shaped branch: fetch the
-                    // closure via the zero-arg getter, then dispatch through
-                    // `js_closure_callN` with the user args. Without this every
-                    // `Effect.succeed`/`Effect.runSync` etc. on the native
-                    // `compilePackages: ["effect"]` path returned a closure,
-                    // which `runSync` then read `._tag` off and threw
-                    // `Cannot read properties of undefined`.
-                    //
-                    // Both wildcard imports and namespaces reached through a
-                    // re-export use the same getter ABI.
-                    if ctx
-                        .imported_vars
-                        .contains(&crate::namespace_member_var_key(class_name, method_name))
-                    {
-                        ctx.pending_declares.push((fn_name.clone(), DOUBLE, vec![]));
-                        // Preserve JavaScript evaluation order: fetch the
-                        // callable namespace member before evaluating any
-                        // argument, then root it across that argument window.
-                        let closure_box = ctx.block().call(DOUBLE, &fn_name, &[]);
-                        let arg_refs: Vec<&Expr> = args.iter().collect();
-                        let lowered_args = std::cell::RefCell::new(Vec::<String>::new());
-                        let result = crate::rooting::with_rooted_accumulator(
-                            ctx,
-                            crate::rooting::Repr::Boxed,
-                            &closure_box,
-                            crate::rooting::any_operand_may_collect(ctx, args.iter()),
-                            |ctx, _closure| {
-                                crate::rooting::with_operands_rooted(
-                                    ctx,
-                                    &arg_refs,
-                                    |_ctx, vals| {
-                                        *lowered_args.borrow_mut() = vals.to_vec();
-                                        Ok(())
-                                    },
-                                )
-                            },
-                            |ctx, closure_box| {
-                                let lowered = lowered_args.borrow();
-                                let closure_handle = {
-                                    let blk = ctx.block();
-                                    unbox_to_i64(blk, closure_box)
-                                };
-                                // #3527: namespace members backed by exported
-                                // closure getters need the same arbitrary-arity
-                                // array dispatch as ordinary closure values.
-                                // Effect's `Layer.mergeAll` is a rest closure
-                                // and OpenCode passes 18 layers here.
-                                Ok(crate::lower_call::emit_closure_handle_call(
-                                    ctx,
-                                    &closure_handle,
-                                    &lowered,
-                                ))
-                            },
-                        )?;
-                        return Ok(result);
-                    }
-                    // Function-declaration namespace members need the same ABI
-                    // adaptation as the lowercase namespace-call path. In
-                    // particular, a rest declaration receives its trailing
-                    // arguments as one array parameter; passing the source
-                    // arguments directly makes `Event.inventory(...defs)` read
-                    // a scalar as an array and return `undefined`.
-                    let scoped_func_key = crate::namespace_member_func_key(class_name, method_name);
-                    let scoped_declared_count = ctx
-                        .imported_func_param_counts
-                        .get(&scoped_func_key)
-                        .copied();
-                    let declared_count = scoped_declared_count
-                        .or_else(|| ctx.imported_func_param_counts.get(method_name).copied())
-                        .unwrap_or(args.len());
-                    let has_rest = if scoped_declared_count.is_some() {
-                        ctx.imported_func_has_rest.contains(&scoped_func_key)
-                    } else {
-                        ctx.imported_func_has_rest.contains(method_name)
-                    };
-                    let rest_and_arguments = if scoped_declared_count.is_some() {
-                        ctx.imported_func_rest_and_arguments
-                            .contains(&scoped_func_key)
-                    } else {
-                        ctx.imported_func_rest_and_arguments.contains(method_name)
-                    };
-                    if has_rest {
-                        let (fixed_count, bundles) = crate::lower_call::rest_param_bundles(
-                            declared_count,
-                            rest_and_arguments,
-                        );
-                        let (lowered, guard) = crate::lower_call::lower_rest_call_args_rooted(
-                            ctx,
-                            args,
-                            fixed_count,
-                            &bundles,
-                        )?;
-                        let arg_kinds: Vec<crate::types::LlvmType> =
-                            std::iter::repeat_n(DOUBLE, lowered.len()).collect();
-                        ctx.pending_declares
-                            .push((fn_name.clone(), DOUBLE, arg_kinds));
-                        return Ok(crate::lower_call::emit_rooted_call(
-                            ctx, &fn_name, &lowered, guard,
-                        ));
-                    }
-
-                    let (mut lowered, guard) =
-                        crate::lower_call::lower_call_args_rooted(ctx, args)?;
-                    lowered.resize(
-                        lowered.len().max(declared_count),
-                        double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)),
-                    );
-                    let arg_kinds: Vec<crate::types::LlvmType> =
-                        std::iter::repeat_n(DOUBLE, lowered.len()).collect();
-                    ctx.pending_declares
-                        .push((fn_name.clone(), DOUBLE, arg_kinds));
-                    return Ok(crate::lower_call::emit_rooted_call(
-                        ctx, &fn_name, &lowered, guard,
-                    ));
                 }
             }
             // Issue #818 (Effect.succeed pattern): the receiver is a NAMED

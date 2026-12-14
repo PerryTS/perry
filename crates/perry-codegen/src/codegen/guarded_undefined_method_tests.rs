@@ -60,6 +60,7 @@ fn loop_filter_guard() -> Stmt {
                     args: vec![Expr::Integer(1)],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
             },
             then_branch: vec![Stmt::Expr(Expr::Integer(1))],

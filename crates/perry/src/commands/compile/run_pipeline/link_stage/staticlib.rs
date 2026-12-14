@@ -12,6 +12,7 @@ pub(super) fn link(
     format: OutputFormat,
     obj_cleanup_paths: Vec<PathBuf>,
     obj_paths: Vec<PathBuf>,
+    atom_image: Option<PathBuf>,
     object_cache: &ObjectCache,
     optimized_libs: &OptimizedLibs,
     stdlib_lib_resolved: &Option<PathBuf>,
@@ -92,6 +93,27 @@ pub(super) fn link(
         }
     }
 
+    // SEEDEXT1: the program's atom image (`_perry_atom_image.o`, laid out for
+    // the runtime archive this compile found) goes beside the archive as
+    // `<stem>.atom_image.o`, an object the host links explicitly: a member
+    // of the archive would never be pulled (the runtime's weak image symbol
+    // already resolves). Without an image a stale one is removed, so a host
+    // never links a previous build's image.
+    let atom_image_path = exe_path.with_extension("atom_image.o");
+    let atom_image_path = match atom_image {
+        Some(image) => {
+            fs::copy(&image, &atom_image_path)?;
+            if let OutputFormat::Text = format {
+                println!("Wrote atom image object: {}", atom_image_path.display());
+            }
+            Some(atom_image_path)
+        }
+        None => {
+            let _ = fs::remove_file(&atom_image_path);
+            None
+        }
+    };
+
     // #1088 follow-up: emit `<output>.linkdeps.json` next to the archive
     // so the host's build system can discover exactly which extra
     // archives it must add to its own link line. Perry already resolved
@@ -142,6 +164,10 @@ pub(super) fn link(
         "entry_abi_version": if args.native_browser_code_type.is_some() { 2 } else { 1 },
         "target": target.clone().unwrap_or_else(|| "native".to_string()),
         "link_archives": link_archives,
+        "link_objects": atom_image_path
+            .iter()
+            .map(|p| p.canonicalize().unwrap_or_else(|_| p.clone()).display().to_string())
+            .collect::<Vec<_>>(),
         "link_args": link::staticlib_link_args(
             &ctx,
             target.as_deref(),

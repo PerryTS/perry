@@ -229,6 +229,9 @@ mod embedded_fd_tests;
 #[cfg(all(test, unix))]
 #[path = "fd_adopt_tests.rs"]
 mod fd_adopt_tests;
+#[cfg(all(test, unix))]
+#[path = "file_mode_tests.rs"]
+mod file_mode_tests;
 
 pub(crate) fn scan_fs_handle_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     scan_filehandle_roots_mut(visitor);
@@ -671,6 +674,11 @@ fn open_file_for_read_flag(path: &str, flag: &str) -> std::io::Result<fs::File> 
     opts.open(crate::agent_state::os_path_str(path))
 }
 
+// node writeFileSync: getOptions (encoding, signal), validateBoolean(flush),
+// the data a string or ArrayBufferView (never an iterable or a Promise), then
+// getValidatedPath / the fd and the open with flag and mode. It calls no
+// program function, keeps nothing of the program's and answers undefined.
+crate::realm_decl! { "node:fs.writeFileSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); reads(field(arg(2), encoding)); reads(field(arg(2), signal)); coerce(field(arg(2), signal), ShallowInspect); reads(field(arg(2), flush)); reads(field(arg(2), flag)); reads(field(arg(2), flags)); reads(field(arg(2), mode)); stores(fresh); returns(prim(undefined)) } }
 /// Write content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 ///
@@ -689,14 +697,17 @@ pub extern "C" fn js_fs_write_file_sync_options(
     options_value: f64,
 ) -> i32 {
     unsafe {
-        match write_file_path_or_fd_result(path_value, content_value, options_value) {
+        match write_file_sync_result(path_value, content_value, options_value) {
             Ok(()) => 1,
-            // Native fs failures, program Promise/iterator values and hook-built abort errors mix here.
+            // Native fs failures and argument TypeErrors: no program value is consumed.
             Err(err) => crate::exception::throw_open(err),
         }
     }
 }
 
+// node appendFileSync: getOptions, then writeFileSync with flag 'a': the
+// data a string or ArrayBufferView, the path or fd validated, the open with
+// flag and mode. It calls no program function and answers undefined.
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 /// Accepts NaN-boxed string values
@@ -767,6 +778,7 @@ pub(crate) unsafe fn js_fs_append_file_result(
         .map_err(|err| fs_error(&err, "write", &path_str))
 }
 
+crate::realm_decl! { "node:fs.appendFileSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); reads(field(arg(2), encoding)); reads(field(arg(2), flag)); reads(field(arg(2), flags)); reads(field(arg(2), mode)); stores(fresh); returns(prim(undefined)) } }
 /// Append content to a file synchronously.
 /// Returns 1 on success and throws a Node-shaped fs error on failure (#9421).
 #[unsafe(no_mangle)]
@@ -823,28 +835,37 @@ fn parse_mode_string(s: &str) -> Option<u32> {
         .or_else(|| s.parse::<u32>().ok())
 }
 
-fn mkdir_mode_from_options(options_value: f64) -> Option<u32> {
-    let value = crate::value::JSValue::from_bits(options_value.to_bits());
-    if value.is_number() && options_value.is_finite() {
-        return Some(options_value as u32);
+/// node `parseFileMode(value, name)`: nullish is the default, an octal
+/// string or a uint32 is the mode, and anything else throws node's error.
+fn parse_file_mode(value: f64, name: &str) -> Option<u32> {
+    let jv = crate::value::JSValue::from_bits(value.to_bits());
+    if jv.is_undefined() || jv.is_null() {
+        return None;
     }
-    if let Some(s) = string_value(options_value) {
-        return parse_mode_string(&s);
+    let Some(s) = string_value(value) else {
+        return Some(crate::validators::validate_uint32(value, name));
+    };
+    if s.is_empty() || !s.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+        crate::validators::throw_invalid_arg_value(
+            name,
+            "must be a 32-bit unsigned integer or an octal string",
+            &format!("'{s}'"),
+        );
     }
-    unsafe {
-        if let Some(mode) = options_field_value(options_value, b"mode") {
-            let bits = mode.bits();
-            let mode_value = crate::value::JSValue::from_bits(bits);
-            let v = f64::from_bits(bits);
-            if mode_value.is_number() && v.is_finite() {
-                return Some(v as u32);
-            }
-            if let Some(s) = options_string_field(options_value, b"mode") {
-                return parse_mode_string(&s);
-            }
-        }
+    let octal = s.bytes().fold(0.0, |n, b| n * 8.0 + f64::from(b - b'0'));
+    Some(crate::validators::validate_uint32(octal, name))
+}
+
+/// node mkdir: a bare number or string is the `mode` argument; an options
+/// object carries it as `field_name` (`options.mode`, or `mode` for
+/// `fs.promises.mkdir`).
+fn mkdir_mode_from_options(options_value: f64, field_name: &str) -> Option<u32> {
+    let jv = crate::value::JSValue::from_bits(options_value.to_bits());
+    if jv.is_number() || string_value(options_value).is_some() {
+        return parse_file_mode(options_value, "mode");
     }
-    None
+    let mode = unsafe { options_field_value(options_value, b"mode") }?;
+    parse_file_mode(f64::from_bits(mode.bits()), field_name)
 }
 
 /// `mode` for a `writeFile` / `appendFile` options argument.
@@ -893,21 +914,6 @@ pub(crate) fn write_mode_option_valid(options_value: f64) -> bool {
     }
 }
 
-fn apply_dir_mode(path: &str, mode: Option<u32>) {
-    let Some(mode) = mode else {
-        return;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode & 0o777));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (path, mode);
-    }
-}
-
 /// Create a directory synchronously (no options: never recursive, so the
 /// result is always undefined; codegen discards the status).
 #[unsafe(no_mangle)]
@@ -948,6 +954,7 @@ fn mkdirp_first_created(path: &str) -> Option<String> {
 pub(crate) unsafe fn js_fs_mkdir_result(
     path_value: f64,
     options_value: f64,
+    mode_field_name: &str,
 ) -> Result<Option<String>, crate::error::CoreError> {
     validate::validate_path("path", path_value);
     validate::validate_mkdir_options(options_value);
@@ -956,18 +963,23 @@ pub(crate) unsafe fn js_fs_mkdir_result(
         None => validate::throw_invalid_path_arg("path", path_value),
     };
     let recursive = options_bool_field(options_value, b"recursive");
-    let mode = mkdir_mode_from_options(options_value);
-    let (result, first) = if recursive {
-        let first = mkdirp_first_created(&path_str);
-        (fs::create_dir_all(&path_str), first)
+    let mode = mkdir_mode_from_options(options_value, mode_field_name);
+    let first = if recursive {
+        mkdirp_first_created(&path_str)
     } else {
-        (fs::create_dir(&path_str), None)
+        None
     };
-    match result {
-        Ok(_) => {
-            apply_dir_mode(&path_str, mode);
-            Ok(first)
-        }
+    // `mkdir(2)` takes the mode, so the umask applies and every directory a
+    // recursive call creates gets it; an existing directory keeps its own.
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(mode & 0o7777);
+    }
+    match builder.create(crate::agent_state::os_path_str(&path_str)) {
+        Ok(()) => Ok(first),
         Err(err) => Err(fs_error(&err, "mkdir", &path_str)),
     }
 }
@@ -988,7 +1000,7 @@ crate::realm_decl! { "node:fs.mkdirSync", effects = { path(arg(0)); reads(field(
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_mkdir_sync_options(path_value: f64, options_value: f64) -> f64 {
     unsafe {
-        match js_fs_mkdir_result(path_value, options_value) {
+        match js_fs_mkdir_result(path_value, options_value, "options.mode") {
             Ok(first) => mkdir_result_value(first),
             Err(err) => crate::exception::throw_core(err),
         }
@@ -1077,6 +1089,8 @@ pub(crate) unsafe fn js_fs_chmod_result(
     }
 }
 
+// node chmodSync: getValidatedPath, parseFileMode, the chmod.
+crate::realm_decl! { "node:fs.chmodSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// Change file permissions (POSIX mode bits). Accepts NaN-boxed string path + numeric mode (e.g. 0o755).
 /// Returns 1 on success and throws a Node-shaped fs error on failure.
 #[unsafe(no_mangle)]
@@ -1209,6 +1223,8 @@ unsafe fn build_eisdir_rm_error(path: &str) -> crate::error::CoreError {
     crate::error::CoreError::error(msg_ptr)
 }
 
+// node chownSync: getValidatedPath, uid and gid validated, the chown; it calls no program function.
+crate::realm_decl! { "node:fs.chownSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.chownSync(path, uid, gid)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_chown_sync(path_value: f64, uid_value: f64, gid_value: f64) -> i32 {
@@ -1223,6 +1239,8 @@ pub extern "C" fn js_fs_chown_sync(path_value: f64, uid_value: f64, gid_value: f
     }
 }
 
+// node lchownSync: getValidatedPath, uid and gid validated, the lchown; it calls no program function.
+crate::realm_decl! { "node:fs.lchownSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.lchownSync(path, uid, gid)`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_lchown_sync(path_value: f64, uid_value: f64, gid_value: f64) -> i32 {
@@ -1569,6 +1587,8 @@ pub(crate) unsafe fn js_fs_rename_result(
     }
 }
 
+// node renameSync: getValidatedPath on both paths, the rename.
+crate::realm_decl! { "node:fs.renameSync", effects = { path(arg(0)); path(arg(1)); stores(fresh); returns(prim(undefined)) } }
 /// `fs.renameSync(from, to)` — returns 1 on success, throws on failure.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rename_sync(from_value: f64, to_value: f64) -> i32 {
@@ -1629,6 +1649,8 @@ pub(crate) unsafe fn js_fs_copy_file_result(
     }
 }
 
+// node copyFileSync: getValidatedPath on src and dest, the mode, the copy.
+crate::realm_decl! { "node:fs.copyFileSync", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_copy_file_sync_flags(
     from_value: f64,
@@ -1981,6 +2003,8 @@ pub(crate) unsafe fn validate_rmdir_options(
     ))
 }
 
+// node rmdirSync: getValidatedPath, the options' recursive, the rmdir; it calls no program function.
+crate::realm_decl! { "node:fs.rmdirSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); reads(field(arg(1), recursive)); coerce(field(arg(1), recursive), ToPrimitive); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_rmdir_sync_options(path_value: f64, options_value: f64) -> i32 {
     unsafe {
@@ -2018,6 +2042,8 @@ pub(crate) unsafe fn js_fs_link_result(
     }
 }
 
+// node linkSync: getValidatedPath on both paths, the link; it calls no program function.
+crate::realm_decl! { "node:fs.linkSync", effects = { path(arg(0)); path(arg(1)); stores(fresh); returns(prim(undefined)) } }
 /// `fs.linkSync(existingPath, newPath)` — create a hard link.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_link_sync(from_value: f64, to_value: f64) -> i32 {
@@ -2063,6 +2089,8 @@ pub(crate) unsafe fn js_fs_symlink_result(
     }
 }
 
+// node symlinkSync: getValidatedPath on target and path, the type, the symlink; it calls no program function.
+crate::realm_decl! { "node:fs.symlinkSync", effects = { path(arg(0)); path(arg(1)); coerce(arg(2), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 /// `fs.symlinkSync(target, path)` — create a symbolic link.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_symlink_sync(target_value: f64, path_value: f64) -> i32 {
@@ -2164,6 +2192,8 @@ pub extern "C" fn js_fs_access_sync_throw(path_value: f64) -> f64 {
     js_fs_access_sync_throw_mode(path_value, f64::from_bits(crate::value::TAG_UNDEFINED))
 }
 
+// node accessSync: getValidatedPath, the mode, the access check; it calls no program function.
+crate::realm_decl! { "node:fs.accessSync", effects = { path(arg(0)); coerce(arg(1), ShallowInspect); stores(fresh); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fs_access_sync_throw_mode(path_value: f64, mode_value: f64) -> f64 {
     validate::validate_path("path", path_value);

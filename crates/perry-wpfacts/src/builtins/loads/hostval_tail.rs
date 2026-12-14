@@ -22,6 +22,20 @@ pub(super) fn object_proto_method_value(m: &mut Model, a: Atom, dst: NodeId) {
     m.add_tok(dst, f);
 }
 
+/// Rule R-B1-CONV: `v`, found by ToPrimitive on an ArrayBuffer, keeps
+/// nothing of it: the realm's `Object.prototype.valueOf` or `toString`
+/// (what `object_proto_method_value` puts there), or a primitive's
+/// marker (an absent `@@toPrimitive`). ⊤, markers and every other
+/// callable may observe the buffer.
+pub(crate) fn to_prim_native(m: &Model, v: Tok) -> bool {
+    let TokKind::BuiltinFn(n) = m.toks[v as usize] else {
+        return false;
+    };
+    ["valueOf", "toString"]
+        .iter()
+        .any(|k| member_native(m, Family::Object, None, k) == Some(n))
+}
+
 /// `tok_load` of prototype `q` on the chain of `of` (`Cons::ChainUnion`).
 /// `ObjectProto` collapses the builtin prototypes; where `of`'s kind put it
 /// there it is one of them (`seed_family`), and the members it reads under
@@ -526,4 +540,39 @@ pub(super) fn hostval_global(m: &mut Model, t: Tok, key: Key, n: &str, dst: Node
         return false;
     };
     hostval_member(m, t, e, a, n, false, dst)
+}
+
+/// A member the realm declares on host object `owner` whose value no arm
+/// models. The read is unknown (every value, as the read of a member that
+/// holds a value of no declared type must be), under a name of its own, so
+/// the facts' ⊤ sources list it; it never stops the compile. A member
+/// declared `any` (`runtime(process.permission, any)`) reads here by
+/// declaration; for any other, the compile reports the gap once, and
+/// `realmval_every_host_member_has_a_value` fails.
+pub(super) fn unmodelled_member(m: &mut Model, owner: &str, name: &str, dst: NodeId) {
+    if !declared_any(owner, name) {
+        static SEEN: std::sync::Mutex<std::collections::BTreeSet<String>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let member = format!("{owner} member `{name}`");
+        let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !seen.contains(&member) {
+            eprintln!(
+                "perry: whole-program facts: {member} has no modelled value; its reads are unknown"
+            );
+            seen.insert(member);
+        }
+    }
+    m.add_top(dst, |_| format!("undescribed realm member {owner}.{name}"));
+    m.add_prim(dst, prim::ALL);
+}
+
+/// Does the realm declare `owner`'s member `name` a runtime value of no one
+/// type (`runtime(path, any)`)?
+pub(crate) fn declared_any(owner: &str, name: &str) -> bool {
+    use perry_hir::realm_manifest::RealmOwnValue as V;
+    members::realm_entry(owner).is_some_and(|e| {
+        e.own
+            .iter()
+            .any(|o| o.key == name && matches!(o.value, V::Any))
+    })
 }

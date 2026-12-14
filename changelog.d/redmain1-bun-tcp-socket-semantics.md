@@ -1,0 +1,1 @@
+Bun TCP sockets: methods are own data properties (a Socket `timeout` getter no longer makes `connect()` throw); `write`/`end` return -1 on an ended or destroyed socket; `ref`/`unref` return undefined; `close(socket, error)` carries the error the socket failed with.

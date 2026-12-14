@@ -164,6 +164,7 @@ fn a_store_into_another_object_or_a_call_opens_it() {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     });
     let c = class("P", Some(ctor(vec![param(1)], vec![call])));
     assert_eq!(construction(vec![c]), None);

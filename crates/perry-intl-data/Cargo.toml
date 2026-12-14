@@ -15,6 +15,7 @@ path = "src/lib.rs"
 default = []
 full = ["display-names"]
 display-names = []
+intervals = []
 collation = ["dep:icu_collator", "dep:icu_collections", "dep:icu_locale_fallback", "dep:icu_provider", "dep:zerovec", "icu_provider/baked"]
 
 [dependencies]

@@ -304,20 +304,6 @@ fn arguments_desc(strict: bool) -> *const crate::object::layout_desc::PerryLayou
     }
 }
 
-/// %Array.prototype.values%, the value of every arguments object's slot 2.
-fn array_values_intrinsic() -> f64 {
-    let mut addr = crate::array::realm_array_values_addr();
-    if addr == 0 {
-        let _ = crate::object::js_get_global_this();
-        addr = crate::array::realm_array_values_addr();
-    }
-    if addr == 0 {
-        f64::from_bits(crate::value::TAG_UNDEFINED)
-    } else {
-        crate::value::js_nanbox_pointer(addr as i64)
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn test_clear_arguments_object_roots() {
     crate::array::note_realm_restricted_callee_pair(0);
@@ -381,9 +367,7 @@ extern "C" fn arguments_throw_type_error(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    super::throw_object_type_error(
-        b"'caller', 'callee', and 'arguments' properties may not be accessed",
-    );
+    super::throw_object_type_error(super::global_this::RESTRICTED_ACCESS);
 }
 
 pub(super) const THROWER_FROZEN_FLAGS: u16 =
@@ -576,12 +560,14 @@ unsafe fn arguments_birth_young(
         },
     );
     let fields = crate::meta_slots_of!(crate::meta_obj_runtime_born!(obj));
+    // GC_STORE_AUDIT(INIT): slots of the unpublished young newborn above; nothing can collect or trace it before the return.
     fields.write((len as f64).to_bits());
     fields.add(1).write(if restricted_callee {
         crate::value::js_nanbox_pointer(callee_bits as i64).to_bits()
     } else {
         callee_bits
     });
+    // GC_STORE_AUDIT(INIT): same unpublished young newborn; no collection runs before the return.
     fields
         .add(2)
         .write(crate::value::js_nanbox_pointer(values as i64).to_bits());
@@ -724,7 +710,8 @@ fn arguments_object_birth(
     // need no handle of their own. The only value held across the allocation
     // is the sloppy `callee`.
     if crate::array::realm_array_values_unbuilt() {
-        let _ = crate::object::js_get_global_this();
+        // Array's birth builds it (a lazy family: the realm alone does not).
+        crate::array::intrinsic_prototype_addr(crate::object::BuiltinConstructorIdentity::Array);
     }
     if restricted_callee {
         let _ = restricted_callee_pair();
@@ -1621,6 +1608,17 @@ unsafe fn write_ordinary_own_value(
             return;
         }
     }
+}
+
+/// Is `GetMethod(obj, @@iterator)` still the %Array.prototype.values% the
+/// arguments object was born with? The birth word proves the own data
+/// property is in slot 2 (a delete or an accessor leaves the word), the slot
+/// says whether a store replaced its value. `false` means: read the member.
+///
+/// # Safety
+/// `obj` is a live arguments object ([`is_arguments_object`]).
+pub(crate) unsafe fn arguments_iterate_as_born(obj: *const ObjectHeader) -> bool {
+    birth_word_strict((*obj).parent_class_id).is_some() && arguments_iterator_is_intrinsic(obj)
 }
 
 /// Slot 2 (@@iterator) still holds %Array.prototype.values%.

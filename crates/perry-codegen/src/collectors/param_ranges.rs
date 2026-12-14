@@ -400,6 +400,7 @@ mod tests {
             args,
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         })
     }
 
@@ -467,6 +468,7 @@ mod tests {
             args: vec![Expr::FuncRef(MATMUL)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
         let hir = module(init, vec![matmul_fn(Vec::new())]);
         assert!(collect_param_int_ranges(&hir, &constants()).is_empty());

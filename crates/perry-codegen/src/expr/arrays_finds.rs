@@ -250,9 +250,17 @@ pub(crate) fn lower_uint8array_get_i32(
     // feature-probe `typeof obj[k] === "function"` — mysql2's `MockBuffer`
     // relies on it to neutralize a zero-length Buffer's write methods while
     // sizing each outgoing packet, so the MySQL handshake died with RangeError
-    // [ERR_OUT_OF_RANGE]. Route to the polymorphic helper (it dispatches
-    // numeric keys to the byte read and string keys to the property path); the
-    // proven-numeric fast paths above are untouched.
+    // [ERR_OUT_OF_RANGE].
+    //
+    // The read is the integer-indexed exotic [[Get]] (10.4.5.4): a canonical
+    // numeric string (`"5"`) reads the element, any other key the ordinary
+    // [[Get]], which finds the inherited %TypedArray%.prototype accessors
+    // (`length`, `byteLength`, `byteOffset`, `buffer`) and Buffer methods.
+    // That is the helper the value consumer of this node calls
+    // (`lower_expr` of `Uint8ArrayGet`), so `u8[k] | 0` and `u8[k]` agree.
+    // The numeric-key `js_object_get_index_polymorphic` answered neither the
+    // accessors nor a numeric string on a byte view: `u8["length"] | 0` was 0.
+    // The proven-numeric fast paths above are untouched.
     if !is_numeric_expr(ctx, index) {
         let result = rooting::with_operands_rooted(ctx, &[array, index], |ctx, vals| {
             let a = vals[0].clone();
@@ -261,11 +269,27 @@ pub(crate) fn lower_uint8array_get_i32(
             let handle = unbox_to_i64(blk, &a);
             Ok(blk.call(
                 DOUBLE,
-                "js_object_get_index_polymorphic",
+                "js_typed_array_index_get_dynamic",
                 &[(I64, &handle), (DOUBLE, &key)],
             ))
         })?;
         return Ok(LoweredValue::js_value(result));
+    }
+
+    // A numeric key without an integer-index proof can be fractional or
+    // negative (`u8[1.5]`, `u8[k]` with `k` a `number` parameter): it is not
+    // an integer index, so the element read is `undefined`, but its ToInt32
+    // below read byte `trunc(k)` (`u8[1.5] | 0` was `u8[1]`). Such a key
+    // takes the value consumer's lowering of this node (`lower_expr` of
+    // `Uint8ArrayGet`: the checked element read, else the integer-indexed
+    // [[Get]]), so `u8[k] | 0` and `u8[k]` agree; the ToInt32 bridge is the
+    // caller's.
+    if !numeric_index_has_integer_array_index_proof(ctx, index) {
+        let read = Expr::Uint8ArrayGet {
+            array: Box::new(array.clone()),
+            index: Box::new(index.clone()),
+        };
+        return Ok(LoweredValue::js_value(lower_expr(ctx, &read)?));
     }
 
     let idx_i32 = lower_index_i32(ctx, index)?;

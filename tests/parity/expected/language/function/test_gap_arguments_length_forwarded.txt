@@ -1,0 +1,16 @@
+decorateParam a:0,b:1
+short threw @a-decorator can only be used to decorate a parameter
+long threw @a-decorator can only be used to decorate a parameter
+forward 3
+fewer 1
+more 4
+none 0
+call 3
+apply 5
+bind 3
+method 3
+map 3,3
+reflect 2
+spread 6
+new 3
+pads 70 2555

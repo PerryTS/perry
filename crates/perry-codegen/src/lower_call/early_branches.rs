@@ -227,8 +227,8 @@ pub(crate) fn lower_computed_key_call(
             Args::List(args),
             |ctx, p| {
                 let key = p.key.as_deref().expect("computed key");
-                ctx.block().call(
-                    DOUBLE,
+                super::call_naming_callee(
+                    ctx,
                     "js_native_call_method_value",
                     &[
                         (DOUBLE, &p.recv),
@@ -276,8 +276,8 @@ pub(crate) fn lower_computed_key_call(
                 &arg_vals,
                 |ctx| {
                     let (args_ptr, args_len) = super::emit_method_args_buffer(ctx, &arg_vals);
-                    ctx.block().call(
-                        DOUBLE,
+                    super::call_naming_callee(
+                        ctx,
                         "js_native_call_method_value",
                         &[
                             (DOUBLE, &recv_box),
@@ -291,8 +291,8 @@ pub(crate) fn lower_computed_key_call(
             return Ok(value);
         }
         let (args_ptr, args_len) = build_dispatch_args_buffer(ctx, group, &arg_idxs)?;
-        Ok(ctx.block().call(
-            DOUBLE,
+        Ok(super::call_naming_callee(
+            ctx,
             "js_native_call_method_value",
             &[
                 (DOUBLE, &recv_box),

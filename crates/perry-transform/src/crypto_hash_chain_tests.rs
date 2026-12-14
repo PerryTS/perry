@@ -48,6 +48,7 @@ fn call(recv: Expr, method: &str, args: Vec<Expr>) -> Expr {
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -275,6 +276,7 @@ fn hash_passed_to_a_function_escapes() {
             args: vec![h(2)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
         Stmt::Return(Some(call(h(2), "digest", vec![s("hex")])), 0),
     ];
@@ -550,6 +552,7 @@ fn cjs_module(factory_name: &str, extra: Vec<Stmt>) -> Vec<Stmt> {
                 args: vec![s("crypto")],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             },
         ),
         plain_let(10, "sign", false, closure(9, vec![], signer_body, vec![2])),

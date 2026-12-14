@@ -3,7 +3,9 @@ use super::*;
 type Part = (&'static str, String);
 type RangePart = (&'static str, String, &'static str);
 
-const RANGE_SEPARATOR: &str = " \u{2013} ";
+/// ICU joins the two endpoints with thin spaces around the en dash.
+#[cfg(not(feature = "intl-datetime"))]
+const RANGE_SEPARATOR: &str = "\u{2009}\u{2013}\u{2009}";
 
 /// Shared steps of `formatRange` / `formatRangeToParts`: require matching
 /// endpoint brands and calendars, then convert each endpoint to clipped epoch
@@ -45,68 +47,37 @@ fn tagged(parts: impl IntoIterator<Item = Part>, source: &'static str) -> Vec<Ra
         .collect()
 }
 
+#[cfg(feature = "intl-datetime")]
 fn append_tagged(out: &mut Vec<RangePart>, parts: &[Part], source: &'static str) {
     out.extend(parts.iter().map(|(ty, value)| (*ty, value.clone(), source)));
 }
 
-fn full_range_parts(start: Vec<Part>, end: Vec<Part>) -> Vec<RangePart> {
-    let mut out = tagged(start, "startRange");
-    out.push(("literal", RANGE_SEPARATOR.to_string(), "shared"));
-    out.extend(tagged(end, "endRange"));
-    out
-}
+#[cfg(feature = "intl-datetime")]
+mod interval;
 
-fn is_named_date(parts: &[Part]) -> bool {
-    parts.len() == 5
-        && parts[0].0 == "month"
-        && parts[1] == ("literal", " ".to_string())
-        && parts[2].0 == "day"
-        && parts[3] == ("literal", ", ".to_string())
-        && parts[4].0 == "year"
-}
-
-/// Return a CLDR-style collapsed interval when Perry has a deterministic
-/// English pattern for it. Other patterns retain both complete endpoints.
-fn collapsed_english_range(start: &[Part], end: &[Part]) -> Option<Vec<RangePart>> {
-    if is_named_date(start) && is_named_date(end) && start[4] == end[4] {
-        let same_month = start[0] == end[0];
-        let mut out = Vec::new();
-        if same_month {
-            append_tagged(&mut out, &start[..2], "shared");
-            append_tagged(&mut out, &start[2..3], "startRange");
-        } else {
-            append_tagged(&mut out, &start[..3], "startRange");
+/// The range parts of two endpoints: the CLDR interval of the locale, else
+/// both endpoints joined by ICU's separator, else the single date when they
+/// format alike.
+fn range_parts(
+    obj: *const ObjectHeader,
+    xy: (f64, f64),
+    temporal_kind: Option<crate::temporal::TemporalKind>,
+    px: Vec<Part>,
+    py: Vec<Part>,
+) -> Vec<RangePart> {
+    #[cfg(feature = "intl-datetime")]
+    return interval::range_parts(obj, xy, temporal_kind, &px, &py);
+    #[cfg(not(feature = "intl-datetime"))]
+    {
+        let _ = (obj, xy, temporal_kind);
+        if px == py {
+            return tagged(px, "shared");
         }
+        let mut out = tagged(px, "startRange");
         out.push(("literal", RANGE_SEPARATOR.to_string(), "shared"));
-        if same_month {
-            append_tagged(&mut out, &end[2..3], "endRange");
-        } else {
-            append_tagged(&mut out, &end[..3], "endRange");
-        }
-        append_tagged(&mut out, &start[3..], "shared");
-        return Some(out);
+        out.extend(tagged(py, "endRange"));
+        out
     }
-
-    // A same-day date-time interval shares its complete date prefix and varies
-    // only the time suffix: `8/4/2021, 12:30 AM – 11:30 PM`.
-    let prefix_len = start.iter().zip(end).take_while(|(a, b)| a == b).count();
-    let prefix = &start[..prefix_len];
-    let has_full_date = ["month", "day", "year"]
-        .iter()
-        .all(|ty| prefix.iter().any(|part| part.0 == *ty));
-    let has_time_suffix = start[prefix_len..]
-        .iter()
-        .chain(&end[prefix_len..])
-        .any(|part| matches!(part.0, "hour" | "minute" | "second" | "fractionalSecond"));
-    if has_full_date && has_time_suffix {
-        let mut out = Vec::new();
-        append_tagged(&mut out, prefix, "shared");
-        append_tagged(&mut out, &start[prefix_len..], "startRange");
-        out.push(("literal", RANGE_SEPARATOR.to_string(), "shared"));
-        append_tagged(&mut out, &end[prefix_len..], "endRange");
-        return Some(out);
-    }
-    None
 }
 
 fn range_endpoint_parts(
@@ -121,11 +92,6 @@ fn range_endpoint_parts(
     )
 }
 
-fn is_english(obj: *const ObjectHeader) -> bool {
-    let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
-    locale == "en" || locale.starts_with("en-")
-}
-
 pub(crate) fn date_time_format_range_value(
     obj: *const ObjectHeader,
     method: &str,
@@ -134,18 +100,12 @@ pub(crate) fn date_time_format_range_value(
 ) -> f64 {
     let temporal_kind = crate::temporal::temporal_kind(start);
     let (x, y) = date_time_range_clip(method, start, end);
-    let sx = format_ms_with_dtf_obj(obj, x, temporal_kind);
-    let sy = format_ms_with_dtf_obj(obj, y, temporal_kind);
-    if sx == sy {
-        return string_value(&sx);
-    }
-    if is_english(obj) {
-        let (px, py) = range_endpoint_parts(obj, x, y, temporal_kind);
-        if let Some(parts) = collapsed_english_range(&px, &py) {
-            return string_value(&parts.into_iter().map(|part| part.1).collect::<String>());
-        }
-    }
-    string_value(&format!("{sx}{RANGE_SEPARATOR}{sy}"))
+    let (px, py) = range_endpoint_parts(obj, x, y, temporal_kind);
+    let text: String = range_parts(obj, (x, y), temporal_kind, px, py)
+        .into_iter()
+        .map(|part| part.1)
+        .collect();
+    string_value(&text)
 }
 
 /// Convert range parts to JS objects carrying the ECMA-402 `source` field.
@@ -170,13 +130,7 @@ pub(crate) fn date_time_format_range_parts_value(
     let temporal_kind = crate::temporal::temporal_kind(start);
     let (x, y) = date_time_range_clip(method, start, end);
     let (px, py) = range_endpoint_parts(obj, x, y, temporal_kind);
-    let parts = if px == py {
-        tagged(px, "shared")
-    } else if is_english(obj) {
-        collapsed_english_range(&px, &py).unwrap_or_else(|| full_range_parts(px, py))
-    } else {
-        full_range_parts(px, py)
-    };
+    let parts = range_parts(obj, (x, y), temporal_kind, px, py);
     range_parts_to_js_array(&parts)
 }
 

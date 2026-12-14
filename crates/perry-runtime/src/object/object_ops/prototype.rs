@@ -728,6 +728,8 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
     //    literals get stored as raw I64 pointers (no NaN-boxing) per the
     //    "Module-level variables" note in CLAUDE.md, so we accept that
     //    form here too.
+    // The receiver itself, for the self-prototype fallbacks.
+    let self_value;
     if top16 == 0x7FFD {
         let raw_addr = bits & 0x0000_FFFF_FFFF_FFFF;
         // #9304: ArrayHeader growth leaves aliases pointing at a forwarding
@@ -932,9 +934,15 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                         return proto;
                     }
                 }
-                if let Some(proto) = constructor_dynamic_prototype(obj) {
+                // Both reads can collect: everything below reads the receiver
+                // at its reloaded address.
+                let mut obj = obj;
+                if let Some(proto) = constructor_dynamic_prototype(&mut obj) {
                     return proto;
                 }
+                let raw_addr = obj as u64;
+                let gc = gc_header_for(obj);
+                self_value = crate::value::js_nanbox_pointer(obj as i64);
                 if crate::gc_type_is_object!((*gc).obj_type)
                     && ((*obj).class_id == 0 || super::super::shapes::object_is_plain_record(obj))
                 {
@@ -1007,7 +1015,7 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                     return proto;
                 }
             }
-            return obj_value;
+            return self_value;
         }
     }
     if top16 == 0 && bits >= (crate::gc::GC_HEADER_SIZE as u64) + 0x1000 {
@@ -1094,9 +1102,14 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
             {
                 return namespace_default_prototype();
             }
-            if let Some(proto) = constructor_dynamic_prototype(obj) {
+            // As above: the receiver is re-read at its reloaded address.
+            let mut obj = obj;
+            if let Some(proto) = constructor_dynamic_prototype(&mut obj) {
                 return proto;
             }
+            let bits = obj as u64;
+            let gc = gc_header_for(obj);
+            self_value = f64::from_bits(bits);
             if crate::gc_type_is_object!((*gc).obj_type)
                 && ((*obj).class_id == 0 || super::super::shapes::object_is_plain_record(obj))
             {
@@ -1161,7 +1174,7 @@ pub(crate) fn get_prototype_of_resolved(obj_value: f64) -> f64 {
                 }
             }
         }
-        return obj_value;
+        return self_value;
     }
     f64::from_bits(TAG_NULL)
 }

@@ -340,6 +340,7 @@ fn record_use(c: &Cons, m: &Model, keys: &[Atom]) -> Use {
         | Cons::Miss { .. }
         | Cons::BoundCall { .. }
         | Cons::ShareBuffer { .. }
+        | Cons::ConvBufferWatch { .. }
         | Cons::Captures { .. }
         | Cons::ObjTagProbe { .. }
         | Cons::RegExpPattern { .. }

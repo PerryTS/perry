@@ -35,12 +35,16 @@ pub(crate) fn lower_expr(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let snap_frame = super::snap_env_site::enter(ctx, expr);
     // FRAMECL check mode: frame-fated closure arguments die after the call.
     let frame_watch = crate::verify_facts::life::watch_frame_args(ctx, expr);
+    let enclosing_callee_text = ctx.strings.replace_pending_callee_text(None);
     let value = lower_expr_inner(ctx, expr);
+    ctx.strings
+        .replace_pending_callee_text(enclosing_callee_text);
     ctx.snap_lowering = snap_frame;
     let value = crate::verify_facts::life::end_call(ctx, frame_watch, value?)?;
     crate::verify_facts::life::birth_lowered(ctx, expr, &value);
     crate::verify_facts::life_measure::birth(ctx, expr, &value);
     crate::expr::layout_read::run_exit(ctx, &run);
+    super::proto_key_guard::after_lower(ctx, expr, &value);
     if let Some(desc) = crate::layout_desc::array_families::birth_layout(expr) {
         Ok(ctx.block().call(
             DOUBLE,
@@ -472,6 +476,7 @@ fn lower_expr_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         | Expr::AsyncStepChain { .. }
         | Expr::AsyncStepResumeNow { .. }
         | Expr::AsyncStepDeclined(..)
+        | Expr::AsyncStepAdmitted { .. }
         | Expr::AsyncStepDone { .. }
         | Expr::CurrentStepClosure
         | Expr::AsyncFirstCall { .. }

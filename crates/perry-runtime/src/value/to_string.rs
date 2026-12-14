@@ -3,7 +3,8 @@
 use super::to_string_array::{array_prototype_to_string_override, ArrayToStringOutcome};
 pub(crate) use super::to_string_class_ref::class_ref_to_primitive;
 use super::to_string_primitive::{
-    exotic_own_to_string, function_to_string_via_prototype, ordinary_to_primitive_string,
+    exotic_own_to_string, function_chain_reaches_function_prototype,
+    function_to_string_via_prototype, ordinary_to_primitive_string,
     throw_cannot_convert_to_primitive, ExoticOwnToString, FunctionToStringOutcome,
 };
 use super::*;
@@ -179,7 +180,22 @@ pub(crate) fn js_jsvalue_to_string_impl(
                 match unsafe { function_to_string_via_prototype(value) } {
                     FunctionToStringOutcome::Primitive(result) => return result,
                     FunctionToStringOutcome::TypeError => throw_cannot_convert_to_primitive(),
-                    FunctionToStringOutcome::NoCustomMethod => {}
+                    FunctionToStringOutcome::NoCustomMethod => {
+                        // The default source text is `%Function.prototype%`'s
+                        // `toString`: a function whose chain no longer reaches
+                        // it has no `toString` (nor `valueOf`) to run.
+                        if !unsafe { function_chain_reaches_function_prototype(value) } {
+                            if skip_to_primitive {
+                                crate::error::js_throw_type_error_not_a_function(
+                                    std::ptr::null(),
+                                    0,
+                                    b"toString".as_ptr(),
+                                    8,
+                                );
+                            }
+                            throw_cannot_convert_to_primitive();
+                        }
+                    }
                 }
                 let s = crate::node_vm::function_source_for_closure(ptr as usize);
                 return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
@@ -207,6 +223,20 @@ pub(crate) fn js_jsvalue_to_string_impl(
             }
             // BufferHeader-backed values need handling before GC-header probes.
             // ArrayBuffer, SharedArrayBuffer, and DataView inherit object tags.
+            // OrdinaryToPrimitive(O, string) of a buffer, typed array or Date
+            // reads `toString` (then `valueOf`) through [[Get]]: an own
+            // property or a subclass method shadows the built-in conversion
+            // below, which the inherited built-in method performs anyway.
+            // (`js_to_primitive` above found no `@@toPrimitive`.)
+            if !skip_to_primitive
+                && (crate::buffer::is_registered_buffer(ptr as usize)
+                    || crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize)
+                        .is_some()
+                    || crate::date::is_date_cell_addr(ptr as usize))
+            {
+                let primitive = unsafe { crate::value::exotic_instance_to_primitive(value, 2, true) };
+                return js_jsvalue_to_string_impl(primitive, reject_symbol);
+            }
             if crate::buffer::is_registered_buffer(ptr as usize) {
                 if crate::buffer::is_non_indexed_buffer_view(ptr as usize) {
                     let branded = unsafe { crate::object::js_object_to_string(value) };

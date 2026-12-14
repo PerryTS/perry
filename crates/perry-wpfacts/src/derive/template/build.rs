@@ -315,7 +315,7 @@ pub(in crate::derive) fn template_facts(
                 .iter()
                 .filter_map(|t| m.fields.get(&(*t, a)).copied())
                 .collect();
-            zero_tol = nodes.iter().any(|&n| m.nodes[n as usize].zs_tol);
+            zero_tol = nodes.iter().any(|&n| m.nodes[n as usize].zs_tol());
             crate::bindings::number_rep_of_nodes(m, &nodes)
         } else {
             rep

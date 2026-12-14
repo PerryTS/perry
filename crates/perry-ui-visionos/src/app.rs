@@ -51,7 +51,7 @@ pub fn app_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     1 // Single app handle
 }
 
-pub(crate) fn scan_visionos_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_app_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     TIMER_CALLBACKS.with(|callbacks| {
         for callback in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);

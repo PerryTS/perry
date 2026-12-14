@@ -12,14 +12,8 @@
 // returning `undefined` — same as Node, which performs prototype
 // lookup and yields undefined when the property doesn't exist.
 //
-// Perry has no primitive auto-boxing, so the runtime's
-// `js_native_call_method` catch-all surfaces a node-shaped
-// diagnostic when dispatch is exhausted on a primitive receiver.
-// The wording carries the receiver KIND (string / number / boolean
-// / bigint) since the original source text isn't reconstructible at
-// dispatch time — close enough to Node's "x.foo" form for the
-// debugging value (you see immediately that the receiver was a
-// string, not a method-bearing object).
+// The call site passes its callee as V8 prints it (`s.lengt`), so the
+// dispatch catch-all throws Node's message for a primitive receiver.
 
 const s: any = "hello";
 

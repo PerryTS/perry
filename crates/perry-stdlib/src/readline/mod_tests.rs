@@ -202,7 +202,8 @@ fn listeners_provider_roots_readable_snapshot_across_array_allocation() {
 
     let current = READABLE_CALLBACKS
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())[0];
+        .unwrap_or_else(|poisoned| poisoned.into_inner())[0]
+        .cb;
     assert_ne!(
         before, current,
         "the forced collection must relocate the callback to exercise the regression"
@@ -427,4 +428,113 @@ fn raw_mode_toggle_flips_atomic() {
     // Falsy → disable.
     let _ = js_readline_set_raw_mode(f64::from_bits(JSValue::bool(false).bits()));
     assert!(!RAW_MODE.load(Ordering::Acquire));
+}
+
+#[test]
+fn once_data_listener_fires_for_the_first_chunk_only() {
+    use perry_runtime::os::STDIN_LISTENER_ONCE;
+    let _g = reset();
+    let once = data_counter_callback();
+    let persistent = data_counter_callback();
+    stdin_on_op(b"data".as_ptr(), 4, once, STDIN_LISTENER_ONCE);
+    stdin_on_op(b"data".as_ptr(), 4, persistent, 0);
+
+    test_inject_chunk(b"first");
+    test_inject_chunk(b"second");
+    assert_eq!(js_readline_process_pending(), 3);
+    test_inject_chunk(b"third");
+    assert_eq!(js_readline_process_pending(), 1);
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 4));
+    let left: Vec<i64> = DATA_CALLBACKS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|l| l.cb)
+        .collect();
+    assert_eq!(left, [persistent]);
+}
+
+/// The last `once` data listener leaves flowing mode when it fires, as
+/// `off()` does, and a later chunk of the same drain reaches no listener.
+#[test]
+fn last_once_data_listener_leaves_flowing_mode() {
+    use perry_runtime::os::STDIN_LISTENER_ONCE;
+    let _g = reset();
+    stdin_on_op(
+        b"data".as_ptr(),
+        4,
+        data_counter_callback(),
+        STDIN_LISTENER_ONCE,
+    );
+    assert!(STDIN_DATA_FLOWING.load(Ordering::Acquire));
+
+    test_inject_chunk(b"first");
+    test_inject_chunk(b"second");
+    assert_eq!(js_readline_process_pending(), 1);
+    DATA_COUNT.with(|count| assert_eq!(*count.borrow(), 1));
+    assert!(!STDIN_DATA_FLOWING.load(Ordering::Acquire));
+    assert!(DATA_CALLBACKS.lock().unwrap().is_empty());
+}
+
+#[test]
+fn prepended_listener_goes_first() {
+    use perry_runtime::os::{STDIN_LISTENER_ONCE, STDIN_LISTENER_PREPEND};
+    let _g = reset();
+    let a = readable_counter_callback();
+    let b = readable_counter_callback();
+    let c = readable_counter_callback();
+    stdin_on_op(b"readable".as_ptr(), 8, a, 0);
+    stdin_on_op(b"readable".as_ptr(), 8, b, STDIN_LISTENER_PREPEND);
+    stdin_on_op(
+        b"readable".as_ptr(),
+        8,
+        c,
+        STDIN_LISTENER_PREPEND | STDIN_LISTENER_ONCE,
+    );
+    let order: Vec<(i64, bool)> = READABLE_CALLBACKS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|l| (l.cb, l.once))
+        .collect();
+    assert_eq!(order, [(c, true), (b, false), (a, false)]);
+}
+
+/// `for await (const line of rl)` over the stdin interface is one more
+/// 'line' listener: the pump feeds it (lines that arrive before `next()`
+/// buffer), it keeps the loop alive, and stdin EOF ends it. Before, the
+/// pump fed only the line/close callbacks, so the iterator never saw a line
+/// and the process exited with its `next()` pending.
+#[test]
+fn stdin_async_iterator_buffers_lines_and_ends_at_eof() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    let _iter = js_readline_iterator(h);
+    assert_eq!(js_readline_has_active(), 1);
+    test_inject_line("a");
+    test_inject_line("b");
+    assert_eq!(js_readline_process_pending(), 2);
+    let buffered = with_interface(h, |s| s.buffered_lines.iter().cloned().collect::<Vec<_>>());
+    assert_eq!(buffered, Some(vec!["a".to_string(), "b".to_string()]));
+    assert!(!with_interface(h, |s| s.ended).unwrap());
+    EOF_REACHED.store(true, Ordering::Release);
+    // EOF published but not yet dispatched: the open iterator holds the loop.
+    assert_eq!(js_readline_has_active(), 1);
+    js_readline_process_pending();
+    assert!(with_interface(h, |s| s.ended).unwrap());
+    // Buffered lines still drain before `{ done: true }`.
+    assert_eq!(with_interface(h, |s| s.buffered_lines.len()), Some(2));
+    assert_eq!(js_readline_has_active(), 0);
+}
+
+/// `rl.close()` on the stdin interface emits 'close', which ends iteration.
+#[test]
+fn stdin_close_ends_async_iteration() {
+    let _g = reset();
+    let h = js_readline_create_interface(0.0);
+    let _iter = js_readline_iterator(h);
+    assert_eq!(js_readline_has_active(), 1);
+    js_readline_close(h);
+    assert!(with_interface(h, |s| s.ended).unwrap());
+    assert_eq!(js_readline_has_active(), 0);
 }

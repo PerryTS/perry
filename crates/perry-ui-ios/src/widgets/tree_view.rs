@@ -69,7 +69,7 @@ thread_local! {
     static TREES: RefCell<Vec<TreeEntry>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn scan_ios_tree_view_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_tree_view_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     TREES.with(|trees| {
         for tree in trees.borrow_mut().iter_mut() {
             visitor.visit_nanbox_f64_slot(&mut tree.on_select);

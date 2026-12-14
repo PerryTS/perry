@@ -82,6 +82,7 @@ fn with_exception_state<R>(f: impl FnOnce(*mut ExceptionState) -> R) -> R {
 // The landing pad's restore.
 // ---------------------------------------------------------------------------
 
+crate::cteval!(pure);
 /// The first call of every landing pad, generated or the trap shim's:
 /// `js_eh_pad_enter(llvm.stacksave(), handle_height)`. Pops, on every managed
 /// stack, the entries pushed by frames the throw abandoned — those whose mark
@@ -110,6 +111,7 @@ pub extern "C" fn js_eh_pad_enter(sp: *const u8, handle_height: u64) {
     with_exception_state(|s| unsafe { (*s).in_pad_enter = false });
 }
 
+crate::cteval!(pure);
 /// The runtime-handle stack's height, read where a generated handler scope is
 /// entered and in the trap shim before its `invoke`; the scope's pads pass it
 /// back to [`js_eh_pad_enter`] (see `marks`). `u64` on
@@ -348,6 +350,15 @@ pub(crate) fn hand_to_worker_base(value: f64) {
     }
 }
 
+/// An 'uncaughtException' listener threw `value`: Node does not report it to
+/// the listeners again; it prints it and exits with 7, without `exit`
+/// listeners. A worker's base trap takes it like any uncaught exception.
+pub(crate) fn exit_on_uncaught_listener_throw(value: f64) -> ! {
+    hand_to_worker_base(value);
+    print_uncaught(value);
+    crate::process::exit_without_exit_listeners(7)
+}
+
 /// End this thread's JS for an uncaught exception: a worker's base trap
 /// takes it, and anywhere else it is printed and the process exits with 1.
 pub(crate) fn exit_on_uncaught(value: f64) -> ! {
@@ -375,6 +386,12 @@ pub fn js_call_catching(f: impl FnOnce() -> f64) -> Result<f64, f64> {
 /// (with code 1, BEFORE the report, #9403 — verified against node 26.5.1
 /// with the two streams separated), then the report, then exit with the
 /// status the listeners may have rewritten via `process.exitCode`.
+///
+/// The process ends the way `process.exit()` and an unhandled rejection end
+/// it: no `atexit` handlers and no C++ static destructors. Those run while
+/// the program's other threads still run (audio, rendering, a VM's JIT
+/// threads on Android). An Android app logged a SIGSEGV after the report in
+/// 2 of 3 runs; that the handlers cause it is suspected, not confirmed.
 fn exit_uncaught(value: f64) -> ! {
     let status = crate::process::run_process_exit_sequence(Some(1));
     print_uncaught(value);
@@ -388,7 +405,19 @@ fn exit_uncaught(value: f64) -> ! {
             "uncaught exception off the agent's thread",
         );
     }
-    std::process::exit(status);
+    // `exit` flushed these on its way out: Rust's buffered stdout (a
+    // `process.stdout.write` tail with no newline) and C stdio (a native
+    // library's `printf`). Flush them here so only the handlers are skipped.
+    {
+        use std::io::Write;
+        let _ = crate::agent_state::stdio::stdout().flush();
+        let _ = crate::agent_state::stdio::stderr().flush();
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::fflush(std::ptr::null_mut());
+    }
+    crate::process::exit_after_current_thread_collection_teardown(status)
 }
 
 /// `PERRY_TRACE_THROW=1`: report every thrown value and the native call chain
@@ -420,6 +449,7 @@ fn trace_throw(value: f64, kind: ThrowKind) {
     );
 }
 
+crate::cteval!(pure);
 /// Throw an exception with the given value
 ///
 /// `C-unwind` is required for the landingpad transport: when the fast walker
@@ -444,6 +474,7 @@ pub(crate) fn test_throw(value: f64) -> ! {
     js_throw(value)
 }
 
+crate::cteval!(pure);
 /// A `throw` whose handler is a scope of the throwing function itself: the
 /// generated code makes the value pending here, restores the managed stacks
 /// (`js_eh_pad_enter`, as the scope's landing pad does) and branches to the
@@ -562,6 +593,7 @@ pub extern "C" fn js_clear_exception() {
     });
 }
 
+crate::cteval!(pure);
 /// A `catch` clause's entry: take the pending exception and clear it.
 /// Lexical handlers require no registration to pop.
 #[unsafe(no_mangle)]
@@ -629,10 +661,11 @@ pub(crate) unsafe fn string_header_to_string(ptr: *const crate::string::StringHe
 /// collapsed one arm of an A/B (ZOD-NOTES §3, fixed in #7993). A new knob does
 /// not get to repeat that.
 fn emit_uncaught_backtrace() {
-    let on = matches!(
-        std::env::var("PERRY_UNCAUGHT_BACKTRACE").ok().as_deref(),
-        Some("1") | Some("on") | Some("true")
-    );
+    let on = cfg!(perry_diagnostics)
+        && matches!(
+            std::env::var("PERRY_UNCAUGHT_BACKTRACE").ok().as_deref(),
+            Some("1") | Some("on") | Some("true")
+        );
     if !on {
         return;
     }

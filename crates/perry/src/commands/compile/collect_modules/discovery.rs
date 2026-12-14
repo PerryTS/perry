@@ -26,19 +26,9 @@ pub(super) fn collect_js_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Next.js wall 54 (part 2): true for a module discovered under a standalone
-/// bundle's `.next/server/**` tree (page/route/chunk modules loaded by a
-/// runtime-computed path). Matched by the `.next` then `server` path-component
-/// sequence so it never false-matches a user file merely named `next` or a
-/// `node_modules/.next-*` package. Used by init classification (these modules
-/// must be eager so they self-register under their path at startup) and topo
-/// ordering (chunks before the page loaders that `R.c()` them).
-pub(crate) fn is_nextjs_runtime_module(path: &Path) -> bool {
-    let comps: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
-    comps
-        .windows(2)
-        .any(|w| w[0] == std::ffi::OsStr::new(".next") && w[1] == std::ffi::OsStr::new("server"))
-}
+/// Next.js wall 54 (part 2): the `.next/server/**` predicate, shared with
+/// codegen (the entry decides the `globalThis.AsyncLocalStorage` seed by it).
+pub(crate) use perry_codegen::is_nextjs_runtime_module;
 
 /// #6769 / #8518: a statically resolved import must be compiled natively —
 /// Perry has no runtime JavaScript engine for it to fall back to. Promote the

@@ -181,6 +181,7 @@ pub(crate) fn string_raw(m: &mut Model, template: NodeId, substitutions: NodeId)
             shape: 0,
             enumerable: false,
             kept: false,
+            conv: false,
             region: m.thrown,
         },
     );
@@ -224,6 +225,7 @@ fn method_call(m: &mut Model, by: CallId, recv: NodeId, key: &str, args: Vec<Nod
             site: call,
             region: m.calls[by as usize].region,
             fwd_of: None,
+            top_recv: false,
         },
         move |m, tg, call| {
             m.cons(
@@ -296,6 +298,7 @@ fn read_match(m: &mut Model, rec: NodeId) -> NodeId {
             shape: 0,
             enumerable: false,
             kept: false,
+            conv: false,
             region: m.thrown,
         },
     );
@@ -989,6 +992,7 @@ fn split(m: &mut Model, call: CallId, recv: NodeId) {
             shape: 0,
             enumerable: false,
             kept: false,
+            conv: false,
             region: m.thrown,
         },
     );
@@ -1092,6 +1096,7 @@ fn construct(m: &mut Model, by: CallId, ctor: NodeId, args: Vec<NodeId>) -> Node
             site: call,
             region: m.calls[by as usize].region,
             fwd_of: None,
+            top_recv: false,
         },
         move |m, tg, call| m.cons(tg, Cons::New { call }),
     );

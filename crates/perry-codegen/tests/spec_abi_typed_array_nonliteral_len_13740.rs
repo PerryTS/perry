@@ -130,6 +130,7 @@ fn module_with_len(name: &str, len: Expr) -> Module {
             args: vec![Expr::LocalGet(1), Expr::Integer(1 << 20)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     module

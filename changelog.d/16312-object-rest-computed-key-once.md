@@ -1,0 +1,1 @@
+Object rest destructuring with a computed key (`const { [k]: x, ...rest } = src`) excludes that key from the copy itself, so its getter, the key expression and its `toString` each run once instead of twice (#15122).

@@ -409,6 +409,7 @@ mod tests {
                 args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
             assert!(
                 providers_of(vec![expr, Expr::ClassRef(name.into())]).is_empty(),
@@ -443,12 +444,14 @@ mod tests {
                 type_args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
             let construct = Expr::NewDynamic {
                 callee: Box::new(read()),
                 args: vec![],
                 byte_offset: 0,
                 byte_end: 0,
+                callee_text: None,
             };
             assert!(providers_of(vec![read(), construct]).is_empty(), "{name}");
         }
@@ -478,6 +481,7 @@ mod tests {
             }),
             args: vec![],
             byte_offset: 0,
+            callee_text: None,
         };
         assert_eq!(
             providers_of(vec![file]).contains(&HTTP_CLIENT),

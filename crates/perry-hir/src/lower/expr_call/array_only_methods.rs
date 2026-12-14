@@ -1436,6 +1436,7 @@ pub(super) fn try_array_only_methods(
                                 args,
                                 type_args: vec![],
                                 byte_offset: crate::lower::call_token(call),
+                                callee_text: None,
                             }));
                         }
                     }

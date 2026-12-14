@@ -45,6 +45,7 @@ fn call(callee: Expr, args: Vec<Expr>) -> Expr {
         type_args: vec![],
         byte_offset: 0,
         byte_end: 0,
+        callee_text: None,
     }
 }
 fn callback(body: Vec<Stmt>) -> Expr {

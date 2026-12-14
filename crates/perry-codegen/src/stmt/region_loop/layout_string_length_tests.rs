@@ -133,6 +133,7 @@ fn nested_string_length_inputs_retain_live_property_reads() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
     for tree in [
         left_leaning_lengths(),

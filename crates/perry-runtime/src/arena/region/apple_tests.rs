@@ -40,9 +40,16 @@ pub(crate) unsafe fn info_for(data: *mut u8) -> vm_region_extended_info {
 #[test]
 fn apple_blocks_are_one_mebibyte_regions() {
     assert_eq!(apple::ALIGN, 1024 * 1024);
-    assert_eq!(crate::arena::BLOCK_SIZE, apple::ALIGN);
-    assert_eq!(backing_len(apple::ALIGN), apple::ALIGN, "no rounding slack");
-    assert_eq!(backing_len(apple::ALIGN + 16 * 1024), 2 * apple::ALIGN);
+    assert_eq!(crate::arena::BLOCK_SIZE, apple::ALIGN - META);
+    assert_eq!(
+        backing_len(crate::arena::BLOCK_SIZE),
+        apple::ALIGN,
+        "no rounding slack"
+    );
+    assert_eq!(
+        backing_len(crate::arena::BLOCK_SIZE + 16 * 1024),
+        2 * apple::ALIGN
+    );
 }
 
 #[test]
@@ -59,11 +66,11 @@ fn apple_regions_are_aligned_tagged_and_registered() {
             ] {
                 let data = map(kind, len);
                 assert!(!data.is_null());
-                assert_eq!(data as usize % apple::ALIGN, 0);
+                assert_eq!((data as usize - META) % apple::ALIGN, 0);
                 let tag = info_for(data).user_tag;
                 assert_eq!(tag, apple::VM_TAG);
                 assert_ne!(tag, 240, "GC regions must have their own VM category");
-                assert!(contains(data as usize, backing_len(len)));
+                assert!(contains(data as usize, backing_len(len) - META));
                 std::ptr::write_bytes(data, 0xa5, len);
                 unmap(data, len);
                 assert!(!contains(data as usize, 1));
@@ -86,7 +93,7 @@ fn apple_release_and_reuse_round_trip_changes_kernel_reusable_state() {
             info_for(data).pages_resident > 0,
             "live subject: touched pages"
         );
-        assert_eq!(release(data, len), len);
+        assert_eq!(release(data, len), len + META);
         let reusable = info_for(data).pages_reusable;
         assert!(reusable > 0, "live subject: kernel marked pages reusable");
         reuse(data, len);

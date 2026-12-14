@@ -669,6 +669,7 @@ mod tests {
                     args: vec![Expr::This],
                     type_args: Vec::new(),
                     byte_offset: 0,
+                    callee_text: None,
                 }),
                 byte_offset: 0,
                 byte_end: 0,

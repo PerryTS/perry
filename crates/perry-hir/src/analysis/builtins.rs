@@ -1,7 +1,7 @@
 /// Check if a name is a built-in global function provided by the runtime.
 /// #1454: setImmediate/clearImmediate recognized too, so bare calls lower to
 /// ExternFuncRef (codegen fast path), not a not-a-function GlobalGet.
-pub(crate) fn is_builtin_function(name: &str) -> bool {
+pub fn is_builtin_function(name: &str) -> bool {
     matches!(
         name,
         "setTimeout"

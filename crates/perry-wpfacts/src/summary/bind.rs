@@ -75,15 +75,15 @@ impl Model {
         // (MRK, `Model::crosses`).
         let ret = tr(s.ret);
         if ret != NO_NODE && self.nodes[ret as usize].frame == inst + 1 {
-            self.nodes[ret as usize].result = true;
+            self.nodes[ret as usize].set_result(true);
         }
         // Its parameters hold argument markers (DECISIONS 44), relative
         // ones while only the calls write them (44 (b)).
         for (j, &p) in s.params.iter().enumerate() {
             if is_slot(p) {
                 let n = &mut self.nodes[tr(p) as usize];
-                n.param = true;
-                n.rel = s.rel.get(j).is_some_and(|&r| r) && n.frame == inst + 1;
+                n.set_param(true);
+                n.set_rel(s.rel.get(j).is_some_and(|&r| r) && n.frame == inst + 1);
                 self.param_at.insert(tr(p), (f, j as u32));
             }
         }
@@ -134,6 +134,9 @@ impl Model {
             val,
         });
         self.sum.inst_key.insert(vkey, inst);
+        if key.0 == 0 {
+            self.sum.site_fns.insert((key.1, f));
+        }
         if matches!(key.0, 0 | 5 | 6 | 7 | 8) || (key.0 == 1 && key.1 != LAY_NONE) {
             self.sum.site_run.insert(inst);
         }
@@ -445,7 +448,12 @@ impl Model {
     /// A callee whose function is already on that chain (recursion, mutual
     /// recursion), through any closure of it, folds onto the site of its
     /// occurrence there: the callee's run at that site has a superset of
-    /// executions. The chain holds each function at most once, so the runs
+    /// executions. A closure run (a for-in body's run for one key, a
+    /// callback) stands at its maker's site (`Inst::lay`), so the runs at a
+    /// walked site (`site_fns`), the maker's among them, are on the chain
+    /// too; walking the runs alone skipped the maker, and a recursion through
+    /// a for-in body made a new site per level without end (vscode-textmate
+    /// `cloneObj`). The chain holds each function at most once, so the runs
     /// are at most the acyclic call paths, times the closures of the
     /// callee at a site. (Folding by token alone let a recursion that
     /// reaches every closure of one function run each permutation of them:
@@ -471,7 +479,7 @@ impl Model {
             if it.lay & !LAY_MASK != LAY_SITE {
                 break;
             }
-            if it.f == f {
+            if it.f == f || self.sum.site_fns.contains(&(site, f)) {
                 return Some(site);
             }
             if (site as usize) < self.sum.n_prog {

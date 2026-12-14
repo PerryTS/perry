@@ -160,13 +160,17 @@ pub(super) fn host_member(
     }
     // An unseen module names every global and may write the key; no
     // namespace object is a lock holder, so nothing refuses the write.
-    // Interpreted code (DEC 150) names every global too but writes no
-    // builtin member (INTERP PREMISE, owner 2026-11-29). Unknown code that merely holds the realm
-    // (`realm_held`) does not: under the closed world (owner 2026-11-14) it
-    // is the runtime's natives, which replace no member of a namespace (owner
-    // decision 2026-11-18, R-GLOBAL step 3; `realm_replaced`).
-    // INTERP PREMISE (owner 2026-11-29): interpreted code writes no member
-    // of a namespace or host object; an unseen module may.
+    // Unknown code that merely holds the realm (`realm_held`) does not:
+    // under the closed world it is the runtime's natives, which replace no
+    // member of a namespace (R-GLOBAL step 3; `realm_replaced`).
+    // Interpreted code that may run reaches every global (`console.log = f`,
+    // `delete JSON.stringify`) and no solve sees its writes: it keeps the
+    // generic call. Prototype members stay under the INTERP PREMISE.
+    if m.interp_reachable() {
+        return Some(Err(
+            "namespace member: interpreted code may write the key".into()
+        ));
+    }
     if m.unseen_module_runs {
         return Some(Err(
             "namespace member: an unseen module may write the key".into()

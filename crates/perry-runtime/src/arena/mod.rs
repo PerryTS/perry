@@ -12,6 +12,7 @@ pub(crate) mod alloc_life;
 pub(crate) mod alloc_sample;
 mod allocators;
 mod block;
+mod copy_bump;
 pub(crate) use block::discard_dead_payload_pages;
 mod construction;
 mod from_space;
@@ -77,6 +78,12 @@ mod tests_page_walk;
 #[cfg(test)]
 mod tests_promoted_runs;
 
+pub(crate) use copy_bump::{
+    old_arena_cell, old_bump, old_note_extent_copy, SurvivorCursor, COPY_BUMP_LARGE,
+};
+#[cfg(test)]
+pub(crate) use copy_bump::sabotage as copy_bump_sabotage;
+
 // Cross-sibling shared types/thread-locals (used by sibling modules via
 // `use super::*;`). These are not part of the crate-public surface
 // individually; the public re-exports below are explicit and named.
@@ -140,8 +147,7 @@ pub(crate) use allocators::{
     arena_alloc_gc_collecting_holder, arena_alloc_gc_large_young_no_collect,
     arena_alloc_gc_no_collect, arena_alloc_gc_object_word_offering,
     arena_alloc_gc_old_born_tenured, arena_alloc_gc_old_excluding_pages, arena_alloc_gc_promoted,
-    arena_alloc_gc_realmless,
-    arena_alloc_gc_survivor, try_bump_young_object,
+    arena_alloc_gc_realmless, arena_alloc_gc_survivor, try_bump_young_object,
 };
 
 // walk.rs
@@ -154,14 +160,21 @@ pub use walk::{
     old_arena_walk_objects, ArenaResetStats,
 };
 pub(crate) use walk::{
-    arena_block_snapshots, arena_telemetry_snapshot, clear_cycle_tams, for_each_header_born_after,
-    for_each_young_region_header, general_block_in_recent_window, general_block_sizes,
-    nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes, young_allocation_census,
-    ArenaBlockSnapshot, ArenaObjectCursor, ArenaObjectCursorBuilder, ArenaTelemetrySnapshot,
+    arena_block_snapshots, arena_index_bases, clear_cycle_tams, old_bytes_above_tams, for_each_header_born_after, arena_telemetry_snapshot, general_block_in_recent_window,
+    general_block_sizes, nursery_tenured_bytes, old_arena_walk_all_headers_listing_holes,
+    for_each_young_region_header, young_allocation_census, young_into_minor, young_out_of_cycle,
+    young_turned_old_live,
+    ArenaBlockSnapshot, ArenaIndexBases, ArenaObjectCursor, ArenaObjectCursorBuilder, ArenaTelemetrySnapshot,
     ArenaWalkOrder,
 };
 #[cfg(test)]
+pub(crate) use walk::{young_judged_for_tests, YOUNG_CLEAN_END_SABOTAGED};
+#[cfg(test)]
+pub(crate) use allocators::YOUNG_LARGE_BIRTH_COLOUR_SABOTAGED;
+#[cfg(test)]
 pub(crate) use walk::{old_arena_block_for_test, old_arena_note_listed_hole_for_test};
+#[cfg(test)]
+pub(crate) use walk::LARGE_EXTENT_HOLES_SABOTAGED;
 
 // reset.rs
 pub(crate) use reset::{
@@ -214,7 +227,7 @@ pub(crate) use page_meta::{
     old_arena_source_blocks_for_pages, old_arena_walk_objects_on_pages, old_object_page_overlaps,
     old_object_single_page, old_page_account_became_never_move, old_page_account_swept_object,
     old_page_account_swept_tally, old_page_meta_snapshot, old_page_summary,
-    old_pages_begin_gc_cycle, old_pages_reset_sweep_accounting, record_arena_object_start,
+    old_pages_begin_gc_cycle, old_pages_begin_minor_in_open_full, old_pages_reset_sweep_accounting, record_arena_object_start,
     uniform_heap_generation, unregister_old_object_pages, unregister_old_objects_batch,
     HeapGeneration, HeapSpace, OldArenaSourceBlockSelection, OldPageMeta, OldPageSummary,
     OldPageSweepTally, RegionOwnership,

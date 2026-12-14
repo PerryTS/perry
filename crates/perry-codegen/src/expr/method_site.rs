@@ -1225,7 +1225,8 @@ pub(crate) fn emit_method_site(
 /// builtin receiver's direct call, `builtin_proto::BUILTIN_METHODS`) when the
 /// key and argument count name a builtin method, which itself takes the
 /// universal dispatcher for any other receiver; else the dispatcher
-/// (`js_method_call_slow`) with the arguments in a buffer.
+/// (`js_method_call_slow`) with the arguments in a buffer. Both take the
+/// site's callee text for their not-a-function TypeError.
 fn emit_slow_call(
     ctx: &mut FnCtx<'_>,
     property: &str,
@@ -1241,6 +1242,7 @@ fn emit_slow_call(
         ctx.block().bitcast_double_to_i64(&key_box)
     };
     if let Some(entry) = crate::builtin_proto::builtin_method(property, lowered_args.len()) {
+        let text = ctx.strings.pending_callee_text_operand();
         let mut operands: Vec<(crate::types::LlvmType, &str)> = vec![
             (I64, feedback_site),
             (DOUBLE, recv_box),
@@ -1248,11 +1250,12 @@ fn emit_slow_call(
             (I64, method_id),
         ];
         operands.extend(lowered_args.iter().map(|a| (DOUBLE, a.as_str())));
+        operands.push((PTR, &text));
         return ctx.block().call(DOUBLE, &entry, &operands);
     }
     let (args_ptr, argc) = crate::lower_call::emit_method_args_buffer(ctx, lowered_args);
-    ctx.block().call(
-        DOUBLE,
+    crate::lower_call::call_naming_callee(
+        ctx,
         "js_method_call_slow",
         &[
             (I64, feedback_site),
@@ -1635,18 +1638,22 @@ pub(crate) fn emit_method_site_call(
         ctx.current_block = value_idx;
     }
     let (args_ptr, argc) = args_buffer(ctx);
-    let r = ctx.block().call(
-        DOUBLE,
-        "js_method_call_split",
-        &[
-            (DOUBLE, value),
-            (I64, feedback_site),
-            (DOUBLE, recv_box),
-            (I64, method_id),
-            (PTR, &args_ptr),
-            (I64, &argc),
-        ],
-    );
+    let text = ctx.strings.pending_callee_text_operand();
+    let mut operands = vec![
+        (DOUBLE, value),
+        (I64, feedback_site),
+        (DOUBLE, recv_box),
+        (I64, method_id),
+        (PTR, args_ptr.as_str()),
+        (I64, argc.as_str()),
+    ];
+    let entry = if text == "null" {
+        "js_method_call_split"
+    } else {
+        operands.push((PTR, text.as_str()));
+        "js_method_call_split_text"
+    };
+    let r = ctx.block().call(DOUBLE, entry, &operands);
     results.push((r, ctx.block().label.clone()));
     ctx.block().br(&merge_l);
     ctx.current_block = merge_idx;

@@ -2,52 +2,13 @@
 //! Native Sets bypass generic dispatch, while TypeScript's structural values
 //! and Set subclasses retain ordinary JavaScript method lookup.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(source: &str) -> String {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let entry = dir.path().join("main.ts");
-    let output = dir.path().join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir.path())
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir.path())
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed\nstatus: {:?}\nstdout:\n{}\nstderr:\n{}",
-        run.status,
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_in_tempdir;
 
 #[test]
 fn native_structural_and_subclass_receivers_keep_has_semantics() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 class Holder {
   constructor(public readonly values: ReadonlySet<number>) {}
@@ -104,7 +65,7 @@ console.log("subclass", subclass.contains(99), subclass.contains(1));
 
 #[test]
 fn own_accessor_and_custom_prototype_methods_are_observable() {
-    let stdout = compile_and_run(
+    let stdout = compile_and_run_in_tempdir(
         r#"
 class Holder {
   constructor(public readonly values: ReadonlySet<number>) {}

@@ -53,6 +53,67 @@ before changing the array, inserts every supplied item, and returns the removed
 elements. With no insertion items, it only deletes; omitting `deleteCount`
 deletes from `start` to the end.
 
+## The page on `--target web-runtime`
+
+In a browser, `perry-host.js` answers from the page:
+
+- `fetch` is the page's `fetch`, so CORS, cookies, TLS and forbidden headers are
+  the browser's. Timers and UI callbacks keep running while a request is
+  pending. A `redirect: "manual"` response is opaque (status 0), and the body is
+  buffered for a slow reader instead of pausing the request.
+- Local time follows the browser's time zone. `navigator.language` and the
+  default `Intl` locale follow the browser's language; `toLocaleString` without
+  a locale argument still formats as `en-US`.
+- `console.*`, `process.stdout` and `process.stderr` write to devtools, not to
+  the page. A line is shown once its newline is written, or at exit.
+- `localStorage` is the origin's `localStorage`. `sessionStorage` lasts for one
+  load.
+
+`perry/system` behaves as on `--target web`. `openURL`, `isDarkMode`,
+`getDeviceIdiom`, `hapticPlay`, `shareUrl` and `notificationSend` use the
+browser's APIs. `preferencesSet` stores the string form of the value in
+`localStorage`, `preferencesGet` returns that string or `""`, and the keychain
+functions use the same storage under a `__pk_` prefix: **it is not encrypted**.
+The other notification and audio functions, `getLocale`, `getDeviceModel` and
+`getAppIcon` link and do nothing.
+
+Under Node and Wasmtime none of this applies: output goes to stdio, local time is
+UTC, `localStorage` is in memory, `fetch` rejects and `perry/system` sees no page.
+
+## Filesystem on `--target web-runtime`
+
+The experimental [`web-runtime`](../cli/flags.md#experimental-web-runtime) target
+serves `node:fs` from its `perry-host.js`. In a browser, and under Node by
+default, files live in memory: the tree starts with `/` and an empty `/tmp`, the
+working directory is `/`, and everything is gone when the program exits.
+
+Under Node, `PERRY_WEB_PREOPEN` lists the host directories the program may use,
+separated by `:`. Nothing else on the host is reachable.
+
+```sh
+PERRY_WEB_PREOPEN="$PWD:/tmp" node dist/perry-host.js
+```
+
+Each entry must be an existing directory, or the host exits naming it. Each
+directory appears to the program at the same absolute path. The working
+directory is the shell's when a listed directory contains it, and `/` otherwise.
+The directories above a listed one exist for `stat` and `realpath`, but cannot be
+listed or changed.
+The host refuses a path that leaves the listed directories through `..`, an
+absolute path or a symlink, and refuses to hard link a symlink. A program can
+create a symlink only if its target has no `..`, is relative or inside a listed
+directory, and does not pass through a link that leads out. Renaming does not
+re-check links that were already on the host: one that uses `..` can then point
+outside, although the program still cannot follow it. The host also cannot
+defend against another process that rewrites a listed directory while the
+program runs, because Node has no `openat`.
+
+Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
+`stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on
+Windows. There are no threads, so `fs.watch` and `fs/promises` `watch` poll the
+tree from a timer, at most every 25 ms and less often for a large tree; `--target
+wasi` and `wasip1` do the same.
+
 ## UI Mapping
 
 Perry widgets map to HTML elements:
@@ -108,6 +169,38 @@ await bootPerryWasm(wasmBase64, { bloom_init_window: ..., bloom_draw_rect: ... }
 ```
 
 **Auto-stub for missing imports.** The `ffi` namespace is wrapped in a `Proxy` so any FFI function the host doesn't provide is auto-stubbed with a no-op that returns `TAG_UNDEFINED`. This means apps that use native libraries (e.g. Hone Editor's 56 `hone_editor_*` functions) can still instantiate and run in the browser even without the native bindings — the relevant features are simply no-ops.
+
+### `declare function` on `--target web-runtime`
+
+A `declare function` becomes a WebAssembly import named `ffi.<name>`, which
+`perry-host.js` resolves on each call from the global `__ffiImports`. Set it before the
+host module runs, for example from a classic script in your own page:
+
+```html
+<script>
+  globalThis.__ffiImports = { bloom_init_window: (w, h, title, fullscreen) => { /* ... */ } };
+</script>
+<script type="module" src="./perry-host.js"></script>
+```
+
+Calling a function the object does not provide throws a `TypeError`, as a native build
+needs every symbol to link; `--target web` stubs it instead. The program can `catch` it,
+and whatever a function of the page throws. A call passes the arguments the program
+writes, whatever the declaration lists. The host never releases a handle, so it keeps its object
+alive as long as the program runs. There is no `bootPerryWasm`:
+the host starts itself.
+
+| Value | Perry to page | Page to Perry |
+| --- | --- | --- |
+| number, boolean, `null`, `undefined`, string | the same value | the same value |
+| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))` | |
+| any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
+
+Unlike `--target web`, the page cannot change the program's objects, the program cannot
+read a handle's properties, a function of the program arrives as `null`, and a
+`bigint` throws a `TypeError`. A `: void` function returns `undefined`. Names starting
+with `js_` or `perry_` and `perry.nativeLibrary` symbols are linked, not imported, and only
+calls in the declaring module reach the page.
 
 ## Module-Level Constants
 

@@ -29,6 +29,7 @@ pub(super) fn register(
         exported_func_return_types,
         exported_func_synthetic_arguments,
         exported_func_rest_and_arguments,
+        exported_func_receivers,
         exported_var_names,
         namespace_reexport_targets,
         ..
@@ -45,6 +46,7 @@ pub(super) fn register(
         imported_return_types,
         imported_synthetic_arguments,
         imported_rest_and_arguments,
+        imported_receivers,
         imported_vars,
         namespace_imports,
         namespace_member_nested,
@@ -307,6 +309,9 @@ pub(super) fn register(
                     imported_synthetic_arguments.insert(export_name.clone());
                 }
                 imported_synthetic_arguments.insert(scoped_func_key.clone());
+            }
+            if let Some(&receiver) = exported_func_receivers.get(&func_key) {
+                imported_receivers.insert(scoped_func_key.clone(), receiver);
             }
             if exported_func_rest_and_arguments.contains(&func_key) {
                 if flat {

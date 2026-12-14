@@ -915,8 +915,15 @@ pub fn check_escapes_in_expr(
                 check_escapes_in_expr(t, candidates, classes, escaped);
             }
         }
-        Expr::ObjectRest { object, .. } => {
+        Expr::ObjectRest {
+            object,
+            computed_keys,
+            ..
+        } => {
             check_escapes_in_expr(object, candidates, classes, escaped);
+            for key in computed_keys {
+                check_escapes_in_expr(key, candidates, classes, escaped);
+            }
         }
         Expr::StaticFieldSet { value, .. } => {
             check_escapes_in_expr(value, candidates, classes, escaped);

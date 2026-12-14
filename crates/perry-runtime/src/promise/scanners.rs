@@ -550,22 +550,6 @@ pub(crate) fn test_seed_promise_scanner_roots(
 }
 
 #[cfg(test)]
-pub(crate) fn test_seed_many_promise_task_roots(values: &[f64]) {
-    TASK_QUEUE.with(|q| {
-        let mut q = q.borrow_mut();
-        q.clear();
-        for &value in values {
-            q.enqueue_promise_job(Task::Promise(
-                std::ptr::null_mut(),
-                value,
-                true,
-                AsyncContextSnapshot::default(),
-            ));
-        }
-    });
-}
-
-#[cfg(test)]
 pub(crate) fn test_seed_promise_context(promise_ptr: *mut Promise, context_store: f64) {
     set_promise_context_snapshot(
         promise_ptr,

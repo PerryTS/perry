@@ -263,6 +263,7 @@ fn user_call_between_element_operations_has_one_loop_body() {
             args: vec![Expr::LocalGet(A)],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
     );
     let ir = probe_ir("rarr_call", number_array(), body, None);
@@ -332,6 +333,7 @@ fn value_numeric_and_property_consumers_share_checked_element_reads() {
             args: vec![arg],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })
     };
     let binding = || Stmt::Let {

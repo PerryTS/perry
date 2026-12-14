@@ -244,3 +244,48 @@ fn a_miss_below_a_boundary_walks() {
         assert_eq!(answer(o, "mm"), Some(StoreAnswer::Add));
     });
 }
+
+/// A prototype holder whose data keys are stored past its inline slots
+/// (`SPILL_LOAD` in the desc entry's load word): the store answer and the
+/// read leaf take its value from the spill, never as an inline slot number.
+#[test]
+fn a_spilled_holder_slot_answers_store_and_read() {
+    on_a_fresh_thread(|| unsafe {
+        let _ = crate::object::js_get_global_this();
+        let g = crate::object::js_object_alloc(0, 2) as usize;
+        let names: Vec<String> = (0..40).map(|i| format!("sp{i}")).collect();
+        for (i, n) in names.iter().enumerate() {
+            set(g, n, i as f64 + 0.5);
+        }
+        define_data(g, "sp37", 37.5, false);
+        // Reads of the holder derive its key index (the spilled keys then
+        // carry their spill field index).
+        for _ in 0..8 {
+            for n in &names {
+                let k = (atom(n) & POINTER_MASK) as *const crate::StringHeader;
+                crate::object::js_object_get_field_by_name(g as *const ObjectHeader, k);
+            }
+        }
+        let p = create(g);
+        let o = create(p);
+        set(o, "x", 1.0);
+        assert!(!desc_of(p as *const ObjectHeader).is_null());
+        for round in 0..3 {
+            for (i, n) in names.iter().enumerate() {
+                let k = (atom(n) & POINTER_MASK) as *const crate::StringHeader;
+                let v = crate::object::js_object_get_field_by_name(o as *const ObjectHeader, k);
+                assert_eq!(
+                    f64::from_bits(v.bits()),
+                    i as f64 + 0.5,
+                    "round {round}: read {n} through two hops"
+                );
+                let want = if i == 37 {
+                    Some(StoreAnswer::Reject)
+                } else {
+                    Some(StoreAnswer::Add)
+                };
+                assert_eq!(answer(o, n), want, "round {round}: store {n}");
+            }
+        }
+    });
+}

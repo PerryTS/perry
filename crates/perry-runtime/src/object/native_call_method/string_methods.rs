@@ -259,11 +259,9 @@ pub(super) unsafe fn dispatch_string(
                             pattern_val,
                         ));
                     }
-                    // Engine gated off: a string `.match`/`.matchAll` can only
-                    // be reached by a program that uses regex (which forces the
-                    // engine on), so this is dead — `null` (no match) is benign.
+                    // Engine gated off: a route the compiler did not see (#16108).
                     #[cfg(not(feature = "regex-engine"))]
-                    return Some(f64::from_bits(JSValue::null().bits()));
+                    crate::regex::engine_absent(method_name);
                 }
                 "search" => {
                     let _regex_val =
@@ -275,9 +273,9 @@ pub(super) unsafe fn dispatch_string(
                             _regex_val,
                         ));
                     }
-                    // Engine gated off: dead (see `match` arm) — `-1` (not found).
+                    // Engine gated off: see the `match` arm.
                     #[cfg(not(feature = "regex-engine"))]
-                    return Some(-1.0_f64);
+                    crate::regex::engine_absent("search");
                 }
                 // Refs #421 — common string methods on any-typed receivers.
                 // Hono's compiled JS (and most npm packages with stripped TS

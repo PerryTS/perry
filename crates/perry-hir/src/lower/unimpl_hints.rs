@@ -17,16 +17,17 @@
 //!
 //! 1. **Module-qualified unimplemented method/property** (e.g.
 //!    `crypto.hmacSha256`). Looked up by `(module, prop)` via
-//!    [`module_member_hint`]. The hint is appended to the existing
-//!    `#463` error message at all three gate sites
-//!    (`expr_member.rs::lower_member` for property reads,
-//!    `expr_call.rs` for the 2-deep `mod.method()` and 3-deep
-//!    `mod.Class.method()` call forms).
+//!    [`module_member_hint`] and appended by [`gate_unimplemented_member`].
 //!
 //! 2. **Top-level `require("modname")`** (CJS-under-perry-compile, #668).
 //!    Looked up by `modname` via [`require_module_hint`]. The hint is
 //!    appended to the existing `Closes #668` error message in
 //!    `expr_call.rs`.
+
+use anyhow::Result;
+
+use super::LoweringContext;
+use crate::ir::Expr;
 
 /// Replacement hint for `module.prop` patterns that the #463 gate
 /// rejects. Returns `None` if no specific hint is available — the
@@ -47,6 +48,42 @@ pub(crate) fn module_member_hint(module: &str, prop: &str) -> Option<&'static st
              omit the `\"hex\"` argument to `.digest()`.",
         ),
         _ => None,
+    }
+}
+
+/// The #463 gate for `module.member`, the one message every spelling of a
+/// member the manifest lacks reports: `ns.member`, `ns.member()`,
+/// `ns.Class.member()` and `import { member } from "module"`.
+pub(crate) fn gate_unimplemented_member(
+    ctx: &mut LoweringContext,
+    module: &str,
+    member: &str,
+    span: swc_common::Span,
+) -> Result<Expr> {
+    let hint = module_member_hint(module, member)
+        .map(|h| format!(" {h}"))
+        .unwrap_or_default();
+    let msg = format!(
+        "`{module}.{member}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
+         or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){hint}",
+    );
+    gate_unimplemented(ctx, &msg, &format!("{module}.{member}"), span)
+}
+
+/// #5245: a hard error under strict-unimplemented mode, otherwise a
+/// throw-on-reach value plus the end-of-compile notice.
+pub(crate) fn gate_unimplemented(
+    ctx: &mut LoweringContext,
+    msg: &str,
+    api: &str,
+    span: swc_common::Span,
+) -> Result<Expr> {
+    let location = crate::eval_classifier::location_string(&ctx.source_file_path, span.lo.0);
+    match crate::check_unimplemented_api(msg, api, &location, span.lo.0) {
+        crate::UnimplementedDecision::Refuse => crate::lower_bail!(span, "{}", msg),
+        crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
+            super::const_fold_fn::synth_deferred_throw_value(ctx, &runtime_msg, span)
+        }
     }
 }
 

@@ -170,9 +170,8 @@ pub fn program_global_key(m: &Model, t: Tok, a: Atom) -> bool {
 }
 
 /// Owner decision 2026-11-19: a key the realm declares on the global
-/// object as a writable data property holding an object (`performance`,
-/// `Math`, `JSON`; owner 2026-11-24 RTREAD: a constructor such as `Array`
-/// or `EventTarget` too, whose global the runtime never reads by name: a
+/// object as a writable data property holding an object (`Math`, `JSON`;
+/// owner 2026-11-24 RTREAD: a constructor such as `Array` or `EventTarget` too, whose global the runtime never reads by name: a
 /// `Reference` own of `%Global%`) is the program's field once the program
 /// stores it, the same field `global_store_escapes` keeps the stored value
 /// in and `declared_global_value` reads back. [[Set]] (ECMA-262 10.1.9.2
@@ -180,8 +179,8 @@ pub fn program_global_key(m: &Model, t: Tok, a: Atom) -> bool {
 /// realm's non-writable global data properties are its primitive constants
 /// (`NaN`, `Infinity`, `undefined`, 19.1), which hold no `Reference`.
 /// `global_runtime_reads` (`WebAssembly`), `process`, the host objects
-/// (`console`) and accessors (`navigator`, `crypto`) stay out: the runtime
-/// reads those by name or through a getter.
+/// (`console`) and accessors (`navigator`, `crypto`, `performance`) stay out:
+/// the runtime reads those by name or through a getter.
 pub fn declared_data_global(m: &Model, t: Tok, name: &str) -> bool {
     use perry_hir::realm_manifest::RealmOwnValue;
     if members::global_runtime_reads(name)

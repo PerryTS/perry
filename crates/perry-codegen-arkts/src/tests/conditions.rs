@@ -40,6 +40,7 @@ fn issue_410_serialize_condition_fallback_has_no_block_comment_close() {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     };
     let s = serialize_condition(&unrecognized, &bindings, &consts);
     assert!(
@@ -278,6 +279,7 @@ fn issue_410_conditional_modifier_chain_has_no_nested_block_comments() {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         },
     ));
     m.init.push(let_widget(

@@ -1,0 +1,1 @@
+Fix a pending `await` resuming at once with 0 when every awaited value is an int32 and the result is compared with an int: the settled-resume probe result can be the decline sentinel, so it takes no int32 slot (wpfacts `prim::DECLINED`, HIR `AsyncStepAdmitted`).

@@ -40,3 +40,14 @@ pub use self::{
 
 #[cfg(test)]
 mod bytes_contract_tests;
+
+/// A crypto value whose methods or properties the runtime dispatches through
+/// perry-stdlib's crypto install (a Sign/Verify/ECDH/DiffieHellman/X509
+/// handle, a KeyObject, a CryptoKey) installs it at its birth. The install is
+/// then linked exactly when a member that can create such a value is, and the
+/// generated installer names it only for a program that may resolve crypto
+/// members by name (perry `stdlib_installs::member_installer_callees`).
+#[inline]
+pub(crate) fn install_at_birth() {
+    crate::common::feature_hooks::js_stdlib_install_crypto();
+}

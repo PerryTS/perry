@@ -42,6 +42,22 @@ pub mod function_order;
 pub(crate) mod function_spool;
 pub(crate) mod gc_call_effects;
 pub mod verify_facts;
+/// DECISIONS 217 switch: `--allow-computed-proto-writes`.
+pub mod proto_guard_flag {
+    /// The environment form of `--allow-computed-proto-writes` (a build-cache
+    /// input: `compile_env`).
+    pub const ENV: &str = "PERRY_ALLOW_COMPUTED_PROTO_WRITES";
+
+    /// The user turned the computed-key `__proto__` assumption off: no
+    /// runtime guard, and the facts keep the Node treatment of a computed or
+    /// copied key `"__proto__"`.
+    pub fn allowed() -> bool {
+        matches!(
+            std::env::var(ENV).as_deref(),
+            Ok("1") | Ok("on") | Ok("true")
+        )
+    }
+}
 pub use gc_call_effects::GcEffects;
 pub mod gc_map;
 #[cfg(feature = "llvm-inprocess")]
@@ -82,6 +98,8 @@ pub mod native_emit;
 /// for it to assert against.
 #[cfg(all(test, feature = "llvm-inprocess"))]
 mod native_root_coverage;
+#[cfg(all(test, feature = "llvm-inprocess"))]
+mod effect_discipline_tests;
 pub(crate) mod native_value;
 /// The runtime layout facts generated code bakes in (`perry-abi`).
 pub(crate) use perry_abi as runtime_abi;
@@ -129,6 +147,7 @@ mod value_records;
 pub mod wasi_toolchain;
 #[cfg(feature = "target-wasi")]
 mod wasm32;
+pub mod web_ffi;
 pub mod workers;
 
 /// ONCHANGE3: the driver names a proven method body only when codegen would call it directly.
@@ -139,7 +158,7 @@ pub use codegen::{
     namespace_member_class_key, namespace_member_func_key, namespace_member_var_key,
     resolve_target_triple, take_module_static_seeds, target_os_of, user_function_symbol,
     AccessorKind, AppMetadata, BirthProto, BirthShape, CompileOptions, ConstFnBirth,
-    ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts,
+    ConstructorContracts, CtorAbi, DefinedClassShape, DirectAbi, ElisionFacts, ExportReceiver,
     ExportedObjectLiteralCapability, FactsArrRep, FactsBody, FactsClass, FactsElemRep,
     FactsElementRead, FactsEnc, FactsField, FactsFieldReadCall, FactsIndexedOwner,
     FactsNumericExpr, FactsNumericFunction, FactsRecRep, FactsRecordBirth, FactsRecordFn,
@@ -148,6 +167,8 @@ pub use codegen::{
     NamespaceEntryKind, ObjectLiteralMethodCandidate, ProgramClassShapeIds, ProgramFactsView,
     ResolvedConstructorContracts, TypedMasks, STATIC_SEED_FORMAT, TARGET_NAMES,
 };
+// The `.next/server/**` predicate the driver and the entry seed share.
+pub use codegen::is_nextjs_runtime_module;
 // #10399: worker entries supplied by the driver before module codegen.
 pub use codegen::{set_worker_entries, worker_entries};
 pub use collectors::CjsPreambleCensus;
@@ -171,7 +192,7 @@ pub use layout_desc::create_families::{
 };
 pub use proto_constants::{
     program_proto_census_key, program_shadow_writes_key, set_program_proto_census,
-    set_program_shadow_writes, ClassShadowWrites,
+    set_program_shadow_writes, ClassShadowWrites, ProgramShadowWrites,
 };
 // #11394: whole-program set of methods written onto a builtin prototype.
 pub use lower_call::property_get::patched_proto::{

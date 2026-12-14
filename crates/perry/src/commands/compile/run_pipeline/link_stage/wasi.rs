@@ -8,6 +8,8 @@ pub(super) fn link(
     compiled_features: &Vec<String>,
     ctx: &CompilationContext,
     flavour: super::super::super::wasi_flavour::Flavour,
+    web_runtime: bool,
+    web_loop: bool,
     format: OutputFormat,
     mut obj_cleanup_paths: Vec<PathBuf>,
     mut obj_paths: Vec<PathBuf>,
@@ -46,6 +48,7 @@ pub(super) fn link(
             &ctx,
             &compiled_features,
             &object_output_dir,
+            verbose,
         )?;
         obj_cleanup_paths.push(installer.clone());
         obj_paths.push(installer);
@@ -74,6 +77,12 @@ pub(super) fn link(
         } else {
             super::super::super::link::wasi::link_wasi(
                 flavour,
+                super::super::super::link::wasi::WebRuntime {
+                    host: web_runtime,
+                    event_loop: web_loop,
+                    dom: web_loop && ctx.needs_ui,
+                    ffi: ctx.web_ffi,
+                },
                 &obj_paths,
                 &runtime_lib,
                 &exe_path,

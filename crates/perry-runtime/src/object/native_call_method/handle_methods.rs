@@ -461,6 +461,12 @@ pub(super) unsafe fn dispatch_handle(
                     // inserted at `start`.
                     "splice" => {
                         let arr = raw_ptr as *mut crate::array::ArrayHeader;
+                        let recv = f64::from_bits(JSValue::pointer(raw_ptr as *const u8).bits());
+                        if let Some(result) =
+                            crate::array::splice_with_object_operand(recv, args_ptr, args_len)
+                        {
+                            return Some(result);
+                        }
                         // ToIntegerOrInfinity with i32 clamping: NaN → 0,
                         // +Infinity → i32::MAX (clamps to len downstream),
                         // -Infinity → i32::MIN (relative-from-end → 0). The
@@ -510,13 +516,8 @@ pub(super) unsafe fn dispatch_handle(
                         return Some(crate::array::js_array_pop_f64(arr));
                     }
                     "push" => {
-                        // Spec §23.1.3.21: Set(O,"length",…) fires even with 0
-                        // args, so frozen / non-writable-length must throw.
                         let arr = raw_ptr as *mut crate::array::ArrayHeader;
-                        if crate::array::array_is_frozen(arr) {
-                            crate::array::throw_non_extensible_array_push(arr);
-                        }
-                        crate::array::guard_writable_length(arr);
+                        crate::array::push_guard(arr, args_len as u32);
                         let mut a = arr;
                         for i in 0..args_len {
                             let v = if !args_ptr.is_null() {

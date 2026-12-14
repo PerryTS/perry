@@ -185,6 +185,7 @@ pub(super) fn try_imported_module_dispatch(
                         args: Vec::new(),
                         type_args: Vec::new(),
                         byte_offset: crate::lower::call_token(call),
+                        callee_text: None,
                     });
                     return Ok(Ok(Expr::Sequence(exprs)));
                 }
@@ -261,6 +262,7 @@ pub(super) fn try_imported_module_dispatch(
                             args: call_args,
                             type_args: Vec::new(),
                             byte_offset: crate::lower::call_token(call),
+                            callee_text: None,
                         }));
                     }
                     if imported_callable {
@@ -309,40 +311,15 @@ pub(super) fn try_imported_module_dispatch(
                             &method_name,
                         )))
                 {
-                    // #925: this is the gate that fires
-                    // for `crypto.hmacSha256(data, key)`.
-                    let hint = super::super::super::unimpl_hints::module_member_hint(
-                        module_name,
-                        &method_name,
-                    )
-                    .map(|h| format!(" {h}"))
-                    .unwrap_or_default();
-                    let msg = format!(
-                        "`{}.{}` is not implemented in Perry — see `perry --print-api-manifest` for the supported surface, \
-                         or set `PERRY_ALLOW_UNIMPLEMENTED=1` to ignore. (#463){}",
-                        module_name, method_name, hint,
-                    );
-                    // #5245: default → throw-on-reach + notice; strict →
-                    // hard #463 refusal. #2309 tree-shake handled inside.
-                    let api = format!("{module_name}.{method_name}");
-                    let location = crate::eval_classifier::location_string(
-                        &ctx.source_file_path,
-                        member.span.lo.0,
-                    );
-                    match crate::check_unimplemented_api(&msg, &api, &location, member.span.lo.0) {
-                        crate::UnimplementedDecision::Refuse => {
-                            crate::lower_bail!(member.span, "{}", msg);
-                        }
-                        crate::UnimplementedDecision::DeferToRuntimeError(runtime_msg) => {
-                            return Ok(Ok(
-                                super::super::super::const_fold_fn::synth_deferred_throw_value(
-                                    ctx,
-                                    &runtime_msg,
-                                    member.span,
-                                )?,
-                            ));
-                        }
-                    }
+                    let module_name = module_name.to_string();
+                    return Ok(Ok(
+                        super::super::super::unimpl_hints::gate_unimplemented_member(
+                            ctx,
+                            &module_name,
+                            &method_name,
+                            member.span,
+                        )?,
+                    ));
                 }
                 if let Some(entry) = manifest_entry {
                     if !matches!(

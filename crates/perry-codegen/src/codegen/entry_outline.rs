@@ -1265,6 +1265,7 @@ fn chunk_statements(
             args: Vec::new(),
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }));
     }
 
@@ -1765,6 +1766,7 @@ mod tests {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }
     }
 

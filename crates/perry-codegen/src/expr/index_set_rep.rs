@@ -18,7 +18,9 @@
 //!   own slot is below the length, and overwriting an own element asks
 //!   nothing of the prototype chain. A key in `[0, floor)` of a `dense` rep
 //!   needs no test: `ArrRep` (D) says no index below the floor is ever a
-//!   hole, and (L) `length >= floor` makes it an own element;
+//!   hole, and (L) `length >= floor` makes it an own element. A hole at or
+//!   below the length is an element add, stored inline under the default
+//!   chain's index test (R-ELEM-ADD, `emit_add`);
 //! - the value is a plain double: tested at run time unless it is widened
 //!   from a native integer or the caller proves it (`value_plain`: native
 //!   fp arithmetic, `type_analysis::expr_produces_canonical_raw_f64`, or a
@@ -40,8 +42,9 @@
 //! With every test proven (storage that never moves, a dense key below the
 //! floor, a proven plain value) there is no miss and no miss arm.
 //!
-//! Every miss (forwarded, out of the capacity, a hole, a growing store, a
-//! key at or past 2^31, a boxed value) takes the caller's exact store, which
+//! Every miss (forwarded, out of the capacity, a hole past the length, an
+//! index on the default chain, a growing store, a key at or past 2^31, a
+//! boxed value) takes the caller's exact store, which
 //! is the store the site had before.
 //!
 //! Check mode (`PERRY_VERIFY_FACTS=1`) tests the receiver's claim and the
@@ -193,7 +196,22 @@ pub(super) fn emit(
         let word = emit_array_guard_word(ctx.block(), &handle);
         let moved = ctx.block().and(I32, &word, FORWARDED_I32);
         let live = ctx.block().icmp_eq(I32, &moved, "0");
-        step(ctx, &live, "arep.set.live");
+        match super::heal_holder::home(ctx, read.receiver) {
+            Some(home) => {
+                // R-HEAL-HOLDER: a forwarded holder takes the live head once;
+                // this store is the exact store, every later one the live
+                // path.
+                let on = ctx.new_block("arep.set.live");
+                let healing = ctx.new_block("arep.set.heal");
+                let (on_l, heal_l) = (ctx.block_label(on), ctx.block_label(healing));
+                ctx.block().cond_br(&live, &on_l, &heal_l);
+                ctx.current_block = healing;
+                super::heal_holder::heal(ctx, &home, &handle)?;
+                ctx.block().br(&cold_label);
+                ctx.current_block = on;
+            }
+            None => step(ctx, &live, "arep.set.live"),
+        }
     }
     // A key in `[0, floor)` is inside the storage (`ArrRep` C:
     // `capacity >= floor`); `floor > 0` then also fixes the element base.
@@ -228,25 +246,34 @@ pub(super) fn emit(
         }
     };
     let slot = ctx.block().inttoptr(I64, &addr);
-    // The slot holds an own element: tested unless the facts prove it
-    // (`ArrRep` D, L: a dense key below the floor).
-    let mut own = if floor_key && r.dense {
-        None
-    } else {
-        let old = ctx.block().load(I64, &slot);
-        Some(ctx.block().icmp_ne(I64, &old, TAG_HOLE_I64))
-    };
     if !plain_value {
         let blk = ctx.block();
         let val_bits = blk.bitcast_double_to_i64(val_double);
         let plain = crate::codegen::emit_plain_number_bits_test(blk, &val_bits);
-        own = Some(match own {
-            Some(own) => blk.and(I1, &own, &plain),
-            None => plain,
-        });
+        step(ctx, &plain, "arep.set.plain");
     }
-    if let Some(own) = own {
-        step(ctx, &own, "arep.set.store");
+    // The slot holds an own element unless it is a hole: tested unless the
+    // facts prove it (`ArrRep` D, L: a dense key below the floor). A hole is
+    // an element add ([`emit_add`]).
+    if !(floor_key && r.dense) {
+        let old = ctx.block().load(I64, &slot);
+        let hole = ctx.block().icmp_eq(I64, &old, TAG_HOLE_I64);
+        let add_idx = ctx.new_block("arep.set.add");
+        let store_idx = ctx.new_block("arep.set.store");
+        let (add_l, store_l) = (ctx.block_label(add_idx), ctx.block_label(store_idx));
+        ctx.block().cond_br(&hole, &add_l, &store_l);
+        ctx.current_block = add_idx;
+        emit_add(
+            ctx,
+            &handle,
+            idx_i32,
+            val_double,
+            &slot,
+            floor_key,
+            &cold_label,
+            &merge_label,
+        );
+        ctx.current_block = store_idx;
     }
     super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
     {
@@ -264,4 +291,82 @@ pub(super) fn emit(
     ctx.block().br(&merge_label);
     ctx.current_block = merge_idx;
     Ok(())
+}
+
+/// R-ELEM-ADD: the store of a plain double into the hole `slot` at
+/// `idx <u capacity`, a hole fill below the length or an append at it.
+/// An absent own index makes [[Set]] walk the prototype chain
+/// (OrdinarySet, ECMA-262 10.1.9.2); with no index on the default chain
+/// (`emit_default_chain_index_clean`) the walk ends in CreateDataProperty on
+/// the receiver. The receiver's own prototype needs no test: wpfacts makes
+/// every Array that `Object.setPrototypeOf` or a `__proto__` write can
+/// reach hard or metadata-written, and such an Array has no rep
+/// (`arr_rep_beside`). Nor do extensibility or a non-writable `length`:
+/// the rep's Arrays are never non-extensible and own no descriptor (module
+/// docs). An append sets `length = idx + 1` (ArraySetLength); with
+/// `floor_key` the key is below `floor <= length`, so a fill. The element
+/// frontier rises as the runtime's `ek_note_slot` raises it. Any other add
+/// (past the length, an index on the default chain) takes `cold_label`.
+#[allow(clippy::too_many_arguments)]
+fn emit_add(
+    ctx: &mut FnCtx<'_>,
+    handle: &str,
+    idx_i32: &str,
+    val_double: &str,
+    slot: &str,
+    floor_key: bool,
+    cold_label: &str,
+    merge_label: &str,
+) {
+    let clean = super::array_proto_guard::emit_default_chain_index_clean(ctx.block());
+    let length = if floor_key {
+        None
+    } else {
+        let blk = ctx.block();
+        let ptr = blk.inttoptr(I64, handle);
+        Some(blk.load(I32, &ptr))
+    };
+    let admitted = match &length {
+        Some(length) => {
+            let blk = ctx.block();
+            let within = blk.icmp_ule(I32, idx_i32, length);
+            Some(blk.and(I1, &within, &clean))
+        }
+        None => (clean != "true").then_some(clean),
+    };
+    if let Some(admitted) = admitted {
+        let ok = ctx.new_block("arep.set.add.ok");
+        let ok_l = ctx.block_label(ok);
+        ctx.block().cond_br(&admitted, &ok_l, cold_label);
+        ctx.current_block = ok;
+    }
+    let fill = ctx.new_block("arep.set.add.fill");
+    let fill_l = ctx.block_label(fill);
+    if let Some(length) = length {
+        let append = ctx.new_block("arep.set.append");
+        let append_l = ctx.block_label(append);
+        let at_length = ctx.block().icmp_eq(I32, idx_i32, &length);
+        ctx.block().cond_br(&at_length, &append_l, &fill_l);
+        ctx.current_block = append;
+        super::store_census::bump(ctx, super::store_census::ELEM_STORE_APPEND);
+        let blk = ctx.block();
+        let next = blk.add(I32, idx_i32, "1");
+        let ptr = blk.inttoptr(I64, handle);
+        // GC_STORE_AUDIT(POINTER_FREE): the length word is an integer.
+        blk.store(I32, &next, &ptr);
+        blk.br(&fill_l);
+    } else {
+        ctx.block().br(&fill_l);
+    }
+    ctx.current_block = fill;
+    super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
+    let bits = {
+        let blk = ctx.block();
+        // GC_STORE_AUDIT(POINTER_FREE): a plain double over a hole: no edge
+        // is created or retired, so no barrier and no layout note.
+        blk.store(DOUBLE, val_double, slot);
+        blk.bitcast_double_to_i64(val_double)
+    };
+    ctx.note_ek_frontier(handle, idx_i32, &bits);
+    ctx.block().br(merge_label);
 }

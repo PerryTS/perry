@@ -36,7 +36,7 @@ thread_local! {
     static DELEGATE_REGISTERED: RefCell<bool> = RefCell::new(false);
 }
 
-pub(crate) fn scan_ios_location_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_location_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     LOCATION_CALLBACK.with(|slot| {
         if let Some(callback) = slot.borrow_mut().as_mut() {
             visitor.visit_nanbox_f64_slot(callback);

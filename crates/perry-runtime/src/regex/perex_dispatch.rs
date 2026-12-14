@@ -226,6 +226,8 @@ fn builtin(
     reuse: Option<&api::Reuse<'_, '_>>,
     owner: Option<&RuntimeHandle<'_>>,
 ) -> Result<Option<ExecResult>, EngineError> {
+    #[cfg(not(feature = "native-host-objects"))]
+    let _ = owner;
     let output = if materialize {
         api::ExecOutput::Object
     } else {

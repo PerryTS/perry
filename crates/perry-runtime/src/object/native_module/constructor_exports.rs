@@ -10,6 +10,12 @@ use super::*;
 /// `events.init`, most `fs` callbacks), so this is deliberately an exact
 /// non-constructor metadata table rather than a capitalization heuristic.
 pub(crate) fn is_native_module_constructor_export(module: &str, property: &str) -> bool {
+    super::global_hooks::IS_CONSTRUCTOR_EXPORT
+        .get()
+        .is_some_and(|test| test(module, property))
+}
+
+pub(super) fn installed_is_constructor_export(module: &str, property: &str) -> bool {
     let module = normalize_native_module_alias(module);
     let module = cjs_default_base_module(module).unwrap_or(module);
     let module = assert_instance_base_module(module).unwrap_or(module);

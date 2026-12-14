@@ -46,6 +46,24 @@ fn is_genuine_node_stream_parent(ctx: &LoweringContext, name: &str) -> bool {
     }
 }
 
+/// `AsyncResource` and `AsyncLocalStorage` are exports of `node:async_hooks`,
+/// not globals. A parent with one of these names is the native class only when
+/// its binding is that export: an import, or a destructuring of
+/// `require("async_hooks")` (recorded even inside a CJS wrapper). Any other
+/// binding with the same name (a program class, a stub) is an ordinary parent.
+fn binds_async_hooks_export(ctx: &LoweringContext, name: &str, export: &str) -> bool {
+    let imported = matches!(
+        ctx.lookup_native_module(name),
+        Some((module, Some(e))) if e == export
+            && module.strip_prefix("node:").unwrap_or(module) == "async_hooks"
+    );
+    imported
+        || ctx
+            .require_destructured_native_locals
+            .get(name)
+            .is_some_and(|key| key == export)
+}
+
 mod class_heritage;
 mod decl_self_binding;
 pub(crate) use decl_self_binding::{
@@ -435,267 +453,267 @@ pub fn lower_class_decl(
     };
 
     // Handle extends clause
-    let (extends, extends_name, native_extends, extends_expr) = if let Some(ref super_class) =
-        class_decl.class.super_class
-    {
-        if ctx
-            .current_class_inner_name
-            .as_deref()
-            .is_some_and(|inner| is_class_self_heritage(super_class, inner))
-        {
-            (
-                None,
-                None,
-                None,
-                Some(Box::new(crate::lower::throw_reference_error_expr(
-                    "js_throw_reference_error_this_before_super",
-                ))),
-            )
-        } else if let ast::Expr::Ident(ident) = super_class.as_ref() {
-            let parent_name = ident.sym.to_string();
-            let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)
-                .unwrap_or(&parent_name)
-                .to_string();
-            // First check if it's a native module class
-            let native_parent = match canonical_parent_name.as_str() {
-                "EventEmitter" => Some(("events".to_string(), "EventEmitter".to_string())),
-                "EventEmitterAsyncResource" => Some((
-                    "events".to_string(),
-                    "EventEmitterAsyncResource".to_string(),
-                )),
-                "AsyncLocalStorage" => {
-                    Some(("async_hooks".to_string(), "AsyncLocalStorage".to_string()))
-                }
-                "AsyncResource" => Some(("async_hooks".to_string(), "AsyncResource".to_string())),
-                // Issue #562: user classes extending the Web Streams
-                // base classes get a runtime-side subclass-init shim
-                // wired through `Expr::SuperCall` (codegen). The
-                // `extends_name` is also retained so the existing
-                // `native_extends.is_some()` branch below still
-                // populates it for the inheritance walks elsewhere
-                // (vtable, hasOwn, etc.) that key on the parent name.
-                "ReadableStream" => {
-                    Some(("readable_stream".to_string(), "ReadableStream".to_string()))
-                }
-                "WritableStream" => {
-                    Some(("writable_stream".to_string(), "WritableStream".to_string()))
-                }
-                "TransformStream" => Some((
-                    "transform_stream".to_string(),
-                    "TransformStream".to_string(),
-                )),
-                // #1545: classic node:stream base classes. Recognising them
-                // as native parents (rather than letting the unknown-Ident
-                // arm capture `extends_expr`) avoids the dynamic
-                // parent-registration throw ("Class extends value is not a
-                // constructor") — a node:stream export is a callable but not
-                // a registered class constructor. The `super(opts)` codegen
-                // arm (`lower_node_stream_super_init`) and the runtime
-                // `js_node_stream_*_subclass_init` helpers, which install the
-                // native stream methods directly onto `this`, were already
-                // built; this is the missing HIR wiring. Keep in lockstep
-                // with the parallel arm in `lower_class_from_ast` below.
+    let (extends, extends_name, native_extends, extends_expr) =
+        if let Some(ref super_class) = class_decl.class.super_class {
+            if ctx
+                .current_class_inner_name
+                .as_deref()
+                .is_some_and(|inner| is_class_self_heritage(super_class, inner))
+            {
+                (
+                    None,
+                    None,
+                    None,
+                    Some(Box::new(crate::lower::throw_reference_error_expr(
+                        "js_throw_reference_error_this_before_super",
+                    ))),
+                )
+            } else if let ast::Expr::Ident(ident) = super_class.as_ref() {
+                let parent_name = ident.sym.to_string();
+                let canonical_parent_name = canonical_native_parent_name(ctx, &parent_name)
+                    .unwrap_or(&parent_name)
+                    .to_string();
+                // First check if it's a native module class
+                let native_parent = match canonical_parent_name.as_str() {
+                    "EventEmitter" => Some(("events".to_string(), "EventEmitter".to_string())),
+                    "EventEmitterAsyncResource" => Some((
+                        "events".to_string(),
+                        "EventEmitterAsyncResource".to_string(),
+                    )),
+                    export @ ("AsyncLocalStorage" | "AsyncResource")
+                        if binds_async_hooks_export(ctx, &parent_name, export) =>
+                    {
+                        Some(("async_hooks".to_string(), export.to_string()))
+                    }
+                    // Issue #562: user classes extending the Web Streams
+                    // base classes get a runtime-side subclass-init shim
+                    // wired through `Expr::SuperCall` (codegen). The
+                    // `extends_name` is also retained so the existing
+                    // `native_extends.is_some()` branch below still
+                    // populates it for the inheritance walks elsewhere
+                    // (vtable, hasOwn, etc.) that key on the parent name.
+                    "ReadableStream" => {
+                        Some(("readable_stream".to_string(), "ReadableStream".to_string()))
+                    }
+                    "WritableStream" => {
+                        Some(("writable_stream".to_string(), "WritableStream".to_string()))
+                    }
+                    "TransformStream" => Some((
+                        "transform_stream".to_string(),
+                        "TransformStream".to_string(),
+                    )),
+                    // #1545: classic node:stream base classes. Recognising them
+                    // as native parents (rather than letting the unknown-Ident
+                    // arm capture `extends_expr`) avoids the dynamic
+                    // parent-registration throw ("Class extends value is not a
+                    // constructor") — a node:stream export is a callable but not
+                    // a registered class constructor. The `super(opts)` codegen
+                    // arm (`lower_node_stream_super_init`) and the runtime
+                    // `js_node_stream_*_subclass_init` helpers, which install the
+                    // native stream methods directly onto `this`, were already
+                    // built; this is the missing HIR wiring. Keep in lockstep
+                    // with the parallel arm in `lower_class_from_ast` below.
+                    //
+                    // Gate the classic node:stream names on `is_genuine_node_stream_parent`
+                    // so a userland stream-shim binding (readable-stream's
+                    // `Transform`, winston) falls through to the dynamic
+                    // `extends_expr` parent path and runs its real constructor.
+                    "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
+                        if is_genuine_node_stream_parent(ctx, &parent_name) =>
+                    {
+                        Some(("node_stream".to_string(), canonical_parent_name.clone()))
+                    }
+                    _ => None,
+                };
+                // A lexical local shadowing the parent name must win over the native
+                // parent — the in-scope local IS the real parent value. Check it
+                // BEFORE `native_parent` so `const EventEmitter = …; class X extends
+                // EventEmitter {}` binds to the local via the dynamic `extends_expr`
+                // path, not the native `events` parent. ESM imports are not in
+                // `ctx.locals`, so genuine native subclassing is unchanged. Mirrors
+                // the class-expression arm below.
                 //
-                // Gate the classic node:stream names on `is_genuine_node_stream_parent`
-                // so a userland stream-shim binding (readable-stream's
-                // `Transform`, winston) falls through to the dynamic
-                // `extends_expr` parent path and runs its real constructor.
-                "Readable" | "Writable" | "Duplex" | "Transform" | "PassThrough"
-                    if is_genuine_node_stream_parent(ctx, &parent_name) =>
-                {
-                    Some(("node_stream".to_string(), canonical_parent_name.clone()))
+                // #10623: a CJS-wrapped module is the odd one out — EVERY
+                // top-level `const` there is a genuine local (the whole module
+                // body runs inside the wrap's IIFE), so `const { AsyncResource } =
+                // require("node:async_hooks")` looks identical to true user
+                // shadowing under the check above. Distinguish them by
+                // PROVENANCE, not by re-deriving the name: `parent_name` shadows
+                // only if it was NOT also destructured from a require() of a real
+                // native module with this same export key
+                // (`require_destructured_native_locals`, populated unconditionally
+                // in `var_decl_sources.rs` regardless of the #8342 CJS-wrapper
+                // gate that skips the FULL native-module-alias registration for
+                // the same binding). A class expression / indirect subclass never
+                // reaches this check with anything but the immediate `extends`
+                // identifier, so this does not change the "keyed on the literal
+                // extends name" failure mode described in CLAUDE.md — it only
+                // widens what counts as "not actually shadowed" for that one
+                // identifier.
+                let require_native_reexport = ctx
+                    .require_destructured_native_locals
+                    .get(&parent_name)
+                    .is_some_and(|key| *key == canonical_parent_name);
+                let locally_shadowed = ctx.heritage_ident_is_lexical_local(&parent_name)
+                    && !require_native_reexport
+                    && shared_first_parent.is_none();
+                if native_parent.is_some() && !locally_shadowed {
+                    // Keep `extends_name` populated alongside `native_extends`
+                    // so SuperCall codegen + downstream chain walks still
+                    // see the parent name (mirrors how stream-class
+                    // dispatch resolves through the existing extends_name
+                    // path while the native_extends carries the (module,
+                    // class) tag for the runtime shim).
+                    (None, Some(canonical_parent_name), native_parent, None)
+                } else if locally_shadowed {
+                    // Lexical local shadow → dynamic parent via `extends_expr` (the
+                    // in-scope local value), invoked by `super()` through
+                    // `js_fetch_or_value_super`. See the class-expression arm below
+                    // for the full rationale (Next.js p-queue `PQueue`). Leave
+                    // `extends_name` None too: the parent Ident is a lexical LOCAL,
+                    // not a class; a retained name is re-resolved by the static
+                    // parent-chain walks (layout / parent-edge / inherited-method /
+                    // type-facts) to an UNRELATED same-named class, corrupting the
+                    // subclass. Matches the fully-dynamic `class X extends
+                    // <runtimeValue>` shape (`extends`+`extends_name` both None).
+                    match lower_class_heritage_expr(ctx, super_class) {
+                        Ok(expr) => (None, None, None, Some(Box::new(expr))),
+                        Err(_) => (None, None, None, None),
+                    }
+                } else {
+                    // #5437 (Next.js NodeNextRequest cross-module heritage): a
+                    // minified bundle declares the SAME class name in several
+                    // turbopack factory closures (`class f{...}` appears 3× in one
+                    // chunk). Phase-1.5 disambiguates the duplicate sibling by
+                    // renaming it (`f` -> `f$0`) in this body's scope, and the
+                    // class registers under that unique name — but the child's
+                    // `extends f` was binding to the RAW name, which `lookup_class`
+                    // resolves to the FIRST (wrong) `f`. The parent-chain walk then
+                    // pulls the wrong class's fields into `packed_keys`, dropping
+                    // the real parent's `method`/`url`/`body` (NodeNextRequest's
+                    // `e.url` read undefined -> `Invalid URL` 500 on dynamic page
+                    // routes). Resolve the parent name through the active
+                    // scope-local renames so heritage binds to the same disambiguated
+                    // class the parent decl registered under. Identity for
+                    // non-colliding names, so unaffected classes keep their parent.
+                    let parent_name = ctx.resolve_class_name(&parent_name);
+                    let parent_cid = ctx.lookup_class(&parent_name);
+                    if parent_cid.is_none() {
+                        // Issue #711 part 2: the Ident doesn't resolve to
+                        // any known class. The common case is Effect's
+                        // `const Base = (function() { function Base(){}; Base.prototype = X; return Base })()` pattern —
+                        // `Base` is a function value with a prototype
+                        // object attached via `js_set_function_prototype`.
+                        // Capture the Ident as `extends_expr` so the
+                        // dynamic parent-registration helper can resolve
+                        // it through `function_class_id` at runtime.
+                        // `extends_name` stays populated for the rare
+                        // cases where downstream code paths key on the
+                        // textual parent name (super-call codegen, etc.)
+                        // but extends_expr takes precedence on the
+                        // method-dispatch path.
+                        match lower_class_heritage_expr(ctx, super_class) {
+                            Ok(expr) => (None, Some(parent_name), None, Some(Box::new(expr))),
+                            Err(_) => (None, Some(parent_name), None, None),
+                        }
+                    } else {
+                        // Always capture the parent name for imported classes that may not have a ClassId
+                        (parent_cid, Some(parent_name), None, None)
+                    }
                 }
-                _ => None,
-            };
-            // A lexical local shadowing the parent name must win over the native
-            // parent — the in-scope local IS the real parent value. Check it
-            // BEFORE `native_parent` so `const EventEmitter = …; class X extends
-            // EventEmitter {}` binds to the local via the dynamic `extends_expr`
-            // path, not the native `events` parent. ESM imports are not in
-            // `ctx.locals`, so genuine native subclassing is unchanged. Mirrors
-            // the class-expression arm below.
-            //
-            // #10623: a CJS-wrapped module is the odd one out — EVERY
-            // top-level `const` there is a genuine local (the whole module
-            // body runs inside the wrap's IIFE), so `const { AsyncResource } =
-            // require("node:async_hooks")` looks identical to true user
-            // shadowing under the check above. Distinguish them by
-            // PROVENANCE, not by re-deriving the name: `parent_name` shadows
-            // only if it was NOT also destructured from a require() of a real
-            // native module with this same export key
-            // (`require_destructured_native_locals`, populated unconditionally
-            // in `var_decl_sources.rs` regardless of the #8342 CJS-wrapper
-            // gate that skips the FULL native-module-alias registration for
-            // the same binding). A class expression / indirect subclass never
-            // reaches this check with anything but the immediate `extends`
-            // identifier, so this does not change the "keyed on the literal
-            // extends name" failure mode described in CLAUDE.md — it only
-            // widens what counts as "not actually shadowed" for that one
-            // identifier.
-            let require_native_reexport = ctx
-                .require_destructured_native_locals
-                .get(&parent_name)
-                .is_some_and(|key| *key == canonical_parent_name);
-            let locally_shadowed = ctx.heritage_ident_is_lexical_local(&parent_name)
-                && !require_native_reexport
-                && shared_first_parent.is_none();
-            if native_parent.is_some() && !locally_shadowed {
-                // Keep `extends_name` populated alongside `native_extends`
-                // so SuperCall codegen + downstream chain walks still
-                // see the parent name (mirrors how stream-class
-                // dispatch resolves through the existing extends_name
-                // path while the native_extends carries the (module,
-                // class) tag for the runtime shim).
-                (None, Some(canonical_parent_name), native_parent, None)
-            } else if locally_shadowed {
-                // Lexical local shadow → dynamic parent via `extends_expr` (the
-                // in-scope local value), invoked by `super()` through
-                // `js_fetch_or_value_super`. See the class-expression arm below
-                // for the full rationale (Next.js p-queue `PQueue`). Leave
-                // `extends_name` None too: the parent Ident is a lexical LOCAL,
-                // not a class; a retained name is re-resolved by the static
-                // parent-chain walks (layout / parent-edge / inherited-method /
-                // type-facts) to an UNRELATED same-named class, corrupting the
-                // subclass. Matches the fully-dynamic `class X extends
-                // <runtimeValue>` shape (`extends`+`extends_name` both None).
-                match lower_class_heritage_expr(ctx, super_class) {
-                    Ok(expr) => (None, None, None, Some(Box::new(expr))),
-                    Err(_) => (None, None, None, None),
-                }
-            } else {
-                // #5437 (Next.js NodeNextRequest cross-module heritage): a
-                // minified bundle declares the SAME class name in several
-                // turbopack factory closures (`class f{...}` appears 3× in one
-                // chunk). Phase-1.5 disambiguates the duplicate sibling by
-                // renaming it (`f` -> `f$0`) in this body's scope, and the
-                // class registers under that unique name — but the child's
-                // `extends f` was binding to the RAW name, which `lookup_class`
-                // resolves to the FIRST (wrong) `f`. The parent-chain walk then
-                // pulls the wrong class's fields into `packed_keys`, dropping
-                // the real parent's `method`/`url`/`body` (NodeNextRequest's
-                // `e.url` read undefined -> `Invalid URL` 500 on dynamic page
-                // routes). Resolve the parent name through the active
-                // scope-local renames so heritage binds to the same disambiguated
-                // class the parent decl registered under. Identity for
-                // non-colliding names, so unaffected classes keep their parent.
-                let parent_name = ctx.resolve_class_name(&parent_name);
-                let parent_cid = ctx.lookup_class(&parent_name);
-                if parent_cid.is_none() {
-                    // Issue #711 part 2: the Ident doesn't resolve to
-                    // any known class. The common case is Effect's
-                    // `const Base = (function() { function Base(){}; Base.prototype = X; return Base })()` pattern —
-                    // `Base` is a function value with a prototype
-                    // object attached via `js_set_function_prototype`.
-                    // Capture the Ident as `extends_expr` so the
-                    // dynamic parent-registration helper can resolve
-                    // it through `function_class_id` at runtime.
-                    // `extends_name` stays populated for the rare
-                    // cases where downstream code paths key on the
-                    // textual parent name (super-call codegen, etc.)
-                    // but extends_expr takes precedence on the
-                    // method-dispatch path.
+            } else if let ast::Expr::Member(member) = super_class.as_ref() {
+                // Handle member expression like ethers.JsonRpcProvider or module.ClassName
+                let parent_name = extract_member_class_name(member);
+                // A member with the same spelling is not the child itself. Keep
+                // its evaluated constructor, but never a static/name self-link
+                // (#4908: codegen parent-chain walks would loop forever).
+                if parent_name == name {
+                    if member_heritage_is_http_agent(ctx, member, &parent_name) {
+                        // Native HTTP Agent super construction is not supported;
+                        // retain the #4908 fallback for its four node:http tests.
+                        (None, None, None, None)
+                    } else {
+                        let parent = lower_class_heritage_expr(ctx, super_class)?;
+                        (None, None, None, Some(Box::new(parent)))
+                    }
+                } else if parent_name == "default" {
+                    // `class X extends _mod.default` — the interop ESM
+                    // default-export-class pattern (Next.js `NextNodeServer
+                    // extends base-server`'s default `Server`). The trailing
+                    // property `default` never resolves through `lookup_class`,
+                    // and a `.default` export is always a real user/registered
+                    // class — never a native-module member like `http.Agent`
+                    // (which inherits via a *named* property and is handled by
+                    // the colliding-name / parentless branches). Route through
+                    // the dynamic `extends_expr` path so `super(opts)`
+                    // re-evaluates the alias at construction time and runs the
+                    // base constructor, and the decl-time
+                    // `RegisterClassParentDynamic` wires the real parent edge
+                    // (inherited methods / `instanceof`). The companion hoist
+                    // guard in `extract_top_level_class_decls` keeps this class
+                    // inside the IIFE so the require alias is assigned before the
+                    // registration runs.
                     match lower_class_heritage_expr(ctx, super_class) {
                         Ok(expr) => (None, Some(parent_name), None, Some(Box::new(expr))),
                         Err(_) => (None, Some(parent_name), None, None),
                     }
+                } else if member_heritage_hides_global_builtin(ctx, member, &parent_name) {
+                    // #11139: a trailing name that codegen routes as a JS built-in
+                    // (`class ConnectionString extends whatwg_url_1.URL`) keeps no
+                    // static name or link, so `super()` runs the member's own
+                    // constructor through the dynamic parent path.
+                    match lower_class_heritage_expr(ctx, super_class) {
+                        Ok(expr) => (None, None, None, Some(Box::new(expr))),
+                        Err(_) => (None, None, None, None),
+                    }
                 } else {
-                    // Always capture the parent name for imported classes that may not have a ClassId
-                    (parent_cid, Some(parent_name), None, None)
+                    // A NAMED cross-module member-extends (`class NodeNextRequest
+                    // extends _index.BaseNextRequest`). The static `extends_name`
+                    // path requires the parent in codegen's class table, which a
+                    // cross-module parent often is NOT — and `ctx.lookup_class` is
+                    // module-order-dependent (the parent module may not be lowered
+                    // yet) — so `super(...)` became a no-op and the parent ctor never
+                    // ran (Next.js `BaseNextRequest`'s ctor sets `this.url`/
+                    // `this.method` → "Invariant: url can not be undefined"). Route
+                    // through the dynamic `extends_expr` path UNCONDITIONALLY, exactly
+                    // like the `.default` arm (wall 38) and the unknown-Ident arm
+                    // below: the decl-time `RegisterClassParentDynamic` records the
+                    // parent value and `super()` runs the parent ctor at runtime via
+                    // `js_fetch_or_value_super`, which already tolerates native /
+                    // closure / class-ref / builtin parents (wall 38/42 hardening).
+                    // Keep the (possibly-None) static `extends` link + `extends_name`
+                    // for inherited-method / `instanceof` dispatch when resolvable.
+                    // The colliding-name native case (`class Agent extends http.Agent`)
+                    // is handled by the `parent_name == name` arm above. (Refs #488
+                    // drizzle-sqlite for the original cross-module link.)
+                    let resolved = ctx.lookup_class(&parent_name);
+                    match lower_class_heritage_expr(ctx, super_class) {
+                        Ok(expr) => (resolved, Some(parent_name), None, Some(Box::new(expr))),
+                        Err(_) => (resolved, Some(parent_name), None, None),
+                    }
                 }
-            }
-        } else if let ast::Expr::Member(member) = super_class.as_ref() {
-            // Handle member expression like ethers.JsonRpcProvider or module.ClassName
-            let parent_name = extract_member_class_name(member);
-            // A member with the same spelling is not the child itself. Keep
-            // its evaluated constructor, but never a static/name self-link
-            // (#4908: codegen parent-chain walks would loop forever).
-            if parent_name == name {
-                if member_heritage_is_http_agent(ctx, member, &parent_name) {
-                    // Native HTTP Agent super construction is not supported;
-                    // retain the #4908 fallback for its four node:http tests.
-                    (None, None, None, None)
-                } else {
-                    let parent = lower_class_heritage_expr(ctx, super_class)?;
-                    (None, None, None, Some(Box::new(parent)))
-                }
-            } else if parent_name == "default" {
-                // `class X extends _mod.default` — the interop ESM
-                // default-export-class pattern (Next.js `NextNodeServer
-                // extends base-server`'s default `Server`). The trailing
-                // property `default` never resolves through `lookup_class`,
-                // and a `.default` export is always a real user/registered
-                // class — never a native-module member like `http.Agent`
-                // (which inherits via a *named* property and is handled by
-                // the colliding-name / parentless branches). Route through
-                // the dynamic `extends_expr` path so `super(opts)`
-                // re-evaluates the alias at construction time and runs the
-                // base constructor, and the decl-time
-                // `RegisterClassParentDynamic` wires the real parent edge
-                // (inherited methods / `instanceof`). The companion hoist
-                // guard in `extract_top_level_class_decls` keeps this class
-                // inside the IIFE so the require alias is assigned before the
-                // registration runs.
-                match lower_class_heritage_expr(ctx, super_class) {
-                    Ok(expr) => (None, Some(parent_name), None, Some(Box::new(expr))),
-                    Err(_) => (None, Some(parent_name), None, None),
-                }
-            } else if member_heritage_hides_global_builtin(ctx, member, &parent_name) {
-                // #11139: a trailing name that codegen routes as a JS built-in
-                // (`class ConnectionString extends whatwg_url_1.URL`) keeps no
-                // static name or link, so `super()` runs the member's own
-                // constructor through the dynamic parent path.
+            } else {
+                // Issue #711: `class X extends fn(...)` / `class X extends
+                // new Foo(...)` etc. The super-class expression isn't
+                // statically resolvable to a known class. Lower the
+                // expression so codegen can evaluate it at the class
+                // declaration site and call
+                // `js_register_class_parent_dynamic` to wire the parent
+                // edge into CLASS_REGISTRY at runtime. Both `extends` and
+                // `extends_name` stay None — the parent class_id is only
+                // known once the expression evaluates. Lowering errors
+                // here are non-fatal: fall back to a parentless class so
+                // the rest of the program still compiles (the
+                // method-dispatch catch-all in object.rs surfaces the
+                // missing-method case clearly enough).
                 match lower_class_heritage_expr(ctx, super_class) {
                     Ok(expr) => (None, None, None, Some(Box::new(expr))),
                     Err(_) => (None, None, None, None),
                 }
-            } else {
-                // A NAMED cross-module member-extends (`class NodeNextRequest
-                // extends _index.BaseNextRequest`). The static `extends_name`
-                // path requires the parent in codegen's class table, which a
-                // cross-module parent often is NOT — and `ctx.lookup_class` is
-                // module-order-dependent (the parent module may not be lowered
-                // yet) — so `super(...)` became a no-op and the parent ctor never
-                // ran (Next.js `BaseNextRequest`'s ctor sets `this.url`/
-                // `this.method` → "Invariant: url can not be undefined"). Route
-                // through the dynamic `extends_expr` path UNCONDITIONALLY, exactly
-                // like the `.default` arm (wall 38) and the unknown-Ident arm
-                // below: the decl-time `RegisterClassParentDynamic` records the
-                // parent value and `super()` runs the parent ctor at runtime via
-                // `js_fetch_or_value_super`, which already tolerates native /
-                // closure / class-ref / builtin parents (wall 38/42 hardening).
-                // Keep the (possibly-None) static `extends` link + `extends_name`
-                // for inherited-method / `instanceof` dispatch when resolvable.
-                // The colliding-name native case (`class Agent extends http.Agent`)
-                // is handled by the `parent_name == name` arm above. (Refs #488
-                // drizzle-sqlite for the original cross-module link.)
-                let resolved = ctx.lookup_class(&parent_name);
-                match lower_class_heritage_expr(ctx, super_class) {
-                    Ok(expr) => (resolved, Some(parent_name), None, Some(Box::new(expr))),
-                    Err(_) => (resolved, Some(parent_name), None, None),
-                }
             }
         } else {
-            // Issue #711: `class X extends fn(...)` / `class X extends
-            // new Foo(...)` etc. The super-class expression isn't
-            // statically resolvable to a known class. Lower the
-            // expression so codegen can evaluate it at the class
-            // declaration site and call
-            // `js_register_class_parent_dynamic` to wire the parent
-            // edge into CLASS_REGISTRY at runtime. Both `extends` and
-            // `extends_name` stay None — the parent class_id is only
-            // known once the expression evaluates. Lowering errors
-            // here are non-fatal: fall back to a parentless class so
-            // the rest of the program still compiles (the
-            // method-dispatch catch-all in object.rs surfaces the
-            // missing-method case clearly enough).
-            match lower_class_heritage_expr(ctx, super_class) {
-                Ok(expr) => (None, None, None, Some(Box::new(expr))),
-                Err(_) => (None, None, None, None),
-            }
-        }
-    } else {
-        (None, None, None, None)
-    };
+            (None, None, None, None)
+        };
 
     // #11157: a function-body declaration with a runtime heritage value or
     // private elements is evaluated per evaluation (`ClassExprFresh`), and so

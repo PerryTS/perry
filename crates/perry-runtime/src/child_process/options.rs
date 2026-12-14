@@ -26,10 +26,12 @@ pub(crate) fn cp_apply_uid_gid(command: &mut Command, opts_val: f64) {
     {
         use std::os::unix::process::CommandExt;
 
-        if let Some(gid) = cp_read_uid_gid_option(opts_val, b"gid") {
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let opts = scope.root_nanbox_f64(opts_val);
+        if let Some(gid) = cp_read_uid_gid_option(opts.get_nanbox_f64(), b"gid") {
             command.gid(gid);
         }
-        if let Some(uid) = cp_read_uid_gid_option(opts_val, b"uid") {
+        if let Some(uid) = cp_read_uid_gid_option(opts.get_nanbox_f64(), b"uid") {
             command.uid(uid);
         }
     }
@@ -46,13 +48,18 @@ pub(crate) fn cp_apply_uid_gid(command: &mut Command, opts_val: f64) {
 /// semantics: `env` *replaces* the child's environment wholesale, so when an
 /// `env` object is provided we `env_clear()` first and skip keys whose value is
 /// `undefined`. #1780.
+///
+/// Every read is a Get that can run a getter and collect, so the options, the
+/// `env` object and its key list live in roots and are read back per Get.
 pub(crate) fn cp_apply_options(command: &mut Command, opts_val: f64) {
     if cp_object_ptr(opts_val).is_none() {
         cp_apply_default_environment(command);
         return;
     }
 
-    if let Some(dir) = cp_value_to_string(cp_get_field(opts_val, b"cwd")) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
+    if let Some(dir) = cp_value_to_string(cp_get_field(opts.get_nanbox_f64(), b"cwd")) {
         validate::cp_validate_path_no_null_bytes("options.cwd", &dir);
         if !dir.is_empty() {
             // A relative `cwd` is relative to this agent's directory.
@@ -60,18 +67,20 @@ pub(crate) fn cp_apply_options(command: &mut Command, opts_val: f64) {
         }
     }
 
-    let env_val = cp_get_field(opts_val, b"env");
-    if let Some(env_obj) = cp_object_ptr(env_val) {
+    let env = scope.root_nanbox_f64(cp_get_field(opts.get_nanbox_f64(), b"env"));
+    if let Some(env_obj) = cp_object_ptr(env.get_nanbox_f64()) {
         command.env_clear();
         let keys = crate::object::js_object_keys(env_obj);
         if !keys.is_null() {
             let n = crate::array::js_array_length(keys);
+            let keys = scope.root_raw_const_ptr(keys);
             for i in 0..n {
-                let key = match cp_value_to_string(crate::array::js_array_get_f64(keys, i)) {
+                let key = keys.with_const_ptr(|keys| crate::array::js_array_get_f64(keys, i));
+                let key = match cp_value_to_string(key) {
                     Some(k) => k,
                     None => continue,
                 };
-                let v = cp_get_field(env_val, key.as_bytes());
+                let v = cp_get_field(env.get_nanbox_f64(), key.as_bytes());
                 if JSValue::from_bits(v.to_bits()).is_undefined() {
                     continue; // Node omits keys whose value is `undefined`.
                 }
@@ -86,7 +95,7 @@ pub(crate) fn cp_apply_options(command: &mut Command, opts_val: f64) {
         cp_apply_default_environment(command);
     }
 
-    cp_apply_uid_gid(command, opts_val);
+    cp_apply_uid_gid(command, opts.get_nanbox_f64());
 }
 
 fn cp_apply_default_environment(command: &mut Command) {
@@ -221,6 +230,9 @@ pub(crate) fn cp_stdio_stream_fd(value: f64, fd_index: usize) -> Option<i32> {
 }
 
 fn cp_stdio_kind(value: f64, fd_index: usize) -> CpStdio {
+    // A stream entry's `fd` is a Get that can run a getter and collect.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let entry = scope.root_nanbox_f64(value);
     if let Some(fd) = cp_stdio_number_fd(value).or_else(|| cp_stdio_stream_fd(value, fd_index)) {
         // No OS descriptor exists for the child to inherit.
         if crate::fs::fd_is_embedded(fd) {
@@ -229,7 +241,7 @@ fn cp_stdio_kind(value: f64, fd_index: usize) -> CpStdio {
         return CpStdio::Fd(fd);
     }
 
-    match cp_value_to_string(value).as_deref() {
+    match cp_value_to_string(entry.get_nanbox_f64()).as_deref() {
         Some("ignore") => CpStdio::Ignore,
         Some("inherit") => CpStdio::Inherit,
         _ => CpStdio::Pipe,
@@ -248,8 +260,11 @@ pub(crate) fn cp_read_stdio(opts_val: f64, fds: usize) -> Vec<CpStdio> {
     let stdio = cp_get_field(opts_val, b"stdio");
     if let Some(arr) = cp_array_ptr(stdio) {
         let n = crate::array::js_array_length(arr).min(fds as u32);
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let arr = scope.root_raw_const_ptr(arr);
         for i in 0..n {
-            out[i as usize] = cp_stdio_kind(crate::array::js_array_get_f64(arr, i), i as usize);
+            let entry = arr.with_const_ptr(|arr| crate::array::js_array_get_f64(arr, i));
+            out[i as usize] = cp_stdio_kind(entry, i as usize);
         }
         return out;
     }
@@ -583,6 +598,8 @@ fn cp_default_node_interpreter() -> String {
 }
 
 pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> Command {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
     let shell = cp_get_field(opts_val, b"shell");
     let shell_bin = if JSValue::from_bits(shell.to_bits()).is_any_string() {
         cp_value_to_string(shell).unwrap_or_else(cp_default_shell)
@@ -590,7 +607,7 @@ pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> Command {
         cp_default_shell()
     };
     validate::cp_validate_no_null_bytes("options.shell", &shell_bin);
-    let mut command = cp_command_for_program(&shell_bin, opts_val);
+    let mut command = cp_command_for_program(&shell_bin, opts.get_nanbox_f64());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -617,6 +634,8 @@ pub(super) fn cp_shell_command(line: &str, opts_val: f64) -> Command {
 /// (Node joins `cmd` + `args` into a single line passed to `<shell> -c`) and
 /// then applying `cwd`/`env`. With no `shell` the file is run directly. #1780.
 pub(crate) fn cp_build_command(cmd: &str, args: &[String], opts_val: f64) -> Command {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let opts = scope.root_nanbox_f64(opts_val);
     let shell = if cp_object_ptr(opts_val).is_some() {
         cp_get_field(opts_val, b"shell")
     } else {
@@ -637,16 +656,16 @@ pub(crate) fn cp_build_command(cmd: &str, args: &[String], opts_val: f64) -> Com
             .chain(args.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join(" ");
-        cp_shell_command(&line, opts_val)
+        cp_shell_command(&line, opts.get_nanbox_f64())
     } else {
-        let mut c = cp_command_for_program(&program, opts_val);
+        let mut c = cp_command_for_program(&program, opts.get_nanbox_f64());
         c.args(args);
         c
     };
 
-    cp_apply_argv0(&mut command, opts_val);
-    cp_apply_options(&mut command, opts_val);
-    cp_apply_detached(&mut command, opts_val);
+    cp_apply_argv0(&mut command, opts.get_nanbox_f64());
+    cp_apply_options(&mut command, opts.get_nanbox_f64());
+    cp_apply_detached(&mut command, opts.get_nanbox_f64());
     command
 }
 

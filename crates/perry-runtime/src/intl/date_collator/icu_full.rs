@@ -4,10 +4,11 @@
 //! options ICU4X cannot compose here (era, dayPeriod, fractionalSecondDigits)
 //! return `None` and keep the existing formatters.
 
+#[cfg(feature = "intl-full-data")]
 use super::*;
 
 /// The resolved hour cycle for a format with an hour field.
-#[cfg(feature = "intl-full-data")]
+#[cfg(feature = "intl-datetime")]
 pub(super) fn resolved_hour_cycle(
     locale: &str,
     hour12: Option<bool>,
@@ -18,7 +19,7 @@ pub(super) fn resolved_hour_cycle(
     ))
 }
 
-#[cfg(not(feature = "intl-full-data"))]
+#[cfg(not(feature = "intl-datetime"))]
 pub(super) fn resolved_hour_cycle(
     _locale: &str,
     _hour12: Option<bool>,
@@ -28,6 +29,7 @@ pub(super) fn resolved_hour_cycle(
 }
 
 /// Field options of one format request, in ECMA-402 terms.
+#[cfg(feature = "intl-full-data")]
 pub(super) struct DateRequest<'a> {
     pub locale: &'a str,
     pub time_zone: &'a str,
@@ -83,16 +85,9 @@ pub(super) fn icu_parts_at(
     })
 }
 
-#[cfg(not(feature = "intl-full-data"))]
-pub(super) fn icu_parts_at(
-    _fields: &DateRequest,
-    _utc_ms: f64,
-) -> Option<Vec<(&'static str, String)>> {
-    None
-}
-
 /// Typed parts for a `Date` (not Temporal) value formatted by a
 /// DateTimeFormat instance, or `None` to use the existing formatter.
+#[cfg(feature = "intl-full-data")]
 pub(super) fn dtf_icu_parts(
     obj: *const ObjectHeader,
     ms: f64,
@@ -104,6 +99,15 @@ pub(super) fn dtf_icu_parts(
         || get_number_field(obj, KEY_FRACTIONAL).is_some()
     {
         return None;
+    }
+    // A component time beside no date or a numeric Y/M/D takes the same
+    // CLDR patterns as in every `intl-datetime` build: the `yMd`/`yMMdd`
+    // date, the short date-time glue, the `a` day period and a `2-digit`
+    // hour in every clock. A time-zone name keeps the composer below.
+    if get_string_field(obj, KEY_TIME_ZONE_NAME).is_none() {
+        if let Some(parts) = super::icu_numeric_time_parts(obj, ms, temporal_kind) {
+            return Some(parts);
+        }
     }
     let locale = get_string_field(obj, KEY_LOCALE).unwrap_or_else(|| "en-US".to_string());
     let time_zone = get_string_field(obj, KEY_TIME_ZONE)
@@ -147,6 +151,7 @@ pub(super) fn dtf_icu_parts(
     )
 }
 
+#[cfg(feature = "intl-full-data")]
 pub(super) fn join_parts(parts: Vec<(&'static str, String)>) -> String {
     parts.into_iter().map(|(_, value)| value).collect()
 }

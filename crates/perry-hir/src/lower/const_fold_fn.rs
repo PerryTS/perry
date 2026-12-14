@@ -1273,6 +1273,7 @@ fn try_indirect_eval_factory_call(
             callee: Box::new(lowered),
             args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }))
     } else {
         Ok(Some(lowered))
@@ -1728,6 +1729,7 @@ fn build_eval_completion_iife(
         args: vec![],
         type_args: vec![],
         byte_offset: span.lo.0,
+        callee_text: None,
     }))
 }
 

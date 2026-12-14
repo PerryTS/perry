@@ -26,6 +26,13 @@ impl<'a> Gen<'a> {
         self.expr(fx, e)
     }
 
+    /// `expr_zs` of an operand of a numeric operator (rule R-B1-CONV,
+    /// `Gen::conv_operand`).
+    pub(crate) fn expr_conv(&mut self, fx: &Fx, e: &Expr) -> NodeId {
+        self.conv_operand = true;
+        self.expr_zs(fx, e)
+    }
+
     /// `Gen::expr`'s bookkeeping for node `n`: its uses are seen; one is
     /// sign-observing unless the parent classified it (`ok`).
     pub(crate) fn zs_mark(&mut self, n: NodeId, ok: bool) {
@@ -33,8 +40,8 @@ impl<'a> Gen<'a> {
             return;
         }
         let nd = &mut self.m.nodes[n as usize];
-        nd.zs_known = true;
-        nd.zs_use |= !ok;
+        nd.set_zs_known(true);
+        nd.set_zs_use(nd.zs_use() | !ok);
     }
 
     /// A node of the generator's own whose values reach only nodes the
@@ -43,7 +50,7 @@ impl<'a> Gen<'a> {
     /// bound, which only a loop test's clip reads.
     pub(crate) fn zs_carrier(&mut self, n: NodeId) {
         if self.m.zero_sign {
-            self.m.nodes[n as usize].zs_known = true;
+            self.m.nodes[n as usize].set_zs_known(true);
         }
     }
 
@@ -76,10 +83,14 @@ impl<'a> Gen<'a> {
         result: u16,
         why: &str,
         proto: Protocol,
+        conv: bool,
     ) -> NodeId {
         let r = self.m.reason(why);
         for o in operands {
-            let v = self.expr_zs(fx, o);
+            let v = match conv {
+                true => self.expr_conv(fx, o),
+                false => self.expr_zs(fx, o),
+            };
             let ext = self.sync_region();
             self.m.cons(
                 v,
@@ -105,7 +116,7 @@ impl Model {
         }
         for &n in nodes {
             if n != NO_NODE {
-                self.nodes[n as usize].zs_use = true;
+                self.nodes[n as usize].set_zs_use(true);
             }
         }
     }

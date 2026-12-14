@@ -1,0 +1,1 @@
+- Codegen: a counted or for-of loop gets a fast copy without the GC back-edge poll, proven call-free in the emitted IR; typed receivers load once at entry, the bound compares as int32, and a forwarded array is healed before the split (Freehand TUI first frame -12.8%) (#16542).

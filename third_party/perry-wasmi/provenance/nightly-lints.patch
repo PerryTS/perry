@@ -1,0 +1,43 @@
+# libm 0.2.16 builds under the pinned nightly with -D warnings: core gained
+# integer `widen`/`narrow` items its own traits already name.
+# spin 0.9.8 builds under the pinned nightly with -D warnings: it names the
+# `lock_api1` cfg, calls `core::usize::MAX`, and elides guard lifetimes.
+# wasmparser 0.239.0 builds under the pinned nightly with -D warnings: its
+# `define_type_id` re-export is unused.
+# Generated with: git diff -- third_party/perry-wasmi/libm-0.2.16/src/lib.rs third_party/perry-wasmi/spin-0.9.8/src/lib.rs third_party/perry-wasmi/wasmparser-0.239.0/src/lib.rs
+diff --git a/third_party/perry-wasmi/libm-0.2.16/src/lib.rs b/third_party/perry-wasmi/libm-0.2.16/src/lib.rs
+index 31b1223531..1d7040d01e 100644
+--- a/third_party/perry-wasmi/libm-0.2.16/src/lib.rs
++++ b/third_party/perry-wasmi/libm-0.2.16/src/lib.rs
+@@ -21,6 +21,7 @@
+ #![allow(clippy::needless_return)]
+ #![allow(clippy::unreadable_literal)]
+ #![allow(clippy::zero_divided_by_zero)]
++#![allow(unstable_name_collisions)]
+ #![forbid(unsafe_op_in_unsafe_fn)]
+ 
+ mod libm_helper;
+diff --git a/third_party/perry-wasmi/spin-0.9.8/src/lib.rs b/third_party/perry-wasmi/spin-0.9.8/src/lib.rs
+index 50768bc0a6..417f0ab721 100644
+--- a/third_party/perry-wasmi/spin-0.9.8/src/lib.rs
++++ b/third_party/perry-wasmi/spin-0.9.8/src/lib.rs
+@@ -1,6 +1,7 @@
+ #![cfg_attr(all(not(feature = "std"), not(test)), no_std)]
+ #![cfg_attr(docsrs, feature(doc_cfg))]
+ #![deny(missing_docs)]
++#![allow(unexpected_cfgs, deprecated, mismatched_lifetime_syntaxes)]
+ 
+ //! This crate provides [spin-based](https://en.wikipedia.org/wiki/Spinlock) versions of the
+ //! primitives in `std::sync` and `std::lazy`. Because synchronization is done through spinning,
+diff --git a/third_party/perry-wasmi/wasmparser-0.239.0/src/lib.rs b/third_party/perry-wasmi/wasmparser-0.239.0/src/lib.rs
+index 48855f5e3e..cb316448bf 100644
+--- a/third_party/perry-wasmi/wasmparser-0.239.0/src/lib.rs
++++ b/third_party/perry-wasmi/wasmparser-0.239.0/src/lib.rs
+@@ -27,6 +27,7 @@
+ //! the examples documented for [`Parser::parse`] or [`Parser::parse_all`].
+ 
+ #![deny(missing_docs)]
++#![allow(unused_imports)]
+ #![no_std]
+ #![cfg_attr(docsrs, feature(doc_auto_cfg))]
+ 

@@ -110,8 +110,8 @@ impl Model {
     /// ENUM3: `n`, field `a` of `t`, is an enumerable own property: the
     /// keyed stores `t`'s for-in keys decide store under it too.
     pub(crate) fn enum_key_mark(&mut self, n: NodeId, t: Tok, a: Atom) {
-        if !self.nodes[n as usize].enum_key {
-            self.nodes[n as usize].enum_key = true;
+        if !self.nodes[n as usize].enum_key() {
+            self.nodes[n as usize].set_enum_key(true);
             if super::own_read::enum_diag()
                 && matches!(
                     self.toks[t as usize],
@@ -151,7 +151,7 @@ impl Model {
     /// function's `prototype`, `name`, `length` (10.2.6, 10.2.9, 10.2.10),
     /// an array's `length` (10.4.2.2): definitions `field_r` makes.
     pub(crate) fn enum_own(&self, t: Tok, f: NodeId, a: Atom) -> bool {
-        self.nodes[f as usize].enum_key || self.is_num_atom(a) || self.is_escaped(t)
+        self.nodes[f as usize].enum_key() || self.is_num_atom(a) || self.is_escaped(t)
     }
 
     /// Key `a` of `t` (field `n`) passed `enum_own`: every spread of `t`
@@ -177,7 +177,7 @@ impl Model {
         self.enum_lost_widen(t);
         for a in self.field_keys.get(&t).cloned().unwrap_or_default() {
             let f = self.field_r(t, a);
-            if self.nodes[f as usize].enum_key || self.is_num_atom(a) {
+            if self.nodes[f as usize].enum_key() || self.is_num_atom(a) {
                 continue;
             }
             if let Some(&e) = self.enum_key_fields.get(&t) {
@@ -225,7 +225,8 @@ impl Model {
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
-        self.nodes[n as usize].of_marker = self.is_marker(t);
+        let marker = self.is_marker(t);
+        self.nodes[n as usize].set_of_marker(marker);
         self.fields.insert((t, a), n);
         // A view's [[ViewedArrayBuffer]] is an internal slot, no property:
         // only its birth writes it and only `.buffer` reads it; no key
@@ -424,7 +425,7 @@ impl Model {
         if d == TOP {
             let r = self.reason("spread into a value from unmodeled code");
             let all = if s == TOP {
-                self.top_src("spread of ⊤ into ⊤")
+                self.top_src_bounded("spread of ⊤ into ⊤", Some(crate::family_reach::TopBound::Propagated))
             } else if builtins::builtin_function(self, s) {
                 let read = self.node_l("spread-native-fields");
                 self.builtin_field_use(s, Key::any(), ChainAct::Load(read, self.thrown));
@@ -496,7 +497,12 @@ impl Model {
                 Some(dg) if s == TOP && from != NO_NODE => Some(dg.cause_node.replace(from)),
                 _ => None,
             };
-            self.add_top(fa_d, |_| "spread of an unmodeled object".into());
+            let bound = if s == TOP {
+                Some(crate::family_reach::TopBound::Propagated)
+            } else {
+                crate::family_reach::tok_bound(self, s)
+            };
+            self.add_top_bounded(fa_d, bound, |_| "spread of an unmodeled object".into());
             if let (Some(dg), Some(saved)) = (self.diagnostic.as_mut(), saved) {
                 dg.cause_node = saved;
             }
@@ -645,7 +651,8 @@ impl Model {
                 }
                 self.nodes[n as usize].obs = self.obs_toks.contains(&t);
                 self.nodes[n as usize].frame = self.fam_home(t);
-                self.nodes[n as usize].of_marker = self.is_marker(t);
+                let marker = self.is_marker(t);
+                self.nodes[n as usize].set_of_marker(marker);
                 self.fields.insert((t, a), n);
                 self.rel(|| format!("fieldnode {n} {t} {a}"));
                 n
@@ -685,7 +692,8 @@ impl Model {
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
-        self.nodes[n as usize].of_marker = self.is_marker(t);
+        let marker = self.is_marker(t);
+        self.nodes[n as usize].set_of_marker(marker);
         self.field_any.insert(t, n);
         self.rel(|| format!("fieldany {n} {t}"));
         // A JSON object's properties under keys no read names, or an
@@ -924,7 +932,12 @@ impl Model {
             crate::builtins::declared_own_values(self, t, dst);
         }
         if opaque {
-            self.add_top(dst, |_| "own values of an unmodeled object".into());
+            let bound = if t == TOP {
+                Some(crate::family_reach::TopBound::Propagated)
+            } else {
+                crate::family_reach::tok_bound(self, t)
+            };
+            self.add_top_bounded(dst, bound, |_| "own values of an unmodeled object".into());
             self.add_prim(dst, prim::ALL);
         }
         if t == TOP {
@@ -1060,7 +1073,8 @@ impl Model {
         }
         self.nodes[n as usize].obs = self.obs_toks.contains(&t);
         self.nodes[n as usize].frame = self.fam_home(t);
-        self.nodes[n as usize].of_marker = self.is_marker(t);
+        let marker = self.is_marker(t);
+        self.nodes[n as usize].set_of_marker(marker);
         self.all_fields.insert(t, n);
         self.rel(|| format!("allfields {n} {t}"));
         // DECISIONS 241: every key the units stored, read under any key.
@@ -1225,13 +1239,93 @@ impl Model {
     /// slot only (`exact_index_slot`).
     pub(crate) fn index_slot(&mut self, t: Tok, i: u32) -> NodeId {
         let a = self.internal_atom(&format!("[[Index{i}]]"));
+        let fresh = !self.fields.contains_key(&(t, a));
         let s = self.field(t, a);
         let fa = self.field_any(t);
         self.edge(s, fa);
         if self.index_merged.contains(&t) {
             self.edge(fa, s);
         }
+        // Rule R-FROM-ARGS: slot `i` of an `Array.from(arguments)` copy
+        // holds what slot `i` of its run's `arguments` object holds.
+        if fresh {
+            if let Some(src) = self.args_copy_source(t) {
+                let from = self.index_slot(src, i);
+                self.edge(from, s);
+            }
+        }
         s
+    }
+
+    /// Rule R-FROM-ARGS: the `arguments` token whose run made copy `t`
+    /// (`Model::args_copies`): the token of the copy's own context, born
+    /// in the same run beside it (R-ARGS-BIRTH: both are births of the run,
+    /// `born_per_run`). With none (a context no run of that function
+    /// made), the copy is no longer index-exact: every slot holds every
+    /// element and a `shift` reads any (sound: the elements hold all that
+    /// the iteration of the source yields).
+    pub(crate) fn args_copy_source(&mut self, t: Tok) -> Option<Tok> {
+        let TokKind::Obj(tm, c) = self.toks[t as usize] else { return None };
+        let &atm = self.args_copies.get(&tm)?;
+        if let Some(&src) = self.args_copy_pairs.get(&t) {
+            return Some(src);
+        }
+        // The run's own `arguments` token (R-ARGS-RUN: born beside the copy
+        // in the same context), else the template token: a run whose
+        // summary births no `arguments` object reads the template token,
+        // the body's object of every call (each call binds its arguments
+        // into its index slots), so slot `i` holds every run's index `i`.
+        let own = self.tok_index.get(&TokKind::Obj(atm, c)).copied();
+        match own.or_else(|| self.tok_index.get(&TokKind::Obj(atm, crate::model::NO_CTX)).copied()) {
+            Some(src) => {
+                self.args_copy_pairs.insert(t, src);
+                Some(src)
+            }
+            None => {
+                self.args_copy_lost(t);
+                None
+            }
+        }
+    }
+
+    /// Rule R-FROM-ARGS withdrawn for copy `t`: it reads as an array whose
+    /// index may hold any element (monotone).
+    #[track_caller]
+    fn args_copy_lost(&mut self, t: Tok) {
+        self.index_slots_merge(t);
+        self.rest_front_widen(t);
+    }
+
+    /// Rule R-FROM-ARGS holds while the source iterates as its intrinsic
+    /// %Array.prototype.values% does (`iterates_intrinsically`: no own or
+    /// inherited `@@iterator` and no `%ArrayIteratorPrototype%` member was
+    /// written, the object reached no unknown code). Checked once the
+    /// worklist is empty, since a later write may end it: then the copy is
+    /// what the protocol yields, its elements (`args_copy_lost`).
+    pub(crate) fn settle_args_copies(&mut self) -> bool {
+        if self.args_copy_pairs.is_empty() {
+            return false;
+        }
+        let mut lost: Vec<Tok> = self
+            .args_copy_pairs
+            .iter()
+            .filter(|&(&t, &src)| {
+                !(self.index_merged.contains(&t) && self.rest_front_open.contains(&t))
+                    && (!self.iterates_intrinsically(src)
+                        // A copy runs read (not born per run, so no
+                        // observation token) paired with an `arguments`
+                        // template that runs birth afresh: that template
+                        // only observes, no run's write through its own
+                        // object reaches it (R-OBS-BIRTH).
+                        || (!self.obs_toks.contains(&t) && self.obs_toks.contains(&src)))
+            })
+            .map(|(&t, _)| t)
+            .collect();
+        lost.sort_unstable();
+        for t in lost {
+            self.args_copy_lost(t);
+        }
+        !self.wl.is_empty()
     }
 
     /// Rule LIT-POS: the index slot of `t` that a read under the named key
@@ -1334,7 +1428,17 @@ impl Model {
     /// it is index-exact (`index_slot`) until a write that does not name one
     /// fixed index (`index_slots_merge`).
     pub(crate) fn is_rest_arr(&self, t: Tok) -> bool {
-        matches!(self.toks[t as usize], TokKind::Obj(tm, _) if self.rest_param_tmpls.contains(&tm))
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if self.rest_param_tmpls.contains(&tm) || self.args_copies.contains_key(&tm))
+    }
+
+    /// A template each run of its function makes afresh and keeps apart from
+    /// every other run (R-RUN-IMAGE never images it): a call-filled one
+    /// (`call_filled`), and an `Array.from(arguments)` copy (rule
+    /// R-FROM-ARGS), which pairs with its run's `arguments` object by the
+    /// run's context (`args_copy_source`).
+    pub(crate) fn born_per_run(&self, tm: crate::model::TmplId) -> bool {
+        self.call_filled(tm) || self.args_copies.contains_key(&tm)
     }
 
     /// A template whose contents the call's binding writes, not its birth:
@@ -1384,6 +1488,12 @@ impl Model {
         }
         let n = self.node_named("rest-front", || format!("rest-front({t})"));
         self.rest_fronts.insert(t, n);
+        // Rule R-FROM-ARGS: the front of a copy is what index 0 of its run's
+        // `arguments` object held (the copy's own slot 0 merges at a shift).
+        if let Some(src) = self.args_copy_source(t) {
+            let from = self.index_slot(src, 0);
+            self.edge(from, n);
+        }
         n
     }
 
@@ -1418,10 +1528,10 @@ impl Model {
     /// `f`: only `f`'s own rest arrays are lost there (another function's
     /// parameter holding it is a callee beneath the activation).
     pub(crate) fn rest_front_watch(&mut self, n: NodeId, f: FnIdx) {
-        if n == NO_NODE || self.nodes[n as usize].front_watch {
+        if n == NO_NODE || self.nodes[n as usize].front_watch() {
             return;
         }
-        self.nodes[n as usize].front_watch = true;
+        self.nodes[n as usize].set_front_watch(true);
         if f != NO_FN {
             self.rest_front_watch_fn.insert(n, f);
         }
@@ -1482,7 +1592,7 @@ impl Model {
     pub(crate) fn index_literal(&mut self, i: u32) -> NodeId {
         let n = self.node_named("NUMLIT", || format!("NUMLIT{i}"));
         let nd = &mut self.nodes[n as usize];
-        nd.ruled = true;
+        nd.set_ruled(true);
         nd.range = crate::model::Iv::literal(i as f64);
         self.add_prim(n, prim::NUM);
         n

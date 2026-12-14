@@ -425,22 +425,31 @@ pub(crate) fn prototype_word_rooted_by_minor(slot: *mut u64) -> bool {
 }
 
 /// Post-trace prune: clear a word whose prototype died. No live receiver can
-/// carry its identity (a carrier traces the word), so nothing reads it again.
+/// carry its identity (a carrier traces the word), so nothing reads it again,
+/// and every shape record of that identity retires with it
+/// ([`super::retire_shapes_of_dead_prototypes`]).
 pub(crate) fn prune_dead_shape_prototypes(is_dead_owner: &dyn Fn(usize) -> bool) {
     let table = &crate::state::state().shapes;
-    // SAFETY: one agent, one thread; no slab reference is held across this.
-    let words = unsafe { &mut table.slab_mut().protos };
-    words.for_each_word(|slot| {
-        // SAFETY: a stable word of this agent's pages.
-        unsafe {
-            let value = crate::value::JSValue::from_bits(*slot);
-            if is_dead_owner(value.as_pointer::<u8>() as usize) {
-                *slot = 0;
+    // The cells this prune clears: a record names its identity's cell by
+    // address (`ShapeRecord::proto_cell`).
+    let mut dead_cells: Vec<u64> = Vec::new();
+    {
+        // SAFETY: one agent, one thread; no slab reference is held across this.
+        let words = unsafe { &mut table.slab_mut().protos };
+        words.for_each_word(|slot| {
+            // SAFETY: a stable word of this agent's pages.
+            unsafe {
+                let value = crate::value::JSValue::from_bits(*slot);
+                if is_dead_owner(value.as_pointer::<u8>() as usize) {
+                    *slot = 0;
+                    dead_cells.push(slot as usize as u64);
+                }
             }
-        }
-    });
-    words.young.retain(|&slot| unsafe { *slot } != 0);
+        });
+        words.young.retain(|&slot| unsafe { *slot } != 0);
+    }
     unsafe { crate::object::layout_probe::chain_glue::prune(is_dead_owner) };
+    super::retire_shapes_of_dead_prototypes(dead_cells);
 }
 
 #[cfg(test)]

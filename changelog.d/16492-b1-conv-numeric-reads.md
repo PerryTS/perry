@@ -1,0 +1,1 @@
+- wpfacts: a computed typed-array read that only feeds numeric operators keeps the owner's typed-array proof (R-B1-CONV) (#16492).

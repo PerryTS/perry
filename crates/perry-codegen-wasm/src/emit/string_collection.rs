@@ -909,10 +909,14 @@ impl WasmModuleEmitter {
             Expr::ObjectRest {
                 object,
                 exclude_keys,
+                computed_keys,
             } => {
                 self.collect_strings_in_expr(object);
                 for k in exclude_keys {
                     self.intern_string(k);
+                }
+                for k in computed_keys {
+                    self.collect_strings_in_expr(k);
                 }
             }
             Expr::ArrayPush { value, .. } | Expr::ArrayUnshift { value, .. } => {

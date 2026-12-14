@@ -16,47 +16,9 @@
 //! All expected outputs are byte-for-byte what `node
 //! --experimental-strip-types` prints.
 
-use std::path::PathBuf;
-use std::process::Command;
-
-fn perry_bin() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_perry"))
-}
-
-fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
-    let entry = dir.join("main.ts");
-    let output = dir.join("main_bin");
-    std::fs::write(&entry, source).expect("write entry");
-
-    let compile = Command::new(perry_bin())
-        .current_dir(dir)
-        .arg("compile")
-        .arg(&entry)
-        .arg("-o")
-        .arg(&output)
-        .arg("--no-cache")
-        .output()
-        .expect("run perry compile");
-    assert!(
-        compile.status.success(),
-        "perry compile failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&compile.stdout),
-        String::from_utf8_lossy(&compile.stderr)
-    );
-
-    let run = Command::new(&output)
-        .current_dir(dir)
-        .output()
-        .expect("run compiled binary");
-    assert!(
-        run.status.success(),
-        "compiled binary failed (exit {:?})\nstdout:\n{}\nstderr:\n{}",
-        run.status.code(),
-        String::from_utf8_lossy(&run.stdout),
-        String::from_utf8_lossy(&run.stderr)
-    );
-    String::from_utf8_lossy(&run.stdout).into_owned()
-}
+#[path = "support/program.rs"]
+mod program;
+use program::compile_and_run_no_cache;
 
 /// The #806 fixture shape: a top-level (capture-free, ctor-free) class
 /// extending a capturing mixin class. The default derived ctor must
@@ -76,7 +38,7 @@ fn compile_and_run(dir: &std::path::Path, source: &str) -> String {
 #[test]
 fn default_derived_forwards_through_capturing_mixin() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run(
+    let out = compile_and_run_no_cache(
         dir.path(),
         r#"
 class Logged {
@@ -113,7 +75,7 @@ console.log("super-args.log:", new WrappedLogged("alpha").log);
 #[test]
 fn ctor_free_subclass_of_capturing_parent_in_scope() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run(
+    let out = compile_and_run_no_cache(
         dir.path(),
         r#"
 function make(env: string): string {
@@ -138,7 +100,7 @@ console.log(make("E"));
 #[test]
 fn two_hop_walk_multiple_user_args() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run(
+    let out = compile_and_run_no_cache(
         dir.path(),
         r#"
 function build(tag: string): string {
@@ -166,7 +128,7 @@ console.log(build("T"));
 #[test]
 fn two_hop_dynamic_construct_forwards_args_and_orders_fields() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run(
+    let out = compile_and_run_no_cache(
         dir.path(),
         r#"
 function make(tag: string) {
@@ -202,7 +164,7 @@ console.log(value.leaf);
 #[test]
 fn capturing_subclass_still_forwards_via_synthesized_ctor() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run(
+    let out = compile_and_run_no_cache(
         dir.path(),
         r##"
 function factory(kind: string): string {
@@ -248,7 +210,7 @@ console.log(factory("K"));
 #[test]
 fn walk_into_rest_param_capturing_ctor() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let out = compile_and_run(
+    let out = compile_and_run_no_cache(
         dir.path(),
         r#"
 function collect(prefix: string): string {

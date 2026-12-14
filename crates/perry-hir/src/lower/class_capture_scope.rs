@@ -22,11 +22,12 @@
 //! Only a fresh class expression can close over a loop-head binding in env
 //! mode: a class declaration in a loop body is `Repeatable` (per-instance
 //! snapshot) and a run-once definition is never inside a loop. A fresh class
-//! expression is GUARDED: every evaluation, owner included, still carries its
-//! own `__perry_ctor_caps` array, the refresh rebuilds that array, and
+//! expression is GUARDED: every fresh evaluation carries its own
+//! `__perry_ctor_caps` array, the refresh rebuilds that array, and
 //! `js_class_env_refresh` copies it into the environment slots only for the
 //! class's first (owner) evaluation. Re-reading the expired head from the
-//! array therefore republishes the value the evaluation already holds. The
+//! array, or from the environment slot for the shared first evaluation that
+//! has no array, therefore republishes the value the evaluation already holds. The
 //! array and the owner's slots cannot disagree on a head binding: a member
 //! that writes it makes it a shared-mutable capture (the loop head writes it
 //! too), which `shared_mutable_capture` boxes, so both hold the same box.
@@ -135,11 +136,17 @@ impl Pruner {
                 class_value,
                 captures,
                 byte_offset,
+                env_class,
                 ..
             } => {
                 for (index, capture) in captures.iter_mut().enumerate() {
                     if self.expired(capture) {
-                        *capture = current_capture_slot(class_value, index, *byte_offset);
+                        *capture = current_capture_slot(
+                            class_value,
+                            env_class.as_deref(),
+                            index,
+                            *byte_offset,
+                        );
                     } else if let (Expr::LocalGet(head), Expr::LocalGet(owner)) =
                         (&*capture, class_value.as_ref())
                     {
@@ -267,25 +274,48 @@ impl Pruner {
     }
 }
 
-/// `class_value.__perry_ctor_caps[index]` — the value the class object already
-/// holds for that capture — or `undefined` when the class was never evaluated
-/// (the refresh is then a no-op, but its captures are still evaluated).
-fn current_capture_slot(class_value: &Expr, index: usize, byte_offset: u32) -> Expr {
-    Expr::Conditional {
+/// The value the class object already holds for capture `index`, or
+/// `undefined` when the class was never evaluated (the refresh is then a
+/// no-op, but its captures are still evaluated).
+///
+/// A fresh evaluation holds it in its own `__perry_ctor_caps` array. The
+/// shared first evaluation of a class environment has no such array: its
+/// captures live only in the environment slots, which `env_class` names.
+fn current_capture_slot(
+    class_value: &Expr,
+    env_class: Option<&str>,
+    index: usize,
+    byte_offset: u32,
+) -> Expr {
+    let caps = Expr::PropertyGet {
+        byte_end: 0,
         byte_offset,
-        condition: Box::new(class_value.clone()),
+        object: Box::new(class_value.clone()),
+        property: "__perry_ctor_caps".to_string(),
+    };
+    let held = Expr::Conditional {
+        byte_offset,
+        condition: Box::new(caps.clone()),
         then_expr: Box::new(Expr::IndexGet {
             element_offset: 0,
             byte_offset,
             byte_end: 0,
-            object: Box::new(Expr::PropertyGet {
-                byte_end: 0,
-                byte_offset,
-                object: Box::new(class_value.clone()),
-                property: "__perry_ctor_caps".to_string(),
-            }),
+            object: Box::new(caps),
             index: Box::new(Expr::Integer(index as i64)),
         }),
+        else_expr: Box::new(match env_class {
+            Some(class_name) => Expr::ClassEnvGet {
+                class_name: class_name.to_string(),
+                index: index as u32,
+                guarded: false,
+            },
+            None => Expr::Undefined,
+        }),
+    };
+    Expr::Conditional {
+        byte_offset,
+        condition: Box::new(class_value.clone()),
+        then_expr: Box::new(held),
         else_expr: Box::new(Expr::Undefined),
     }
 }

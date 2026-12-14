@@ -1,0 +1,11 @@
+async function af(){} const ar=async()=>1;
+const k=["proto","type"].join(""); const r=[]; const t=(n,f)=>{let v;try{v=f();}catch(e){v=e.constructor.name;} r.push(n+"="+String(v));};
+t("unborn",()=>af[k]);
+const AP=Object.getPrototypeOf(af);
+t("born",()=>af[k]);
+t("add",()=>{AP[k]=4;return af[k]+","+ar[k]+","+(()=>1)[k];});
+t("del",()=>{delete AP[k];return af[k]+","+ar[k];});
+t("acc",()=>{Object.defineProperty(AP,k,{get(){return this===af},configurable:true});return af[k]+","+ar[k];});
+t("del2",()=>{delete AP[k];return af[k];});
+t("rel",()=>{Object.setPrototypeOf(AP,{prototype:6});return af[k]+","+ar[k];});
+console.log(r.join(" "));

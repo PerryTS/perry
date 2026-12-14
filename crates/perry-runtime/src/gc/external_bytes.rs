@@ -26,7 +26,7 @@ const _: () = {
     assert!(std::mem::offset_of!(HostExternalBytesV1, live_bytes) == 24);
 };
 
-thread_local! {
+crate::perry_thread_local! {
     static EXTERNAL_BYTES: Cell<Option<HostExternalBytesV1>> = const { Cell::new(None) };
     static NOTING_BYTES: Cell<bool> = const { Cell::new(false) };
     static SERVICING_BYTES: Cell<bool> = const { Cell::new(false) };

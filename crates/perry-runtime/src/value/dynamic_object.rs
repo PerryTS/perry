@@ -195,6 +195,7 @@ pub extern "C" fn js_value_length_f64(value: f64) -> f64 {
     0.0
 }
 
+crate::cteval!(pure);
 /// Read `.length` with ordinary JavaScript property semantics.
 ///
 /// [`js_value_length_f64`] is deliberately numeric: array internals feed its
@@ -215,6 +216,7 @@ pub extern "C" fn js_value_length_property_f64(value: f64) -> f64 {
     value_length_property(value)
 }
 
+crate::cteval!(pure);
 /// Pooled-key ABI for source-level length reads. The key global is rewritten
 /// by moving GC; root it before any array-subclass priming or user getter.
 #[unsafe(no_mangle)]
@@ -232,6 +234,9 @@ pub extern "C" fn js_value_length_property_key_f64(
     }
     if jsval.is_short_string() {
         return jsval.short_string_utf16_len() as f64;
+    }
+    if let Some(length) = crate::array::array_value_length(value) {
+        return length;
     }
     if let Some(length) = unsafe { crate::typedarray_named::try_get(jsval, b"length") } {
         return length;
@@ -283,6 +288,11 @@ fn value_length_property(value: f64) -> f64 {
             b"length".as_ptr(),
             6,
         );
+    }
+    // An Array, also through the stub a grown Array left (R-LEN-FWD): the
+    // live head's own length.
+    if let Some(length) = crate::array::array_value_length(value) {
+        return length;
     }
     // A typed array on its default chain: its live length, from structure.
     if let Some(length) = unsafe { crate::typedarray_named::try_get(jsval, b"length") } {

@@ -22,6 +22,7 @@ impl ConstructionBatch {
     /// Slots must contain only parser-produced JSON values: heap children are
     /// arena strings, arrays, plain objects, or malloc-backed large strings.
     pub(crate) unsafe fn finish_json_slots(&self, parent: *mut u8, slots: *const u64, len: usize) {
+        debug_assert!(!crate::gc::image_cells::is_image_cell(parent as usize), "finish_json_slots: image cell parent");
         if !super::pointer_in_old_gen(parent as usize) {
             return;
         }

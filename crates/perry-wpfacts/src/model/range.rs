@@ -165,7 +165,10 @@ pub fn chars_to_number(c: Iv) -> Iv {
     Iv::TOP
 }
 
+/// Packed to 4-byte alignment: 20 bytes in place of 24 (a node holds two).
+/// Read and written by value only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(packed(4))]
 pub struct Iv {
     pub lo: i64,
     pub hi: i64,
@@ -588,16 +591,16 @@ fn eval_strict(op: RangeOp, l: Iv, r: Iv) -> Iv {
         }
         RangeOp::Shr => {
             let a = to_int32(l);
-            match r {
-                Iv { lo, hi, .. } if lo == hi && !r.is_top() => {
+            match (r.lo, r.hi) {
+                (lo, hi) if lo == hi && !r.is_top() => {
                     let k = (lo & 31) as u32;
                     Iv::int(a.lo >> k, a.hi >> k)
                 }
                 _ => Iv::int(a.lo.min(0), a.hi.max(0)),
             }
         }
-        RangeOp::UShr => match r {
-            Iv { lo, hi, .. } if lo == hi && !r.is_top() => {
+        RangeOp::UShr => match (r.lo, r.hi) {
+            (lo, hi) if lo == hi && !r.is_top() => {
                 let k = (lo & 31) as u32;
                 let a = to_int32(l);
                 if a.lo >= 0 {
@@ -750,9 +753,9 @@ mod tests {
         assert_eq!((down.lo, down.hi), (-BIG, -SAFE));
         // Between 2^53 and 2^60 the exact bound may round down to a
         // neighbouring double: 2^53 + 1 is 2^53.
-        assert_eq!(Iv::bounded(SAFE + 1, SAFE + 1, false).lo, SAFE + 1);
-        assert_eq!(Iv::bounded(SAFE + 1, SAFE + 1, true).lo, SAFE);
-        assert_eq!(Iv::bounded(-SAFE - 1, -SAFE - 1, true).hi, -SAFE);
+        assert_eq!({ Iv::bounded(SAFE + 1, SAFE + 1, false).lo }, SAFE + 1);
+        assert_eq!({ Iv::bounded(SAFE + 1, SAFE + 1, true).lo }, SAFE);
+        assert_eq!({ Iv::bounded(-SAFE - 1, -SAFE - 1, true).hi }, -SAFE);
         assert_eq!(
             Iv::bounded(BIG, BIG, true),
             Iv::bounded(SAFE + 1, BIG, true)
@@ -897,8 +900,8 @@ mod tests {
             for &hi in &bounds[i..] {
                 let iv = Iv::int(lo, hi);
                 assert!(!iv.is_empty(), "[{lo}, {hi}]");
-                assert!(iv.lo == -BIG || (-SAFE..=SAFE).contains(&iv.lo), "{iv:?}");
-                assert!(iv.hi == BIG || (-SAFE..=SAFE).contains(&iv.hi), "{iv:?}");
+                assert!(iv.lo == -BIG || (-SAFE..=SAFE).contains(&{ iv.lo }), "{iv:?}");
+                assert!(iv.hi == BIG || (-SAFE..=SAFE).contains(&{ iv.hi }), "{iv:?}");
                 if !ivs.contains(&iv) {
                     ivs.push(iv);
                 }

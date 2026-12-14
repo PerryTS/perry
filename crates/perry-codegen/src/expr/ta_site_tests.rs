@@ -1,0 +1,167 @@
+//! R-TA-SITE (`typed_element::site_kind`): an element site whose receiver
+//! the facts prove an owner of one kind (wpfacts `ta_elements`) takes the
+//! inline arm with no owner test, whatever the receiver's annotation, and
+//! leaves through the one shared runtime exit. Checked on the emitted IR of
+//! the two reducer shapes of the design note: (i) a binding typed `K | null`,
+//! (c) a class field `h.f[i]`; each against the same module without the fact.
+use super::{body, field, function, get, holder, param};
+use crate::codegen::{ElisionFacts, ProgramFactsView};
+use crate::compile_module;
+use perry_hir::types::Type;
+use perry_hir::{Expr, Module, ModuleInitKind, Stmt};
+
+const KINDS: [(&str, u8); 9] = [
+    ("Int8Array", 0),
+    ("Uint8Array", 1),
+    ("Int16Array", 2),
+    ("Uint16Array", 3),
+    ("Int32Array", 4),
+    ("Uint32Array", 5),
+    ("Float32Array", 6),
+    ("Float64Array", 7),
+    ("Uint8ClampedArray", 8),
+];
+
+const STORE_SITE: u32 = 11;
+const READ_SITE: u32 = 13;
+
+fn ir(module: &Module, kind: Option<u8>) -> String {
+    let mut elision = ElisionFacts::default();
+    if let Some(kind) = kind {
+        elision.ta_elements.insert(STORE_SITE, kind);
+        elision.ta_elements.insert(READ_SITE, kind);
+    }
+    let mut opts = crate::expr::class_field_barrier_tests::ir_opts();
+    opts.program_facts = ProgramFactsView {
+        elision: std::sync::Arc::new(elision),
+        ..Default::default()
+    };
+    String::from_utf8(compile_module(module, opts).expect("module compiles"))
+        .expect("LLVM IR should be UTF-8")
+}
+
+/// `rw(b, j, v) { b[j] = v; return b[j] }`, receiver expression `recv`.
+fn rw_module(name: &str, params: Vec<perry_hir::Param>, recv: Expr) -> Module {
+    let mut m = Module::new(name);
+    m.functions = vec![function(
+        10,
+        "rw",
+        params,
+        vec![
+            Stmt::Expr(Expr::PutValueSet {
+                target: Box::new(recv.clone()),
+                key: Box::new(Expr::LocalGet(2)),
+                value: Box::new(Expr::LocalGet(3)),
+                receiver: Box::new(recv.clone()),
+                strict: true,
+                element_offset: STORE_SITE,
+                byte_offset: 0,
+                byte_end: 0,
+            }),
+            Stmt::Return(
+                Some(Expr::IndexGet {
+                    element_offset: READ_SITE,
+                    byte_offset: 0,
+                    byte_end: 0,
+                    object: Box::new(recv),
+                    index: Box::new(Expr::LocalGet(2)),
+                }),
+                0,
+            ),
+        ],
+    )];
+    m.init_kind = ModuleInitKind::Eager;
+    m
+}
+
+/// Shape (i): `b: K | null`.
+fn union_module(kind: &str) -> Module {
+    let ty = Type::Union(vec![Type::Named(kind.to_string()), Type::Null]);
+    rw_module(
+        "ta_site_union.ts",
+        vec![
+            param(1, "b", ty),
+            param(2, "j", Type::Number),
+            param(3, "v", Type::Number),
+        ],
+        Expr::LocalGet(1),
+    )
+}
+
+/// Shape (c): `h.f` with `f: K` declared on `Holder`.
+fn field_module(kind: &str) -> Module {
+    let mut m = rw_module(
+        "ta_site_field.ts",
+        vec![
+            param(1, "h", Type::Named("Holder".to_string())),
+            param(2, "j", Type::Number),
+            param(3, "v", Type::Number),
+        ],
+        get(1, "f"),
+    );
+    m.classes = vec![holder(vec![field("f", Type::Named(kind.to_string()))])];
+    m
+}
+
+fn assert_owner_arm(f: &str, what: &str) {
+    assert!(
+        f.contains("tael.set.store"),
+        "{what}: no inline store:\n{f}"
+    );
+    assert!(f.contains("tael.get.load"), "{what}: no inline read:\n{f}");
+    assert!(
+        f.contains("call double @js_dyn_index_set_strict(")
+            && f.contains("call double @js_dyn_index_get("),
+        "{what}: the arm lost its shared runtime exit"
+    );
+    for generic in [
+        "@js_put_value_set_dynamic(",
+        "@perry_probe_get_keyed(",
+        "@js_object_get_index_polymorphic(",
+        "tav.width",
+    ] {
+        assert!(!f.contains(generic), "{what}: generic `{generic}` remains");
+    }
+    // No owner test: the fact proves the kind (no type-byte block, no
+    // brand compare).
+    assert!(
+        !f.contains("tael.header") && !f.contains("tael.owner"),
+        "{what}: the owner test is still emitted"
+    );
+}
+
+#[test]
+fn a_nullable_binding_takes_the_owner_arm_by_the_fact() {
+    for (name, kind) in KINDS {
+        let with = ir(&union_module(name), Some(kind));
+        assert_owner_arm(body(&with, "rw"), &format!("{name} | null"));
+        let without = ir(&union_module(name), None);
+        assert!(
+            !body(&without, "rw").contains("tael.set.store"),
+            "{name} | null: without the fact the annotation alone selected the arm"
+        );
+    }
+}
+
+#[test]
+fn a_field_receiver_drops_its_kind_guard_by_the_fact() {
+    for (name, kind) in KINDS {
+        let with = ir(&field_module(name), Some(kind));
+        assert_owner_arm(body(&with, "rw"), &format!("field {name}"));
+        let without = ir(&field_module(name), None);
+        assert!(
+            body(&without, "rw").contains("tael.header"),
+            "field {name}: without the fact the declared arm keeps its owner test"
+        );
+    }
+}
+
+/// The Uint8Clamped store converts inline (ToUint8Clamp, round half to even)
+/// and a Float32 store narrows with `fptrunc` (round to nearest even).
+#[test]
+fn stores_convert_inline_per_kind() {
+    let clamped = ir(&union_module("Uint8ClampedArray"), Some(8));
+    assert!(body(&clamped, "rw").contains("@llvm.roundeven.f64("));
+    let f32 = ir(&union_module("Float32Array"), Some(6));
+    assert!(body(&f32, "rw").contains("fptrunc double"));
+}

@@ -53,7 +53,7 @@ thread_local! {
     static DRAG_URL: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn scan_ios_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     for callbacks in [&DROP_CB, &DRAG_TEXT, &DRAG_FILE, &DRAG_URL] {
         callbacks.with(|callbacks| {
             for callback in callbacks.borrow_mut().values_mut() {

@@ -131,6 +131,13 @@ mod tests {
             Some("target.process.arch")
         );
         assert!(facts::constant(&super::super::tokens("runtime(other.value)").unwrap()).is_err());
+        let release =
+            facts::constant(&super::super::tokens("release(NODE_VERSION)").unwrap()).unwrap();
+        assert_eq!(
+            release.get("value").unwrap().string(),
+            Some(perry_abi::node_release::NODE_VERSION)
+        );
+        assert!(facts::constant(&super::super::tokens("release(NODE_MAJOR)").unwrap()).is_err());
     }
 
     #[test]

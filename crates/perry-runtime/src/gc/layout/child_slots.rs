@@ -533,6 +533,20 @@ impl GcMutableSlot {
         self.pointer_width
     }
 
+    /// Is this slot eight bytes wide? Only a pointer-width slot on a 32-bit
+    /// target is not.
+    #[inline(always)]
+    pub(in crate::gc) fn is_word(self) -> bool {
+        #[cfg(target_pointer_width = "32")]
+        {
+            !self.pointer_width
+        }
+        #[cfg(not(target_pointer_width = "32"))]
+        {
+            true
+        }
+    }
+
     #[inline(always)]
     pub(in crate::gc) unsafe fn read(self) -> u64 {
         #[cfg(target_pointer_width = "32")]

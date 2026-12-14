@@ -88,7 +88,19 @@ pub(super) fn candidate(
             .class_ids
             .get(&class)
             .is_some_and(|id| ctx.program_layouts.families.contains_key(id));
-    let function = if safe_body && !lane_body_unsound && ctx.pshape_methods.contains_key(&key) {
+    // The proven-shape body is compiled for the birth pair. Instances of a
+    // class whose family does not hold that pair's instance carry only the
+    // family word, which must not enter it: the site then calls the ordinary
+    // body, which serves every receiver of the class, under that word.
+    let births_match = contained
+        || ctx.class_ids.get(&class).is_some_and(|id| {
+            crate::lower_call::direct_method_guard::births_match_clone_layout(ctx, &class, *id)
+        });
+    let function = if safe_body
+        && births_match
+        && !lane_body_unsound
+        && ctx.pshape_methods.contains_key(&key)
+    {
         let public = ctx.methods.get(&key)?;
         let public = if chain.len() == 1 {
             public.clone()

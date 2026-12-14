@@ -4,7 +4,7 @@ use crate::gc::RuntimeHandleScope;
 use crate::value::{TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
 type Operation = extern "C" fn(u64, u32, u64) -> HostObjectResult;
-thread_local! {
+crate::perry_thread_local! {
     // Only a code pointer; native peers retain all managed state through tracing.
     static OPERATION: std::cell::Cell<Option<Operation>> = const { std::cell::Cell::new(None) };
 }

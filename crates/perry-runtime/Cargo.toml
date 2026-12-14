@@ -200,7 +200,10 @@ bun-cli-utils = [
 # `js_runtime_install_diagnostics` for a program that references one of them
 # (also named `diagnostics` among the install triggers); those are always
 # compiled, in every archive. This feature does NOT gate `hot_diag`, which is
-# `hot-diag`'s.
+# `hot-diag`'s. The same cfg holds the print/trace/verify-only run-time knobs
+# (PERRY_REJECTION_DIAG, PERRY_MT_PROFILE, PERRY_FAMILY_DIAG, PERRY_EH_TRACE,
+# ...; list in docs/src/cli/debugging.md): a release archive never reads them,
+# so their reports, strings and std's backtrace printer are not linked.
 diagnostics = []
 # Perex is the single compiler and matcher for user regular expressions.
 # A program that never evaluates a regex literal, `RegExp`,
@@ -250,7 +253,7 @@ intl-collation = ["dep:perry-intl-data", "perry-intl-data/collation", "dep:icu_p
 # link none of it (sizes: docs/src/contributing/architecture.md).
 intl-display-names = ["dep:perry-intl-data", "perry-intl-data/display-names", "dep:icu_provider", "dep:icu_experimental", "dep:tinystr", "dep:potential_utf"]
 intl-full-data = ["dep:perry-intl-data", "perry-intl-data/full", "intl-display-names", "intl-namespace", "intl-datetime", "icu_decimal/unstable", "dep:icu_list", "dep:icu_experimental", "dep:icu_properties", "dep:tinystr", "dep:potential_utf", "dep:icu_plurals", "dep:fixed_decimal"]
-intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable"]
+intl-datetime = ["dep:icu_datetime", "dep:icu_time", "dep:icu_calendar", "dep:timezone_provider", "dep:writeable", "dep:perry-intl-data", "perry-intl-data/intervals"]
 # `full` only opt-ins the small Node-API helpers (os.hostname / os.homedir).
 # `postgres`, `redis`, `whoami` were previously listed here but were either
 # unimported (postgres, whoami) or only used by a now-deleted `redis_client.rs`

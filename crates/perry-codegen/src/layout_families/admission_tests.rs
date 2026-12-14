@@ -56,6 +56,7 @@ fn an_instance_stored_into_another_object_is_a_filled_record() {
             args: vec![new("Argument")],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         }),
         Stmt::Throw(new("Thrown")),
     ];

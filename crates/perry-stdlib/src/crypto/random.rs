@@ -394,7 +394,7 @@ pub unsafe extern "C" fn js_crypto_native_dispatch(
             undefined
         }
         "convertKey" => js_crypto_ecdh_convert_key(arg(0), arg(1), arg(2), arg(3), arg(4)),
-        "createHash" => js_crypto_create_hash(str_ptr(0)),
+        "createHash" => js_crypto_create_hash_options(str_ptr(0), arg(1)),
         // #11617: one-shot `crypto.hash(alg, data, enc = "hex")` reached
         // through a namespace value. The static lowering expands it to
         // `createHash(alg).update(data).digest(enc)`; do the same here.

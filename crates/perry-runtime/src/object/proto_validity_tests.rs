@@ -115,12 +115,12 @@ fn the_generator_and_iterator_prototypes_keep_their_born_lineage() {
     let _ = crate::object::iterator_ctor::iterator_prototype_object();
     let mut holders = Vec::new();
     for slot in [
-        &crate::object::GENERATOR_PROTOTYPE_PTR,
-        &crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR,
-        &crate::object::iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR,
+        crate::object::GENERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::ASYNC_GENERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::MAP_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::SET_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::STRING_ITERATOR_PROTOTYPE_PTR.erase(),
+        crate::object::iterator_prototypes::REGEXP_STRING_ITERATOR_PROTOTYPE_PTR.erase(),
     ] {
         holders.push(
             slot.load(std::sync::atomic::Ordering::Acquire) as *mut crate::object::ObjectHeader
@@ -147,7 +147,9 @@ fn the_generator_and_iterator_prototypes_keep_their_born_lineage() {
 
 /// The constructor loop births the prototypes the realm seals at startup
 /// (`builtin_proto::realm_seals_constructor_prototype`) on the born-prototype
-/// lineage, so their seal takes no private-lineage transition. Red without the
+/// lineage, so their seal takes no private-lineage transition (Map, Set, RegExp,
+/// TextDecoder, EventTarget and Error are born on their declared layouts instead,
+/// marked at birth). Red without the
 /// loop's stamp: `seal_realm` moves each one to a fresh generation. Controls: a
 /// constructor prototype the realm does not seal stays on the ordinary lineage
 /// and unmarked, and an ordinary object marked later still mints its own
@@ -161,9 +163,7 @@ fn the_realm_sealed_constructor_prototypes_keep_their_born_lineage() {
         let bits = crate::object::builtin_prototype_value(name).to_bits();
         (bits & crate::value::POINTER_MASK) as *mut crate::object::ObjectHeader
     };
-    for name in [
-        "String", "Number", "Map", "Set", "Promise", "WeakSet", "Error",
-    ] {
+    for name in ["String", "Number", "Promise", "WeakSet"] {
         let holder = proto_of(name);
         assert!(!holder.is_null(), "{name}.prototype");
         unsafe {
@@ -177,12 +177,33 @@ fn the_realm_sealed_constructor_prototypes_keep_their_born_lineage() {
             );
         }
     }
-    let unsealed = proto_of("TextDecoder");
+    // A prototype born on its declared layout (`layout_desc::alloc_layout_prototype`)
+    // is marked at birth (`proto_validity::mark_born_prototype`) and keeps that
+    // layout's id for life: the mark mints no shape, so it needs no born lineage.
+    for name in ["Map", "Set", "RegExp", "TextDecoder", "EventTarget", "Error"] {
+        let holder = proto_of(name);
+        assert!(!holder.is_null(), "{name}.prototype");
+        unsafe {
+            assert!(
+                object_is_marked_prototype(holder as usize),
+                "{name}.prototype is marked"
+            );
+            assert!(
+                crate::object::runtime_layouts::on_declared_prototype_layout(holder),
+                "{name}.prototype: its mark kept its declared layout"
+            );
+            assert!(
+                !object_on_born_prototype_lineage(holder),
+                "{name}.prototype is layout-born, not on the born lineage"
+            );
+        }
+    }
+    let unsealed = proto_of("TextEncoder");
     assert!(!unsealed.is_null());
     unsafe {
         assert!(
             !object_is_marked_prototype(unsealed as usize),
-            "TextDecoder.prototype is not sealed"
+            "TextEncoder.prototype is not sealed"
         );
         assert!(
             !object_on_born_prototype_lineage(unsealed),

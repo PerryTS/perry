@@ -175,6 +175,16 @@ struct Handle {
     writes: VecDeque<Write>,
     shutdown: Option<u64>,
     write_closed: bool,
+    /// Addresses a multi-address connect has not tried yet.
+    remaining: VecDeque<SocketAddr>,
+    /// The attempt in flight; `Some` only for a multi-address connect, whose
+    /// attempts are reported as `NET_ATTEMPT`.
+    attempt: Option<SocketAddr>,
+    /// The attempt's start is not reported yet.
+    announce: bool,
+    attempt_timeout: Option<Duration>,
+    attempt_deadline: Option<Instant>,
+    last_error: Option<NodeError>,
 }
 impl Handle {
     fn new(fd: i32, subsystem: u8) -> Self {
@@ -195,6 +205,12 @@ impl Handle {
             writes: VecDeque::new(),
             shutdown: None,
             write_closed: false,
+            remaining: VecDeque::new(),
+            attempt: None,
+            announce: false,
+            attempt_timeout: None,
+            attempt_deadline: None,
+            last_error: None,
         }
     }
     fn queued(&self) -> usize {
@@ -203,8 +219,10 @@ impl Handle {
 }
 impl Drop for Handle {
     fn drop(&mut self) {
-        unsafe {
-            perry_wasi_socket_close(self.fd);
+        if self.fd >= 0 {
+            unsafe {
+                perry_wasi_socket_close(self.fd);
+            }
         }
     }
 }
@@ -325,6 +343,78 @@ pub fn tcp_connect_host(
         Ok(())
     })
 }
+/// Open a nonblocking connect to the next address that accepts one, recording
+/// the errors of those that refuse at once. Returns whether the connect is
+/// still pending.
+fn open_next(h: &mut Handle, first: bool) -> Result<bool, NodeError> {
+    let mut failure = errors::invalid_input("connect");
+    while let Some(addr) = h.remaining.pop_front() {
+        let host = CString::new(addr.ip().to_string()).unwrap();
+        let mut pending = 0;
+        let fd = unsafe {
+            perry_wasi_tcp_open(
+                host.as_ptr(),
+                addr.port(),
+                0,
+                0,
+                0,
+                h.nodelay as i32,
+                &mut pending,
+            )
+        };
+        if fd < 0 {
+            failure = errors::from_os(-fd, "connect");
+            continue;
+        }
+        if !first {
+            unsafe { perry_wasi_socket_close(h.fd) };
+        }
+        h.fd = fd;
+        h.attempt = Some(addr);
+        h.announce = true;
+        h.attempt_deadline = h
+            .attempt_timeout
+            .filter(|_| !h.remaining.is_empty())
+            .map(|t| Instant::now() + t);
+        return Ok(pending != 0);
+    }
+    Err(failure)
+}
+/// Connect to addresses the caller resolved, in order. WASI has no connect
+/// race: each attempt runs alone, and with `attempt_timeout` and more than one
+/// address a pending attempt that outlives it gives way to the next (the last
+/// attempt is bounded only by the host).
+pub fn tcp_connect_addrs(
+    id: i64,
+    subsystem: u8,
+    addrs: Vec<SocketAddr>,
+    nodelay: bool,
+    attempt_timeout: Option<Duration>,
+) -> NetResult<()> {
+    initialize();
+    if addrs.is_empty() {
+        return Err(errors::invalid_input("connect"));
+    }
+    let multi = addrs.len() > 1;
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        valid_registration(&state, id, subsystem, "connect")?;
+        // A placeholder descriptor is never closed: `open_next` installs the
+        // first real one, and the handle is only inserted on success.
+        let mut handle = Handle::new(-1, subsystem);
+        handle.nodelay = nodelay;
+        handle.remaining = addrs.into();
+        handle.attempt_timeout = attempt_timeout.filter(|_| multi);
+        handle.connected_event = true;
+        handle.connecting = open_next(&mut handle, true)?;
+        if !multi {
+            handle.attempt = None;
+            handle.announce = false;
+        }
+        state.handles.insert(id, handle);
+        Ok(())
+    })
+}
 pub fn pipe_listen(_: i64, _: u8, _: &Path, _: u32) -> NetResult<()> {
     Err(errors::unsupported("listen"))
 }
@@ -375,6 +465,19 @@ pub fn read_start(id: i64) -> NetResult<()> {
         Ok(())
     })
 }
+/// libuv's `readStop`: no read is delivered until `read_start`. Fails when no
+/// read is running (an EOF or error already ended it).
+pub fn read_stop(id: i64) -> NetResult<()> {
+    with_handle(id, "read", |h| {
+        if !h.reading {
+            return Err(errors::from_os(libc::ENOENT, "read"));
+        }
+        h.reading = false;
+        h.read_once = false;
+        Ok(())
+    })
+}
+
 /// Read one buffer; the caller rearms after consuming it, so downstream
 /// backpressure leaves the socket unread without closing it.
 pub fn read_once(id: i64) -> NetResult<()> {
@@ -541,6 +644,9 @@ pub(crate) fn next_wake_ms() -> f64 {
         }
         let mut next = f64::INFINITY;
         let now = Instant::now();
+        for deadline in s.handles.values().filter_map(|h| h.attempt_deadline) {
+            next = next.min(deadline.saturating_duration_since(now).as_secs_f64() * 1000.0);
+        }
         for timer in s.timers.values() {
             if let Some(d) = timer.deadline {
                 next = next.min(d.saturating_duration_since(now).as_secs_f64() * 1000.0);
@@ -562,6 +668,43 @@ fn completion(
     events.push_back(Event::Completion(subsystem, c, Vec::new(), owner.cloned()));
 }
 
+/// Report an attempt of a multi-address connect. The address text lives in
+/// the event's byte buffer, which stays alive through the sink call.
+fn attempt_event(
+    events: &mut VecDeque<Event>,
+    id: i64,
+    h: &Handle,
+    kind: u64,
+    err: Option<NodeError>,
+) {
+    let Some(addr) = h.attempt else {
+        return;
+    };
+    let ip = addr.ip().to_string();
+    let c = NetCompletion::attempt(id, kind, &ip, addr.port(), err);
+    events.push_back(Event::Completion(
+        h.subsystem,
+        c,
+        ip.into_bytes(),
+        h.owner.clone(),
+    ));
+}
+/// Start the next address after an attempt failed or timed out. False when
+/// none is left, with the last error kept in `last_error`.
+fn advance_attempt(h: &mut Handle) -> bool {
+    match open_next(h, false) {
+        Ok(pending) => {
+            h.connecting = pending;
+            h.connected_event = true;
+            true
+        }
+        Err(err) => {
+            h.last_error = Some(err);
+            false
+        }
+    }
+}
+
 extern "C" fn pump() -> i32 {
     #[cfg(all(target_os = "wasi", target_env = "p1"))]
     drain_signals();
@@ -574,31 +717,62 @@ extern "C" fn pump() -> i32 {
             events,
         } = &mut *s;
         for (&id, h) in handles.iter_mut() {
+            if h.announce {
+                h.announce = false;
+                attempt_event(events, id, h, sink::NET_ATTEMPT_START, None);
+            }
             if h.connecting {
                 let ready = unsafe { perry_wasi_socket_connect_ready(h.fd) };
-                if ready == 0 {
+                let timed_out =
+                    ready == 0 && h.attempt_deadline.is_some_and(|d| d <= Instant::now());
+                if ready == 0 && !timed_out {
                     continue;
                 }
                 h.connecting = false;
-                if ready < 0 {
+                if timed_out || ready < 0 {
+                    let err = if timed_out {
+                        errors::from_os(libc::ETIMEDOUT, "connect")
+                    } else {
+                        errors::from_os(-ready, "connect")
+                    };
+                    if h.attempt.is_some() {
+                        let kind = if timed_out {
+                            sink::NET_ATTEMPT_TIMEOUT
+                        } else {
+                            sink::NET_ATTEMPT_FAILED
+                        };
+                        attempt_event(events, id, h, kind, (!timed_out).then_some(err));
+                        h.last_error = Some(err);
+                        if advance_attempt(h) {
+                            continue;
+                        }
+                        let err = h.last_error.take().unwrap_or(err);
+                        h.attempt = None;
+                        h.attempt_deadline = None;
+                        h.connected_event = false;
+                        completion(
+                            events,
+                            h.subsystem,
+                            h.owner.as_ref(),
+                            NetCompletion::error(id, 0, h.queued(), err, true),
+                        );
+                        continue;
+                    }
                     h.connected_event = false;
                     completion(
                         events,
                         h.subsystem,
                         h.owner.as_ref(),
-                        NetCompletion::error(
-                            id,
-                            0,
-                            h.queued(),
-                            errors::from_os(-ready, "connect"),
-                            true,
-                        ),
+                        NetCompletion::error(id, 0, h.queued(), err, true),
                     );
                     continue;
                 }
             }
             if h.connected_event {
                 h.connected_event = false;
+                h.attempt = None;
+                h.attempt_deadline = None;
+                h.remaining.clear();
                 completion(
                     events,
                     h.subsystem,

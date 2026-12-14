@@ -179,7 +179,7 @@ fn string_hash(bits: u64) -> Option<u32> {
         string_content_hash(&bytes[..len.min(crate::value::SHORT_STRING_MAX_LEN)])
     } else {
         let ptr = extract_string_ptr_from_value(bits);
-        if ptr.is_null() || (ptr as usize) < 0x1000 {
+        if crate::value::addr_class::is_handle_band(ptr as usize) {
             return None;
         }
         // SAFETY: a non-null string pointer names a live heap string whose
@@ -757,6 +757,31 @@ mod tests {
             assert!(index_ptr(set).is_null());
             js_set_add(set, 11.0);
             assert!(index_ptr(set).is_null());
+            finalize_set_side_allocation_for_gc(set);
+        }
+    }
+
+    #[test]
+    fn an_indexed_set_still_proves_its_builtin_methods() {
+        // The index lives in the Set's meta record; that record is private
+        // state, not an own key or an own `[[Prototype]]`.
+        let set = js_set_alloc(16);
+        for i in 0..64 {
+            js_set_add(set, i as f64);
+        }
+        unsafe {
+            assert!(!index_ptr(set).is_null());
+            assert!(!crate::object::cell_meta::set_cell_meta(set).is_null());
+            assert!(!crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+                set as usize,
+                crate::gc::GC_TYPE_SET
+            ));
+            // An own key withdraws the proof.
+            assert!(crate::object::cell_expando_ensure(set as usize).is_some());
+            assert!(crate::object::cell_meta::builtin_cell_has_own_key_or_proto(
+                set as usize,
+                crate::gc::GC_TYPE_SET
+            ));
             finalize_set_side_allocation_for_gc(set);
         }
     }

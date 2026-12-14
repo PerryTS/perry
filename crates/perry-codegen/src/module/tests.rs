@@ -749,7 +749,8 @@ fn nounwind_comes_from_the_table_and_memory_from_the_contracts() {
 #[test]
 fn the_all_unsafe_table_makes_nothing_nounwind() {
     // No archive, Geisterhand and UI-lib runtimes compile under the
-    // all-unsafe table: every helper may unwind, memory contracts stay.
+    // all-unsafe table: every helper may unwind and may collect, so no
+    // memory contract either.
     let mut m = LlModule::new("arm64-apple-macosx15.0.0");
     m.set_gc_effects(std::sync::Arc::new(
         crate::gc_call_effects::GcEffects::all_unsafe(),
@@ -761,8 +762,9 @@ fn the_all_unsafe_table_makes_nothing_nounwind() {
     f.create_block("entry").ret(I32, "0");
     let ir = m.to_ir();
     assert!(!ir.contains("nounwind"), "{ir}");
-    assert!(ir.contains("declare i64 @js_nanbox_get_pointer(double) willreturn readnone\n"));
-    assert!(ir.contains("declare i32 @js_is_truthy(double) willreturn readonly\n"));
+    // A memory contract needs the table's `Leaf` too (`helper_decl_attrs`).
+    assert!(ir.contains("declare i64 @js_nanbox_get_pointer(double)\n"), "{ir}");
+    assert!(ir.contains("declare i32 @js_is_truthy(double)\n"), "{ir}");
     assert!(ir.contains("declare double @js_nanbox_string(i64)\n"));
 }
 
@@ -1144,6 +1146,8 @@ fn cold_arm_helpers_follow_the_cold_path_switch() {
         "js_gc_loop_safepoint",
         "perry_array_read_cold_shared",
         "js_array_note_numeric_write_value",
+        "js_array_live_head",
+        "js_array_forwarded_head",
     ] {
         assert!(is_cold_helper(name, true), "{name}");
         assert!(!is_cold_helper(name, false), "{name} with the switch off");

@@ -524,12 +524,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // The cell holds the body's own slots after the captures: the
                 // count its info will carry (`fn_info::own_slots_for_flags`).
                 // A cell born without them keeps its own values in its bag.
-                let own_slots = if *is_arrow {
-                    0
-                } else {
-                    crate::fn_info::own_slots_for_flags(ctx.block().fn_info_flags(&func_name))
-                        as usize
-                };
+                // The kind bits are noted before any body compiles
+                // (`codegen::body_kinds`); the info checks the count.
+                let own_slots =
+                    crate::fn_info::own_slots_for_flags(ctx.block().fn_info_flags(&func_name));
+                ctx.block()
+                    .note_fn_info(&func_name, |f| f.born_own_slots = Some(own_slots));
+                let own_slots = usize::from(own_slots);
                 let frame = if own_slots == 0 {
                     frame_birth(
                         ctx,

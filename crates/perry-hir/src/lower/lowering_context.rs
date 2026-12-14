@@ -243,6 +243,13 @@ pub struct LoweringContext {
     /// `(field_name, declared_type)` pairs. Populated by
     /// `register_class_field_types` next to `register_class_field_names`.
     pub(crate) class_field_types: HashMap<String, Vec<(String, Type)>>,
+    /// Field types of classes other modules declare (the second module walk's
+    /// program-wide map, shared, never copied). A class this module registers
+    /// in `class_field_types` / `class_field_names` wins over it.
+    pub(crate) imported_class_fields: Option<crate::ImportedClassFields>,
+    /// Accessor names of classes other modules declare, shared like
+    /// `imported_class_fields`; `class_accessor_names` wins over it.
+    pub(crate) imported_class_accessors: Option<crate::ImportedClassAccessors>,
     /// Enums: name -> (id, members with values)
     pub(crate) enums: Vec<(String, EnumId, Vec<(String, EnumValue)>)>,
     /// Enums declared inside a FUNCTION BODY, awaiting attachment to the
@@ -347,7 +354,7 @@ pub struct LoweringContext {
     /// local. Type-only native specifiers are otherwise dropped at import.
     pub(crate) ui_widget_type_aliases: HashMap<String, String>,
     /// A named import from a node-core module whose name is not a *value* export
-    /// of that module — `local -> (imported, raw_source, span)`.
+    /// of that module, or a name a bundled shim's manifest lacks.
     ///
     /// The overwhelmingly common cause is a TYPE name in a mixed import:
     /// `import { createCipheriv, BinaryLike } from "crypto"` — `BinaryLike` is a
@@ -363,7 +370,7 @@ pub struct LoweringContext {
     /// expression lowering, so reaching that point proves a genuine bad import
     /// (`import { nope } from "crypto"; nope()`), which still gets the original
     /// `U006` diagnostic and still diverges-from-Node-safely.
-    pub(crate) deferred_unknown_native_imports: HashMap<String, (String, String, swc_common::Span)>,
+    pub(crate) deferred_unknown_native_imports: HashMap<String, DeferredNamedImport>,
     /// Current class being lowered (for arrow function `this` capture)
     pub(crate) current_class: Option<String>,
     /// Function-scope depth at which `current_class`'s lexical inner binding
@@ -854,6 +861,11 @@ pub struct LoweringContext {
     /// default imports of actual classes (`import { MongoClient }`) are NOT in
     /// this set and keep the static-method path.
     pub(crate) namespace_import_locals: HashSet<String>,
+    /// Local names a source-module import binds as types only (`import type
+    /// { X }`, `import { type X }`). They bind no value, so
+    /// `lookup_imported_func` does not answer for them; code that asks what a
+    /// receiver's annotation names must consult this set too.
+    pub(crate) type_only_import_names: HashSet<String>,
     /// #5432: locals initialized from a member-call `.fetch(...)` — the
     /// Fetch-API / WinterCG convention every server framework exposes (Hono
     /// `app.fetch`, itty-router, Cloudflare Workers handlers) returns a native
@@ -1289,6 +1301,9 @@ pub struct LoweringContext {
     /// One module-owned loader shared by first-class import.meta.require reads.
     /// With the offset of the first read, which creates it.
     pub(crate) import_meta_require_local: Option<(LocalId, u32)>,
+    /// The module's one `import.meta` object, for bare `import.meta` uses.
+    /// With the offset of the first use, which creates it.
+    pub(crate) import_meta_object_local: Option<(LocalId, u32)>,
     /// Pre-scanned constant environment for `new Function` / `Function(...)`
     /// argument resolution (single-assignment module vars, `toString`-bearing
     /// object literals, counters). Built once per module in
@@ -1346,4 +1361,18 @@ impl LoweringContext {
             .get(class_name)
             .map(|n| n.as_slice())
     }
+}
+
+/// A named native import bound to nothing, diagnosed at its first value use.
+#[derive(Clone)]
+pub(crate) enum DeferredNamedImport {
+    /// A node-core module has no value export by this name: `U006`, as Node.
+    MissingExport {
+        imported: String,
+        raw_source: String,
+        span: swc_common::Span,
+    },
+    /// A bundled shim's manifest lacks it: the #463 gate of the member form
+    /// `module.imported`, so both spellings report the same.
+    Unimplemented { module: String, imported: String },
 }

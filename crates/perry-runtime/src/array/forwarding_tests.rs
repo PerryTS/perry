@@ -283,3 +283,29 @@ fn retired_growth_payload_pages_are_dead_but_alias_and_gc_reachability_survive()
     assert_eq!(clean_arr_ptr_mut(live), newer);
     assert_eq!(js_array_get_f64(live, capacity - 1), capacity as f64 - 0.75);
 }
+
+/// R-LEN-FWD: `value.length` of a grown Array's stub is its live head's own
+/// length, read without the generic `Get`; a value that is not an Array
+/// declines.
+#[test]
+fn the_length_of_a_grown_arrays_stub_is_its_live_heads() {
+    let _triggers = crate::gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let initial = js_array_alloc_literal(1);
+    let mut head = initial;
+    for i in 0..40 {
+        head = js_array_push_f64(head, f64::from(i));
+    }
+    assert_ne!(head, initial, "the pushes must grow the array");
+    let stub = crate::value::js_nanbox_pointer(initial as i64);
+    let live = crate::value::js_nanbox_pointer(head as i64);
+    // The literal's own element plus the 40 pushes.
+    assert_eq!(array_value_length(stub), Some(41.0));
+    assert_eq!(array_value_length(live), Some(41.0));
+    assert_eq!(crate::value::js_value_length_property_f64(stub), 41.0);
+    assert_eq!(array_value_length(3.0), None);
+    let object = crate::object::js_object_alloc(0, 0);
+    assert_eq!(
+        array_value_length(crate::value::js_nanbox_pointer(object as i64)),
+        None
+    );
+}

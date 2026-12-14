@@ -626,6 +626,7 @@ pub(crate) fn execute_capture_rooted(
 
 /// [`execute_rooted`] that also records the legacy RegExp statics (`RegExp.$1`,
 /// `lastMatch`, ...) on `legacy`, the realm's RegExp constructor, when it is given.
+#[cfg(feature = "native-host-objects")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_rooted_observed(
     receiver: &RuntimeHandle<'_>,

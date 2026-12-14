@@ -468,13 +468,20 @@ pub extern "C" fn js_array_copy_within(
     // raw cast on a NaN-boxed object argument silently produced garbage and
     // never threw.
     let len_i64 = unsafe { (*arr).length as i64 };
-    let t = copy_within_relative_index(target, len_i64);
-    let s = copy_within_relative_index(start, len_i64);
-    let e = if has_end != 0 && !crate::value::JSValue::from_bits(end.to_bits()).is_undefined() {
-        copy_within_relative_index(end, len_i64)
-    } else {
-        len_i64
-    };
+    // Each coercion runs user code that may collect, and so does an index
+    // getter in the spec loop: the receiver lives in a root and every step
+    // reads its live address back.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let arr_h = scope.root_raw_mut_ptr(arr);
+    let (t, _) = arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(target, len_i64));
+    let (s, _) = arr_h.across_mut::<ArrayHeader, _>(|| copy_within_relative_index(start, len_i64));
+    let (e, arr) = arr_h.across_mut::<ArrayHeader, _>(|| {
+        if has_end != 0 && !crate::value::JSValue::from_bits(end.to_bits()).is_undefined() {
+            copy_within_relative_index(end, len_i64)
+        } else {
+            len_i64
+        }
+    });
     unsafe {
         // A side-effecting `valueOf` in the index coercions above may have
         // mutated the array (e.g. shrunk `length` — test262
@@ -488,8 +495,8 @@ pub extern "C" fn js_array_copy_within(
         // and write past the allocation; the per-index loop reads the slots
         // beyond the store as holes and grows the store for a write.
         if (*arr).length as i64 != len_i64 || (*arr).length > (*arr).capacity {
-            copy_within_spec_dense(arr, len_i64, t, s, e);
-            return arr;
+            copy_within_spec_dense(&arr_h, len_i64, t, s, e);
+            return arr_h.with_mut_ptr::<ArrayHeader, _>(|live| live);
         }
         let len = len_i64 as isize;
         let (t, s, e) = (t as isize, s as isize, e as isize);
@@ -526,8 +533,16 @@ pub extern "C" fn js_array_copy_within(
 /// ECMA-262 §23.1.3.4 steps 11-12 over a real-array receiver whose state
 /// changed during index coercion: per-index HasProperty (own + inherited) /
 /// Get / Set / Delete against the live array, bounds driven by the originally
-/// captured `len`.
-unsafe fn copy_within_spec_dense(arr: *mut ArrayHeader, len: i64, t: i64, s: i64, e: i64) {
+/// captured `len`. A `Get` can run a getter that collects and a `Set` can
+/// grow the store, so `arr` (the receiver's root) is read back for every
+/// step and holds the live array afterwards.
+unsafe fn copy_within_spec_dense(
+    arr: &crate::gc::RuntimeHandle<'_>,
+    len: i64,
+    t: i64,
+    s: i64,
+    e: i64,
+) {
     let count = (e - s).min(len - t);
     if count <= 0 {
         return;
@@ -537,17 +552,22 @@ unsafe fn copy_within_spec_dense(arr: *mut ArrayHeader, len: i64, t: i64, s: i64
     } else {
         (s, t, 1i64)
     };
-    let mut cur = arr;
     let mut remaining = count;
     while remaining > 0 {
         let from_present = from >= 0
             && from <= u32::MAX as i64
-            && crate::array::array_spec_has_index(cur, from as u32);
+            && arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
+                crate::array::array_spec_has_index(cur, from as u32)
+            });
         if from_present {
-            let v = crate::array::array_spec_get(cur, from as u32);
-            cur = js_array_set_f64_extend(cur, to as u32, v);
+            let v = arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
+                crate::array::array_spec_get(cur, from as u32)
+            });
+            arr.with_mut_ptr::<ArrayHeader, _>(|cur| {
+                arr.set_raw_mut_ptr(js_array_set_f64_extend(cur, to as u32, v))
+            });
         } else if to >= 0 && to <= u32::MAX as i64 {
-            crate::array::js_array_delete(cur, to as u32);
+            arr.with_mut_ptr::<ArrayHeader, _>(|cur| crate::array::js_array_delete(cur, to as u32));
         }
         from += dir;
         to += dir;
@@ -658,14 +678,21 @@ pub extern "C" fn js_array_copy_within_value(
     }
 
     let receiver = crate::object::js_object_coerce(receiver);
-    let len = copy_within_length_of_array_like(receiver);
-    let to = copy_within_relative_index(target, len);
-    let from = copy_within_relative_index(start, len);
-    let final_index = if has_end != 0 {
-        copy_within_relative_index(end, len)
-    } else {
-        len
-    };
+    // The `length` read, the coercions and every indexed Get/Set/Delete can
+    // run user code that collects: the receiver lives in a root and each step
+    // reads its live value back.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let receiver_h = scope.root_nanbox_f64(receiver);
+    let (len, _) = receiver_h.across_nanbox(|| copy_within_length_of_array_like(receiver));
+    let (to, _) = receiver_h.across_nanbox(|| copy_within_relative_index(target, len));
+    let (from, _) = receiver_h.across_nanbox(|| copy_within_relative_index(start, len));
+    let (final_index, receiver) = receiver_h.across_nanbox(|| {
+        if has_end != 0 {
+            copy_within_relative_index(end, len)
+        } else {
+            len
+        }
+    });
     let count = (final_index - from).min(len - to).max(0);
     if count <= 0 {
         return receiver;
@@ -685,29 +712,45 @@ pub extern "C" fn js_array_copy_within_value(
         1
     };
 
-    let receiver_bits = receiver.to_bits() as i64;
     let is_proxy = crate::proxy_hooks::proxy_is_proxy(receiver) != 0;
+    // The moved value is held only by this root between its Get and its Set.
+    let value_h = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
     for _ in 0..count {
-        if copy_within_has_property(receiver, from_idx) {
+        if copy_within_has_property(receiver_h.get_nanbox_f64(), from_idx) {
             let value = if is_proxy {
-                crate::proxy_hooks::proxy_get(receiver, copy_within_index_key(from_idx))
+                let key = copy_within_index_key(from_idx);
+                crate::proxy_hooks::proxy_get(receiver_h.get_nanbox_f64(), key)
             } else {
-                crate::object::js_object_get_index_polymorphic(receiver_bits, from_idx as f64)
+                crate::object::js_object_get_index_polymorphic(
+                    receiver_h.get_nanbox_u64() as i64,
+                    from_idx as f64,
+                )
             };
+            value_h.set_nanbox_f64(value);
             if is_proxy {
-                crate::proxy_hooks::proxy_set(receiver, copy_within_index_key(to_idx), value);
+                let key = copy_within_index_key(to_idx);
+                crate::proxy_hooks::proxy_set(
+                    receiver_h.get_nanbox_f64(),
+                    key,
+                    value_h.get_nanbox_f64(),
+                );
             } else {
-                crate::object::js_object_set_index_polymorphic(receiver_bits, to_idx as f64, value);
+                crate::object::js_object_set_index_polymorphic(
+                    receiver_h.get_nanbox_u64() as i64,
+                    to_idx as f64,
+                    value_h.get_nanbox_f64(),
+                );
             }
         } else if is_proxy {
             // `DeletePropertyOrThrow` through the Proxy `deleteProperty` trap
             // (test262 copyWithin/return-abrupt-from-delete-proxy-target).
-            let ok = crate::proxy_hooks::proxy_delete(receiver, copy_within_index_key(to_idx));
+            let key = copy_within_index_key(to_idx);
+            let ok = crate::proxy_hooks::proxy_delete(receiver_h.get_nanbox_f64(), key);
             if crate::value::js_is_truthy(ok) == 0 {
                 throw_copy_within_type_error(b"Cannot delete property");
             }
         } else {
-            let obj = unsafe { crate::object::extract_obj_ptr(receiver) };
+            let obj = unsafe { crate::object::extract_obj_ptr(receiver_h.get_nanbox_f64()) };
             if !obj.is_null() && crate::object::js_object_delete_dynamic(obj, to_idx as f64) == 0 {
                 throw_copy_within_type_error(b"Cannot delete property");
             }
@@ -716,7 +759,7 @@ pub extern "C" fn js_array_copy_within_value(
         to_idx += direction;
     }
 
-    receiver
+    receiver_h.get_nanbox_f64()
 }
 
 /// `Array.prototype.copyWithin` over a *value* receiver, backing the real

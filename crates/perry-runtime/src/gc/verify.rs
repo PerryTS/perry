@@ -441,9 +441,9 @@ pub(super) fn verify_remembered_bits_on_live_slots() -> StrayRememberedBits {
         if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
             return;
         }
-        visit_gc_rewrite_slots::<false>(header, |slot| unsafe {
+        visit_gc_rewrite_slots::<false>(header, |slot| {
             let at = slot.slot as usize;
-            if super::barrier::slot_takes_remembered_bit(header, at) {
+            if super::barrier::mutable_slot_takes_remembered_bit(header, slot) {
                 slots.insert(at, hp as usize);
             }
         });
@@ -550,6 +550,9 @@ pub(super) struct MarkInvariantVerifyStats {
     pub(super) checked_marked_objects: usize,
     pub(super) checked_edges: usize,
     pub(super) missing_edges: usize,
+    /// Unmarked children the verified cycle does not reclaim (old objects
+    /// under a copied minor): live edges, counted so the report shows them.
+    pub(super) unreclaimed_children: usize,
     pub(super) first_missing: Option<MarkInvariantMissingEdge>,
 }
 
@@ -581,9 +584,25 @@ pub(super) fn panic_mark_invariant_verifier_failed(stats: MarkInvariantVerifySta
     );
 }
 
+#[cfg(test)]
 pub(super) unsafe fn verify_marked_object_child_marks(
     stats: &mut MarkInvariantVerifyStats,
     header: *mut GcHeader,
+) {
+    verify_marked_object_child_marks_reclaimed_by(stats, header, |_| true);
+}
+
+/// [`verify_marked_object_child_marks`] for a cycle that reclaims only part
+/// of the heap: an unmarked child counts as missing only when `reclaims(child)`
+/// says this cycle frees unmarked objects where the child lives. A copied
+/// minor marks the young, longlived and malloc objects it reaches and never
+/// marks or frees an old one (`CopyingNurseryCollector::mark_classified`), so a
+/// survivor naming an old object is a live edge to a live object there, not a
+/// child about to be swept.
+pub(super) unsafe fn verify_marked_object_child_marks_reclaimed_by(
+    stats: &mut MarkInvariantVerifyStats,
+    header: *mut GcHeader,
+    reclaims: impl Fn(usize) -> bool,
 ) {
     if header.is_null() {
         return;
@@ -606,8 +625,13 @@ pub(super) unsafe fn verify_marked_object_child_marks(
             return;
         };
         stats.checked_edges = stats.checked_edges.saturating_add(1);
-        if !crate::gc::mark_state::is_marked_or_pinned(child_header) {
+        if crate::gc::mark_state::is_marked_or_pinned(child_header) {
+            return;
+        }
+        if reclaims(child) {
             stats.record_missing(parent, slot.slot as usize, child);
+        } else {
+            stats.unreclaimed_children = stats.unreclaimed_children.saturating_add(1);
         }
     });
 }
@@ -789,9 +813,10 @@ fn gc_verify_array_holes_enabled() -> bool {
         return true;
     }
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ENABLED, || {
-        super::env_flag_enabled("PERRY_GC_VERIFY_ARRAY_HOLES")
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ENABLED, || {
+            super::env_flag_enabled("PERRY_GC_VERIFY_ARRAY_HOLES")
+        })
 }
 
 /// [`verify_array_hole_tails`] at a collection entry (every entry that builds
@@ -866,7 +891,9 @@ unsafe fn verify_image_cell_child_marks(
     header: *mut GcHeader,
 ) {
     stats.checked_marked_objects = stats.checked_marked_objects.saturating_add(1);
-    visit_gc_rewrite_slots::<true>(header, |slot| {
+    // The image visitor, so a forwarded cell's forwarding word (its one slot)
+    // is checked like any image slot.
+    super::image_cells::visit_cell_slots(header, &mut |slot| {
         if !slot.is_parent_owned() {
             return;
         }
@@ -903,23 +930,35 @@ pub(super) fn verify_marked_heap_no_unmarked_children() -> MarkInvariantVerifySt
     stats
 }
 
-/// Non-fatal mark-invariant probe (`PERRY_GC_VERIFY_MARK`): walks the marked
-/// heap and, instead of panicking, logs the first marked→UNMARKED-child edge
-/// with parent/child obj_types. Lets the bundle be driven to reproduce a
-/// swept-live-child (freed Map value) without aborting. Diagnostic only.
-pub(super) fn verify_marked_heap_report_nonfatal(phase: &str) {
+/// The marked heap (arena, image cells, malloc) checked for unmarked children
+/// the cycle would reclaim; the walk behind the `PERRY_GC_VERIFY_MARK` report.
+pub(super) fn verify_marked_heap_stats(
+    reclaims: &dyn Fn(usize) -> bool,
+) -> MarkInvariantVerifyStats {
     let mut stats = MarkInvariantVerifyStats::default();
     crate::arena::arena_walk_objects(|hp| unsafe {
-        verify_marked_object_child_marks(&mut stats, hp as *mut GcHeader);
+        verify_marked_object_child_marks_reclaimed_by(&mut stats, hp as *mut GcHeader, reclaims);
     });
     super::image_cells::for_each_image_cell(|header| unsafe {
         verify_image_cell_child_marks(&mut stats, header);
     });
     for header in malloc_headers_for_verification() {
         unsafe {
-            verify_marked_object_child_marks(&mut stats, header);
+            verify_marked_object_child_marks_reclaimed_by(&mut stats, header, reclaims);
         }
     }
+    stats
+}
+
+/// Non-fatal mark-invariant probe (`PERRY_GC_VERIFY_MARK`): walks the marked
+/// heap and, instead of panicking, logs the first marked→UNMARKED-child edge
+/// with parent/child obj_types. Lets the bundle be driven to reproduce a
+/// swept-live-child (freed Map value) without aborting. Diagnostic only.
+///
+/// `reclaims` names the children the cycle frees when unmarked (see
+/// [`verify_marked_object_child_marks_reclaimed_by`]).
+pub(super) fn verify_marked_heap_report_nonfatal(phase: &str, reclaims: impl Fn(usize) -> bool) {
+    let stats = verify_marked_heap_stats(&reclaims);
     let tn = |t: u8| gc_type_info(t).map_or("?", |i| i.name);
     if let Some(m) = stats.first_missing {
         let (ptype, ctype) = unsafe {
@@ -928,11 +967,12 @@ pub(super) fn verify_marked_heap_report_nonfatal(phase: &str) {
             ((*ph).obj_type, (*ch).obj_type)
         };
         eprintln!(
-            "[gc-mark-verify:{}] marked->UNMARKED edges={} checked_marked={} checked_edges={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({})",
+            "[gc-mark-verify:{}] marked->UNMARKED edges={} checked_marked={} checked_edges={} unreclaimed_children={} | first parent=0x{:x} ptype={}({}) slot=0x{:x} child=0x{:x} ctype={}({})",
             phase,
             stats.missing_edges,
             stats.checked_marked_objects,
             stats.checked_edges,
+            stats.unreclaimed_children,
             m.parent,
             tn(ptype),
             ptype,
@@ -943,8 +983,8 @@ pub(super) fn verify_marked_heap_report_nonfatal(phase: &str) {
         );
     } else {
         eprintln!(
-            "[gc-mark-verify:{}] OK (no marked->unmarked) checked_marked={} checked_edges={}",
-            phase, stats.checked_marked_objects, stats.checked_edges,
+            "[gc-mark-verify:{}] OK (no marked->unmarked) checked_marked={} checked_edges={} unreclaimed_children={}",
+            phase, stats.checked_marked_objects, stats.checked_edges, stats.unreclaimed_children,
         );
     }
 }
@@ -1185,8 +1225,20 @@ pub(super) fn verify_heap_objects(verifier: EvacuationVerifier<'_>) -> Evacuatio
         verify_one(header);
     }
     // WRT: every realm image cell, remembered or not, is live and must name
-    // no forwarded object.
-    super::image_cells::for_each_image_cell(|header| verify_one(header));
+    // no forwarded object. A forwarded image cell is a live stub, not a dead
+    // original: its forwarding word must name the head's current address.
+    let mut forwarded_cells = 0usize;
+    super::image_cells::for_each_image_cell(|header| unsafe {
+        match super::image_cells::forwarded_cell_slot(header) {
+            Some(slot) => {
+                forwarded_cells += 1;
+                verify_mutable_slot(slot, verifier.with_parent(header), "image forwarding word");
+            }
+            None => verify_one(header),
+        }
+    });
+    stats.parents = stats.parents.saturating_add(forwarded_cells);
+    stats.slots = stats.slots.saturating_add(forwarded_cells);
     stats
 }
 

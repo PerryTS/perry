@@ -701,6 +701,7 @@ fn try_rewrite_foreach(
         args: vec![],
         type_args: vec![],
         byte_offset: call_offset,
+        callee_text: None,
     })
 }
 
@@ -917,6 +918,7 @@ fn try_rewrite_navstack(
         args: vec![],
         type_args: vec![],
         byte_offset: call_offset,
+        callee_text: None,
     })
 }
 

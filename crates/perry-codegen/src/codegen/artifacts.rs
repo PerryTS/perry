@@ -99,13 +99,6 @@ pub(super) fn emit_module_artifacts(
 
     // The body and its value wrapper share the synthetic-arguments ABI.
     for f in &hir.functions {
-        if hir.non_constructor_funcs.contains(&f.id) {
-            if let Some(name) = func_names.get(&f.id) {
-                llmod.note_fn_info(&format!("__perry_wrap_{name}"), |info| {
-                    info.set_non_constructor()
-                });
-            }
-        }
         let flags = super::arguments::arguments_object_flags(&f.params, &f.body);
         if flags != 0 {
             if let Some(name) = func_names.get(&f.id) {
@@ -114,11 +107,6 @@ pub(super) fn emit_module_artifacts(
         }
     }
     for (fid, expr) in closures {
-        if hir.non_constructor_funcs.contains(fid) {
-            llmod.note_fn_info(&crate::symbol_names::closure(&module_prefix, fid), |info| {
-                info.set_non_constructor()
-            });
-        }
         if let perry_hir::Expr::Closure { params, body, .. } = expr {
             let flags = super::arguments::arguments_object_flags(params, body);
             if flags != 0 {
@@ -195,6 +183,13 @@ pub(super) fn emit_module_artifacts(
         closures,
         true,
         |llmod, strings, (func_id, closure_expr)| {
+            // The async and generator transforms mark the functions they make
+            // of a wrapper's body `generated continuation` (kind 16,
+            // `perry_hir::NativeFunctionSource::kind`).
+            let continuation = hir
+                .native_function_kinds
+                .get(func_id)
+                .is_some_and(|kind| kind & 16 != 0);
             if cross_module.typed_f64_closures.contains(func_id) {
                 compile_typed_f64_closure(
                     llmod,
@@ -261,6 +256,7 @@ pub(super) fn emit_module_artifacts(
                 cross_module,
                 false,
                 false,
+                continuation,
             )
             .with_context(|| format!("lowering closure func_id={}", func_id))?;
             if trusted_box_closures.contains_key(func_id) {
@@ -288,6 +284,7 @@ pub(super) fn emit_module_artifacts(
                     cross_module,
                     true,
                     false,
+                    continuation,
                 )
                 .with_context(|| format!("lowering trusted-box closure func_id={}", func_id))?;
             }
@@ -316,6 +313,7 @@ pub(super) fn emit_module_artifacts(
                     cross_module,
                     true,
                     true,
+                    continuation,
                 )
                 .with_context(|| format!("lowering versioned-loop closure func_id={}", func_id))?;
             }
@@ -903,56 +901,11 @@ pub(super) fn emit_module_artifacts(
         })
         .collect();
 
-    // The function object's intrinsic prototype (`%AsyncFunction%`,
-    // `%GeneratorFunction%`, `%AsyncGeneratorFunction%` `.prototype`) is the
-    // shared predicate's (`perry_hir::fn_proto::FnProtoKind`, which the
-    // whole-program solver reads for DEC 250's Function.prototype lock).
-    // Named declarations use the `__perry_wrap_<name>` singleton symbol;
-    // closures the inline `perry_closure_<modprefix>__<id>` symbol.
-    let mut user_fn_wrapper_async: std::collections::HashSet<String> = Default::default();
-    let mut user_fn_wrapper_generator: std::collections::HashSet<String> = Default::default();
-    let mut user_fn_wrapper_async_generator: std::collections::HashSet<String> = Default::default();
-    {
-        use perry_hir::fn_proto::FnProtoKind;
-        let mut note = |kind: FnProtoKind, sym: String| match kind {
-            FnProtoKind::Function => {}
-            FnProtoKind::Async => {
-                user_fn_wrapper_async.insert(sym);
-            }
-            FnProtoKind::Generator => {
-                user_fn_wrapper_generator.insert(sym);
-            }
-            FnProtoKind::AsyncGenerator => {
-                user_fn_wrapper_async_generator.insert(sym);
-            }
-        };
-        for f in &hir.functions {
-            if let Some(name) = func_names.get(&f.id) {
-                note(
-                    FnProtoKind::of_function(hir, f),
-                    format!("__perry_wrap_{}", name),
-                );
-            }
-        }
-        for (func_id, expr) in closures {
-            if let perry_hir::Expr::Closure {
-                body,
-                is_async,
-                is_generator,
-                ..
-            } = expr
-            {
-                note(
-                    FnProtoKind::of_closure(hir, *func_id, *is_async, *is_generator, body),
-                    crate::symbol_names::closure(&module_prefix, func_id),
-                );
-            }
-        }
-    }
     // Strict-mode user functions (file-level `"use strict"` or body
     // directive), for OrdinaryCallBindThis in `call`/`apply`/`bind`: a
     // strict callee must observe the raw primitive `thisArg`, a sloppy one
-    // gets it boxed. Same two symbol forms as the generator registries.
+    // gets it boxed. Named declarations use the `__perry_wrap_<name>` symbol, closures
+    // the inline `perry_closure_<modprefix>__<id>` symbol.
     let mut user_fn_wrapper_strict: std::collections::HashSet<String> = hir
         .functions
         .iter()
@@ -1123,19 +1076,18 @@ pub(super) fn emit_module_artifacts(
     let class_source_text = class_source_elided
         .as_ref()
         .unwrap_or(&hir.class_source_text);
+    // Function and closure bodies had this bit noted before any body
+    // compiled (`body_kinds::non_constructor`): a closure birth sizes its own
+    // slots from it. Only class member entries are noted here.
     #[cfg(feature = "native-frontend-host")]
     for (id, symbol) in super::native_compiled_module::callable_entries(
         llmod,
         hir,
         module_prefix,
-        &func_names,
-        materialized_closure_ids.iter().copied(),
+        &HashMap::new(),
+        std::iter::empty(),
     ) {
-        if hir
-            .native_function_kinds
-            .get(&id)
-            .is_some_and(|kind| *kind != 0)
-        {
+        if super::body_kinds::non_constructor(hir, id) {
             llmod.note_fn_info(&symbol, |info| info.set_non_constructor());
         }
     }
@@ -1169,9 +1121,6 @@ pub(super) fn emit_module_artifacts(
         &user_fn_wrapper_rest_and_arguments,
         &user_fn_wrapper_arity,
         &user_fn_wrapper_length,
-        &user_fn_wrapper_async,
-        &user_fn_wrapper_generator,
-        &user_fn_wrapper_async_generator,
         &user_fn_wrapper_strict,
         &user_fn_display_names,
         &user_fn_source,

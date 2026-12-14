@@ -8,6 +8,20 @@ use super::{
 /// The pending state's unused reason word holds it; no Promise grows and no
 /// side table or reaction job is needed. Public reactions retain their slots.
 pub(crate) fn attach_step_completion(promise: *mut Promise, completion: ClosurePtr) {
+    let (promise, completion) = if super::all_slot::holds_pending(promise) {
+        // A Promise.all element reaction holds the reason word: it becomes the
+        // equivalent closure pair in the same slot, which allocates.
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let completion_h =
+            scope.root_nanbox_f64(crate::value::js_nanbox_pointer(completion as i64));
+        let promise = super::all_slot::to_closures(promise);
+        (
+            promise,
+            crate::value::js_nanbox_get_pointer(completion_h.get_nanbox_f64()) as ClosurePtr,
+        )
+    } else {
+        (promise, completion)
+    };
     mark_rejection_handled(promise);
     unsafe {
         assert_eq!((*promise).state, PromiseState::Pending);

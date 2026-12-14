@@ -495,3 +495,41 @@ fn own_iterator_delete_and_redefine_through_the_holders_overflow() {
         assert_eq!(item, 17.0);
     }
 }
+
+/// A fresh literal's verdict off host reads the thread realm's
+/// `%Array.prototype%` row: before the realm exists nothing can have written
+/// a member (and nothing is born to answer), after it the intrinsic answers,
+/// and a member written on it sends the literal to the protocol.
+#[test]
+fn a_fresh_literal_answers_from_the_thread_realm_array_row() {
+    let _globals = ArrayGlobalsGuard::new();
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| unsafe {
+            let needs = |facts| super::super::js_array_record_literal_needs_iterator(facts);
+            assert!(!crate::object::global_this_is_materialized());
+            assert_eq!(needs(1), 0, "no realm yet: no member was written");
+            assert!(
+                !crate::object::global_this_is_materialized(),
+                "the verdict births nothing"
+            );
+            let _ = crate::object::js_get_global_this();
+            let proto = crate::object::builtin_prototype_value("Array");
+            assert_ne!(proto.to_bits(), TAG_UNDEFINED);
+            assert_eq!(needs(1), 0, "the intrinsic @@iterator");
+            // The runtime's own definition (a program write is refused).
+            crate::object::own_override::as_builtin_definition(|| {
+                crate::symbol::js_object_set_symbol_property(
+                    proto,
+                    crate::value::js_nanbox_pointer(
+                        crate::symbol::well_known_symbol("iterator") as i64
+                    ),
+                    99.0,
+                )
+            });
+            assert_eq!(needs(1), 1, "a written member takes the protocol");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

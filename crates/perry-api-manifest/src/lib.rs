@@ -494,6 +494,12 @@ pub fn module_has_any_entries(module: &str) -> bool {
     API_MANIFEST.iter().any(|e| e.module == module)
 }
 
+/// The #463 gate's condition: `module` is covered by the manifest and has no
+/// `name`. A module with no entries at all stays permissive.
+pub fn module_lacks_member(module: &str, name: &str) -> bool {
+    module_has_any_entries(module) && module_has_symbol(module, name).is_none()
+}
+
 /// Iterate entries on a specific module. Useful for the docs serializer.
 pub fn entries_for_module(module: &str) -> impl Iterator<Item = &'static ApiEntry> + use<> {
     let module = module.strip_prefix("node:").unwrap_or(module).to_string();
@@ -505,6 +511,13 @@ pub fn entries_for_module(module: &str) -> impl Iterator<Item = &'static ApiEntr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_lacks_member_only_on_covered_modules() {
+        assert!(module_lacks_member("node-fetch", "fetchText"));
+        assert!(!module_lacks_member("node-fetch", "Headers"));
+        assert!(!module_lacks_member("no-such-package", "anything"));
+    }
 
     const FS_PROMISES_METHOD_EXPORTS: &[&str] = &[
         "access",

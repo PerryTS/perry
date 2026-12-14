@@ -42,6 +42,7 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         imported_func_has_rest: std::collections::HashSet::new(),
         imported_func_synthetic_arguments: std::collections::HashSet::new(),
         imported_func_rest_and_arguments: std::collections::HashSet::new(),
+        imported_func_receivers: std::collections::HashMap::new(),
         imported_func_return_types: std::collections::HashMap::new(),
         imported_vars: std::collections::HashSet::new(),
         output_type: output_type.to_string(),
@@ -70,6 +71,8 @@ fn entry_opts(output_type: &str) -> CompileOptions {
         module_deferred_init_deps: Vec::new(),
         module_deferred_readiness: Vec::new(),
         program_has_tla: false,
+        program_may_register_loader_hooks: false,
+        performance_now_is_clock: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -92,6 +95,7 @@ fn empty_module() -> Module {
         imports: Vec::new(),
         requested_modules: Vec::new(),
         locally_redeclared_imports: Vec::new(),
+        imported_globals: Vec::new(),
         exports: Vec::new(),
         classes: Vec::new(),
         interfaces: Vec::new(),
@@ -626,6 +630,39 @@ fn dylib_entry_registers_nextjs_runtime_paths() {
     );
 }
 
+/// A program whose path-init list holds only `perry.compilePackages` modules
+/// (the auto default compiles every installed package) and whose `import()`
+/// targets are lazy path anchors has no Next.js server module: it keeps its
+/// path registrations but gets no `globalThis.AsyncLocalStorage` seed, which
+/// would diverge from node and build the whole realm at startup.
+#[test]
+fn compile_package_and_dynamic_import_paths_do_not_seed_async_local_storage() {
+    for output_type in ["executable", "dylib"] {
+        let mut opts = entry_opts(output_type);
+        opts.non_entry_module_prefixes = vec!["pkg_index_js".to_string(), "ui_ts".to_string()];
+        std::sync::Arc::make_mut(&mut opts.deferred_module_prefixes).insert("ui_ts".to_string());
+        opts.nextjs_path_init_modules = vec![(
+            "/fixture/node_modules/tui/dist/index.js".to_string(),
+            "pkg_index_js".to_string(),
+        )];
+        opts.lazy_path_init_modules = vec![("/fixture/src/ui.ts".to_string(), "ui_ts".to_string())];
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap())
+            .expect("LLVM IR should be UTF-8");
+        assert!(
+            !ir.contains("call void @js_globalthis_seed_async_local_storage()"),
+            "{output_type}: a program without a .next/server module must not seed AsyncLocalStorage\n{ir}"
+        );
+        assert!(
+            ir.contains("ptrtoint (ptr @pkg_index_js__init to i64)"),
+            "{output_type}: the compile-package module keeps its path registration\n{ir}"
+        );
+        assert!(
+            ir.contains("call void @js_register_path_inits_lazily("),
+            "{output_type}: the dynamic-import target keeps its lazy path anchor\n{ir}"
+        );
+    }
+}
+
 #[test]
 fn unknown_function_fallback_is_module_scoped() {
     let ir = emitted_ir("dylib");
@@ -849,6 +886,24 @@ fn module_stack_identity_is_static_without_startup_registration() {
     );
 }
 
+/// wasm-ld ties no record to its body and collects an unreferenced segment,
+/// so on wasm every record is `@llvm.used`; ELF keeps it with the body.
+#[test]
+fn wasm_function_records_survive_the_link() {
+    let used = |target: &str| {
+        let mut opts = entry_opts("executable");
+        opts.target = Some(target.into());
+        opts.app_metadata.module_source_path = Some("/app/main.mts".into());
+        let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap();
+        ir.lines()
+            .find(|line| line.starts_with("@llvm.used = "))
+            .is_some_and(|line| line.contains("ptr @main$fnrec"))
+    };
+    #[cfg(feature = "target-wasi")]
+    assert!(used("wasm32-unknown-wasip1"));
+    assert!(!used("x86_64-unknown-linux-gnu"));
+}
+
 #[test]
 fn dependency_stack_identity_belongs_to_the_source_body() {
     let mut opts = entry_opts("executable");
@@ -928,4 +983,54 @@ fn native_worker_image_is_a_browser_script_with_agent_local_state() {
         format!("{error:#}").contains("worker/top-level-await/dynamic-import"),
         "{error:#}"
     );
+}
+
+/// A module that folded reads of imported `const`s asks, before it is marked
+/// as running, whether their modules have finished. Any other module gets no
+/// check.
+#[test]
+fn the_start_of_a_module_with_folded_imports_checks_their_modules() {
+    let ir_of = |has_tla: bool, has_worker: bool, owners: &[(&str, &str)]| {
+        let mut opts = entry_opts("executable");
+        opts.is_entry_module = false;
+        opts.program_has_tla = has_tla;
+        opts.program_has_worker = has_worker;
+        opts.app_metadata.imported_const_owners = owners
+            .iter()
+            .map(|(owner, name)| (owner.to_string(), name.to_string()))
+            .collect();
+        String::from_utf8(compile_module(&empty_module(), opts).unwrap()).unwrap()
+    };
+    let body_of = |ir: &str, name: &str| -> String {
+        let start = ir
+            .match_indices(name)
+            .map(|(at, _)| ir[..at].rfind('\n').unwrap() + 1)
+            .find(|line| ir[*line..].starts_with("define"))
+            .unwrap_or_else(|| panic!("no definition of {name}\n{ir}"));
+        ir[start..start + ir[start..].find("\n}").unwrap()].to_string()
+    };
+    assert!(!ir_of(false, false, &[]).contains("__import_const_owners"));
+
+    let owners = [("keys_ts", "KEY"), ("more_ts", "MORE")];
+    let ir = ir_of(false, false, &owners);
+    assert!(ir.contains("@__perry_init_done_keys_ts = external global i64"));
+    let check = body_of(&ir, "__import_const_owners()");
+    for owner in ["keys_ts", "more_ts"] {
+        assert!(check.contains(&format!("load i8, ptr @__perry_init_done_{owner}")));
+    }
+    assert_eq!(check.matches("@js_throw_reference_error_tdz").count(), 2);
+    let start = body_of(&ir, "__init()");
+    let call = start.find("__import_const_owners()").unwrap();
+    assert!(call < start.find("store i8 1").unwrap(), "{start}");
+
+    let ir = ir_of(false, true, &owners[..1]);
+    assert!(ir.contains("@__perry_init_done_keys_ts = external thread_local(localexec) global i64"));
+
+    let ir = ir_of(true, false, &owners[..1]);
+    let check = body_of(&ir, "__import_const_owners()");
+    assert!(
+        check.contains("call i64 @keys_ts__async_record()"),
+        "{check}"
+    );
+    assert!(body_of(&ir, "__init_body()").contains("__import_const_owners()"));
 }

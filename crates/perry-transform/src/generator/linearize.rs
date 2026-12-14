@@ -86,6 +86,7 @@ impl DelegationRoute {
             args: call_args,
             type_args: vec![],
             byte_offset: self.byte_offset,
+            callee_text: None,
         };
         self.await_result(call)
     }
@@ -119,6 +120,7 @@ fn passthrough_yield(result_id: LocalId, kind_id: LocalId, byte_offset: u32) -> 
             args: vec![Expr::LocalGet(result_id), Expr::LocalGet(kind_id)],
             type_args: vec![],
             byte_offset: byte_offset,
+            callee_text: None,
         })),
         delegate: false,
     }
@@ -265,6 +267,7 @@ fn delegate_next_call(
             args: call_args,
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }
     } else {
         Expr::Call {
@@ -281,6 +284,7 @@ fn delegate_next_call(
             ],
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }
     };
     Expr::Conditional {
@@ -303,6 +307,7 @@ fn delegate_next_call(
             args: method_args,
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }),
     }
 }
@@ -328,6 +333,7 @@ fn delegate_kind_set(
             args: vec![Expr::LocalGet(del_iter_id), Expr::LocalGet(del_next_id)],
             type_args: vec![],
             byte_offset,
+            callee_text: None,
         }),
     ))
 }

@@ -1,0 +1,1 @@
+- core builtin families (25) are born at first observation instead of at startup; vm contexts still populate eagerly until a later step (Freehand-tui --version 13.1M to 6.6M instructions) (#16427).

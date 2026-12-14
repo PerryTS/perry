@@ -136,8 +136,10 @@ pub(crate) extern "C" fn global_this_url_pattern_call_thunk(
     crate::url_hooks::url_pattern_constructor_call(input, base)
 }
 
-fn error_constructor_call(kind: u32, message: f64) -> f64 {
-    let error = crate::error::js_error_new_kind_from_value(kind, message);
+/// `E(message, options)` called without `new` constructs as `new E(...)`
+/// does (ECMA-262 20.5.6.1.1), the `{ cause }` option included.
+fn error_constructor_call(kind: u32, message: f64, options: f64) -> f64 {
+    let error = crate::error::js_error_new_kind_with_options_from_value(kind, message, options);
     crate::value::js_nanbox_pointer(error as i64)
 }
 
@@ -145,56 +147,76 @@ pub(crate) extern "C" fn error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn type_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_TYPE_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_TYPE_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn range_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_RANGE_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_RANGE_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn reference_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_REFERENCE_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_REFERENCE_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn syntax_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_SYNTAX_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_SYNTAX_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn eval_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_EVAL_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_EVAL_ERROR, message, options)
 }
 
 pub(crate) extern "C" fn uri_error_constructor_call_thunk(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     message: f64,
+    options: f64,
 ) -> f64 {
-    error_constructor_call(crate::error::ERROR_KIND_URI_ERROR, message)
+    error_constructor_call(crate::error::ERROR_KIND_URI_ERROR, message, options)
+}
+
+/// `AggregateError(errors, message, options)` called without `new`
+/// constructs as `new AggregateError(...)` does (ECMA-262 20.5.7.1.1).
+pub(crate) extern "C" fn aggregate_error_constructor_call_thunk(
+    _closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    errors: f64,
+    message: f64,
+    options: f64,
+) -> f64 {
+    let error = crate::error::js_aggregateerror_new_full(errors, message, options);
+    crate::value::js_nanbox_pointer(error as i64)
 }
 
 /// Whether `value` is the %Function.prototype% intrinsic object. It is the
@@ -371,6 +393,35 @@ pub(crate) extern "C" fn global_this_crypto_getter_thunk(
     _this: crate::closure::JsThis,
 ) -> f64 {
     super::super::native_module::webcrypto_namespace()
+}
+
+/// `get performance` (node's `defineReplaceableLazyAttribute`): the value the
+/// setter stored once it ran (captures 0 and 1), else the realm's one
+/// `performance` object, born by this first read. The receiver is ignored.
+pub(crate) extern "C" fn global_this_performance_getter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    if crate::closure::js_closure_get_capture_bits(closure, 0) == crate::value::TAG_TRUE {
+        return f64::from_bits(crate::closure::js_closure_get_capture_bits(closure, 1));
+    }
+    crate::perf_hook_slots::performance_namespace()
+}
+
+/// `set performance`: node's setter stores the value in the pair's shared
+/// state (the getter's captures), whatever its receiver.
+pub(crate) extern "C" fn global_this_performance_setter_thunk(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+    value: f64,
+) -> f64 {
+    let getter = crate::closure::js_closure_get_capture_bits(closure, 0);
+    if crate::value::JSValue::from_bits(getter).is_pointer() {
+        let getter = (getter & crate::value::POINTER_MASK) as *mut crate::closure::ClosureHeader;
+        crate::closure::js_closure_set_capture_bits(getter, 1, value.to_bits());
+        crate::closure::js_closure_set_capture_bits(getter, 0, crate::value::TAG_TRUE);
+    }
+    f64::from_bits(crate::value::TAG_UNDEFINED)
 }
 
 fn require_webcrypto_this(this: crate::closure::JsThis) -> f64 {

@@ -117,6 +117,7 @@ fn compile(name: &str, params: Vec<Param>, body: Vec<Stmt>, kind: u8) -> String 
         args,
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }));
     String::from_utf8(
         crate::compile_module(

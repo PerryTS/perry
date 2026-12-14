@@ -162,6 +162,9 @@ impl EagerIndex {
     /// the window of a safepoint at the end of A — and the walker would then
     /// use A's frame offsets against B's frame and rewrite unrelated words.
     ///
+    /// Containment is of `ip - 1` (the call), for the reason
+    /// `lazy::match_records` states.
+    ///
     /// Residual gap, stated rather than papered over: a function with no
     /// safepoints is absent from `function_starts`, so an `ip` inside one
     /// resolves to the previous mapped function. Closing that needs a
@@ -170,19 +173,25 @@ impl EagerIndex {
     pub(super) fn match_records_in_owning_function(&self, ip: usize) -> &[StackMapRecord] {
         let Some(owning) = self
             .function_starts
-            .partition_point(|start| *start <= ip)
+            .partition_point(|start| *start < ip)
             .checked_sub(1)
             .map(|index| self.function_starts[index])
         else {
             return &[];
         };
+        // The function holding `ip - 1`, as in `lazy::match_records`: `ip` is
+        // a return address, and a call that ends a function returns to the
+        // next function's first byte.
+        //
         // `records` is sorted by PC. A function's records are nonetheless
-        // CONTIGUOUS in it, because every record's pc is its function address
-        // plus a non-negative offset and functions occupy disjoint code
-        // ranges — the same disjointness the containment check above already
-        // rests on. Binary-searching `function_address` would be searching a
-        // key this array is not sorted on.
-        let first = self.records.partition_point(|record| record.pc < owning);
+        // CONTIGUOUS in it: every record's pc is a return address, so it lies
+        // in `(address, next address]`, and those ranges are disjoint. The
+        // upper end is inclusive, so the previous function's last record can
+        // sit AT `owning` (its trailing call returns there); starting the run
+        // after every pc `<= owning` skips it. Binary-searching
+        // `function_address` would be searching a key this array is not
+        // sorted on.
+        let first = self.records.partition_point(|record| record.pc <= owning);
         let mut last = first;
         while self
             .records

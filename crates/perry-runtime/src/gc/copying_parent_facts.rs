@@ -170,17 +170,123 @@ fn unvalidated_child(bits: u64) -> Option<usize> {
     (addr != 0).then_some(addr)
 }
 
+/// R-LEAF-NO-SCAN (MINORCOST1 S1): would the copying drain's scan of this
+/// ordinary object visit no slot that this minor does not visit anyway, and
+/// make no note? The header and object half is here; the shape record's half
+/// is [`ShapeRecord::holds_no_minor_edge`](crate::object::shapes::ShapeRecordRef::holds_no_minor_edge).
+/// Everything is read from the object's own header, meta word and shape
+/// record: nothing is stored.
+///
+/// * not forwarded, not an arguments object (its tail is counted from the
+///   header size, not the record);
+/// * `meta` null (no meta edge), not a weak holder;
+/// * the record: a pointer-free payload, no evaluation holder, and a keys edge
+///   the shape table roots with the old-carrier note a no-op.
+///
+/// The [[Prototype]] edge needs no visit in a minor: every prototype word that
+/// names a young object is in the young log the minor roots from (the
+/// `static_scan` precedent, checked per leaf below in test and debug builds).
+#[inline(always)]
+unsafe fn object_is_minor_leaf(header: *mut GcHeader, copy_young: bool) -> bool {
+    if (*header).gc_flags & GC_FLAG_FORWARDED != 0
+        || (*header)._reserved & crate::gc::OBJ_FLAG_ARGUMENTS != 0
+    {
+        return false;
+    }
+    let obj = (header as *mut u8).add(GC_HEADER_SIZE) as *const crate::object::ObjectHeader;
+    if !(*obj).meta.is_null()
+        || matches!(
+            (*obj).class_id,
+            crate::weakref::CLASS_ID_WEAKREF | crate::weakref::CLASS_ID_FINALIZATION_RECORD
+        )
+    {
+        return false;
+    }
+    crate::object::shapes::object_shape_record(obj)
+        .is_some_and(|record| record.holds_no_minor_edge(copy_young))
+}
+
+/// The leaf decision is checked, not trusted: in test and debug builds every
+/// object left unqueued is enumerated by the generic walk, which must find
+/// nothing the minor does not already cover, and the old-carrier note it
+/// would have made must be a no-op.
+#[cfg(any(test, debug_assertions))]
+unsafe fn assert_minor_leaf_has_no_edge(header: *mut GcHeader, copy_young: bool) {
+    let obj = (header as *mut u8).add(GC_HEADER_SIZE) as *const crate::object::ObjectHeader;
+    let record = crate::object::shapes::object_shape_record(obj);
+    let in_nursery = crate::arena::pointer_in_nursery(obj as usize);
+    assert!(
+        !copy_young || in_nursery,
+        "copying_leaf: a copy said to stay young is not in the nursery (header {header:p})"
+    );
+    assert!(
+        !super::full_trace::full_trace_active(),
+        "copying_leaf: a leaf was skipped inside a full trace (header {header:p})"
+    );
+    // Asked before the generic walk below, which would make the note itself.
+    assert!(
+        in_nursery || crate::object::shapes::old_generation_carrier_already_noted(record),
+        "copying_leaf: skipping header {header:p} loses its old-carrier note"
+    );
+    let keys_edge = crate::object::gc_shape_keys_edge_slot(record);
+    let keys_rooted = record.is_some_and(|r| r.keys_rooted_by_minor_table());
+    let prototype_edge = crate::object::gc_shape_prototype_edge_slot(record, false);
+    let mut lost = Vec::new();
+    visit_gc_rewrite_slots::<false>(header, |slot| {
+        let address = slot.slot as usize;
+        if Some(address) == keys_edge.map(|w| w as usize) {
+            if !keys_rooted
+                && crate::gc::young_log::addr_is_minor_collectible(unsafe {
+                    *(address as *const u64) as usize
+                })
+            {
+                lost.push(("keys", address));
+            }
+        } else if Some(address) == prototype_edge.map(|w| w as usize) {
+            if !crate::object::shapes::prototype_word_rooted_by_minor(address as *mut u64) {
+                lost.push(("prototype", address));
+            }
+        } else {
+            lost.push(("slot", address));
+        }
+    });
+    assert!(
+        lost.is_empty(),
+        "copying_leaf: header {header:p} was left unqueued as a leaf, but the generic walk \
+         finds edges the minor would not visit: {lost:x?}"
+    );
+}
+
 impl<const PAR: bool> CopyingNurseryCollector<PAR> {
     /// A canonical leaf has no rewrite slots. Keep it in the survivor/mark
     /// lists (which clear its mark and account for survival), but do not build
     /// an empty descriptor walk in the drain. Young forwarding hops are
     /// resolved by the mark/move entry points; any other forwarded header
     /// retains its previous queueing obligation.
+    ///
+    /// An ordinary object is a leaf by [`object_is_minor_leaf`] (R-LEAF-NO-SCAN);
+    /// `copy_young` says the object is a copy this minor just placed in
+    /// to-survivor space, still in the nursery.
     #[inline(always)]
     pub(super) unsafe fn queue_child_scan<const DIAGNOSTICS: bool>(
         &mut self,
         header: *mut GcHeader,
+        copy_young: bool,
     ) {
+        if crate::gc_type_is_object!((*header).obj_type)
+            && self.heap.skip_leaves
+            && object_is_minor_leaf(header, copy_young)
+        {
+            #[cfg(test)]
+            let cross_check = !leaf_cross_check::disabled();
+            #[cfg(all(not(test), debug_assertions))]
+            let cross_check = true;
+            #[cfg(any(test, debug_assertions))]
+            if cross_check {
+                assert_minor_leaf_has_no_edge(header, copy_young);
+            }
+            return;
+        }
         if (*header).gc_flags & GC_FLAG_FORWARDED != 0
             || (gc_type_rewrite_descriptor_kind((*header).obj_type)
                 != GcRewriteDescriptorKind::Leaf
@@ -494,9 +600,38 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
             // CopyingPointerKind::Malloc) but the NEXT minor's malloc sweep
             // needs the edge again.
             if crate::gc::barrier::remembered_child_needs_tracking(child_addr) {
-                self.sticky
-                    .remember_slot(parent_header, slot.slot, external());
+                self.sticky.remember_slot(parent_header, slot, external());
             }
+        }
+    }
+}
+
+/// Test-only switch for the leaf cross-check: a test of what a skipped leaf
+/// does in a release build (no note made) must not run it. Witness:
+/// `gc::tests::copying_leaf_queue`.
+#[cfg(test)]
+pub(crate) mod leaf_cross_check {
+    use std::cell::Cell;
+
+    thread_local! {
+        static OFF: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn disabled() -> bool {
+        OFF.with(Cell::get)
+    }
+
+    pub(crate) struct Off(bool);
+
+    impl Off {
+        pub(crate) fn arm() -> Self {
+            Self(OFF.with(|c| c.replace(true)))
+        }
+    }
+
+    impl Drop for Off {
+        fn drop(&mut self) {
+            OFF.with(|c| c.set(self.0));
         }
     }
 }

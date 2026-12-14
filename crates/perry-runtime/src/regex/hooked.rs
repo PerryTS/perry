@@ -61,20 +61,19 @@ pub(crate) fn to_string(re: *const RegExpHeader) -> Option<*mut StringHeader> {
     TO_STRING.get().map(|f| f(re))
 }
 
+// These compile their argument even when it is a string, so an empty slot
+// has no ordinary answer: "no match" would be a silent wrong result.
+fn installed<F: Copy>(hook: &Hook<F>, method: &str) -> F {
+    hook.get().unwrap_or_else(|| super::engine_absent(method))
+}
 pub extern "C" fn js_string_match_js(receiver: f64, pattern: f64) -> f64 {
-    MATCH.get().map_or_else(
-        || f64::from_bits(crate::value::TAG_NULL),
-        |f| f(receiver, pattern),
-    )
+    installed(&MATCH, "match")(receiver, pattern)
 }
 pub extern "C" fn js_string_match_all_js(receiver: f64, pattern: f64) -> f64 {
-    MATCH_ALL.get().map_or_else(
-        || f64::from_bits(crate::value::TAG_NULL),
-        |f| f(receiver, pattern),
-    )
+    installed(&MATCH_ALL, "matchAll")(receiver, pattern)
 }
 pub extern "C" fn js_string_search_js(receiver: f64, pattern: f64) -> f64 {
-    SEARCH.get().map_or(-1.0, |f| f(receiver, pattern))
+    installed(&SEARCH, "search")(receiver, pattern)
 }
 #[cfg_attr(feature = "regex-engine", unsafe(no_mangle))]
 pub extern "C" fn js_string_replace_js(receiver: f64, search: f64, replacement: f64) -> f64 {
@@ -271,4 +270,17 @@ pub(super) fn install() {
     SPLIT.set(super::perex_split::js_string_split_js);
     SPLIT_N.set(super::perex_split_compat::js_string_split_n);
     SPLIT_REGEX_N.set(super::js_string_split_regex_n);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static EMPTY: Hook<extern "C" fn(f64, f64) -> f64> = Hook::empty();
+
+    #[test]
+    #[should_panic(expected = "String.prototype.match needs the regex engine")]
+    fn an_empty_match_slot_aborts_instead_of_answering_no_match() {
+        installed(&EMPTY, "match");
+    }
 }

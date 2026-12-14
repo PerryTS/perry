@@ -877,34 +877,65 @@ unsafe extern "C" fn get_keyed_resolving(dir: *const u8, payload: usize, key_bit
     )
 }
 
+/// What the own-slot leaf ([`own_slot_holds`]) found for one own key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OwnSlot {
+    /// An own inline slot of the receiver holds the key.
+    Holds,
+    /// The receiver's word names no ordinary record (a function object, an
+    /// array or another exotic): the caller's out-of-line no-record arm
+    /// answers ([`no_record_presence`]), so neither this leaf nor a receiver
+    /// with a record pays its tests.
+    NoRecord,
+    /// The leaf decides nothing: the presence walk answers.
+    Unknown,
+}
+
+/// What a function object's family record proves about one own key
+/// ([`own_store::family_own_presence`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Presence {
+    /// An own key of the receiver.
+    Present,
+    /// No own key of the receiver (the keyed family record lists every own
+    /// key). Not absence on the chain.
+    Absent,
+    /// The record cannot say: the presence walk answers.
+    Unknown,
+}
+
 /// Does the object `obj` hold `key` (a resolved key word) in an own inline
 /// slot that is not a hole? The keyed read's own-slot arm asked for presence:
 /// an unindexed ready list (no accessor, no private name), the key at a
-/// position below the record's position bound, no overflow. `false` decides
-/// nothing: the presence walk answers.
+/// position below the record's position bound, no overflow
+/// ([`OwnSlot::Holds`]). A word with no ordinary record is
+/// [`OwnSlot::NoRecord`]: the caller's no-record arm tells a function
+/// object's family record or store from any other exotic, out of line, so
+/// this leaf keeps no frame. [`OwnSlot::Unknown`] decides nothing: the
+/// presence walk answers.
 #[inline(always)]
-pub(super) unsafe fn own_slot_holds(dir: *const u8, obj: *const ObjectHeader, key: u64) -> bool {
+pub(super) unsafe fn own_slot_holds(dir: *const u8, obj: *const ObjectHeader, key: u64) -> OwnSlot {
     if (*obj).class_id == crate::object::deferred_namespace::DEFERRED_NAMESPACE_CLASS_ID {
-        return false;
+        return OwnSlot::Unknown;
     }
     let word = (*obj).parent_class_id;
     if word & crate::object::overflow::SHADOW_BIT != 0 {
-        return false;
+        return OwnSlot::Unknown;
     }
     let r = record_of(dir, LayoutWord(word));
     if r.is_null() {
-        return false;
+        return OwnSlot::NoRecord;
     }
     let probe = (*r).probe;
     if probe & (PROBE_READY | PROBE_DECLINE | PROBE_CHECKED) != PROBE_READY
         || probe & !PROBE_FLAGS != 0
     {
-        return false;
+        return OwnSlot::Unknown;
     }
     // A list of no keys may have no key array at all: its bound is 0.
     let bound = (*r).position_bound_raw();
     if bound == 0 {
-        return false;
+        return OwnSlot::Unknown;
     }
     let count = (*r).logical_key_count;
     let words = crate::array::array_elements_ptr((*r).keys as usize as *const _) as *const u64;
@@ -917,15 +948,119 @@ pub(super) unsafe fn own_slot_holds(dir: *const u8, obj: *const ObjectHeader, ke
     }
     // A miss leaves `pos == count`, and the bound never exceeds the count.
     if pos >= bound {
-        return false;
+        return OwnSlot::Unknown;
     }
-    *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + pos as usize * 8) as *const u64)
-        != TAG_HOLE
+    if *((obj as *const u8).add(std::mem::size_of::<ObjectHeader>() + pos as usize * 8)
+        as *const u64)
+        == TAG_HOLE
+    {
+        return OwnSlot::Unknown;
+    }
+    OwnSlot::Holds
+}
+
+/// What the receiver of an [`OwnSlot::NoRecord`] is, for the has-own and
+/// `in` operators' no-record arms ([`no_record_presence`]).
+#[derive(Clone, Copy)]
+pub(crate) enum NoRecord {
+    /// A function object on its own family word: what its family record
+    /// proves about the own key ([`own_store::family_own_presence`]).
+    Family(Presence),
+    /// A function object off its family word (a store, a built-in or a
+    /// class): its store's walk answers ([`no_record_store_has`]).
+    Store,
+    /// Any other receiver: the presence walk answers nothing at its first
+    /// hop, so the complete operation answers.
+    Other,
+}
+
+/// [`own_slot_holds`]'s [`OwnSlot::NoRecord`] answered for the receiver of
+/// a resolved [`keyed_presence_key`] (`obj_bits`, key `key`, hash `hash`):
+/// the presence walk's first hop on a word with no ordinary record, taken
+/// once (the family word test, then the closure test), so a class or a
+/// store function goes to its store's walk with no second dispatch.
+///
+/// # Safety
+/// `obj_bits`, `key` and `hash` as [`keyed_presence_key`] passed and
+/// returned them; `dir` is this agent's shape directory or the empty one.
+#[inline(always)]
+pub(crate) unsafe fn no_record_presence(
+    dir: *const u8,
+    obj_bits: u64,
+    key: u64,
+    hash: u64,
+) -> NoRecord {
+    let obj = (obj_bits & POINTER_MASK) as usize as *const ObjectHeader;
+    if crate::closure::shape::is_own_family_word((*obj).parent_class_id) {
+        return NoRecord::Family(own_store::family_own_presence(dir, obj, key, hash));
+    }
+    if own_store::maybe_store_closure(obj) {
+        NoRecord::Store
+    } else {
+        NoRecord::Other
+    }
+}
+
+/// [`no_record_presence`] with this agent's directory, for the `in`
+/// operator's no-record arm.
+///
+/// # Safety
+/// As [`no_record_presence`].
+#[inline(always)]
+pub(crate) unsafe fn in_no_record_presence(obj_bits: u64, key: u64, hash: u64) -> NoRecord {
+    no_record_presence(super::super::ordinary_dir_addr(), obj_bits, key, hash)
+}
+
+/// [`no_record_store_has`] on the chain with this agent's directory, for
+/// the `in` operator's store arm.
+///
+/// # Safety
+/// As [`no_record_store_has`].
+#[inline(always)]
+pub(crate) unsafe fn in_store_has(obj_bits: u64, key: u64, hash: u64) -> i32 {
+    no_record_store_has::<false>(super::super::ordinary_dir_addr(), obj_bits, key, hash)
+}
+
+/// [`NoRecord::Store`]: the store's walk for the resolved key `key` (hash
+/// `hash`), own only or on the chain (`OWN_ONLY`). The answers of
+/// [`super::probe_has`]: 1 present, 0 absent, -1 the complete operation
+/// answers.
+///
+/// # Safety
+/// As [`no_record_presence`], which answered [`NoRecord::Store`].
+#[inline(always)]
+pub(crate) unsafe fn no_record_store_has<const OWN_ONLY: bool>(
+    dir: *const u8,
+    obj_bits: u64,
+    key: u64,
+    hash: u64,
+) -> i32 {
+    super::has::store_has::<OWN_ONLY>(
+        dir,
+        (obj_bits & POINTER_MASK) as usize as *const ObjectHeader,
+        key,
+        hash,
+    )
+}
+
+/// The `in` leaf's answer ([`in_keyed_leaf`]).
+#[derive(Clone, Copy)]
+pub(crate) enum InLeaf {
+    /// An own slot holds the key: present.
+    Present,
+    /// A receiver whose word names no ordinary record, the key resolved
+    /// (its word and hash): the no-record arm answers, out of line
+    /// ([`no_record_presence`]).
+    NoRecord(u64, u64),
+    /// The miss: the resolved key word and its hash for [`in_keyed_miss`],
+    /// or `(0, 0)` when the leaf resolved nothing.
+    Miss(u64, u64),
 }
 
 /// `key in obj` through the probe, the leaf half: the key resolved once by
-/// [`key_leaf`]; an own key in a slot of the receiver answers `Ok(())`
-/// (present) with no call. Otherwise `Err((key, hash))`: the resolved key
+/// [`key_leaf`]; an own key in a slot of the receiver answers
+/// [`InLeaf::Present`] with no call; a receiver with no ordinary record is
+/// [`InLeaf::NoRecord`]. Otherwise [`InLeaf::Miss`]: the resolved key
 /// word and its hash for [`in_keyed_miss`], or `(0, 0)` when the leaf
 /// resolved nothing (not a pointer receiver, or a key only the complete
 /// resolution answers). The caller ends in ONE call that runs the walk, so a
@@ -934,7 +1069,7 @@ pub(super) unsafe fn own_slot_holds(dir: *const u8, obj: *const ObjectHeader, ke
 /// # Safety
 /// Any value bits.
 #[inline(always)]
-pub(crate) unsafe fn in_keyed_leaf(obj_bits: u64, key_bits: u64) -> Result<(), (u64, u64)> {
+pub(crate) unsafe fn in_keyed_leaf(obj_bits: u64, key_bits: u64) -> InLeaf {
     keyed_presence_leaf(super::super::ordinary_dir_addr(), obj_bits, key_bits)
 }
 
@@ -946,18 +1081,15 @@ pub(crate) unsafe fn in_keyed_leaf(obj_bits: u64, key_bits: u64) -> Result<(), (
 /// # Safety
 /// Any value bits; `dir` is this agent's shape directory or the empty one.
 #[inline(always)]
-pub(crate) unsafe fn keyed_presence_leaf(
-    dir: *const u8,
-    obj_bits: u64,
-    key_bits: u64,
-) -> Result<(), (u64, u64)> {
+pub(crate) unsafe fn keyed_presence_leaf(dir: *const u8, obj_bits: u64, key_bits: u64) -> InLeaf {
     let Some((key, hash)) = keyed_presence_key(dir, obj_bits, key_bits) else {
-        return Err((0, 0));
+        return InLeaf::Miss(0, 0);
     };
-    if keyed_own_slot(dir, obj_bits, key) {
-        return Ok(());
+    match keyed_own_slot(dir, obj_bits, key) {
+        OwnSlot::Holds => InLeaf::Present,
+        OwnSlot::NoRecord => InLeaf::NoRecord(key, hash),
+        OwnSlot::Unknown => InLeaf::Miss(key, hash),
     }
-    Err((key, hash))
 }
 
 /// [`keyed_presence_leaf`]'s first half: `obj_bits` a pointer above the
@@ -980,13 +1112,14 @@ pub(crate) unsafe fn keyed_presence_key(
     key_leaf(dir, key_bits)
 }
 
-/// [`keyed_presence_leaf`]'s second half: the receiver of a resolved
-/// [`keyed_presence_key`] holds `key` in an own slot ([`own_slot_holds`]).
+/// [`keyed_presence_leaf`]'s second half: what the own-slot leaf
+/// ([`own_slot_holds`]) found for `key` on the receiver of a resolved
+/// [`keyed_presence_key`].
 ///
 /// # Safety
 /// `obj_bits` and `key` as [`keyed_presence_key`] passed and returned them.
 #[inline(always)]
-pub(crate) unsafe fn keyed_own_slot(dir: *const u8, obj_bits: u64, key: u64) -> bool {
+pub(crate) unsafe fn keyed_own_slot(dir: *const u8, obj_bits: u64, key: u64) -> OwnSlot {
     own_slot_holds(
         dir,
         (obj_bits & POINTER_MASK) as usize as *const ObjectHeader,

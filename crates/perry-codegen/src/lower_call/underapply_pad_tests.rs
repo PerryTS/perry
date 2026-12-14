@@ -71,6 +71,7 @@ fn underapplied_call_ir() -> String {
                 args: vec![Expr::Number(7.0)],
                 type_args: Vec::new(),
                 byte_offset: 0,
+                callee_text: None,
             }),
             0,
         )],

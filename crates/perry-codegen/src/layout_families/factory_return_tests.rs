@@ -86,6 +86,7 @@ fn call(callee: Expr) -> Expr {
         args: vec![],
         type_args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 
@@ -115,6 +116,7 @@ fn dynamic(callee: Expr) -> Expr {
         callee: Box::new(callee),
         args: vec![],
         byte_offset: 0,
+        callee_text: None,
     }
 }
 

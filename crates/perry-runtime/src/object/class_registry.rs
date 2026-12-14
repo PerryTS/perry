@@ -72,6 +72,9 @@ mod decl_method_slots_tests;
 #[cfg(test)]
 #[path = "class_registry/decl_prototype_birth_tests.rs"]
 mod decl_prototype_birth_tests;
+#[cfg(test)]
+#[path = "class_registry/evaluation_dispatch_tests.rs"]
+mod evaluation_dispatch_tests;
 mod function_prototype;
 mod gc_roots;
 pub(crate) mod parent_static;
@@ -324,6 +327,7 @@ pub(crate) fn class_registry_census() -> Vec<crate::gc::census::SideTableRow> {
 }
 
 pub(crate) use state::{
-    reserved_native_parent_constructor_value, reserved_native_parent_prototype_bits,
+    reserved_global_builtin_parent_name, reserved_native_parent_constructor_value,
+    reserved_native_parent_prototype_bits,
     static_parent_prototype_bits,
 };

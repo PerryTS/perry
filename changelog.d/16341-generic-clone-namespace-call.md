@@ -1,0 +1,1 @@
+- Perf: a specialized copy of a generic function keeps the source position of its property reads, so a builtin call such as `JSON.parse` inside a generic helper compiles to the direct call again and no longer builds the rest of the realm at its first call.

@@ -32,6 +32,24 @@ pub(in crate::lower_call) fn lower_fetch_native_method(
     object: Option<&Expr>,
     args: &[Expr],
 ) -> Result<Option<String>> {
+    if let Some((base, generic)) = object
+        .and_then(|recv| super::fetch_user_value::userland_fallback(module, method, recv, args))
+    {
+        return super::fetch_user_value::lower_guarded(ctx, base, &generic, |ctx| {
+            lower_fetch_native_method_unguarded(ctx, module, method, object, args)
+        })
+        .map(Some);
+    }
+    lower_fetch_native_method_unguarded(ctx, module, method, object, args)
+}
+
+fn lower_fetch_native_method_unguarded(
+    ctx: &mut FnCtx<'_>,
+    module: &str,
+    method: &str,
+    object: Option<&Expr>,
+    args: &[Expr],
+) -> Result<Option<String>> {
     // ── Response static factories (no receiver) ──
     if module == "fetch" && object.is_none() {
         match method {

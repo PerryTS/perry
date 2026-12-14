@@ -93,6 +93,7 @@ fn call(local: u32, arity: usize) -> Stmt {
             .collect(),
         type_args: Vec::new(),
         byte_offset: 0,
+        callee_text: None,
     })
 }
 
@@ -231,6 +232,7 @@ fn nested_closure_calls_are_not_assigned_the_outer_methods_ssa_target() {
             args: vec![Expr::Integer(1), Expr::Integer(2), Expr::Integer(3)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
         ..param(701, "value", Type::Any)
     };

@@ -153,6 +153,7 @@ fn an_observable_call_before_a_field_comparison_has_no_reused_region() {
                 args: vec![],
                 type_args: vec![],
                 byte_offset: 0,
+                callee_text: None,
             }),
             Stmt::Expr(compare(
                 CompareOp::Lt,

@@ -84,28 +84,30 @@ fn native_collection_get_by_name(
         .map(|value| JSValue::from_bits(value.to_bits()))
 }
 
+/// [[Get]] on a Boolean or BigInt base; `None` for any other value.
+pub(crate) fn primitive_tagged_get(bits: u64, key: *const crate::StringHeader) -> Option<JSValue> {
+    let receiver = JSValue::from_bits(bits);
+    let builtin = if receiver.is_bool() {
+        b"Boolean".as_slice()
+    } else if receiver.is_bigint() {
+        b"BigInt".as_slice()
+    } else {
+        return None;
+    };
+    if key.is_null() {
+        return Some(JSValue::undefined());
+    }
+    let found = unsafe { primitive_tagged_prototype_property(builtin, key, f64::from_bits(bits)) };
+    Some(found.unwrap_or_else(JSValue::undefined))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_get_field_by_name(
     obj: *const ObjectHeader,
     key: *const crate::StringHeader,
 ) -> JSValue {
-    let receiver_bits = obj as u64;
-    let receiver = JSValue::from_bits(receiver_bits);
-    if receiver.is_bool() || receiver.is_bigint() {
-        if !key.is_null() {
-            unsafe {
-                let primitive = f64::from_bits(receiver_bits);
-                let builtin = if receiver.is_bool() {
-                    b"Boolean".as_slice()
-                } else {
-                    b"BigInt".as_slice()
-                };
-                if let Some(value) = primitive_tagged_prototype_property(builtin, key, primitive) {
-                    return value;
-                }
-            }
-        }
-        return JSValue::undefined();
+    if let Some(value) = primitive_tagged_get(obj as u64, key) {
+        return value;
     }
     if !key.is_null() {
         // The probe classifies the raw ABI word itself, after its name test:

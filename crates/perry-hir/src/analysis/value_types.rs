@@ -1409,6 +1409,7 @@ pub fn infer_expr_type<F: HirTypeFacts + ?Sized>(expr: &Expr, env: &F) -> Type {
 
         Expr::AsyncStepResumeNow { .. } => Type::Any,
         Expr::AsyncStepDeclined(_) => Type::Boolean,
+        Expr::AsyncStepAdmitted { .. } => Type::Any,
         Expr::AsyncStepChain { value, .. } | Expr::AsyncStepDone { value, .. } => {
             Type::Promise(Box::new(infer_expr_type(value, env)))
         }

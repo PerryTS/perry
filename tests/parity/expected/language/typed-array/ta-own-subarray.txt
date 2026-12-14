@@ -1,0 +1,7 @@
+own subarray 1 2 true
+42
+defined
+2,3
+own slice own set
+typed own 1 3
+8,7 7 3

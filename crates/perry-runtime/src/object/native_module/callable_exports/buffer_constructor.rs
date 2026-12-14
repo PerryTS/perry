@@ -3,6 +3,13 @@
 use super::*;
 
 pub(crate) fn buffer_constructor_value() -> f64 {
+    use super::super::global_hooks;
+    global_hooks::BUFFER_CONSTRUCTOR
+        .get()
+        .map_or_else(global_hooks::undefined, |value| value())
+}
+
+pub(crate) fn installed_buffer_constructor() -> f64 {
     BUFFER_CONSTRUCTOR_VALUE.with(|slot| {
         let cached = slot.get();
         if cached != 0 {
@@ -63,22 +70,47 @@ pub(crate) fn buffer_constructor_value() -> f64 {
             proto.with_mut_ptr(|proto: *mut ObjectHeader| {
                 constructor_key.with_mut_ptr(|constructor_key| {
                     closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
-                        js_object_set_field_by_name(
+                        crate::object::define_builtin_data_property(
                             proto,
                             constructor_key,
                             crate::value::js_nanbox_pointer(closure as i64),
+                            constructor.to_string(),
+                            crate::object::PropertyAttrs::new(true, false, true),
                         )
                     })
                 })
             });
-            proto.with_mut_ptr(|proto: *mut ObjectHeader| {
-                crate::object::set_builtin_property_attrs(
-                    proto as usize,
-                    constructor.to_string(),
-                    crate::object::PropertyAttrs::new(true, false, true),
-                )
-            });
 
+            // #9173 / #11239: `class Buffer extends Uint8Array`, linked at
+            // Buffer's own birth (this mint: the `node:buffer` import, or the
+            // global's phase-B row), never by a realm's setup. Both edges
+            // are made here because the new prototype's default link would
+            // otherwise answer `Object.prototype` to every reader. Linked
+            // before the members install seals and publishes the prototype
+            // (a relink after the seal is a program write). The first
+            // read births this thread's Uint8Array if it is unborn.
+            let parent = scope.root_nanbox_f64(
+                crate::object::global_this::typed_array_uint8_intrinsic_prototype_value(),
+            );
+            if crate::value::JSValue::from_bits(parent.get_nanbox_f64().to_bits()).is_pointer() {
+                proto.with_mut_ptr(|proto: *mut ObjectHeader| {
+                    crate::object::prototype_chain::object_set_static_prototype(
+                        proto as usize,
+                        parent.get_nanbox_f64().to_bits(),
+                    )
+                });
+            }
+            let uint8_ctor = crate::array::intrinsic_constructor_addr(
+                crate::object::BuiltinConstructorIdentity::Uint8Array,
+            );
+            if uint8_ctor != 0 {
+                closure.with_mut_ptr(|closure: *mut crate::closure::ClosureHeader| {
+                    crate::closure::closure_set_static_prototype(
+                        closure as usize,
+                        crate::value::js_nanbox_pointer(uint8_ctor as i64).to_bits(),
+                    )
+                });
+            }
             // The member table is the typed-array group's: a program that never
             // reaches a Buffer installs none of it and links none of its bodies.
             proto.with_mut_ptr(|proto: *mut ObjectHeader| {
@@ -177,16 +209,16 @@ pub(crate) fn buffer_intrinsic_prototype_parent(owner: usize) -> Option<f64> {
 pub(crate) fn install_buffer_prototype_members(proto: *mut ObjectHeader) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let proto = scope.root_raw_mut_ptr(proto);
-    for (index, method) in BUFFER_PROTOTYPE_METHODS.iter().enumerate() {
+    for (index, &(method, length)) in BUFFER_PROTOTYPE_METHODS.iter().enumerate() {
         // toString is a real member (its body decodes); the others
         // share the method thunk.
-        let method_ptr = if *method == "toString" {
+        let method_ptr = if method == "toString" {
             crate::fn_info!(#[realm(Buffer.prototype.toString, constructible = true, effects = { coerce(arg(0), ToPrimitive); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(fresh); returns(prim(str)) })] export native_args crate::object::native_module::callable_exports::buffer_prototype_to_string, 0)
         } else {
             crate::fn_info!(#[realm(realm_decl! { Buffer.prototype.asciiSlice, constructible = true; Buffer.prototype.asciiWrite, constructible = true; Buffer.prototype.base64Slice, constructible = true; Buffer.prototype.base64Write, constructible = true; Buffer.prototype.base64urlSlice, constructible = true; Buffer.prototype.base64urlWrite, constructible = true; Buffer.prototype.compare, constructible = true; Buffer.prototype.copy, constructible = true; Buffer.prototype.equals, constructible = true; Buffer.prototype.fill, constructible = true; Buffer.prototype.hexSlice, constructible = true; Buffer.prototype.hexWrite, constructible = true; Buffer.prototype.includes, constructible = true; Buffer.prototype.indexOf, constructible = true; Buffer.prototype.inspect, constructible = true; Buffer.prototype.lastIndexOf, constructible = true; Buffer.prototype.latin1Slice, constructible = true; Buffer.prototype.latin1Write, constructible = true; Buffer.prototype.readBigInt64BE, constructible = true; Buffer.prototype.readBigInt64LE, constructible = true; Buffer.prototype.readBigUInt64BE, constructible = true; Buffer.prototype.readBigUInt64LE, constructible = true; Buffer.prototype.readBigUint64BE, constructible = true; Buffer.prototype.readBigUint64LE, constructible = true; Buffer.prototype.readDoubleBE, constructible = true; Buffer.prototype.readDoubleLE, constructible = true; Buffer.prototype.readFloatBE, constructible = true; Buffer.prototype.readFloatLE, constructible = true; Buffer.prototype.readInt16BE, constructible = true; Buffer.prototype.readInt16LE, constructible = true; Buffer.prototype.readInt32BE, constructible = true; Buffer.prototype.readInt32LE, constructible = true; Buffer.prototype.readInt8, constructible = true; Buffer.prototype.readIntBE, constructible = true; Buffer.prototype.readIntLE, constructible = true; Buffer.prototype.readUInt16BE, constructible = true; Buffer.prototype.readUInt16LE, constructible = true; Buffer.prototype.readUInt32BE, constructible = true; Buffer.prototype.readUInt32LE, constructible = true; Buffer.prototype.readUInt8, constructible = true; Buffer.prototype.readUIntBE, constructible = true; Buffer.prototype.readUIntLE, constructible = true; Buffer.prototype.readUint16BE, constructible = true; Buffer.prototype.readUint16LE, constructible = true; Buffer.prototype.readUint32BE, constructible = true; Buffer.prototype.readUint32LE, constructible = true; Buffer.prototype.readUint8, constructible = true; Buffer.prototype.readUintBE, constructible = true; Buffer.prototype.readUintLE, constructible = true; Buffer.prototype.slice, constructible = true; Buffer.prototype.subarray, constructible = true; Buffer.prototype.swap16, constructible = true; Buffer.prototype.swap32, constructible = true; Buffer.prototype.swap64, constructible = true; Buffer.prototype.toJSON, constructible = true; Buffer.prototype.toLocaleString, constructible = true; Buffer.prototype.ucs2Slice, constructible = true; Buffer.prototype.ucs2Write, constructible = true; Buffer.prototype.utf8Slice, constructible = true; Buffer.prototype.utf8Write, constructible = true; Buffer.prototype.write, constructible = true; Buffer.prototype.writeBigInt64BE, constructible = true; Buffer.prototype.writeBigInt64LE, constructible = true; Buffer.prototype.writeBigUInt64BE, constructible = true; Buffer.prototype.writeBigUInt64LE, constructible = true; Buffer.prototype.writeBigUint64BE, constructible = true; Buffer.prototype.writeBigUint64LE, constructible = true; Buffer.prototype.writeDoubleBE, constructible = true; Buffer.prototype.writeDoubleLE, constructible = true; Buffer.prototype.writeFloatBE, constructible = true; Buffer.prototype.writeFloatLE, constructible = true; Buffer.prototype.writeInt16BE, constructible = true; Buffer.prototype.writeInt16LE, constructible = true; Buffer.prototype.writeInt32BE, constructible = true; Buffer.prototype.writeInt32LE, constructible = true; Buffer.prototype.writeInt8, constructible = true; Buffer.prototype.writeIntBE, constructible = true; Buffer.prototype.writeIntLE, constructible = true; Buffer.prototype.writeUInt16BE, constructible = true; Buffer.prototype.writeUInt16LE, constructible = true; Buffer.prototype.writeUInt32BE, constructible = true; Buffer.prototype.writeUInt32LE, constructible = true; Buffer.prototype.writeUInt8, constructible = true; Buffer.prototype.writeUIntBE, constructible = true; Buffer.prototype.writeUIntLE, constructible = true; Buffer.prototype.writeUint16BE, constructible = true; Buffer.prototype.writeUint16LE, constructible = true; Buffer.prototype.writeUint32BE, constructible = true; Buffer.prototype.writeUint32LE, constructible = true; Buffer.prototype.writeUint8, constructible = true; Buffer.prototype.writeUintBE, constructible = true; Buffer.prototype.writeUintLE, constructible = true; })] export native_args crate::object::native_module::callable_exports::buffer_prototype_method_thunk, 0)
         };
         // The shared method body reads its member's name from capture 0.
-        let captures = u32::from(*method != "toString");
+        let captures = u32::from(method != "toString");
         let method_closure = crate::closure::js_closure_alloc(method_ptr, captures);
         if method_closure.is_null() {
             continue;
@@ -196,7 +228,7 @@ pub(crate) fn install_buffer_prototype_members(proto: *mut ObjectHeader) {
         }
         let method_closure = scope.root_raw_mut_ptr(method_closure);
         method_closure.with_mut_ptr::<crate::closure::ClosureHeader, _>(|ptr| {
-            set_bound_native_closure_name(ptr, method)
+            set_bound_native_closure_metadata(ptr, method, length)
         });
         let key = scope.root_string_ptr(crate::string::js_string_from_bytes(
             method.as_ptr(),
@@ -205,10 +237,12 @@ pub(crate) fn install_buffer_prototype_members(proto: *mut ObjectHeader) {
         proto.with_mut_ptr(|proto: *mut ObjectHeader| {
             key.with_mut_ptr(|key| {
                 method_closure.with_mut_ptr(|method_closure: *mut crate::closure::ClosureHeader| {
-                    js_object_set_field_by_name(
+                    crate::object::define_builtin_data_property(
                         proto,
                         key,
                         crate::value::js_nanbox_pointer(method_closure as i64),
+                        method.to_string(),
+                        crate::object::PropertyAttrs::new(true, true, true),
                     )
                 })
             })

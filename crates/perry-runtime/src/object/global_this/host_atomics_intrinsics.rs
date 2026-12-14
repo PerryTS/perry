@@ -359,12 +359,14 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
     let function = scope.root_nanbox_u64(function_proto);
     completion(protected(|| {
         let namespace = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
-        let bits = crate::value::js_nanbox_pointer(
-            namespace.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-        )
-        .to_bits();
+        // Re-read per use: every allocation below can move the namespace.
+        let bits = || {
+            namespace.with_mut_ptr(|raw: *mut crate::object::ObjectHeader| {
+                crate::value::js_nanbox_pointer(raw as i64).to_bits()
+            })
+        };
         crate::object::prototype_chain::object_set_static_prototype(
-            (bits & crate::value::POINTER_MASK) as usize,
+            (bits() & crate::value::POINTER_MASK) as usize,
             object.get_nanbox_u64(),
         );
         for (name, info, length) in methods() {
@@ -375,7 +377,7 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
                 false,
                 function.get_nanbox_u64(),
             ));
-            define_data(bits, name, method.get_nanbox_u64(), true, false, true);
+            define_data(bits(), name, method.get_nanbox_u64(), true, false, true);
         }
         let tag =
             scope.root_string_ptr(crate::string::js_string_from_bytes(b"Atomics".as_ptr(), 7));
@@ -384,16 +386,18 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
         ));
         let descriptor = scope.root_raw_mut_ptr(crate::object::js_object_alloc_null_proto(0, 0));
         for (name, value) in [
-            ("value", JSValue::string_ptr(tag.get_raw_mut_ptr()).bits()),
+            (
+                "value",
+                tag.with_mut_ptr(|raw| JSValue::string_ptr(raw).bits()),
+            ),
             ("writable", crate::value::TAG_FALSE),
             ("enumerable", crate::value::TAG_FALSE),
             ("configurable", crate::value::TAG_TRUE),
         ] {
             define_data(
-                crate::value::js_nanbox_pointer(
-                    descriptor.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-                )
-                .to_bits(),
+                descriptor.with_mut_ptr(|raw: *mut crate::object::ObjectHeader| {
+                    crate::value::js_nanbox_pointer(raw as i64).to_bits()
+                }),
                 name,
                 value,
                 true,
@@ -401,13 +405,14 @@ pub extern "C" fn perry_host_atomics_namespace_new_v1(
                 true,
             );
         }
+        let descriptor_value = descriptor.with_mut_ptr(|raw: *mut crate::object::ObjectHeader| {
+            crate::value::js_nanbox_pointer(raw as i64)
+        });
         crate::object::js_object_define_property(
-            f64::from_bits(bits),
+            f64::from_bits(bits()),
             symbol.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(
-                descriptor.get_raw_mut_ptr::<crate::object::ObjectHeader>() as i64,
-            ),
+            descriptor_value,
         );
-        f64::from_bits(bits)
+        f64::from_bits(bits())
     }))
 }

@@ -74,14 +74,15 @@ pub(crate) fn to_bigint_not_typed_array(value: f64) -> f64 {
 
 /// Label of a value `ToBigInt` rejects, as in node's
 /// `Cannot convert <x> to a BigInt` TypeError text.
-fn unconvertible_label(value: f64) -> String {
+pub(crate) fn unconvertible_label(value: f64) -> String {
     let jsval = JSValue::from_bits(value.to_bits());
     if jsval.is_undefined() {
         "undefined".to_string()
     } else if jsval.is_null() {
         "null".to_string()
     } else if unsafe { crate::symbol::js_is_symbol(value) } != 0 {
-        "a Symbol value".to_string()
+        let text = unsafe { crate::symbol::js_symbol_to_string(value) };
+        unsafe { crate::exception::string_header_to_string(text as *const _) }
     } else {
         format!("{value}")
     }

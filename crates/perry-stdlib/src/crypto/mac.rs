@@ -235,10 +235,13 @@ mod openssl_backend {
         ) -> c_int;
     }
 
-    /// node's `ERR_OSSL_<LIB>_<REASON>` library prefix: the libraries node
-    /// names; any other (the provider library among them) adds none.
-    fn library_prefix(lib: c_int) -> &'static str {
-        match lib {
+    /// node's code for an OpenSSL error: `ERR_OSSL_<LIB>_<REASON>` for the
+    /// libraries node's `OSSL_ERROR_CODES_MAP` names (numbers from OpenSSL's
+    /// `err.h`), `ERR_OSSL_<REASON>` for any other (the provider library among
+    /// them), and `ERR_SSL_<REASON>` for the SSL library, which node never
+    /// gives an `OSSL_` prefix.
+    fn openssl_error_code(lib: c_int, reason: &str) -> String {
+        let lib = match lib {
             2 => "SYS_",
             3 => "BN_",
             4 => "RSA_",
@@ -253,17 +256,32 @@ mod openssl_backend {
             14 => "CONF_",
             15 => "CRYPTO_",
             16 => "EC_",
-            20 => "SSL_",
+            20 => return format!("ERR_SSL_{reason}"),
             32 => "BIO_",
             33 => "PKCS7_",
             34 => "X509V3_",
             35 => "PKCS12_",
             36 => "RAND_",
+            37 => "DSO_",
+            38 => "ENGINE_",
+            39 => "OCSP_",
+            40 => "UI_",
+            41 => "COMP_",
+            42 => "ECDSA_",
+            43 => "ECDH_",
+            44 => "OSSL_STORE_",
+            45 => "FIPS_",
             46 => "CMS_",
+            47 => "TS_",
             48 => "HMAC_",
+            50 => "CT_",
+            51 => "ASYNC_",
             52 => "KDF_",
+            53 => "SM2_",
+            128 => "USER_",
             _ => "",
-        }
+        };
+        format!("ERR_OSSL_{lib}{reason}")
     }
 
     /// Throw the oldest queued OpenSSL error as node does: an `Error` with
@@ -290,11 +308,7 @@ mod openssl_backend {
                 .to_ascii_uppercase()
                 .replace(' ', "_")
         };
-        let code = format!(
-            "ERR_OSSL_{}{}",
-            library_prefix(ffi::ERR_GET_LIB(error as _)),
-            reason
-        );
+        let code = openssl_error_code(ffi::ERR_GET_LIB(error as _), &reason);
         let scope = perry_runtime::gc::RuntimeHandleScope::new();
         let msg = js_string_from_bytes(message.as_ptr(), message.len() as u32);
         let err = perry_runtime::error::CoreError::error(msg).root(&scope);
@@ -306,6 +320,34 @@ mod openssl_backend {
             )
         };
         perry_runtime::exception::throw_core(err.error())
+    }
+
+    /// #15739: every library node's `OSSL_ERROR_CODES_MAP` names gets its
+    /// prefix; SSL and unmapped libraries follow node's two exceptions.
+    #[cfg(test)]
+    #[test]
+    fn openssl_error_codes_follow_node_map() {
+        for (lib, code) in [
+            (6, "ERR_OSSL_EVP_X"),
+            (37, "ERR_OSSL_DSO_X"),
+            (38, "ERR_OSSL_ENGINE_X"),
+            (39, "ERR_OSSL_OCSP_X"),
+            (40, "ERR_OSSL_UI_X"),
+            (41, "ERR_OSSL_COMP_X"),
+            (42, "ERR_OSSL_ECDSA_X"),
+            (43, "ERR_OSSL_ECDH_X"),
+            (44, "ERR_OSSL_OSSL_STORE_X"),
+            (45, "ERR_OSSL_FIPS_X"),
+            (47, "ERR_OSSL_TS_X"),
+            (50, "ERR_OSSL_CT_X"),
+            (51, "ERR_OSSL_ASYNC_X"),
+            (53, "ERR_OSSL_SM2_X"),
+            (128, "ERR_OSSL_USER_X"),
+            (20, "ERR_SSL_X"),
+            (57, "ERR_OSSL_X"),
+        ] {
+            assert_eq!(openssl_error_code(lib, "X"), code, "library {lib}");
+        }
     }
 
     /// An initialized `EVP_MAC_CTX`, freed on drop.

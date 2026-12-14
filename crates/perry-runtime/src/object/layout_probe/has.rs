@@ -67,9 +67,24 @@ unsafe fn probe_has_impl<const OWN_ONLY: bool>(obj_bits: u64, key_bits: u64) -> 
         None => return -1,
     };
     let dir = super::super::ordinary_dir_addr();
-    // The keyed read's own-slot arm, asked for presence.
-    if exact && computed::own_slot_holds(dir, payload as *const ObjectHeader, key) {
-        return 1;
+    // The keyed read's own-slot arm, asked for presence; a family record's
+    // own absence answers has-own (an exact key: the record lists every own
+    // key), and `in` walks on.
+    if exact {
+        let obj = payload as *const ObjectHeader;
+        match computed::own_slot_holds(dir, obj, key) {
+            computed::OwnSlot::Holds => return 1,
+            computed::OwnSlot::NoRecord
+                if crate::closure::shape::is_own_family_word((*obj).parent_class_id) =>
+            {
+                match super::own_store::family_own_presence(dir, obj, key, hash) {
+                    computed::Presence::Present => return 1,
+                    computed::Presence::Absent if OWN_ONLY => return 0,
+                    _ => {}
+                }
+            }
+            computed::OwnSlot::NoRecord | computed::OwnSlot::Unknown => {}
+        }
     }
     probe_has_walk_in::<OWN_ONLY>(dir, payload, key, hash, exact)
 }
@@ -136,6 +151,47 @@ unsafe fn family_walk<const OWN_ONLY: bool>(
         },
     };
     walk_past_function(dir, proto, key, hash, exact)
+}
+
+/// `key in obj` past an own absence that the family record of `obj_bits`
+/// (a function object on its own family word, [`own_store::family_own_presence`])
+/// proved for the resolved key `key` (hash `hash`): [`family_walk`]'s chain
+/// half, from the record's [[Prototype]], born or not yet. The answers of
+/// [`probe_has`]: 1 present, 0 absent, -1 the complete operation answers.
+///
+/// # Safety
+/// `obj_bits` a pointer above the handle floor; `key` and `hash` as
+/// `keyed_presence_key` resolved them.
+#[inline(always)]
+pub(crate) unsafe fn family_in_chain(obj_bits: u64, key: u64, hash: u64) -> i32 {
+    let dir = super::super::ordinary_dir_addr();
+    let cur = (obj_bits & POINTER_MASK) as usize as *const ObjectHeader;
+    let Some(c) = super::own_store::own_family_closure(cur) else {
+        return -1;
+    };
+    let proto = match super::own_store::family_prototype(dir, c) {
+        Some(proto) => proto,
+        None => match super::own_store::family_past_unborn(dir, c, key, hash) {
+            Some(super::own_store::Past::At(p)) => p,
+            Some(super::own_store::Past::End) => return 0,
+            None => return -1,
+        },
+    };
+    walk_past_function(dir, proto, key, hash, true)
+}
+
+/// [`computed::no_record_store_has`]: [`store_walk`] for an exact key.
+///
+/// # Safety
+/// As [`store_walk`].
+#[inline(always)]
+pub(super) unsafe fn store_has<const OWN_ONLY: bool>(
+    dir: *const u8,
+    cur: *const ObjectHeader,
+    key: u64,
+    hash: u64,
+) -> i32 {
+    store_walk::<OWN_ONLY>(dir, cur, key, hash, true)
 }
 
 /// [`family_walk`] off a family word: a compiled body's function object on

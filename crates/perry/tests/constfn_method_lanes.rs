@@ -19,6 +19,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/gc_verify.rs"]
+mod gc_verify;
+
 fn perry_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_perry"))
 }
@@ -43,6 +46,7 @@ fn compile(dir: &Path, source: &str, constfn: Option<&str>) -> (PathBuf, String)
     let mut cmd = Command::new(perry_bin());
     clean(&mut cmd)
         .current_dir(dir)
+        .envs(gc_verify::COMPILE_ENV)
         .env("PERRY_NO_CACHE", "1")
         .env("PERRY_SAVE_LL", &ll_dir);
     if let Some(value) = constfn {
@@ -72,8 +76,16 @@ fn run(exe: &Path, envs: &[(&str, &str)]) -> (String, String) {
     for &(k, v) in envs {
         cmd.env(k, v);
     }
+    // A run that asks for the verifier must show it ran.
+    let verified = envs.contains(&gc_verify::COMPILE_ENV[0]);
+    if verified {
+        cmd.envs(gc_verify::RUN_ENV);
+    }
     let out = cmd.output().expect("run");
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    if verified {
+        gc_verify::assert_verified(&stderr, &format!("{envs:?}"));
+    }
     assert!(
         out.status.success(),
         "run failed: {:?}\n{stderr}",
@@ -431,7 +443,14 @@ fn object_create_values_call_the_prototype_body_directly_and_a_wrong_candidate_m
     let dir = tempfile::tempdir().unwrap();
     let (exe, ll) = compile(dir.path(), OBJECT_CREATE, None);
     for name in ["local", "modconst", "wrong", "replaced"] {
-        let ir = function_ir(&ll, &format!("@perry_fn_main_ts__{name}("));
+        // A typed function's body is its `$sig` clone (P2 typed functions,
+        // d08e52eaa8); the plain symbol is then only the boxed entry.
+        let typed = format!("@perry_fn_main_ts__{name}$sig(");
+        let ir = if ll.contains(&typed) {
+            function_ir(&ll, &typed)
+        } else {
+            function_ir(&ll, &format!("@perry_fn_main_ts__{name}("))
+        };
         assert!(
             !ir.iter().any(|l| l.starts_with("msite.static_hit")),
             "{name}: an Object.create receiver must not compare PROTO's own shape"

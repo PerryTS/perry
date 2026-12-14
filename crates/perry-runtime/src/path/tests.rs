@@ -208,6 +208,17 @@ fn matches_glob_answers_like_minimatch() {
         (false, "a", "@(?(a)|b)", true),
         (false, "c", "@(?(a)|b)c", true),
         (false, "", "*(?(a)|b)", true),
+        (false, "x(@(a)", "?(@(a)", true),
+        (false, "xa", "?(@(a)", false),
+        (false, "?(@()", "?(@()", true),
+        (false, "+(@(a|b)", "+(@(a|b)", true),
+        (false, "a", "!(a)@()", false),
+        (false, "b", "!(a)@()", false),
+        (false, "", "!(a)@()", false),
+        (false, ")", "!()@()", false),
+        (false, "bc", "!(a)@()c", true),
+        (false, "q.x", "!(a)@(?x)", false),
+        (false, "\u{1F600}", "[\u{1F600}-x]", false),
     ] {
         let (subject_ptr, pattern_ptr) = (string_to_js(subject), string_to_js(pattern));
         let got = if win32 {
@@ -240,6 +251,21 @@ fn matches_glob_answers_like_minimatch() {
         js_path_posix_matches_glob(string_to_js(&unclosed), string_to_js(&unclosed)),
         1
     );
+    // Extglobs that adopt their whole arm flatten into one group, however deep.
+    for (kind, depth) in [
+        ("@(", 127),
+        ("@(", 128),
+        ("@(", 999),
+        ("+(", 999),
+        ("*(", 999),
+    ] {
+        let deep = format!("{}a{}", kind.repeat(depth), ")".repeat(depth));
+        assert_eq!(
+            js_path_posix_matches_glob(string_to_js("a"), string_to_js(&deep)),
+            1,
+            "{kind} x{depth}"
+        );
+    }
     // A range past f64's maximum expands to `Infinity`, as JavaScript prints it.
     let nines = "9".repeat(310);
     assert_eq!(

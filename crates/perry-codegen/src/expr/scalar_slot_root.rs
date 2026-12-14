@@ -71,7 +71,7 @@ use super::*;
 
 use perry_hir::Expr;
 
-use crate::types::{I32, PTR};
+use crate::types::{DOUBLE, I32, PTR};
 
 /// Root the scalar-replacement alloca `slot` against the value expression
 /// that was just stored into it.
@@ -165,4 +165,46 @@ pub(crate) fn root_entry_alloca(ctx: &mut FnCtx<'_>, slot: &str) {
             &[(I32, &idx.to_string()), (PTR, slot)],
         );
     }
+}
+
+/// A function-lifetime entry alloca seeded to `undefined` and bound as a
+/// root, per the contract of [`root_entry_alloca`].
+pub(crate) fn rooted_entry_slot(ctx: &mut FnCtx<'_>) -> String {
+    let slot = ctx.func.alloca_entry(DOUBLE);
+    let undefined = crate::nanbox::double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    ctx.func.entry_allocas_push_store(DOUBLE, &undefined, &slot);
+    root_entry_alloca(ctx, &slot);
+    slot
+}
+
+/// `js_numeric_step` of an already-coerced `++`/`--` operand. A postfix
+/// result is that operand, a BigInt pointer for a BigInt operand, and it stays
+/// live across the step: `js_numeric_step` allocates the stepped BigInt and
+/// roots only its own copy of the operand (`perry-runtime`
+/// `value/dynamic_arith.rs`), so a collection there moves the BigInt the
+/// caller's register still names (#15566). With `keep_old` the operand is held
+/// in a function-lifetime root across the call and reloaded; a temporary root
+/// could be reused before the reloaded value escapes the lowering. The slot
+/// keeps the last old value alive until the frame returns. Returns
+/// `(old, new)`, `old` being the value to use after the step.
+pub(crate) fn numeric_step_keeping_old(
+    ctx: &mut FnCtx<'_>,
+    old_num: &str,
+    step: &str,
+    keep_old: bool,
+) -> (String, String) {
+    let root = keep_old.then(|| {
+        let root = rooted_entry_slot(ctx);
+        // GC_STORE_AUDIT(STACK): a function-lifetime root alloca.
+        ctx.block().store(DOUBLE, old_num, &root);
+        root
+    });
+    let new = ctx
+        .block()
+        .call(DOUBLE, "js_numeric_step", &[(DOUBLE, old_num), (I32, step)]);
+    let old = match &root {
+        Some(root) => ctx.block().load(DOUBLE, root),
+        None => old_num.to_string(),
+    };
+    (old, new)
 }

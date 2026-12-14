@@ -179,6 +179,7 @@ pub(super) fn try_url_date_weakref_instance(
                         args,
                         type_args: vec![],
                         byte_offset: crate::lower::call_token(call),
+                        callee_text: None,
                     }));
                 }
                 cached_recv = Some(recv_expr);

@@ -1634,16 +1634,7 @@ fn dynamic_import_fallback_promise(spec: f64, options: f64, deferred_note: Optio
     // programs without them keep per-module stripping.
     crate::object::js_nm_enable_install_all();
     crate::node_submodules::js_node_submod_enable_install_all();
-    // `import()` performs ToString on the specifier: a string resolves
-    // directly, any other value participates via its string form.
-    let jv = JSValue::from_bits(spec.to_bits());
-    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-    let spec_str = match unsafe { crate::string::js_string_key_bytes(jv, &mut sso) } {
-        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-        None => unsafe {
-            crate::exception::string_header_to_string(crate::value::js_jsvalue_to_string(spec))
-        },
-    };
+    let spec_str = dynamic_import_specifier_string(spec);
     let attributes = match data_import::check_options(options.get_nanbox_f64()) {
         Ok(attributes) => attributes,
         Err(reason) => {
@@ -1678,6 +1669,26 @@ fn dynamic_import_fallback_promise(spec: f64, options: f64, deferred_note: Optio
         let promise = crate::promise::js_promise_resolved(namespace);
         return js_nanbox_pointer(promise as i64);
     }
+    dynamic_import_not_found_promise(&spec_str, deferred_note)
+}
+
+/// `import()` performs ToString on the specifier: a string resolves
+/// directly, any other value participates via its string form.
+fn dynamic_import_specifier_string(spec: f64) -> String {
+    let jv = JSValue::from_bits(spec.to_bits());
+    let mut sso = [0u8; crate::value::SHORT_STRING_MAX_LEN];
+    match unsafe { crate::string::js_string_key_bytes(jv, &mut sso) } {
+        Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+        None => unsafe {
+            crate::exception::string_header_to_string(crate::value::js_jsvalue_to_string(spec))
+        },
+    }
+}
+
+/// The promise of an `import()` that names no module this native build can
+/// load: rejected with `ERR_MODULE_NOT_FOUND`. Loads nothing and arms no
+/// builtin install, so a caller that cannot name a builtin links none.
+fn dynamic_import_not_found_promise(spec_str: &str, deferred_note: Option<String>) -> f64 {
     // #10105: this is an AOT boundary, even when the package exists on disk.
     // Keep the conventional error code for optional-dependency handlers, but
     // give callers that surface error.message an actionable explanation. Do
@@ -1693,7 +1704,7 @@ fn dynamic_import_fallback_promise(spec: f64, options: f64, deferred_note: Optio
     // reason — the native build ships no runtime transform and Bun.plugin
     // loader hooks are inert — so name that on top of the AOT explanation
     // rather than instead of it.
-    let path = spec_str.split(['?', '#']).next().unwrap_or(&spec_str);
+    let path = spec_str.split(['?', '#']).next().unwrap_or(spec_str);
     if path.ends_with(".tsx") || path.ends_with(".jsx") {
         message.push_str(&format!(
             "; '{spec_str}' needs a runtime transform for this file type that the native build does not include (Bun.plugin loader hooks are inert)"
@@ -1773,6 +1784,23 @@ pub extern "C" fn js_module_dynamic_import_fallback(spec: f64, options: f64) -> 
 #[used(compiler)]
 static KEEP_JS_MODULE_DYNAMIC_IMPORT_FALLBACK: extern "C" fn(f64, f64) -> f64 =
     js_module_dynamic_import_fallback;
+
+/// Codegen entry for the no-match arm of an `import()` whose specifier is a
+/// string literal that resolved to a compiled module, in a program that
+/// registers no loader hooks (R3). Without a hook the arm is reached only if
+/// the literal does not name its compiled target, so it can name no builtin:
+/// the promise rejects with `ERR_MODULE_NOT_FOUND`, and no builtin module is
+/// installed or linked through this site.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_module_dynamic_import_not_found(spec: f64) -> f64 {
+    dynamic_import_not_found_promise(&dynamic_import_specifier_string(spec), None)
+}
+
+/// Keepalive anchor (same pattern as the ambient-require anchors above).
+#[cfg(feature = "keepalive-anchors")]
+#[used(compiler)]
+static KEEP_JS_MODULE_DYNAMIC_IMPORT_NOT_FOUND: extern "C" fn(f64) -> f64 =
+    js_module_dynamic_import_not_found;
 
 /// Codegen entry for #5230 *deferred* dynamic-import sites (runtime-computed
 /// specifier under the default non-strict policy). Same builtin-or-reject

@@ -45,7 +45,7 @@ thread_local! {
     static ACTION_CALLBACKS: RefCell<Vec<(usize, f64)>> = RefCell::new(Vec::new());
 }
 
-pub(crate) fn scan_ios_menu_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_menu_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     MENUS.with(|menus| {
         for item in menus.borrow_mut().iter_mut().flatten() {
             if let MenuItemEntry::Item { callback, .. } = item {

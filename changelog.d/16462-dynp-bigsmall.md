@@ -1,0 +1,1 @@
+perf(runtime): BigInt operations on values that fit one 64-bit limb run on i64 instead of converting through num_bigint: `x + 1000n` 3653 -> 554 Ir, `x * y` 3595 -> 487, `x < y` 2793 -> 503, `BigInt(i)` 1054 -> 132; Effect's workload -8.3% instructions. BigInt(symbol) names the symbol in its TypeError, as Node does.

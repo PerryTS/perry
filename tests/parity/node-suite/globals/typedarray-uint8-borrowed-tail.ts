@@ -62,6 +62,8 @@ function inspectReceiver(label, receiver) {
   describeValue(label + " reduceRight", invoke("reduceRight", receiver, reduceLog, ""));
   describeValue(label + " reduceRight no-init", invoke("reduceRight", receiver, reduceNoInitial));
   describeValue(label + " with", invoke("with", receiver, 1, 9));
+  describeValue(label + " toReversed", invoke("toReversed", receiver));
+  describeValue(label + " toSorted", invoke("toSorted", receiver, (a, b) => b - a));
 }
 
 describeValue("lastIndexOf bind length", Int16Array.prototype.lastIndexOf.bind(new Uint8Array([1])).length);

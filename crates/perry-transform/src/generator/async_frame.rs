@@ -353,6 +353,7 @@ mod tests {
             args: vec![],
             type_args: vec![],
             byte_offset: 0,
+            callee_text: None,
         })];
         m
     }
@@ -490,6 +491,7 @@ mod tests {
                         args: vec![],
                         type_args: vec![],
                         byte_offset: 0,
+                        callee_text: None,
                     }));
                 }
                 2 => m.functions[0].is_strict = false,

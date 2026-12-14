@@ -232,6 +232,7 @@ fn escape_kinds_are_discriminated() {
             args: vec![Expr::LocalGet(2)],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
     ];
     let session = Session::start();
@@ -717,6 +718,7 @@ fn only_the_return_position_is_marked_served() {
             args: vec![new_c()],
             type_args: Vec::new(),
             byte_offset: 0,
+            callee_text: None,
         }),
         0,
     )];

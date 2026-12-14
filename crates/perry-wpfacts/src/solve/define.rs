@@ -350,7 +350,7 @@ impl Model {
             if strs & !crate::model::STRS_RUN < crate::model::STRS_SET0 {
                 return None;
             }
-            atoms = self.str_atoms(strs).to_vec();
+            atoms = self.flat_atoms(strs);
             if atoms.iter().any(|&a| self.atom_is_mark(a)) {
                 return None;
             }
@@ -701,6 +701,7 @@ impl Model {
             site,
             region,
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, Some(origin), u32::MAX);
         self.cons(callee, Cons::Call { call });
@@ -733,6 +734,7 @@ impl Model {
             site: call,
             region: self.thrown,
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, None, u32::MAX);
         self.cons(callee, Cons::Call { call });
@@ -761,6 +763,7 @@ impl Model {
             site: call,
             region: self.thrown,
             fwd_of: None,
+            top_recv: false,
         });
         self.why_mint(call, Some(g), u32::MAX);
         self.cons(d.get, Cons::Call { call });
@@ -774,7 +777,7 @@ impl Model {
     /// `global_def_nav_read`); any other node: `None`, a computed key. The
     /// node only grows: a later non-constant makes the define computed
     /// (`define_computed_key` runs again), the named writes kept beside it.
-    fn exact_global_keys(&self, k: NodeId) -> Option<Vec<Atom>> {
+    fn exact_global_keys(&mut self, k: NodeId) -> Option<Vec<Atom>> {
         let atoms = self.const_str_keys(k)?;
         let named = |a: &Atom| {
             let n = &self.atoms[*a as usize];
@@ -785,7 +788,7 @@ impl Model {
 
     /// The keys key node `k` may be when it holds only String constants,
     /// finitely many (`Node::strs`, exact: `STRS_K` is unbounded); else `None`.
-    pub(super) fn const_str_keys(&self, k: NodeId) -> Option<Vec<Atom>> {
+    pub(super) fn const_str_keys(&mut self, k: NodeId) -> Option<Vec<Atom>> {
         let kn = &self.nodes[k as usize];
         if !kn.pts.is_empty() || kn.prim != prim::STR {
             return None;
@@ -796,11 +799,13 @@ impl Model {
         // A solver spelling (a prefix, suffix, infix or exclusion entry,
         // the any-String entry of a reflective key among them) is no
         // constant: it names the keys of its shape, not itself.
-        let atoms = self.str_atoms(kn.strs);
+        // A span is its members, each a constant (listed, R-SUBSTR-SPAN).
+        let strs = kn.strs;
+        let atoms = self.flat_atoms(strs);
         if atoms.iter().any(|&a| self.atom_is_mark(a)) {
             return None;
         }
-        Some(atoms.to_vec())
+        Some(atoms)
     }
 
     /// E5 exact key set (`Cons::DefineAnyKey` whose key is one of finitely
@@ -830,6 +835,7 @@ impl Model {
                     site: call,
                     region: self.thrown,
                     fwd_of: None,
+                    top_recv: false,
                 });
                 self.why_mint(call, Some(g), u32::MAX);
                 self.cons(d.get, Cons::Call { call });
