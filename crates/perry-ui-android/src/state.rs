@@ -14,8 +14,8 @@ static OPS: NativeOps = NativeOps {
         widgets::add_child_at(h, c, i as i64);
     },
     remove_child: widgets::remove_child,
-    closure_ptr: |closure| closure.to_bits() as *const u8,
-    child_handle: |child| child.to_bits() as i64,
+    closure_ptr: reactive::nanboxed_closure_ptr,
+    child_handle: reactive::nanboxed_child_handle,
     defer_foreach: None,
     textfield: TextfieldSync {
         suppress: false,
