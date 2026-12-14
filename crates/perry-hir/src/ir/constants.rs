@@ -472,12 +472,15 @@ pub fn current_module_has_allow_dynamic_at(byte_offset: u32) -> bool {
 }
 
 /// The npm package that owns a source file: the segment(s) after the
-/// rightmost `node_modules/` (scope-aware: `@scope/pkg`). `None` for a file
+/// rightmost `node_modules` path component (scope-aware: `@scope/pkg`). `None` for a file
 /// outside `node_modules/` or a malformed segment. Either path separator is
 /// accepted, since a Windows path keeps its backslashes.
 pub fn package_name_for_source_path(source_path: &str) -> Option<String> {
     let normalized = source_path.replace('\\', "/");
-    let idx = normalized.rfind("node_modules/")?;
+    let idx = normalized
+        .rmatch_indices("node_modules/")
+        .map(|(i, _)| i)
+        .find(|&i| i == 0 || normalized.as_bytes()[i - 1] == b'/')?;
     let after = &normalized[idx + "node_modules/".len()..];
     if let Some(stripped) = after.strip_prefix('@') {
         let mut parts = stripped.splitn(3, '/');
@@ -524,6 +527,11 @@ mod package_name_tests {
         assert_eq!(name("/repo/src/main.ts"), None);
         assert_eq!(name("/repo/node_modules/@/foo/index.js"), None);
         assert_eq!(name("/repo/node_modules/"), None);
+        assert_eq!(
+            name("/repo/node_modules/real/my_node_modules/fake/x.js"),
+            some("real")
+        );
+        assert_eq!(name("/repo/my_node_modules/fake/x.js"), None);
     }
 }
 
