@@ -814,6 +814,7 @@ impl<'a> Gen<'a> {
             proto: None,
             captures: Vec::new(),
             forwards_super: false,
+            at_most_once: None,
             parent: NO_FN,
             forwarded: c.closed.is_none(),
             ret_param: None,

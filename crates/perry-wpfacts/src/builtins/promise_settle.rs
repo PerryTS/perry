@@ -85,6 +85,7 @@ fn settle_fn(m: &mut Model, name: &str, dst: NodeId, plain: bool) -> (Tok, NodeI
         proto: None,
         captures: Vec::new(),
         forwards_super: false,
+        at_most_once: None,
         parent: NO_FN,
         forwarded: false,
         ret_param: None,

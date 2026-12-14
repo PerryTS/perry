@@ -108,6 +108,11 @@ impl<'a> Gen<'a> {
     ) {
         let saved = (self.order_ok, self.loop_depth);
         (self.order_ok, self.loop_depth) = (false, 0);
+        // Rule ONCE: this body's own at-most-once fact.
+        let amo_saved = std::mem::replace(
+            &mut self.at_most_once_pos,
+            self.m.funcs[fxi as usize].at_most_once.is_some(),
+        );
         let list_saved = self.list_enter_body();
         #[cfg(test)]
         let packet_prior = self.m.packet_body(fxi);
@@ -131,6 +136,7 @@ impl<'a> Gen<'a> {
             self.m.packet_end(packet_prior, true);
         }
         (self.order_ok, self.loop_depth) = saved;
+        self.at_most_once_pos = amo_saved;
         self.list_body = list_saved;
     }
 

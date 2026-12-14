@@ -62,21 +62,30 @@ impl<'a> Gen<'a> {
             } => {
                 let cv = self.class_value(mi, template);
                 // Rule C (DECISIONS 251): one template, one class object per
-                // evaluation.
+                // evaluation. Rule ONCE: an expression whose first evaluation
+                // is the shared class, evaluated at most once (at loop depth
+                // 0 of an at-most-once body), has only that evaluation.
+                let once = shared_first_evaluation.is_some()
+                    && self.at_most_once_pos
+                    && self.loop_depth == 0;
                 let publish = |g: &mut Self| {
                     if let Some(tm) = g.resolve_class_name(mi, template) {
                         g.m.tmpls[tm as usize].per_evaluation = true;
                     }
                 };
                 #[cfg(test)]
-                self.packet_class_effect(
-                    mi,
-                    template,
-                    crate::summary::packet::ClassAction::PerEvaluation,
-                    publish,
-                );
+                if !once {
+                    self.packet_class_effect(
+                        mi,
+                        template,
+                        crate::summary::packet::ClassAction::PerEvaluation,
+                        publish,
+                    );
+                }
                 #[cfg(not(test))]
-                publish(self);
+                if !once {
+                    publish(self);
+                }
                 if let Some(id) = evaluation_owner {
                     // The class's self binding gets the class before its
                     // statics run. A binding the HIR made a cell (codegen's
