@@ -652,6 +652,14 @@ impl Model {
                 | Cons::NotUndefined { dst }
                 // The gate of an own-only read runs where the read does.
                 | Cons::OwnGate { dst, .. } => Some(dst),
+                // Rule R-OBS-IN: `k in o` answers from what `o` holds (a
+                // read, ECMA-262 13.10.1, 7.3.12 HasProperty), and a test on
+                // it gates the arm it selects (DEADARM). The shared body
+                // answers on the tokens every call passes, so its arms open
+                // where some run's do and its reads stay a superset of every
+                // run's. The chain walk (a Proxy `has` trap) is an effect and
+                // stays with the runs (`apply_loads`).
+                Cons::HasProp { dst, .. } if dst != NO_NODE => Some(dst),
                 // Two outputs: both must be observation nodes.
                 Cons::Plus { str, num, .. } => {
                     return !(self.nodes[str as usize].obs && self.nodes[num as usize].obs);
