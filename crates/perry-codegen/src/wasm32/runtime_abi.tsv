@@ -5539,13 +5539,13 @@ perry_ios_get_connected_scene	i64
 perry_is_running_microtasks_v1	bool	
 perry_key_content_hash	i64	ptr
 perry_layout_index_probe	i32s	ptr,ptr
-perry_life_birth	void	i64,i64,i64
-perry_life_catch	void	i64
+perry_life_birth	void	i64,i64,i64,usize
+perry_life_catch	void	i64,usize
 perry_life_depth	i64	
-perry_life_enter	void	i64
-perry_life_iter	void	i64
-perry_life_loop	void	i64
-perry_life_return	void	
+perry_life_enter	void	i64,usize
+perry_life_iter	void	i64,usize
+perry_life_loop	void	i64,usize
+perry_life_return	void	usize
 perry_life_turn	void	
 perry_macos_bundle_chdir	void	
 perry_media_create_player	i64	i64

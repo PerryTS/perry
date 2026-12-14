@@ -67,6 +67,8 @@ mod walk;
 mod tests;
 #[cfg(test)]
 mod tests_alloc_fast;
+#[cfg(all(test, perry_gc_instruments))]
+mod tests_alloc_sample;
 #[cfg(test)]
 mod tests_batch_unregister;
 #[cfg(test)]
