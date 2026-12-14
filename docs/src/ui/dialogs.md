@@ -100,9 +100,9 @@ keep the handle around and call `sheetDismiss(handle)`:
 |--------|-------|-----|---------|-------|-----|
 | File Open | NSOpenPanel | UIDocumentPicker | IFileOpenDialog | GtkFileChooserDialog | `<input type="file">` |
 | File Save | NSSavePanel | — | IFileSaveDialog | GtkFileChooserDialog | `prompt()` for a name |
-| Folder | NSOpenPanel | — | IFileOpenDialog | GtkFileChooserDialog | — |
-| Alert | NSAlert | UIAlertController | MessageBoxW | MessageDialog | `alert()` |
-| Sheet | NSSheet | Modal VC | Modal Dialog | Modal Window | Modal div |
+| Folder | NSOpenPanel | — | IFileOpenDialog | GtkFileChooserDialog | `<input type="file" webkitdirectory>` |
+| Alert | NSAlert | UIAlertController | MessageBoxW | MessageDialog | `<dialog>` |
+| Sheet | NSSheet | Modal VC | Modal Dialog | Modal Window | `<dialog>` |
 
 ## Complete Example: minimal text editor
 

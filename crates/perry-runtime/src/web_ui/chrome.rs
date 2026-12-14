@@ -129,10 +129,11 @@ pub extern "C" fn perry_ui_menu_add_item_with_shortcut(
     callback: f64,
 ) {
     let (title, shortcut) = (copy(title), copy(shortcut));
-    on_click(menu_item(menu, &title), callback);
+    let item = menu_item(menu, &title);
+    on_click(item, callback);
     let (key, modifiers) = parse_shortcut(&String::from_utf8_lossy(&shortcut));
     if !key.is_empty() {
-        events::shortcut(key.as_bytes(), modifiers, callback);
+        events::shortcut(key.as_bytes(), modifiers, callback, item);
     }
 }
 

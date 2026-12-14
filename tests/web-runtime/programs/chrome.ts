@@ -7,7 +7,7 @@ import {
     sheetCreate, sheetPresent, sheetDismiss,
     textfieldSetString, textfieldGetString,
     routerNavigate, routerOnChange, routerCurrentPath,
-    onActivate, onTerminate, appSetTimer,
+    onActivate, onTerminate, appSetTimer, clipboardRead, clipboardWrite,
 } from "perry/ui"
 
 onActivate(() => console.log("activate"))
@@ -16,7 +16,10 @@ routerOnChange((path: string) => console.log("route=" + path))
 
 const bar = menuBarCreate()
 const file = menuCreate()
-menuAddItem(file, "stale", () => console.log("stale"))
+menuAddItemWithShortcut(file, "stale", "s", () => console.log("stale"))
+const old = menuCreate()
+menuAddItemWithShortcut(old, "old", "k", () => console.log("old"))
+menuAddSubmenu(file, "Old", old)
 menuClear(file)
 menuAddItemWithShortcut(file, "Save", "s", () => console.log("menu save"))
 menuAddSeparator(file)
@@ -73,6 +76,8 @@ App({
         Button("data", () => openFileDialogData("text/plain", (name, url) => console.log(`data=[${name}|${url}]`))),
         Button("folder", () => openFolderDialog(path => console.log(`folder=[${path}]`))),
         Button("save", () => saveFileDialog(path => console.log(`save=[${path}]`), "untitled", "txt")),
+        Button("copy", () => clipboardWrite("kept")),
+        Button("paste", () => console.log("pasted=" + clipboardRead())),
         Button("navigate", () => routerNavigate("/next?q=1")),
         Button("path", () => console.log("path=" + routerCurrentPath())),
         Link("about", "/about"),

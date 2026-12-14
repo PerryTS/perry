@@ -5,6 +5,14 @@ import { describe, test } from "node:test";
 import { join } from "node:path";
 import { compile, dispose, eachEngine, example, program, until, workspace } from "./harness.mjs";
 
+// A clipboard that answers as the system's does: every engine refuses a read without a gesture.
+const systemClipboard = () => {
+    let text = "";
+    const clipboard = { writeText: async value => { text = value; }, readText: async () => text };
+    Object.defineProperty(navigator, "clipboard", { value: clipboard });
+    navigator.permissions.query = async () => ({ state: "granted" });
+};
+
 describe("menus, windows, dialogs, lifecycle and router", () => {
     const root = workspace();
     const chrome = compile(root, program("chrome.ts"));
@@ -20,8 +28,8 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
     ].map(([name, text]) => [name, text, compile(root, example(name), { out: name.replaceAll("/", "_").slice(0, -3) })]);
 
     eachEngine(({ open }) => {
-        async function start(t) {
-            const { page } = await open(t, chrome);
+        async function start(t, options) {
+            const { page } = await open(t, chrome, options);
             const button = name => page.getByRole("button", { name, exact: true });
             await button("fill").waitFor();
             let seen = page.printed().length;
@@ -50,6 +58,8 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
             await printed("menu deep\n");
             await exact("Deep").waitFor({ state: "hidden" });
 
+            // Neither cleared item, nor the one in the cleared submenu, answers its shortcut.
+            await page.keyboard.press("ControlOrMeta+k");
             await page.keyboard.press("ControlOrMeta+s");
             await printed("menu save\n");
 
@@ -147,15 +157,40 @@ describe("menus, windows, dialogs, lifecycle and router", () => {
             await until(() => String(page.printed().endsWith("terminate\n")), "true");
         });
 
+        test("a refused clipboard read is undefined", async t => {
+            const init = () => Object.defineProperty(navigator, "clipboard", {
+                value: { writeText: async () => {}, readText: async () => { throw new Error("refused"); } },
+            });
+            const { button, printed } = await start(t, { init });
+            await button("copy").click();
+            await button("paste").click();
+            await printed("pasted=undefined\n");
+        });
+
+        test("onTerminate runs after a callback suspended at pagehide", async t => {
+            const init = () => Object.defineProperty(navigator, "clipboard", {
+                value: { readText: () => new Promise(resolve => { window.answer = resolve; }) },
+            });
+            const { page, button } = await start(t, { init });
+            await button("paste").click();
+            await page.waitForFunction(() => window.answer);
+            await page.evaluate(() => {
+                dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+                window.answer("late");
+            });
+            await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+            await until(() => String(page.printed().endsWith("pasted=late\nterminate\n")), "true");
+        });
+
         for (const [name, text, bundle] of examples) {
             test(`documented example ${name}`, async t => {
-                const { page } = await open(t, bundle);
+                const { page } = await open(t, bundle, { init: systemClipboard });
                 await page.getByText(text, { exact: true }).first().waitFor();
             });
         }
 
         test("documented events clipboard", async t => {
-            const { page } = await open(t, examples[7][2]);
+            const { page } = await open(t, examples[7][2], { init: systemClipboard });
             await page.getByText("Last event: clipboard length: 17", { exact: true }).waitFor();
         });
 

@@ -259,6 +259,14 @@ pub(crate) fn attach(id: i32, handle: i64) {
     });
 }
 
+/// Drops listeners that have fired for the last time, and the callbacks only they held.
+fn release(done: impl Fn(i32, Control) -> bool) {
+    with_registry_mut(|ui| {
+        ui.controls.retain(|&id, (control, _)| !done(id, *control));
+        ui.prune();
+    });
+}
+
 fn lookup(id: i32) -> Option<(Control, f64)> {
     with_registry(|ui| ui.controls.get(&id).map(|(kind, slot)| (*kind, slot.get())))
 }
@@ -268,6 +276,7 @@ pub extern "C" fn perry_web_callback_invoke(id: i32) -> i32 {
     match lookup(id) {
         Some((Control::Button, callback)) => invoke(callback, None),
         Some((Control::Choice { dialog, index }, callback)) => {
+            release(|_, c| matches!(c, Control::Choice { dialog: closed, .. } if closed == dialog));
             crate::web_ui::chrome::choose(dialog, index, callback)
         }
         _ => return 0,
@@ -324,6 +333,8 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
             return 1;
         }
         Control::File { data } => {
+            // `on_file` roots the callback before it can collect.
+            release(|other, _| other == id);
             crate::web_ui::app::on_file(callback, typed, data);
             return 1;
         }

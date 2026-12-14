@@ -96,7 +96,7 @@ It also implements [events](events.md) and the clipboard:
   `isKeyDown` and `currentModifiers`. Focus is logical and only routes keys.
 - `clipboardWrite` and `clipboardRead`. The read waits for the browser. A read
   refused for lack of a user gesture or permission (WebKit refuses reads from
-  event callbacks) returns what the page last wrote, or `undefined`.
+  event callbacks) returns `undefined`, as a native read without text does.
 
 It also implements menus, windows, [dialogs](dialogs.md), the app lifecycle
 and the router, with the shared semantics where `--target web` differs:
@@ -169,7 +169,7 @@ listed below the table, and `perry_dom_get_property`, return a value:
 | `perry_dom_animate(node, name, from, to, seconds)` | Transitions a style from its current value, or `from` when unset. |
 | `perry_dom_scroll_into_view(node)`, `perry_dom_toast(text)` | Scrolls to an element; queues a toast. |
 | `perry_dom_on(node, event, listener)` | Adds a pointer, submit or focus listener. |
-| `perry_dom_on_shortcut(key, modifiers, listener)` | Listens for one key combination on the document. |
+| `perry_dom_on_shortcut(key, modifiers, listener, node)` | Listens for one key combination on the document; silent once `node`, a menu item, is cleared. |
 | `perry_dom_on_keys(listener)` | Passes every key event of the document as text. |
 | `perry_dom_focus(node, focus)` | Focuses or blurs; node 0 blurs the focused element. |
 | `perry_dom_clipboard_write(text)` | Writes the clipboard. |

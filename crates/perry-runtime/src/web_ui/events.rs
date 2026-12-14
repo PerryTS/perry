@@ -14,7 +14,14 @@ use self::sink::*;
 unsafe extern "C" {
     fn perry_dom_on(node: i32, event: i32, listener: i32);
     /// `modifiers` are Perry's bits; 1 is Cmd on Apple platforms and Ctrl elsewhere.
-    fn perry_dom_on_shortcut(key: *const u8, key_len: usize, modifiers: i32, listener: i32);
+    /// A menu item's `node` silences the listener once cleared; 0 is none.
+    fn perry_dom_on_shortcut(
+        key: *const u8,
+        key_len: usize,
+        modifiers: i32,
+        listener: i32,
+        node: i32,
+    );
     fn perry_dom_on_keys(listener: i32);
     /// 0 blurs the node, or whatever has focus when the node is 0.
     fn perry_dom_focus(node: i32, focus: i32);
@@ -127,14 +134,15 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
 pub extern "C" fn perry_ui_add_keyboard_shortcut(key: i64, modifiers: f64, callback: f64) {
     let scope = gc::RuntimeHandleScope::new();
     let key = scope.root_string_ptr(key as *const StringHeader);
-    with_text(&key, |key| shortcut(key, modifiers as i32, callback));
+    with_text(&key, |key| shortcut(key, modifiers as i32, callback, 0));
 }
 
 /// `key` must not point into the guest heap across a collection.
-pub(super) fn shortcut(key: &[u8], modifiers: i32, callback: f64) {
+pub(super) fn shortcut(key: &[u8], modifiers: i32, callback: f64, node: i64) {
     let listener = web_state::retain(callback, Control::Button);
     if listener != 0 {
-        unsafe { perry_dom_on_shortcut(key.as_ptr(), key.len(), modifiers, listener) }
+        let node = node as i32;
+        unsafe { perry_dom_on_shortcut(key.as_ptr(), key.len(), modifiers, listener, node) }
     }
 }
 
@@ -337,7 +345,7 @@ pub extern "C" fn perry_ui_clipboard_read() -> f64 {
 #[cfg(test)]
 mod sink {
     pub(super) unsafe fn perry_dom_on(_: i32, _: i32, _: i32) {}
-    pub(super) unsafe fn perry_dom_on_shortcut(_: *const u8, _: usize, _: i32, _: i32) {}
+    pub(super) unsafe fn perry_dom_on_shortcut(_: *const u8, _: usize, _: i32, _: i32, _: i32) {}
     pub(super) unsafe fn perry_dom_on_keys(_: i32) {}
     pub(super) unsafe fn perry_dom_focus(_: i32, _: i32) {}
     pub(super) unsafe fn perry_dom_clipboard_write(_: *const u8, _: usize) {}

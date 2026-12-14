@@ -104,16 +104,14 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
 
   // A browser asks the user before a page reads the clipboard, so a read with
   // neither a gesture nor a grant would hold the program on that prompt.
-  let written = "";
   async function readClipboard() {
-    const refused = () => written ? lend(written) : -1;
     try {
       if (!navigator.userActivation?.isActive
-          && (await navigator.permissions.query({ name: "clipboard-read" })).state !== "granted") return refused();
+          && (await navigator.permissions.query({ name: "clipboard-read" })).state !== "granted") return -1;
       const text = await navigator.clipboard.readText();
       return text ? lend(text) : -1;
     } catch {
-      return refused();
+      return -1;
     }
   }
 
@@ -352,7 +350,8 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       element.close();
       if (state === 2) {
         element.remove();
-        uiHandles.delete(node);
+        // The node and everything inside it: nothing reaches them again.
+        for (const [handle, child] of uiHandles) if (element.contains(child)) uiHandles.delete(handle);
       }
     },
     perry_dom_popup(anchor, popover, mode) {
@@ -444,11 +443,19 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
         invoke("");
       });
     },
-    perry_dom_on_shortcut(key, length, modifiers, listener) {
+    perry_dom_on_shortcut(key, length, modifiers, listener, node) {
+      const item = node ? uiGet(node) : null;
       const name = readSlice(key, length).toLowerCase();
       const invoke = listen(listener, "Shortcut");
       const primary = modifiers & 1;
-      document.addEventListener("keydown", event => {
+      document.addEventListener("keydown", function heard(event) {
+        if (item) {
+          // A cleared item has no parent, and one in a cleared submenu is under no menu.
+          if (!item.parentNode) return document.removeEventListener("keydown", heard);
+          let top = item;
+          while (top.parentElement) top = top.parentElement;
+          if (!item.isConnected && !top.hasAttribute("popover")) return;
+        }
         // Exactly these modifiers, as a native menu accelerator matches.
         if (event.key.toLowerCase() !== name
             || event.metaKey !== Boolean(primary && appleKeys)
@@ -472,8 +479,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       else element?.blur();
     },
     perry_dom_clipboard_write(text, length) {
-      written = readSlice(text, length);
-      navigator.clipboard?.writeText(written).catch(() => {});
+      navigator.clipboard?.writeText(readSlice(text, length)).catch(() => {});
     },
     // Without JSPI the host refuses to start the program before any import runs.
     perry_dom_clipboard_read: WebAssembly.Suspending
