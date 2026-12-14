@@ -211,7 +211,8 @@ pub(super) fn lower_iterator_protocol_for_of(
         } else {
             Expr::LocalGet(result_id)
         };
-        let guard_binding = binding_pat.is_some_and(|p| !matches!(p, ast::Pat::Ident(_)));
+        // Only a fresh identifier binding cannot throw; an assignment head can.
+        let guard_binding = binding_pat.is_none_or(|p| !matches!(p, ast::Pat::Ident(_)));
         let value_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__gen_value_{value_id}"), value_id, Type::Any));

@@ -72,3 +72,17 @@ report("plain assignment:", () => {
   // @ts-ignore
   d = 2;
 });
+
+function* closing() {
+  try {
+    yield 1;
+  } finally {
+    console.log("generator closed");
+  }
+}
+
+report("generator for-of:", () => {
+  const e = 0;
+  // @ts-ignore
+  for (e of closing()) { console.log("body ran"); }
+});
