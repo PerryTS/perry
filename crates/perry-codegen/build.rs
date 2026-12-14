@@ -30,12 +30,21 @@ fn main() {
     // branch ref (no loose file) would rebuild this crate on every build.
     // `logs/HEAD` moves on every commit, including one that recreates the
     // loose ref; `packed-refs` holds the value while the loose ref is absent.
-    let loose = branch.as_deref().and_then(git_path).filter(|p| p.exists());
-    let packed = loose.is_none().then(|| git_path("packed-refs")).flatten();
-    for path in [git_path("HEAD"), git_path("logs/HEAD"), loose, packed]
-        .into_iter()
-        .flatten()
-        .filter(|p| p.exists())
+    // Without a reflog only the missing loose ref can see that commit, so it
+    // stays watched and the crate rebuilds every time.
+    let reflog = git_path("logs/HEAD").filter(|p| p.exists());
+    let loose = branch.as_deref().and_then(git_path);
+    let loose_exists = loose.as_ref().is_some_and(|p| p.exists());
+    let packed = (!loose_exists).then(|| git_path("packed-refs")).flatten();
+    let loose = loose.filter(|_| loose_exists || reflog.is_none());
+    for path in [
+        git_path("HEAD").filter(|p| p.exists()),
+        reflog,
+        loose,
+        packed.filter(|p| p.exists()),
+    ]
+    .into_iter()
+    .flatten()
     {
         println!("cargo:rerun-if-changed={}", path.display());
     }
