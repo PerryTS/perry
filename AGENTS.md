@@ -36,14 +36,15 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 ## Building and testing
 
 ```bash
-cargo build --release -p perry -p perry-runtime-static -p perry-stdlib-static
-scripts/gc_call_effects/sidecars.sh target/release   # perry refuses to link without them
+cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static
+scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
 RUST_TEST_THREADS=1 cargo test --release -p perry-runtime
-python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
+PERRY_BIN=target/perry-dev/perry python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
 cargo run --release -- file.ts --trace hir --focus fnName   # one function's HIR
 cargo run --release -- file.ts --trace llvm                 # IR in .perry-trace/llvm/
 ```
 
+- Iterate with `perry-dev`: after a runtime edit it rebuilds the archives in about 30 s, where `--release` takes about 95 s because it is not incremental and re-runs thin LTO. Programs print the same output. Measure performance with `--release` or `prod`; `perry-dev` builds the runtime at `opt-level = 1`.
 - `perry-runtime` and `perry-stdlib` are rlib-only. The `.a` archives that `perry compile` links come only from the `*-static` wrapper crates.
 - `perry-runtime` tests share process-global state. Run them single-threaded; a fixture-precondition failure under parallel threads is interference, not a regression.
 - `crates/*/tests/*.rs` suites run on a PR only when the diff names them. Put acceptance coverage in unit tests.
