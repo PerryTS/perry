@@ -269,6 +269,12 @@ pub(super) fn lower_iterator_protocol_for_of(
                     mutable: false,
                     init: Some(value_expr),
                 });
+                let binding = crate::lower::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;
+                body_stmts.extend(crate::lower::for_await_head_binding_stmts(
+                    ctx,
+                    &binding,
+                    Expr::LocalGet(item_id),
+                )?);
             }
         }
         let user_body = lower_body_stmt(ctx, &for_of_stmt.body)?;

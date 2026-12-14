@@ -985,16 +985,22 @@ pub(super) fn lower_stmt_for_of_inner(
                 )?;
             }
             None => {
-                let id = ctx.define_local("__gen_item".to_string(), Type::Any);
+                let item_id = ctx.define_local("__gen_item".to_string(), Type::Any);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
-                    id,
+                    id: item_id,
                     name: "__gen_item".to_string(),
                     ty: Type::Any,
                     mutable: false,
                     init: Some(value_expr),
                 });
+                let binding = crate::lower::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;
+                body_stmts.extend(crate::lower::for_await_head_binding_stmts(
+                    ctx,
+                    &binding,
+                    Expr::LocalGet(item_id),
+                )?);
             }
         }
         // Lower user body statements. Snapshot module.init and drain body stmts.
