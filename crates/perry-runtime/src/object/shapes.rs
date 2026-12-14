@@ -127,7 +127,7 @@ pub(crate) use shapes_prototype::{
 };
 pub(crate) use shapes_seed_records::birth_seed_records;
 #[cfg(test)]
-pub(crate) use shapes_seed_records::born_seed_record_differs;
+pub(crate) use shapes_seed_records::{born_constfn_record_differs, born_seed_record_differs};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]
