@@ -38,20 +38,8 @@ pub(crate) const BACKING_KEY: &[u8] = b"__perry_promise_backing__";
 pub(crate) static PROMISE_SUBCLASS_EVER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    let jsval = JSValue::from_bits(bits);
-    if jsval.is_pointer() {
-        return (bits & POINTER_MASK) as usize;
-    }
-    0
-}
-
 unsafe fn instance_object_ptr(this: f64) -> Option<*mut ObjectHeader> {
-    let raw = raw_ptr_from_value(this);
-    if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return None;
-    }
+    let raw = crate::object::property_ops::set::raw_ptr_from_value(this)?;
     // A real `Promise` cell (GC_TYPE_PROMISE) is not a subclass instance — it
     // has its own dispatch. Reject registered non-object allocations before the
     // header read for the same magnitude/handle-band reasons as the Map/Set path.

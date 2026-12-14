@@ -307,25 +307,7 @@ fn raw_addr_from_value(value: f64) -> usize {
 }
 
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
-    let jv = JSValue::from_bits(value.to_bits());
-    if !jv.is_pointer() {
-        return None;
-    }
-    let ptr = jv.as_pointer::<u8>();
-    if ptr.is_null()
-        || (ptr as usize) < crate::gc::GC_HEADER_SIZE + 0x1000
-        || unsafe { crate::symbol::js_is_symbol(value) != 0 }
-        || crate::closure::is_closure_ptr(ptr as usize)
-    {
-        return None;
-    }
-    unsafe {
-        let gc = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        if crate::gc_type_is_not_object!((*gc).obj_type) {
-            return None;
-        }
-    }
-    Some(ptr as *mut ObjectHeader)
+    unsafe { crate::object::native_call_method::object_ptr_from_value(value) }
 }
 
 fn array_ptr_from_value(value: f64) -> Option<*mut ArrayHeader> {
