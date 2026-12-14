@@ -45,8 +45,8 @@ pub struct SecurityProfile {
 
 impl SecurityProfile {
     /// Parse a `security_opt: Vec<String>` from `ComposeService` into
-    /// the structured `SecurityProfile`, so hardening flags reach the runtime
-    /// instead of being silently dropped.
+    /// the structured `SecurityProfile`. The recognised entries below reach the
+    /// runtime where the backend supports them; other entries are ignored.
     ///
     /// Recognised entries (compose-spec §service.security_opt):
     /// - `"seccomp=<path>"` / `"seccomp:<path>"` → `seccomp`

@@ -1,8 +1,9 @@
 //! A descriptor on `Object.prototype` must not force every dynamic write onto
 //! the slow `[[Set]]` walk. The fast path is gated per key
 //! (`object_proto_may_intercept_key`): an absent key on `Object.prototype`
-//! cannot be intercepted, so it stays on the fast path, while keys
-//! `Object.prototype` actually owns still take the slow walk. A process-wide
+//! cannot be intercepted, so it stays on the fast path, while a key that
+//! `Object.prototype` holds as an accessor or a non-writable data property
+//! still takes the slow walk. A process-wide
 //! gate would make a wide-object build O(n²). This test checks that the
 //! inherited setter / non-writable still intercept and that a wide build
 //! completes (it would effectively hang if O(n²)).
