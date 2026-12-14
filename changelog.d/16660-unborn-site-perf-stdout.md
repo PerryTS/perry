@@ -1,0 +1,1 @@
+- Startup: performance.now and stdout.write/on-resize sites stay unborn until first use (TUI -235K Ir) (#16660).
