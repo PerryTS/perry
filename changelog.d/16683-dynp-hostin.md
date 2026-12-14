@@ -1,0 +1,1 @@
+Fixed: on a native host (`native-host-objects`), the `in` operator now asks the host object's [[HasProperty]], as `Reflect.has` does, so `"console" in window` is true; a plain object whose prototype is a host object asks the host at that hop.
