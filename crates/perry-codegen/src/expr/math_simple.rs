@@ -39,7 +39,7 @@ fn is_static_string_i32_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     )
 }
 
-fn is_perry_u32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
+pub(super) fn is_perry_u32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
     match ty {
         HirType::Named(name) if name == "PerryU32" => true,
         HirType::Named(name) => ctx
@@ -59,7 +59,7 @@ fn is_static_string_u32_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     }
 }
 
-fn is_perry_f32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
+pub(super) fn is_perry_f32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
     match ty {
         HirType::Named(name) if name == "PerryF32" => true,
         HirType::Named(name) => ctx
@@ -99,7 +99,7 @@ fn is_static_string_string_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     )
 }
 
-fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
+pub(super) fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     can_lower_expr_as_i32(
         value,
         &ctx.i32_counter_slots,
@@ -139,7 +139,7 @@ fn can_use_string_u32_map_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     }
 }
 
-fn literal_f64(expr: &Expr) -> Option<f64> {
+pub(super) fn literal_f64(expr: &Expr) -> Option<f64> {
     match expr {
         Expr::Integer(n) => Some(*n as f64),
         Expr::Number(n) => Some(*n),
@@ -169,14 +169,14 @@ fn can_use_string_boolean_map_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     }
 }
 
-fn is_static_string_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
+pub(super) fn is_static_string_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     matches!(
         map_static_type_args(ctx, map),
         Some([HirType::String | HirType::StringLiteral(_), _])
     )
 }
 
-fn is_static_number_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
+pub(super) fn is_static_number_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     matches!(
         map_static_type_args(ctx, map),
         Some([HirType::Number | HirType::Int32, _])

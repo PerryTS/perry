@@ -43,6 +43,8 @@
 
 use std::collections::BTreeMap;
 
+use super::defs;
+
 /// One event on one slot, tagged with its line index so order is comparable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SlotEvent {
@@ -62,17 +64,6 @@ impl SlotEvent {
             | SlotEvent::Clear { line } => *line,
         }
     }
-}
-
-/// `%reg` -> the text right of `=` on its defining line.
-fn defs(fn_ir: &str) -> BTreeMap<&str, &str> {
-    fn_ir
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('%'))
-        .filter_map(|line| line.split_once(" = "))
-        .map(|(reg, def)| (reg.trim(), def.trim()))
-        .collect()
 }
 
 fn operand_before(text: &str, sep: &str) -> Option<String> {
