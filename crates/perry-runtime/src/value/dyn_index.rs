@@ -94,7 +94,7 @@ fn is_registered_collection(addr: usize, obj_type: u8) -> bool {
     }
 }
 
-fn finite_nonnegative_i32_index(index: f64) -> Option<i32> {
+pub(crate) fn finite_nonnegative_i32_index(index: f64) -> Option<i32> {
     if index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index <= i32::MAX as f64 {
         Some(index as i32)
     } else {
@@ -102,7 +102,7 @@ fn finite_nonnegative_i32_index(index: f64) -> Option<i32> {
     }
 }
 
-fn finite_nonnegative_u32_index(index: f64) -> Option<u32> {
+pub(crate) fn finite_nonnegative_u32_index(index: f64) -> Option<u32> {
     if index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index < u32::MAX as f64 {
         Some(index as u32)
     } else {

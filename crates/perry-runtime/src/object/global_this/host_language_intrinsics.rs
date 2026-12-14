@@ -1,6 +1,6 @@
 //! Realm-owned language intrinsics using current declaration facts and bodies.
 use super::host_core_intrinsics::{
-    completion, define_data, factory_function, get_prototype_from_constructor, protected,
+    completion, define_data, factory_function, get_prototype_from_constructor, protected, text,
 };
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
@@ -23,12 +23,6 @@ fn undefined() -> f64 {
 }
 fn boxed<T>(pointer: *const T) -> f64 {
     crate::value::js_nanbox_pointer(pointer as i64)
-}
-fn text(value: &str) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        value.as_ptr(),
-        value.len() as u32,
-    ) as i64)
 }
 fn fail(message: &[u8]) -> ! {
     crate::object::throw_object_type_error(message)

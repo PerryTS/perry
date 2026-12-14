@@ -34,7 +34,7 @@ pub(crate) fn from_index_to_integer(from: f64) -> f64 {
 }
 
 #[inline(always)]
-unsafe fn array_element_get_value(elements_ptr: *const f64, index: usize) -> f64 {
+pub(super) unsafe fn array_element_get_value(elements_ptr: *const f64, index: usize) -> f64 {
     let element = *elements_ptr.add(index);
     if element.to_bits() == crate::value::TAG_HOLE {
         undefined_value()

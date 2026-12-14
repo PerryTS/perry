@@ -1,4 +1,5 @@
 //! Higher-order array methods.
+use super::search::array_element_get_value;
 use super::*;
 use crate::closure::ClosureHeader;
 
@@ -25,16 +26,6 @@ fn undefined_value() -> f64 {
 unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
     let element = *elements_ptr.add(index);
     (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
-}
-
-#[inline(always)]
-unsafe fn array_element_get_value(elements_ptr: *const f64, index: usize) -> f64 {
-    let element = *elements_ptr.add(index);
-    if element.to_bits() == crate::value::TAG_HOLE {
-        undefined_value()
-    } else {
-        element
-    }
 }
 
 /// Root the receiver for a user-callback loop and re-derive the (possibly

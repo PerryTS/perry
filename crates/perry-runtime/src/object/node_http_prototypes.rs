@@ -25,6 +25,7 @@ use crate::object::runtime_layouts as layouts;
 use crate::object::runtime_layouts::INCOMING_MESSAGE as im;
 use crate::object::slot_value::{Arg, Bool, LayoutKey, Null, Num, Obj, Or, SlotValue, Str, Undef};
 use crate::object::ObjectHeader;
+use crate::value::bool_value;
 use crate::value::JSValue;
 
 /// Which http prototype.
@@ -547,14 +548,6 @@ pub extern "C" fn js_node_http_response_prototype_method(
         };
     }
     undefined()
-}
-
-fn bool_value(b: bool) -> f64 {
-    f64::from_bits(if b {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
 }
 
 /// Body of every http prototype getter. A heap message answers from the
