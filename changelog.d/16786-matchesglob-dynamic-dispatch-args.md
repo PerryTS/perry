@@ -1,0 +1,1 @@
+fix(runtime): `path.matchesGlob` called through a dynamic receiver (`path[k].matchesGlob`) throws Node's `ERR_INVALID_ARG_TYPE` message, naming the second operand `"pattern"` and ending in `Received ...` (#16770).
