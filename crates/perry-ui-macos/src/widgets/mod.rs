@@ -50,6 +50,8 @@ pub mod webview;
 pub mod zstack;
 
 #[cfg(test)]
+mod lifetime_tests;
+#[cfg(test)]
 mod stack_tests;
 
 use crate::srgb;
@@ -61,8 +63,8 @@ use objc2_foundation::NSObjectProtocol;
 use std::cell::RefCell;
 
 thread_local! {
-    /// Map from widget handle (1-based) to NSView
-    static WIDGETS: RefCell<Vec<Retained<NSView>>> = const { RefCell::new(Vec::new()) };
+    /// Widget handle to NSView; a handle dies with the owner it was created under.
+    static WIDGETS: RefCell<perry_ui::slots::Slots<Retained<NSView>>> = const { RefCell::new(perry_ui::slots::Slots::new()) };
     /// Stored width constraints per widget handle, so set_width can update instead of duplicate.
     static WIDTH_CONSTRAINTS: RefCell<std::collections::HashMap<i64, Retained<AnyObject>>> = RefCell::new(std::collections::HashMap::new());
     /// Stored height constraints per widget handle, so set_height can update instead of duplicate.
@@ -77,11 +79,8 @@ thread_local! {
 
 /// Store an NSView and return its handle (1-based i64).
 pub fn register_widget(view: Retained<NSView>) -> i64 {
-    let handle = WIDGETS.with(|w| {
-        let mut widgets = w.borrow_mut();
-        widgets.push(view.clone());
-        widgets.len() as i64
-    });
+    let handle = WIDGETS.with(|w| w.borrow_mut().insert(view.clone()));
+    perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
     #[cfg(feature = "geisterhand")]
     {
         use objc2_foundation::NSString;
@@ -170,9 +169,8 @@ pub extern "C" fn perry_ui_query_widget_tree(out_len: *mut usize) -> *mut u8 {
     let json = WIDGETS.with(|w| {
         let widgets = w.borrow();
         let mut s = String::from("[");
-        for (i, layout_view) in widgets.iter().enumerate() {
+        for (i, (handle, layout_view)) in widgets.iter().enumerate() {
             let view = max_width::content(layout_view.clone());
-            let handle = (i + 1) as i64;
             if i > 0 { s.push(','); }
             unsafe {
                 let hidden: bool = msg_send![&**view, isHidden];
@@ -265,11 +263,19 @@ pub fn get_widget(handle: i64) -> Option<Retained<NSView>> {
 
 /// The view inserted into containers (including a max-width layout slot).
 pub(crate) fn get_layout_widget(handle: i64) -> Option<Retained<NSView>> {
-    WIDGETS.with(|w| {
-        let widgets = w.borrow();
-        let idx = (handle - 1) as usize;
-        widgets.get(idx).cloned()
-    })
+    WIDGETS.with(|w| w.borrow().get(handle).cloned())
+}
+
+/// Retire `handle` and drop its view at the end of the current event: the
+/// release may run inside an action of the view itself.
+fn release_widget(handle: i64) {
+    let Some(view) = WIDGETS.with(|w| w.borrow_mut().remove(handle)) else {
+        return;
+    };
+    cleanup_widget_maps(&[handle]);
+    HOVER_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
+    DOUBLE_CLICK_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
+    let _ = Retained::autorelease_ptr(view);
 }
 
 /// Set the name VoiceOver announces. A Toggle and a TextArea are containers, which
@@ -396,12 +402,10 @@ pub fn set_alignment(handle: i64, alignment: i64) {
 fn find_handle_for_view(view: &NSView) -> Option<i64> {
     WIDGETS.with(|w| {
         let widgets = w.borrow();
-        for (idx, widget) in widgets.iter().enumerate() {
-            if std::ptr::eq(Retained::as_ptr(widget), view as *const NSView) {
-                return Some((idx + 1) as i64);
-            }
-        }
-        None
+        widgets
+            .iter()
+            .find(|(_, widget)| std::ptr::eq(Retained::as_ptr(widget), view as *const NSView))
+            .map(|(handle, _)| handle)
     })
 }
 
@@ -547,11 +551,11 @@ fn refresh_stack_parent_map(parent_handle: i64, stack: &NSStackView) {
         // Refresh remains O(registered widgets + siblings); repeated insertions
         // still refresh siblings before the next ForEach callback can see them.
         let mut handles = std::collections::HashMap::with_capacity(widgets.len());
-        for (index, registered) in widgets.iter().enumerate() {
+        for (handle, registered) in widgets.iter() {
             // External views may be registered twice; lookup uses the first handle.
             handles
                 .entry(registered_view_pointer(registered))
-                .or_insert(index as i64 + 1);
+                .or_insert(handle);
         }
         PARENT_MAP.with(|parents| {
             let mut parents = parents.borrow_mut();

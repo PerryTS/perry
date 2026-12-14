@@ -59,6 +59,9 @@ A vertically scrolling list that lazily renders items. More efficient than
 
 When the underlying data changes, call `lazyvstackUpdate(handle, newCount)` to
 refresh. Override the default 44pt row height with `lazyvstackSetRowHeight`.
+On macOS, the widgets a row's render creates are released when the row leaves
+the visible rect, so the render closure must build the row afresh each time it
+is called (see [Binding lifetime](state.md#binding-lifetime)).
 
 ## NavStack
 
