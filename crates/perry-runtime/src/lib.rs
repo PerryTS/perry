@@ -415,6 +415,8 @@ pub mod web_state;
 #[cfg(target_os = "wasi")]
 pub mod web_host;
 pub mod web_storage;
+#[cfg(target_os = "wasi")]
+mod web_system;
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 mod web_ui;
 /// WebAssembly host shims (issue #76). The wasmi-backed engine lives in the

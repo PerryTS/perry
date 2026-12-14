@@ -93,6 +93,29 @@ function createPageHost() {
         }
     }
 
+    // `perry/system`, as the legacy web runtime answers it.
+    const vibrations = {
+        success: 50, error: [50, 80, 50], warning: [30, 50, 30],
+        light: 10, medium: 20, heavy: 40, click: 10, selection: 10,
+        directionUp: 15, directionDown: 15, start: 25, stop: 25,
+    };
+    function deviceIdiom() {
+        if (!matchMedia("(pointer: coarse)").matches) return "desktop";
+        return Math.min(innerWidth || 0, screen.width || Infinity) < 600 ? "phone" : "pad";
+    }
+    function share(data) {
+        const input = reader(data), url = input.text(), title = input.text();
+        if (navigator.share) navigator.share(title ? { url, title } : { url }).catch(() => {});
+        else navigator.clipboard?.writeText(url).catch(() => {});
+    }
+    function notify(data) {
+        const input = reader(data), title = input.text(), body = input.text();
+        if (!("Notification" in window)) return;
+        const show = () => new Notification(title, { body });
+        if (Notification.permission === "granted") show();
+        else Notification.requestPermission().then(permission => permission === "granted" && show());
+    }
+
     const operations = {
         1: zoneOffset,
         2: () => storage(store => concat(Object.keys(store)
@@ -111,6 +134,12 @@ function createPageHost() {
             events = events.filter(event => event.id !== id);
         },
         8: () => events.shift()?.data,
+        9: data => { window.open(reader(data).text(), "_blank"); },
+        10: () => new Uint8Array([matchMedia("(prefers-color-scheme: dark)").matches ? 1 : 0]),
+        11: () => encoder.encode(deviceIdiom()),
+        12: data => { navigator.vibrate?.(vibrations[reader(data).text()] ?? 10); },
+        13: share,
+        14: notify,
     };
 
     const host = {
