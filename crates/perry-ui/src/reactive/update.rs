@@ -1,8 +1,8 @@
 //! `state_set` propagation, `forEach` rendering and `onChange` dispatch.
 
 use super::{
-    add_binding, ops, owner, state_value, with_core, Bindings, DeferredRebuild, ForEachBinding,
-    NativeOps, Rows,
+    add_binding, ops, owner, persist, state_value, with_core, Bindings, DeferredRebuild,
+    ForEachBinding, NativeOps, Rows,
 };
 use crate::binding::{is_truthy, label_text};
 
@@ -24,6 +24,7 @@ pub fn state_set(handle: i64, value: f64) {
         {
             *slot = value;
         }
+        persist::on_change(&core.states);
     });
     let ops = ops();
     let formatted = label_text(value);
