@@ -1241,10 +1241,16 @@ fn emit_proven_class_field_store(
         // (b) otherwise the field's kind picks the value test in front of the
         //     barrier (`FieldProof::stored_value`: none for an object-only
         //     field, the primitive tag for object|boolean|null|undefined).
+        // (c) a value that is no heap pointer by construction still drops the
+        //     slot's old word: the SATB arm only (`StoredValue::NonPointer`).
         let value_non_pointer = expr_produces_non_pointer_bits_by_construction(ctx, value);
         let slot_pointer_free = wpf.is_some_and(|w| w.proof.slot_pointer_free());
-        let field_set_barrier_needed = !value_non_pointer && !slot_pointer_free;
-        let field_set_stored = wpf.map_or(super::StoredValue::Any, |w| w.proof.stored_value());
+        let field_set_barrier_needed = !slot_pointer_free;
+        let field_set_stored = if value_non_pointer {
+            super::StoredValue::NonPointer
+        } else {
+            wpf.map_or(super::StoredValue::Any, |w| w.proof.stored_value())
+        };
         // Case 2 (§3.7): the proven classes disagree on the slot, so the
         // receiver's class id selects it.
         let case2 = wpf.filter(|w| !w.proof.agrees());

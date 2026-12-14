@@ -297,7 +297,11 @@ pub(crate) fn lower_add(
 ) -> Result<String> {
     let family = &add.family;
     let slot = add.index;
-    let barrier_needed = !crate::expr::expr_produces_non_pointer_bits_by_construction(ctx, value);
+    // An add or an overwrite of the key: a non-pointer value still drops the
+    // slot's old word (the SATB arm).
+    let stored = crate::expr::StoredValue::of_value(
+        crate::expr::expr_produces_non_pointer_bits_by_construction(ctx, value),
+    );
     rooting::with_operands_rooted(ctx, &[object, value], |ctx, vals| {
         let (recv_box, val_double) = (vals[0].clone(), vals[1].clone());
         let before = layout_id(ctx, &family.states[slot]);
@@ -366,15 +370,16 @@ pub(crate) fn lower_add(
             let slot_addr = blk.ptrtoint(&slot_ptr, I64);
             (slot_ptr, slot_addr)
         };
-        crate::expr::emit_jsvalue_slot_store_pointer_tested(
+        crate::expr::emit_jsvalue_slot_store_value_tested(
             ctx,
             &slot_ptr,
             &val_double,
             &obj_handle,
             &obj_bits,
             &slot_addr,
-            barrier_needed,
+            true,
             "family_set",
+            stored,
         );
         {
             let blk = ctx.block();
