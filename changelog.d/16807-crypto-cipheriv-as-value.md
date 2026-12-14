@@ -1,0 +1,1 @@
+`crypto.createCipheriv` and `crypto.createDecipheriv` return a cipher when reached as a value: a detached reference, or a `node:crypto` namespace that also reads a non-export such as `crypto.fips`, no longer yields `undefined` (#16668).
