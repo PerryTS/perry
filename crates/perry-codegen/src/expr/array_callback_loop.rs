@@ -426,8 +426,9 @@ fn emit_loop<'a>(
             ctx.current_block = done_idx;
             let value = match method {
                 Method::Map => acc.call(ctx, DOUBLE, "js_array_map_end", &[]),
-                _ if init_idx.is_some() => acc.read(ctx),
-                _ => acc.call(ctx, DOUBLE, "js_array_reduce_end", &[]),
+                Method::Reduce if init_idx.is_some() => acc.read(ctx),
+                Method::Reduce => acc.call(ctx, DOUBLE, "js_array_reduce_end", &[]),
+                _ => unreachable!("only map and reduce have a done block"),
             };
             let end = ctx.block().label.clone();
             ctx.block().br(&merge_l);

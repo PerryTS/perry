@@ -97,3 +97,28 @@ for (const empty of [[], new Array(3)]) {
         console.log(e.constructor.name, e.message);
     }
 }
+
+// Receivers the call site does not admit take the checked seedless entry.
+const bytes: any = new Uint8Array([200, 100, 1]);
+console.log(bytes.reduce((a: number, x: number) => a + x));
+const subSeedless: any = Tagged.from([1, 2, 3]);
+console.log(subSeedless.reduce((a: number, x: number, i: number) => a * 10 + x + i));
+const proxied: any = new Proxy([4, 5, 6], {});
+console.log(proxied.reduce((a: number, x: number) => a * 10 + x));
+// A re-parented array reads its own `reduce`. (Replacing the built-in
+// `Array.prototype.reduce` is rejected in a compiled program.)
+const reparented: any = Object.setPrototypeOf([1, 2], Object.create(Array.prototype, {
+    reduce: { value: (callback: any) => "own " + callback(1, 2) },
+}));
+console.log(reparented.reduce((a: number, x: number) => a + x));
+
+// The bound is the length at entry, and removed elements are not visited.
+const cut = [1, 2, 3, 4];
+const visited: number[] = [];
+console.log(cut.reduce((a, x) => (visited.push(x), (cut.length = 2), a + x)), visited.join(), cut.length);
+const emptied: number[] = [7, 8, 9];
+console.log(emptied.reduce((a, x) => (emptied.splice(0), a + x)), emptied.length);
+const deleted = [1, 2, 3, 4];
+delete (deleted as any)[0];
+delete (deleted as any)[1];
+console.log(deleted.reduce((a, x, i) => a * 10 + x + i));
