@@ -261,6 +261,8 @@ unsafe fn stamp_twin(obj: *mut ObjectHeader, id: LayoutWord) {
         if let Some(record) = record {
             super::note_shape_carrier_candidate(record.keys());
         }
+        // As the funnel: a program image cell on this record is remembered.
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     }
 }
 

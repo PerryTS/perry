@@ -45,6 +45,9 @@
 //! blocks the loop — and paces itself to at most 1/[`POLL_DUTY_DIVISOR`] of
 //! one core: each walk's duration times [`POLL_DUTY_DIVISOR`], clamped to
 //! [[`POLL_MIN_INTERVAL_MS`], [`POLL_MAX_INTERVAL_MS`]].
+//!
+//! WASI runs no threads, so there every watcher is a [`TimerPoll`]: the same
+//! walk and pacing, driven by a runtime interval on the JS thread.
 
 use crate::agent_state::fs;
 use std::cell::RefCell;
@@ -52,8 +55,11 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(not(target_os = "wasi"))]
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(not(target_os = "wasi"))]
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -364,14 +370,16 @@ mod watch_queue_tls {
             crate::fs_hook_slots::resolve_watch_queue(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Arc<EventQueue>, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::QUEUE@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Arc<EventQueue>, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::QUEUE@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use watch_queue_tls::KEY as QUEUE;
 
@@ -530,16 +538,18 @@ mod watch_shared_tls {
             crate::fs_hook_slots::resolve_watch_shared(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<
-        RefCell<Option<Option<SharedInstance>>>,
-        Resolve,
-    > = crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-        module_path!(),
-        "::SHARED@",
-        line!(),
-        ":",
-        column!()
-    )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<
+            RefCell<Option<Option<SharedInstance>>>,
+            Resolve,
+        > = crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+            module_path!(),
+            "::SHARED@",
+            line!(),
+            ":",
+            column!()
+        )));
+    }
 }
 use watch_shared_tls::KEY as SHARED;
 
@@ -591,7 +601,7 @@ impl Backend {
     /// cannot be established the walker takes over (the caller has already
     /// validated that `path` exists, so ENOENT was thrown before this).
     pub(super) fn start(id: usize, path: &str, recursive: bool) -> Backend {
-        if !force_poll() {
+        if !cfg!(target_os = "wasi") && !force_poll() {
             if let Ok(backend) = start_native(id, path, recursive) {
                 return backend;
             }
@@ -699,11 +709,16 @@ pub(super) fn poll_interval_for(walk: Duration) -> Duration {
     )
 }
 
+#[cfg(target_os = "wasi")]
+use timer_poll::TimerPoll as PollHandle;
+
+#[cfg(not(target_os = "wasi"))]
 pub(super) struct PollHandle {
     active: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl PollHandle {
     fn spawn(id: usize, path: String, recursive: bool) -> PollHandle {
         let active = Arc::new(AtomicBool::new(true));
@@ -717,6 +732,7 @@ impl PollHandle {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 impl Drop for PollHandle {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
@@ -728,6 +744,7 @@ impl Drop for PollHandle {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn sleep_unless_stopped(interval: Duration, active: &AtomicBool) -> bool {
     let deadline = Instant::now() + interval;
     loop {
@@ -742,6 +759,7 @@ fn sleep_unless_stopped(interval: Duration, active: &AtomicBool) -> bool {
     }
 }
 
+#[cfg(not(target_os = "wasi"))]
 fn poll_loop(id: usize, path: &str, recursive: bool, queue: &EventQueue, active: &AtomicBool) {
     let mut previous: Option<WatchSnapshot> = None;
     let mut interval = Duration::from_millis(POLL_MIN_INTERVAL_MS);
@@ -771,9 +789,122 @@ fn poll_loop(id: usize, path: &str, recursive: bool, queue: &EventQueue, active:
     }
 }
 
+// Compiled into native tests too, where the timers it relies on can be driven.
+#[cfg(any(target_os = "wasi", test))]
+mod timer_poll {
+    use super::*;
+    use crate::closure::{
+        js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
+    };
+
+    struct Walk {
+        path: String,
+        recursive: bool,
+        previous: WatchSnapshot,
+        /// Ticks before this are skipped, to keep the walker's duty cycle.
+        due: Instant,
+    }
+
+    thread_local! {
+        /// Watcher id → walker state, read by that watcher's interval.
+        static WALKS: RefCell<HashMap<usize, Walk>> = RefCell::new(HashMap::new());
+    }
+
+    pub(in crate::fs::dir_glob_watch) struct TimerPoll {
+        id: usize,
+        timer: i64,
+    }
+
+    impl TimerPoll {
+        pub(super) fn spawn(id: usize, path: String, recursive: bool) -> TimerPoll {
+            let walk = Walk {
+                previous: snapshot_watch_target(&path, recursive).unwrap_or_default(),
+                path,
+                recursive,
+                due: Instant::now(),
+            };
+            WALKS.with(|walks| walks.borrow_mut().insert(id, walk));
+            let tick = js_closure_alloc(crate::fn_info!(tick, 0; with_declared(0)), 1);
+            js_closure_set_capture_f64(tick, 0, id as f64);
+            let timer =
+                crate::timer::schedule_interval_callback(tick as i64, POLL_MIN_INTERVAL_MS as f64);
+            // The watcher keeps the loop alive (`persistent`, `ref`), not this:
+            // an unref'd timer still fires while something else does.
+            crate::timer::js_timer_unref(timer);
+            TimerPoll { id, timer }
+        }
+    }
+
+    impl Drop for TimerPoll {
+        fn drop(&mut self) {
+            crate::timer::clearInterval(self.timer);
+            let _ = WALKS.try_with(|walks| walks.borrow_mut().remove(&self.id));
+        }
+    }
+
+    extern "C" fn tick(closure: *const ClosureHeader, _this: crate::closure::JsThis) -> f64 {
+        let id = js_closure_get_capture_f64(closure, 0) as usize;
+        WALKS.with(|walks| {
+            if let Some(walk) = walks.borrow_mut().get_mut(&id) {
+                walk.step(id);
+            }
+        });
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    }
+
+    impl Walk {
+        fn step(&mut self, id: usize) {
+            let started = Instant::now();
+            if started < self.due {
+                return;
+            }
+            let current = snapshot_watch_target(&self.path, self.recursive).unwrap_or_default();
+            // Only the excess over one tick delays, so a cheap walk runs on every tick.
+            self.due = started
+                + poll_interval_for(started.elapsed())
+                    .saturating_sub(Duration::from_millis(POLL_MIN_INTERVAL_MS));
+            let events = diff_watch_snapshots(&self.previous, &current);
+            queue_handle().push_all(
+                events
+                    .into_iter()
+                    .map(|event| RawEvent::Polled { id, event }),
+            );
+            self.previous = current;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timer_poll_reports_changes_until_it_is_dropped() {
+        crate::gc::gc_init();
+        crate::object::static_shapes::js_shape_run_static_seed();
+        let dir = std::env::temp_dir().join(format!("perry-timer-poll-{}", std::process::id()));
+        std::fs::create_dir(&dir).expect("create an exclusively owned test directory");
+        let poll = timer_poll::TimerPoll::spawn(7, dir.to_string_lossy().into_owned(), false);
+        let tick = || {
+            std::thread::sleep(Duration::from_millis(2 * POLL_MIN_INTERVAL_MS));
+            crate::timer::js_timer_tick();
+            drain_queue()
+                .into_iter()
+                .map(|raw| match raw {
+                    RawEvent::Polled { id, event } => (id, event.event_type, event.filename),
+                    _ => unreachable!("the walker only queues polled events"),
+                })
+                .collect::<Vec<_>>()
+        };
+        std::fs::write(dir.join("a"), b"1").unwrap();
+        assert_eq!(tick(), [(7, "rename", "a".to_string())]);
+        std::fs::write(dir.join("a"), b"22").unwrap();
+        assert_eq!(tick(), [(7, "change", "a".to_string())]);
+        drop(poll);
+        std::fs::write(dir.join("b"), b"1").unwrap();
+        assert!(tick().is_empty(), "a closed watcher must stop polling");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn filename_for_scopes_by_depth() {

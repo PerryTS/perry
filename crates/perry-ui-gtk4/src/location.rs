@@ -1,7 +1,8 @@
 // Location service for Linux — IP-based geolocation via ip-api.com.
 //
 // Runs the HTTP request on a background thread and dispatches the callback
-// on the GTK main thread via glib::MainContext::invoke().
+// on the GTK main thread via glib::idle_add_once(), which never runs inline
+// (MainContext::invoke would, on this thread, before the GTK loop starts).
 // City-level accuracy — sufficient for weather, maps, etc.
 
 use gtk4::glib;
@@ -19,7 +20,7 @@ pub fn request_location(callback: f64) {
     std::thread::spawn(move || {
         let result = try_ip_geolocation();
 
-        glib::MainContext::default().invoke(move || {
+        glib::idle_add_once(move || {
             unsafe {
                 js_run_stdlib_pump();
                 js_promise_run_microtasks();

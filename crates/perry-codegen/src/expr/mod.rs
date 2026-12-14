@@ -163,6 +163,7 @@ pub(crate) mod nanbox_inline;
 mod native_memory;
 mod native_record;
 pub(crate) mod numeric_order;
+pub(crate) mod accessor_literal;
 mod object_literal;
 mod pod_layout_constants;
 mod pod_record;
@@ -488,6 +489,8 @@ pub(crate) struct FnCtx<'a> {
     pub program_has_tla: bool,
     /// See `CompileOptions::program_may_register_loader_hooks`.
     pub program_may_register_loader_hooks: bool,
+    /// See `CompileOptions::performance_now_is_clock`.
+    pub performance_now_is_clock: bool,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,
@@ -605,7 +608,9 @@ pub(crate) struct FnCtx<'a> {
     /// truthiness result directly. Guarded user-method dispatch uses this to
     /// keep the statically-resolved arm's constructively-Boolean result native
     /// while applying full `js_is_truthy` semantics to the dynamic override
-    /// arm. The ordinary JSValue result remains available for every other use.
+    /// arm. A relational compare's dynamic diamond publishes its arms' `i1`
+    /// the same way (R-COND-I1). The ordinary JSValue result remains
+    /// available for every other use.
     pub truthy_call_result_requested: bool,
     /// `(canonical boxed result, native truthiness)` published by the
     /// outermost call lowering that honored `truthy_call_result_requested`.
@@ -1430,6 +1435,9 @@ pub(crate) struct FnCtx<'a> {
     /// (`nopoll_clone::hoist_typed`): binding id -> length and data address.
     /// Set only while that copy is lowered.
     pub nopoll_typed: std::collections::HashMap<u32, crate::expr::typed_element::HoistedOwner>,
+    /// Set while R-TA-INT-CMP lowers a compare through its generic (slow)
+    /// path, so that lowering does not take the rule again and recurse.
+    pub ta_int_cmp_off: bool,
     /// Array bindings a nopoll fast copy found live (not forwarded) at its
     /// entry, after healing them there (`heal_holder::heal_at_entry`): the
     /// copy's reads of them skip the forwarded test. Set only while that
@@ -3477,6 +3485,7 @@ pub(crate) use masked_window::masked_window_fact_for_index;
 #[cfg(test)]
 mod computed_store_rooting_tests;
 mod index_set;
+pub(crate) mod proto_key_guard;
 mod index_set_guarded;
 mod index_set_packed_loop;
 mod index_set_rep;
@@ -4914,12 +4923,20 @@ pub(crate) fn lower_expr_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
         } => binary::lower_boolean_logical_value(ctx, expr),
         Expr::Compare {
             op, left, right, ..
-        } => match literals_vars::compare_operand_read(ctx, left, right) {
-            Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
-                lower_compare_value(ctx, *op, left, right)
-            }),
-            None => lower_compare_value(ctx, *op, left, right),
-        },
+        } => {
+            // R-TA-INT-CMP: integer element reads compare as integers.
+            if let Some(bit) = typed_element::try_lower_int_compare(ctx, *op, left, right, |ctx| {
+                compare::lower_unfused(ctx, expr)
+            })? {
+                return Ok(Some(LoweredValue::i1(bit)));
+            }
+            match literals_vars::compare_operand_read(ctx, left, right) {
+                Some(id) => literals_vars::with_non_escaping_read(ctx, id, |ctx| {
+                    lower_compare_value(ctx, *op, left, right)
+                }),
+                None => lower_compare_value(ctx, *op, left, right),
+            }
+        }
         Expr::Unary {
             op: UnaryOp::Not,
             operand,

@@ -9939,19 +9939,30 @@ native	process	_tickCallback	process._tickCallback
 native	process	abort	process.abort
 native	process	addListener	process.addListener
 native	process	addUncaughtExceptionCaptureCallback	process.addUncaughtExceptionCaptureCallback
+native	process	availableMemory	node:process.availableMemory
 native	process	binding	process.binding
 native	process	chdir	process.chdir
+native	process	constrainedMemory	node:process.constrainedMemory
 native	process	constructor	Object
 native	process	cpuUsage	process.cpuUsage
 native	process	cwd	process.cwd
 native	process	dlopen	process.dlopen
+native	process	emitWarning	node:process.emitWarning
 native	process	eventNames	process.eventNames
 native	process	execve	process.execve
+native	process	exit	node:process.exit
 native	process	getActiveResourcesInfo	process.getActiveResourcesInfo
 native	process	getBuiltinModule	process.getBuiltinModule
 native	process	getMaxListeners	process.getMaxListeners
+native	process	getegid	node:process.getegid
+native	process	geteuid	node:process.geteuid
+native	process	getgid	node:process.getgid
+native	process	getgroups	node:process.getgroups
+native	process	getuid	node:process.getuid
 native	process	hasOwnProperty	Object.prototype.hasOwnProperty
+native	process	hasUncaughtExceptionCaptureCallback	node:process.hasUncaughtExceptionCaptureCallback
 native	process	hrtime	process.hrtime
+native	process	initgroups	node:process.initgroups
 native	process	isPrototypeOf	Object.prototype.isPrototypeOf
 native	process	kill	process.kill
 native	process	listenerCount	process.listenerCount
@@ -9973,8 +9984,16 @@ native	process	removeListener	process.removeListener
 native	process	resourceUsage	process.resourceUsage
 native	process	setMaxListeners	process.setMaxListeners
 native	process	setSourceMapsEnabled	process.setSourceMapsEnabled
+native	process	setUncaughtExceptionCaptureCallback	node:process.setUncaughtExceptionCaptureCallback
+native	process	setegid	node:process.setegid
+native	process	seteuid	node:process.seteuid
+native	process	setgid	node:process.setgid
+native	process	setgroups	node:process.setgroups
+native	process	setuid	node:process.setuid
+native	process	threadCpuUsage	node:process.threadCpuUsage
 native	process	toLocaleString	Object.prototype.toLocaleString
 native	process	toString	Object.prototype.toString
+native	process	umask	node:process.umask
 native	process	unref	process.unref
 native	process	uptime	process.uptime
 native	process	valueOf	Object.prototype.valueOf
@@ -13065,28 +13084,39 @@ ns	process	allowedNodeEnvironmentFlags
 ns	process	arch
 ns	process	argv
 ns	process	argv0
+ns	process	availableMemory
 ns	process	binding
 ns	process	channel
 ns	process	chdir
 ns	process	config
 ns	process	connected
+ns	process	constrainedMemory
 ns	process	cpuUsage
 ns	process	cwd
 ns	process	debugPort
 ns	process	disconnect
 ns	process	dlopen
 ns	process	domain
+ns	process	emitWarning
 ns	process	env
 ns	process	eventNames
 ns	process	execArgv
 ns	process	execPath
 ns	process	execve
+ns	process	exit
 ns	process	features
 ns	process	finalization
 ns	process	getActiveResourcesInfo
 ns	process	getBuiltinModule
 ns	process	getMaxListeners
+ns	process	getegid
+ns	process	geteuid
+ns	process	getgid
+ns	process	getgroups
+ns	process	getuid
+ns	process	hasUncaughtExceptionCaptureCallback
 ns	process	hrtime
+ns	process	initgroups
 ns	process	kill
 ns	process	listenerCount
 ns	process	listeners
@@ -13097,6 +13127,7 @@ ns	process	off
 ns	process	on
 ns	process	once
 ns	process	openStdin
+ns	process	permission
 ns	process	pid
 ns	process	platform
 ns	process	ppid
@@ -13113,11 +13144,19 @@ ns	process	resourceUsage
 ns	process	send
 ns	process	setMaxListeners
 ns	process	setSourceMapsEnabled
+ns	process	setUncaughtExceptionCaptureCallback
+ns	process	setegid
+ns	process	seteuid
+ns	process	setgid
+ns	process	setgroups
+ns	process	setuid
 ns	process	sourceMapsEnabled
 ns	process	stderr
 ns	process	stdin
 ns	process	stdout
+ns	process	threadCpuUsage
 ns	process	title
+ns	process	umask
 ns	process	unref
 ns	process	uptime
 ns	process	version

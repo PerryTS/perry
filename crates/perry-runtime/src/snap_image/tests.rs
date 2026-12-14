@@ -1082,3 +1082,70 @@ fn a_runtime_layout_birth_records_the_family_serial_it_drew_once() {
         0
     );
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+extern "C" fn ext_guard_body(
+    _c: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    0.0
+}
+
+/// A closure with one heap capture: (header address, info word offset, a traced offset).
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn ext_guard_closure() -> (usize, u32, u32) {
+    use crate::gc::GC_HEADER_SIZE;
+    let inner = crate::closure::js_closure_alloc(crate::fn_info!(ext_guard_body, 0), 0);
+    let c = crate::closure::js_closure_alloc(crate::fn_info!(ext_guard_body, 0), 1);
+    crate::closure::js_closure_set_capture_ptr(c, 0, inner as i64);
+    let h = c as usize - GC_HEADER_SIZE;
+    let io = (GC_HEADER_SIZE + std::mem::offset_of!(crate::closure::ClosureHeader, info)) as u32;
+    let mut traced = Vec::new();
+    // SAFETY: a live closure cell.
+    unsafe {
+        crate::gc::image_cells::visit_cell_slots_raw(h as *mut crate::gc::GcHeader, &mut |slot, _, own| {
+            if own {
+                traced.push(slot - h);
+            }
+        });
+    }
+    let t = *traced.first().expect("a closure with a heap capture has a traced slot") as u32;
+    (h, io, t)
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn ext_exe(off: u64) -> Val {
+    Val::Ext {
+        hi: 0,
+        bare: true,
+        region: REGION_EXE,
+        off,
+    }
+}
+
+/// The function object's info word, relocated as an `Ext` slot, is a word the
+/// closure layout does not trace.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn an_ext_info_word_is_untraced_by_the_closure_layout() {
+    let (h, io, t) = ext_guard_closure();
+    assert_ne!(io, t);
+    // SAFETY: a live closure cell.
+    unsafe {
+        assert_eq!(ext_slot_traced(h, &[(io, ext_exe(8))]), None);
+        check_ext_untraced(h, &[(io, ext_exe(8))]);
+    }
+}
+
+/// Sabotage twin: a traced offset marked `Ext` is caught.
+#[test]
+#[should_panic(expected = "layout decoder traces")]
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+fn a_traced_offset_marked_ext_is_refused() {
+    let (h, _, t) = ext_guard_closure();
+    // SAFETY: a live closure cell.
+    unsafe {
+        assert_eq!(ext_slot_traced(h, &[(t, ext_exe(8))]), Some(t));
+        check_ext_untraced(h, &[(t, ext_exe(8))]);
+    }
+}

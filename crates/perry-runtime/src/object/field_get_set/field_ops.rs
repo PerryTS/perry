@@ -76,7 +76,10 @@ fn record_warn_null_ptr(obj: *mut ObjectHeader, field_index: u32, class_id: u32)
     // under PERRY_DEBUG we cap at WARN_NULL_PTR_LOG_LIMIT occurrences
     // per thread (issue #922 -- the production loop produced 5.7M of
     // these and the actionable signal got buried).
-    if total_count <= WARN_NULL_PTR_LOG_LIMIT && std::env::var_os("PERRY_DEBUG").is_some() {
+    if cfg!(perry_diagnostics)
+        && total_count <= WARN_NULL_PTR_LOG_LIMIT
+        && std::env::var_os("PERRY_DEBUG").is_some()
+    {
         eprintln!(
             "[WARN_NULL_PTR] js_object_set_field: null POINTER_TAG at obj={:p} field_index={} class_id={} -- replacing with undefined",
             obj, field_index, class_id

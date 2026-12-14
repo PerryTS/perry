@@ -244,6 +244,7 @@ pub unsafe extern "C-unwind" fn js_array_record_literal(values: *const f64, coun
     })
 }
 
+crate::cteval!(pure);
 /// Entry proof for the array representation of an IteratorRecord. Own array
 /// keys/reparenting are already described by the array's header shape word.
 /// The prototype shape describes the iteration member and its ConstFn body.
@@ -281,6 +282,7 @@ pub unsafe extern "C-unwind" fn js_array_record_enter_counted(
     array_record_enter(value, out, iterator_writable, true, std::ptr::null_mut())
 }
 
+crate::cteval!(pure);
 /// Admission and protocol acquisition share the receiver/owner facts. The
 /// caller publishes all six words before entry; only a refused proof reenters.
 #[unsafe(no_mangle)]

@@ -2,13 +2,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::widgets;
+use perry_ui::binding::{is_truthy, label_text};
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_get_string_pointer_unified(value: f64) -> *const u8;
 }
 
 struct StateEntry {
@@ -102,33 +102,6 @@ pub(crate) fn scan_windows_state_gc_roots(visitor: &mut perry_ffi::GcRootVisitor
 /// Extract a &str from a *const StringHeader pointer.
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-/// Check if a f64 value is a NaN-boxed string. Accepts heap
-/// `STRING_TAG` (0x7FFF) and inline SSO `SHORT_STRING_TAG` (0x7FF9).
-fn is_nanboxed_string(value: f64) -> bool {
-    let tag = value.to_bits() >> 48;
-    tag == 0x7FFF || tag == 0x7FF9
-}
-
-/// Extract the string content from a NaN-boxed string value. Routes
-/// through `js_get_string_pointer_unified` so SSO inline strings get
-/// materialized to a heap StringHeader instead of being misread as a
-/// pointer (the SSO payload bytes look like a bogus address to
-/// `js_nanbox_get_pointer`).
-fn extract_nanboxed_string(value: f64) -> String {
-    let ptr = unsafe { js_get_string_pointer_unified(value) };
-    unsafe { str_from_header(ptr) }.to_string()
-}
-
-fn format_value(value: f64) -> String {
-    if is_nanboxed_string(value) {
-        extract_nanboxed_string(value)
-    } else if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        format!("{}", value)
-    }
-}
-
 /// Create a new state cell with an initial value. Returns state handle (1-based).
 pub fn state_create(initial: f64) -> i64 {
     STATES.with(|s| {
@@ -161,7 +134,7 @@ pub fn state_set(handle: i64, value: f64) {
         }
     });
 
-    let formatted = format_value(value);
+    let formatted = label_text(value);
 
     // Update bound text widgets (single-state)
     TEXT_BINDINGS.with(|b| {
@@ -202,11 +175,7 @@ pub fn state_set(handle: i64, value: f64) {
     TOGGLE_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
             for binding in bindings {
-                let on = if value != 0.0 && !value.is_nan() {
-                    1
-                } else {
-                    0
-                };
+                let on = is_truthy(value).into();
                 widgets::toggle::set_state(binding.toggle_handle, on);
             }
         }
@@ -215,7 +184,7 @@ pub fn state_set(handle: i64, value: f64) {
     // Update visibility bindings (conditional rendering)
     VISIBILITY_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
-            let truthy = is_truthy_f64(value);
+            let truthy = is_truthy(value);
             for binding in bindings {
                 widgets::set_hidden(binding.show_handle, !truthy);
                 if binding.hide_handle != 0 {
@@ -267,36 +236,12 @@ pub fn state_set(handle: i64, value: f64) {
                 if binding.suppress.get() {
                     continue;
                 }
-                // Get the string representation of the value
-                let str_ptr = unsafe { js_get_string_pointer_unified(value) };
-                let text = if !str_ptr.is_null() {
-                    unsafe { str_from_header(str_ptr) }
-                } else {
-                    // Format as number
-                    formatted.clone()
-                };
                 binding.suppress.set(true);
-                widgets::textfield::set_string_str(binding.textfield_handle, &text);
+                widgets::textfield::set_string_str(binding.textfield_handle, &formatted);
                 binding.suppress.set(false);
             }
         }
     });
-}
-
-/// Check if a f64 value is truthy in JavaScript sense.
-fn is_truthy_f64(value: f64) -> bool {
-    let bits = value.to_bits();
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-
-    if bits == TAG_FALSE || bits == TAG_UNDEFINED || bits == TAG_NULL {
-        return false;
-    }
-    if value == 0.0 || value.is_nan() {
-        return false;
-    }
-    true
 }
 
 /// Rebuild multi-state text from template parts by reading current state values.
@@ -307,7 +252,7 @@ fn rebuild_multi_text(parts: &[TextPart]) -> String {
             TextPart::Literal(s) => result.push_str(s),
             TextPart::StateRef(state_handle) => {
                 let val = state_get(*state_handle);
-                result.push_str(&format_value(val));
+                result.push_str(&label_text(val));
             }
         }
     }
@@ -418,7 +363,7 @@ pub fn bind_visibility(state_handle: i64, show_handle: i64, hide_handle: i64) {
     });
     // Set initial visibility
     let value = state_get(state_handle);
-    let truthy = is_truthy_f64(value);
+    let truthy = is_truthy(value);
     widgets::set_hidden(show_handle, !truthy);
     if hide_handle != 0 {
         widgets::set_hidden(hide_handle, truthy);
@@ -469,9 +414,5 @@ pub fn bind_textfield(state_handle: i64, textfield_handle: i64) {
 
     // Set initial value from state → textfield
     let value = state_get(state_handle);
-    let str_ptr = unsafe { js_get_string_pointer_unified(value) };
-    if !str_ptr.is_null() {
-        let text = unsafe { str_from_header(str_ptr) };
-        widgets::textfield::set_string_str(textfield_handle, &text);
-    }
+    widgets::textfield::set_string_str(textfield_handle, &label_text(value));
 }

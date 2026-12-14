@@ -45,6 +45,12 @@ pub fn emit(out: &Path) {
                 "assert" => format!("super::super::assert::assert_export_construct({property:?}, args, len)"),
                 _ => "None".to_string(),
             };
+            let constructor = match stream_constructor_member(bucket, module, property) {
+                Some(member) => format!(
+                    "{{ let opts = if len > 0 && !args.is_null() {{ *args }} else {{ f64::from_bits(crate::value::TAG_UNDEFINED) }}; Some(crate::node_stream::{member}(opts)) }}"
+                ),
+                None => constructor,
+            };
             let constructor = if constructor == "None" {
                 constructor
             } else {
@@ -54,6 +60,8 @@ pub fn emit(out: &Path) {
             // captured namespace is only the holder used for module dispatch.
             let invoke = if (bucket, property) == ("events", "init") {
                 "crate::node_stream::event_emitter_init(_this.as_f64(), if len == 0 { f64::from_bits(crate::value::TAG_UNDEFINED) } else { *args })".to_string()
+            } else if bucket == "stream" {
+                stream_export_invoke(module, property)
             } else if bucket == "worker_threads" {
                 format!("super::worker_environment::dispatch(&_ctx, {module:?}, {property:?})")
             } else {
@@ -252,4 +260,62 @@ pub extern "C" fn {symbol}(observe_writes: i32) -> f64 {{
         .unwrap();
     }
     std::fs::write(out.join("native_export_values.rs"), source).unwrap();
+}
+
+/// The `node:stream` constructors that are born by their own native function.
+fn stream_constructor_member(bucket: &str, module: &str, property: &str) -> Option<&'static str> {
+    if (bucket, module) != ("stream", "stream") {
+        return None;
+    }
+    Some(match property {
+        "Readable" => "js_node_stream_readable_new",
+        "Writable" => "js_node_stream_writable_new",
+        "Duplex" => "js_node_stream_duplex_new",
+        "Transform" => "js_node_stream_transform_new",
+        "PassThrough" => "js_node_stream_passthrough_new",
+        _ => return None,
+    })
+}
+
+/// The body of one `node:stream` export: the export calls its own member
+/// directly, so the export's body names nothing but that member.
+fn stream_export_invoke(module: &str, property: &str) -> String {
+    let arg = |n: usize| format!("(if len > {n} && !args.is_null() {{ *args.add({n}) }} else {{ f64::from_bits(crate::value::TAG_UNDEFINED) }})");
+    let pack = "{ let mut arr = crate::array::js_array_alloc(len as u32); for i in 0..len { arr = crate::array::js_array_push_f64(arr, *args.add(i)); } arr }";
+    let undefined = "f64::from_bits(crate::value::TAG_UNDEFINED)".to_string();
+    if module != "stream" {
+        return undefined;
+    }
+    let one = |f: &str| format!("crate::node_stream::{f}({})", arg(0));
+    match property {
+        "compose" => format!("crate::node_stream::js_node_stream_compose_args({pack})"),
+        "duplexPair" => one("js_node_stream_duplex_pair"),
+        "pipeline" => format!("crate::node_stream::js_node_stream_pipeline({pack})"),
+        "finished" => format!("crate::node_stream::js_node_stream_finished({pack})"),
+        "isDisturbed" => one("js_node_stream_is_disturbed"),
+        "isErrored" => one("js_node_stream_is_errored"),
+        "isReadable" => one("js_node_stream_is_readable"),
+        "isWritable" => one("js_node_stream_is_writable"),
+        "getDefaultHighWaterMark" => one("js_node_stream_get_default_hwm"),
+        "setDefaultHighWaterMark" => format!(
+            "crate::node_stream::js_node_stream_set_default_hwm({}, {})",
+            arg(0),
+            arg(1)
+        ),
+        "addAbortSignal" => format!(
+            "crate::node_stream::js_node_stream_add_abort_signal({}, {})",
+            arg(0),
+            arg(1)
+        ),
+        "_isArrayBufferView" => one("js_node_stream_is_array_buffer_view"),
+        "_isUint8Array" => one("js_node_stream_is_uint8_array"),
+        "_uint8ArrayToBuffer" => one("js_node_stream_uint8_array_to_buffer"),
+        "isDestroyed" => one("js_node_stream_is_destroyed"),
+        "Readable" => one("js_node_stream_readable_new"),
+        "Writable" => one("js_node_stream_writable_new"),
+        "Duplex" => one("js_node_stream_duplex_new"),
+        "Transform" => one("js_node_stream_transform_new"),
+        "PassThrough" => one("js_node_stream_passthrough_new"),
+        _ => undefined,
+    }
 }

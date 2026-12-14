@@ -294,6 +294,11 @@ pub(crate) fn reset_native_class_value_directory() {
     visit_native_class_value_slots(|slot| unsafe { *slot = std::ptr::null_mut() });
 }
 
+/// Whether class `class_id`'s function object exists (was minted).
+pub(crate) fn class_value_is_minted(class_id: u32) -> bool {
+    class_value_cached(class_id).is_some()
+}
+
 #[inline]
 fn class_value_cached(class_id: u32) -> Option<*mut ClosureHeader> {
     // The compiled band's offset IS the class id, and its directory never
@@ -1409,12 +1414,8 @@ fn reserved_parent_constructor_value(parent_id: u32) -> Option<f64> {
     {
         return Some(value);
     }
-    use super::global_this_tables::{BuiltinInstanceIdentity, GLOBAL_THIS_BUILTIN_CONSTRUCTORS};
-    let declaration = GLOBAL_THIS_BUILTIN_CONSTRUCTORS.iter().find(|declaration| {
-        declaration.prototype_class == Some(parent_id)
-            || matches!(declaration.instance_identity, Some(BuiltinInstanceIdentity::Class(id)) if id == parent_id)
-    })?;
-    Some(super::builtin_constructor_value(declaration.name))
+    let name = super::class_registry::reserved_global_builtin_parent_name(parent_id)?;
+    Some(super::builtin_constructor_value(name))
 }
 
 /// Read the actual [[Prototype]] of a proven class function object. Undefined

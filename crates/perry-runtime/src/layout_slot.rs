@@ -445,6 +445,7 @@ fn object_of(v: f64) -> Option<*mut crate::object::ObjectHeader> {
     Some(addr as *mut crate::object::ObjectHeader)
 }
 
+crate::cteval!(pure);
 /// The read of an unproven site whose key some class stores at rest (PR C):
 /// the complete read (no site memo), with an I32 word decoded to its
 /// canonical double.

@@ -1,0 +1,1 @@
+- The web-runtime browser checks are now a `node --test` suite in `tests/web-runtime/` (`npm run test:web-runtime`), run in Chromium and WebKit by the non-required `web-runtime-browser` CI job.

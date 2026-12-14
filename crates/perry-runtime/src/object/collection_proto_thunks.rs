@@ -16,6 +16,9 @@
 
 use super::*;
 
+// CTEVAL: adding to the receiver Set is a value of its operands.
+crate::cteval!(pure: Set.prototype.add);
+
 crate::perry_thread_local! {
     static BUILTIN_MAP_SET_VALUE_BITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static BUILTIN_SET_ADD_VALUE_BITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -119,75 +122,77 @@ pub(super) fn install_collection_proto_methods(
     proto_obj: *mut ObjectHeader,
 ) -> bool {
     use super::global_this::install_proto_method as ipm;
+    use super::layout_desc::DeclFill;
     match builtin_name {
         "Map" => {
-            // #4099: install the `size` *accessor* BEFORE the data methods.
-            // Installing an accessor descriptor onto a prototype that already
-            // holds data properties corrupts one of those data slots (the
-            // accessor/data-field bookkeeping desyncs), which left
-            // `Map.prototype.set` reading back as a garbage number — a later
-            // `Map.prototype.set.call(...)` then dereferenced it and crashed
-            // (SIGBUS). Installing the lone accessor first sidesteps the desync.
-            install_collection_size_getter(
-                proto_obj,
-                "size",
+            use crate::object::runtime_layouts::{map_proto_pos as p, MAP_PROTOTYPE as L};
+            // R-DECL-FILL: born on its declared layout, filled slot by slot.
+            // SAFETY: the Map prototype newborn, on `MAP_PROTOTYPE` (abort else).
+            let f = CollectionFill(unsafe { DeclFill::of(proto_obj, L::desc(), L::WORD) });
+            // #4099: every member has its own declared slot (the accessor's
+            // holds its pair), so no install can disturb another's.
+            fill_collection_size_getter(
+                f,
+                p::SIZE,
                 crate::fn_info!(#[realm("Map.prototype.size.<get>", effects = { returns(prim(num)) })] export crate::object::collection_proto_thunks::map_proto_size_getter_thunk, 0; with_name("get size"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::CLEAR,
                 "clear",
                 crate::fn_info!(#[realm(Map.prototype.clear)] export crate::object::collection_proto_thunks::map_proto_clear_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::DELETE,
                 "delete",
                 crate::fn_info!(#[realm(Map.prototype.delete)] export crate::object::collection_proto_thunks::map_proto_delete_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            let entries_value = ipm(
-                proto_obj,
+            let entries_value = f.method(
+                p::ENTRIES,
                 "entries",
                 crate::fn_info!(#[realm(Map.prototype.entries)] export crate::object::collection_proto_thunks::map_proto_entries_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::FOR_EACH,
                 "forEach",
                 crate::fn_info!(#[realm(Map.prototype.forEach)] export crate::object::collection_proto_thunks::map_proto_foreach_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::GET,
                 "get",
                 crate::fn_info!(#[realm(Map.prototype.get)] export crate::object::collection_proto_thunks::map_proto_get_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::HAS,
                 "has",
                 crate::fn_info!(#[realm(Map.prototype.has)] export crate::object::collection_proto_thunks::map_proto_has_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::KEYS,
                 "keys",
                 crate::fn_info!(#[realm(Map.prototype.keys)] export crate::object::collection_proto_thunks::map_proto_keys_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            let set_value = ipm(
-                proto_obj,
+            let set_value = f.method(
+                p::SET,
                 "set",
                 crate::fn_info!(#[realm(Map.prototype.set)] export crate::object::collection_proto_thunks::map_proto_set_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
                 2,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::VALUES,
                 "values",
                 crate::fn_info!(#[realm(Map.prototype.values)] export crate::object::collection_proto_thunks::map_proto_values_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            install_collection_iterator_symbol(proto_obj, entries_value);
+            // `@@iterator` is `entries` itself (ECMA-262 §24.1.3.12).
+            f.value(p::ITERATOR, entries_value);
+            f.value(p::TO_STRING_TAG, to_string_tag_value("Map"));
             remember_builtin_collection_method(
                 proto_obj,
                 "set",
@@ -196,81 +201,79 @@ pub(super) fn install_collection_proto_methods(
             );
         }
         "Set" => {
-            // #4099: install the `size` accessor first (see the Map arm).
-            install_collection_size_getter(
-                proto_obj,
-                "size",
+            use crate::object::runtime_layouts::{set_proto_pos as p, SET_PROTOTYPE as L};
+            // R-DECL-FILL: born on its declared layout, filled slot by slot.
+            // SAFETY: the Set prototype newborn, on `SET_PROTOTYPE` (abort else).
+            let f = CollectionFill(unsafe { DeclFill::of(proto_obj, L::desc(), L::WORD) });
+            fill_collection_size_getter(
+                f,
+                p::SIZE,
                 crate::fn_info!(#[realm("Set.prototype.size.<get>", effects = { returns(prim(num)) })] export crate::object::collection_proto_thunks::set_proto_size_getter_thunk, 0; with_name("get size"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
             );
-            let add_value = ipm(
-                proto_obj,
+            let add_value = f.method(
+                p::ADD,
                 "add",
                 crate::fn_info!(#[realm(Set.prototype.add)] export crate::object::collection_proto_thunks::set_proto_add_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::CLEAR,
                 "clear",
                 crate::fn_info!(#[realm(Set.prototype.clear)] export crate::object::collection_proto_thunks::set_proto_clear_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::DELETE,
                 "delete",
                 crate::fn_info!(#[realm(Set.prototype.delete)] export crate::object::collection_proto_thunks::set_proto_delete_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::ENTRIES,
                 "entries",
                 crate::fn_info!(#[realm(Set.prototype.entries)] export crate::object::collection_proto_thunks::set_proto_entries_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::FOR_EACH,
                 "forEach",
                 crate::fn_info!(#[realm(Set.prototype.forEach)] export crate::object::collection_proto_thunks::set_proto_foreach_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
+            f.method(
+                p::HAS,
                 "has",
                 crate::fn_info!(#[realm(Set.prototype.has)] export crate::object::collection_proto_thunks::set_proto_has_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN)),
                 1,
             );
-            ipm(
-                proto_obj,
-                "keys",
-                crate::fn_info!(set_proto_keys_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
-                0,
-            );
-            let values_value = ipm(
-                proto_obj,
+            let values_value = f.method(
+                p::VALUES,
                 "values",
                 crate::fn_info!(#[realm(Set.prototype.values, alias = Set.prototype.keys)] export crate::object::collection_proto_thunks::set_proto_values_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
-            // ECMA-262 specifies these as the same function object, not merely
-            // two functions with equivalent behavior.
-            let keys_key = crate::string::js_string_from_bytes(b"keys".as_ptr(), 4);
-            super::js_object_set_field_by_name(proto_obj, keys_key, values_value);
-            install_collection_iterator_symbol(proto_obj, values_value);
-            for (name, info, captures_proto) in set_methods::methods() {
-                let method = super::global_this::install_proto_method_rest_with_captures(
-                    proto_obj,
+            // ECMA-262 specifies `keys` and `@@iterator` as the same function
+            // object as `values` (§24.2.4.8, §24.2.4.18), not merely
+            // functions with equivalent behavior.
+            f.value(p::KEYS, values_value);
+            f.value(p::ITERATOR, values_value);
+            for (i, (name, info, captures_proto)) in set_methods::methods().into_iter().enumerate() {
+                let method = super::global_this::create_builtin_rest_method(
                     name,
                     info,
                     1,
                     u32::from(captures_proto),
                 );
-                if captures_proto {
+                if !method.is_null() && captures_proto {
                     crate::closure::js_closure_set_capture_f64(
-                        crate::value::js_nanbox_get_pointer(method) as *mut _,
+                        method,
                         0,
                         crate::value::js_nanbox_pointer(proto_obj as i64),
                     );
                 }
+                f.value(p::UNION + i as u32, method_value(method));
             }
+            f.value(p::TO_STRING_TAG, to_string_tag_value("Set"));
             remember_builtin_collection_method(
                 proto_obj,
                 "add",
@@ -329,61 +332,63 @@ pub(super) fn install_collection_proto_methods(
     true
 }
 
-fn install_collection_iterator_symbol(proto_obj: *mut ObjectHeader, method_value: f64) {
-    if proto_obj.is_null() || method_value.to_bits() == crate::value::TAG_UNDEFINED {
-        return;
+/// R-DECL-FILL member stores of a collection prototype on its declared
+/// layout: each member is one store into its declared slot, whose key and
+/// attribute entry the layout already holds.
+#[derive(Clone, Copy)]
+struct CollectionFill(super::layout_desc::DeclFill);
+
+impl CollectionFill {
+    /// Create builtin method `name` and fill it into position `pos`.
+    fn method(
+        self,
+        pos: u32,
+        name: &str,
+        info: *const crate::closure::JsFunctionInfo,
+        arity: u32,
+    ) -> f64 {
+        let value = method_value(super::global_this::create_builtin_method(name, info, arity));
+        self.value(pos, value);
+        value
     }
-    let iter = crate::symbol::well_known_symbol("iterator");
-    if iter.is_null() {
-        return;
+
+    fn value(self, pos: u32, value: f64) {
+        // SAFETY: `pos` is a named position of this fill's layout, filled
+        // once, inside the birth's no-move window.
+        unsafe { self.0.fill(pos, value) };
     }
-    unsafe {
-        crate::symbol::js_object_set_symbol_property(
-            crate::value::js_nanbox_pointer(proto_obj as i64),
-            f64::from_bits(crate::value::JSValue::pointer(iter as *const u8).bits()),
-            method_value,
-        );
-    }
-    crate::symbol::set_symbol_property_attrs(
-        proto_obj as usize,
-        iter as usize,
-        super::PropertyAttrs::new(true, false, true),
-    );
 }
 
-fn install_collection_size_getter(
-    proto_obj: *mut ObjectHeader,
-    name: &str,
+fn method_value(closure: *mut crate::closure::ClosureHeader) -> f64 {
+    if closure.is_null() {
+        f64::from_bits(crate::value::TAG_UNDEFINED)
+    } else {
+        crate::value::js_nanbox_pointer(closure as i64)
+    }
+}
+
+/// `C.prototype[@@toStringTag]`'s value (#3664): the layout entry already
+/// says `{ writable: false, enumerable: false, configurable: true }`.
+fn to_string_tag_value(tag: &str) -> f64 {
+    let tag_str = crate::string::js_string_from_bytes(tag.as_ptr(), tag.len() as u32);
+    f64::from_bits(crate::js_nanbox_string(tag_str as i64).to_bits())
+}
+
+/// Fill the `size` accessor (getter only): its slot holds the accessor pair,
+/// as every accessor key's slot does (charter step 3).
+fn fill_collection_size_getter(
+    f: CollectionFill,
+    pos: u32,
     info: *const crate::closure::JsFunctionInfo,
 ) {
-    if proto_obj.is_null() {
-        return;
-    }
     unsafe {
+        let _no_move = crate::gc::GcSuppressScope::new();
         let closure = crate::closure::js_closure_alloc(info, 0);
         if closure.is_null() {
             return;
         }
         super::native_module::set_bound_native_closure_name(closure, "get size");
         super::native_module::set_builtin_closure_length(closure as usize, 0);
-        let key = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
-        super::object_ops::ensure_key_in_keys_array(proto_obj, key);
-        // #6809: gate-neutral BUILTIN install. `.size` reads on live Map/Set
-        // receivers are gc-type-routed inside the generic getter (they never
-        // dispatch through the gated accessor tables), so this entry exists
-        // for reflection only — and this installer runs inside
-        // `populate_global_this_builtins`, where the user-install variant
-        // flipped the process-wide descriptor gates at startup for every
-        // program touching a builtin global.
-        super::set_builtin_accessor_descriptor(
-            proto_obj as usize,
-            name.to_string(),
-            super::AccessorDescriptor {
-                get: crate::value::js_nanbox_pointer(closure as i64).to_bits(),
-                set: 0,
-            },
-            super::PropertyAttrs::new(true, false, true),
-        );
         super::set_builtin_property_attrs(
             closure as usize,
             "name".to_string(),
@@ -394,6 +399,12 @@ fn install_collection_size_getter(
             "length".to_string(),
             super::PropertyAttrs::new(false, false, true),
         );
+        let pair = super::accessor_pair::pair_from(&super::AccessorDescriptor {
+            get: crate::value::js_nanbox_pointer(closure as i64).to_bits(),
+            set: 0,
+        });
+        let pair = super::accessor_pair::pair_new(pair);
+        f.value(pos, crate::value::js_nanbox_pointer(pair as i64));
     }
 }
 
@@ -629,20 +640,6 @@ pub(super) extern "C" fn set_proto_values_thunk(
     _v: f64,
 ) -> f64 {
     let set = set_receiver_or_throw(this, "values");
-    f64::from_bits(
-        crate::value::JSValue::pointer(
-            crate::collection_iter_object::js_set_values_iter_obj(set) as *mut u8
-        )
-        .bits(),
-    )
-}
-
-pub(super) extern "C" fn set_proto_keys_thunk(
-    _c: *const crate::closure::ClosureHeader,
-    this: crate::closure::JsThis,
-    _v: f64,
-) -> f64 {
-    let set = set_receiver_or_throw(this, "keys");
     f64::from_bits(
         crate::value::JSValue::pointer(
             crate::collection_iter_object::js_set_values_iter_obj(set) as *mut u8

@@ -269,7 +269,7 @@ impl Model {
         let c = call as usize;
         let n = params.len().min(self.calls[c].args.len());
         let rel: Vec<usize> = (0..n)
-            .filter(|&i| params[i] != NO_NODE && self.nodes[params[i] as usize].rel)
+            .filter(|&i| params[i] != NO_NODE && self.nodes[params[i] as usize].rel())
             .collect();
         if self.param_marker.is_empty() || !self.calls[c].spread.is_empty() || rel.is_empty() {
             return false;

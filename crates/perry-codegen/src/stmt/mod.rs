@@ -712,6 +712,8 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             ctx.snap_lowering = snap_frame;
             ctx.pushed_array_birth = 0;
             lowered?;
+            // A `charCodeAt` cursor follows this binding's new string.
+            crate::lower_string_method::reset_utf16_cursor(ctx, *id);
             // A `const` the body uses as a bitwise operand: its ToInt32 once.
             if !*mutable && init.is_some() {
                 crate::expr::int32_shadow::materialize(ctx, *id)?;

@@ -663,6 +663,39 @@ pub(crate) unsafe fn handle_error_event(request_handle: Handle, error_message: &
     }
 }
 
+/// Drain handler for `PendingHttpEvent::RefusedIdentity`: `'error'` listeners
+/// get the very value `checkServerIdentity` returned, as in Node, then
+/// `'close'`; what it threw is raised uncaught. Suppressed once the request
+/// already completed.
+///
+/// # Safety
+///
+/// Same listener-liveness contract as [`fire_request_event_listeners`].
+pub(crate) unsafe fn handle_refused_identity_event(request_handle: Handle) {
+    unsafe {
+        let refusal = with_handle_mut::<ClientRequestHandle, _, _>(request_handle, |req| {
+            let bits = std::mem::take(&mut req.refused_identity_bits);
+            let threw = std::mem::take(&mut req.refused_identity_threw);
+            (!std::mem::replace(&mut req.completed, true)).then_some((bits, threw))
+        })
+        .flatten();
+        let Some((bits, threw)) = refusal else {
+            return;
+        };
+        let scope = perry_ffi::TransientRootScope::enter();
+        let refusal = scope.root_nanbox(f64::from_bits(bits));
+        client_abort::cleanup_request_signal(request_handle);
+        if threw {
+            finish_agent_request(request_handle, false);
+            perry_ext_net::native_transport::uncaught(refusal.get());
+            return;
+        }
+        fire_request_error_listeners(request_handle, refusal.get());
+        finish_agent_request(request_handle, false);
+        fire_request_close_once(request_handle);
+    }
+}
+
 /// Drain handler for `PendingHttpEvent::CodedError`: like
 /// [`handle_error_event`], but the error is built with Node's `.code` directly
 /// instead of being recognized from a message string. A request whose

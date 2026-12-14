@@ -243,6 +243,13 @@ pub struct LoweringContext {
     /// `(field_name, declared_type)` pairs. Populated by
     /// `register_class_field_types` next to `register_class_field_names`.
     pub(crate) class_field_types: HashMap<String, Vec<(String, Type)>>,
+    /// Field types of classes other modules declare (the second module walk's
+    /// program-wide map, shared, never copied). A class this module registers
+    /// in `class_field_types` / `class_field_names` wins over it.
+    pub(crate) imported_class_fields: Option<crate::ImportedClassFields>,
+    /// Accessor names of classes other modules declare, shared like
+    /// `imported_class_fields`; `class_accessor_names` wins over it.
+    pub(crate) imported_class_accessors: Option<crate::ImportedClassAccessors>,
     /// Enums: name -> (id, members with values)
     pub(crate) enums: Vec<(String, EnumId, Vec<(String, EnumValue)>)>,
     /// Enums declared inside a FUNCTION BODY, awaiting attachment to the
@@ -1294,6 +1301,9 @@ pub struct LoweringContext {
     /// One module-owned loader shared by first-class import.meta.require reads.
     /// With the offset of the first read, which creates it.
     pub(crate) import_meta_require_local: Option<(LocalId, u32)>,
+    /// The module's one `import.meta` object, for bare `import.meta` uses.
+    /// With the offset of the first use, which creates it.
+    pub(crate) import_meta_object_local: Option<(LocalId, u32)>,
     /// Pre-scanned constant environment for `new Function` / `Function(...)`
     /// argument resolution (single-assignment module vars, `toString`-bearing
     /// object literals, counters). Built once per module in

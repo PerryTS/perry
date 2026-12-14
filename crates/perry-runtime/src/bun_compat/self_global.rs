@@ -22,14 +22,16 @@ mod installed_tls {
             crate::bun_hook_slots::resolve_self_guard(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::INSTALLED@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::INSTALLED@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use installed_tls::KEY as INSTALLED;
 

@@ -71,7 +71,7 @@ process aborts with exit status 134, as described below.
 Native modules other than the built-ins that never compile a pattern (no glob
 matching, RegExp (de)serialization or source evaluation: `assert`, `buffer`,
 `crypto`, `events`, `http`, `net`, `os`, `stream`, `util`, `zlib` and the others
-named by `module_never_compiles_patterns`), IPC, workers, addons, plugins, UI and
+named by `module_never_compiles_patterns`), IPC, workers, addons, plugins, native UI and
 deferred dynamic code are open producers and retain the database
 conservatively. These are whole-program
 unions collected before code generation; the entry installer is part of the
@@ -80,6 +80,30 @@ object cache input. The selection uses actual HIR construction and
 run-time strings from annotations or mutable bindings. ASCII group validation
 returns before membership; ordinary character ranges, whitespace classes and
 case-fold tables do not access the property database.
+
+For `--target web-runtime` only, the DOM adapter can be a closed UI producer.
+The driver remembers the explicit target before rewriting it to Preview 1.
+Before handing HIR to the object jobs, it checks that the entry is the entire
+program, with only static named imports of audited `perry/ui` operations.
+`optimized_libs::web_dom_is_closed` accepts primitive values, local reads,
+arrays, addition, literal shapes, UI operations and directly inspected
+closures. It enters reactive text's immediately invoked closure and its
+listener. A computed read, arbitrary call, additional module, missing body,
+unrecognized operation or exhausted traversal budget fails the proof.
+
+The host copies text and manipulates DOM handles; a button carries an opaque
+callback ID. State updates and callback invocation stay in the guest, where
+the proof covers their bodies. Neither side compiles a pattern on behalf of
+these operations. The linker import list alone cannot establish that fact:
+it says nothing about code a callback can run.
+
+The proof bit defaults to false. The WASI link regenerates its installer
+from the context after the HIR is gone, including on object-cache hits.
+Only the UI reason for Unicode membership is discharged; other producers
+and other uses of `needs_ui` (including JSON) are unchanged. Plain Preview 1
+does not opt in. `tests/web-runtime/unicode.test.mjs`
+checks link maps and runs the controls in Chromium and WebKit
+([how to run it](../testing/web-runtime.md#browser-suite)).
 
 Membership callers in Perex include both executors, atom filtering, candidate
 construction, named-group parsing and binary-program validation. Compilation and

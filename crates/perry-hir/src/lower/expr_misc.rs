@@ -442,26 +442,10 @@ pub(super) fn lower_meta_prop(
                 return Ok(super::native_compiled_module::import_meta());
             }
             // Bare `import.meta` reference. Property access goes through
-            // the Member arm and folds to a literal directly; this Object
-            // is the fallback for the rare cases where the value is used
-            // as an object (spread / destructure / passed to a function).
-            // Carries the same set of properties the Member arm exposes
-            // so `Object.keys(import.meta).includes("url")` still works.
-            let (url, dirname, filename) = import_meta_paths(ctx);
-            Ok(Expr::Object(vec![
-                ("url".to_string(), Expr::String(url)),
-                ("main".to_string(), Expr::Bool(ctx.is_entry_module)),
-                ("dirname".to_string(), Expr::String(dirname)),
-                ("filename".to_string(), Expr::String(filename)),
-                (
-                    "require".to_string(),
-                    import_meta_require_value(ctx, meta_prop.span.lo.0),
-                ),
-                (
-                    "resolve".to_string(),
-                    import_meta_resolve_value(ctx, meta_prop.span.lo.0),
-                ),
-            ]))
+            // the Member arm and folds to a literal directly; a use of the
+            // value as an object (spread / destructure / `Object.keys` /
+            // passed to a function) reads the module's one object.
+            Ok(import_meta_object_value(ctx, meta_prop.span.lo.0))
         }
         ast::MetaPropKind::NewTarget => {
             // `new.target` always lowers to the runtime meta-property read
@@ -509,6 +493,61 @@ pub(crate) fn import_meta_require_value(ctx: &mut LoweringContext, byte_offset: 
         }
     };
     Expr::LocalGet(id)
+}
+
+/// The module's one `import.meta` object (ECMA-262 13.3.12.1: created once
+/// per module, so every evaluation of `import.meta` is the same object). Its
+/// initializer (`import_meta_object_init`) is prepended to the module body.
+pub(crate) fn import_meta_object_value(ctx: &mut LoweringContext, byte_offset: u32) -> Expr {
+    let id = match ctx.import_meta_object_local {
+        Some((id, _)) => id,
+        None => {
+            // The object holds the module's `require` loader: create it first.
+            import_meta_require_value(ctx, byte_offset);
+            let id = ctx.next_local_id;
+            ctx.next_local_id += 1;
+            ctx.import_meta_object_local = Some((id, byte_offset));
+            id
+        }
+    };
+    Expr::LocalGet(id)
+}
+
+/// Node's `import.meta`: a null-prototype object whose own enumerable data
+/// properties are `dirname`, `filename`, `main`, `resolve` and `url`, in
+/// that order (`Object.keys(import.meta)` on Node 24+). Perry's Bun-style
+/// `require` loader (`import.meta.require`, `const { require } =
+/// import.meta`) stays an own property but is not enumerable, so the keys a
+/// program enumerates are Node's.
+pub(crate) fn import_meta_object_init(
+    ctx: &LoweringContext,
+    require_local: crate::types::LocalId,
+    byte_offset: u32,
+) -> Expr {
+    let (url, dirname, filename) = import_meta_paths(ctx);
+    let data = |value: Expr, enumerable: bool| {
+        Expr::Object(vec![
+            ("value".to_string(), value),
+            ("writable".to_string(), Expr::Bool(true)),
+            ("enumerable".to_string(), Expr::Bool(enumerable)),
+            ("configurable".to_string(), Expr::Bool(true)),
+        ])
+    };
+    let properties = vec![
+        ("dirname".to_string(), data(Expr::String(dirname), true)),
+        ("filename".to_string(), data(Expr::String(filename), true)),
+        ("main".to_string(), data(Expr::Bool(ctx.is_entry_module), true)),
+        (
+            "resolve".to_string(),
+            data(import_meta_resolve_value(ctx, byte_offset), true),
+        ),
+        ("url".to_string(), data(Expr::String(url), true)),
+        (
+            "require".to_string(),
+            data(Expr::LocalGet(require_local), false),
+        ),
+    ];
+    Expr::ObjectCreate(Box::new(Expr::Null), Some(Box::new(Expr::Object(properties))))
 }
 
 pub(crate) fn import_meta_resolve_value(ctx: &LoweringContext, byte_offset: u32) -> Expr {

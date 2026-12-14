@@ -1,0 +1,1 @@
+- Mac: thread-local keys sit only in the slot section (37 duplicate link_section attributes removed; a declaration's own link_section is now a compile error) (#16659).

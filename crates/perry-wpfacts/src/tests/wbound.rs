@@ -86,7 +86,6 @@ fn wbound_holds_inside_one_fill_and_replay() {
                 None,
                 Some(act),
                 crate::Hold::Midway,
-                false,
                 std::time::Instant::now(),
             );
             let gen_work = graph.m.work.get();
@@ -103,14 +102,17 @@ fn wbound_holds_inside_one_fill_and_replay() {
                 charged <= bound.max(gen_work) + 100,
                 "v={v} b={bound}: charged {charged}, the build {gen_work}"
             );
+            // Past an explicit limit the analysis stops, claims nothing and
+            // names the limit: the compile fails (owner 2026-12-12: there
+            // is no fallback to regenerate in).
             let pf = run(&src, Some(bound));
-            assert!(pf.stats.widened && !pf.stats.aborted && pf.body_reach.complete);
+            assert!(pf.stats.aborted && !pf.stats.widened, "v={v} b={bound}");
+            assert!(pf.sites.is_empty(), "v={v} b={bound}: no fact claimed");
+            let e = pf.bound_error.as_deref().unwrap_or_default();
+            assert!(
+                e.contains("max_work") && e.contains("PERRY_FACTS_MAX_WORK"),
+                "v={v} b={bound}: {e}"
+            );
         }
-        let pf = run(&src, Some(full.stats.work / 10));
-        assert!(
-            pf.stats.widened && !pf.stats.aborted,
-            "v={v}: widened, not stopped"
-        );
-        assert!(pf.body_reach.complete, "v={v}: a widened solve finishes");
     }
 }

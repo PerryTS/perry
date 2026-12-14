@@ -1,0 +1,125 @@
+# Testing the web-runtime target
+
+Use the Node version in `.node-version` and the repository's locked npm
+dependencies. Set `PERRY_BIN` to the absolute path of the compiler and
+`PERRY_RUNTIME_DIR` to the directory containing the **wasm32-wasip1**
+`libperry_runtime.a`, not a native archive. Put `wasm-ld` on `PATH`.
+
+## Program parity
+
+```sh
+reports=$(mktemp -d)
+python3 -B scripts/parity.py run \
+  language/math/test_gap_math_args_extra.ts \
+  language/math/test_gap_math_args_missing.ts \
+  --mode web-runtime --jobs 2 --report "$reports/web-runtime.json"
+```
+
+Each case compiles into its own temporary directory. Node runs the generated
+`perry-host.js` and its Wasm module. The runner compares normalized, merged
+stdout and stderr and the exit status against the usual Node oracle or
+explicit expectations. Legacy `--mode web` still uses the HTML host.
+
+The runner grants each program the repository and `/tmp` through
+`PERRY_WEB_PREOPEN` (see [the filesystem rules](../platforms/wasm.md#filesystem-on---target-web-runtime)),
+so fixtures and temporary files are real. The host's confinement rules have their
+own tests, which also run as a `perry` unit test:
+
+```sh
+node --test crates/perry/src/commands/compile/run_pipeline/wasi-fs.test.mjs
+```
+
+The runner reads `tests/parity/snapshots/<platform>-web-runtime/<subject>.json`.
+A missing snapshot means no known failures, not a skipped check. Exit 0 means
+the selection matches its snapshots, 1 means divergence, and 2 means a harness
+error. Keep reports outside the snapshot tree. Do not use `--update` or
+`accept` to make an exploratory run green.
+
+## Browser suite
+
+`tests/web-runtime/*.test.mjs` compiles small programs and documentation examples
+with `--target web-runtime`, serves each bundle from `127.0.0.1` and drives it in
+Chromium and WebKit with `playwright-core`. It runs under `node --test`, with the
+environment above and `wasmtime` on `PATH` (or `WASMTIME`).
+
+```sh
+npm ci --ignore-scripts
+npx playwright-core install chromium webkit
+npm run test:web-runtime
+node --test --test-name-pattern=webkit tests/web-runtime/styles.test.mjs  # one slice
+```
+
+`harness.mjs` holds the compile, serve and browser lifecycle; fixture programs
+are in `programs/`. A test fails on any uncaught page error, and the page may
+fetch nothing but its own bundle.
+
+| File | What it covers |
+| --- | --- |
+| `bundle.test.mjs` | emitted files, recompile, Node and Wasmtime hosts, event loop handoff, timers and exit status |
+| `dom-seam.test.mjs` | the DOM imports with a hand-written guest; needs no compiler |
+| `counter.test.mjs`, `layout.test.mjs`, `styles.test.mjs` | guest callbacks, stacks and spacers, computed styles of documented examples |
+| `controls.test.mjs`, `textfield.test.mjs`, `visibility.test.mjs` | event order, bursts, detach, bindings and disposal |
+| `unicode.test.mjs` | which engines the link installs, and that those programs behave |
+
+In CI the `web-runtime-browser` job runs the suite against the compiler and
+archive that `wasi-execution-p1` builds. It reports on pull requests but is not
+part of `pr-gate`.
+
+For program parity in CI, provision the compiler, WASIP1 archive, linker and
+pinned Node environment before the job. Start with the two cases above; use
+`--shard N/M` and distinct report paths when expanding coverage. Preserve each
+runner's exit status and archive its report even on failure.
+
+## Closed DOM programs
+
+`web_dom_is_closed` in `crates/perry/src/commands/compile/optimized_libs.rs`
+proves that a one-module `perry/ui` program can only render values and run its
+own callbacks. Such a program links neither the Unicode RegExp tables nor the
+JSON engine, so a wrong proof is not loud: `JSON.*` returns `undefined`. The
+proof admits an explicit set of names and expression kinds and stays open for
+everything else. Admit a new one only with a unit test and a browser control
+showing that it reaches no parser or pattern compiler.
+
+The admitted names are `WEB_DOM_CONSTRUCTORS` and `WEB_DOM_FUNCTIONS`: the
+widgets, state bindings and setters the DOM adapter provides. The admitted
+expressions are literals, locals, arrays, `+`, `-`, template interpolation,
+object literals, synchronous closures and State reads and writes. Loops,
+conditionals, comparisons, property and index reads and any other call, among
+them `console.log`, keep the program open. So does a `State` that no binding,
+`stateOnChange` or reactive `Text` consumes: the compiler rewrites it to a
+string-keyed registry the proof does not cover.
+
+```sh
+node --test tests/web-runtime/unicode.test.mjs   # installers and behavior, both browsers
+```
+
+## Performance harness
+
+`scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web`
+and `--target web-runtime`, serves them from `127.0.0.1` and measures both in
+Chromium and WebKit. It needs the environment above, `python3` and
+`playwright-core` with both browsers. It reports numbers and has no thresholds;
+it is not part of CI.
+
+```sh
+node scripts/web_runtime_perf.cjs > "$reports/perf.json"            # 3 runs
+node scripts/web_runtime_perf.cjs --runs 10 > "$reports/perf.json"  # less noise
+```
+
+The programs are `docs/examples/ui/counter.ts`, generated lists of 10, 100 and
+1000 buttons with one State-bound label, and a Slider whose callback writes
+State. Each sample uses a fresh browser context. Every value is the median and
+p95 across runs; times are milliseconds.
+
+| Key | Meaning |
+| --- | --- |
+| `firstPaintMs` | navigation to the second frame after the widgets mount |
+| `createWidgetsMs` | first button or input created to the tree mounted |
+| `clickP50Ms`, `clickP95Ms` | 200 clicks, each from a fresh frame, to the label's DOM write |
+| `sliderBacklogMs`, `sliderCallbacks` | 200 `input` events in one task: time to the final value, and State writes seen |
+| `wasmMemoryBytes` | linear memory after the interactions |
+| `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `web-runtime` only |
+
+`bytes` sums raw, gzip and br over every emitted file, as
+`scripts/web_runtime_size.py` defines them. A browser without JSPI fails the run.
+

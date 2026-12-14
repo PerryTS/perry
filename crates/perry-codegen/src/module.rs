@@ -893,6 +893,12 @@ impl LlModule {
             .push(format!("@{name} = external {tls} global {ty}"));
     }
 
+    /// A `weak` definition: another object's strong definition replaces it at
+    /// link (CTEVAL: the image unit's module globals and attach flags).
+    pub fn add_weak_global(&mut self, name: &str, ty: LlvmType, init: &str) {
+        self.globals.push(format!("@{name} = weak global {ty} {init}"));
+    }
+
     pub fn add_external_global(&mut self, name: &str, ty: LlvmType) {
         self.globals
             .push(format!("@{} = external global {}", name, ty));

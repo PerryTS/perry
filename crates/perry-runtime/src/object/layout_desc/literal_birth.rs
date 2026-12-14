@@ -33,7 +33,8 @@ static mut SENTINEL: PerryLayoutDesc = PerryLayoutDesc {
     shape_id: 0,
     gc_plan: 0,
     gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-    _tail_pad: [0; 32],
+    chain_image: std::ptr::null(),
+    _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
 };
 
 // COFF groups `$` sections by their characteristics before sorting the

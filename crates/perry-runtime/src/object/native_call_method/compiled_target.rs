@@ -27,6 +27,7 @@ pub(crate) unsafe fn compiled_target_call(
     }
     let closure = addr as *const crate::closure::ClosureHeader;
     let info = (*closure).info.as_ref()?;
+    cteval_callee!("compiled_target_call", info);
     // Native `apply` keeps the intrinsic's rooted CreateListFromArrayLike
     // path, which can run getters. Native `call` already has its argument
     // list and enters the same body as value-call dispatch.

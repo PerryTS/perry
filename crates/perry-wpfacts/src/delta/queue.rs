@@ -5,11 +5,14 @@ const PAGE: usize = (4096 - 2 * std::mem::size_of::<u32>()) / std::mem::size_of:
 pub struct Pending {
     head: u32,
     tail: u32,
-    len: usize,
+    /// The pending values: each is a token new to the node (not in its
+    /// `pts`, delivered once, `Model::add_tokens_v`, `adopt_delivery`), so
+    /// at most the number of tokens (`Tok` ids are `u32`).
+    len: u32,
 }
 impl Pending {
     pub fn len(&self) -> usize {
-        self.len
+        self.len as usize
     }
     pub fn is_empty(&self) -> bool {
         self.len == 0
@@ -183,7 +186,7 @@ impl EventQueue {
         if batch.len() == 0 {
             return 0;
         }
-        pending.len += batch.len();
+        pending.len += batch.len() as u32;
         if pending.tail != 0 {
             let last = self.slot_mut(pending.tail).event.as_mut().unwrap();
             if last.mergeable && last.boundary == boundary {
@@ -204,7 +207,7 @@ impl EventQueue {
     pub(crate) fn take(&mut self, pending: &mut Pending, out: &mut Delta) {
         debug_assert!(out.is_empty());
         let pending = std::mem::take(pending);
-        out.len = pending.len;
+        out.len = pending.len as usize;
         let mut id = pending.head;
         while id != 0 {
             let (event, next) = self.release(id);
@@ -222,8 +225,8 @@ impl EventQueue {
             len += slot.event.as_mut().unwrap().retain(&keep);
             id = slot.next;
         }
-        let dropped = pending.len - len;
-        pending.len = len;
+        let dropped = pending.len as usize - len;
+        pending.len = len as u32;
         dropped
     }
     pub(crate) fn remap(&mut self, pending: &Pending, keep: &[bool]) {
@@ -250,7 +253,7 @@ impl EventQueue {
     pub(crate) fn snapshot(&self, pending: &Pending) -> Delta {
         let mut out = Delta {
             events: Vec::new(),
-            len: pending.len,
+            len: pending.len as usize,
         };
         let mut id = pending.head;
         while id != 0 {

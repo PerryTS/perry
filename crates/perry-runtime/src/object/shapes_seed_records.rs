@@ -1,0 +1,309 @@
+//! SEEDLINK S3 (R-SEED-BORN): the program's plain seed records born from the
+//! seed image's rows. A row carries what the driver computes with the shared
+//! rules (`perry_abi::facts`): the record's exact-facts key and its colour
+//! masks. The shape id and word are the seed's request cell (the static band
+//! the driver assigned by content), the keys its image list on its born node.
+//! Birth writes the record from a PLAIN template, places it in the slab and
+//! indexes it, with none of `write_record`'s derivations from the list: the
+//! image proved the list plain, the prototype is the default (no identity
+//! cell), and a plain list has no runtime base.
+use super::*;
+use crate::codegen_abi::{PerrySeedImageEntryV2, PerryStaticSeedV1};
+
+/// Test-only breakages of record birth, each with a test that must fail
+/// under it (the sabotage twins). Never set outside tests.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SeedRecordSabotage {
+    /// The born record is not entered in the exact-facts index.
+    SkipFactsIndex,
+    /// The row's colour masks are kept whole, unseeded bits included.
+    UnmaskedColours,
+    /// The record is indexed under another facts key than its own.
+    WrongFactsKey,
+}
+
+#[cfg(test)]
+thread_local! {
+    static SABOTAGE: std::cell::Cell<Option<SeedRecordSabotage>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` with record birth broken as `which`.
+#[cfg(test)]
+pub(crate) fn with_seed_record_sabotage<R>(which: SeedRecordSabotage, f: impl FnOnce() -> R) -> R {
+    SABOTAGE.with(|s| s.set(Some(which)));
+    let out = f();
+    SABOTAGE.with(|s| s.set(None));
+    out
+}
+
+#[cfg(test)]
+fn sabotaged(which: SeedRecordSabotage) -> bool {
+    SABOTAGE.with(|s| s.get()) == Some(which)
+}
+#[cfg(not(test))]
+#[inline(always)]
+fn sabotaged(_: SeedRecordSabotage) -> bool {
+    false
+}
+
+/// Birth the record of every imaged row (`SEED_RECORD_IMAGED`) of the
+/// program's seeds into this agent's slab and indexes; bit `i` of `born` is
+/// set for each seed `i` born here. A row birth cannot take (its identity or
+/// row already present, its list not the canonical one) is left to
+/// `install_seed`, which publishes it as before. Returns the number born.
+///
+/// # Safety
+/// `seeds` and `entries` are the program's seeds and their image entries;
+/// the agent's trie was born from the same image (`birth_seed_nodes`); GC is
+/// suppressed.
+pub(crate) unsafe fn birth_seed_records(
+    seeds: &[PerryStaticSeedV1],
+    entries: &[PerrySeedImageEntryV2],
+    born: &mut [u64],
+) -> u32 {
+    use crate::codegen_abi::{LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED};
+    use crate::object::canonical_keys as ck;
+    debug_assert!(crate::gc::gc_is_suppressed());
+    // The colour bits this agent gave the image atoms themselves: a row's
+    // bit for a key whose agent atom is a run-time one is not this agent's.
+    let seeded = crate::object::layout_probe::seeded_colours();
+    let template = ShapeRecord::plain_seed_template();
+    let table = &crate::state::state().shapes;
+    let verify = ck::seed_image_verifies();
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let mut count = 0;
+    for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
+        if entry.flags & SEED_RECORD_IMAGED == 0 {
+            continue;
+        }
+        let n = seed.key_count;
+        if n == 0
+            || seed.list.is_null()
+            || seed.request.is_null()
+            || seed.constfn_count != 0
+            || entry.flags & SEED_KEYS_PLAIN == 0
+            || entry.node == SEED_IMAGE_NO_NODE
+        {
+            ck::broken_seed_image("an imaged record is not a plain list seed");
+        }
+        // The request cell holds the id the driver gave this content in the
+        // static band, and its word; no counter is touched.
+        let id = ShapeId(
+            std::sync::atomic::AtomicU32::from_ptr(
+                std::ptr::addr_of!((*seed.request).shape_id).cast_mut(),
+            )
+            .load(std::sync::atomic::Ordering::Acquire),
+        );
+        let word = LayoutWord((*seed.request).layout_word);
+        if !is_static_shape_id(id) || word.kind() != LAYOUT_KIND_PLAIN {
+            ck::broken_seed_image("an imaged record is outside the static band or not PLAIN");
+        }
+        if !crate::object::field_rep::is_valid_with_special(seed.rep, 0) {
+            ck::broken_seed_image("an imaged record's rep is not a plain seed's");
+        }
+        let keys = ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, true);
+        if keys.view().arr() as usize != seed.list as usize {
+            continue;
+        }
+        #[cfg(debug_assertions)]
+        debug_assert_row_keys_are_image_strings(seed.list, n);
+        let node = keys.node();
+        let unmasked = sabotaged(SeedRecordSabotage::UnmaskedColours);
+        let mask = |m: [u64; 2]| {
+            if unmasked {
+                m
+            } else {
+                [m[0] & seeded[0], m[1] & seeded[1]]
+            }
+        };
+        let record = template.with_seed_row(
+            seed.list as u64,
+            n,
+            seed.live,
+            seed.rep,
+            node,
+            id,
+            word,
+            mask(entry.colour_mask),
+            mask(entry.colour_store_mask),
+        );
+        if table.slab_mut().birth_static(id, word, record).is_err() {
+            continue;
+        }
+        {
+            let mut inner = table.inner.borrow_mut();
+            if !sabotaged(SeedRecordSabotage::SkipFactsIndex) {
+                let facts = if sabotaged(SeedRecordSabotage::WrongFactsKey) {
+                    entry.facts ^ 1
+                } else {
+                    entry.facts
+                };
+                inner.facts_push_front_fresh(facts, word);
+            }
+            inner.family_append_fresh(node, seed.list as u64, word);
+        }
+        if verify {
+            if let Some(what) = born_seed_record_differs(seed, entry, word) {
+                eprintln!(
+                    "Perry internal error: a born seed record differs from the computed one: {what} (word {:#x})",
+                    word.0
+                );
+                ck::broken_seed_image("a born seed record differs");
+            }
+        }
+        born[i / 64] |= 1 << (i % 64);
+        count += 1;
+    }
+    count
+}
+
+/// GC review (S3): a born row holds no GC heap pointer. Its keys word is the
+/// seed's list, an immortal image cell, and every key that list holds is an
+/// image string, never a run-time atom (a heap string an agent interned and
+/// stored in a claimed atom slot), which a moving collection could relocate
+/// under the row.
+///
+/// # Safety
+/// `list` is the seed's image list cell of `count` keys.
+#[cfg(debug_assertions)]
+unsafe fn debug_assert_row_keys_are_image_strings(list: *const u8, count: u32) {
+    use crate::value::{POINTER_MASK, STRING_TAG, TAG_MASK};
+    assert!(
+        crate::value::addr_class::realm::is_image_object(list as usize),
+        "a born seed row's keys are not an image cell"
+    );
+    let words = crate::array::array_elements_ptr(list as *mut ArrayHeader) as *const u64;
+    for i in 0..count as usize {
+        let bits = *words.add(i);
+        assert!(
+            bits & TAG_MASK == STRING_TAG
+                && crate::value::addr_class::is_static_string_address((bits & POINTER_MASK) as usize),
+            "a born seed row's key {i} is not an image string ({bits:#x})"
+        );
+    }
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: the born record of `seed` under `word` against
+/// the record `install_seed` would publish (the same facts through
+/// `write_record`'s derivations), its facts key against the row's, and its
+/// presence in the exact-facts index and its list's family. `None`: equal.
+///
+/// # Safety
+/// As [`birth_seed_records`], for a row it just born.
+pub(crate) unsafe fn born_seed_record_differs(
+    seed: &PerryStaticSeedV1,
+    entry: &PerrySeedImageEntryV2,
+    word: LayoutWord,
+) -> Option<&'static str> {
+    let table = &crate::state::state().shapes;
+    let Some(born) = ShapeSlab::agent_record_for_word_present(word) else {
+        return Some("no record under the word");
+    };
+    let born = *born;
+    let node = born.keys_node();
+    let mut fresh = ShapeRecord::new(
+        seed.list as u64,
+        seed.key_count,
+        seed.live,
+        0,
+        ShapeObjectKind::Ordinary,
+        0,
+    )
+    .with_proto_id(PROTO_ID_DEFAULT)
+    .with_summary(0)
+    .with_special_facts(seed.rep, &[], &[])
+    .with_keys_node(node);
+    fresh.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+    let computed = table.slab_mut().written(born.shape_id.0, word, fresh);
+    if born != computed {
+        eprintln!("born     {born:?}\ncomputed {computed:?}");
+        return Some("record fields");
+    }
+    let facts = computed.facts_key_with_keys(computed.keys);
+    if facts != entry.facts {
+        return Some("the row's facts key");
+    }
+    let inner = table.inner.borrow();
+    if !inner
+        .by_facts
+        .get(&facts)
+        .is_some_and(|ids| ids.as_slice().contains(&word))
+    {
+        return Some("exact-facts index");
+    }
+    drop(inner);
+    if crate::object::canonical_keys::with_list_shapes(node, |l| l.family.as_slice().contains(&word))
+        != Some(true)
+    {
+        return Some("family");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SEEDLINK S3: the PLAIN template carrying a row is, field by field,
+    /// the record `write_record` derives from the same facts (prototype
+    /// cell, positional bound, key-list facts, runtime base 0, colour masks),
+    /// and its facts key is the shared fold the driver writes into the row.
+    /// Lists of plain names read key by key (`ListFacts::of`), so this also
+    /// holds `ListFacts::PLAIN` to the lists it stands for.
+    #[test]
+    fn template_and_row_are_the_written_record() {
+        crate::test_support::bootstrap_test_thread();
+        let names: Vec<Vec<u8>> = (0..40).map(|i| format!("k{i}").into_bytes()).collect();
+        let table = &crate::state::state().shapes;
+        let word = LayoutWord(crate::object::static_shapes::fixtures::fixture_word(0x3b0));
+        let id = ShapeId(word.0.wrapping_add(0x10000));
+        let template = ShapeRecord::plain_seed_template();
+        let mut checked = 0u32;
+        for n in 1..=40u32 {
+            let refs: Vec<&[u8]> = names[..n as usize].iter().map(|v| v.as_slice()).collect();
+            let keys = unsafe { crate::object::static_shapes::canonical_keys_for_names(&refs) };
+            let _no_gc = crate::gc::GcSuppressScope::new();
+            let list = keys.arr() as u64;
+            let node = keys.node();
+            for live in [n, n + 3] {
+                for rep in [0u64, 0b01, 0b11 << 2, 0b01 | (0b11 << 2), 0b10 << 4] {
+                    if live < 32 && rep >> (2 * live) != 0 {
+                        continue;
+                    }
+                    if !crate::object::field_rep::is_valid_with_special(rep, 0) {
+                        continue;
+                    }
+                    let born = template
+                        .with_seed_row(list, n, live, rep, node, id, word, [0; 2], [0; 2]);
+                    let mut fresh = ShapeRecord::new(list, n, live, 0, ShapeObjectKind::Ordinary, 0)
+                        .with_proto_id(PROTO_ID_DEFAULT)
+                        .with_summary(0)
+                        .with_special_facts(rep, &[], &[])
+                        .with_keys_node(node);
+                    fresh.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+                    let computed = unsafe { table.slab_mut().written(id.0, word, fresh) };
+                    assert_eq!(born, computed, "n={n} live={live} rep={rep:#x}");
+                    use perry_abi::facts as f;
+                    let row = f::integrity_facts_key(
+                        f::facts_finish(f::facts_fold_scalars(
+                            f::list_identity(node, list),
+                            n,
+                            live,
+                            0,
+                            ShapeObjectKind::Ordinary.code(),
+                            0,
+                            f::PROTO_ID_DEFAULT,
+                            0,
+                            rep,
+                        )),
+                        0,
+                    );
+                    assert_eq!(computed.facts_key_with_keys(list), row, "n={n} live={live} rep={rep:#x}");
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 200, "{checked}");
+    }
+}

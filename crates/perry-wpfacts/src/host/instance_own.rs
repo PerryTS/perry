@@ -95,7 +95,7 @@ pub(crate) fn own_values(m: &mut Model, t: Tok, dst: NodeId) {
                         m.add_tok(dst, f);
                     }
                 },
-                V::Other => super::effects::unknown(m, dst, o.key),
+                V::Any | V::Other => super::effects::unknown(m, dst, o.key),
             }
         }
         at = p.proto.and_then(|q| h.entry(q));

@@ -1,0 +1,1 @@
+- A property write whose key is not the literal "__proto__" (computed key, for-in or Object.assign copy, Reflect.set) is assumed never to use "__proto__"; the program checks it and stops with exit 70 if it does. --allow-computed-proto-writes (PERRY_ALLOW_COMPUTED_PROTO_WRITES=1) restores the Node behaviour (#16613).

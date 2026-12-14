@@ -68,6 +68,7 @@ pub unsafe extern "C-unwind" fn js_method_call_slow(
     )
 }
 
+crate::cteval!(dispatch);
 /// [`js_method_call_slow`] for a call site that names its callee:
 /// `callee_text` is null or a static NUL-terminated string the not-a-function
 /// TypeError prints in place of the bare method name.
@@ -142,6 +143,7 @@ pub unsafe extern "C-unwind" fn js_method_call_slow_text(
     )
 }
 
+crate::cteval!(dispatch);
 /// The lookup half of a split method call (#11910): the probe's answer for
 /// an ordinary receiver when it is a function value, else the one [[Get]]
 /// that can run code now (a getter, a Proxy trap, a nullish receiver's
@@ -463,6 +465,7 @@ pub unsafe extern "C-unwind" fn js_method_call_split(
     )
 }
 
+crate::cteval!(dispatch);
 /// [`js_method_call_split`] for a call site that names its callee:
 /// `callee_text` is null or a static NUL-terminated string the not-a-function
 /// TypeError prints in place of the bare method name.
@@ -788,7 +791,7 @@ pub unsafe extern "C-unwind" fn js_method_call_value_apply(func: f64, recv: f64,
 /// Can reading `name` off `recv` run code or throw? A nullish receiver throws,
 /// a Proxy anywhere on the chain traps, and an accessor anywhere on the chain
 /// runs its getter. Each holder shape answers whether the key is an accessor.
-unsafe fn lookup_is_observable(recv: f64, name: &[u8]) -> bool {
+pub(crate) unsafe fn lookup_is_observable(recv: f64, name: &[u8]) -> bool {
     let bits = recv.to_bits();
     if bits == crate::value::TAG_UNDEFINED || bits == crate::value::TAG_NULL {
         return true;

@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // computed keys: numeric-string, __proto__, symbols, slice/split/template keys, shape changes, for-in keys
 const out: string[] = [];
 const o: any = {};
