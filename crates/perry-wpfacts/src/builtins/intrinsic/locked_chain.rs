@@ -313,6 +313,8 @@ pub(crate) fn native_locked(m: &Model, fam: NativeFamily, a: Atom) -> bool {
         // `%TypedArray%.prototype` is no locked prototype: its writes are
         // obligation 4's (`derive::builtin_protos_unwritten`).
         NativeFamily::TypedArray => false,
+        // `%DataView.prototype%` is no locked prototype either.
+        NativeFamily::DataView => false,
         // A host prototype the program may write: obligation 4's.
         NativeFamily::Declared(_) => false,
     }

@@ -1,0 +1,265 @@
+//! DVINLINE1/2: a DataView accessor call is inline (`dataview_intrinsic.rs`)
+//! where the receiver's declared type names `DataView` (behind the cell test,
+//! the bag test and `%DataView.prototype%`'s shadow bit) or the whole-program
+//! facts prove the site (`native_member_calls`, keyed by the callee read's
+//! offset: the cell test alone). An unknown receiver, and the BigInt and
+//! Float16 kinds, keep the one runtime entry.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use perry_hir::types::Type;
+use perry_hir::{Expr, Function, Module as HirModule, Param, Stmt};
+
+/// The callee read's offset of the one accessor call under test.
+const SITE: u32 = 57;
+const VIEW: u32 = 1;
+const KEY: u32 = 2;
+const ORDER: u32 = 3;
+const VALUE: u32 = 4;
+
+fn param(id: u32, name: &str, ty: Type) -> Param {
+    Param {
+        byte_offset: 0,
+        id,
+        name: name.to_string(),
+        ty,
+        default: None,
+        decorators: Vec::new(),
+        is_rest: false,
+        arguments_object: None,
+    }
+}
+
+/// `function access(view: DataView, p: number, le: any, v: number) { return view.<method>(args) }`
+fn compile(method: &str, args: Vec<Expr>, proven: bool) -> String {
+    compile_typed(method, args, proven, Type::Named("DataView".to_string()))
+}
+
+/// [`compile`] with the receiver parameter declared `view_ty`.
+fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> String {
+    let mut hir = HirModule::new("dataview_intrinsic");
+    let call = Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(VIEW)),
+            property: method.to_string(),
+            byte_offset: SITE,
+        }),
+        args,
+        type_args: Vec::new(),
+        byte_offset: SITE,
+        callee_text: None,
+    };
+    hir.functions.push(Function {
+        byte_offset: 0,
+        id: 0,
+        name: "access".to_string(),
+        type_params: Vec::new(),
+        params: vec![
+            param(VIEW, "view", view_ty),
+            param(KEY, "p", Type::Number),
+            param(ORDER, "le", Type::Any),
+            param(VALUE, "v", Type::Number),
+        ],
+        return_type: Type::Any,
+        body: vec![Stmt::Return(Some(call), 0)],
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: true,
+        captures: Vec::new(),
+        decorators: Vec::new(),
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    });
+    let proven: BTreeSet<u32> = if proven { [SITE].into() } else { BTreeSet::new() };
+    let elision = crate::ElisionFacts {
+        native_member_calls: proven,
+        ..Default::default()
+    };
+    let opts = crate::CompileOptions {
+        emit_ir_only: true,
+        program_facts: crate::ProgramFactsView {
+            elision: Arc::new(elision),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let bytes = crate::compile_module(&hir, opts).expect("test module compiles");
+    String::from_utf8(bytes).expect("LLVM IR is UTF-8")
+}
+
+/// The body of `access` (the IR between its `define` and the closing brace).
+fn body(ir: &str) -> String {
+    let start = ir
+        .lines()
+        .position(|l| l.starts_with("define") && l.contains("access"))
+        .expect("access is defined");
+    ir.lines()
+        .skip(start)
+        .take_while(|l| *l != "}")
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn get(method: &str, little: Option<Expr>) -> Vec<Expr> {
+    let mut args = vec![Expr::LocalGet(KEY)];
+    args.extend(little);
+    let _ = method;
+    args
+}
+
+fn set(little: Option<Expr>) -> Vec<Expr> {
+    let mut args = vec![Expr::LocalGet(KEY), Expr::LocalGet(VALUE)];
+    args.extend(little);
+    args
+}
+
+/// The DataView view brand as the header test compares it.
+fn brand_test() -> String {
+    ((crate::runtime_abi::GC_TYPE_BUFFER_DATA_VIEW | crate::runtime_abi::BYTES_TYPE_VIEW) as u64)
+        .to_string()
+}
+
+#[test]
+fn a_proven_get_uint32_little_endian_is_an_unaligned_load_with_the_runtime_entry_as_exit() {
+    let ir = body(&compile("getUint32", get("getUint32", Some(Expr::Bool(true))), true));
+    assert!(ir.contains("dv.access"), "inline arm:\n{ir}");
+    assert!(ir.contains("load i32, ptr") && ir.contains("align 1"), "unaligned lane load:\n{ir}");
+    assert!(!ir.contains("llvm.bswap"), "little-endian needs no swap:\n{ir}");
+    assert!(ir.contains("uitofp i32"), "Uint32 widens unsigned:\n{ir}");
+    assert!(ir.contains(&format!(", {}", brand_test())), "DataView brand test:\n{ir}");
+    assert_eq!(
+        ir.matches("@js_data_view_get_direct").count(),
+        1,
+        "one runtime exit:\n{ir}"
+    );
+}
+
+/// `%DataView.prototype%`'s shadow-bit compare (`emit_word_unshadowed`).
+fn has_shadow_test(ir: &str) -> bool {
+    let end = (crate::runtime_abi::LAYOUT_ORDINARY_END as i32).to_string();
+    ir.lines()
+        .any(|l| l.contains("icmp ult i32") && l.trim_end().ends_with(&format!(", {end}")))
+}
+
+#[test]
+fn an_unknown_receiver_keeps_the_runtime_entry_alone() {
+    let ir = body(&compile_typed(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        false,
+        Type::Any,
+    ));
+    assert!(!ir.contains("dv.access"), "no inline arm without a selection:\n{ir}");
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+}
+
+#[test]
+fn a_declared_data_view_is_inline_behind_the_cell_bag_and_prototype_tests() {
+    let ir = body(&compile("getUint32", get("getUint32", Some(Expr::Bool(true))), false));
+    assert!(ir.contains("dv.access"), "a declared DataView needs no proof:\n{ir}");
+    assert!(ir.contains(&format!(", {}", brand_test())), "DataView brand test:\n{ir}");
+    assert!(has_shadow_test(&ir), "%DataView.prototype% shadow bit:\n{ir}");
+    assert_eq!(
+        ir.matches("@js_data_view_get_direct").count(),
+        1,
+        "one runtime exit:\n{ir}"
+    );
+}
+
+#[test]
+fn a_nullable_declared_data_view_is_inline_and_null_fails_the_cell_test() {
+    for other in [Type::Null, Type::Void] {
+        let ty = Type::Union(vec![Type::Named("DataView".to_string()), other]);
+        let ir = body(&compile_typed("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty));
+        assert!(ir.contains("dv.access"), "{ir}");
+        assert!(ir.contains(&format!(", {}", brand_test())), "{ir}");
+        assert!(has_shadow_test(&ir), "{ir}");
+    }
+    // A union with any other member selects nothing.
+    let ty = Type::Union(vec![Type::Named("DataView".to_string()), Type::Number]);
+    let ir = body(&compile_typed("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty));
+    assert!(!ir.contains("dv.access"), "{ir}");
+}
+
+#[test]
+fn a_proven_site_drops_the_prototype_and_bag_tests_but_keeps_the_cell_test() {
+    let ir = body(&compile_typed(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        true,
+        Type::Any,
+    ));
+    assert!(ir.contains("dv.access"), "{ir}");
+    assert!(ir.contains(&format!(", {}", brand_test())), "the cell test stays:\n{ir}");
+    assert!(!has_shadow_test(&ir), "no prototype test at a proven site:\n{ir}");
+}
+
+#[test]
+fn a_declared_site_with_a_variable_order_tests_it_at_run_time() {
+    let ir = body(&compile("setInt16", set(Some(Expr::LocalGet(ORDER))), false));
+    assert!(ir.contains("dv.access"), "{ir}");
+    assert!(ir.contains(crate::nanbox::TAG_TRUE_I64), "true test:\n{ir}");
+    assert!(ir.contains(crate::nanbox::TAG_UNDEFINED_I64), "undefined test:\n{ir}");
+    assert!(ir.contains("llvm.bswap.i16"), "{ir}");
+    assert!(ir.contains("select i1"), "{ir}");
+    assert_eq!(ir.matches("@js_data_view_set_direct").count(), 1, "{ir}");
+}
+
+#[test]
+fn big_endian_reads_swap_and_signed_kinds_widen_signed() {
+    for (method, lane, swap) in [
+        ("getInt16", "i16", true),
+        ("getInt32", "i32", true),
+        ("getInt8", "i8", false),
+    ] {
+        let ir = body(&compile(method, get(method, None), true));
+        assert!(ir.contains("dv.access"), "{method} inline:\n{ir}");
+        assert!(ir.contains(&format!("load {lane}, ptr")), "{method} lane:\n{ir}");
+        assert_eq!(
+            ir.contains(&format!("llvm.bswap.{lane}")),
+            swap,
+            "{method}: absent littleEndian is big-endian:\n{ir}"
+        );
+        assert!(ir.contains(&format!("sitofp {lane}")), "{method} signed:\n{ir}");
+    }
+}
+
+#[test]
+fn a_variable_order_is_tested_at_run_time_and_selects_the_lane() {
+    let ir = body(&compile("getFloat64", get("getFloat64", Some(Expr::LocalGet(ORDER))), true));
+    assert!(ir.contains("dv.access"), "{ir}");
+    assert!(ir.contains(crate::nanbox::TAG_TRUE_I64), "true test:\n{ir}");
+    assert!(ir.contains(crate::nanbox::TAG_FALSE_I64), "false test:\n{ir}");
+    assert!(ir.contains("llvm.bswap.i64"), "{ir}");
+    assert!(ir.contains("select i1"), "the order selects the lane:\n{ir}");
+    assert!(ir.contains("fcmp uno double"), "a Float64 lane is canonicalised:\n{ir}");
+}
+
+#[test]
+fn proven_setters_store_unaligned_and_admit_only_plain_numbers() {
+    for (method, lane) in [("setUint32", "i32"), ("setFloat64", "i64"), ("setFloat32", "i32"), ("setUint8", "i8")] {
+        let ir = body(&compile(method, set(Some(Expr::Bool(false))), true));
+        assert!(ir.contains("dv.access"), "{method} inline:\n{ir}");
+        assert!(
+            ir.lines().any(|l| l.contains(&format!("store {lane}")) && l.contains("align 1")),
+            "{method} unaligned store:\n{ir}"
+        );
+        assert_eq!(ir.matches("@js_data_view_set_direct").count(), 1, "{method}:\n{ir}");
+    }
+}
+
+#[test]
+fn bigint_and_float16_kinds_stay_on_the_runtime_entry() {
+    for method in ["getBigInt64", "getBigUint64", "getFloat16"] {
+        let ir = body(&compile(method, get(method, Some(Expr::Bool(true))), true));
+        assert!(!ir.contains("dv.access"), "{method}:\n{ir}");
+        assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{method}:\n{ir}");
+    }
+    let ir = body(&compile("setBigInt64", set(None), true));
+    assert!(!ir.contains("dv.access"), "{ir}");
+}

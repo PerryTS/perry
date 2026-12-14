@@ -1289,12 +1289,16 @@ pub fn try_lower_native_method_str_dispatch(
             // keeps its generic dispatch semantics (same #5525 guarded-
             // fast-path shape as typed-array index access).
             if matches!(class_name_opt.as_deref(), Some("DataView") | None) {
-                if let Some(reg) = super::dataview_intrinsic::try_emit_data_view_accessor(
+                if let Some(reg) = crate::try_lower!(
                     ctx,
-                    object,
-                    property,
-                    args,
-                    call_byte_offset,
+                    super::dataview_intrinsic::try_emit_data_view_accessor(
+                        ctx,
+                        callee,
+                        object,
+                        property,
+                        args,
+                        call_byte_offset,
+                    )
                 )? {
                     return Ok(Some(reg));
                 }

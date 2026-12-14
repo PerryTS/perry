@@ -60,6 +60,8 @@ mod console_rooting_tests;
 #[cfg(test)]
 mod console_site_facts_tests;
 #[cfg(test)]
+mod dataview_intrinsic_tests;
+#[cfg(test)]
 mod ctor_prologue_store_tests;
 mod ctor_prologue_stores;
 /// #8648: what a standalone `<Class>_constructor` symbol RETURNS — see the

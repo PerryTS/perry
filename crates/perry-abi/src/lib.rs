@@ -256,8 +256,17 @@ pub const BUILTIN_NAMESPACES: [&str; 15] = [
     "console", "Math", "JSON", "Reflect", "Object", "Number", "String", "Array", "Promise", "Date",
     "Symbol", "BigInt", "Atomics", "Intl", "Boolean",
 ];
-/// Builtin prototype families plus builtin namespaces: the intrinsic slots.
-pub const INTRINSIC_FAMILIES: usize = BUILTIN_PROTO_FAMILIES + BUILTIN_NAMESPACES.len();
+/// The intrinsic slot of `%DataView.prototype%`, after the namespaces. The
+/// prototype is a runtime prototype outside DEC 250's lock (sealed under the
+/// runtime family): the program may patch it as in node, and any write,
+/// define, delete or relink of it sets its own shadow bit. A compiled DataView
+/// accessor (`lower_call/dataview_intrinsic.rs`) reads that bit through this
+/// slot. The pristine stand-in until the thread realm builds the prototype
+/// (it is lazy: no DataView exists before it).
+pub const INTRINSIC_DATA_VIEW_PROTO: usize = BUILTIN_PROTO_FAMILIES + BUILTIN_NAMESPACES.len();
+/// Builtin prototype families, builtin namespaces and `%DataView.prototype%`:
+/// the intrinsic slots.
+pub const INTRINSIC_FAMILIES: usize = INTRINSIC_DATA_VIEW_PROTO + 1;
 
 /// The intrinsic family of builtin namespace `name`, if it is one.
 pub fn builtin_namespace_family(name: &str) -> Option<usize> {
@@ -419,6 +428,10 @@ pub const PACKED_F64_LOOP_MAX_CAPACITY: u32 = 16_000_000;
 /// byte). Emitted byte-access guards accept exactly these two.
 pub const GC_TYPE_BUFFER: u8 = 0x4c;
 pub const GC_TYPE_BUFFER_UINT8ARRAY: u8 = 0x40;
+/// `gc::GC_TYPE_BUFFER_DATA_VIEW`: a `DataView` (always a view, so its header
+/// type byte carries `BYTES_TYPE_VIEW` too). Emitted DataView accessors
+/// (`lower_call/dataview_intrinsic.rs`) admit exactly this brand.
+pub const GC_TYPE_BUFFER_DATA_VIEW: u8 = 0x4d;
 /// Header-less symbols must be screened before trusting a buffer layout.
 pub const SYMBOL_HEADER_MAGIC: u32 = 0x5359_4D42;
 /// `SymbolHeader.registered` bits. `SYMBOL_GLOBAL_REGISTRY`: born by
