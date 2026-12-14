@@ -150,6 +150,13 @@ fi
 CARGO_PROFILE_PROD_LTO=false \
   "${cargo_build[@]}" --profile prod --target "$target" -p perry-wasm-host
 
+# CTEVAL's runner archives (libperry_{runtime,stdlib}_cteval.a), from the same
+# sources, for the host CTEVAL runs on (Linux x86_64).
+if [[ "$target" == x86_64-* ]]; then
+  PERRY_CTEVAL_CARGO="${cargo_build[*]}" PERRY_CTEVAL_SIDECARS=0 \
+    bash scripts/build_cteval_runtime.sh "$target" prod
+fi
+
 # GC effects sidecars (<archive>.gc-effects) over the final runtime bytes.
 # The analyzer runs on the glibc host, so it links the host's LLVM 22, not the
 # musl-built tree the target binaries use.

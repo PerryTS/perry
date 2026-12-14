@@ -60,7 +60,21 @@ fn forward_bits(evacuation: &RealmEvacuation, bits: u64) -> Option<u64> {
         .map(|new_addr| tag | new_addr as u64)
 }
 
-/// Copy every image cell into this agent's heap and forward the copies' slots.
+/// Does `bits` (a tagged pointer or a raw pointer word) name a CTEVAL program
+/// cell (`value::addr_class::program_image`)?
+fn names_program_cell(bits: u64) -> bool {
+    let tag = bits & TAG_MASK;
+    let addr = if bits >> 48 == 0 {
+        bits as usize
+    } else if tag == POINTER_TAG || tag == STRING_TAG || tag == BIGINT_TAG {
+        (bits & POINTER_MASK) as usize
+    } else {
+        return false;
+    };
+    crate::value::addr_class::program_image::contains(addr)
+}
+
+/// Copy every realm cell into this agent's heap and forward the copies' slots.
 /// No collection runs in between: the copies are unreachable until the caller
 /// roots what it needs.
 pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
@@ -74,16 +88,38 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
         {
             return;
         }
+        // The source is a static realm cell, never a program cell: the walk is
+        // the realm section's, whose cells never grow into stubs. A program
+        // cell is the primary agent's (written and grown after the image), so
+        // copying one would hand this agent primary-heap pointers no collector
+        // of its own sees; a worker evaluates its modules itself instead.
+        debug_assert!(
+            !crate::value::addr_class::program_image::contains(header as usize + GC_HEADER_SIZE),
+            "the realm copy reached a program cell"
+        );
+        debug_assert_eq!(
+            (*header).gc_flags & GC_FLAG_FORWARDED,
+            0,
+            "a realm cell is never a forwarding stub"
+        );
+        let source = header;
+        #[cfg(debug_assertions)]
+        if crate::gc_type_is_object!((*source).obj_type) {
+            crate::object::static_shapes::debug_assert_static_row_born(
+                (*((source as *const u8).add(GC_HEADER_SIZE) as *const crate::object::ObjectHeader))
+                    .parent_class_id,
+            );
+        }
         let size = (*header).size as usize;
         let payload = size - GC_HEADER_SIZE;
         let user = crate::arena::arena_alloc_gc(payload, 8, (*header).obj_type);
         let copy = header_from_user_ptr(user);
         // Kind facts live in `_reserved` (an object's [[Call]] bit); the
         // allocator owns the flags and size.
-        (*copy)._reserved = (*header)._reserved;
+        (*copy)._reserved = (*source)._reserved;
         // GC_STORE_AUDIT(INIT): an unpublished copy, filled byte for byte; its
         // pointer slots are forwarded and barriered below.
-        std::ptr::copy_nonoverlapping((header as *const u8).add(GC_HEADER_SIZE), user, payload);
+        std::ptr::copy_nonoverlapping((source as *const u8).add(GC_HEADER_SIZE), user, payload);
         if crate::gc_type_is_object!((*copy).obj_type)
             && !crate::arena::pointer_in_nursery(user as usize)
         {
@@ -102,6 +138,16 @@ pub(crate) fn evacuate_realm_image() -> RealmEvacuation {
         let user = unsafe { (copy as *mut u8).add(GC_HEADER_SIZE) } as usize;
         unsafe {
             visit_gc_rewrite_slots::<{ cfg!(test) }>(copy, |slot| {
+                // A realm word naming a program cell was written by the
+                // primary agent: copying it would hand this agent the
+                // primary's module value. Cold (once per agent birth), so
+                // checked in every build.
+                assert!(
+                    !names_program_cell(slot.read()),
+                    "a worker's realm copy would name a program cell ({:#x}): a primary-written \
+                     cell is never a source",
+                    slot.read()
+                );
                 let Some(new_bits) = forward_bits(&evacuation, slot.read()) else {
                     return;
                 };

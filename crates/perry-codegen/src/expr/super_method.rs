@@ -12,6 +12,10 @@ use crate::types::{DOUBLE, I32, I64, PTR};
 use super::{lower_expr, nanbox_pointer_inline, FnCtx};
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
+    super::proto_key_guard::guarded(ctx, expr, |ctx| lower_unguarded(ctx, expr))
+}
+
+fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     match expr {
         Expr::ClassMethodHome {
             class_name,

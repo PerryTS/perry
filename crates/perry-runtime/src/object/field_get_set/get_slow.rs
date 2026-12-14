@@ -133,6 +133,7 @@ pub extern "C-unwind" fn js_object_get_field_slow(
     super::ic_miss::get_field_miss(obj, key)
 }
 
+crate::cteval!(pure);
 /// The complete read of `key` on any receiver value `obj_bits`: the
 /// non-pointer tag ladder, else [`js_object_get_field_slow`]. Outlined sites
 /// call it after their probe declined.
@@ -154,6 +155,7 @@ pub extern "C-unwind" fn js_object_get_field_value(
     js_object_get_field_nonptr(obj_bits, key, site_id)
 }
 
+crate::cteval!(pure);
 /// The read of `key` on a receiver that is not a heap object pointer: a heap
 /// or short string, an INT32 class reference, `null`/`undefined` (which
 /// throw), a small native handle, any other primitive.

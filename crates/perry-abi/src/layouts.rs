@@ -45,7 +45,7 @@ pub const LAYOUT_PROBE_INDEX_MASK: u32 = LAYOUT_TAG | LAYOUT_BAND_MASK | LAYOUT_
 /// compiled code names only static words (generation 0), and reads a dynamic
 /// word's row only on 64-bit targets, where the generation is empty and
 /// [`LAYOUT_PROBE_INDEX_MASK`] is `0xb3ff_ffff`.
-pub const LAYOUT_WORD_ABI_VERSION: u32 = 4;
+pub const LAYOUT_WORD_ABI_VERSION: u32 = 5;
 const _: () = assert!(LAYOUT_PROBE_INDEX_MASK == 0xb3ff_ffff || LAYOUT_GEN_BITS != 0);
 pub const LAYOUT_KIND_PLAIN: u32 = 0;
 pub const LAYOUT_KIND_WORD: u32 = 1;
@@ -260,13 +260,19 @@ unsafe impl Sync for PerryLayoutImageV1 {}
 /// next to the image that owns the program rows).
 pub const EMPTY_PROGRAM_TABLE_SYMBOL: &str = "perry_empty_program_table";
 
+/// The one address of [`PerryProgramTableV1::EMPTY`] that
+/// [`PerryLayoutImageV1::RUNTIME`] names. A repeated bind compares images
+/// with `==`, program address included, and a `&CONST` promoted at two use
+/// sites may get two addresses (Mach-O keeps them apart).
+pub static EMPTY_PROGRAM_TABLE: PerryProgramTableV1 = PerryProgramTableV1::EMPTY;
+
 impl PerryLayoutImageV1 {
     pub const RUNTIME: Self = Self {
         abi_version: LAYOUT_WORD_ABI_VERSION,
         static_rows: NATIVE_LAYOUT_ROWS,
         family_first: NATIVE_LAYOUT_ROWS,
         family_count: 0,
-        program: &PerryProgramTableV1::EMPTY,
+        program: &EMPTY_PROGRAM_TABLE,
     };
     /// The header's facts with its program table's span. Without a span the
     /// class families follow the native rows; a span lies in the static rows,
@@ -320,7 +326,7 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
-/// The exported name of the program's [`PerryAtomImageV1`]: the runtime
+/// The exported name of the program's [`PerryAtomImageV2`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 
@@ -334,13 +340,85 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// no record the image does not cover. `verify` (`PERRY_SEED_IMAGE_VERIFY` at
 /// compile time) makes birth also compute the table from the sections and
 /// compare.
+///
+/// SEEDLINK S1 (V2): `slots` is the first agent's atom slot array
+/// (`perry_atom_slots`): `slot_count` (a power of two, 0 = none)
+/// [`PerryAtomSlotV2`] rows, zero-initialised storage (`.bss`: no file bytes),
+/// and `slot_of` the slot of each row birth puts there, as
+/// [`atom_slot_indices`] places them: the 128 one-character strings (byte
+/// order), then the entries (entry order). The first agent claims the array,
+/// writes each row at its slot (no hash, no probe) and keeps it as its
+/// table's storage; every other agent places the entries into a table of its
+/// own. Its capacity is [`atom_slot_capacity`] of the distinct atoms birth
+/// tables (one-character strings, entries, and the other atom spellings the
+/// link's objects and runtime archive define): a derived count, not a tuning
+/// constant. A table that outgrows it moves to the Rust heap like any table
+/// that grows.
 #[repr(C)]
-pub struct PerryAtomImageV1 {
+pub struct PerryAtomImageV2 {
     pub count: u32,
     pub key_records: u32,
     pub verify: u32,
-    pub _pad: u32,
+    pub slot_count: u32,
+    pub slots: *mut PerryAtomSlotV2,
+    /// `128 + count` slot indices when `slots` is non-null.
+    pub slot_of: *const u32,
     pub entries: [PerryAtomImageEntryV1; 0],
+}
+
+/// The bytes of one `perry_atoms` record (the runtime's `StaticAtom`, codegen's
+/// `ATOM_TY`) on a 64-bit target: a `perry_atoms` section of a link input
+/// holds its size over this many records.
+pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
+
+/// One row of [`PerryAtomImageV2::slots`]: the runtime's atom table entry
+/// (`string/atom_entry.rs` `AtomEntry`, asserted equal in size and
+/// alignment). `string` null is an empty slot.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryAtomSlotV2 {
+    pub hash: u64,
+    pub string: *const u8,
+}
+
+/// The atom table's first slot for `hash` under `mask` (capacity - 1).
+/// FNV-1a ends in a multiply, so its low bits depend only on the low bits of
+/// the input bytes and cluster for ASCII keys that differ in their last
+/// characters; the well-mixed high half is folded in. The runtime's table and
+/// the driver's slot image both place by this one rule.
+#[inline(always)]
+pub fn atom_home(hash: u64, mask: usize) -> usize {
+    ((hash ^ (hash >> 32)) as usize) & mask
+}
+
+/// The capacity of an atom table that takes `atoms` distinct atoms without
+/// growing: the runtime grows a table once `(len + 1) * 2` exceeds its
+/// capacity, and starts at 256.
+pub fn atom_slot_capacity(atoms: usize) -> usize {
+    atoms.saturating_mul(2).next_power_of_two().max(256)
+}
+
+/// The slot of each of `hashes` placed in order into `capacity` (a power of
+/// two, at most 2^32) slots, each at its [`atom_home`] or the first empty slot
+/// after it, as the runtime's table places a new atom. The rows' spellings are
+/// distinct and fewer than `capacity`.
+pub fn atom_slot_indices(
+    hashes: impl IntoIterator<Item = u64>,
+    capacity: usize,
+) -> alloc::vec::Vec<u32> {
+    assert!(capacity.is_power_of_two() && capacity as u64 <= 1 << 32);
+    let mask = capacity - 1;
+    let mut filled = alloc::vec![false; capacity];
+    let mut indices = alloc::vec::Vec::new();
+    for hash in hashes {
+        let mut i = atom_home(hash, mask);
+        while filled[i] {
+            i = (i + 1) & mask;
+        }
+        filled[i] = true;
+        indices.push(i as u32);
+    }
+    indices
 }
 
 #[repr(C)]
@@ -352,15 +430,17 @@ pub struct PerryAtomImageEntryV1 {
 }
 
 // Immutable program data every agent reads.
-unsafe impl Send for PerryAtomImageV1 {}
-unsafe impl Sync for PerryAtomImageV1 {}
-impl PerryAtomImageV1 {
+unsafe impl Send for PerryAtomImageV2 {}
+unsafe impl Sync for PerryAtomImageV2 {}
+impl PerryAtomImageV2 {
     /// The image of a program without one: no entries, nothing covered.
     pub const EMPTY: Self = Self {
         count: 0,
         key_records: 0,
         verify: 0,
-        _pad: 0,
+        slot_count: 0,
+        slots: core::ptr::null_mut(),
+        slot_of: core::ptr::null(),
         entries: [],
     };
 
@@ -375,15 +455,21 @@ impl PerryAtomImageV1 {
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_SEED_IMAGE_SYMBOL: &str = "perry_program_seed_image";
 
-/// [`PerrySeedImageEntryV1::node`] of a seed without an imaged list, and
-/// [`PerryTrieNodeImageV1::parent`] of a node under the trie root.
+/// [`PerrySeedImageEntryV2::node`] of a seed without an imaged list, and
+/// [`PerryTrieNodeImageV2::parent`] of a node under the trie root.
 pub const SEED_IMAGE_NO_NODE: u32 = u32::MAX;
 
-/// [`PerrySeedImageEntryV1::flags`]: every key of the seed's list is a string
+/// [`PerrySeedImageEntryV2::flags`]: every key of the seed's list is a string
 /// with no attributes whose spelling [`key_spelling_is_plain`] accepts, so
 /// the list's key facts are the plain ones (no symbol, no `call`/`apply`/
 /// `bind`, no element descriptor, enumerable, no index or internal name).
 pub const SEED_KEYS_PLAIN: u32 = 1;
+
+/// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
+/// from the row (its facts key and colour masks), not interned at birth. Set
+/// only with [`SEED_KEYS_PLAIN`], for a plain literal seed: default
+/// prototype, no ConstFn body, no private key, brand or attribute.
+pub const SEED_RECORD_IMAGED: u32 = 2;
 
 /// Does key enumeration decode a name that starts with `first` (an index or
 /// an internal name can only start with a digit, `_` or `#`)? The runtime's
@@ -424,27 +510,44 @@ pub struct PerrySeedImageV1 {
     pub node_count: u32,
     pub verify: u32,
     pub _pad: u32,
-    pub seeds: *const PerrySeedImageEntryV1,
-    pub nodes: *const PerryTrieNodeImageV1,
+    pub seeds: *const PerrySeedImageEntryV2,
+    pub nodes: *const PerryTrieNodeImageV2,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PerrySeedImageEntryV1 {
+pub struct PerrySeedImageEntryV2 {
     /// The image ordinal of the seed's list node, or [`SEED_IMAGE_NO_NODE`].
     pub node: u32,
     pub flags: u32,
+    /// [`SEED_RECORD_IMAGED`]: the record's exact-facts key, folded by the
+    /// driver with [`crate::facts`] (list = node `ordinal + 1`, generation 0,
+    /// no hole, `Ordinary`, default prototype, summary 0, the seed's rep).
+    pub facts: u64,
+    /// [`SEED_RECORD_IMAGED`]: the record's colour masks for the driver's key
+    /// colouring ([`crate::facts::colour_position`]); birth keeps the bits
+    /// the agent seeded on the image atoms.
+    pub colour_mask: [u64; 2],
+    pub colour_store_mask: [u64; 2],
 }
 
+const _: () = assert!(core::mem::size_of::<PerrySeedImageEntryV2>() == 48);
+
+/// SEEDLINK S2: one node of the agent's canonical trie as birth starts it:
+/// the trie's node row minus its bucket link. Image ordinal `i` is node id
+/// `i + 1` (the root is 0): seeds are the first lists an agent links, so the
+/// table holds only its root when birth copies the rows.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
-pub struct PerryTrieNodeImageV1 {
+pub struct PerryTrieNodeImageV2 {
     /// The image ordinal of the parent node, or [`SEED_IMAGE_NO_NODE`] for the
     /// trie root. Always below this node's ordinal.
     pub parent: u32,
-    pub _pad: u32,
-    /// The key's atom record (the runtime's `StaticAtom`), a string atom.
-    pub atom: *const u8,
+    /// The node's depth: its list's length.
+    pub len: u32,
+    /// The appended key's edge hash: its atom's hash (a key without
+    /// attributes, `edge_hash_with_entry(hash, 0)`).
+    pub edge_hash: u64,
     /// The user address of the list cell of the first seed through this node.
     pub cell: *const u8,
 }
@@ -465,7 +568,7 @@ impl PerrySeedImageV1 {
 
     /// # Safety
     /// `self` is a seed image: `seed_count` entries at `seeds`.
-    pub unsafe fn seeds(&self) -> &[PerrySeedImageEntryV1] {
+    pub unsafe fn seeds(&self) -> &[PerrySeedImageEntryV2] {
         if self.seeds.is_null() {
             return &[];
         }
@@ -474,7 +577,7 @@ impl PerrySeedImageV1 {
 
     /// # Safety
     /// `self` is a seed image: `node_count` nodes at `nodes`.
-    pub unsafe fn nodes(&self) -> &[PerryTrieNodeImageV1] {
+    pub unsafe fn nodes(&self) -> &[PerryTrieNodeImageV2] {
         if self.nodes.is_null() {
             return &[];
         }
@@ -817,8 +920,10 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "DUPLEX",
     "DUPLEX_PROTOTYPE",
     "EE_ASYNC_RESOURCE_PROTO",
+    "ERROR_PROTOTYPE",
     "EVENT_EMITTER",
     "EVENT_EMITTER_PROTOTYPE",
+    "EVENT_TARGET_PROTOTYPE",
     "FUNCTION_PROTOTYPE",
     "GLOBAL_OBJECT",
     "HTTP_SERVER",
@@ -828,6 +933,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "ITERATOR_RESULT",
     "ITERATOR_RESULT_DONE_FIRST",
     "LEGACY_STREAM",
+    "MAP_PROTOTYPE",
     "NATIVE_CTOR_DUPLEX",
     "NATIVE_CTOR_EVENT_EMITTER",
     "NATIVE_CTOR_INCOMING_MESSAGE",
@@ -910,11 +1016,13 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "RECORD_U610",
     "RECORD_U613",
     "RECORD_V026",
+    "REGEXP_PROTOTYPE",
     "REGEX_EXEC_INDICES_NAMED",
     "REGEX_EXEC_NAMED",
     "REGEX_INDICES_GROUPS_NAMED",
     "SERVER_RESPONSE",
     "SERVER_RESPONSE_PROTOTYPE",
+    "SET_PROTOTYPE",
     "SPAWN_SYNC_RESULT",
     "SQLITE_COLUMN_METADATA",
     "STREAM_EVENTS_DUPLEX",
@@ -923,6 +1031,7 @@ pub const NATIVE_LAYOUT_DESCRIPTORS: &[&str] = &[
     "STREAM_EVENTS_WRITABLE",
     "STREAM_ONCE_WRAPPER",
     "STREAM_PROTOTYPE",
+    "TEXT_DECODER_PROTOTYPE",
     "TIMEOUT",
     "TRANSFORM",
     "TRANSFORM_PROTOTYPE",

@@ -44,6 +44,8 @@ pub(crate) use agent_loop::{component_turn_and_take, take_closed_completions};
 pub(crate) use agent_loop::{stage_for_test, staged_for_test};
 #[cfg(not(target_arch = "wasm32"))]
 mod precise_wait;
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+mod web_loop;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use loop_hooks::arm_timer as arm_agent_timer;
 /// The wasm arm has no agent loop to arm: the legacy park recomputes its own

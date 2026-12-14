@@ -548,7 +548,7 @@ pub fn lower_module_with_class_id_types_and_seed(
     source_file_path: &str,
     start_class_id: ClassId,
     resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
+    imported_class_fields: Option<&crate::ImportedClassFields>,
 ) -> Result<(Module, ClassId)> {
     lower_module_with_class_id_types_seed_and_entry(
         ast_module,
@@ -572,8 +572,8 @@ pub fn lower_module_with_class_id_types_seed_and_entry(
     source_file_path: &str,
     start_class_id: ClassId,
     resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
-    imported_class_accessors: Option<&std::collections::HashMap<String, crate::ClassAccessorNames>>,
+    imported_class_fields: Option<&crate::ImportedClassFields>,
+    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
     is_entry_module: bool,
 ) -> Result<(Module, ClassId)> {
     lower_module_full(
@@ -650,8 +650,8 @@ pub fn lower_module_full(
     source_file_path: &str,
     start_class_id: ClassId,
     resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
-    imported_class_accessors: Option<&std::collections::HashMap<String, crate::ClassAccessorNames>>,
+    imported_class_fields: Option<&crate::ImportedClassFields>,
+    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
     is_entry_module: bool,
     is_external_module: bool,
 ) -> Result<(Module, ClassId)> {
@@ -704,8 +704,8 @@ pub fn lower_module_full_with_platform_globals(
     source_file_path: &str,
     start_class_id: ClassId,
     resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
-    imported_class_accessors: Option<&std::collections::HashMap<String, crate::ClassAccessorNames>>,
+    imported_class_fields: Option<&crate::ImportedClassFields>,
+    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
     is_entry_module: bool,
     is_external_module: bool,
     platform_globals: &[&str],
@@ -733,14 +733,15 @@ pub fn lower_module_full_with_browser_context(
     source_file_path: &str,
     start_class_id: ClassId,
     resolved_types: Option<std::collections::HashMap<u32, Type>>,
-    imported_class_fields: Option<&std::collections::HashMap<String, Vec<(String, Type)>>>,
-    imported_class_accessors: Option<&std::collections::HashMap<String, crate::ClassAccessorNames>>,
+    imported_class_fields: Option<&crate::ImportedClassFields>,
+    imported_class_accessors: Option<&crate::ImportedClassAccessors>,
     is_entry_module: bool,
     is_external_module: bool,
     platform_globals: &[&str],
     assign_class_fields: bool,
     browser_code_type: Option<crate::BrowserCodeType>,
 ) -> Result<(Module, ClassId)> {
+    let _destruct_names = crate::lower_patterns::DestructNumbering::begin();
     #[cfg(feature = "native-frontend-host")]
     let native_facts = super::native_compiled_module::parse(ast_module, source_file_path);
     if browser_code_type.is_some() && !crate::NATIVE_FRONTEND_HOST {
@@ -1729,6 +1730,26 @@ pub fn lower_module_full_with_browser_context(
             .collect();
         implicit_globals.append(&mut module.init);
         module.init = implicit_globals;
+    }
+
+    // The module's `import.meta` object, after its `require` loader (the
+    // loader's initializer is inserted in front of it just below).
+    if let (Some((id, offset)), Some((require_id, _))) =
+        (ctx.import_meta_object_local, ctx.import_meta_require_local)
+    {
+        let init = super::expr_misc::import_meta_object_init(&ctx, require_id, offset);
+        module.init.insert(
+            0,
+            Stmt::Let {
+                lexical: false,
+                byte_offset: offset,
+                id,
+                name: format!("__perry_import_meta_{id}"),
+                ty: Type::Any,
+                mutable: false,
+                init: Some(init),
+            },
+        );
     }
 
     if let Some((id, require_offset)) = ctx.import_meta_require_local {

@@ -125,7 +125,8 @@ pub(crate) const IMAGE_CELL_FLAGS: u8 = crate::gc::GC_FLAG_MARKED | crate::gc::G
 
 /// A well-formed image cell header at `header_addr`: a known GC type, the
 /// image flags and no allocator flag, a size that is a multiple of eight and
-/// ends inside the section.
+/// ends inside the section. A realm cell is static: it never grows into a
+/// forwarding stub (a program cell may, `program_image`).
 #[inline]
 unsafe fn cell_header_is_well_formed(header_addr: usize, end: usize) -> bool {
     let gc = &*(header_addr as *const GcHeader);

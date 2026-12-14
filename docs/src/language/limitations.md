@@ -164,7 +164,11 @@ two exceptions: no key may be added to `Object.prototype`,
 `Function.prototype`, `Iterator.prototype` or the array iterator prototype, and
 no array index to `Array.prototype` (`Array.prototype[5] = 1`), because compiled
 code relies on those keys being absent (a plain object is not iterable, an
-array hole reads `undefined`). The typed-array, `TypeError` and `URL`
+array hole reads `undefined`). No own `__proto__` may be defined on any of
+these prototypes either (`Object.defineProperty(Array.prototype, "__proto__",
+…)` throws "Cannot add member Array.prototype.__proto__", `Reflect.defineProperty`
+returns `false`): a `__proto__` lookup that reaches one of them always finds the
+`Object.prototype` accessor. The typed-array, `TypeError` and `URL`
 prototypes are outside the lock set.
 Namespace and constructor members stay patchable (`Math.random = …`,
 `Date.now = …`, `JSON.stringify = …`), as do the global bindings, `console`,

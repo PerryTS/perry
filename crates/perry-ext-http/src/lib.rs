@@ -184,6 +184,9 @@ pub(crate) enum PendingHttpEvent {
         request_handle: Handle,
         error_message: String,
     },
+    /// `checkServerIdentity` refused the peer before dispatch: `'error'` with
+    /// the request's `refused_identity_bits`, then `'close'`.
+    RefusedIdentity { request_handle: Handle },
     /// An `Error` carrying only Node's `.code` — `socket hang up` /
     /// `ECONNRESET`, a TLS verification failure, a parser refusal. Unlike
     /// [`PendingHttpEvent::TransportError`] it has no `.syscall`/`.errno`,
@@ -454,9 +457,14 @@ pub struct ClientRequestHandle {
     /// Client-side TLS options (#4906): `rejectUnauthorized` / `ca` /
     /// `checkServerIdentity`. Default = no customization (pooled client).
     tls: tls_client::TlsOptions,
-    /// Error returned by a pre-dispatch TLS identity callback. It is queued
-    /// from `end()` so callers still have time to attach an `error` listener.
-    preflight_error: Option<String>,
+    /// The value with which `checkServerIdentity` refused the peer before
+    /// dispatch (NaN-boxed; 0 = not refused, since a refusal is truthy). It is
+    /// queued from `end()` so callers still have time to attach an `error`
+    /// listener, which gets the value itself.
+    refused_identity_bits: u64,
+    /// `refused_identity_bits` is what the callback threw: it is raised
+    /// uncaught, as from Node's handshake callback, and no `'error'` follows.
+    refused_identity_threw: bool,
     /// The IncomingMessage handle created when a streamed `ResponseHead`
     /// arrived; later `ResponseChunk` / `ResponseEnd` events route to it.
     /// `0` until the head is delivered (and always for the full-buffer
@@ -697,7 +705,8 @@ fn make_request_handle(
         abort_listener_bits: 0,
         connect_options_bits: 0,
         tls: tls_client::TlsOptions::default(),
-        preflight_error: None,
+        refused_identity_bits: 0,
+        refused_identity_threw: false,
         incoming_handle: 0,
         expects_continue: false,
         continue_body_pending: false,
@@ -789,6 +798,7 @@ fn pending_request_handle(event: &PendingHttpEvent) -> Handle {
         | PendingHttpEvent::IncomingDrain { request_handle, .. }
         | PendingHttpEvent::Error { request_handle, .. }
         | PendingHttpEvent::CodedError { request_handle, .. }
+        | PendingHttpEvent::RefusedIdentity { request_handle }
         | PendingHttpEvent::TransportError { request_handle, .. }
         | PendingHttpEvent::Timeout { request_handle }
         | PendingHttpEvent::Abort { request_handle }
@@ -808,6 +818,7 @@ fn terminal_http_event(event: &PendingHttpEvent) -> bool {
             | PendingHttpEvent::ResponseEnd { .. }
             | PendingHttpEvent::Error { .. }
             | PendingHttpEvent::CodedError { .. }
+            | PendingHttpEvent::RefusedIdentity { .. }
             | PendingHttpEvent::TransportError { .. }
             | PendingHttpEvent::Abort { .. }
             | PendingHttpEvent::ResponseDestroyed { .. }
@@ -890,12 +901,30 @@ unsafe fn attach_tls_options(handle: Handle, opts_f64: f64) {
         let (session_id, reused) =
             agent::tls_session_for_request(agent_handle, &agent_key, server_port);
         if !(tls.check_server_identity_from_agent && reused) {
-            if let Some(error) = tls_client::check_server_identity_error(&tls, callback_host) {
+            let verdict = tls_client::check_server_identity_refusal(&tls, callback_host);
+            if let Some(Err(thrown)) = verdict {
                 with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-                    req.preflight_error = Some(error);
+                    req.refused_identity_bits = thrown.to_bits();
+                    req.refused_identity_threw = true;
                 });
+            } else if let Some(Ok(refusal)) = verdict {
+                if tls.accept_invalid_certs() {
+                    // `rejectUnauthorized: false`: the socket only records it.
+                    let socket = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                        req.socket_handle
+                    })
+                    .unwrap_or(0);
+                    perry_ext_net::record_identity_refusal(socket, refusal);
+                } else {
+                    with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+                        req.refused_identity_bits = refusal.to_bits();
+                    });
+                }
             }
         }
+        // The callback can move the socket's cell.
+        let socket = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.socket_handle)
+            .unwrap_or(0);
         let authorized = tls.reject_unauthorized != Some(false)
             && !perry_ffi::node_tls_client_environment().accepts_invalid_certificates();
         let servername = tls.servername.as_ref().or(fallback_servername.as_ref());
@@ -1371,22 +1400,7 @@ pub(crate) unsafe fn client_request_end_impl(handle: Handle, body_f64: f64) -> H
             });
         }
 
-        let preflight_error = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
-            if req.ended {
-                return None;
-            }
-            req.preflight_error.take()
-        })
-        .flatten();
-        if let Some(error_message) = preflight_error {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| req.ended = true);
-            push_event(PendingHttpEvent::Flushed {
-                request_handle: handle,
-            });
-            push_event(PendingHttpEvent::Error {
-                request_handle: handle,
-                error_message,
-            });
+        if refuse_identity_before_dispatch(handle) {
             return handle;
         }
 
@@ -1475,26 +1489,32 @@ pub(crate) unsafe fn client_request_end_impl(handle: Handle, body_f64: f64) -> H
 /// `end()` only drains the callback ordering. Requests that already
 /// buffered body bytes (or use body-carrying methods) keep the
 /// dispatch-at-`end()` behavior, since the head can't go out alone.
+/// A request whose peer `checkServerIdentity` refused is not sent: its first
+/// send boundary queues the refusal instead. False when there is none.
+fn refuse_identity_before_dispatch(handle: Handle) -> bool {
+    let refused = with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
+        let refused = !req.ended && req.refused_identity_bits != 0;
+        req.ended |= refused;
+        refused
+    })
+    .unwrap_or(false);
+    if refused {
+        push_event(PendingHttpEvent::Flushed {
+            request_handle: handle,
+        });
+        push_event(PendingHttpEvent::RefusedIdentity {
+            request_handle: handle,
+        });
+    }
+    refused
+}
+
 pub(crate) unsafe fn client_request_flush_headers(handle: Handle) {
     unsafe {
         if client_request_surface::request_destroyed(handle) {
             return;
         }
-        let preflight_error = with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-            request.preflight_error.take()
-        })
-        .flatten();
-        if let Some(error_message) = preflight_error {
-            with_handle_mut::<ClientRequestHandle, _, _>(handle, |request| {
-                request.ended = true;
-            });
-            push_event(PendingHttpEvent::Flushed {
-                request_handle: handle,
-            });
-            push_event(PendingHttpEvent::Error {
-                request_handle: handle,
-                error_message,
-            });
+        if refuse_identity_before_dispatch(handle) {
             return;
         }
         // #5080 — `flushHeaders()` is a send boundary; when it arms the continue

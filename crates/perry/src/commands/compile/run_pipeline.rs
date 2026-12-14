@@ -38,6 +38,8 @@ mod imported_classes;
 mod link_stage;
 mod module_job;
 mod module_options;
+#[cfg(feature = "target-wasi")]
+mod web_runtime;
 use dylib_target::{apple_dylib_cross_target, apple_sdk_sysroot, verify_dylib_target_linkable};
 
 mod artifacts;
@@ -81,7 +83,7 @@ fn is_wrapped_cjs(module: &perry_hir::Module) -> bool {
 /// Pass `None` for the batch-compile path.
 pub fn run_with_parse_cache(
     args: CompileArgs,
-    mut parse_cache: Option<&mut ParseCache>,
+    parse_cache: Option<&mut ParseCache>,
     format: OutputFormat,
     use_color: bool,
     verbose: u8,
@@ -94,8 +96,29 @@ pub fn run_with_parse_cache(
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
+    if args.target.as_deref() == Some(explicit_target::WEB_RUNTIME) {
+        #[cfg(feature = "target-wasi")]
+        return web_runtime::compile(args, parse_cache, format, use_color, verbose);
+        #[cfg(not(feature = "target-wasi"))]
+        bail!("--target web-runtime requires a Perry build with --features target-wasi");
+    }
+    compile_target(args, parse_cache, format, use_color, verbose, None)
+}
+
+fn compile_target(
+    mut args: CompileArgs,
+    mut parse_cache: Option<&mut ParseCache>,
+    format: OutputFormat,
+    use_color: bool,
+    verbose: u8,
+    web_ui: Option<&mut bool>,
+) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
-    if args.target.as_deref() == Some("wasi") {
+    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_RUNTIME);
+    #[cfg(feature = "target-wasi")]
+    if web_runtime {
+        args.target = Some(super::wasi_flavour::Flavour::P1.target().into());
+    } else if args.target.as_deref() == Some("wasi") {
         perry_codegen::wasi_toolchain::check()?;
     }
     let session_knobs::SessionKnobs {
@@ -155,6 +178,10 @@ pub fn run_with_parse_cache(
             codegen_cache_stats: None,
         });
     }
+
+    // #15750: needs the whole static import graph, and runs before every
+    // backend and HIR transform reads the module bodies.
+    class_tdz::apply(&mut ctx);
 
     if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
         return Ok(result);
@@ -413,7 +440,6 @@ pub fn run_with_parse_cache(
     // Target dir name for the cache layout. Using the resolved LLVM triple
     // keeps cross-compile caches from colliding with native-host caches.
     let cache_target_dir = target.as_deref().unwrap_or("host");
-    let object_cache = ObjectCache::new(&ctx.cache_dir, cache_target_dir, cache_enabled);
     let perry_version = env!("CARGO_PKG_VERSION");
 
     let dynamic_imports::DynamicImportTables {
@@ -434,6 +460,13 @@ pub fn run_with_parse_cache(
     // A program that can register a loader hook, or resolve a builtin by a
     // run-time name, can reach `node:crypto` by name.
     ctx.crypto_names_open |= program_may_register_loader_hooks;
+    // A registered loader hook can import `node:perf_hooks` and replace
+    // `performance.now`, so a `performance.now()` site stays a property read
+    // and the family it reads is installed.
+    if program_may_register_loader_hooks && ctx.uses_performance_now {
+        ctx.uses_perf_hooks = true;
+        ctx.uses_thread_codec = true;
+    }
 
     let codegen_schedule::Schedule {
         total_codegen_modules,
@@ -757,6 +790,19 @@ pub fn run_with_parse_cache(
     )?;
     let realm_reach = realm_reach::close(&ctx)?;
     let reach_report = super::reach_report::start(&ctx, args.output_type != "executable")?;
+    let cteval = super::cteval::start(
+        &ctx,
+        target.as_deref(),
+        super::cteval::AgentReach {
+            worker: program_has_worker,
+            thread_agents: program_has_thread_agents,
+            builtins_by_runtime_name: program_may_register_loader_hooks,
+        },
+        args.output_type == "executable",
+    )?;
+    // A CTEVAL build compiles every module: the candidate set comes from
+    // each module's codegen, which a cached object would skip.
+    let object_cache = ObjectCache::new(&ctx.cache_dir, cache_target_dir, cache_enabled && cteval.is_none());
     let source_need = super::source_need::start(need, &dropped_source, source_need_seconds)?;
     // fninfer (decision 140): per-function inferred signatures over the
     // final HIR. Measurement dump only (`PERRY_FNINFER_DUMP=<path>`).
@@ -824,6 +870,11 @@ pub fn run_with_parse_cache(
         static_shape_ids,
         object_literal_method_candidates,
     ));
+    // The P1 installer runs after module jobs consume the executable HIR.
+    #[cfg(feature = "target-wasi")]
+    if web_runtime && ctx.needs_ui && ctx.native_modules.contains_key(&entry_path) {
+        ctx.web_dom_is_closed = optimized_libs::web_dom_is_closed(&ctx);
+    }
     let mut owned_modules = std::mem::take(&mut ctx.native_modules);
     for (path, module) in &owned_modules {
         let mut link_module = perry_hir::Module::new(module.name.clone());
@@ -902,8 +953,15 @@ pub fn run_with_parse_cache(
         verbose,
     )?;
 
+    if let Some(ui) = web_ui {
+        *ui = ctx.needs_ui;
+    }
     link_stage::finish(link_stage::LinkInputs {
         args,
+        #[cfg(feature = "target-wasi")]
+        web_runtime,
+        #[cfg(feature = "target-wasi")]
+        web_loop: web_runtime && (ctx.needs_ui || !program_is_synchronous),
         native_class_receipt,
         build_cache_probe,
         build_cache_stats,
@@ -935,6 +993,7 @@ pub fn run_with_parse_cache(
         program_static_seeds,
         project_root,
         reach_report,
+        cteval,
         source_need,
         statepoint_report_format,
         target,

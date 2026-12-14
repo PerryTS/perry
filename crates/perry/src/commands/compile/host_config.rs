@@ -709,6 +709,11 @@ pub(super) fn apply_pkg_and_toml_config(
     if args.fast_math {
         ctx.fast_math = true;
     }
+    // DECISIONS 217: the flag is read by the facts and by codegen through its
+    // environment form, which is also a build-cache input (`compile_env`).
+    if args.allow_computed_proto_writes {
+        unsafe { std::env::set_var(perry_codegen::proto_guard_flag::ENV, "1") };
+    }
     match std::env::var("PERRY_FP_CONTRACT") {
         Ok(v) => {
             ctx.fp_contract_mode = parse_fp_contract_mode(&v, "PERRY_FP_CONTRACT")?;

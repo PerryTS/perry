@@ -20,6 +20,7 @@
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 
+crate::cteval!(pure);
 /// Non-zero while some thread's full cycle is marking. Read by compiled code
 /// before a store that may drop a reference (`write_barrier.rs`).
 #[unsafe(no_mangle)]

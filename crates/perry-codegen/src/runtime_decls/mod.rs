@@ -43,6 +43,9 @@ pub fn declare_phase1(module: &mut LlModule) {
     module.declare_function("js_gc_init_with_layouts", VOID, &[PTR]);
     // `PERRY_STORE_CENSUS` builds only (`expr/store_census.rs`).
     module.declare_function("perry_store_census_arm", VOID, &[]);
+    // DECISIONS 217 prototype-pollution guard (`expr/proto_key_guard.rs`).
+    module.declare_function("js_proto_key_guard_arm", VOID, &[]);
+    module.declare_function("js_proto_key_guard", VOID, &[DOUBLE]);
     module.declare_function("js_typed_feedback_maybe_dump_trace", VOID, &[]);
     // Executable entry metadata: generated `main` seeds the source module path
     // before any module init can observe `process.argv`.

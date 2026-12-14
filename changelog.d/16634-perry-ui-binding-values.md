@@ -1,0 +1,1 @@
+- perry/ui native backends: state holding true or a non-empty string now shows as truthy in visibility and toggle bindings, and short strings no longer show as NaN on iOS, tvOS, visionOS and watchOS.

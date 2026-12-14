@@ -36,6 +36,8 @@ impl Model {
                 let mut prefixed: Vec<(Atom, KeyShapeId)> = Vec::new();
                 let mut any_prefix = false;
                 if prim & prim::STR != 0 {
+                    // R-SUBSTR-SPAN: each member (listed).
+                    let strs = self.flat_strs(strs);
                     for i in 0..self.str_atoms(strs).len() {
                         let a = self.str_atoms(strs)[i];
                         if self.atom_is_mark(a) {
@@ -323,7 +325,7 @@ impl Model {
                         let nd = &self.nodes[n as usize];
                         eprintln!(
                             "WHY_ANYKEY {f} site={site} key={n} prim={:#x} strs_top={} dropped={} toks={:?}",
-                            prim, strs_unrestricted(strs), nd.dropped,
+                            prim, strs_unrestricted(strs), nd.dropped(),
                             toks.iter().take(4).map(|&t| self.tok_name(t)).collect::<Vec<_>>()
                         );
                     }

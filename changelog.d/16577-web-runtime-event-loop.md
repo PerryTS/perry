@@ -1,0 +1,1 @@
+Asynchronous `--target web-runtime` pages can hand off scheduling to the browser. The Rust runtime runs one nonblocking turn at a time and tells the host when to wake. Synchronous programs omit the extra exports.

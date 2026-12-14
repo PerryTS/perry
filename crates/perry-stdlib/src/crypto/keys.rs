@@ -97,19 +97,6 @@ pub unsafe extern "C" fn js_crypto_generate_key_sync(
     buf
 }
 
-pub(super) unsafe fn call_node_style_callback2(callback_bits: f64, err: f64, value: f64) {
-    let raw = callback_bits.to_bits() & 0x0000_FFFF_FFFF_FFFF;
-    if raw < 0x1000 {
-        return;
-    }
-    perry_runtime::closure::js_closure_call2(
-        raw as *const perry_runtime::ClosureHeader,
-        perry_runtime::closure::plain_call_receiver(),
-        err,
-        value,
-    );
-}
-
 pub(super) unsafe fn schedule_node_style_callback2(
     callback_bits: f64,
     err: f64,

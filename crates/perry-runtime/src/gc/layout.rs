@@ -68,7 +68,9 @@ pub(crate) use test_accessors::{
 };
 #[cfg(test)]
 pub(in crate::gc) use test_accessors::{test_reset_trace_slot_reads, test_trace_slot_reads};
-pub(crate) use transfer::layout_transfer;
+#[cfg(any(test, debug_assertions))]
+pub(crate) use transfer::assert_no_record_to_move;
+pub(crate) use transfer::{layout_transfer, layout_transfer_moves_a_record};
 
 // NaN-boxing tag constants (duplicated from value.rs to avoid circular deps)
 
@@ -583,6 +585,7 @@ pub(crate) fn layout_note_slot_aware(
     layout_note_slot(parent_user, slot_index, value_bits);
 }
 
+crate::cteval!(static);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_gc_note_slot_layout(parent: u64, slot_index: u32, value_bits: u64) {
     let parent_user = strip_nanbox_user_ptr(parent);

@@ -16,7 +16,7 @@
 //! `tests/dialect_parity.rs` holds this to that: every pattern the CLI compiles,
 //! and a battery of general ones, answered by both engines and compared.
 
-use crate::{Budget, Error, Limits, Regex as Engine, SearchStats, Span};
+use crate::{Budget, Error, Limits, Regex as Engine, SearchStats, Span, Subject};
 use std::borrow::Cow;
 use std::ops::Index;
 
@@ -224,6 +224,7 @@ impl Regex {
             regex: self,
             text,
             offsets: Offsets::for_text(text),
+            bound: std::cell::OnceCell::new(),
             at: 0,
             last_end: None,
         }
@@ -250,16 +251,33 @@ impl Regex {
 
     /// One search from `start`, a UTF-16 unit offset.
     fn search(&self, text: &str, start: usize) -> Option<Found> {
+        self.search_in(text, None, start)
+    }
+
+    /// One search from `start`, over `bound` (the same text, bound once) when
+    /// the caller holds it: the same answer either way.
+    fn search_in(&self, text: &str, bound: Option<&Subject<'_>>, start: usize) -> Option<Found> {
         let mut spans = vec![None::<Span>; self.engine.capture_count().max(1)];
         let mut budget = Budget::new(WORK);
-        match self.engine.find(
-            text.as_bytes(),
-            start,
-            Some(&mut spans),
-            limits(),
-            &mut budget,
-            &mut SearchStats::default(),
-        ) {
+        let result = match bound {
+            Some(subject) => self.engine.find_in(
+                subject,
+                start,
+                Some(&mut spans),
+                limits(),
+                &mut budget,
+                &mut SearchStats::default(),
+            ),
+            None => self.engine.find(
+                text.as_bytes(),
+                start,
+                Some(&mut spans),
+                limits(),
+                &mut budget,
+                &mut SearchStats::default(),
+            ),
+        };
+        match result {
             Ok(true) => Some(Found { spans }),
             Ok(false) => None,
             Err(error) => self.failed(error),
@@ -299,6 +317,9 @@ pub struct CaptureMatches<'r, 't> {
     regex: &'r Regex,
     text: &'t str,
     offsets: Offsets<'t>,
+    /// The text bound once for every search of the iteration, on the first
+    /// one (a `&str` always binds; `None` would search unbound, as before).
+    bound: std::cell::OnceCell<Option<Subject<'t>>>,
     /// Where the next search starts, in UTF-16 units.
     at: usize,
     /// Where the previous match ended, in UTF-16 units.
@@ -308,7 +329,12 @@ pub struct CaptureMatches<'r, 't> {
 impl<'r, 't> Iterator for CaptureMatches<'r, 't> {
     type Item = Captures<'r, 't>;
     fn next(&mut self) -> Option<Captures<'r, 't>> {
-        let mut found = self.regex.search(self.text, self.at)?;
+        let text = self.text;
+        let bound = self
+            .bound
+            .get_or_init(|| Subject::bind(text.as_bytes()).ok())
+            .as_ref();
+        let mut found = self.regex.search_in(text, bound, self.at)?;
         let (start, end) = whole(&found);
         // The `regex` crate's rule: an empty match that ends where the previous
         // match ended is not reported, and the search resumes one character on.
@@ -316,7 +342,7 @@ impl<'r, 't> Iterator for CaptureMatches<'r, 't> {
         // keeps iteration answering as `regex` does.
         if start == end && Some(end) == self.last_end {
             let next = self.next_character(end)?;
-            found = self.regex.search(self.text, next)?;
+            found = self.regex.search_in(text, bound, next)?;
         }
         let (_, end) = whole(&found);
         self.at = end;

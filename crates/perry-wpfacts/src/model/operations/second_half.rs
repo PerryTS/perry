@@ -736,7 +736,7 @@ impl Model {
         self.arg_marker_node.insert(t, n);
         // A relative parameter's marker is the caller's argument at each
         // call's result while it stays in its run (DECISIONS 44 (b)).
-        if self.nodes[n as usize].rel {
+        if self.nodes[n as usize].rel() {
             let home = self.nodes[n as usize].frame;
             self.set_fam(t, t, home);
             self.set_fam(r, t, home);
@@ -939,14 +939,14 @@ impl Model {
     #[inline]
     pub(crate) fn crosses(&self, n: NodeId, t: Tok) -> bool {
         let node = &self.nodes[n as usize];
-        if node.param {
+        if node.param() {
             return self.is_marker(t);
         }
-        if node.obs || node.sink || node.of_marker || !self.is_marker(t) {
+        if node.obs || node.sink || node.of_marker() || !self.is_marker(t) {
             return false;
         }
         match self.fam_home(t) {
-            0 => node.result || node.frame == 0,
+            0 => node.result() || node.frame == 0,
             h => h != node.frame,
         }
     }

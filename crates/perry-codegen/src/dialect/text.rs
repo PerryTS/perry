@@ -99,7 +99,7 @@ pub(super) fn unescape_llvm_bytes(s: &str) -> Result<String> {
     String::from_utf8(out).map_err(|_| anyhow!("metadata string `{s}` is not UTF-8"))
 }
 
-/// Attach the trailing `!kind !{...}` metadata of a load/store line. Inline
+/// Attach the trailing `!kind !{...}` metadata of an alloca/load/store line. Inline
 /// tuples (the indexed-owner region's `!alias.scope`/`!noalias`) are built
 /// like LLVM's own parse; `!invariant.load` keeps its empty-node meaning.
 /// Numbered `!N` references to module metadata are not visible to the reader

@@ -67,6 +67,11 @@ pub(super) fn init_write_state_from_options(
     let mut state = StreamState::new(StreamKind::Write);
     state.path = path_from_value(path_value);
     state.flags = file_options_flag(options_value, "w");
+    if write_mode_option_valid(options_value) {
+        state.mode = write_mode_from_options(options_value);
+    } else {
+        state.mode_error = Some(invalid_write_mode(options_value));
+    }
     state.high_water_mark =
         option_usize_default(options_value, b"highWaterMark", WRITE_STREAM_DEFAULT_HWM);
     state.start = option_u64(options_value, b"start");
@@ -114,4 +119,24 @@ pub(super) fn init_write_state_from_options(
     }
     state.owner = FdOwner::Path;
     state
+}
+
+/// node's `parseFileMode` error for a `{ mode }` `write_mode_option_valid`
+/// rejects: a number outside the uint32 range, or any other non-octal value.
+fn invalid_write_mode(options_value: f64) -> (&'static str, String) {
+    let mode = unsafe { options_field_value(options_value, b"mode") };
+    match mode.filter(|mode| mode.is_number()) {
+        // shortcut: Rust's float format, not node's `_`-grouped one for |n| >= 1000.
+        Some(mode) => (
+            "ERR_OUT_OF_RANGE",
+            format!(
+                "The value of \"mode\" is out of range. It must be an integer >= 0 && <= 4294967295. Received {}",
+                f64::from_bits(mode.bits())
+            ),
+        ),
+        None => (
+            "ERR_INVALID_ARG_VALUE",
+            "The argument 'mode' must be a 32-bit unsigned integer or an octal string.".to_string(),
+        ),
+    }
 }

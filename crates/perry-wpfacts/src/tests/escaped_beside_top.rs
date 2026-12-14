@@ -33,7 +33,7 @@ fn escaped_value_listed_before_top_leaves_when_top_arrives() {
     assert!(holds(&m, n, TOP));
     assert!(!holds(&m, n, a), "escaped value still listed beside ⊤");
     assert!(holds(&m, n, b), "a value that did not escape stays");
-    assert!(m.nodes[n as usize].dropped);
+    assert!(m.nodes[n as usize].dropped());
 }
 
 /// A2: a value listed beside ⊤ while it had not escaped, escaped before
@@ -84,7 +84,7 @@ fn top_free_node_keeps_escaped_values() {
         assert!(holds(&m, x, a) && holds(&m, x, b));
         assert!(!holds(&m, x, TOP));
     }
-    assert!(!m.nodes[n as usize].dropped);
+    assert!(!m.nodes[n as usize].dropped());
 }
 
 /// Guard control (MERGE1 §3 A): an escaped instance beside ⊤ reaches an

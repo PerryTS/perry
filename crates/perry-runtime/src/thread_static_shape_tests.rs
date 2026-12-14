@@ -28,6 +28,7 @@ fn seed_here() -> u32 {
 
 /// An object carrying the seeded shape in THIS agent, serialized for a worker.
 fn replayable() -> SerializedValue {
+    crate::gc::initialize_runtime_fixture();
     assert_eq!(seed_here(), REQUESTED, "sending agent: seed did not adopt");
     unsafe {
         let obj = crate::object::js_object_alloc_with_parent(0, 0, 2);
@@ -64,6 +65,7 @@ fn replayable() -> SerializedValue {
 /// Runs in a fresh agent (a new thread has its own runtime state).
 fn receive(wire: SerializedValue, seed_first: bool) -> (LayoutWord, bool, bool) {
     std::thread::spawn(move || {
+        crate::gc::initialize_runtime_fixture();
         if seed_first {
             assert_eq!(
                 seed_here(),

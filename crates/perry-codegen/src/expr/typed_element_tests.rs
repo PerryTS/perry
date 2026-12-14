@@ -467,3 +467,6 @@ fn a_proven_owner_binding_selects_the_inline_element_arm_without_owner_tests() {
 
 #[path = "ta_site_tests.rs"]
 mod ta_site;
+
+#[path = "ta_int_tests.rs"]
+mod ta_int;

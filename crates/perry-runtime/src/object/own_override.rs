@@ -55,6 +55,7 @@
 
 use std::sync::atomic::Ordering;
 
+crate::cteval!(pure);
 /// Has any non-`ObjectHeader` cell ever taken a named property that could
 /// shadow a builtin on a guarded receiver?
 ///
@@ -201,6 +202,7 @@ pub(crate) fn note_exotic_named_prop_install(owner: usize) {
     }
 }
 
+crate::cteval!(pure);
 /// May `recv` own a property named `name` that must beat a builtin?
 ///
 /// `1` = maybe (take the universal dispatcher), `0` = provably not (take the
@@ -328,6 +330,7 @@ pub(crate) fn array_site_nullish_receiver(recv: f64) -> bool {
     !matches!(recv.to_bits() >> 48, 0x7FFD | 0x7FFB)
 }
 
+crate::cteval!(pure);
 /// THE predicate of every Array method site: must `recv.<key>(..)` perform
 /// the real `Get` (`1`), or does `recv` resolve `key` to the realm's
 /// `Array.prototype` builtin (`0`)?
@@ -682,6 +685,7 @@ pub unsafe extern "C" fn js_array_push_f64_spec_or_own(
     push_or_own_declined(arr, value, own_out)
 }
 
+crate::cteval!(pure);
 /// [`js_array_push_f64_spec_or_own`] whose receiver may be no Array at all.
 ///
 /// `Expr::ArrayPush` is folded from the receiver's DECLARED type, and a

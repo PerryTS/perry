@@ -50,10 +50,13 @@ throw new Error("the uncaught one");
     let ran = clean(&mut run).output().unwrap();
     let stdout = String::from_utf8_lossy(&ran.stdout);
     let stderr = String::from_utf8_lossy(&ran.stderr);
-    assert_eq!(ran.status.code(), Some(1), "stdout:\n{stdout}\nstderr:\n{stderr}");
     assert_eq!(
-        stdout,
-        "line one\ntail without a newlineexit listener 1\n",
+        ran.status.code(),
+        Some(1),
+        "stdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert_eq!(
+        stdout, "line one\ntail without a newlineexit listener 1\n",
         "stderr:\n{stderr}"
     );
     assert!(stderr.contains("the uncaught one"), "stderr:\n{stderr}");

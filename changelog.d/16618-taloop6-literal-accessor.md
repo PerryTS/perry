@@ -1,0 +1,1 @@
+- Static-key accessor object literals are born once with their final layout; the charCodeAt cursor covers never-reassigned locals; tested compares stay i1; Freehand TUI first frame -2.7% instructions (#16618).

@@ -354,7 +354,8 @@ static mut CHECKED_LAYOUT: crate::object::layout_desc::PerryLayoutDesc =
         parent_class_id: CHECKED_PARENT,
         methods: std::ptr::null(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
-        _tail_pad: [0; 32],
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
     };
 static CHECKED_DECLARATION: super::declarations::ClassDeclaration =
     super::declarations::ClassDeclaration {

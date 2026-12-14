@@ -246,7 +246,7 @@ fn boxed_promise_value(promise: *mut crate::promise::Promise) -> f64 {
 /// zero cost in normal builds. Used to localize the bundle's
 /// "Iterator result is not an object" wall.
 pub(crate) fn iter_bt_dump(tag: &str, value: f64) {
-    if std::env::var("PERRY_ITER_BT").is_err() {
+    if !cfg!(perry_diagnostics) || std::env::var("PERRY_ITER_BT").is_err() {
         return;
     }
     let bits = value.to_bits();
@@ -1379,6 +1379,7 @@ fn spread_through_iterator_method(
     (js_iterator_to_array(iter_h.get_nanbox_f64()), false)
 }
 
+crate::cteval!(pure);
 // This helper runs the user-observable iterator protocol and can therefore
 // throw through the generated caller. Debug/test archives transport that
 // throw with Rust unwinding, so their outer ABI must permit it. Production
@@ -1390,6 +1391,7 @@ pub extern "C" fn js_array_spread_append(dest: *mut ArrayHeader, source: f64) ->
     js_array_spread_append_impl(dest, source)
 }
 
+crate::cteval!(pure);
 #[cfg(not(panic = "abort"))]
 #[unsafe(no_mangle)]
 pub extern "C-unwind" fn js_array_spread_append(

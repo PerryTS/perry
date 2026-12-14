@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // Runtime-born null-prototype dictionaries (querystring.parse, Object.groupBy,
 // node:sqlite rows, util.parseEnv) are born as the ordinary kind with a null
 // prototype, the same birth as Object.create(null); the store lanes and plans

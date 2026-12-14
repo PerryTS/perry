@@ -856,6 +856,8 @@ jobs:
       # installing a second LLVM copy on the noble runner for these two legs.
       - uses: ./.github/actions/setup-llvm22
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
+        with:
+          static-lld: ${{ matrix.wasi && 'true' || 'false' }}
 
       # Preserve the current third-party dependency cache during the mbx
       # rollout. Workspace fingerprints are evicted below for #4856 safety.
@@ -1155,6 +1157,11 @@ jobs:
           for archive in "$src"/libperry_ext_*.a "$src"/libperry_wasm_host.a; do
             [ -f "$archive" ] && cp "$archive" "$dst/"
           done
+          # CTEVAL's runner archives (x86_64 legs) and their sidecars.
+          for archive in "$src"/libperry_runtime_cteval.a "$src"/libperry_stdlib_cteval.a \
+              "$src"/libperry_runtime_cteval.a.gc-effects; do
+            [ -f "$archive" ] && cp "$archive" "$dst/"
+          done
 
       # Perry needs a musl-BUILT LLVM, but bindgen needs a dynamically linked
       # build script so it can dlopen libclang (#9382). The image harvests LLVM
@@ -1231,6 +1238,10 @@ jobs:
           done
           # The native-extension archives (best-effort, as on the other
           # legs): the tarball and the ext package ship whatever was built.
+          for archive in "$src"/libperry_runtime_cteval.a "$src"/libperry_stdlib_cteval.a \
+              "$src"/libperry_runtime_cteval.a.gc-effects; do
+            [ -f "$archive" ] && cp "$archive" "$dst/"
+          done
           for archive in "$src"/libperry_ext_*.a; do
             [ -f "$archive" ] && cp "$archive" "$dst/"
           done
@@ -1515,8 +1526,18 @@ jobs:
         run: |
           set -euo pipefail
           compiler="target/${{ matrix.target }}/prod/perry"
-          if [[ "$RUNNER_OS" == Windows ]]; then compiler="$compiler.exe"; fi
-          python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
+          probe_path="$PATH"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            compiler="$compiler.exe"
+          else
+            # A host wasm-ld would mask a release built without lld. Wasmtime is
+            # already an absolute path; only the runner and Node need PATH.
+            export WASI_SDK_PATH="$RUNNER_TEMP/no-wasi-sdk"
+            probe_path="$(mktemp -d "$RUNNER_TEMP/wasip1-tools.XXXXXX")"
+            ln -s "$(command -v python)" "$probe_path/python"
+            ln -s "$(command -v node)" "$probe_path/node"
+          fi
+          PATH="$probe_path" python scripts/wasi_release_check.py --compiler "$compiler" --target wasm32-wasip1 \
             --bundle wasip1-release/perry-cross-wasm32-wasip1.tar.gz --revision "$EXPECTED_SHA" \
             --output "$RUNNER_TEMP/perry-wasip1-release-validation"
           python scripts/wasi_release.py install --target wasm32-wasip1 --revision "$EXPECTED_SHA" \
@@ -1549,7 +1570,8 @@ jobs:
             cp -R target/${{ matrix.target }}/prod/wasm32-wasip1 staging/
           fi
           # Include static libraries for linking (runtime, stdlib, UI)
-          for lib in libperry_runtime.a libperry_stdlib.a libperry_wasm_host.a libperry_ui_macos.a libperry_ui_gtk4.a; do
+          # CTEVAL's runner archives sit beside the runtime (x86_64 Linux legs).
+          for lib in libperry_runtime.a libperry_stdlib.a libperry_runtime_cteval.a libperry_stdlib_cteval.a libperry_wasm_host.a libperry_ui_macos.a libperry_ui_gtk4.a; do
             if [ -f "target/${{ matrix.target }}/prod/$lib" ]; then
               cp "target/${{ matrix.target }}/prod/$lib" staging/
               # The GC effects sidecar travels beside its runtime archive.
@@ -1558,6 +1580,12 @@ jobs:
               esac
             fi
           done
+          case "${{ matrix.target }}" in
+            x86_64-unknown-linux-*)
+              for lib in libperry_runtime_cteval.a libperry_stdlib_cteval.a; do
+                test -s "staging/$lib" || { echo "::error::$lib missing: CTEVAL needs it on Linux x86_64"; exit 1; }
+              done ;;
+          esac
           # #2532 — ship the perry-ext-* staticlibs so an out-of-tree install
           # can link node:http server / ws / net / zlib / fastify / db
           # drivers without the workspace source. `perry compile` finds them

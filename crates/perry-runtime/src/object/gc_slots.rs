@@ -101,7 +101,7 @@ pub(crate) unsafe fn gc_field_slot_range(
 #[inline]
 pub(crate) unsafe fn rebuild_object_field_layout(obj: *mut ObjectHeader, slot_count: usize) {
     let fields = (obj as *mut u8).add(std::mem::size_of::<ObjectHeader>()) as *mut u64;
-    if crate::arena::pointer_in_old_gen(obj as usize) {
+    if crate::gc::image_cells::bulk_store_parent_owes_barriers(obj as usize) {
         for i in 0..slot_count {
             let slot = fields.add(i);
             crate::gc::runtime_write_barrier_slot(obj as usize, slot as usize, *slot);
@@ -126,7 +126,7 @@ pub(crate) unsafe fn rebuild_array_layout_from_slots(arr: *mut ArrayHeader) {
     // sits in a slot the flag promises is a plain double. Clear-only, so an
     // array that really is all-numbers keeps its fast path.
     crate::array::reclassify_array_numeric_layout_from_slots(arr);
-    if crate::arena::pointer_in_old_gen(arr as usize) {
+    if crate::gc::image_cells::bulk_store_parent_owes_barriers(arr as usize) {
         for i in 0..len {
             let slot = slots.add(i);
             crate::gc::runtime_write_barrier_slot(arr as usize, slot as usize, *slot);

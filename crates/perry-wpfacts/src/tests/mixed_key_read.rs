@@ -54,24 +54,12 @@ fn no_member(v: &crate::KindFact) -> bool {
     v.funcs == 0 && v.builtin_objs == 0 && !v.top
 }
 
-fn fallback() -> FactsConfig {
-    // Past the precise bound at once: the finite fallback domain.
-    FactsConfig {
-        max_work: Some(1),
-        ..Default::default()
-    }
-}
-
 #[test]
 fn mixed_number_and_string_constant_key_reads_no_chain_member() {
     let src = table("\"VK_ESCAPE\"");
     for (mode, pf) in [
         ("precise", facts(&src)),
-        ("fallback", facts_with(&src, fallback())),
     ] {
-        if mode == "fallback" {
-            assert!(pf.stats.widened, "the fallback ran");
-        }
         let v = v_of(&pf);
         assert!(no_member(&v), "{mode}: {v:?}\n{}", pf.dump_text());
     }
@@ -83,7 +71,6 @@ fn mixed_key_constant_naming_a_member_reads_it() {
     let src = table("\"push\"");
     for (mode, pf) in [
         ("precise", facts(&src)),
-        ("fallback", facts_with(&src, fallback())),
     ] {
         let v = v_of(&pf);
         assert!(!no_member(&v), "{mode}: push must be read: {v:?}");

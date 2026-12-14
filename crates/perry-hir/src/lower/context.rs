@@ -307,10 +307,14 @@ impl LoweringContext {
     }
 
     /// Look up the list of instance field names declared on a class (NOT including inherited).
-    pub(crate) fn lookup_class_field_names(&self, class_name: &str) -> Option<&[String]> {
-        self.class_field_names
+    pub(crate) fn lookup_class_field_names(&self, class_name: &str) -> Option<ClassFieldNames<'_>> {
+        if let Some(fields) = self.class_field_names.get(class_name) {
+            return Some(ClassFieldNames::Registered(fields));
+        }
+        self.imported_class_fields
+            .as_ref()?
             .get(class_name)
-            .map(|fields| fields.as_slice())
+            .map(|fields| ClassFieldNames::Imported(fields))
     }
 
     /// Issue #665: register getter and setter property names for a class.
@@ -332,7 +336,10 @@ impl LoweringContext {
         &self,
         class_name: &str,
     ) -> Option<&crate::ClassAccessorNames> {
-        self.class_accessor_names.get(class_name)
+        if let Some(accessors) = self.class_accessor_names.get(class_name) {
+            return Some(accessors);
+        }
+        self.imported_class_accessors.as_ref()?.get(class_name)
     }
 
     /// Issue #302: register declared field types for a class (parallel to
@@ -358,32 +365,15 @@ impl LoweringContext {
     ///
     /// Only inserts entries that aren't already registered locally — the
     /// current module's own classes always win.
-    pub fn seed_imported_class_fields(
-        &mut self,
-        seeds: &std::collections::HashMap<String, Vec<(String, Type)>>,
-    ) {
-        for (name, fields) in seeds {
-            self.class_field_types
-                .entry(name.clone())
-                .or_insert_with(|| fields.clone());
-            self.class_field_names
-                .entry(name.clone())
-                .or_insert_with(|| fields.iter().map(|(field, _)| field.clone()).collect());
-        }
+    pub fn seed_imported_class_fields(&mut self, seeds: &crate::ImportedClassFields) {
+        self.imported_class_fields = Some(std::sync::Arc::clone(seeds));
     }
 
     /// Pre-seed class accessor names with cross-module class info collected
     /// from already-lowered dependencies. This lets constructor-field
     /// inference avoid creating data slots for inherited imported accessors.
-    pub fn seed_imported_class_accessors(
-        &mut self,
-        seeds: &std::collections::HashMap<String, crate::ClassAccessorNames>,
-    ) {
-        for (name, accessors) in seeds {
-            self.class_accessor_names
-                .entry(name.clone())
-                .or_insert_with(|| accessors.clone());
-        }
+    pub fn seed_imported_class_accessors(&mut self, seeds: &crate::ImportedClassAccessors) {
+        self.imported_class_accessors = Some(std::sync::Arc::clone(seeds));
     }
 
     /// Issue #302: look up the declared type of a single instance field on a
@@ -394,9 +384,13 @@ impl LoweringContext {
         class_name: &str,
         field_name: &str,
     ) -> Option<&Type> {
-        self.class_field_types
-            .get(class_name)
-            .and_then(|fields| fields.iter().find(|(name, _)| name == field_name))
+        let fields = match self.class_field_types.get(class_name) {
+            Some(fields) => fields,
+            None => self.imported_class_fields.as_ref()?.get(class_name)?,
+        };
+        fields
+            .iter()
+            .find(|(name, _)| name == field_name)
             .map(|(_, ty)| ty)
     }
 
@@ -2010,5 +2004,45 @@ pub(crate) fn nativeinst_registry_diag(kind: &str, name: &str, module: &str, cla
     );
     if on {
         eprintln!("[nativeinst] REGISTER {kind} name={name:?} -> {module}::{class}");
+    }
+}
+
+/// A class's declared instance field names: the list this module registered,
+/// or the names of an imported class's field types (in their order).
+#[derive(Clone, Copy)]
+pub(crate) enum ClassFieldNames<'a> {
+    Registered(&'a [String]),
+    Imported(&'a [(String, Type)]),
+}
+
+impl<'a> ClassFieldNames<'a> {
+    pub(crate) fn to_vec(self) -> Vec<String> {
+        self.into_iter().cloned().collect()
+    }
+}
+
+impl<'a> IntoIterator for ClassFieldNames<'a> {
+    type Item = &'a String;
+    type IntoIter = ClassFieldNamesIter<'a>;
+    fn into_iter(self) -> ClassFieldNamesIter<'a> {
+        match self {
+            ClassFieldNames::Registered(names) => ClassFieldNamesIter::Registered(names.iter()),
+            ClassFieldNames::Imported(fields) => ClassFieldNamesIter::Imported(fields.iter()),
+        }
+    }
+}
+
+pub(crate) enum ClassFieldNamesIter<'a> {
+    Registered(std::slice::Iter<'a, String>),
+    Imported(std::slice::Iter<'a, (String, Type)>),
+}
+
+impl<'a> Iterator for ClassFieldNamesIter<'a> {
+    type Item = &'a String;
+    fn next(&mut self) -> Option<&'a String> {
+        match self {
+            ClassFieldNamesIter::Registered(names) => names.next(),
+            ClassFieldNamesIter::Imported(fields) => fields.next().map(|(name, _)| name),
+        }
     }
 }
