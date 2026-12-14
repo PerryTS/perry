@@ -153,6 +153,7 @@ mod string_char_array_roots;
 pub(super) mod support;
 mod suppressed_trigger_owed;
 mod survival_diag;
+mod gc_log_direct;
 mod sweep_described_runs;
 mod sweep_hole_rebuild;
 mod sweep_page_tally;
