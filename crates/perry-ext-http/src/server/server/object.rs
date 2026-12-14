@@ -18,6 +18,7 @@ unsafe extern "C" {
     fn js_node_http_server_state_create(owner: f64) -> f64;
     fn js_node_http_server_state_get(owner: f64) -> f64;
     fn js_node_http_server_birth() -> f64;
+    fn js_http_server_message_class(server: f64, response: bool) -> f64;
     fn js_node_http_is_server_instance(receiver: f64) -> f64;
     fn js_is_truthy(v: f64) -> i32;
     fn js_throw_type_error_immutable_write(kind: u32, key: *const u8, len: usize) -> !;
@@ -45,14 +46,7 @@ pub(crate) fn state(addr: i64) -> Option<*mut HttpServer> {
 }
 
 pub(crate) fn message_class(owner: &perry_ffi::TransientRootedNanbox, response: bool) -> f64 {
-    unsafe {
-        let key = if response {
-            constructor::js_http_server_response_key()
-        } else {
-            constructor::js_http_server_incoming_key()
-        };
-        constructor::js_reflect_get(owner.get(), key, owner.get())
-    }
+    unsafe { js_http_server_message_class(owner.get(), response) }
 }
 
 pub(in crate::server) fn new_server(first: f64, second: f64) -> f64 {

@@ -733,17 +733,16 @@ pub(crate) fn set_shape_mode(target: f64, on: bool) {
         runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE,
     };
     use crate::object::slot_value::{Bool, LayoutKey, SlotValue};
+    let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
+    let value = value.bits();
+    if layout_symbol_set(target, &NP_SYMBOL_SHAPE_MODE, value) {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
     let key = runtime_symbol_value(&NP_SYMBOL_SHAPE_MODE);
-    let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
     unsafe {
-        crate::symbol::set_symbol_property_with_strictness(
-            target.get_nanbox_f64(),
-            key,
-            value.bits(),
-            1,
-        );
+        crate::symbol::set_symbol_property_with_strictness(target.get_nanbox_f64(), key, value, 1);
     }
 }
 
@@ -821,12 +820,14 @@ pub(crate) fn init_event_emitter_state_with_presence(
             crate::object::field_get_set::js_object_get_field_value(holder.to_bits() as i64, key, 0)
         })
     };
-    let reset = is_undefined(events_on(target.get_nanbox_f64())) || {
-        let own = scope.root_nanbox_f64(events_on(target.get_nanbox_f64()));
-        let proto = crate::object::js_object_get_prototype_of(target.get_nanbox_f64());
-        let inherited = events_on(proto);
-        crate::value::js_jsvalue_equals(own.get_nanbox_f64(), inherited) != 0
-    };
+    let reset = layout_events_reset(target.get_nanbox_f64()).unwrap_or_else(|| {
+        is_undefined(events_on(target.get_nanbox_f64())) || {
+            let own = scope.root_nanbox_f64(events_on(target.get_nanbox_f64()));
+            let proto = crate::object::js_object_get_prototype_of(target.get_nanbox_f64());
+            let inherited = events_on(proto);
+            crate::value::js_jsvalue_equals(own.get_nanbox_f64(), inherited) != 0
+        }
+    });
     if reset {
         reset_events(target.get_nanbox_f64());
     }
@@ -840,6 +841,30 @@ pub(crate) fn init_event_emitter_state_with_presence(
     if assign_max {
         use crate::object::slot_value::{Or, Undef};
         max_listeners::write_max_listeners(target.get_nanbox_f64(), Or::A(Undef));
+    }
+}
+
+/// The reset test of `EventEmitter.init` without a lookup, when `target` is
+/// on its instance layout under the sealed, unwritten chain the layout names:
+/// there the inherited `_events` is `EventEmitter.prototype`'s undefined, so
+/// the test is whether the own slot reads undefined. `None` otherwise.
+fn layout_events_reset(target: f64) -> Option<bool> {
+    use super::instance_birth as birth;
+    let obj = crate::object::field_get_set::runtime_read_site::object_receiver(target)?;
+    // SAFETY: `object_receiver` names a live object; a layout slot index is
+    // within the object's fields.
+    unsafe {
+        let layout = birth::instance_layout(obj)?;
+        if !birth::on_layout_with_plain_chain(obj, (*layout).layout_id) {
+            return None;
+        }
+        let Some(Some(slot)) = birth::instance_layout_slot(obj, EVENTS_KEY, None) else {
+            return None;
+        };
+        let fields = (obj as *const u8).add(std::mem::size_of::<crate::object::ObjectHeader>())
+            as *const u64;
+        let own = *fields.add(slot as usize);
+        Some(own == crate::value::TAG_HOLE || own == crate::value::TAG_UNDEFINED)
     }
 }
 
@@ -2008,15 +2033,48 @@ pub(super) extern "C" fn ns_capture_rejection(
     undefined_value()
 }
 
+/// [[Set]] of runtime symbol `atom` on an object born on its instance layout,
+/// done in its slot: an own writable data property is overwritten; a listed
+/// hole is filled when the layout's sealed chain has no setter or read-only
+/// property for it. `false`, having changed nothing, for anything else.
+fn layout_symbol_set(
+    target: f64,
+    atom: &'static crate::object::layout_desc::StaticAtom,
+    value: f64,
+) -> bool {
+    use crate::object::shaped_symbols as sym;
+    let (Some(obj), Some(symbol)) = (
+        crate::object::field_get_set::runtime_read_site::object_receiver(target),
+        crate::object::runtime_layouts::bound_runtime_symbol(atom),
+    ) else {
+        return false;
+    };
+    // SAFETY: `object_receiver` names a live ordinary object; one on an
+    // instance layout keeps its attributes in its key list.
+    unsafe {
+        let Some(layout) = super::instance_birth::instance_layout(obj) else {
+            return false;
+        };
+        let obj = obj as *mut crate::object::ObjectHeader;
+        sym::store_own_data(obj, symbol, value.to_bits(), false)
+            || (super::instance_birth::on_layout_with_plain_chain(obj, (*layout).layout_id)
+                && sym::fill_listed_hole(obj, symbol, value.to_bits(), 0))
+    }
+}
+
 fn write_capture(
     target: f64,
     value: <crate::object::runtime_layouts::EVENT_EMITTER::NP_SYMBOL_K_CAPTURE as crate::object::slot_value::LayoutKey>::Value,
 ) {
     use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
     use crate::object::slot_value::SlotValue;
+    let value = value.bits();
+    if layout_symbol_set(target, &NP_SYMBOL_K_CAPTURE, value) {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let target = scope.root_nanbox_f64(target);
-    let value = scope.root_nanbox_f64(value.bits());
+    let value = scope.root_nanbox_f64(value);
     let key = runtime_symbol_value(&NP_SYMBOL_K_CAPTURE);
     unsafe {
         crate::symbol::set_symbol_property_with_strictness(

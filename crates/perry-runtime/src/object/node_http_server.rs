@@ -21,6 +21,34 @@ server_symbol!(
 server_symbol!(js_http_server_async_id_key, NP_SYMBOL_NET_ASYNC_ID);
 server_symbol!(js_http_server_unique_key, NP_SYMBOL_HTTP_UNIQUE_HEADERS);
 
+/// Per-request `server[kIncomingMessage]` (or `[kServerResponse]`). An own
+/// data property on an object born on a runtime layout is the [[Get]] result
+/// read from its slot; any other receiver or property takes `Reflect.get`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_http_server_message_class(server: f64, response: bool) -> f64 {
+    let atom = if response {
+        &layouts::NP_SYMBOL_HTTP_SERVER_RESPONSE
+    } else {
+        &layouts::NP_SYMBOL_HTTP_INCOMING_MESSAGE
+    };
+    if let (Some(symbol), Some(obj)) = (
+        layouts::bound_runtime_symbol(atom),
+        crate::native_payload::any_object(server),
+    ) {
+        // SAFETY: `any_object` proved a live, unforwarded object; an object on
+        // an instance layout keeps its attributes in its key list.
+        unsafe {
+            if super::native_instance_layout::instance_layout(obj).is_some() {
+                if let Some(bits) = super::shaped_symbols::own_data_value(obj, symbol) {
+                    return f64::from_bits(bits);
+                }
+            }
+        }
+    }
+    let key = layouts::runtime_symbol_value(atom);
+    unsafe { super::property_ops::reflect::js_reflect_get(server, key, server) }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_default_incoming_message() -> f64 {
     super::bound_native_callable_export_value("http", "IncomingMessage")

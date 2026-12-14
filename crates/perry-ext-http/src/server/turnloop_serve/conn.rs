@@ -656,7 +656,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                 continue;
             }
             Some(Step::Dispatch(mut request, message, send_continue)) => {
-                cancel_deadline(id);
+                net::deadline_park(id.value());
                 // The response is born here, outside the connection borrow:
                 // the birth allocates. Nothing allocates between the birth
                 // and the queue, where the server's scanner reaches it.
@@ -1601,7 +1601,8 @@ fn refresh_deadline(id: &RootedSocket) {
                 .saturating_add(u64::from(left.subsec_nanos() % 1_000_000 != 0));
             net::deadline_arm(id.value(), ms.max(1));
         }
-        None if !matches!(clock, Clock::Off) => cancel_deadline(id),
+        // Parked, not closed: the next request re-arms the same handle.
+        None if !matches!(clock, Clock::Off) => net::deadline_park(id.value()),
         None => {}
     }
 }
