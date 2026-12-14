@@ -72,7 +72,7 @@ pub struct BuildCacheStats {
 // - `target_bundle_section`, `toml_string`, `toml_build_number`,
 //   `package_bundle_id_from_input`, `read_app_metadata`,
 //   `rust_target_triple` → `app_metadata.rs`
-// - `package_name_for_path`, `write_audit_manifest`,
+// - `write_audit_manifest`,
 //   `allowlist_matches`, `write_audit_manifest_logging_failures`
 //   → `audit_manifest.rs`
 

@@ -62,7 +62,7 @@ impl AuditManifest {
 pub fn audit_module(hir_module: &Module, source: &str) -> ModuleAudit {
     let mut record = ModuleAudit {
         source: source.to_string(),
-        package: package_name_for_source_path(source).map(|s| s.to_string()),
+        package: package_name_for_source_path(source),
         stdlib: BTreeMap::new(),
     };
 

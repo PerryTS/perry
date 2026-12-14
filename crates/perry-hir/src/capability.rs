@@ -76,7 +76,7 @@ pub fn audit_module_capabilities(
     policy: &CapabilityPolicy,
     host_package: Option<&str>,
 ) -> Vec<CapabilityViolation> {
-    let pkg = package_name_for_source_path(source).map(|s| s.to_string());
+    let pkg = package_name_for_source_path(source);
     // Host code is always granted `*` regardless of policy. The
     // policy's `*` default applies to non-host packages not
     // explicitly listed.

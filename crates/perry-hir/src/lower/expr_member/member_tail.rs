@@ -835,6 +835,7 @@ pub(crate) fn lower_member_tail(
                     if !matches!(*computed.expr, ast::Expr::Lit(ast::Lit::Str(_))) {
                         let pkg = crate::ir::package_name_for_source_path(&ctx.source_file_path);
                         let pkg_allowed = pkg
+                            .as_deref()
                             .map(crate::ir::dynamic_stdlib_allowed_for_package)
                             .unwrap_or(false);
                         // #996: `// @perry-allow-dynamic` is host-code only.

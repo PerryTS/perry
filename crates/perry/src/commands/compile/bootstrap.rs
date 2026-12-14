@@ -426,7 +426,7 @@ pub(super) fn enforce_js_runtime_gate(ctx: &CompilationContext) -> Result<()> {
     // rather show the head of the list than a 60-line error.
     let limit = 8usize;
     for path in importers.iter().take(limit) {
-        let pkg = super::audit_manifest::package_name_for_path(&path.to_string_lossy())
+        let pkg = perry_hir::package_name_for_source_path(&path.to_string_lossy())
             .map(|s| format!(" [{}]", s))
             .unwrap_or_default();
         let declaration = ctx
@@ -441,7 +441,7 @@ pub(super) fn enforce_js_runtime_gate(ctx: &CompilationContext) -> Result<()> {
     }
     let mut packages: Vec<String> = importers
         .iter()
-        .filter_map(|path| super::audit_manifest::package_name_for_path(&path.to_string_lossy()))
+        .filter_map(|path| perry_hir::package_name_for_source_path(&path.to_string_lossy()))
         .filter(|pkg| !ctx.compile_packages.contains(pkg))
         .collect();
     packages.sort();
@@ -461,7 +461,7 @@ pub(super) fn enforce_js_runtime_gate(ctx: &CompilationContext) -> Result<()> {
     let mut declaration_packages: Vec<String> = importers
         .iter()
         .filter(|path| ctx.declaration_sidecars.contains_key(*path))
-        .filter_map(|path| super::audit_manifest::package_name_for_path(&path.to_string_lossy()))
+        .filter_map(|path| perry_hir::package_name_for_source_path(&path.to_string_lossy()))
         .filter(|pkg| !ctx.compile_packages.contains(pkg))
         .collect();
     declaration_packages.sort();
