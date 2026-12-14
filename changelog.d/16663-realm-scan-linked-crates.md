@@ -1,0 +1,1 @@
+Editing a compiler crate (`perry`, `perry-codegen`, `perry-hir`, …) no longer recompiles `perry-runtime` and the static archives: the realm source reader reads and watches only the crates linked with the runtime. The generated realm tables are unchanged.
