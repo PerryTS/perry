@@ -805,7 +805,13 @@ pub(crate) fn install_builtin_constructor_statics(
                 realm_response_redirect_metadata!(length),
             );
         }
-        "Iterator" => crate::iterator_helpers::install_iterator_statics(s),
+        "Iterator" => {
+            #[cfg(test)]
+            crate::iterator_helpers::hooks::install();
+            if let Some(statics) = crate::iterator_helpers::hooks::STATICS.peek() {
+                statics(s);
+            }
+        }
         "URL" => {
             super::web_hooks::statics(super::web_hooks::WebGroup::Url, name, s);
         }

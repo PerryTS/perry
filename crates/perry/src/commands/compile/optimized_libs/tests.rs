@@ -502,7 +502,14 @@ fn a_prebuilt_link_keeps_the_value_groups() {
     else {
         panic!("a prebuilt link selects its runtime installs");
     };
-    for group in ["byte-dispatch", "promise-api", "native-globals"] {
+    for group in [
+        "byte-dispatch",
+        "promise-api",
+        "iterator-helpers",
+        "string-dispatch",
+        "collection-dispatch",
+        "native-globals",
+    ] {
         assert!(installs.contains(group), "{group}: {installs:?}");
     }
 }
@@ -1690,7 +1697,13 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
             .iter()
             .any(|f| f == feature)
     };
-    for feature in ["perry-runtime/byte-dispatch", "perry-runtime/promise-api"] {
+    for feature in [
+        "perry-runtime/byte-dispatch",
+        "perry-runtime/promise-api",
+        "perry-runtime/iterator-helpers",
+        "perry-runtime/string-dispatch",
+        "perry-runtime/collection-dispatch",
+    ] {
         assert!(!selects(feature, |_| {}), "{feature}");
         assert!(selects(feature, |ctx| ctx.has_opaque_imports = true));
         assert!(selects(feature, |ctx| ctx.uses_fetch = true));
@@ -1708,6 +1721,30 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     // `Array[k]` can name `fromAsync`.
     assert!(selects("perry-runtime/promise-api", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/iterator-helpers", |ctx| {
+        ctx.uses_iterators = true
+    }));
+    // `array[k]` can name `values`.
+    assert!(selects("perry-runtime/iterator-helpers", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    assert!(selects("perry-runtime/string-dispatch", |ctx| {
+        ctx.uses_string_methods = true
+    }));
+    assert!(selects("perry-runtime/string-dispatch", |ctx| {
+        ctx.uses_computed_member_keys = true
+    }));
+    // `s[Symbol.iterator]` is a dynamic string method.
+    assert!(selects("perry-runtime/string-dispatch", |ctx| {
+        ctx.uses_iterators = true
+    }));
+    assert!(selects("perry-runtime/collection-dispatch", |ctx| {
+        ctx.uses_collections = true
+    }));
+    // `globalThis[k]` can name `Map`.
+    assert!(selects("perry-runtime/collection-dispatch", |ctx| {
         ctx.uses_computed_member_keys = true
     }));
 }

@@ -853,6 +853,52 @@ fn detect_optional_feature_usage_with_capabilities(
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
+    ctx.uses_iterators |= [
+        "is_generator: true",
+        "ArrayEntries",
+        "ArrayKeys",
+        "ArrayValues",
+        "MapEntries",
+        "MapKeys",
+        "MapValues",
+        "SetValues",
+        "SearchParams",
+        "MatchAll",
+        "Iterator",
+        "\"values\"",
+        "\"keys\"",
+        "\"entries\"",
+        "\"matchAll\"",
+        "\"iterator\"",
+        "\"@@iterator\"",
+    ]
+    .iter()
+    .any(|name| hir_debug.contains(name));
+    // The names `dispatch_string` answers, as member names, and the reflections
+    // that hand out `String.prototype`'s functions without naming them.
+    // `toString` and `valueOf` need no dispatch.
+    ctx.uses_string_methods |= "at charAt charCodeAt codePointAt slice match matchAll search \
+        concat indexOf includes lastIndexOf startsWith endsWith toUpperCase toLowerCase trim \
+        trimStart trimLeft trimEnd trimRight substring substr toLocaleLowerCase \
+        toLocaleUpperCase repeat split replace replaceAll padStart padEnd normalize \
+        localeCompare isWellFormed toWellFormed big blink bold fixed italics small strike sub \
+        sup anchor link fontcolor fontsize prototype __proto__"
+        .split_whitespace()
+        .any(|name| hir_debug.contains(&format!("\"{name}\"")))
+        || ["ReflectGet", "ObjectGetPrototypeOf", "getOwnPropertyDescriptor"]
+            .iter()
+            .any(|name| hir_debug.contains(name));
+    ctx.uses_collections |= [
+        "MapNew",
+        "SetNew",
+        "WeakMap",
+        "WeakSet",
+        "MapGroupBy",
+        "\"Map\"",
+        "\"Set\"",
+    ]
+    .iter()
+    .any(|name| hir_debug.contains(name));
     ctx.uses_typedarray |= global_object::may_escape(hir_module)
         || [
             "TypedArray",
@@ -1934,6 +1980,74 @@ mod tests {
         );
         assert!(computed.uses_computed_member_keys);
         assert!(detect_for_source("new AsyncDisposableStack().disposeAsync();").uses_promises);
+    }
+
+    #[test]
+    fn iterator_objects_are_detected() {
+        for source in [
+            "[1].values().map((x) => x);",
+            "new Map([[1, 2]]).keys();",
+            "const e = [1].entries();",
+            "const i = [1][Symbol.iterator]();",
+            "function* g() { yield 1; } g().take(1);",
+            r#"for (const m of "a".matchAll(/a/g)) { console.log(m); }"#,
+            "Iterator.from([1]).toArray();",
+            "new URLSearchParams(\"a=1\").values();",
+        ] {
+            assert!(detect_for_source(source).uses_iterators, "{source}");
+        }
+        assert!(
+            !detect_for_source("console.log([1, 2].map((x) => x * 2).filter((x) => x > 2));")
+                .uses_iterators
+        );
+    }
+
+    #[test]
+    fn dynamic_string_method_names_are_detected() {
+        // Every name the runtime's string dispatch answers, except `toString`
+        // and `valueOf`, which `String.prototype` answers by itself.
+        let names = "at charAt charCodeAt codePointAt slice match matchAll search concat \
+            indexOf includes lastIndexOf startsWith endsWith toUpperCase toLowerCase trim \
+            trimStart trimLeft trimEnd trimRight substring substr toLocaleLowerCase \
+            toLocaleUpperCase repeat split replace replaceAll padStart padEnd normalize \
+            localeCompare isWellFormed toWellFormed big blink bold fixed italics small \
+            strike sub sup anchor link fontcolor fontsize";
+        for name in names.split_whitespace() {
+            for source in [
+                format!("function f(s: any) {{ return s.{name}(1); }} f('a');"),
+                format!("function f(s: any) {{ return s?.{name}(); }} f('a');"),
+                format!("function f(s: any) {{ const m = s.{name}; return m; }} f('a');"),
+            ] {
+                assert!(detect_for_source(&source).uses_string_methods, "{source}");
+            }
+        }
+        assert!(
+            detect_for_source("function f(s: any) { return s[Symbol.iterator](); } f('a');")
+                .uses_iterators
+        );
+        assert!(detect_for_source("Object.getOwnPropertyDescriptors(String.prototype);")
+            .uses_string_methods);
+        assert!(!detect_for_source(
+            "let n = 1; console.log(`Count: ${n}`, n.toString(), [n].map((x) => x));"
+        )
+        .uses_string_methods);
+    }
+
+    #[test]
+    fn collection_producers_are_detected() {
+        for source in [
+            "new Map();",
+            "new Set([1]);",
+            "new WeakMap();",
+            "new WeakSet();",
+            "const M = Map; new M();",
+            "class C extends Set {} new C();",
+            "Map.groupBy([1], (x) => x);",
+            "Reflect.construct(Map, []);",
+        ] {
+            assert!(detect_for_source(source).uses_collections, "{source}");
+        }
+        assert!(!detect_for_source("console.log([1].flatMap((x) => [x]));").uses_collections);
     }
 
     #[test]

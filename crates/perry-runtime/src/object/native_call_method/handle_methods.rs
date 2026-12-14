@@ -926,14 +926,12 @@ pub(super) unsafe fn dispatch_handle(
             // only implement protocol methods (`next`, `return`, ...), so route
             // helper names through the wrapper before those early-return arms.
             if crate::array::is_builtin_iterator_class_id(obj as usize) {
-                if let Some(result) =
-                    crate::iterator_helpers::maybe_dispatch_helper_on_builtin_iterator(
-                        obj as *mut ObjectHeader,
-                        method_name,
-                        args_ptr,
-                        args_len,
-                    )
-                {
+                if let Some(result) = crate::iterator_helpers::hooks::on_builtin(
+                    obj as *mut ObjectHeader,
+                    method_name,
+                    args_ptr,
+                    args_len,
+                ) {
                     return Some(result);
                 }
             }
@@ -1001,7 +999,7 @@ pub(super) unsafe fn dispatch_handle(
             // chain it produces: `.map`/`.filter`/`.take`/`.drop`/`.flatMap`/
             // `.toArray`/`.forEach`/`.reduce`/`.some`/`.every`/`.find`/`.next`).
             if (*obj).class_id == crate::iterator_helpers::ITERATOR_HELPER_CLASS_ID {
-                return Some(crate::iterator_helpers::dispatch_iterator_helper_method(
+                return Some(crate::iterator_helpers::hooks::DISPATCH.installed()(
                     obj as *mut ObjectHeader,
                     method_name,
                     args_ptr,
@@ -1012,12 +1010,11 @@ pub(super) unsafe fn dispatch_handle(
             // #2874: an iterator-helper method (`map`/`filter`/`take`/…) on an
             // ordinary object. The builtin runs directly only when the name
             // resolves to it; an override falls through to the scans below.
-            if let Some(result) = crate::iterator_helpers::maybe_dispatch_helper_on_iterator(
+            if let Some(result) = crate::iterator_helpers::hooks::on_iterator(
                 obj as *mut ObjectHeader,
                 method_name,
                 args_ptr,
                 args_len,
-                false,
             ) {
                 return Some(result);
             }

@@ -361,7 +361,14 @@ fn prebuilt_installs(
             .iter()
             .filter_map(|f| f.strip_prefix("perry-runtime/"))
             // Only the wasm link leaves these out; a native binary keeps them.
-            .chain(["byte-dispatch", "promise-api", "native-globals"])
+            .chain([
+                "byte-dispatch",
+                "promise-api",
+                "iterator-helpers",
+                "string-dispatch",
+                "collection-dispatch",
+                "native-globals",
+            ])
             .map(str::to_string)
             .collect(),
     );
