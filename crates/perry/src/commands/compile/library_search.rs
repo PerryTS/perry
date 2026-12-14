@@ -1136,13 +1136,15 @@ fn push_executable_relative_host_candidates(
 /// The resolved binary, then the invoked path when that is a symlink to it:
 /// `current_exe()` on macOS returns the link, and the archives ship beside
 /// the real binary. Resolved first so a link's directory holding another
-/// install's archives cannot shadow the ones built with this binary.
+/// install's archives cannot shadow the ones built with this binary. Only a
+/// symlink is resolved: `canonicalize` on Windows always yields a `\\?\`
+/// path, which must not replace an ordinary install's candidates.
 fn executable_paths(exe: Option<&Path>) -> Vec<PathBuf> {
     let Some(exe) = exe else {
         return Vec::new();
     };
     match std::fs::canonicalize(exe) {
-        Ok(real) if real != exe => vec![real, exe.to_path_buf()],
+        Ok(real) if exe.is_symlink() && real != exe => vec![real, exe.to_path_buf()],
         _ => vec![exe.to_path_buf()],
     }
 }
