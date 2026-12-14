@@ -1,20 +1,26 @@
 //! A widget registry whose handles carry a generation, so a released slot can
 //! be reused without a stale handle reaching the new occupant.
 //!
-//! A handle is `generation << 32 | (index + 1)`: nonzero, and below 2^48 so it
+//! A handle is `generation << 24 | (index + 1)`: nonzero, and below 2^48 so it
 //! survives the NaN-box pointer payload. Generation 0 handles equal the plain
 //! 1-based positions, so a registry that never releases hands out the same
-//! numbers as a `Vec`. The generation is 16 bits: a handle held across 65536
-//! reuses of its slot aliases the newest occupant.
+//! numbers as a `Vec`. Freed slots are reused oldest first, and the generation
+//! is 24 bits: a stale handle aliases a live one only after its slot has been
+//! reused 2^24 times.
+
+use std::collections::VecDeque;
+
+const INDEX_BITS: u32 = 24;
+const GENERATION_MASK: u32 = (1 << 24) - 1;
 
 /// Slot vector with a free list, addressed by generation-tagged handles.
 pub struct Slots<T> {
     entries: Vec<Entry<T>>,
-    free: Vec<u32>,
+    free: VecDeque<u32>,
 }
 
 struct Entry<T> {
-    generation: u16,
+    generation: u32,
     value: Option<T>,
 }
 
@@ -28,14 +34,18 @@ impl<T> Slots<T> {
     pub const fn new() -> Self {
         Self {
             entries: Vec::new(),
-            free: Vec::new(),
+            free: VecDeque::new(),
         }
     }
 
     pub fn insert(&mut self, value: T) -> i64 {
-        let index = match self.free.pop() {
+        let index = match self.free.pop_front() {
             Some(index) => index as usize,
             None => {
+                assert!(
+                    self.entries.len() < 1 << INDEX_BITS,
+                    "more than 2^24 live widgets"
+                );
                 self.entries.push(Entry {
                     generation: 0,
                     value: None,
@@ -74,8 +84,8 @@ impl<T> Slots<T> {
             .get_mut(index)
             .filter(|e| e.generation == generation)?;
         let value = entry.value.take()?;
-        entry.generation = entry.generation.wrapping_add(1);
-        self.free.push(index as u32);
+        entry.generation = (entry.generation + 1) & GENERATION_MASK;
+        self.free.push_back(index as u32);
         Some(value)
     }
 
@@ -96,16 +106,16 @@ impl<T> Slots<T> {
     }
 }
 
-fn handle(index: usize, generation: u16) -> i64 {
-    (i64::from(generation) << 32) | (index as i64 + 1)
+fn handle(index: usize, generation: u32) -> i64 {
+    (i64::from(generation) << INDEX_BITS) | (index as i64 + 1)
 }
 
-fn split(handle: i64) -> Option<(usize, u16)> {
+fn split(handle: i64) -> Option<(usize, u32)> {
     if !(1..1 << 48).contains(&handle) {
         return None;
     }
-    let index = (handle as u32).checked_sub(1)? as usize;
-    Some((index, (handle >> 32) as u16))
+    let index = ((handle as u32) & ((1 << INDEX_BITS) - 1)).checked_sub(1)? as usize;
+    Some((index, (handle >> INDEX_BITS) as u32))
 }
 
 #[cfg(test)]
@@ -128,7 +138,7 @@ mod tests {
         assert_eq!(slots.remove(old), Some("old"));
         let new = slots.insert("new");
         assert_ne!(new, old);
-        assert_eq!(new & 0xffff_ffff, old);
+        assert_eq!(new & 0xff_ffff, old);
         assert_eq!(slots.get(old), None);
         assert_eq!(slots.remove(old), None);
         assert_eq!(slots.get(new), Some(&"new"));
@@ -139,7 +149,7 @@ mod tests {
     fn handles_fit_the_pointer_payload_after_the_generation_wraps() {
         let mut slots = Slots::new();
         let mut h = slots.insert(0);
-        for _ in 0..=u16::MAX as u32 {
+        for _ in 0..=GENERATION_MASK {
             assert!((1..1 << 48).contains(&h));
             slots.remove(h);
             h = slots.insert(0);
@@ -156,5 +166,16 @@ mod tests {
         let c = slots.insert('c');
         let live: Vec<_> = slots.iter().map(|(h, v)| (h, *v)).collect();
         assert_eq!(live, vec![(c, 'c'), (b, 'b')]);
+    }
+
+    #[test]
+    fn freed_slots_are_reused_oldest_first() {
+        let mut slots = Slots::new();
+        let a = slots.insert('a');
+        let b = slots.insert('b');
+        slots.remove(a);
+        slots.remove(b);
+        assert_eq!(slots.insert('c') & 0xff_ffff, a);
+        assert_eq!(slots.insert('d') & 0xff_ffff, b);
     }
 }

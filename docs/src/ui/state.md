@@ -123,7 +123,7 @@ created outside any `ForEach` row last for the life of the app.
 On macOS the widgets a row creates share that lifetime too, and so do the
 widgets a `LazyVStack` row creates, which live until the row scrolls out or
 the list reloads. Once a widget is released its handle reaches nothing: calls
-that pass it do nothing, and a later widget never reuses the handle. Do not keep
+that pass it do nothing, and later widgets get new handles. Do not keep
 a row's widget past its row. The other platforms keep every widget for the life
 of the app.
 
