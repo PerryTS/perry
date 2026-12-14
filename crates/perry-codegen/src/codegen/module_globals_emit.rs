@@ -192,6 +192,7 @@ pub(crate) fn emit_module_globals(
     module_prefix: &str,
     cjs_property_exports: &super::cjs_exports::PropertyExports,
     thread_transfer: bool,
+    cteval_weak: bool,
 ) -> ModuleGlobals {
     // Module-level globals registry. Pre-walk:
     //   1. Collect every LocalId referenced from any function or method
@@ -516,7 +517,13 @@ pub(crate) fn emit_module_globals(
                 // prevents symbol collisions across modules.
                 // #10399: written by module init -> per-thread when the
                 // program has a Worker.
-                llmod.add_module_state_global(&global_name, DOUBLE, &init_value);
+                if cteval_weak {
+                    // CTEVAL: the image unit's definition replaces this one
+                    // when the module is imaged (`codegen::cteval`).
+                    llmod.add_weak_global(&global_name, DOUBLE, &init_value);
+                } else {
+                    llmod.add_module_state_global(&global_name, DOUBLE, &init_value);
+                }
                 module_globals.insert(*id, global_name.clone());
 
                 // Immutable-leaf transfer (perry/thread): exactly one

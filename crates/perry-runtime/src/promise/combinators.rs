@@ -64,13 +64,17 @@ pub(super) fn promise_all_settle(state: PromiseAllState, value: f64, is_fulfille
 
 /// Attach the allocation-free `Promise.all` state used when every observable
 /// combinator hook has been ruled out. Settled inputs become ordinary
-/// microtasks; pending inputs park the state in the owner's GC array
-/// that `js_promise_resolve` drains on settlement.
+/// microtasks; a pending input with an empty reaction slot holds the state in
+/// that slot (`all_slot`); other pending inputs park it in the owner's GC
+/// array that `js_promise_resolve` drains on settlement.
 pub(super) fn attach_promise_all_state(promise: *mut Promise, state: PromiseAllState) {
     if promise.is_null() {
         return;
     }
     mark_rejection_handled(promise);
+    // An earlier element reaction in the slot moves to the owned-state list
+    // first, which keeps registration order (see `all_slot::yield_slot`).
+    super::all_slot::yield_slot(promise);
 
     // The direct PromiseAllState list shares the Promise's ownership, but it is a
     // separate queue from the promise's ordinary reaction slot. If a reaction
@@ -114,7 +118,11 @@ pub(super) fn attach_promise_all_state(promise: *mut Promise, state: PromiseAllS
                 queued = true;
             }
             PromiseState::Pending => {
-                park_all_state(promise, state);
+                if super::all_slot::try_attach(promise, state) {
+                    super::operation_owner::observe(promise);
+                } else {
+                    park_all_state(promise, state);
+                }
                 set_promise_callback_context(promise);
             }
         }
@@ -1040,9 +1048,14 @@ pub extern "C" fn js_promise_all(promises_arr: *const crate::array::ArrayHeader)
     }
 
     let results_arr = rooted_ptr(&scope, undefined_slots(count));
-    let state_arr = rooted_ptr(&scope, undefined_slots(2));
+    let state_arr = rooted_ptr(&scope, undefined_slots(super::all_slot::STATE_LEN));
     js_array_set_f64(ptr_of(&state_arr), 0, count as f64);
     js_array_set_f64(ptr_of(&state_arr), 1, 0.0);
+    js_array_set_f64(
+        ptr_of(&state_arr),
+        super::all_slot::STATE_VALUES,
+        results_arr.get_nanbox_f64(),
+    );
 
     for i in 0..count {
         let input = js_array_get_f64(ptr_of(&inputs), i);
@@ -1111,7 +1124,7 @@ fn attach_promise_all_after_prior_reaction(promise: *mut Promise, state: Promise
     js_promise_attach_handlers(ptr_of(&promise_h) as *mut Promise, fulfill, reject);
 }
 
-extern "C" fn promise_all_ordered_fulfill_handler(
+pub(super) extern "C" fn promise_all_ordered_fulfill_handler(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
@@ -1131,7 +1144,7 @@ extern "C" fn promise_all_ordered_fulfill_handler(
     0.0
 }
 
-extern "C" fn promise_all_ordered_reject_handler(
+pub(super) extern "C" fn promise_all_ordered_reject_handler(
     closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     reason: f64,

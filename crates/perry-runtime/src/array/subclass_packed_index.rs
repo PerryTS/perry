@@ -6,6 +6,7 @@
 
 use super::*;
 
+crate::cteval!(pure);
 /// Unknown-receiver numeric read used by codegen's guarded typed-array miss
 /// block. Stable real arrays and Array subclasses terminate here; every other
 /// receiver/key keeps the established tag-aware dispatcher as a cold side

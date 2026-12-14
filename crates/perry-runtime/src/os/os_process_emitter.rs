@@ -454,14 +454,16 @@ mod process_exit_tls {
             crate::os_hook_slots::resolve_process_exit_guard(idx)
         }
     }
-    pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
-        crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
-            module_path!(),
-            "::PROCESS_EXIT_EVENT_EMITTED@",
-            line!(),
-            ":",
-            column!()
-        )));
+    crate::__perry_linked_slot! {
+        pub(super) static KEY: crate::tls_hot::HotKey<Value, Resolve> =
+            crate::tls_hot::HotKey::new(crate::tls_hot::SlotId::named(concat!(
+                module_path!(),
+                "::PROCESS_EXIT_EVENT_EMITTED@",
+                line!(),
+                ":",
+                column!()
+            )));
+    }
 }
 use process_exit_tls::KEY as PROCESS_EXIT_EVENT_EMITTED;
 pub(crate) fn install_exit_tls_resolver() {

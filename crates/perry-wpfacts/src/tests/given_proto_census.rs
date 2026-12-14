@@ -7,6 +7,10 @@ fn census(src: &str) -> ProgramFacts {
     let cfg = FactsConfig {
         diagnostics: true,
         birth_census: true,
+        // DECISIONS 217: the Node treatment of a computed or copied
+        // `__proto__` key (`--allow-computed-proto-writes`); the default is
+        // `tests::computed_proto_writes`.
+        computed_proto_writes: true,
         ..Default::default()
     };
     facts_with(src, cfg)
@@ -139,6 +143,10 @@ fn set_prototype_of_give_names_its_top_target() {
     let cfg = FactsConfig {
         diagnostics: true,
         birth_census: true,
+        // DECISIONS 217: the Node treatment of a computed or copied
+        // `__proto__` key (`--allow-computed-proto-writes`); the default is
+        // `tests::computed_proto_writes`.
+        computed_proto_writes: true,
         unit: true,
         ..Default::default()
     };

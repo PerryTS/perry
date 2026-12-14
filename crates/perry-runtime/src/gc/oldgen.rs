@@ -1354,6 +1354,7 @@ impl IncrementalSweepState {
                     self.cleanup = Some(ArenaSweepCleanupState::new(
                         block_has_live,
                         self.arena.block_snapshots(),
+                        self.arena.index_bases(),
                         self.reclaim_dead_old_blocks,
                         self.targeted_old_blocks.as_ref(),
                     ));

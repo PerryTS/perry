@@ -1,0 +1,1 @@
+- Plain seed shape records are born from link-time rows with static-band shape ids; Freehand --version -12.2% instructions over S1+S2 (#16610).

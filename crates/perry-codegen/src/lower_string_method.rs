@@ -21,6 +21,7 @@ mod coerce;
 mod part_eq;
 use crate::types::{DOUBLE, I1, I32, I64, PTR};
 use char_code_at::lower_char_code_at_inline;
+pub(crate) use char_code_at::reset_utf16_cursor;
 use coerce::{
     dispatch_coercions_may_collect, later_coercion_may_collect, lower_coerced_args,
     pre_coerce_index, pre_coerce_number, pre_coerce_string, StringCoercion,

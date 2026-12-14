@@ -65,7 +65,7 @@ pub(super) fn addon_link_inputs(
         )
         .with_context(|| format!("rooting Node-API addon `{}`", addon.logical_id))?;
         let mut command = Command::new(
-            super::find_tool(sdk, "wasm-ld").unwrap_or_else(|| sdk.join("bin/wasm-ld")),
+            super::find_tool(Some(sdk), "wasm-ld").unwrap_or_else(|| sdk.join("bin/wasm-ld")),
         );
         command
             .arg("-r")

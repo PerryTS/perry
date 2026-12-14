@@ -138,7 +138,7 @@ pub(crate) fn namespace_callee(
         let empty = |n: Option<&NodeId>| {
             n.is_none_or(|&n| {
                 let nd = &m.nodes[n as usize];
-                !nd.dropped && nd.pts.is_empty() && nd.prim == 0
+                !nd.dropped() && nd.pts.is_empty() && nd.prim == 0
             })
         };
         if !empty(a.and_then(|a| m.fields.get(&(t, a)))) || !empty(m.field_any.get(&t)) {

@@ -781,12 +781,12 @@ impl<'a> Gen<'a> {
         let run = crate::model::FN_RUN | fx;
         for &p in &params {
             self.m.nodes[p as usize].frame = run;
-            self.m.nodes[p as usize].rel = true;
+            self.m.nodes[p as usize].set_rel(true);
         }
         for n in [this, ret] {
             self.m.nodes[n as usize].frame = run;
         }
-        self.m.nodes[ret as usize].result = true;
+        self.m.nodes[ret as usize].set_result(true);
         self.m.funcs.push(FuncInfo {
             #[cfg(test)]
             body_packet: Default::default(),

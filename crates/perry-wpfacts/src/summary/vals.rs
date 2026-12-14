@@ -54,7 +54,9 @@ impl Model {
             return match self.str_atoms(n.strs) {
                 // A switch compares constants; a keyed run (no labels)
                 // reads and writes by a constant or a known prefix.
+                // A span holds two members or more (`strs_span`).
                 &[x] if self.atom_infix(x).is_none()
+                    && self.atom_span(x).is_none()
                     && self.atom_suffix(x).is_none()
                     && (self.atom_excl(x).is_none() || self.atom_pfx_excl(x).is_some())
                     && (self.atom_prefix(x).is_none()
@@ -81,7 +83,7 @@ impl Model {
     /// string of unknown or prefix-only value; else none. A switch compares
     /// with ===: each constant selects its own clauses, every other
     /// primitive none of them (`VAL_PRIM`: one run for those).
-    pub(crate) fn switch_vals(&self, call: CallId, f: FnIdx) -> Vec<u32> {
+    pub(crate) fn switch_vals(&mut self, call: CallId, f: FnIdx) -> Vec<u32> {
         if call == NO_NODE {
             return Vec::new();
         }
@@ -105,14 +107,17 @@ impl Model {
         if n.pts.len() != 0 || (n.prim & str != 0 && n.strs < crate::model::STRS_SET0) {
             return Vec::new();
         }
-        let xs: &[u32] = match n.prim & str {
-            0 => &[],
-            _ => self.str_atoms(n.strs),
+        let (np, ns) = (n.prim, n.strs);
+        // R-SUBSTR-SPAN: a run per member (listed).
+        let xs: Vec<u32> = match np & str {
+            0 => Vec::new(),
+            _ => self.flat_atoms(ns),
         };
+        let n = &self.nodes[a as usize];
         if xs.iter().any(|&x| self.atom_is_mark(x)) {
             return Vec::new();
         }
-        let mut v = xs.to_vec();
+        let mut v = xs;
         // The other primitive kinds the argument holds share one run.
         if n.prim & !str != 0 {
             v.push(VAL_PRIM | (n.prim & !str) as u32);

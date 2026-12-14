@@ -57,6 +57,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+crate::cteval!(pure);
 /// Process-global count of reasons `js_gc_loop_safepoint` must do more than
 /// return; see the module docs for the invariant.
 ///

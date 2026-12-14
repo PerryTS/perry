@@ -367,9 +367,7 @@ extern "C" fn arguments_throw_type_error(
     _closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
 ) -> f64 {
-    super::throw_object_type_error(
-        b"'caller', 'callee', and 'arguments' properties may not be accessed",
-    );
+    super::throw_object_type_error(super::global_this::RESTRICTED_ACCESS);
 }
 
 pub(super) const THROWER_FROZEN_FLAGS: u16 =

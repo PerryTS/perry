@@ -1,3 +1,6 @@
+// parity-env: PERRY_ALLOW_COMPUTED_PROTO_WRITES=1
+// DECISIONS 217: this case writes "__proto__" through a computed or copied key,
+// which stops a default build (exit 70); the flag gives the Node treatment tested here.
 // #1175: querystring.parse must return a null-prototype object so
 // Object.getPrototypeOf(result) === null and keys like `__proto__` /
 // `constructor` are stored as own data properties rather than punching

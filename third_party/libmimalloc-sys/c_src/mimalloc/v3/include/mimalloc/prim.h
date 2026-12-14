@@ -109,6 +109,11 @@ void _mi_prim_out_stderr( const char* msg );
 // name != NULL, result != NULL, result_size >= 64
 bool _mi_prim_getenv(const char* name, char* result, size_t result_size);
 
+// Whether an environment variable named `mimalloc_*` (case insensitive) may exist, found in one pass over the
+// environment. `false` is exact: no `_mi_prim_getenv` of an option name can succeed. `true` is conservative
+// where the platform has no cheap scan.
+bool _mi_prim_env_may_have_options(void);
+
 
 // Fill a buffer with strong randomness; return `false` on error or if
 // there is no strong randomization available.

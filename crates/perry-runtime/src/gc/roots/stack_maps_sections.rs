@@ -145,7 +145,9 @@ pub(super) fn loaded_stack_map_sections() -> Result<Vec<&'static [u8]>, String> 
                                 usize::try_from(section.size),
                             ) {
                                 if address > 0 && size != 0 {
-                                    if crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE") {
+                                    if cfg!(perry_diagnostics)
+                                        && crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
+                                    {
                                         trace_indexed_image(raw_header.cast(), own);
                                     }
                                     sections.push(std::slice::from_raw_parts(

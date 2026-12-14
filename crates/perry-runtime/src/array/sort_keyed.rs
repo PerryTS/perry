@@ -9,6 +9,7 @@ struct Entry {
     value: u64,
 }
 
+crate::cteval!(pure);
 #[unsafe(no_mangle)]
 pub extern "C" fn js_array_sort_key_order(
     arr: *mut ArrayHeader,

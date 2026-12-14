@@ -385,27 +385,7 @@ pub extern "C" fn js_util_types_is_generator_object(value: f64) -> f64 {
 crate::realm_decl! { "node:util/types.isNativeError", effects = { returns(prim(bool)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_util_types_is_native_error(value: f64) -> f64 {
-    let v = JSValue::from_bits(value.to_bits());
-    if !v.is_pointer() {
-        return nanbox_bool(false);
-    }
-    let ptr = v.as_pointer::<u8>();
-    if ptr.is_null() || !crate::object::is_valid_obj_ptr(ptr) {
-        return nanbox_bool(false);
-    }
-    let matches = unsafe {
-        let gc_header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        match (*gc_header).obj_type {
-            crate::gc::GC_TYPE_ERROR => true,
-            crate::gc_object_type_pat!() => {
-                let obj = ptr as *const ObjectHeader;
-                let class_id = (*obj).class_id;
-                class_id != 0 && crate::object::extends_builtin_error(class_id)
-            }
-            _ => false,
-        }
-    };
-    nanbox_bool(matches)
+    crate::error::js_error_is_error(value)
 }
 
 crate::realm_decl! { "node:util/types.isProxy", effects = { returns(prim(bool)) } }

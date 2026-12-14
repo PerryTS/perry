@@ -86,7 +86,11 @@ pub(super) fn budgeted_survivor_reclaim_accumulates_release_stats_across_slices(
 
         let snapshots = arena_block_snapshots();
         let block_has_live = vec![false; snapshots.len()];
-        let mut reclaim = SurvivorArenaReclaimDeadBlocksState::new(&block_has_live, &snapshots);
+        let mut reclaim = SurvivorArenaReclaimDeadBlocksState::new(
+            &block_has_live,
+            &snapshots,
+            crate::arena::arena_index_bases(),
+        );
         let mut slices = 0;
         while !reclaim.step(1) {
             slices += 1;

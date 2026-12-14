@@ -39,6 +39,15 @@ pub(super) unsafe fn object_assign_set_string_key(
     key_ptr: *const crate::StringHeader,
     value_f64: f64,
 ) {
+    // DECISIONS 217: `Object.assign`'s Set(to, key, v) under a copied key
+    // `"__proto__"` stops a program compiled under the assumption
+    // (`proto_key_guard`). CopyDataProperties (`define`) is not a Set.
+    if !define {
+        crate::proto_key_guard::armed_check(
+            f64::from_bits(JSValue::string_ptr(key_ptr as *mut _).bits()),
+            "Object.assign copied the key \"__proto__\"",
+        );
+    }
     // `Object.assign(process.env, parsed)` — how `@next/env` loads `.env` files.
     // `process.env.X` READS lower to `js_getenv` (the real environment), so a
     // field stored on the cached env object leaves every read `undefined`: a

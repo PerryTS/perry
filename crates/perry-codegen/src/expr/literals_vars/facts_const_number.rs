@@ -30,6 +30,12 @@ fn of(ctx: &FnCtx<'_>, id: u32) -> Option<i64> {
     ctx.wpfacts.const_numbers.get(&id).copied()
 }
 
+/// The integer the facts prove module global `id` holds, for a consumer
+/// that still lowers the read itself (`read`, for its dead-zone check).
+pub(crate) fn value(ctx: &FnCtx<'_>, id: u32) -> Option<i64> {
+    of(ctx, id)
+}
+
 /// The value of `LocalGet(id)` when the facts prove it a constant Number.
 pub(crate) fn read(ctx: &mut FnCtx<'_>, id: u32) -> Option<String> {
     let value = of(ctx, id)?;

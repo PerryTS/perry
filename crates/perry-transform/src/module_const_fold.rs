@@ -398,7 +398,28 @@ fn rewrite_literal_index_gets(module: &mut Module) {
         let consts = local_string_consts(&f.body);
         rewrite_stmts(&mut f.body, &consts, &HashSet::new());
     });
-    rewrite_stmts(&mut module.init, &HashMap::new(), &HashSet::new());
+    let consts = init_string_consts(module);
+    rewrite_stmts(&mut module.init, &consts, &HashSet::new());
+}
+
+/// The `local_string_consts` of `module.init`: a `const K = "<literal>"` in a
+/// block, loop or branch of the module's top level (`{ const K = "c"; o[K] =
+/// v }`) is the literal exactly as one in a function body is, under the same
+/// visibility rule. A top-level one is a module const that phase 1 already
+/// substituted; it is a candidate here too, which changes nothing. Hoisted
+/// function bodies may name a module-init binding, so a write anywhere in
+/// the module removes the candidate.
+fn init_string_consts(module: &mut Module) -> HashMap<LocalId, String> {
+    let mut consts = HashMap::new();
+    collect_local_string_consts(&module.init, &mut consts);
+    if consts.is_empty() {
+        return consts;
+    }
+    let mut written = HashSet::new();
+    collect_written_deep(&module.init, &mut written);
+    for_each_function(module, &mut |f| collect_written_deep(&f.body, &mut written));
+    consts.retain(|id, _| !written.contains(id));
+    consts
 }
 
 /// A function-local `const K = "<literal>"` used as a key: `o[K]`.
@@ -1171,6 +1192,40 @@ mod tests {
         assert!(matches!(store_key(&body[0]), Expr::LocalGet(5)));
         assert!(matches!(store_key(&body[2]), Expr::String(k) if k == "c"));
         assert!(matches!(store_key(&body[4]), Expr::LocalGet(6)));
+    }
+
+    /// `{ const K = "c"; o[K] = 1 }` at the module's top level stores with
+    /// the literal key, as the same block in a function does; a store before
+    /// the declaration keeps its dead-zone read, and a binding a function
+    /// writes is not a candidate.
+    #[test]
+    fn a_module_block_const_key_store_takes_the_literal_key() {
+        let mut m = Module::new("k.ts");
+        m.init.push(Stmt::If {
+            condition: Expr::Bool(true),
+            then_branch: vec![
+                store_k(5),
+                local_const_k(5, "c"),
+                store_k(5),
+                local_const_k(6, "d"),
+                store_k(6),
+            ],
+            else_branch: None,
+        });
+        m.functions.push(func(
+            1,
+            vec![Stmt::Expr(Expr::LocalSet(
+                6,
+                Box::new(Expr::String("e".to_string())),
+            ))],
+        ));
+        run(&mut m);
+        let Stmt::If { then_branch, .. } = &m.init[0] else {
+            panic!("if expected");
+        };
+        assert!(matches!(store_key(&then_branch[0]), Expr::LocalGet(5)));
+        assert!(matches!(store_key(&then_branch[2]), Expr::String(k) if k == "c"));
+        assert!(matches!(store_key(&then_branch[4]), Expr::LocalGet(6)));
     }
 
     /// A binding something writes (here from a closure), a mutable one, a

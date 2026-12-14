@@ -56,7 +56,6 @@ fn sitew_literal_accessor_captures_stay_per_run() {
         None,
         None,
         crate::Hold::Midway,
-        false,
         std::time::Instant::now(),
     );
     let mut seen = 0;

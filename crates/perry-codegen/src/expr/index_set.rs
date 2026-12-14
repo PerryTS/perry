@@ -577,6 +577,17 @@ fn lower_object_index_set_put_value(
 pub(crate) fn lower(
     ctx: &mut FnCtx<'_>,
     expr: &Expr,
+    value_discarded: bool,
+    assignment_strict: bool,
+) -> Result<String> {
+    super::proto_key_guard::guarded(ctx, expr, |ctx| {
+        lower_unguarded(ctx, expr, value_discarded, assignment_strict)
+    })
+}
+
+fn lower_unguarded(
+    ctx: &mut FnCtx<'_>,
+    expr: &Expr,
     // #7590: THIS expression's value is discarded (not merely the statement's).
     value_discarded: bool,
     // `PutValueSet` may route a strict module-level reference through this

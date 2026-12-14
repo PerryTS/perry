@@ -47,6 +47,10 @@ pub(crate) struct StreamState {
     fd: Option<i32>,
     owner: FdOwner,
     flags: String,
+    /// `open(2)` mode for a stream that opens its own path (`{ mode }`).
+    mode: Option<u32>,
+    /// node's `parseFileMode` failure for `{ mode }`, the open's `'error'`.
+    mode_error: Option<(&'static str, String)>,
     high_water_mark: usize,
     start: Option<u64>,
     end: Option<u64>,
@@ -218,6 +222,8 @@ impl StreamState {
             fd: None,
             owner: FdOwner::Path,
             flags: String::new(),
+            mode: None,
+            mode_error: None,
             high_water_mark: match kind {
                 StreamKind::Read => READ_STREAM_DEFAULT_HWM,
                 StreamKind::Write => WRITE_STREAM_DEFAULT_HWM,
@@ -1155,6 +1161,56 @@ pub(crate) extern "C" fn write_stream_once_impl(
     current_receiver_value(this)
 }
 
+pub(crate) extern "C" fn write_stream_off_impl(
+    closure: *const ClosureHeader,
+    this: crate::closure::JsThis,
+    event: f64,
+    cb: f64,
+) -> f64 {
+    let id = stream_id_of(closure);
+    let event = event_name(event);
+    STREAM_REGISTRY.with(|registry| {
+        if let Some(listeners) = registry
+            .borrow_mut()
+            .get_mut(&id)
+            .and_then(|state| state.listeners.get_mut(&event))
+        {
+            if let Some(i) = listeners
+                .iter()
+                .rposition(|listener| listener.callback.to_bits() == cb.to_bits())
+            {
+                listeners.remove(i);
+            }
+        }
+    });
+    current_receiver_value(this)
+}
+
+/// node's `listenerCount`: `pipe()` reads it to decide whether a destination
+/// `'error'` is unhandled once its own listener is gone.
+pub(crate) extern "C" fn write_stream_listener_count_impl(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+    event: f64,
+    listener: f64,
+) -> f64 {
+    let id = stream_id_of(closure);
+    let event = event_name(event);
+    let any = crate::value::JSValue::from_bits(listener.to_bits()).is_undefined();
+    STREAM_REGISTRY.with(|registry| {
+        registry
+            .borrow()
+            .get(&id)
+            .and_then(|state| state.listeners.get(&event))
+            .map_or(0, |listeners| {
+                listeners
+                    .iter()
+                    .filter(|l| any || l.callback.to_bits() == listener.to_bits())
+                    .count()
+            }) as f64
+    })
+}
+
 pub(crate) extern "C" fn stream_emit_impl(
     closure: *const ClosureHeader,
     _this: crate::closure::JsThis,
@@ -1201,6 +1257,11 @@ pub(crate) extern "C" fn write_stream_close_impl(
     if is_callable_value(cb) {
         add_listener(id, "close", cb, true);
     }
+    write_stream_destroy_by_id(id);
+    current_receiver_value(this)
+}
+
+fn write_stream_destroy_by_id(id: usize) {
     if let Some(((), props)) = with_stream_props_mut(id, |state| {
         state.destroyed = true;
         state.pending_writes.clear();
@@ -1211,7 +1272,22 @@ pub(crate) extern "C" fn write_stream_close_impl(
         update_common_props(&props);
     }
     maybe_close_stream(id, true);
-    current_receiver_value(this)
+}
+
+/// The generic `stream.destroy` of an `fs.WriteStream`, without going back
+/// through its public `destroy`; an already destroyed stream is left alone.
+pub(crate) fn write_stream_destroy_value(stream_value: f64) {
+    let live = STREAM_REGISTRY.with(|registry| {
+        registry.borrow().iter().find_map(|(id, state)| {
+            (state.kind == StreamKind::Write
+                && state.object_value.to_bits() == stream_value.to_bits()
+                && !state.destroyed)
+                .then_some(*id)
+        })
+    });
+    if let Some(id) = live {
+        write_stream_destroy_by_id(id);
+    }
 }
 
 /// The next read of a read stream over a pipe, socket or terminal: its
@@ -1378,7 +1454,7 @@ fn stream_on_common(id: usize, event_value: f64, cb: f64, once: bool) {
 
 fn create_write_stream_with_state(state: StreamState) -> f64 {
     let id = alloc_stream(state);
-    let method_funcs: [(&str, *const crate::closure::JsFunctionInfo); 8] = [
+    let method_funcs: [(&str, *const crate::closure::JsFunctionInfo); 11] = [
         (
             "write",
             crate::fn_info!(write_stream_write_impl, 3; with_declared(3)),
@@ -1398,6 +1474,18 @@ fn create_write_stream_with_state(state: StreamState) -> f64 {
         (
             "addListener",
             crate::fn_info!(write_stream_on_impl, 2; with_declared(2)),
+        ),
+        (
+            "removeListener",
+            crate::fn_info!(write_stream_off_impl, 2; with_declared(2)),
+        ),
+        (
+            "off",
+            crate::fn_info!(write_stream_off_impl, 2; with_declared(2)),
+        ),
+        (
+            "listenerCount",
+            crate::fn_info!(write_stream_listener_count_impl, 2; with_declared(2)),
         ),
         (
             "close",

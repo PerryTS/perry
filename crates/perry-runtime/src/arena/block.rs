@@ -1536,6 +1536,7 @@ impl InlineStateCell {
     }
 }
 
+crate::cteval!(pure);
 /// Inline allocator state — a cache of the current arena block's
 /// `(data, offset, size)` tuple, exposed via a stable pointer so
 /// codegen can emit inline bump-allocate IR without going through

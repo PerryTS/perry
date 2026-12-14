@@ -1,0 +1,1 @@
+- Compiler: pure module top-level code is evaluated at build time in a sandboxed runner and emitted as read-only image data (declared runtime entries, sound worker and dynamic-module checks, GC forwarding on image cells); Freehand TUI first frame -32% (#16576).

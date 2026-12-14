@@ -26,7 +26,7 @@ impl<'a> Gen<'a> {
         let n = self.m.node_named("STRLIT", || format!("STRLIT {s:?}"));
         if !iv.is_top() {
             let nd = &mut self.m.nodes[n as usize];
-            nd.cruled = true;
+            nd.set_cruled(true);
             nd.crange = iv;
         }
         let set = self.m.str_set(&[a]);
@@ -45,13 +45,13 @@ impl<'a> Gen<'a> {
         if iv.is_top() {
             return self.prim_node(prim::STR);
         }
-        if let Some(&n) = self.str_lits.get(&iv.lo) {
+        if let Some(&n) = self.str_lits.get(&{ iv.lo }) {
             return n;
         }
-        let n = self.m.node_named("STRLIT", || format!("STRLIT{}", iv.lo));
+        let n = self.m.node_named("STRLIT", || format!("STRLIT{}", { iv.lo }));
         {
             let nd = &mut self.m.nodes[n as usize];
-            nd.cruled = true;
+            nd.set_cruled(true);
             nd.crange = iv;
         }
         self.m.add_prim(n, prim::STR);
@@ -121,13 +121,13 @@ impl<'a> Gen<'a> {
         if iv.is_top() || !self.int_ranges {
             return self.prim_node(prim::NUM);
         }
-        if let Some(&n) = self.num_lits.get(&iv.lo) {
+        if let Some(&n) = self.num_lits.get(&{ iv.lo }) {
             return n;
         }
-        let n = self.m.node_named("NUMLIT", || format!("NUMLIT{}", iv.lo));
+        let n = self.m.node_named("NUMLIT", || format!("NUMLIT{}", { iv.lo }));
         {
             let nd = &mut self.m.nodes[n as usize];
-            nd.ruled = true;
+            nd.set_ruled(true);
             nd.range = iv;
         }
         self.m.add_prim(n, prim::NUM);
@@ -149,10 +149,10 @@ impl<'a> Gen<'a> {
             return;
         }
         if crate::demand::int32_constant(right) {
-            self.m.nodes[l as usize].int_use = true;
+            self.m.nodes[l as usize].set_int_use(true);
         }
         if crate::demand::int32_constant(left) {
-            self.m.nodes[r as usize].int_use = true;
+            self.m.nodes[r as usize].set_int_use(true);
         }
     }
 
@@ -170,9 +170,9 @@ impl<'a> Gen<'a> {
             return;
         }
         if crate::demand::int_operands(op) {
-            self.m.nodes[l as usize].int_use = true;
+            self.m.nodes[l as usize].set_int_use(true);
             if let Some(r) = r {
-                self.m.nodes[r as usize].int_use = true;
+                self.m.nodes[r as usize].set_int_use(true);
             }
         }
         let other = r.unwrap_or(crate::model::NO_NODE);

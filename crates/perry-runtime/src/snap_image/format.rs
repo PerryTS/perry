@@ -344,6 +344,14 @@ pub const STOP_CANON_RECORD: u8 = 23;
 /// gives the trie at the cut (`cell` = 0) or not (`cell` = 1, `off` = the first node that
 /// differs, `value` = nodes at the cut).
 pub const STOP_CANON_REPLAY: u8 = 24;
+/// CTEVAL: a cell's shape record is one the program minted at run time (not in
+/// the binary), which another process does not have (`value` = the record word).
+pub const STOP_RUNTIME_SHAPE: u8 = 25;
+/// CTEVAL: an untraced word of a cell holds an address in the binary that no
+/// form of the cell's type names (`value` = the word): the runner and the
+/// program are two links, so the address is the runner's and means nothing in
+/// the program. (A function object's info word has a form: an `Ext` slot.)
+pub const STOP_EXE_WORD: u8 = 26;
 
 /// How a record was minted: a dynamic row, a runtime layout's first birth, a lazy image
 /// row, or a compile-time shape id.

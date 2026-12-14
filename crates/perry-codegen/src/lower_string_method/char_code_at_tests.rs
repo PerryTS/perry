@@ -159,3 +159,118 @@ fn a_rebound_parameter_has_no_cursor() {
     assert!(!ir.contains("call i32 @js_string_utf16_unit_at_cursor"));
     assert!(ir.contains("cca.slow"));
 }
+
+/// `for (let i = 0; i < 20; i++) { const t = s + ""; [t = "x";] t.charCodeAt(i); }`:
+/// the receiver is a local the loop body binds once per iteration.
+fn local_scanner_ir(rebind: bool) -> String {
+    let local_t = Stmt::Let {
+        lexical: true,
+        byte_offset: 0,
+        id: 3,
+        name: "t".into(),
+        ty: Type::String,
+        mutable: false,
+        init: Some(Expr::LocalGet(1)),
+    };
+    let mut body = vec![local_t];
+    if rebind {
+        body.push(Stmt::Expr(Expr::LocalSet(3, Box::new(Expr::String("x".into())))));
+    }
+    body.push(Stmt::Expr(Expr::Call {
+        byte_end: 0,
+        callee: Box::new(Expr::PropertyGet {
+            byte_end: 0,
+            object: Box::new(Expr::LocalGet(3)),
+            property: "charCodeAt".into(),
+            byte_offset: 0,
+        }),
+        args: vec![Expr::LocalGet(2)],
+        type_args: vec![],
+        byte_offset: 0,
+        callee_text: None,
+    }));
+    // The parameter itself is rebound, so only the local can own a cursor.
+    let rebind_param = Stmt::Expr(Expr::LocalSet(1, Box::new(Expr::String("y".into()))));
+    let mut m = Module::new("char_scanner_local");
+    m.functions.push(Function {
+        byte_offset: 0,
+        id: 1,
+        name: "scan".into(),
+        type_params: vec![],
+        params: vec![Param {
+            byte_offset: 0,
+            id: 1,
+            name: "s".into(),
+            ty: Type::String,
+            default: None,
+            decorators: vec![],
+            is_rest: false,
+            arguments_object: None,
+        }],
+        return_type: Type::Any,
+        body: vec![
+            rebind_param,
+            Stmt::For {
+                init: Some(Box::new(Stmt::Let {
+                    lexical: false,
+                    byte_offset: 0,
+                    id: 2,
+                    name: "i".into(),
+                    ty: Type::Number,
+                    mutable: true,
+                    init: Some(Expr::Integer(0)),
+                })),
+                condition: Some(Expr::Compare {
+                    byte_offset: 0,
+                    op: CompareOp::Lt,
+                    left: Box::new(Expr::LocalGet(2)),
+                    right: Box::new(Expr::Integer(20)),
+                }),
+                update: Some(Expr::Update {
+                    id: 2,
+                    op: UpdateOp::Increment,
+                    prefix: false,
+                }),
+                body,
+            },
+        ],
+        is_async: false,
+        is_generator: false,
+        is_strict: true,
+        is_exported: false,
+        captures: vec![],
+        decorators: vec![],
+        was_plain_async: false,
+        was_unrolled: false,
+        construct_only: false,
+    });
+    String::from_utf8(
+        crate::compile_module(
+            &m,
+            crate::CompileOptions {
+                emit_ir_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_loop_const_scan_uses_a_cursor_that_restarts_at_its_let() {
+    let ir = local_scanner_ir(false);
+    assert!(ir.contains("call i32 @js_string_utf16_unit_at_cursor"));
+    // One zeroing at entry, one at the `Let` each iteration runs.
+    assert!(
+        ir.matches("store [3 x i32] zeroinitializer").count() >= 2,
+        "the local's cursor must restart where its Let binds a new string"
+    );
+}
+
+#[test]
+fn a_written_local_has_no_cursor() {
+    let ir = local_scanner_ir(true);
+    assert!(!ir.contains("call i32 @js_string_utf16_unit_at_cursor"));
+    assert!(ir.contains("cca.slow"));
+}

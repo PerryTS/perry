@@ -619,8 +619,13 @@ pub extern "C" fn js_tls_client_record_closed(handle: i64) {
 
 /// The Socket JS state owns and traces the callback. Root every operand before
 /// allocating the hostname or invoking user code; no payload borrow spans JS.
+/// `threw` is set to 1, and the thrown value returned, when the callback throws.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_tls_client_check_identity(handle: i64, certificate: f64) -> f64 {
+pub extern "C" fn js_tls_client_check_identity(
+    handle: i64,
+    certificate: f64,
+    threw: &mut i32,
+) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
     let owner = scope.root_nanbox_f64(crate::object::handle_receiver_value(handle));
     let certificate = scope.root_nanbox_f64(certificate);
@@ -635,13 +640,19 @@ pub extern "C" fn js_tls_client_check_identity(handle: i64, certificate: f64) ->
         return f64::from_bits(TAG_UNDEFINED);
     }
     let host = scope.root_nanbox_f64(state_field(state.get_nanbox_f64(), "servername"));
-    crate::closure::js_closure_call2(
-        crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64())
-            as *const crate::ClosureHeader,
-        crate::closure::plain_call_receiver(),
-        host.get_nanbox_f64(),
-        certificate.get_nanbox_f64(),
-    )
+    crate::exception::catch_js_throw(|| {
+        crate::closure::js_closure_call2(
+            crate::value::js_nanbox_get_pointer(callback.get_nanbox_f64())
+                as *const crate::ClosureHeader,
+            crate::closure::plain_call_receiver(),
+            host.get_nanbox_f64(),
+            certificate.get_nanbox_f64(),
+        )
+    })
+    .unwrap_or_else(|thrown| {
+        *threw = 1;
+        thrown
+    })
 }
 
 fn certificate_attr_value(atv: &x509_cert::attr::AttributeTypeAndValue) -> String {
@@ -801,8 +812,15 @@ pub unsafe fn tls_legacy_certificate_object(der: &[u8], detailed: bool) -> f64 {
 
 /// Run the custom identity callback using the certificate captured by the
 /// native client handshake, without requiring any symbol from perry-stdlib.
+///
+/// # Safety
+///
+/// `handle` must be a live TLS client handle of this thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_tls_client_check_identity_from_metadata(handle: i64) -> f64 {
+pub unsafe extern "C" fn js_tls_client_check_identity_from_metadata(
+    handle: i64,
+    threw: &mut i32,
+) -> f64 {
     let Some(metadata) = tls_client_metadata(handle) else {
         return f64::from_bits(TAG_UNDEFINED);
     };
@@ -815,6 +833,7 @@ pub unsafe extern "C" fn js_tls_client_check_identity_from_metadata(handle: i64)
     js_tls_client_check_identity(
         crate::value::js_nanbox_get_pointer(owner.get_nanbox_f64()),
         certificate.get_nanbox_f64(),
+        threw,
     )
 }
 
@@ -1739,7 +1758,7 @@ static KEEP_JS_TLS_VALIDATE_POSITIONAL_CONNECT_OPTIONS: extern "C" fn(f64) =
     js_tls_validate_positional_connect_options;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_JS_TLS_CLIENT_CHECK_IDENTITY: extern "C" fn(i64, f64) -> f64 =
+static KEEP_JS_TLS_CLIENT_CHECK_IDENTITY: extern "C" fn(i64, f64, &mut i32) -> f64 =
     js_tls_client_check_identity;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
@@ -1751,7 +1770,7 @@ static KEEP_JS_TLS_CLIENT_CERTIFICATE: unsafe extern "C" fn(i64, i32, f64) -> f6
     js_tls_client_certificate;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]
-static KEEP_JS_TLS_CLIENT_CHECK_IDENTITY_FROM_METADATA: unsafe extern "C" fn(i64) -> f64 =
+static KEEP_JS_TLS_CLIENT_CHECK_IDENTITY_FROM_METADATA: unsafe extern "C" fn(i64, &mut i32) -> f64 =
     js_tls_client_check_identity_from_metadata;
 #[cfg(feature = "keepalive-anchors")]
 #[used(compiler)]

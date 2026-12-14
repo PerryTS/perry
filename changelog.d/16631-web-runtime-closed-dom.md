@@ -1,0 +1,1 @@
+- web-runtime: `perry/ui` programs that stay within the audited DOM widgets, state bindings and style setters no longer link the Unicode RegExp tables or the JSON engine (about 150 kB gzip smaller; the plain counter about 86 kB). (#16631)
