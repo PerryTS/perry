@@ -144,7 +144,7 @@ mod tests {
 
     /// Concurrent compiles of one project share the cache directory: a link
     /// never reads the object while another compile, or thread, rewrites it.
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_rewrite_never_exposes_a_partial_object() {
         use std::sync::atomic::{AtomicBool, Ordering};

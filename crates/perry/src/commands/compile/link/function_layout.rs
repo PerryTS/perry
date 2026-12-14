@@ -109,7 +109,8 @@ pub(super) fn add_link_args(
 /// file (write a uniquely named sibling, then rename over the final name).
 pub(super) fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     use std::io::Write;
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut tmp = tempfile::NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;
     tmp.write_all(contents.as_ref())?;
     tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
