@@ -27,6 +27,7 @@ fn class_exprs<'a>(class: &'a Class, f: &mut dyn FnMut(&'a Expr)) {
     opt(class.extends_expr.as_deref(), f);
     decorators(&class.decorators, f);
     for field in class.fields.iter().chain(&class.static_fields) {
+        decorators(&field.decorators, f);
         opt(field.key_expr.as_ref(), f);
         opt(field.init.as_ref(), f);
     }
