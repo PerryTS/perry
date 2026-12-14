@@ -1103,14 +1103,7 @@ unsafe fn non_string_slot_hash(v: JSValue) -> u64 {
     v.bits() ^ 0x9E37_79B9_7F4A_7C15
 }
 
-#[inline]
-fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
-    if entry == 0 {
-        hash
-    } else {
-        (hash ^ entry.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29)
-    }
-}
+use perry_abi::facts::{edge_entry, edge_hash_with_entry};
 
 /// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
 /// hands a caller a list the table holds (`probe`, `probe_born_layout`,
