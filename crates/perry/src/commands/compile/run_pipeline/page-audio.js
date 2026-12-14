@@ -434,8 +434,8 @@ function createPageAudio(host) {
             take = { recorder, chunks };
         },
         recordStop() {
-            const saving = !!take && !!filename;
-            later(saving ? finishTake() : Promise.resolve(""), "");
+            // Without a filename the take still ends; the guest writes nothing.
+            later(take ? finishTake() : Promise.resolve(""), "");
         },
     };
 

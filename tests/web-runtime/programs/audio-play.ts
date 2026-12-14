@@ -12,7 +12,7 @@ let held: WeakRef<object>;
 function listen(voice: number) {
     const token = { voice };
     held = new WeakRef(token);
-    onEnded(voice, () => console.log("ended", token.voice));
+    onEnded(voice, () => console.log("heard", token.voice));
 }
 const state = () => console.log("state", isPlaying(voice), isPlaying(sound));
 
@@ -30,6 +30,8 @@ App({ title: "audio", width: 300, height: 300, body: VStack(4, [
     Button("stop", () => { stop(voice); state(); }),
     Button("listen", () => { voice = play(sound, 1, true, 1, 0); listen(voice); console.log("listening"); }),
     Button("fade", () => fadeOut(voice, 20)),
+    Button("replace", () => onEnded(voice, () => {})),
+    Button("brief", () => { voice = play(sound, 1, false, 4, 0); listen(voice); }),
     Button("collect", () => { gc(); console.log("held", held.deref() !== undefined); }),
     Button("unload", () => { unload(sound); console.log("unloaded", getDuration(sound), play(sound, 1, false, 1, 0)); }),
 ]) });

@@ -77,6 +77,7 @@ fn listener() -> i32 {
 fn keep(event: Event, callback: f64) {
     if let Some(slot) = web_state::slot(callback) {
         CALLBACKS.with(|c| c.borrow_mut().insert(event, slot));
+        web_state::prune();
     }
 }
 
@@ -100,8 +101,9 @@ pub(crate) fn on_event(event: &str) {
         "ended" => {
             if let Some(slot) = kept(Event::Ended(handle)) {
                 web_state::invoke(slot.get(), None);
-                forget(Event::Ended(handle));
             }
+            // After `slot` is dropped, or the prune would keep the closure.
+            forget(Event::Ended(handle));
         }
         "drop" => forget(Event::Ended(handle)),
         "state" => {

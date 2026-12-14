@@ -1,7 +1,9 @@
 // perry/audio, perry/media and the perry/system microphone over the page's audio APIs.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, test } from "node:test";
-import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
+import { compile, eachEngine, program, repo, until, workspace } from "./harness.mjs";
 
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
@@ -68,6 +70,26 @@ function refusedMicrophone() {
     } } });
 }
 
+test("drops an audio event that arrives after the session is disposed", () => {
+    const page = {};
+    const source = readFileSync(join(repo, "crates/perry/src/commands/compile/run_pipeline/dom-session.js"), "utf8");
+    const { stop } = new Function("page", "createWebDomImports", "addEventListener", "removeEventListener",
+        "MessageChannel", source)(page, () => ({}), () => {}, () => {}, class { port1 = {}; });
+    // The queue is private to the script, so watch what reaches it.
+    const push = Array.prototype.push, queued = [];
+    const emitted = () => {
+        Array.prototype.push = function (...items) {
+            if (items[0]?.value === "time 1") push.call(queued, items[0]);
+            return push.apply(this, items);
+        };
+        try { page.emit(1, "time 1"); } finally { Array.prototype.push = push; }
+        return queued.length;
+    };
+    assert.equal(emitted(), 1);
+    stop();
+    assert.equal(emitted(), 1);
+});
+
 describe("audio", () => {
     const playback = compile(workspace(), program("audio-play.ts"));
     const mix = compile(workspace(), program("audio-mix.ts"));
@@ -78,9 +100,11 @@ describe("audio", () => {
     eachEngine(({ open }) => {
         const lines = page => () => page.printed().trimEnd().split("\n");
         const said = (page, line) => until(() => lines(page)().includes(line), true);
+        // `line` must be printed by this click, not an earlier one.
         const press = async (page, name, line) => {
+            const from = page.printed().length;
             await button(page, name).click();
-            if (line) await said(page, line);
+            if (line) await until(() => page.printed().slice(from).split("\n").includes(line), true);
         };
 
         test("plays, pauses, stops and reports the end of a voice", async t => {
@@ -98,7 +122,7 @@ describe("audio", () => {
             await press(page, "unload", "unloaded 0 0");
         });
 
-        for (const release of ["stop", "fade", "unload"]) {
+        for (const release of ["stop", "fade", "unload", "replace"]) {
             test(`releases an onEnded callback on ${release}`, async t => {
                 const { page } = await open(t, playback, { routes });
                 await said(page, "loaded");
@@ -108,6 +132,13 @@ describe("audio", () => {
                 await until(async () => (await button(page, "collect").click(), lines(page)().at(-1)), "held false");
             });
         }
+
+        test("releases an onEnded callback once the voice ends", async t => {
+            const { page } = await open(t, playback, { routes });
+            await said(page, "loaded");
+            await press(page, "brief", "heard 268435457");
+            await until(async () => (await button(page, "collect").click(), lines(page)().at(-1)), "held false");
+        });
 
         test("routes voices through buses, fades and suspends", async t => {
             const { page } = await open(t, mix, { routes, init: spy });
@@ -192,8 +223,13 @@ describe("audio", () => {
 
         test("stopRecording returns with nothing started or no file name", async t => {
             const { page } = await open(t, stopping, { init: fakeMicrophone });
+            await page.evaluate(() => {
+                const start = MediaRecorder.prototype.start;
+                MediaRecorder.prototype.start = function () { (globalThis.recorder = this); start.call(this); };
+            });
             await press(page, "unstarted", "unstarted false");
             await press(page, "unnamed", "unnamed false");
+            assert.equal(await page.evaluate(() => globalThis.recorder.state), "inactive");
         });
 
         for (const [failure, init] of [

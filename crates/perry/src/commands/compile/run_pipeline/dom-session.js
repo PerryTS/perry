@@ -48,6 +48,7 @@ const env = createWebDomImports({
 
 // Audio and media events arrive as text on one listener, possibly before `start`.
 if (typeof page === "object" && page) page.emit = (id, value) => {
+    if (disposed) return;
     events.push({ id, value, callback: { pending: () => false } });
     schedule(0);
 };
