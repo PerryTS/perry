@@ -1053,6 +1053,12 @@ fn install_seed(
     if keys.arr() as usize != seed.list as usize {
         seed_list_not_canonical();
     }
+    // R-CLASS-KEY-CELL: a list-only row (a class content's key list; no
+    // request) publishes no record: the class's own mint does, on the
+    // prototype its class implies.
+    if seed.request.is_null() {
+        return;
+    }
     if seed.constfn_count == 0 {
         publish_layout_facts(
             path,
@@ -1279,6 +1285,7 @@ pub extern "C" fn js_object_layout_for_class_keys_static(
     class_id: u32,
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     rep: u64,
+    node: u32,
 ) -> u32 {
     let lanes = if key_count >= super::field_rep::REP_SLOTS {
         u64::MAX
@@ -1288,12 +1295,21 @@ pub extern "C" fn js_object_layout_for_class_keys_static(
     if rep & !lanes != 0 {
         return shapes::publish_shape_result(Err(shapes::ShapeDescriptorError::InvalidFacts)).0;
     }
-    // The class's keys memo holds this list with its trie node.
-    let list: shapes::ShapeKeys = match super::alloc::registered_class_keys_array(class_id) {
-        Some((view, _)) if view.arr() as usize as u64 == keys && view.count() == key_count => {
-            view.into()
+    // An imaged list (R-CLASS-KEY-CELL) is the seed's cell, and the call
+    // carries the node the seed births it on; a list module init built is in
+    // the class's keys memo with its trie node.
+    let arr = keys as usize as *mut ArrayHeader;
+    let list: shapes::ShapeKeys = if node != super::canonical_keys::NO_NODE
+        && super::canonical_keys::node_publishes(arr, key_count, node)
+    {
+        super::ObjectKeys::with_node(arr, key_count, node).into()
+    } else {
+        match super::alloc::registered_class_keys_array(class_id) {
+            Some((view, _)) if view.arr() as usize as u64 == keys && view.count() == key_count => {
+                view.into()
+            }
+            _ => (arr as *const ArrayHeader).into(),
         }
-        _ => (keys as usize as *const ArrayHeader).into(),
     };
     publish_layout_facts(
         "class",
@@ -1556,6 +1572,7 @@ static KEEP_JS_OBJECT_LAYOUT_FOR_CLASS_KEYS_STATIC: extern "C" fn(
     u32,
     *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     u64,
+    u32,
 ) -> u32 = js_object_layout_for_class_keys_static;
 
 #[cfg(feature = "keepalive-anchors")]

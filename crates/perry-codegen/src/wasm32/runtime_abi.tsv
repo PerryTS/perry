@@ -2933,7 +2933,7 @@ js_object_keys	ptr	ptr
 js_object_keys_value	ptr	f64
 js_object_layout_for_class_keys	i32u	i64,i32u,i32u,i64
 js_object_layout_for_class_keys_live	i32u	i64,i32u,i32u,i32u,i64
-js_object_layout_for_class_keys_static	i32u	i64,i32u,i32u,i32u,ptr,i64
+js_object_layout_for_class_keys_static	i32u	i64,i32u,i32u,i32u,ptr,i64,i32u
 js_object_layout_for_keys	i32u	i64,i32u
 js_object_literal_define	f64	f64,f64,f64
 js_object_literal_infer_computed_function_name	f64	f64,f64

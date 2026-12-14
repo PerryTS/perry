@@ -354,7 +354,7 @@ fn i32_lane_seed_round_trips_through_the_sidecar_line() {
         attrs: Vec::new(),
     };
     let line = encode_static_seed(0x8000_0058, &shape);
-    assert_eq!(line, "2147483736 2 2 6a007465787400 0x3 -");
+    assert_eq!(line, "2147483736 2 2 6a007465787400 0x3 - -");
     assert_eq!(decode_static_seed(&line), Some((0x8000_0058, shape)));
 }
 
@@ -728,9 +728,11 @@ fn a_literal_keys_global_is_the_seed_list_cell_of_its_content() {
     let cell = imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 2);
     assert_eq!(cell, crate::stubs::seed_list_symbol(&literal));
     assert_eq!(cell.as_deref(), Some("perry_seed_list_78006d00"));
+    // R-CLASS-KEY-CELL: the declared class's content (same keys) holds the
+    // same cell.
     assert_eq!(
-        imaged_class_keys_cell(true, &entries[1].0, "x\0m\0", 2),
-        None
+        imaged_class_keys_cell(true, &entries[1].0, "x\0m\0", 2).as_deref(),
+        Some("perry_seed_list_78006d00")
     );
     assert_eq!(
         imaged_class_keys_cell(false, &entries[0].0, "x\0m\0", 2),
@@ -744,11 +746,16 @@ fn a_literal_keys_global_is_the_seed_list_cell_of_its_content() {
         imaged_class_keys_cell(true, &entries[0].0, "x\0m\0", 3),
         None
     );
-    // The cell's content is seeded, so the seed unit defines the cell.
-    assert_eq!(
-        take_module_static_seeds(),
-        vec![(assigned[&literal], literal)]
-    );
+    // The cell's content is seeded, so the seed unit defines the cell; the
+    // declared class's content is a list-only row of the same list.
+    let mut seeds = take_module_static_seeds();
+    seeds.sort_by_key(|(id, _)| *id);
+    let mut want = vec![
+        (assigned[&declared], declared.clone()),
+        (assigned[&literal], literal),
+    ];
+    want.sort_by_key(|(id, _)| *id);
+    assert_eq!(seeds, want);
 }
 
 /// A class with plain `this.f = f` fields, as `mint_anon_shape_class`
@@ -892,10 +899,26 @@ fn mint_calls(ir: &str, callee: &str) -> Vec<Vec<String>> {
         .filter(|line| line.contains(" call ") && !line.trim_start().starts_with("declare"))
         .filter_map(|line| {
             let start = line.find(&needle)? + needle.len();
-            let end = start + line[start..].find(')')?;
+            // Split at top-level commas: an imaged cell's address is a
+            // constant expression with its own parentheses.
+            let (mut depth, mut args, mut from) = (0usize, Vec::new(), start);
+            for (i, c) in line[start..].char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' if depth == 0 => {
+                        args.push(&line[from..start + i]);
+                        break;
+                    }
+                    ')' => depth -= 1,
+                    ',' if depth == 0 => {
+                        args.push(&line[from..start + i]);
+                        from = start + i + 2;
+                    }
+                    _ => {}
+                }
+            }
             Some(
-                line[start..end]
-                    .split(", ")
+                args.into_iter()
                     .map(|arg| arg.rsplit(' ').next().unwrap_or("").to_string())
                     .collect(),
             )
@@ -1030,12 +1053,14 @@ fn a_literal_birth_mints_its_shape_with_the_plain_prototype_on_both_routes() {
         image.contains("@perry_seed_list_6100 = external global i8"),
         "{image}"
     );
+    // R-CLASS-KEY-CELL: the declared class's keys global holds its seed
+    // list cell too, so no class builds its keys at module init.
     assert_eq!(
         image
             .matches("call i64 @js_build_class_keys_array(")
             .count(),
-        1,
-        "only the declared class builds its keys at module init:\n{image}"
+        0,
+        "no class builds its keys at module init:\n{image}"
     );
 }
 

@@ -1344,7 +1344,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function(
         "js_object_layout_for_class_keys_static",
         I32,
-        &[I64, I32, I32, I32, PTR, I64],
+        &[I64, I32, I32, I32, PTR, I64, I32],
     );
     module.declare_function(
         "js_object_final_layout_for_class_keys_static_constfn",

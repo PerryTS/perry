@@ -898,6 +898,7 @@ pub mod ffi {
             class_id: u32,
             request: *mut PerryStaticLayoutRequestV1,
             rep: u64,
+            node: u32,
         ) -> u32;
         pub fn js_object_final_layout_for_class_keys_static_private(
             keys: u64,
