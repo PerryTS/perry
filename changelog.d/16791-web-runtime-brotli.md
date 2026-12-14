@@ -1,0 +1,1 @@
+- `perry compile --target web-runtime` writes a Brotli copy (`.br`, quality 11) beside `.wasm`, `perry-host.js` and `index.html`. A static host that sends it with `Content-Encoding: br` serves a smaller download than gzip; the extra compile time grows with the size of the module.
