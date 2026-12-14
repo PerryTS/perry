@@ -1679,6 +1679,9 @@ fn dynamic_groups_name_runtime_features_with_installs() {
 
 #[test]
 fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
+    if ran_in_isolated_child("value_groups_are_left_out_only_when_no_such_value_can_arrive") {
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let selects = |feature: &str, edit: fn(&mut CompilationContext)| {
         let mut ctx = CompilationContext::new(dir.path().to_path_buf());
@@ -1702,5 +1705,9 @@ fn value_groups_are_left_out_only_when_no_such_value_can_arrive() {
     }));
     assert!(selects("perry-runtime/promise-api", |ctx| {
         ctx.uses_promises = true
+    }));
+    // `Array[k]` can name `fromAsync`.
+    assert!(selects("perry-runtime/promise-api", |ctx| {
+        ctx.uses_computed_member_keys = true
     }));
 }

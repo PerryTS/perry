@@ -565,7 +565,12 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/byte-dispatch".to_string());
     }
     // `Atomics.waitAsync` returns a promise.
-    if ctx.uses_promises || ctx.uses_global_atomics || values_from_outside(ctx) {
+    if ctx.uses_promises
+        || ctx.uses_global_atomics
+        // `Array[k]` can name `fromAsync`.
+        || ctx.uses_computed_member_keys
+        || values_from_outside(ctx)
+    {
         cross_features.push("perry-runtime/promise-api".to_string());
     }
     // Only the closed-DOM proof rules out every read of a global.

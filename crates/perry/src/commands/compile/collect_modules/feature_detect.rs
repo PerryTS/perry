@@ -842,6 +842,8 @@ fn detect_optional_feature_usage_with_capabilities(
         "Await(",
         "fromAsync",
         "DynamicImport",
+        "AsyncDisposableStack",
+        "disposeAsync",
     ]
     .iter()
     .any(|name| hir_debug.contains(name));
@@ -1929,6 +1931,15 @@ mod tests {
             crate::commands::compile::CompilationContext::new(std::path::PathBuf::from("/tmp"));
         super::detect_optional_feature_usage(&mut ctx, &hir);
         ctx
+    }
+
+    #[test]
+    fn promise_producers_without_a_promise_token_are_detected() {
+        let computed = detect_for_source(
+            r#"const a: any = Array; a[["from", "Async"].join("")]({ length: 0 });"#,
+        );
+        assert!(computed.uses_computed_member_keys);
+        assert!(detect_for_source("new AsyncDisposableStack().disposeAsync();").uses_promises);
     }
 
     #[test]
