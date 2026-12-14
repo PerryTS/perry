@@ -238,6 +238,17 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             byte_offset,
             ..
         } => {
+            if let Expr::ExternFuncRef {
+                name, return_type, ..
+            } = callee.as_ref()
+            {
+                let host = ctx.ffi_aliases.get(name);
+                if let Some(import) = host.and_then(|alias| crate::web_ffi::parse_alias(alias)) {
+                    let import = import.to_string();
+                    return crate::lower_call::web_ffi::lower_spread(ctx, &import, args, return_type);
+                }
+            }
+
             if let Expr::ObjectSuperPropertyGet { receiver, .. } = callee.as_ref() {
                 return rooting::with_rooted_group(ctx, 2, |ctx, group| {
                     let recv = group.lower(ctx, receiver, true)?;

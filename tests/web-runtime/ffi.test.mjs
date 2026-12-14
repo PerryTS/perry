@@ -39,6 +39,8 @@ false true boom
 true true wrong type
 false false plain
 true web-runtime: __ffiImports.host_missing is not a function
+[2,"three"] [1,2,"three",4] []
+[5,6] [{"a":1},null,true]
 after
 `;
 

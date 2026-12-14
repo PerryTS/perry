@@ -147,7 +147,7 @@ mod typed_shape_bake_tests;
 pub(crate) mod typed_shape_init;
 mod ui_styling;
 mod ui_tables;
-mod web_ffi;
+pub(crate) mod web_ffi;
 mod web_storage;
 
 use buffer_intrinsic::{try_emit_buffer_equals_intrinsic, try_emit_buffer_read_intrinsic};

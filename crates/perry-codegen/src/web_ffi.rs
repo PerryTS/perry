@@ -7,6 +7,7 @@
 
 const ALIAS: &str = "__perry_web_ffi.";
 const PREFIX: &str = "__perry_web_ffi_";
+const SPREAD: &str = "__perry_web_ffi_spread_";
 
 pub fn alias(name: &str) -> String {
     format!("{ALIAS}{name}")
@@ -21,10 +22,18 @@ pub(crate) fn symbol(name: &str, arity: usize) -> String {
     format!("{PREFIX}{arity}_{name}")
 }
 
+/// The symbol of a spread call, which passes one array holding the arguments.
+pub(crate) fn spread_symbol(name: &str) -> String {
+    format!("{SPREAD}{name}")
+}
+
 pub(crate) fn declaration_attrs(symbol: &str) -> Option<String> {
-    let (_, name) = symbol.strip_prefix(PREFIX)?.split_once('_')?;
+    let (module, name) = match symbol.strip_prefix(SPREAD) {
+        Some(name) => ("ffi_spread", name),
+        None => ("ffi", symbol.strip_prefix(PREFIX)?.split_once('_')?.1),
+    };
     Some(format!(
-        r#" "wasm-import-module"="ffi" "wasm-import-name"="{name}""#
+        r#" "wasm-import-module"="{module}" "wasm-import-name"="{name}""#
     ))
 }
 
@@ -39,6 +48,8 @@ mod tests {
                 .ends_with(r#""wasm-import-name"="bloom_draw_rect""#));
         }
         assert_eq!(super::parse_alias(&super::alias("a_b")), Some("a_b"));
+        let spread = super::declaration_attrs(&super::spread_symbol("bloom_draw_rect"));
+        assert!(spread.unwrap().contains(r#""ffi_spread" "wasm-import-name"="bloom_draw_rect""#));
         assert_eq!(super::declaration_attrs("bloom_draw_rect"), None);
     }
 }
