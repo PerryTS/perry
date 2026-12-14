@@ -130,6 +130,47 @@ fn assert_owner_arm(f: &str, what: &str) {
     );
 }
 
+/// A binding declared `K` (not nullable). `ta_element_read` owns its reads
+/// but has no store arm, so before the store fell to the generic `[[Set]]`
+/// even where the facts prove the site (oxipng `filterLine`: `buf[p++] = x`
+/// on `const buf = out.buf`). The fact selects the owner arm for the store.
+#[test]
+fn a_declared_binding_store_takes_the_owner_arm_by_the_fact() {
+    for (name, kind) in KINDS {
+        let m = rw_module(
+            "ta_site_declared.ts",
+            vec![
+                param(1, "b", Type::Named(name.to_string())),
+                param(2, "j", Type::Number),
+                param(3, "v", Type::Number),
+            ],
+            Expr::LocalGet(1),
+        );
+        let with = ir(&m, Some(kind));
+        let f = body(&with, "rw");
+        assert!(
+            f.contains("tael.set.store"),
+            "{name}: no inline store:\n{f}"
+        );
+        assert!(
+            f.contains("call double @js_dyn_index_set_strict("),
+            "{name}: the store lost its shared runtime exit"
+        );
+        for generic in [
+            "@js_put_value_set_dynamic(",
+            "@js_typed_feedback_object_set_index_polymorphic(",
+            "@js_object_set_index_polymorphic(",
+        ] {
+            assert!(!f.contains(generic), "{name}: generic `{generic}` remains");
+        }
+        let without = ir(&m, None);
+        assert!(
+            !body(&without, "rw").contains("tael.set.store"),
+            "{name}: without the fact the declaration alone selects no owner arm"
+        );
+    }
+}
+
 #[test]
 fn a_nullable_binding_takes_the_owner_arm_by_the_fact() {
     for (name, kind) in KINDS {

@@ -176,6 +176,20 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
     }
 }
 
+/// A STORE through a binding whose declared type names a typed array.
+/// `selected_kind` leaves that binding to `ta_element_read`, which owns its
+/// reads but has no store arm, so the store fell to the generic polymorphic
+/// `[[Set]]`. The site's fact (R-TA-SITE) selects this lowering for it.
+fn binding_store_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<(u8, bool)> {
+    if !matches!(object, Expr::LocalGet(_))
+        || ctx.wpfacts_off
+        || super::ta_element_read::receiver_kind(ctx, object).is_none()
+    {
+        return None;
+    }
+    site_kind(ctx, element_offset).map(|kind| (kind, true))
+}
+
 /// The kind a binding read `id[..]` at `element_offset` lowers with here
 /// (`selected_kind`), when its inline arm exists (no BigInt kind).
 pub(crate) fn binding_kind(ctx: &FnCtx<'_>, id: u32, element_offset: u32) -> Option<u8> {
@@ -339,7 +353,9 @@ pub(crate) fn try_lower_store(
     element_offset: u32,
     strict: bool,
 ) -> Result<Option<String>> {
-    let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
+    let Some((kind, proven)) = selected_kind(ctx, object, element_offset)
+        .or_else(|| binding_store_kind(ctx, object, element_offset))
+    else {
         return Ok(None);
     };
     if !key_is_element_candidate(ctx, index) {
