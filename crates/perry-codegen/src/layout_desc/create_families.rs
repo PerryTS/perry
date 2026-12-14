@@ -994,7 +994,7 @@ fn literal_iife(a: &Analysis<'_>, callee: &Expr, args: &[Expr], lit: &mut Lit) -
 }
 
 /// Does `e` read, write or capture the local `id`?
-fn mentions(e: &Expr, id: u32) -> bool {
+pub(crate) fn mentions(e: &Expr, id: u32) -> bool {
     match e {
         Expr::LocalGet(x) | Expr::LocalSet(x, _) if *x == id => return true,
         Expr::Closure { captures, .. } if captures.contains(&id) => return true,

@@ -68,6 +68,12 @@ pub enum LockKey {
     Image,
     /// An array index the image does not give the prototype.
     Index,
+    /// `"__proto__"` when the image does not give it to the prototype: no
+    /// locked prototype gains it as an own key (G1, owner 2026-12-13), so a
+    /// `__proto__` lookup that reaches a locked prototype goes on to what the
+    /// image put on the chain, the `%Object.prototype%` accessor. Node admits
+    /// the add; a compiled program meets a TypeError.
+    Proto,
     /// Any other key (not own, or own because the program added it).
     Absent,
 }
@@ -96,10 +102,11 @@ pub const fn refuses(holder: LockHolder, key: LockKey, mutation: LockMutation) -
         (LockKey::Constructor, _) => false,
         (LockKey::Image, _) => true,
         // Not own: nothing to replace, delete or redefine.
-        (LockKey::Index | LockKey::Absent, LockMutation::Replace)
-        | (LockKey::Index | LockKey::Absent, LockMutation::Delete)
-        | (LockKey::Index | LockKey::Absent, LockMutation::Redefine) => false,
+        (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Replace)
+        | (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Delete)
+        | (LockKey::Index | LockKey::Proto | LockKey::Absent, LockMutation::Redefine) => false,
         (LockKey::Index, LockMutation::Add) => holder.index_locked(),
+        (LockKey::Proto, LockMutation::Add) => true,
         (LockKey::Absent, LockMutation::Add) => holder.add_locked(),
     }
 }
@@ -117,7 +124,9 @@ pub const fn final_on(holder: LockHolder, key: LockKey) -> bool {
                 && refuses(holder, key, LockMutation::Delete)
                 && refuses(holder, key, LockMutation::Redefine)
         }
-        LockKey::Index | LockKey::Absent => refuses(holder, key, LockMutation::Add),
+        LockKey::Index | LockKey::Proto | LockKey::Absent => {
+            refuses(holder, key, LockMutation::Add)
+        }
     }
 }
 
@@ -156,6 +165,9 @@ mod tests {
                 assert!(!refuses(h, LockKey::Absent, m));
             }
             assert!(refuses(h, LockKey::Absent, LockMutation::Relink));
+            assert!(refuses(h, LockKey::Proto, LockMutation::Add));
+            assert!(!refuses(h, LockKey::Proto, LockMutation::Redefine));
+            assert!(final_on(h, LockKey::Proto));
             assert!(!refuses(h, LockKey::Constructor, LockMutation::Add));
             assert!(final_on(h, LockKey::Image));
             assert!(!final_on(h, LockKey::Constructor));

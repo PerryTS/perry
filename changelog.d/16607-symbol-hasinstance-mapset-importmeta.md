@@ -1,0 +1,1 @@
+- instanceof honours Symbol.hasInstance, Map/Set symbol-keyed reads go through the prototype, and import.meta has node's own keys (#16607).

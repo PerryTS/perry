@@ -422,6 +422,7 @@ unsafe fn unary_fast(
     Some(boxed(op(fast_recv(recv)?)))
 }
 
+crate::cteval!(pure: js_string_b_replace2, js_string_m_slice2, js_string_m_split1);
 string_entries! {
     js_string_m_slice0 / js_string_b_slice0 = b"slice", own, recv() => slice_fast(recv, None, None, false);
     js_string_m_slice1 / js_string_b_slice1 = b"slice", own, recv(a) => slice_fast(recv, Some(a), None, false);
@@ -702,6 +703,7 @@ macro_rules! array_entries {
     )*};
 }
 
+crate::cteval!(pure: js_array_m_toSorted1);
 array_entries! {
     js_array_m_forEach1 / js_array_b_forEach1 = b"forEach", recv(a) => {
         let cb = js_validate_array_callback(a);

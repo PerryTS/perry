@@ -225,6 +225,7 @@ fn concat_string_part(
     })
 }
 
+crate::cteval!(pure);
 /// SSO-aware pairwise `a + b` for two operands the codegen believes are
 /// strings. Both operands arrive NaN-boxed so an SSO operand stays inline, and
 /// the result is NaN-boxed too — SSO when the total fits five ASCII bytes, a

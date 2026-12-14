@@ -751,16 +751,6 @@ fn read_copy(g: &Gen<'_>, recv: NodeId, idx: NodeId) -> Option<bool> {
 /// (`read_copy`; reads that are no copies of one another may share an
 /// offset: in `a[i][0]` both start at `a`), else `None`.
 fn read_verdicts(g: &Gen<'_>) -> std::collections::BTreeMap<(u32, u32), Option<bool>> {
-    let mut insts: Vec<std::collections::HashMap<NodeId, NodeId>> = Vec::new();
-    for inst in 0..g.m.sum.insts.len() as u32 {
-        let mut map = std::collections::HashMap::new();
-        g.m.inst_copies(inst, |orig, copy| {
-            map.insert(orig, copy);
-        });
-        if !map.is_empty() {
-            insts.push(map);
-        }
-    }
     let mut proven: crate::pts::FxHashSet<(u32, u32)> = Default::default();
     for site in &g.element_sites {
         if site.op == crate::derive::ElementOp::Read
@@ -770,23 +760,58 @@ fn read_verdicts(g: &Gen<'_>) -> std::collections::BTreeMap<(u32, u32), Option<b
             proven.insert((site.module, site.byte_offset));
         }
     }
+    let kept = |site: &&ElementSite| {
+        site.op == crate::derive::ElementOp::Read
+            && proven.contains(&(site.module, site.byte_offset))
+    };
+    // The copies each summary instance made of the nodes these reads name,
+    // in instance order: (instance, copy) per node. Within one instance a
+    // later copy of a node replaces an earlier one.
+    let mut want: crate::pts::FxHashSet<NodeId> = Default::default();
+    for site in g.element_sites.iter().filter(kept) {
+        want.insert(site.recv);
+        want.insert(site.idx);
+    }
+    let mut copies: crate::pts::FxHashMap<NodeId, Vec<(u32, NodeId)>> = Default::default();
+    for inst in 0..g.m.sum.insts.len() as u32 {
+        g.m.inst_copies(inst, |orig, copy| {
+            if want.contains(&orig) {
+                let v = copies.entry(orig).or_default();
+                match v.last_mut() {
+                    Some(last) if last.0 == inst => last.1 = copy,
+                    _ => v.push((inst, copy)),
+                }
+            }
+        });
+    }
+    let none: Vec<(u32, NodeId)> = Vec::new();
     let mut out: std::collections::BTreeMap<(u32, u32), Option<bool>> = Default::default();
-    for site in &g.element_sites {
-        if site.op != crate::derive::ElementOp::Read
-            || !proven.contains(&(site.module, site.byte_offset))
-        {
-            continue;
-        }
+    for site in g.element_sites.iter().filter(kept) {
         let mut v = match g.in_bounds.reads.contains(&(site.recv, site.idx)) {
             true => read_copy(g, site.recv, site.idx),
             false => None,
         };
-        for map in &insts {
-            if !map.contains_key(&site.recv) && !map.contains_key(&site.idx) {
-                continue;
-            }
-            let recv = map.get(&site.recv).copied().unwrap_or(site.recv);
-            let idx = map.get(&site.idx).copied().unwrap_or(site.idx);
+        // Each instance that copied the receiver or the index reads its
+        // copies (the original where it copied only the other).
+        let rs = copies.get(&site.recv).unwrap_or(&none);
+        let is = copies.get(&site.idx).unwrap_or(&none);
+        let (mut i, mut j) = (0, 0);
+        while i < rs.len() || j < is.len() {
+            let ri = rs.get(i).map_or(u32::MAX, |x| x.0);
+            let ii = is.get(j).map_or(u32::MAX, |x| x.0);
+            let inst = ri.min(ii);
+            let recv = if ri == inst {
+                i += 1;
+                rs[i - 1].1
+            } else {
+                site.recv
+            };
+            let idx = if ii == inst {
+                j += 1;
+                is[j - 1].1
+            } else {
+                site.idx
+            };
             v = match (v, read_copy(g, recv, idx)) {
                 (Some(a), Some(b)) => Some(a && b),
                 _ => None,

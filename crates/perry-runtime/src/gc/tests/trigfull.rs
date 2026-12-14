@@ -620,6 +620,143 @@ fn a_minor_inside_an_open_full_leaves_weak_names_to_the_shading_lookup() {
     .expect("the fixture thread")
 }
 
+/// SEEDLINK S1, gc condition 3: the shading rule for a lookup while the full
+/// marks (`AtomTable::lookup_hidden`) applies to image storage unchanged: a
+/// name only the image-stored table holds, looked up after the snapshot, is
+/// shaded and survives the sweep. Returns whether it survived.
+fn weak_name_in_image_storage_looked_up_while_marking(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> bool {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let (_, _, len) = crate::string::test_atom_storage();
+        crate::string::test_move_atoms_to_image_storage(crate::codegen_abi::atom_slot_capacity(
+            len + 64,
+        ));
+        let text = b"zz_image_weak_while_marking";
+        let name = crate::string::property_atom_from_bytes(text) as usize;
+        open_budgeted_full_past_snapshot();
+        assert!(!is_marked(name), "premise: only the index holds the name");
+        assert!(crate::string::test_atom_storage().0, "premise: image storage");
+        crate::string::sabotage_image_storage(sabotage);
+        assert_eq!(crate::string::property_atom_from_bytes(text) as usize, name);
+        crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        heap_objects().contains(&name)
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
+#[test]
+fn a_name_in_image_storage_looked_up_while_marking_is_shaded() {
+    assert!(
+        weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::None
+        ),
+        "the sweep freed a name looked up while the full marked"
+    );
+}
+
+/// Twin: a lookup that does not shade lets the sweep free the name it returned.
+#[test]
+fn sabotaged_unshaded_lookup_in_image_storage_loses_the_name() {
+    assert!(
+        !weak_name_in_image_storage_looked_up_while_marking(
+            crate::string::ImageStorageSabotage::HiddenLookupSkipsShade
+        ),
+        "the twin must go red: an unshaded name is swept"
+    );
+}
+
+/// SEEDLINK S1, gc condition 4: program run-time atoms past the image's
+/// capacity (the archive bound) move the table from image to heap storage,
+/// here while a sliced full is open: every name, the ones in the image before
+/// the growth and the ones after, is found during and after the cycle, and
+/// survives it. Returns (moved to the heap, names found while marking, names
+/// found and live after the cycle).
+fn image_storage_grows_inside_an_open_full(
+    sabotage: crate::string::ImageStorageSabotage,
+) -> (bool, bool, bool) {
+    std::thread::spawn(move || unsafe {
+        let _copying = CopyingNurseryTestGuard::new(1);
+        let _triggers = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+        let _scan = ConservativeScanDisabledGuard::new();
+        reset_global_roots();
+        let _roots = ShadowAndGlobalRootResetGuard;
+        promote_young_space_for_tests();
+        let (_, _, len) = crate::string::test_atom_storage();
+        let capacity = crate::codegen_abi::atom_slot_capacity(len + 8);
+        crate::string::test_move_atoms_to_image_storage(capacity);
+        let texts: Vec<Vec<u8>> = (0..capacity / 2 + 64)
+            .map(|i| format!("zz_grow_{i}").into_bytes())
+            .collect();
+        // Interned into the image before the full opens: weak, then looked up.
+        let early: Vec<usize> = texts[..4]
+            .iter()
+            .map(|t| crate::string::property_atom_from_bytes(t) as usize)
+            .collect();
+        open_budgeted_full_past_snapshot();
+        crate::string::sabotage_image_storage(sabotage);
+        let mut names = early.clone();
+        for t in &texts[4..] {
+            names.push(crate::string::property_atom_from_bytes(t) as usize);
+        }
+        crate::string::sabotage_image_storage(crate::string::ImageStorageSabotage::None);
+        let (image, grown, _) = crate::string::test_atom_storage();
+        let moved = !image && grown > capacity;
+        let found_marking = texts
+            .iter()
+            .zip(&names)
+            .all(|(t, &n)| crate::string::property_atom_from_bytes(t) as usize == n);
+        for _ in 0..1_000_000 {
+            if !gc_budgeted_cycle_active() {
+                break;
+            }
+            budgeted_step();
+        }
+        assert!(!gc_budgeted_cycle_active(), "the full completes");
+        let live = heap_objects();
+        let found_after = texts.iter().zip(&names).all(|(t, &n)| {
+            let hash = crate::object::key_bytes_hash(t.as_ptr(), t.len());
+            live.contains(&n) && crate::string::atom_lookup(t, hash) == Some(n as *const _)
+        });
+        (moved, found_marking, found_after)
+    })
+    .join()
+    .expect("the fixture thread")
+}
+
+#[test]
+fn image_atom_storage_grows_to_the_heap_inside_an_open_full() {
+    let (moved, found_marking, found_after) =
+        image_storage_grows_inside_an_open_full(crate::string::ImageStorageSabotage::None);
+    assert!(moved, "past its capacity the table moves from image to heap storage");
+    assert!(found_marking, "every name is found while the full marks");
+    assert!(found_after, "every name is found and live after the cycle");
+}
+
+/// Twin: growth that drops the image's entries loses the names it held.
+#[test]
+fn sabotaged_growth_dropping_image_entries_loses_names() {
+    let (moved, found_marking, _) = image_storage_grows_inside_an_open_full(
+        crate::string::ImageStorageSabotage::GrowthDropsImageEntries,
+    );
+    assert!(moved, "premise: the table grew");
+    assert!(!found_marking, "the twin must go red: names held in the image are lost");
+}
+
 #[test]
 fn a_container_born_in_the_open_full_is_judged_by_the_minor_and_kept_once_old() {
     let r = minor_inside_open_full(InCycleSabotage { born_in_cycle: true, ..Default::default() });

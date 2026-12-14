@@ -586,11 +586,13 @@ fn lower_inline(
 }
 
 /// The `charCodeAt` cursor of a receiver that is a parameter the function
-/// never rebinds, allocated (zeroed at entry) on its first read. Every read
-/// through it names the one string that parameter holds for the whole
-/// invocation, so the cursor's offsets stay valid even when a collection
-/// moves the string. A boxed parameter (captured, or mapped by a sloppy
-/// `arguments`) can change without a visible write, so it has none.
+/// never rebinds, or a local one `Let` binds and nothing else writes
+/// (`collectors::utf16_cursor_bindings`), allocated (zeroed at entry) on its
+/// first read. Every read through it names the one string that binding holds
+/// (for a local: since its `Let` last ran, which restarts the cursor,
+/// [`reset_utf16_cursor`]), so the cursor's offsets stay valid even when a
+/// collection moves the string. A boxed binding (captured, or mapped by a
+/// sloppy `arguments`) can change without a visible write, so it has none.
 fn utf16_cursor(ctx: &mut FnCtx<'_>, object: &Expr) -> Option<String> {
     let Expr::LocalGet(id) = object else {
         return None;
@@ -604,6 +606,26 @@ fn utf16_cursor(ctx: &mut FnCtx<'_>, object: &Expr) -> Option<String> {
     let slot = ctx.func.alloca_entry_zeroed("[3 x i32]");
     ctx.utf16_cursors.insert(*id, Some(slot.clone()));
     Some(slot)
+}
+
+/// A cursor local's `Let` binds a new string each time it runs (a loop body's
+/// `const`): its cursor starts over there. The slot is made here, before any
+/// read, so a read in a later iteration never sees the previous string's
+/// offsets.
+pub(crate) fn reset_utf16_cursor(ctx: &mut FnCtx<'_>, id: u32) {
+    if ctx.boxed_vars.contains(&id) {
+        return;
+    }
+    let slot = match ctx.utf16_cursors.get(&id) {
+        None => return,
+        Some(Some(slot)) => slot.clone(),
+        Some(None) => {
+            let slot = ctx.func.alloca_entry_zeroed("[3 x i32]");
+            ctx.utf16_cursors.insert(id, Some(slot.clone()));
+            slot
+        }
+    };
+    ctx.block().store("[3 x i32]", "zeroinitializer", &slot);
 }
 
 #[cfg(test)]

@@ -239,6 +239,24 @@ pub extern "C" fn js_reflect_set(target: f64, key: f64, value: f64, receiver: f6
     js_reflect_set_with_explicit_receiver(target, key, value, receiver)
 }
 
+/// `Reflect.set(target, "__proto__", value, receiver?)` whose key is the
+/// literal (DECISIONS 217, `perry_hir::proto_key`): the setter runs as in
+/// Node; the guard of a computed key does not apply.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_reflect_set_literal_key(
+    target: f64,
+    key: f64,
+    value: f64,
+    receiver: f64,
+) -> f64 {
+    let receiver = if receiver.to_bits() == crate::value::TAG_UNDEFINED {
+        target
+    } else {
+        receiver
+    };
+    reflect_set(target, key, value, receiver, false)
+}
+
 /// `Reflect.set` for runtime and embedder bindings whose receiver is already
 /// explicit: an `undefined` receiver stays undefined.
 pub fn js_reflect_set_with_explicit_receiver(
@@ -247,6 +265,10 @@ pub fn js_reflect_set_with_explicit_receiver(
     value: f64,
     receiver: f64,
 ) -> f64 {
+    reflect_set(target, key, value, receiver, true)
+}
+
+fn reflect_set(target: f64, key: f64, value: f64, receiver: f64, checked: bool) -> f64 {
     #[cfg(feature = "native-host-objects")]
     if let Some(value) = crate::object::host_mutation::set(target, key, value, receiver) {
         return value;
@@ -270,6 +292,10 @@ pub fn js_reflect_set_with_explicit_receiver(
     let property_key = property_key_handle.get_nanbox_f64();
     let value = value_handle.get_nanbox_f64();
     let receiver = receiver_handle.get_nanbox_f64();
+    // DECISIONS 217: `Reflect.set` is a [[Set]] with a runtime key.
+    if checked {
+        crate::proto_key_guard::armed_check(property_key, "Reflect.set with the key \"__proto__\"");
+    }
     set_resolved(target, property_key, value, receiver)
 }
 

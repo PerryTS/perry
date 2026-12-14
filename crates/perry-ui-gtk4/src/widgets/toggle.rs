@@ -33,11 +33,10 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 
 /// Set the on/off state of an existing toggle widget.
 pub fn set_state(handle: i64, on: i64) {
-    TOGGLE_CHECKS.with(|checks| {
-        if let Some(check) = checks.borrow().get(&handle) {
-            check.set_active(on != 0);
-        }
-    });
+    // `set_active` runs the change callback, which can reach `TOGGLE_CHECKS` again.
+    if let Some(check) = check_button(handle) {
+        check.set_active(on != 0);
+    }
 }
 
 /// The CheckButton inside a Toggle's container.

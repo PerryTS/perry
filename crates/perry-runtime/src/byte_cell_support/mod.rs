@@ -720,7 +720,7 @@ pub(crate) fn throw_bigint_number_mix() -> ! {
     // compiled bundle's stackless "Cannot mix BigInt" error can be traced to
     // its JS frame (same diagnostic hook as dynamic_arith's mixed-operand
     // gate; used to root-cause #6649).
-    if std::env::var_os("PERRY_BIGINT_MIX_DIAG").is_some() {
+    if cfg!(perry_diagnostics) && std::env::var_os("PERRY_BIGINT_MIX_DIAG").is_some() {
         eprintln!("[bigint-mix-diag] typedarray mix gate");
         eprintln!("{}", std::backtrace::Backtrace::force_capture());
     }

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::ffi::CString;
 
 use crate::tree;
+use perry_ui::binding::{is_truthy, label_text};
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
@@ -83,41 +84,6 @@ pub(crate) fn scan_state_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-fn is_nanboxed_string(value: f64) -> bool {
-    let bits = value.to_bits();
-    (bits >> 48) == 0x7FFF
-}
-
-fn extract_nanboxed_string(value: f64) -> String {
-    let ptr = unsafe { js_nanbox_get_pointer(value) } as *const u8;
-    unsafe { str_from_header(ptr) }.to_string()
-}
-
-fn format_value(value: f64) -> String {
-    if is_nanboxed_string(value) {
-        extract_nanboxed_string(value)
-    } else if value.fract() == 0.0 && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        format!("{}", value)
-    }
-}
-
-fn is_truthy_f64(value: f64) -> bool {
-    let bits = value.to_bits();
-    const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
-    const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
-    const TAG_NULL: u64 = 0x7FFC_0000_0000_0002;
-
-    if bits == TAG_FALSE || bits == TAG_UNDEFINED || bits == TAG_NULL {
-        return false;
-    }
-    if value == 0.0 || value.is_nan() {
-        return false;
-    }
-    true
-}
-
 fn set_node_text(handle: i64, text: &str) {
     if let Ok(cstr) = CString::new(text) {
         tree::with_node_mut(handle, |node| {
@@ -133,7 +99,7 @@ fn rebuild_multi_text(parts: &[TextPart]) -> String {
             TextPart::Literal(s) => result.push_str(s),
             TextPart::StateRef(state_handle) => {
                 let val = state_get(*state_handle);
-                result.push_str(&format_value(val));
+                result.push_str(&label_text(val));
             }
         }
     }
@@ -180,7 +146,7 @@ pub fn state_set(handle: i64, value: f64) {
         }
     });
 
-    let formatted = format_value(value);
+    let formatted = label_text(value);
 
     TEXT_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
@@ -219,7 +185,7 @@ pub fn state_set(handle: i64, value: f64) {
     TOGGLE_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
             for binding in bindings {
-                let on = value != 0.0 && !value.is_nan();
+                let on = is_truthy(value);
                 tree::with_node_mut(binding.toggle_handle, |node| {
                     node.toggle_on = on;
                 });
@@ -229,7 +195,7 @@ pub fn state_set(handle: i64, value: f64) {
 
     VISIBILITY_BINDINGS.with(|b| {
         if let Some(bindings) = b.borrow().get(&handle) {
-            let truthy = is_truthy_f64(value);
+            let truthy = is_truthy(value);
             for binding in bindings {
                 tree::set_hidden(binding.show_handle, !truthy);
                 if binding.hide_handle != 0 {
@@ -350,7 +316,7 @@ pub fn bind_visibility(state_handle: i64, show_handle: i64, hide_handle: i64) {
             });
     });
     let value = state_get(state_handle);
-    let truthy = is_truthy_f64(value);
+    let truthy = is_truthy(value);
     tree::set_hidden(show_handle, !truthy);
     if hide_handle != 0 {
         tree::set_hidden(hide_handle, truthy);

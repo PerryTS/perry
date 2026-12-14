@@ -24,7 +24,7 @@ use super::{
     TrustedBoxCapturePtr,
 };
 
-mod facts_const_number;
+pub(super) mod facts_const_number;
 #[cfg(test)]
 mod postfix_update_root_tests;
 

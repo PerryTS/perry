@@ -29,6 +29,7 @@ pub use set_cells::*;
 mod realm_cells;
 pub use realm_cells::*;
 pub mod layouts;
+pub mod facts;
 pub use layouts::*;
 pub mod realm_header;
 pub mod realm_phase;

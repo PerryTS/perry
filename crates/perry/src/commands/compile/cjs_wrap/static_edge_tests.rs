@@ -74,6 +74,37 @@ fn an_es_module_target_is_not_an_edge() {
     );
 }
 
+/// #15749: an unconditional `require()` of an ES module still evaluates it at
+/// the call. Its import is the deferred `_lazyreq_N` binding, never an adopted
+/// alias import that would make the target Eager.
+#[test]
+fn an_unconditional_require_of_an_es_module_is_deferred_to_the_call() {
+    let source = wrapped(
+        "console.log('before');\nconst ns = require('./esm.mjs');\nconsole.log(ns.value);\n",
+    );
+    assert!(source.contains("import _lazyreq_0 from "), "{source}");
+    assert!(!source.contains("import ns from "), "{source}");
+    assert!(
+        source.contains("const ns = require('./esm.mjs');"),
+        "{source}"
+    );
+    assert!(source.contains("__perry_cjs_require_deferred("), "{source}");
+}
+
+#[test]
+fn an_unconditional_require_of_an_absolute_es_module_path_is_deferred() {
+    let dir = tempfile::tempdir().unwrap();
+    let esm = dir.path().join("esm.mjs");
+    std::fs::write(&esm, "export const value = 1;").unwrap();
+    let source = format!(
+        "console.log('before');\nconst ns = require({:?});\nconsole.log(ns.value);\n",
+        esm.to_str().unwrap()
+    );
+    let wrapped = wrap_commonjs(&source, &dir.path().join("entry.cjs"));
+    assert!(wrapped.contains("import _lazyreq_0 from "), "{wrapped}");
+    assert!(!wrapped.contains("import ns from "), "{wrapped}");
+}
+
 #[test]
 fn an_adopted_alias_declaration_becomes_its_edge_statement() {
     // The alias binding is the hoisted import; the target still evaluates
@@ -117,7 +148,7 @@ fn an_open_edge_links_each_record_once() {
     // CJL2: in a program that is not closed the link flag says the edge
     // linked the record it found, one byte test per call after the first.
     // A module that cannot require by a computed path pushes without a scan;
-    // its reload is its own loader (`createRequire(filename)`) with the
+    // its reload is the program's one loader (`loader()`), called with the
     // literal path (the new record's parent, the facts' path node), and it
     // links the new record through the scan.
     let source = wrapped("const x = require('./x.cjs');\nmodule.exports = x.value;\n");
@@ -134,7 +165,7 @@ fn an_open_edge_links_each_record_once() {
         "{source}"
     );
     assert!(
-        source.contains("const required = __perry_cjs_reload("),
+        source.contains("__perry_cjs_set_pending(__perry_cjs_record);\n            let required;\n            try { required = __perry_cjs_loader()("),
         "{source}"
     );
     // A module that can require by a computed path scans on its first link

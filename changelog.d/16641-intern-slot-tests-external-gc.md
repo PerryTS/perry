@@ -1,0 +1,1 @@
+- Runtime tests: the intern image-slot tests state the claim result for builds whose slot rows are not table entries (native-host-objects / external-gc) (#16641).

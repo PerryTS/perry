@@ -32,7 +32,7 @@ mod namespace_lookup;
 pub(crate) use buffer_statics::{
     buffer_static_call, folded_static as buffer_folded_static, BufferStatic,
 };
-pub(crate) use builtin_resolver::builtin_resolver_result;
+pub(crate) use builtin_resolver::{builtin_resolver_result, cjs_default_module_tok};
 mod namespace_members;
 mod native_parent_realm;
 mod native_protocol;
@@ -128,6 +128,8 @@ pub(crate) use intrinsic::receivers::{
 pub(crate) use intrinsic::writes::intrinsic_miss_on;
 pub use intrinsic::writes::intrinsic_written;
 use intrinsic::writes::{intrinsic_miss, intrinsic_unwritten};
+#[cfg(test)]
+pub(crate) use loads::declared_any;
 pub use loads::*;
 pub(crate) use members::realm_parent_constructor;
 pub use members::Family;
@@ -151,7 +153,9 @@ use namespace_calls::statics::{ns_method, ns_method_inner};
 pub(crate) use namespace_calls::statics::{
     process_emit, process_emitter_call, process_listener_registered,
 };
-use namespace_lookup::{builtin_module_names, node_module, same_builtin, vm_member};
+use namespace_lookup::{
+    builtin_module_names, builtin_module_names_of, node_module, same_builtin, vm_member,
+};
 pub(crate) use namespace_lookup::{
     builtin_module_tok, node_module_ns, ns_by_name, ns_parent, NATIVE_ERRORS, TYPED_ARRAYS,
 };

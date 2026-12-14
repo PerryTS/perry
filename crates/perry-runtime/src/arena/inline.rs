@@ -67,6 +67,7 @@ pub(crate) unsafe fn prove_inline_arena_state(state: *const InlineArenaState) ->
     !(*state).data.is_null()
 }
 
+crate::cteval!(pure);
 /// Slow path for inline bump alloc. Called from emitted IR when the
 /// fast-path bump check fails (would overflow the current block).
 ///
@@ -94,6 +95,7 @@ pub extern "C" fn js_inline_arena_slow_alloc(
     js_inline_arena_slow_alloc_body(state, size, align)
 }
 
+crate::cteval!(pure);
 /// x86-64 Linux: an allocation slow path JS calls directly, entered through a
 /// shim that hands its caller's frame to the collections it can run
 /// (`gc::roots::walk_origin`). Allocation runs no JS, which is what lets it

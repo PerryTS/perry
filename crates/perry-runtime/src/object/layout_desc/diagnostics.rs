@@ -32,7 +32,8 @@ pub(crate) fn family_diag_init() {
     extern "C" fn report() {
         family_diag_report();
     }
-    if std::env::var_os("PERRY_FAMILY_DIAG").is_some()
+    if cfg!(perry_diagnostics)
+        && std::env::var_os("PERRY_FAMILY_DIAG").is_some()
         && !ON.swap(true, std::sync::atomic::Ordering::Relaxed)
     {
         RUN_DIAG_ON.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -56,7 +57,8 @@ pub(crate) fn family_diag_pairs_on() -> bool {
     per_test_global! {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     }
-    *ON.get_or_init(|| std::env::var("PERRY_FAMILY_DIAG").as_deref() == Ok("2"))
+    cfg!(perry_diagnostics)
+        && *ON.get_or_init(|| std::env::var("PERRY_FAMILY_DIAG").as_deref() == Ok("2"))
 }
 
 pub(super) static OUT_OF_ORDER_PAIRS: std::sync::Mutex<
@@ -135,7 +137,7 @@ pub(super) fn family_diag_report() {
             }
         }
     }
-    if std::env::var_os("PERRY_FAMILY_DIAG").is_some() {
+    if cfg!(perry_diagnostics) && std::env::var_os("PERRY_FAMILY_DIAG").is_some() {
         family_diag_other_report();
         eprintln!(
             "PERRY_FAMILY_DIAG births={} variant_births={} dirty={} seen={} fills={} out_of_order={} other={} overflow_installs={} declined={}",
@@ -187,7 +189,7 @@ pub(crate) fn family_diag_on() -> bool {
     per_test_global! {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     }
-    *ON.get_or_init(|| std::env::var_os("PERRY_FAMILY_DIAG").is_some())
+    cfg!(perry_diagnostics) && *ON.get_or_init(|| std::env::var_os("PERRY_FAMILY_DIAG").is_some())
 }
 
 #[inline(always)]

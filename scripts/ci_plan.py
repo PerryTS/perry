@@ -81,6 +81,9 @@ JOBS: dict[str, tuple[str, ...]] = {
     "cargo_test_perry": ("full",),
     "gap_suite": ("pr", "sweep", "full"),
     "wasi_execution": ("pr", "sweep", "full"),
+    # tests/web-runtime/ in real browsers, on wasi-execution-p1's build. It is not
+    # in the gate's needs, so it reports without blocking.
+    "web_runtime_browser": ("pr", "sweep", "full"),
     # The GC call-effects sidecars of freshly built runtime archives, the
     # analyzer's rule checks and the pinned facts (scripts/gc_call_effects):
     # Linux reuses gap-suite-build's archives; macOS aarch64 and Windows

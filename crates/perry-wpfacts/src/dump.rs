@@ -264,11 +264,8 @@ pub fn dump_text(pf: &ProgramFacts) -> String {
     if let Some(n) = pf.activation_missed {
         out.push_str(&format!("# activation-missed={n}\n"));
     }
-    if pf.activation_rounds > 1 || pf.missed_abandoned > 0 {
-        out.push_str(&format!(
-            "# activation-rounds={} missed-abandoned={}\n",
-            pf.activation_rounds, pf.missed_abandoned
-        ));
+    if pf.activation_rounds > 1 {
+        out.push_str(&format!("# activation-rounds={}\n", pf.activation_rounds));
     }
     out.push_str(&format!("# top_calls {}\n", s.top_calls));
     out.push_str(&format!(
@@ -685,7 +682,7 @@ pub(crate) fn solver_state(m: &crate::model::Model) -> String {
             out,
             "node {i} prim={} dropped={} pts={:?}",
             n.prim,
-            n.dropped,
+            n.dropped(),
             n.pts.to_sorted()
         )
         .unwrap();

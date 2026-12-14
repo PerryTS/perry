@@ -18,7 +18,7 @@ pub(crate) use driver::build_optimized_libs;
 pub(crate) use features::{
     auto_optimized_cross_features, gc_collector_diagnostics_requested, gc_diagnostics_requested,
     gc_instruments_requested, gc_trace_requested, hot_diag_requested,
-    instrumented_variant_requested, variant_archive_name,
+    instrumented_variant_requested, links_perf_hooks, variant_archive_name,
 };
 pub(crate) use wrapper_libs::links_better_sqlite3;
 
@@ -26,6 +26,191 @@ pub(crate) use paths::android_global_dynamic_tls_rustflag;
 
 #[cfg(test)]
 mod tests;
+
+// The `perry/ui` names the closed-DOM proof admits. Each lowers to a DOM import
+// or a runtime binding that reaches no JSON parser and no pattern compiler.
+#[cfg(feature = "target-wasi")]
+const WEB_DOM_CONSTRUCTORS: &[&str] = &[
+    "App",
+    "VStack",
+    "HStack",
+    "Text",
+    "Button",
+    "State",
+    "Spacer",
+    "Divider",
+    "Toggle",
+    "Slider",
+    "TextField",
+    "Picker",
+    "ProgressView",
+    "Section",
+    "ZStack",
+    "ScrollView",
+    "SecureField",
+    "TextArea",
+    "ImageSymbol",
+];
+#[cfg(feature = "target-wasi")]
+const WEB_DOM_FUNCTIONS: &[&str] = &[
+    "stateOnChange",
+    "stateBindTextNumeric",
+    "stateBindTextfield",
+    "stateBindVisibility",
+    "textSetString",
+    "textSetColor",
+    "textSetFontFamily",
+    "textSetFontSize",
+    "textSetFontWeight",
+    "widgetAddChild",
+    "widgetSetBackgroundColor",
+    "widgetSetBorderColor",
+    "widgetSetBorderWidth",
+    "setCornerRadius",
+    "setPadding",
+    "widgetSetEdgeInsets",
+    "widgetSetEnabled",
+    "widgetSetHidden",
+    "widgetSetMaxWidth",
+    "widgetSetOpacity",
+    "widgetSetShadow",
+    "widgetSetTooltip",
+    "pickerAddItem",
+    "scrollviewSetChild",
+    "scrollViewSetChild",
+    "widgetSetWidth",
+    "widgetSetHeight",
+    "widgetSetBackgroundGradient",
+    "buttonSetBordered",
+    "textSetDecoration",
+];
+
+/// A closed DOM program can only render values and invoke its own callbacks.
+/// An import check alone misses computed reads and calls inside those callbacks.
+#[cfg(feature = "target-wasi")]
+pub(super) fn web_dom_is_closed(ctx: &CompilationContext) -> bool {
+    use perry_hir::{BinaryOp, Expr, ImportSpecifier, Module, ModuleKind, Stmt};
+
+    fn body(module: &Module, stmts: &[Stmt], depth: usize) -> bool {
+        stmts.iter().all(|stmt| match stmt {
+            Stmt::Let { init: Some(e), .. } | Stmt::Expr(e) | Stmt::Return(Some(e), _) => {
+                closed(module, e, depth)
+            }
+            _ => false,
+        })
+    }
+
+    fn closed(module: &Module, expr: &Expr, depth: usize) -> bool {
+        let Some(next) = depth.checked_sub(1) else {
+            return false;
+        };
+        let child = |e: &Expr| closed(module, e, next);
+        match expr {
+            Expr::String(_)
+            | Expr::Integer(_)
+            | Expr::Number(_)
+            | Expr::Bool(_)
+            | Expr::LocalGet(_) => true,
+            Expr::Array(items, _) => items.iter().all(child),
+            // Coercion runs only the closed program's own methods.
+            Expr::TemplateStringCoerce(operand) => child(operand),
+            Expr::Binary {
+                op: BinaryOp::Add | BinaryOp::Sub,
+                left,
+                right,
+                ..
+            } => child(left) && child(right),
+            Expr::New {
+                class_name, args, ..
+            } => {
+                module.classes.iter().any(|class| class.name == *class_name)
+                    && args.iter().all(child)
+            }
+            Expr::NativeMethodCall {
+                module,
+                object,
+                method,
+                args,
+                ..
+            } => {
+                module == "perry/ui"
+                    && match object {
+                        None => {
+                            WEB_DOM_CONSTRUCTORS.contains(&method.as_str())
+                                || WEB_DOM_FUNCTIONS.contains(&method.as_str())
+                        }
+                        Some(receiver) => {
+                            matches!(method.as_str(), "value" | "set") && child(receiver)
+                        }
+                    }
+                    && args.iter().all(child)
+            }
+            Expr::Closure {
+                params,
+                body: stmts,
+                is_async: false,
+                is_generator: false,
+                ..
+            } => {
+                params
+                    .iter()
+                    .all(|p| p.default.is_none() && p.decorators.is_empty())
+                    && body(module, stmts, next)
+            }
+            // Reactive Text lowers to an IIFE that subscribes a second closure.
+            Expr::Call { callee, args, .. } => {
+                matches!(callee.as_ref(), Expr::Closure { .. })
+                    && child(callee)
+                    && args.iter().all(child)
+            }
+            _ => false,
+        }
+    }
+
+    if ctx.native_modules.len() != 1
+        || !ctx.js_modules.is_empty()
+        || !ctx.native_libraries.is_empty()
+        || !ctx.native_module_imports.is_empty()
+        || ctx.has_build_time_execution
+        || ctx.global_object_escapes
+        || !ctx.reached_by_run_time_key.is_empty()
+        || ctx.uses_regex
+        // P1 accepts extra objects outside the module graph. A map request
+        // only observes the link and cannot add another producer.
+        || !super::link::link_pad_args().is_empty()
+        || super::link::extra_link_args()
+            .iter()
+            .any(|arg| !arg.starts_with("-Map="))
+    {
+        return false;
+    }
+    let module = ctx.native_modules.values().next().unwrap();
+    !module.imports.is_empty()
+        && module.imports.iter().all(|import| {
+            import.source == "perry/ui"
+                && import.is_native
+                && import.module_kind == ModuleKind::NativeRust
+                && !import.is_dynamic
+                && !import.is_deferred
+                && !import.is_dynamic_target
+                && !import.is_deferred_require
+                && !import.specifiers.is_empty()
+                && import.specifiers.iter().all(|s| {
+                    matches!(s, ImportSpecifier::Named { imported, .. }
+                        if WEB_DOM_CONSTRUCTORS.contains(&imported.as_str())
+                            || WEB_DOM_FUNCTIONS.contains(&imported.as_str()))
+                })
+        })
+        && module.functions.is_empty()
+        && module.extern_funcs.is_empty()
+        && module.globals.is_empty()
+        && module.exports.is_empty()
+        && module.widgets.is_empty()
+        && module.enums.is_empty()
+        && module.classes.iter().all(|class| class.is_literal_shape())
+        && !module.init.is_empty()
+        && body(module, &module.init, 64)
+}
 
 pub struct OptimizedLibs {
     /// The prebuilt wrapper archives (#466 Phase 4), one per well-known native

@@ -307,6 +307,8 @@ unsafe fn stamp(
     }
     if !crate::arena::pointer_in_nursery(obj as usize) {
         note_old_carrier(target, (*t).keys);
+        // As the funnel: a program image cell on this record is remembered.
+        crate::gc::image_cells::note_program_cell_restamped(obj as usize);
     }
     crate::object::shapes::store_kind::check_store_facts(obj);
 }

@@ -1,0 +1,1 @@
+- tls: `checkServerIdentity` refuses the peer on any truthy result (an Error subclass, a string, `true`, an object), as node does, before any data is sent; tls.connect honours `rejectUnauthorized: false` for it, and a throw from the callback is raised uncaught.

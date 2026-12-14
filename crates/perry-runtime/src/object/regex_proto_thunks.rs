@@ -383,7 +383,22 @@ pub(crate) fn is_intrinsic_regexp_constructor(value: f64) -> bool {
 /// feature is on; the fallback no-op (for builds without an engine) is installed
 /// by the caller.
 pub(crate) fn install_regex_proto_methods(proto_obj: *mut ObjectHeader) {
-    use super::global_this::install_proto_method as ipm;
+    use super::runtime_layouts::regexp_proto_pos as rp;
+    // R-DECL-FILL: on its declared layout the prototype is filled, not
+    // defined. SAFETY: a live prototype (or null).
+    let fill = unsafe { super::runtime_layouts::decl_fill_of(proto_obj) };
+    let ipm = |proto_obj: *mut ObjectHeader, name: &str, info: *const crate::closure::JsFunctionInfo, arity: u32| {
+        let Some(f) = fill else {
+            return super::global_this::install_proto_method(proto_obj, name, info, arity);
+        };
+        let pos = match name {
+            "exec" => rp::EXEC,
+            "test" => rp::TEST,
+            "compile" => rp::COMPILE,
+            _ => rp::TO_STRING,
+        };
+        super::decl_fill_members::method(f, pos, name, info, arity)
+    };
     #[cfg(feature = "regex-engine")]
     ipm(
         proto_obj,
@@ -422,9 +437,11 @@ pub(crate) fn install_regex_proto_methods(proto_obj: *mut ObjectHeader) {
 fn install_regex_symbol_methods(proto: *mut crate::object::ObjectHeader) {
     use crate::gc::RuntimeHandleScope;
     use crate::value::js_nanbox_pointer;
+    // SAFETY: a live prototype (or null).
+    let fill = unsafe { super::runtime_layouts::decl_fill_of(proto) };
     let scope = RuntimeHandleScope::new();
     let proto = scope.root_raw_mut_ptr(proto);
-    for (symbol, name, info, arity) in [
+    for (i, (symbol, name, info, arity)) in [
         (
             "match",
             "[Symbol.match]",
@@ -455,7 +472,15 @@ fn install_regex_symbol_methods(proto: *mut crate::object::ObjectHeader) {
             crate::fn_info!(#[realm("RegExp.prototype[\"@@replace\"]")] export crate::regex::perex_replace::regexp_thunk, 2; with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
             2,
         ),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some(f) = fill {
+            let pos = super::runtime_layouts::regexp_proto_pos::MATCH + i as u32;
+            super::decl_fill_members::symbol_method(f, pos, name, info, arity);
+            continue;
+        }
         let iteration = RuntimeHandleScope::new();
         let function = iteration.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, 0));
         function.with_mut_ptr(|function| {
@@ -491,52 +516,63 @@ fn install_regex_symbol_methods(proto: *mut crate::object::ObjectHeader) {
 
 /// Install all RegExp.prototype accessor getters.
 pub(crate) fn install_regex_proto_accessors(proto_obj: *mut ObjectHeader) {
-    install_getter(
+    // R-DECL-FILL: on its declared layout each accessor fills the next flag
+    // position, in this order. SAFETY: a live prototype (or null).
+    let fill = unsafe { super::runtime_layouts::decl_fill_of(proto_obj) };
+    let mut pos = super::runtime_layouts::regexp_proto_pos::FLAGS;
+    let mut getter = |proto_obj: *mut ObjectHeader, name: &str, info: *const crate::closure::JsFunctionInfo| {
+        match fill {
+            Some(f) => super::decl_fill_members::getter(f, pos, name, info, super::decl_fill_members::Getter::Ecma),
+            None => install_getter(proto_obj, name, info),
+        }
+        pos += 1;
+    };
+    getter(
         proto_obj,
         "flags",
         crate::fn_info!(#[realm("RegExp.prototype.flags.<get>", effects = { reads(field(this, hasIndices), field(this, global), field(this, ignoreCase), field(this, multiline), field(this, dotAll), field(this, unicode), field(this, unicodeSets), field(this, sticky)); returns(prim(str)) })] export crate::object::regex_proto_thunks::regex_proto_flags_getter, 0; with_name("get flags"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "source",
         crate::fn_info!(#[realm("RegExp.prototype.source.<get>", effects = { returns(prim(str)) })] export crate::object::regex_proto_thunks::regex_proto_source_getter, 0; with_name("get source"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "global",
         crate::fn_info!(#[realm("RegExp.prototype.global.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_global_getter, 0; with_name("get global"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "ignoreCase",
         crate::fn_info!(#[realm("RegExp.prototype.ignoreCase.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_ignore_case_getter, 0; with_name("get ignoreCase"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "multiline",
         crate::fn_info!(#[realm("RegExp.prototype.multiline.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_multiline_getter, 0; with_name("get multiline"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "dotAll",
         crate::fn_info!(#[realm("RegExp.prototype.dotAll.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_dot_all_getter, 0; with_name("get dotAll"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "sticky",
         crate::fn_info!(#[realm("RegExp.prototype.sticky.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_sticky_getter, 0; with_name("get sticky"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "unicode",
         crate::fn_info!(#[realm("RegExp.prototype.unicode.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_unicode_getter, 0; with_name("get unicode"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "unicodeSets",
         crate::fn_info!(#[realm("RegExp.prototype.unicodeSets.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_unicode_sets_getter, 0; with_name("get unicodeSets"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
     );
-    install_getter(
+    getter(
         proto_obj,
         "hasIndices",
         crate::fn_info!(#[realm("RegExp.prototype.hasIndices.<get>", effects = { returns(prim(bool | undefined)) })] export crate::object::regex_proto_thunks::regex_proto_has_indices_getter, 0; with_name("get hasIndices"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),

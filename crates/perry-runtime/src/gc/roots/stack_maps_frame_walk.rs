@@ -91,9 +91,10 @@ crate::perry_thread_local! {
 #[inline(always)]
 fn walk_trace_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *crate::once_init::get_or_init(&ON, || {
-        crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
-    })
+    cfg!(perry_diagnostics)
+        && *crate::once_init::get_or_init(&ON, || {
+            crate::gc::env_flag_enabled("PERRY_GC_STACKMAP_TRACE")
+        })
 }
 
 // One body for every visitor: not generic, so each collector phase's scan

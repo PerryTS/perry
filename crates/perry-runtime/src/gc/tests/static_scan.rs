@@ -37,7 +37,7 @@ static mut STATIC_SCAN_LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
     kind: 0,
     integrity: 0,
     slot_count: FIELDS as u32,
-    layout_id: 0x8000008e,
+    layout_id: crate::object::runtime_layouts::test_layout_word(15),
     rep: 0,
     proto: std::ptr::null(),
     keys: EMPTY_KEYS.as_ptr(),
@@ -48,7 +48,8 @@ static mut STATIC_SCAN_LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
     parent_class_id: 0,
     methods: std::ptr::null(),
     gc_header_word: crate::object::layout_desc::layout_gc_header_word(FIELDS as u32),
-    _tail_pad: [0; 32],
+    chain_image: std::ptr::null(),
+    _tail_pad: [0; crate::object::layout_desc::LAYOUT_DESC_TAIL_PAD],
 };
 
 static DECLARATION: ClassDeclaration = ClassDeclaration {

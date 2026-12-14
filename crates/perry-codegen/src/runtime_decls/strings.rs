@@ -1674,6 +1674,9 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // class_id from the value (ClassRef payload or ObjectHeader.class_id)
     // and wires the (child, parent) edge into CLASS_REGISTRY.
     module.declare_function("js_register_class_parent_dynamic", VOID, &[I32, DOUBLE]);
+    // R-HERITAGE-UNBORN: (class id, global name bytes, length) -> 1 when the
+    // definition needed no read of the global (no realm global yet).
+    module.declare_function("js_class_heritage_unborn_global", I32, &[I32, PTR, I32]);
     // Read back the parent VALUE stashed by `js_register_class_parent_dynamic`
     // at decl time, so `super()` resolves the parent from the module-init scope
     // instead of re-evaluating its extends expression in the constructor scope.

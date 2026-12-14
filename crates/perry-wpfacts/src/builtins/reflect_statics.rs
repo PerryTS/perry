@@ -157,6 +157,8 @@ pub(super) fn value_call(m: &mut Model, ns: BuiltinNs, name: &str, call: CallId)
             let region = m.thrown;
             for (on, what) in [(t, "Reflect.set"), (rv, "Reflect.set receiver")] {
                 let site = m.anon_post_site(what);
+                // DECISIONS 217: the runtime checks the key (`js_reflect_set`).
+                m.stores[site as usize].proto_checked = true;
                 m.cons(
                     on,
                     Cons::Store {

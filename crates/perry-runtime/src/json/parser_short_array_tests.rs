@@ -64,8 +64,9 @@ fn json_short_arrays_preserve_values_and_use_exact_completed_width() {
 
 #[test]
 fn json_short_arrays_allocate_no_intermediate_array() {
-    // Seed the thread's runtime state before the first accounting baseline.
-    let _ = crate::state::state();
+    // Run the agent birth (it allocates the static atoms) before the first
+    // accounting baseline.
+    crate::gc::initialize_runtime_fixture();
     let _suppressed = Suppressed::new();
     for length in 0..=8 {
         let source = format!("[{}]", vec!["17"; length].join(","));

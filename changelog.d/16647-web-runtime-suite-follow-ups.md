@@ -1,0 +1,1 @@
+- The `web-runtime-browser` CI job now runs after a failed wasip1 suite, and a unicode case that does not compile fails only its own tests.

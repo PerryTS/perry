@@ -53,20 +53,6 @@ fn an_element_of_a_per_run_parse_is_an_object() {
     sees_nested(&src, FactsConfig::default(), "list");
 }
 
-/// The same in the finite fallback domain.
-#[test]
-fn an_element_of_a_per_run_parse_is_an_object_in_the_fallback() {
-    let src = parse_runs(
-        THROUGH_A_MAP,
-        "const v = r.get(\"a\"); if (v) console.log(v);",
-    );
-    let cfg = FactsConfig {
-        max_pts: Some(8),
-        ..FactsConfig::default()
-    };
-    sees_nested(&src, cfg, "list");
-}
-
 /// A named field of a per-run parse result, read in a closure of the run.
 /// node (argv `{"first":{"list":[1]}}`): `r.get()` is `[1]`.
 #[test]

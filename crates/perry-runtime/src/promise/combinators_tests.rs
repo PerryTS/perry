@@ -200,8 +200,10 @@ fn promise_all_with_shared_pending_input_resolves_both() {
         assert_eq!((*all_a).state, PromiseState::Pending);
         assert_eq!((*all_b).state, PromiseState::Pending);
 
-        // The shared Promise must own TWO combinator records.
-        let registered = (*owned_state::state_list(shared, owned_state::ALL_STATES)).length / 4;
+        // The shared Promise must own TWO combinator records: the first moved
+        // to the owned-state list when the second took the reaction slot.
+        let registered = (*owned_state::state_list(shared, owned_state::ALL_STATES)).length / 4
+            + super::super::all_slot::holds_pending(shared) as u32;
         assert_eq!(
             registered, 2,
             "expected two Promise.all states keyed on the shared pending promise"
