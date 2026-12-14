@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -97,9 +97,18 @@ def runs_serially(cid: str, text: str, mode: str) -> bool:
     return bool(SERIAL_IMPORT.search(text)) or (mode == "fast" and bool(EXT_ROUTED.search(text)))
 
 
+def auto_optimizes(cid: str, text: str, mode: str) -> bool:
+    # A test-files case routed to an ext wrapper cannot be served by one
+    # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
+    name = cid.rsplit("/", 1)[-1]
+    return mode not in ("web", "web-runtime") and name not in FORCE_NO_AUTO and (
+        mode == "auto" or (bool(EXT_ROUTED.search(text)) and not cid.startswith("node-suite/")))
+
+
 def compiles_ahead(cid: str, text: str, mode: str) -> bool:
-    # A fast-mode auto-optimize compile rebuilds a runtime, which only one case may do at a time.
-    return cid.startswith("node-suite/") or mode != "fast" or not EXT_ROUTED.search(text)
+    # An auto-optimize compile may rebuild a runtime, which only one case may do
+    # at a time; auto mode warms each subject's runtime before the pool starts.
+    return mode != "fast" or not auto_optimizes(cid, text, mode)
 
 
 def compile_budget(name: str, text: str, auto: bool, ext_routed: bool) -> int:
@@ -306,10 +315,7 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
     if name.startswith("test_parity_") or cid.startswith("node-suite/"):
         env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
     ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-runtime")
-    # A test-files case routed to an ext wrapper cannot be served by one
-    # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
-    auto = not web and name not in FORCE_NO_AUTO and (
-        mode == "auto" or (ext_routed and not cid.startswith("node-suite/")))
+    auto = auto_optimizes(cid, text, mode)
     if not auto:
         env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
     flags, target = [], ["--target", mode] if web else []
@@ -656,8 +662,13 @@ def cmd_run(args, root: Path) -> int:
                 chunk = serial[start:start + batch]
                 ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk
                          if compiles_ahead(cid, texts[cid], args.mode)}
-                built = {cid: future.result() for cid, future in ahead.items()}
+                # Every ahead compile settles first, so a failed one strands no work directory.
+                wait(ahead.values())
+                built = {cid: future.result() for cid, future in ahead.items()
+                         if future.exception() is None}
                 try:
+                    for future in ahead.values():
+                        future.result()
                     for cid, path in chunk:
                         record(cid, *run_case(ctx, cid, path, built.pop(cid, None)))
                 finally:
