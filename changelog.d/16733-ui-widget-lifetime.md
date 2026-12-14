@@ -1,0 +1,1 @@
+perry/ui (macOS): widgets created while a `ForEach` or `LazyVStack` row renders are released with the row, so re-renders and `LazyVStack` scrolling or reloads no longer grow memory without bound. Widget handles carry a generation: a released handle reaches nothing and is never handed to a later widget.
