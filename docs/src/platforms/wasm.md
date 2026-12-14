@@ -189,8 +189,8 @@ timer functions work, as in a native build.
 Calling a function the object does not provide throws a `TypeError`, as a native build
 needs every symbol to link; `--target web` stubs it instead. The program can `catch` it,
 and whatever a function of the page throws. A call passes the arguments the program
-writes, whatever the declaration lists. The host never releases a handle, so it keeps its object
-alive as long as the program runs. There is no `bootPerryWasm`:
+writes, whatever the declaration lists. Host objects handed to the program stay alive for the
+page's lifetime: the host never releases a handle. There is no `bootPerryWasm`:
 the host starts itself.
 
 | Value | Perry to page | Page to Perry |

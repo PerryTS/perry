@@ -49,7 +49,9 @@ mod tests {
         }
         assert_eq!(super::parse_alias(&super::alias("a_b")), Some("a_b"));
         let spread = super::declaration_attrs(&super::spread_symbol("bloom_draw_rect"));
-        assert!(spread.unwrap().contains(r#""ffi_spread" "wasm-import-name"="bloom_draw_rect""#));
+        assert!(spread
+            .unwrap()
+            .contains(r#""ffi_spread" "wasm-import-name"="bloom_draw_rect""#));
         assert_eq!(super::declaration_attrs("bloom_draw_rect"), None);
     }
 }
