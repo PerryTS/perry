@@ -724,7 +724,10 @@ pub struct PerryBandDescRowV1 {
     pub _pad: u32,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 20);
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): the prototype a startup descriptor whose
 /// identity is its section position links to.
