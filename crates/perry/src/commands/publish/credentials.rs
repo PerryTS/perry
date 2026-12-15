@@ -31,6 +31,22 @@ pub(super) fn prompt_target(default: Option<&str>) -> String {
     }
 }
 
+/// Whether `target` reads, prompts for, uploads and saves the Apple signing and
+/// App Store Connect credentials. A web publish uses none of them, so the flags
+/// that carry them are dropped rather than uploaded.
+pub(super) fn scope_apple_credentials(args: &mut PublishArgs, target: &str) -> bool {
+    if target == "web" {
+        args.apple_team_id = None;
+        args.apple_identity = None;
+        args.apple_p8_key = None;
+        args.apple_key_id = None;
+        args.apple_issuer_id = None;
+        args.certificate = None;
+        args.provisioning_profile = None;
+    }
+    !matches!(target, "web" | "android")
+}
+
 /// Resolve a credential value using priority: CLI flag → env var → saved config → interactive prompt.
 /// Returns None only if the field is optional and the user skips it.
 pub(super) fn resolve_credential(

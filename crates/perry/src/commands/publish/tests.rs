@@ -4,6 +4,69 @@ use super::*;
 use std::fs;
 use std::path::Path;
 
+fn args_with_apple_flags() -> PublishArgs {
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: PublishArgs,
+    }
+    use clap::Parser;
+    Cli::try_parse_from([
+        "perry",
+        "--apple-team-id",
+        "TEAM",
+        "--apple-identity",
+        "Developer ID Application: Fixture",
+        "--apple-p8-key",
+        "/fixture/AuthKey.p8",
+        "--apple-key-id",
+        "KEY",
+        "--apple-issuer-id",
+        "ISSUER",
+        "--certificate",
+        "/fixture/cert.p12",
+        "--provisioning-profile",
+        "/fixture/app.mobileprovision",
+    ])
+    .unwrap()
+    .args
+}
+
+fn apple_flags(args: &PublishArgs) -> usize {
+    [
+        args.apple_team_id.is_some(),
+        args.apple_identity.is_some(),
+        args.apple_p8_key.is_some(),
+        args.apple_key_id.is_some(),
+        args.apple_issuer_id.is_some(),
+        args.certificate.is_some(),
+        args.provisioning_profile.is_some(),
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count()
+}
+
+#[test]
+fn a_web_publish_uses_and_keeps_no_apple_credential_flag() {
+    let mut args = args_with_apple_flags();
+    assert_eq!(apple_flags(&args), 7);
+    assert!(!scope_apple_credentials(&mut args, "web"));
+    assert_eq!(apple_flags(&args), 0);
+}
+
+#[test]
+fn apple_targets_keep_their_credentials_and_android_is_unchanged() {
+    for target in ["macos", "ios", "visionos", "tvos", "watchos"] {
+        let mut args = args_with_apple_flags();
+        assert!(scope_apple_credentials(&mut args, target), "{target}");
+        assert_eq!(apple_flags(&args), 7, "{target}");
+    }
+    let mut args = args_with_apple_flags();
+    assert!(!scope_apple_credentials(&mut args, "android"));
+    assert_eq!(apple_flags(&args), 7);
+}
+
 #[test]
 fn test_perry_config_roundtrip() {
     let config = PerryConfig {
