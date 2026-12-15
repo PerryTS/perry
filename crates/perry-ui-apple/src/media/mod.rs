@@ -7,7 +7,7 @@ mod recorder;
 mod sounds;
 
 /// Visit the callbacks held by live players and sounds.
-pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     sounds::scan_gc_roots(visitor);
     player::scan_gc_roots(visitor);
 }

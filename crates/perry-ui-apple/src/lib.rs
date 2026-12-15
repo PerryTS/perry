@@ -7,7 +7,13 @@
 //! the function that needs them, behind `cfg(target_os)`.
 #![cfg(target_vendor = "apple")]
 
+pub mod crash_log;
 pub mod device;
 mod ffi;
-mod log;
+mod gc;
+pub mod log;
 pub mod media;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod uikit;
+
+pub use gc::ensure_gc_scanner_registered;

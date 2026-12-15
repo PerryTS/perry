@@ -11,6 +11,10 @@ workspace = true
 [lib]
 crate-type = ["rlib"]
 
+[features]
+default = []
+geisterhand = []
+
 [target.'cfg(target_vendor = "apple")'.dependencies]
 perry-ffi.workspace = true
 perry-ui = { path = "../perry-ui" }
@@ -18,3 +22,42 @@ block2 = "0.6"
 libc.workspace = true
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString"] }
+
+[target.'cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))'.dependencies]
+objc2-foundation = { version = "0.3", features = [
+    "NSString",
+    "NSThread",
+    "NSRunLoop",
+    "NSURL",
+    "NSArray",
+    "NSError",
+] }
+objc2-core-foundation = { version = "0.3", features = [
+    "CFCGTypes",
+] }
+objc2-ui-kit = { version = "0.3", features = [
+    "UIApplication",
+    "UIWindow",
+    "UIWindowScene",
+    "UIScene",
+    "UISceneSession",
+    "UISceneConfiguration",
+    "UIView",
+    "UIViewController",
+    "UILabel",
+    "UIButton",
+    "UIButtonConfiguration",
+    "UIStackView",
+    "UISwitch",
+    "UISlider",
+    "UIScrollView",
+    "UITextField",
+    "UITextView",
+    "UIColor",
+    "UIFont",
+    "UIControl",
+    "UIGeometry",
+    "UIPasteboard",
+    "UIResponder",
+    "UIScreen",
+] }

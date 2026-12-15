@@ -8,7 +8,7 @@
 //! pinned to the top-right of the icon.
 //!
 //! On iOS the equivalent widget uses UITabBar / UITabBarItem natively
-//! (see crates/perry-ui-ios/src/widgets/bottom_nav.rs).
+//! (see crates/perry-ui-apple/src/uikit/bottom_nav.rs).
 
 use crate::srgb;
 use objc2::msg_send;
