@@ -1,4 +1,4 @@
-# Counter DOM adapter
+# UI on `--target web`
 
 From the repository root, build and serve the example:
 
@@ -10,7 +10,22 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory counter
 In a browser with JSPI, open `http://127.0.0.1:8000/` and click **Increment**.
 The TypeScript callback updates [guest State](web-state.md) and its listener
 sets the label. The browser does not implement a second state store.
-The supported subset is deliberately small: other UI imports can fail at link time.
+`--target web` builds most of `perry/ui`: the lists below name what it implements.
+A call it does not implement fails when the program links, with
+`undefined symbol: perry_ui_<name>`, before any page is written. These are not
+implemented:
+
+- the widgets `TabBar`, `BottomNavigation`, `TreeView`, `TreeNode`, `Calendar`,
+  `Combobox`, `Chart`, `MapView`, `PdfView`, `RichTextEditor`, `AttributedText`,
+  `ImageGallery` and `AdBanner`, with their setters and getters;
+- the command palette, pull-to-refresh and scroll-end callbacks on `ScrollView`
+  and `LazyVStack`, `lazyvstackSetRowHeight`, drag and drop (`widgetSetDrag*`,
+  `widgetOnDrop`) and the mouse-down, move and up callbacks;
+- `widgetSetRichTooltip`, `textSetTruncationMode`, `buttonSetFontFamily`,
+  `textfieldSetSelectionRange`, `textfieldGetSelectionStart`/`End`,
+  `textfieldSetNextKeyView`, `onBackPressed`, `pollOpenFile` and the native-handle
+  calls `embedNSView` and `bloomViewGet*`.
+
 Rebuilding the same entry point in the same directory can add or remove UI.
 The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
@@ -79,7 +94,7 @@ It also builds the layout, widget-tree, style, animation and navigation calls:
   `widgetMatchParentWidth`/`Height`, `widgetSetHugging`, `stackSetAlignment`,
   `stackSetDistribution`, the `scrollview` offset and scroll calls, and
   `ForEach` over a `State`.
-- The `textSet*`, `textfieldSet*` and `buttonSet*` setters,
+- The other `textSet*`, `textfieldSet*` and `buttonSet*` setters,
   `widgetSetControlSize`, `widgetSetAccessibilityLabel` and the other
   `widgetSetAccessibility*` setters (ARIA attributes), `accessibilityAnnounce`,
   `Text(content, id)` with `setText`, and `showToast`.

@@ -168,6 +168,7 @@ nothing. Serve the files over HTTP rather than opening a file URL.
 > `-o app.html` and `-o app.wasm` are refused with a message that names the directory
 > form, and an existing file at the `-o` path is never replaced. `--minify` has no effect
 > on a page and says so. `--target web-legacy` keeps the old output for one more release.
+
 The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
 `app.wasm`; `--brotli` adds a [precompressed `.br` copy](#precompressed-output)
 of each. The module name follows the input filename. Use a separate directory per application:
@@ -186,9 +187,8 @@ linker as `--target wasip1`. The page displays standard output and errors as
 text. For a terminal check, run `node dist/perry-host.js` with Node 26.
 The host provides clocks, timers and randomness, not a filesystem or sockets.
 For a browser UI, try `perry compile docs/examples/ui/counter.ts --target web -o counter/`.
-The [experimental DOM adapter](../ui/web-dom.md) supports the counter subset of
-`perry/ui`: App, VStack, Text, Button and reactive State. UI pages require a browser.
-`--target web-legacy` still has the broader previous UI backend. Library output and
+The [DOM UI](../ui/web-dom.md) builds most of `perry/ui` and lists the calls it
+does not implement, which fail to link. UI pages require a browser. Library output and
 `--no-link` are not supported for pages.
 
 Programs that can queue work keep the normal WASI startup and exit sequence
