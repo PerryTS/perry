@@ -1109,4 +1109,30 @@ mod tests {
         assert_eq!(lefts(&kids), [0.0, 25.0, 50.0, 75.0]);
         assert_eq!(tree_node_count(), persistent);
     }
+
+    extern "C" fn throwing_measure(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: f64,
+    ) -> f64 {
+        crate::exception::test_throw(7.5)
+    }
+
+    #[test]
+    fn a_throwing_measure_callback_leaves_the_next_layout_working() {
+        let (root, kids) = grow_row(2);
+        let measure = crate::closure::js_closure_alloc(crate::fn_info!(throwing_measure, 4), 0);
+        js_yoga_set_measure_func(kids[0], crate::value::js_nanbox_pointer(measure as i64));
+        let layout = || js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        assert_eq!(crate::exception::catch_js_throw(layout), Err(7.5));
+
+        js_yoga_unset_measure_func(kids[0]);
+        layout();
+        assert_eq!(lefts(&kids), [0.0, 50.0]);
+        assert!(!with_tree_store(|store| store.in_layout));
+        assert_eq!(tree_node_count(), 3);
+    }
 }
