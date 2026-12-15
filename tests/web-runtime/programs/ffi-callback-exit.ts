@@ -12,5 +12,7 @@ if (mode === "nested") {
     host_later(() => process.exit(4));
     await new Promise(() => {});
 } else {
+    // The status when the page never calls.
+    process.exitCode = 7;
     host_later(() => process.exit(5));
 }

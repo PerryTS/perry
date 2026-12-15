@@ -41,6 +41,12 @@ const env = createWebDomImports({
         };
         return callback;
     },
+    // What a suspending import returns; the guest of a program that exited meanwhile
+    // stays suspended.
+    async answer(reply) {
+        const value = await reply;
+        return state.ended ? new Promise(() => {}) : value;
+    },
     reserveInput(length) { return getGuest().perry_web_input_reserve(length); },
     onTerminate(id) { terminators.push(id); },
     onRun() { getGuest().js_set_event_loop_host_driven(1); },

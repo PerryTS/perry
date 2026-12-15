@@ -288,9 +288,9 @@ from a `setTimeout` instead. An `async` function may be passed, but the page get
 result from it: a promise of the program crosses as a copy, like any object.
 
 Once a function has crossed, the page drives the event loop, as for `perry/ui`. The
-program outlives its main body while the page holds its functions: its exit status reads 0
-as soon as the loop goes idle, `process.exitCode` is not read, and `beforeExit` and
-`exit` listeners do not run. `process.exit()` in a function the page calls ends the
+program outlives its main body while the page holds its functions: it reports
+`process.exitCode` each time the loop goes idle, and `beforeExit` and `exit` listeners do
+not run. `process.exit()` in a function the page calls ends the
 program with that status, even when the page catches what the call throws.
 
 The program keeps each closure alive while the page can reach the function. When the

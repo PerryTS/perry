@@ -17,7 +17,7 @@ App({
     height: 100,
     body: VStack(8, [Button("paste", () => {
         const text = clipboardRead();
-        // The first import after the stack resumed.
-        console.log("paste=" + text + " " + host_map([1, 2], n => n * 2));
+        console.log("paste=" + text);
+        console.log(host_map([1, 2], n => n * 2));
     })]),
 })

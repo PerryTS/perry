@@ -134,6 +134,32 @@ fn a_call_passes_this_and_rooted_arguments() {
     perry_web_ffi_release(id);
 }
 
+extern "C" fn collecting_name(_: *const ClosureHeader, _: JsThis) -> f64 {
+    gc::gc_collect_minor();
+    boxed("Moved")
+}
+static COLLECTING_NAME: JsFunctionInfo =
+    JsFunctionInfo::of(collecting_name as JsBody0<ClosureHeader>);
+
+#[test]
+fn an_error_survives_a_collection_while_it_is_described() {
+    let _nursery = gc::CopyingNurseryTestGuard::new(0);
+    let _triggers = gc::GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let _evacuation = gc::knob_overrides::ForcedEvacuationTestGuard::on();
+    gc::register_runtime_handle_root_scanner_for_tests();
+
+    let scope = RuntimeHandleScope::new();
+    let error = crate::error::js_error_new_kind_from_value(2, boxed("the message of the error"));
+    let error = scope.root_nanbox_f64(value::js_nanbox_pointer(error as i64));
+    let name = scope.root_nanbox_f64(boxed("name"));
+    let getter = closure(&COLLECTING_NAME);
+    crate::object::js_object_define_getter(error.get_nanbox_f64(), name.get_nanbox_f64(), getter);
+    assert_eq!(
+        String::from_utf8(describe(error.get_nanbox_f64())).unwrap(),
+        r#"{"name":"Moved","message":"the message of the error"}"#
+    );
+}
+
 #[test]
 fn a_throw_reports_an_error_by_class_and_any_other_value_as_itself() {
     gc::register_runtime_handle_root_scanner_for_tests();

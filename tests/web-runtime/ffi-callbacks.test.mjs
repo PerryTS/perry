@@ -96,7 +96,7 @@ describe("program functions on the page", () => {
     const exit = compile(root, program("ffi-callback-exit.ts"));
 
     test("Node reports the exit of a call and does not wait for one", () => {
-        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5], ["kept", 0]]) {
+        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5], ["kept", 7]]) {
             const stubs = "data:text/javascript," + encodeURIComponent(
                 mode === "kept" ? `(${exitStubs})("idle"); __ffiImports.host_later = fn => { globalThis.kept = fn; };`
                     : `(${exitStubs})("${mode}")`);
@@ -129,9 +129,9 @@ describe("program functions on the page", () => {
             await page.waitForFunction(() => window.reading);
             assert.equal(await page.evaluate(() => window.kept(21)), 42);
             await page.evaluate(() => window.finishRead());
-            await until(page.printed, "called 21\npaste=late 2 4\n");
+            await until(page.printed, "called 21\npaste=late\n2 4\n");
             assert.equal(await page.evaluate(() => window.kept(4)), 8);
-            await until(page.printed, "called 21\npaste=late 2 4\ncalled 4\n");
+            await until(page.printed, "called 21\npaste=late\n2 4\ncalled 4\n");
         });
 
         test("the page calls them during a top-level await, and settles it", async t => {
@@ -163,6 +163,17 @@ describe("program functions on the page", () => {
                 assert.equal(await page.evaluate(() => { try { window.kept(1); } catch (e) { return e.message; } }),
                     "web-runtime: the program has ended");
             }
+        });
+
+        test("an exit during a clipboard read never resumes the program", async t => {
+            const { page } = await open(t, suspended, { init: suspendStubs });
+            await page.getByRole("button", { name: "paste" }).click();
+            await page.waitForFunction(() => window.reading);
+            await page.evaluate(() => { try { window.kept(0); } catch {} });
+            await page.locator('html[data-exit-code="6"]').waitFor({ state: "attached" });
+            await page.evaluate(() => window.finishRead());
+            await page.waitForTimeout(200);
+            assert.equal(page.printed(), "");
         });
 
         test("a function the page collected releases its closure", async t => {

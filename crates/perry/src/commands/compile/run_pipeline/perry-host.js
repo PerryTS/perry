@@ -440,7 +440,7 @@ async function run() {
         return 0;
     };
     const dom = browser && typeof createPerryDomSession === "function"
-        ? createPerryDomSession(() => instance.exports, page) : null;
+        ? createPerryDomSession(() => instance.exports, page, state) : null;
     const declared = [], spread = [];
     for (const imp of WebAssembly.Module.imports(module)) {
         if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
@@ -475,7 +475,7 @@ async function run() {
             if (dom) await dom.start();
             else await drainHostTurns(instance.exports, answers, state, () => {
                 flush();
-                exited(0);
+                exited(instance.exports.js_process_pending_exit_code?.() ?? 0);
             });
         };
         await Promise.race([main(), failed]);

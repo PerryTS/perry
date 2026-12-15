@@ -439,6 +439,7 @@ pub(crate) fn link_wasi(
             "perry_web_ffi_status",
             "perry_web_ffi_closure",
             "perry_web_ffi_release",
+            "js_process_pending_exit_code",
         ] {
             args.push(format!("--export={symbol}"));
         }
