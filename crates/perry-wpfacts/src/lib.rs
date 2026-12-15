@@ -674,6 +674,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_SYMDEF").is_ok_and(|v| v == "0");
     g.m.obsbirth_off = matches!(cfg.sabotage.as_deref(), Some("obsbirth" | "sharedalone"))
         || std::env::var("PERRY_FACTS_OBS_BIRTH").is_ok_and(|v| v == "0");
+    g.m.obsall_off = matches!(cfg.sabotage.as_deref(), Some("obsall" | "obsbirth" | "sharedalone"))
+        || std::env::var("PERRY_FACTS_OBS_ALL").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");
     g.m.acc_bfn_sabotage = cfg.sabotage.as_deref() == Some("accbfn");
     g.m.groups_arg_sabotage = cfg.sabotage.as_deref() == Some("groupsarg");

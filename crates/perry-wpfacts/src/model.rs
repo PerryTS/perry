@@ -2613,6 +2613,10 @@ pub struct Model {
     /// node of a birth slot holds the template token alone, so a read in a
     /// closure's shared body sees the literal's birth state (unsound).
     pub obsbirth_off: bool,
+    /// `PERRY_FACTS_SABOTAGE=obsall`, also under `obsbirth` and `sharedalone`): rule
+    /// R-OBS-SUPERSET off, a shared node observes only the instance values
+    /// of its read rules, call results and births (unsound).
+    pub obsall_off: bool,
     /// R-LAZY-DST: the one program-wide constant source that holds no
     /// value (`Model::no_value`), made at first use.
     pub no_value: Option<NodeId>,
