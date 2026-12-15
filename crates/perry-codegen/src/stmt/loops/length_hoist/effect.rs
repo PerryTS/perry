@@ -509,21 +509,23 @@ pub(super) fn expr_array_length_effect(
         Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
             first_blocking_loop_effect([walk(object), walk(index)])
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             first_blocking_loop_effect([walk(array), walk(index)])
         }
         Expr::Uint8ArraySet {
             array,
             index,
             value,
+            ..
         } => first_blocking_loop_effect([walk(array), walk(index), walk(value)]),
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             first_blocking_loop_effect([walk(buffer), walk(index)])
         }
         Expr::BufferIndexSet {
             buffer,
             index,
             value,
+            ..
         } => first_blocking_loop_effect([walk(buffer), walk(index), walk(value)]),
         Expr::MathImul(a, b) | Expr::MathPow(a, b) => {
             first_blocking_loop_effect([walk(a), walk(b)])

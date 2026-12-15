@@ -596,10 +596,12 @@ fn byte_read_is_bounds_proven(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     let (Expr::Uint8ArrayGet {
         array: object,
         index,
+        ..
     }
     | Expr::BufferIndexGet {
         buffer: object,
         index,
+        ..
     }) = e
     else {
         return false;
@@ -1402,11 +1404,30 @@ fn try_lower_expr_native_i32_structural(ctx: &mut FnCtx<'_>, e: &Expr) -> Result
                 None
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet {
+            array,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, array, index, *element_offset) =>
+        {
+            // R-TA-SITE-DECL: the proven site's single path.
+            super::typed_element::try_lower_read_i32(ctx, array, index, *element_offset)?
+        }
+        Expr::BufferIndexGet {
+            buffer,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, buffer, index, *element_offset) =>
+        {
+            super::typed_element::try_lower_read_i32(ctx, buffer, index, *element_offset)?
+        }
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let lowered = super::arrays_finds::lower_uint8array_get_i32(ctx, array, index)?;
             Some(i32_from_indexed_get_lowered(ctx, lowered))
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             let lowered = super::arrays_finds::lower_buffer_index_get_i32(ctx, buffer, index)?;
             Some(i32_from_indexed_get_lowered(ctx, lowered))
         }
@@ -1881,11 +1902,32 @@ fn lower_expr_native_i32(ctx: &mut FnCtx<'_>, e: &Expr) -> Result<LoweredValue> 
                 ctx.block().fptosi(DOUBLE, &d, I32)
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet {
+            array,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, array, index, *element_offset) =>
+        {
+            // R-TA-SITE-DECL: the proven site's single path.
+            super::typed_element::try_lower_read_i32(ctx, array, index, *element_offset)?
+                .expect("read_i32_is_lowerable")
+        }
+        Expr::BufferIndexGet {
+            buffer,
+            index,
+            element_offset,
+        } if super::typed_element::site_kind(ctx, *element_offset).is_some()
+            && super::typed_element::read_i32_is_lowerable(ctx, buffer, index, *element_offset) =>
+        {
+            super::typed_element::try_lower_read_i32(ctx, buffer, index, *element_offset)?
+                .expect("read_i32_is_lowerable")
+        }
+        Expr::Uint8ArrayGet { array, index, .. } => {
             let lowered = super::arrays_finds::lower_uint8array_get_i32(ctx, array, index)?;
             i32_from_indexed_get_lowered(ctx, lowered)
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             let lowered = super::arrays_finds::lower_buffer_index_get_i32(ctx, buffer, index)?;
             i32_from_indexed_get_lowered(ctx, lowered)
         }

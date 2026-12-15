@@ -1300,6 +1300,7 @@ mod tests {
                 Box::new(add(
                     Expr::LocalGet(acc),
                     Expr::Uint8ArrayGet {
+                        element_offset: 0,
                         array: Box::new(Expr::LocalGet(px)),
                         index: Box::new(Expr::LocalGet(i)),
                     },

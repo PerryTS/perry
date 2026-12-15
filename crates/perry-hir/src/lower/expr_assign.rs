@@ -1099,6 +1099,7 @@ fn lower_assignment_target(
                                         array: object,
                                         index,
                                         value,
+                                        element_offset: member.span.lo.0,
                                     },
                                 ));
                             }

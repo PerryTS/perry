@@ -1688,7 +1688,7 @@ pub fn collect_localset_ids_in_expr_filtered(
                 walk(a, out);
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             walk(array, out);
             walk(index, out);
         }
@@ -1696,6 +1696,7 @@ pub fn collect_localset_ids_in_expr_filtered(
             array,
             index,
             value,
+            ..
         } => {
             walk(array, out);
             walk(index, out);

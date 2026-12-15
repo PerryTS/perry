@@ -196,7 +196,7 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             .all(|el| !matches!(el, ArrayElement::Spread(_))),
         // `delete` of a Proxy's key runs its trap.
         Expr::Delete(_) => false,
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             crate::expr::can_lower_buffer_access_without_calls(
                 ctx,
                 array,
@@ -204,7 +204,7 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
                 crate::expr::BufferAccessSpec::uint8array_get(),
             )
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             crate::expr::can_lower_buffer_access_without_calls(
                 ctx,
                 buffer,
@@ -219,11 +219,13 @@ pub(crate) fn site(ctx: &FnCtx<'_>, e: &Expr) -> bool {
             array,
             index,
             value,
+            ..
         } => native_view(ctx, array) && primitive(ctx, index) && primitive(ctx, value),
         Expr::BufferIndexSet {
             buffer,
             index,
             value,
+            ..
         } => native_view(ctx, buffer) && primitive(ctx, index) && primitive(ctx, value),
         _ => true,
     }
