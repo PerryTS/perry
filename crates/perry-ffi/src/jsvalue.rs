@@ -231,6 +231,7 @@ impl JsValue {
     /// Prefer this over `is_string()` + `as_string_ptr()`: that pair is
     /// heap-only, so a short string built at runtime (`"da" + "ta"`,
     /// `String(5)`, a template) silently reads as "not a string".
+    #[inline]
     pub fn to_owned_string(self) -> Option<String> {
         if self.is_short_string() {
             let mut buf = [0u8; SHORT_STRING_MAX_LEN];
