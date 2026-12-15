@@ -58,6 +58,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     module.declare_function("js_math_acosh", DOUBLE, &[DOUBLE]);
     module.declare_function("js_math_atanh", DOUBLE, &[DOUBLE]);
     module.declare_function("js_math_hypot", DOUBLE, &[DOUBLE, DOUBLE]);
+    module.declare_function("js_math_hypot_n", DOUBLE, &[PTR, I32]);
     module.declare_function("js_object_is", DOUBLE, &[DOUBLE, DOUBLE]);
     // Path + URI (wired in expr.rs; runtime already implemented).
     module.declare_function("js_path_normalize", I64, &[I64]);

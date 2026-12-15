@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 perry-abi.workspace = true
+# enum `**` folds with the runtime's pow.
+perry-math.workspace = true
 perry-diagnostics.workspace = true
 perry-api-manifest.workspace = true
 perry-dispatch.workspace = true
