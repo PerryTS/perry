@@ -856,6 +856,12 @@ fn install_image_seeds(
                     super::canonical_keys::plain_lists_verified(),
                     records
                 );
+                if band_adopted {
+                    let (plain, constfn) = shapes::copied_records_verified();
+                    eprintln!(
+                        "perry-seed-image: copied records verified ({plain} plain, {constfn} constfn)"
+                    );
+                }
             }
         }
         None => {

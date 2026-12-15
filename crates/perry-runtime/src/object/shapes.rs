@@ -128,9 +128,13 @@ pub(crate) use shapes_prototype::{
     identity_prototype_word, identity_word_slot, identity_word_slot_in, note_full_trace_begin,
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
-pub(crate) use shapes_seed_records::{birth_seed_records, birth_unbanded_row};
+pub(crate) use shapes_seed_records::{
+    birth_seed_records, birth_unbanded_row, copied_records_verified,
+};
 #[cfg(test)]
-pub(crate) use shapes_seed_records::{born_constfn_record_differs, born_seed_record_differs};
+pub(crate) use shapes_seed_records::{
+    born_constfn_record_differs, born_seed_record_differs, seed_record_mint_differs,
+};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]

@@ -246,6 +246,56 @@ impl<const GB: u32> ShapeSlab<GB> {
         Ok(PublishedShape { identity, word })
     }
 
+    /// R-STATIC-BAND S4.5 (R-RECORD-IMAGE): copy an adopted band's row
+    /// record, written whole from the row, to its static `word` under
+    /// `identity`: [`Self::birth_static`] without its checks. The band the
+    /// primary adopted is the driver's: every row's word is its identity's
+    /// static word and no identity or row is present before the rows are
+    /// copied (verify mode runs `birth_static`'s checks on every row).
+    ///
+    /// # Safety
+    /// `word` is a static row of `identity` that is not yet present, as the
+    /// adopted band's rows are.
+    #[inline(always)]
+    pub(in super::super) unsafe fn copy_static(
+        &mut self,
+        identity: ShapeId,
+        word: LayoutWord,
+        record: ShapeRecord,
+    ) -> Result<(), PublishError> {
+        let row = Self::row_of(word) as usize;
+        let ptr = self.region.prepare(row)?;
+        *ptr = record;
+        self.place(row, identity, ptr);
+        Ok(())
+    }
+
+    /// `PERRY_SEED_IMAGE_VERIFY`: [`Self::birth_static`]'s checks for a row
+    /// [`Self::copy_static`] is about to copy. `None`: the copy may proceed.
+    pub(in super::super) fn static_copy_refused(
+        &self,
+        identity: ShapeId,
+        word: LayoutWord,
+        record: &ShapeRecord,
+    ) -> Option<&'static str> {
+        let row = Self::row_of(word);
+        if row >= self.static_rows {
+            return Some("the row is past the static prefix");
+        }
+        if Self::word_for(identity, row, 0, record).ok() != Some(word) {
+            return Some("the word is not the identity's static word");
+        }
+        if self.record_ptr(identity).is_some() {
+            return Some("the identity is already present");
+        }
+        let row = row as usize;
+        // SAFETY: a committed row of the region is readable.
+        if self.region.row_committed(row) && unsafe { (*self.region.base().add(row)).present() } {
+            return Some("the row is already present");
+        }
+        None
+    }
+
     pub(in super::super) fn publish_static(
         &mut self,
         identity: ShapeId,
