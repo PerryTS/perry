@@ -24,9 +24,17 @@ skip=(
   --skip zero_padding_between_entries_is_skipped
 )
 
-# No redzones around globals: the runtime walks its linker sections as arrays.
-flags='build.rustflags=["-Zsanitizer=address", "-Cllvm-args=-asan-globals=0"]'
+host="$(rustc --print host-tuple)"
+# The target table is the one Cargo merges with the `[target.*]` flags of
+# .cargo/config.toml; those make it ignore `build.rustflags`, and either variable
+# replaces every table. The sanitizer would then be off without a word.
+unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
+# First the flags `build.rustflags` carries there. No redzones around globals:
+# the runtime walks its linker sections as arrays.
+flags="target.$host.rustflags=[
+  '-Cforce-unwind-tables=yes', '-Zuse-sync-unwind=yes',
+  '-Zsanitizer=address', '-Cllvm-args=-asan-globals=0']"
 
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/asan}" exec cargo --config "$flags" test \
-  --locked --profile perry-dev --target "$(rustc --print host-tuple)" \
+  --locked --profile perry-dev --target "$host" \
   -p perry-runtime --lib -- "${skip[@]}" "$@"
