@@ -119,10 +119,6 @@ the discarded rows' bindings, so later `set` calls only reach the live rows
 and the discarded rows' callbacks no longer pin what they captured. Bindings
 created outside any `ForEach` row last for the life of the app.
 
-On web-runtime, the bindings a discarded row made on states created outside it
-(`onChange` callbacks, text and input bindings) still stay for the life of the
-app for now; only the row's own `item` and `index` bindings end with it.
-
 On macOS, iOS, tvOS, visionOS and Android the widgets a row creates share
 that lifetime too, and so do the widgets a macOS `LazyVStack` row creates,
 which live until the row scrolls out or the list reloads. Once a widget is

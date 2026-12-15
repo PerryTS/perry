@@ -42,6 +42,8 @@ pub struct StateOps {
     /// Drop a disposed row's state; a handle a closure still holds reads
     /// `undefined`.
     pub release: fn(i64),
+    /// Drop the bindings made under a disposed row's owner (its bits).
+    pub dispose: fn(u64),
 }
 
 static CORE_STATE_OPS: StateOps = StateOps {
@@ -49,6 +51,7 @@ static CORE_STATE_OPS: StateOps = StateOps {
     get: state_get,
     set: state_set,
     release: clear_state,
+    dispose: |_| {},
 };
 
 thread_local! {
@@ -471,6 +474,7 @@ fn pass(work: &mut Work) {
                     owner::on_cleanup(move || {
                         (states.release)(item_state);
                         (states.release)(index_state);
+                        (states.dispose)(owner.bits());
                     });
                     let result = unsafe {
                         js_closure_call2(
@@ -543,6 +547,16 @@ pub fn for_each_keyed_init(
             keyed: true,
         },
     );
+}
+
+/// Whether `container` is a live keyed host.
+pub fn has_host(container: i64) -> bool {
+    with_core(|core| core.keyed.contains_key(&container))
+}
+
+/// Ends the keyed host in `container` and its rows, as its creating row's disposal does.
+pub fn forget_host(container: i64) {
+    super::update::forget_container(container, true);
 }
 
 /// Handler for the runtime's keyed `forEach` path: reconcile the host's rows

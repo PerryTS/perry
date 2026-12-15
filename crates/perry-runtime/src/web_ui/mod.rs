@@ -17,6 +17,7 @@ pub(crate) mod events;
 mod forms;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 pub mod keyed;
+pub mod owners;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -318,12 +319,15 @@ fn row_count(state: f64) -> u32 {
     }
 }
 
-/// Replaces the container's children with `render(0..count)`.
+/// Replaces the container's children with `render(0..count)`, each pass under a new owner so
+/// the bindings its rows make end with the pass.
 extern "C" fn render_foreach(container: i64, render: f64, state: f64) {
     let scope = gc::RuntimeHandleScope::new();
     let render = scope.root_nanbox_f64(render);
     let count = row_count(state);
+    let owner = owners::begin_pass(container);
     Web::set_text(container, b"");
+    crate::ui_text_registry::js_ui_owner_push(owner);
     for index in 0..count {
         let callee = value::js_nanbox_get_pointer(render.get_nanbox_f64());
         let child = closure::js_closure_call1(
@@ -332,10 +336,17 @@ extern "C" fn render_foreach(container: i64, render: f64, state: f64) {
             f64::from(index),
         );
         let child = value::js_nanbox_get_pointer(child);
+        if !owners::is_current(container, owner) {
+            // The replacing pass owns the container now; what this row bound after the
+            // replacement was recorded under the owner it already ended.
+            owners::dispose(owner);
+            break;
+        }
         if child != 0 {
             Web::append(container, child);
         }
     }
+    crate::ui_text_registry::js_ui_owner_pop();
 }
 
 /// `js_foreach_register` for the web: native hosts install their render handler
