@@ -50,8 +50,10 @@ fn call(callback: Option<f64>) {
     });
 }
 
-/// Drop the callbacks of a scroll view that goes away.
+/// Drop the callbacks of a scroll view that goes away. UIKit may not report the end of its
+/// scroll, and an open one holds the runtime pump.
 pub(super) fn release(scroll_handle: i64) {
+    end_touch_scroll(scroll_handle);
     REFRESH_CALLBACKS.with_borrow_mut(|c| c.remove(&scroll_handle));
     SCROLL_END_STATES.with_borrow_mut(|s| s.remove(&scroll_handle));
 }
