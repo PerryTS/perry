@@ -37,74 +37,32 @@ function sleep(ms, early) {
     });
 }
 
-// A guest stack suspended in a JSPI import cannot be re-entered. At any other time the
-// page may call a function of the program: the guest is idle, or running and the call
-// nests on its stack, as during a `declare function` import (`inside`). Calls and
-// releases made while one is suspended wait in `idle`. `wake` asks for a turn.
-const guestState = { suspended: 0, inside: 0, idle: [], wake: null, ended: false };
-
-function whenGuestIdle(task) {
-    if (guestState.suspended === 0) task();
-    else guestState.idle.push(task);
-}
-
-// `new WebAssembly.Suspending(fn)`, counted while its stack waits. JSPI resumes the
-// stack in a reaction to the promise returned here, which settles when `fn`'s does;
-// two hops later the resumed guest has returned or suspended again.
-function suspending(fn) {
-    return new WebAssembly.Suspending(async (...args) => {
-        guestState.suspended++;
-        try {
-            return await fn(...args);
-        } finally {
-            Promise.resolve().then().then(() => {
-                if (--guestState.suspended === 0) for (const task of guestState.idle.splice(0)) task();
-            });
-        }
-    });
-}
-
-// Never re-enter a guest while its startup or a previous turn is suspended.
+// Never start a turn while startup or a previous turn is suspended.
 // Even a zero deadline yields to the browser between immediate callbacks.
-async function drainHostTurns(guest, answers) {
-    if (!guest.js_event_loop_host_driven?.()) return;
+async function drainHostTurns(guest, answers, state, idle) {
+    if (!guest.js_event_loop_host_driven) return;
     const turn = WebAssembly.promising(guest.perry_web_loop_turn);
-    let again = false, running = null;
-    async function drain() {
-        do {
-            again = false;
-            const delay = await turn();
-            if (!guest.js_event_loop_host_driven()) return;
-            if (answers.queued() || again) continue;
-            if (delay < 0 && !answers.pending()) return;
-            await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), answers.arrival());
-        } while (guest.js_event_loop_host_driven());
-    }
-    // A call from the page after the loop went idle starts it again.
-    guestState.wake = () => {
-        if (guestState.ended) return;
-        if (running) {
-            again = true;
-            answers.notify();
-            return;
+    while (!state.ended && guest.js_event_loop_host_driven()) {
+        // Before the turn: a call from the page while it ends asks for another.
+        const arrival = answers.arrival();
+        const delay = await turn();
+        if (!guest.js_event_loop_host_driven()) return arrival.cancel();
+        if (answers.queued()) arrival.cancel();
+        else if (delay >= 0 || answers.pending()) {
+            await sleep(delay < 0 ? 2147483647 : Math.min(Math.ceil(delay), 2147483647), arrival);
+        } else {
+            // Only a call from the page can bring more work, and no timer may keep
+            // Node alive for it.
+            idle();
+            await arrival.promise;
         }
-        running = drain().catch(error => {
-            guestState.ended = true;
-            if (!(error instanceof Exit)) console.error(error);
-        }).finally(() => running = null);
-    };
-    running = drain();
-    try {
-        await running;
-    } finally {
-        running = null;
     }
 }
 
 // `declare function` imports. Each word is a NaN-boxed value; strings, arrays and
 // objects cross as copies, and a host object stays here behind a handle. A function
 // of the program crosses as a JavaScript function that calls it (`web_ffi.rs`).
-function createFfiImports(names, spreadNames, getGuest, answers) {
+function createFfiImports(names, spreadNames, getGuest, answers, state) {
     const view = new DataView(new ArrayBuffer(8));
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
     const handles = [null], ids = new Map();
@@ -120,7 +78,7 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
         if (count) return counts.set(id, count);
         counts.delete(id);
         functions.delete(id);
-        whenGuestIdle(() => counts.has(id) || getGuest().perry_web_ffi_release(id));
+        if (!state.ended) getGuest().perry_web_ffi_release(id);
     });
     const MARK = "\uFDD0";
 
@@ -138,45 +96,33 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
         return fn;
     }
 
+    // The guest may be running below an import, parked between turns, or suspended in
+    // a host call. The call nests on its stack each time, because it returns before
+    // that stack goes on, and for the same reason it cannot suspend itself.
     function callGuest(id, self, args) {
-        if (guestState.ended) throw new Error("web-runtime: the program has ended");
-        if (guestState.suspended) {
-            // A suspended guest cannot be re-entered: run once it has unwound.
-            guestState.idle.push(() => {
-                try {
-                    callGuest(id, self, args);
-                } catch (error) {
-                    (globalThis.reportError ?? console.error)(error);
-                }
-            });
-            return undefined;
-        }
-        const outermost = guestState.inside === 0;
+        if (state.ended) throw new Error("web-runtime: the program has ended");
         const guest = getGuest();
+        // Each word is rooted in the frame before the next string is made.
+        guest.perry_web_ffi_arguments();
+        let word = 0n, ready = false;
         try {
-            // Each word is rooted in the frame before the next string is made.
-            guest.perry_web_ffi_arguments();
-            let ready = false;
-            try {
-                for (const value of [self, ...args]) guest.perry_web_ffi_argument(encode(value));
-                ready = true;
-            } finally {
-                // Id 0 calls nothing; it only closes the frame.
-                if (!ready) guest.perry_web_ffi_call(0);
-            }
-            const word = guest.perry_web_ffi_call(id);
-            switch (guest.perry_web_ffi_status()) {
-                case 0: return decode(word);
-                case 1: throw decode(word);
-                case 2: throw rebuild(JSON.parse(at(word)));
-                default: throw new TypeError("web-runtime: the program released this function");
-            }
+            for (const value of [self, ...args]) guest.perry_web_ffi_argument(encode(value));
+            ready = true;
+            word = guest.perry_web_ffi_call(id);
         } catch (error) {
-            // An exit or a trap leaves no program to call.
-            if (error instanceof Exit || error instanceof WebAssembly.RuntimeError) guestState.ended = true;
+            // Id 0 calls nothing; it only closes the frame.
+            if (!ready) guest.perry_web_ffi_call(0);
+            // The program's own exceptions come as a status: this is its exit or a trap.
+            else state.fail(WebAssembly.SuspendError && error instanceof WebAssembly.SuspendError
+                ? new Error("web-runtime: a function called by the page cannot wait, as clipboardRead and loadImage do") : error);
             throw error;
-        } finally {
-            if (outermost) guestState.wake?.();
+        }
+        answers.notify();
+        switch (guest.perry_web_ffi_status()) {
+            case 0: return decode(word);
+            case 1: throw decode(word);
+            case 2: throw rebuild(JSON.parse(at(word)));
+            default: throw new TypeError("web-runtime: the program released this function");
         }
     }
 
@@ -272,14 +218,15 @@ function createFfiImports(names, spreadNames, getGuest, answers) {
     }
 
     const raising = call => (...args) => {
-        guestState.inside++;
+        let result;
         try {
-            return call(...args);
+            result = call(...args);
         } catch (error) {
-            raise(error);
-        } finally {
-            guestState.inside--;
+            if (!state.ended) raise(error);
         }
+        // The program exited in a function the page called, whatever the page caught.
+        if (state.ended) throw state.error;
+        return result;
     };
 
     // As a native link needs the symbol, a call needs the function: there is no stub.
@@ -347,6 +294,16 @@ async function run() {
     // What answers the program's requests: the page, or Node where it can.
     const answers = page ?? createNodeHost();
     const environment = answers.environment().map(entry => new TextEncoder().encode(entry + "\0"));
+    // `fail` ends a program that exited or trapped in a function the page called, where
+    // none of its own stacks may be left to report it.
+    const state = { ended: false, error: null, fail: null };
+    const failed = new Promise((_, reject) => {
+        state.fail = error => {
+            Object.assign(state, { ended: true, error });
+            reject(error);
+            answers.notify();
+        };
+    });
     const lines = [null, "", ""];
     // devtools takes whole messages: hold an unfinished line back.
     function log(fd, text, end) {
@@ -356,6 +313,9 @@ async function run() {
         const done = lines[fd].slice(0, at);
         lines[fd] = lines[fd].slice(at + 1);
         console[fd === 1 ? "log" : "error"](end ? done.replace(/\n$/, "") : done);
+    }
+    function flush() {
+        if (browser) for (const fd of [1, 2]) log(fd, decoders[fd].decode(), true);
     }
     function strings(list, ptrs, buf) {
         for (const item of list) {
@@ -399,11 +359,13 @@ async function run() {
         }
         while (wait > 0) {
             const delay = Math.min(wait, 2147483647);
-            // A response cuts the event loop's park short; the guest parks with a
-            // nonzero clock precision. A sleep (zero precision) lasts its full time.
-            if (await sleep(delay, slack !== 0n && answers.pending() && answers.arrival())) break;
+            // A response or a call from the page cuts the event loop's park short; the guest
+            // parks with a nonzero clock precision. A sleep (zero precision) lasts its full time.
+            if (await sleep(delay, slack !== 0n && answers.arrival())) break;
             wait -= delay;
         }
+        // A program that exited meanwhile never resumes.
+        if (state.ended) await new Promise(() => {});
         const result = memory();
         bytes(events, 32).fill(0);
         result.setBigUint64(events, token, true);
@@ -420,7 +382,7 @@ async function run() {
         environ_get: (ptrs, buf) => strings(environment, ptrs, buf),
         clock_time_get(id, precision, p) { memory().setBigUint64(p, now(id), true); return 0; },
         clock_res_get(id, p) { memory().setBigUint64(p, id === 0 ? 1000000n : 1000n, true); return 0; },
-        poll_oneoff: suspending(poll),
+        poll_oneoff: new WebAssembly.Suspending(poll),
         random_get(p, n) {
             const buf = bytes(p, n);
             for (let i = 0; i < n; i += 65536) crypto.getRandomValues(buf.subarray(i, i + 65536));
@@ -478,8 +440,7 @@ async function run() {
         return 0;
     };
     const dom = browser && typeof createPerryDomSession === "function"
-        ? createPerryDomSession(() => instance.exports, page, { suspending }) : null;
-    if (dom) guestState.wake = dom.wake;
+        ? createPerryDomSession(() => instance.exports, page) : null;
     const declared = [], spread = [];
     for (const imp of WebAssembly.Module.imports(module)) {
         if (imp.module === "env" && dom && Object.hasOwn(dom.env, imp.name)) continue;
@@ -494,7 +455,7 @@ async function run() {
         if (!Object.hasOwn(wasi, imp.name)) wasi[imp.name] = () => NOSYS;
     }
     try {
-        const ffi = createFfiImports(declared, spread, () => instance.exports, answers);
+        const ffi = createFfiImports(declared, spread, () => instance.exports, answers, state);
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ...ffi });
         instance.exports.perry_web_ffi_install?.();
         // Preview 1 has no working directory and libc starts at "/".
@@ -509,30 +470,34 @@ async function run() {
                 throw setupError("web-runtime: cannot enter the working directory " + cwd);
             }
         }
-        await WebAssembly.promising(instance.exports._start)();
-        if (dom) await dom.start();
-        else await drainHostTurns(instance.exports, answers);
+        const main = async () => {
+            await WebAssembly.promising(instance.exports._start)();
+            if (dom) await dom.start();
+            else await drainHostTurns(instance.exports, answers, state, () => {
+                flush();
+                exited(0);
+            });
+        };
+        await Promise.race([main(), failed]);
         return 0;
     } catch (error) {
-        guestState.ended = true;
+        state.ended = true;
         if (error instanceof Exit) return error.code;
         throw error;
     } finally {
         dom?.stop();
         answers.dispose();
-        if (browser) for (const fd of [1, 2]) log(fd, decoders[fd].decode(), true);
+        flush();
     }
 }
 
-run().then(code => {
+function exited(code) {
     if (browser) document.documentElement.dataset.exitCode = String(code);
     else process.exitCode = code;
-}).catch(error => {
-    if (browser) {
-        output.append(String(error));
-        document.documentElement.dataset.exitCode = "1";
-    } else {
-        process.exitCode = 1;
-    }
+}
+
+run().then(exited).catch(error => {
+    if (browser) output.append(String(error));
+    exited(1);
     console.error(error.setup ? error.message : error);
 });

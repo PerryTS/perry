@@ -44,7 +44,6 @@ const env = createWebDomImports({
     reserveInput(length) { return getGuest().perry_web_input_reserve(length); },
     onTerminate(id) { terminators.push(id); },
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
-    suspending: typeof host === "object" ? host?.suspending : undefined,
 });
 
 // Audio and media events arrive as text on one listener, possibly before `start`.
@@ -131,8 +130,12 @@ async function pump() {
 }
 
 function start() {
-    // A response arriving between turns needs a turn of its own.
-    if (page) page.onEvent = () => schedule(0);
+    // A response, or the page calling a function of the program, needs a turn of its
+    // own, also when it comes while one is ending.
+    if (page) page.onEvent = () => {
+        woken = true;
+        schedule(0);
+    };
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return;
     invoke = WebAssembly.promising(guest.perry_web_callback_invoke);
@@ -147,10 +150,5 @@ function start() {
         schedule(0);
     });
 }
-// A call from the page into a program function asks for a turn, also mid-pump.
-function wake() {
-    woken = true;
-    schedule(0);
-}
 addEventListener("pagehide", stop);
-return { env, start, stop, wake };
+return { env, start, stop };

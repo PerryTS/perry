@@ -276,25 +276,22 @@ An `Error` the function throws reaches the page as a new error of the same class
 throws is thrown as that value. An error from a page function the program called and
 did not catch therefore reaches the page with its class and message.
 
-When the page may call in. web-runtime runs the program under JavaScript Promise
-Integration (JSPI), and a guest stack that is suspended cannot be re-entered:
+The page can call at any time, and always gets the result at once: during a
+`declare function` call the program made, from the page's own events and timers, and
+while the program waits in a top-level `await` or a clipboard read. Promise reactions,
+timers and other work the function schedules run on the program's next turn, which the
+call requests.
 
-- **During a `declare function` call** the program made, the page calls in at once,
-  on the same stack, and gets the result: `map`, `sort`, a React render the program
-  started, an event the call dispatched.
-- **From the page's event loop or a microtask**, while no guest stack is suspended,
-  the page calls in at once and gets the result. Timers, promise reactions and other
-  work the function schedules run on the program's next turn, which the call requests.
-- **While a guest stack is suspended** in a host call that waits (a timer sleep in the
-  program's entry, a clipboard read), the call is queued, returns `undefined`, and runs
-  once the stack has resumed and returned or suspended again; an error it throws is
-  reported with `reportError`.
+The function itself must return without waiting in the host: `clipboardRead()`,
+`loadImage()` or `Bun.sleepSync()` inside it ends the program with an error. Call them
+from a `setTimeout` instead. An `async` function may be passed, but the page gets no
+result from it: a promise of the program crosses as a copy, like any object.
 
-A function the page calls runs synchronously: it must not make a host call that
-suspends. Once a function has crossed, the program's entry returns after its main body
-and the host drives its event loop, as for `perry/ui`, so the program outlives its
-main body while the page holds its functions. The exit status is reported when the
-loop first goes idle; `beforeExit` and `exit` listeners do not run.
+Once a function has crossed, the page drives the event loop, as for `perry/ui`. The
+program outlives its main body while the page holds its functions: its exit status reads 0
+as soon as the loop goes idle, `process.exitCode` is not read, and `beforeExit` and
+`exit` listeners do not run. `process.exit()` in a function the page calls ends the
+program with that status, even when the page catches what the call throws.
 
 The program keeps each closure alive while the page can reach the function. When the
 page's garbage collector frees it, a `FinalizationRegistry` releases the closure; there

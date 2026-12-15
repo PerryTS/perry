@@ -1,5 +1,7 @@
 // A function of the program reaches the page as a function the page can call.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 
 import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
@@ -56,12 +58,27 @@ function eventStubs() {
 
 // A clipboard read that waits until the test lets it finish.
 function suspendStubs() {
-    globalThis.__ffiImports = { host_keep: fn => { window.kept = fn; } };
+    globalThis.__ffiImports = {
+        host_keep: fn => { window.kept = fn; },
+        host_map: (items, fn) => items.map(n => fn(n)).join(" "),
+    };
     Object.defineProperty(navigator, "permissions", { value: { query: async () => ({ state: "granted" }) } });
     Object.defineProperty(navigator, "clipboard", { value: { readText: () => new Promise(resolve => {
         window.reading = true;
         window.finishRead = () => resolve("late");
     }) } });
+}
+
+function awaitStubs() {
+    globalThis.__ffiImports = { host_keep: fn => { window.kept = fn; }, host_once: fn => { window.once = fn; } };
+}
+
+function exitStubs(mode) {
+    globalThis.__ffiImports = {
+        host_mode: () => mode,
+        host_try: fn => { try { fn(); } catch {} },
+        host_later: fn => setTimeout(() => { try { fn(); } catch {} }, 50),
+    };
 }
 
 function releaseStubs() {
@@ -74,6 +91,20 @@ describe("program functions on the page", () => {
     const events = compile(root, program("ffi-callback-events.ts"));
     const release = compile(root, program("ffi-callback-release.ts"));
     const suspended = compile(root, program("ffi-callback-suspended.ts"));
+
+    const awaiting = compile(root, program("ffi-callback-await.ts"));
+    const exit = compile(root, program("ffi-callback-exit.ts"));
+
+    test("Node reports the exit of a call and does not wait for one", () => {
+        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5], ["kept", 0]]) {
+            const stubs = "data:text/javascript," + encodeURIComponent(
+                mode === "kept" ? `(${exitStubs})("idle"); __ffiImports.host_later = fn => { globalThis.kept = fn; };`
+                    : `(${exitStubs})("${mode}")`);
+            const result = spawnSync(process.execPath, ["--import", stubs, join(exit, "perry-host.js")],
+                { encoding: "utf8", timeout: 30000 });
+            assert.deepEqual([result.status, result.stdout, result.stderr], [code, "", ""], mode);
+        }
+    });
 
     eachEngine(({ open }) => {
         test("the page calls them during an import, with values, this and errors", async t => {
@@ -92,15 +123,46 @@ describe("program functions on the page", () => {
             await until(page.printed, "later\nclicked 1\nmicrotask 1\ntimer 1\nclicked 2\nmicrotask 2\ntimer 2\n");
         });
 
-        test("a call while the program is suspended waits until it resumes", async t => {
+        test("the page calls them while the program waits in a host call", async t => {
             const { page } = await open(t, suspended, { init: suspendStubs });
             await page.getByRole("button", { name: "paste" }).click();
             await page.waitForFunction(() => window.reading);
-            assert.equal(await page.evaluate(() => String(window.kept(21))), "undefined");
+            assert.equal(await page.evaluate(() => window.kept(21)), 42);
             await page.evaluate(() => window.finishRead());
-            await until(page.printed, "paste=late\ncalled 21\n");
+            await until(page.printed, "called 21\npaste=late 2 4\n");
             assert.equal(await page.evaluate(() => window.kept(4)), 8);
-            await until(page.printed, "paste=late\ncalled 21\ncalled 4\n");
+            await until(page.printed, "called 21\npaste=late 2 4\ncalled 4\n");
+        });
+
+        test("the page calls them during a top-level await, and settles it", async t => {
+            const { page } = await open(t, awaiting, { init: awaitStubs });
+            await page.waitForFunction(() => window.kept);
+            assert.equal(await page.evaluate(() => window.kept(21)), 42);
+            const printed = "microtask 21\nresumed after 21\ntimer 21\n";
+            await until(() => page.printed().split("\n").sort(), printed.split("\n").sort());
+            await page.evaluate(() => window.once("from the page"));
+            await until(() => page.printed().endsWith("\nfrom the page\n"), true);
+        });
+
+        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5]]) {
+            test(`an exit in a call ends the program (${mode})`, async t => {
+                const { page } = await open(t, exit, { init: `(${exitStubs})("${mode}")` });
+                await page.locator(`html[data-exit-code="${code}"]`).waitFor({ state: "attached" });
+                await page.waitForTimeout(1200);
+                assert.equal(page.printed(), "");
+            });
+        }
+
+        test("an exit or a wait in a call ends a perry/ui program", async t => {
+            for (const [argument, code, message] of [[0, "6", ""], [-1, "1", "a function called by the page cannot wait"]]) {
+                const { page } = await open(t, suspended, { init: suspendStubs });
+                await page.getByRole("button", { name: "paste" }).waitFor();
+                await page.evaluate(n => { try { window.kept(n); } catch {} }, argument);
+                await page.locator(`html[data-exit-code="${code}"]`).waitFor({ state: "attached" });
+                assert.ok(page.printed().includes(message) && !page.printed().includes("read "), page.printed());
+                assert.equal(await page.evaluate(() => { try { window.kept(1); } catch (e) { return e.message; } }),
+                    "web-runtime: the program has ended");
+            }
         });
 
         test("a function the page collected releases its closure", async t => {
