@@ -2,13 +2,9 @@
 //!
 //! A shared `keys_array` already IS a shape (same pointer ⟹ same ordered
 //! key list, because mutation always forks a private clone). This module
-//! promotes that identity into an explicit per-shape key→slot table,
-//! replacing two per-consumer tables that re-derived the same map:
-//!
-//! * `KEYS_INDEX` — keyed per OBJECT, so 10k same-shape siblings built 10k
-//!   private indexes;
-//! * `WIDE_KEY_INDEX` — keys-keyed but capped at a 4-entry LRU, so any
-//!   working set past 4 wide shapes thrashed.
+//! promotes that identity into an explicit per-shape key→slot table, so one table serves
+//! every consumer: no per-object index, and no small LRU that thrashes past a few wide
+//! shapes.
 //!
 //! The pointer-keyed key→slot index remains an accelerator: every hit still
 //! re-validates the key bytes. Separately, every published `ShapeId` resolves
@@ -21,15 +17,13 @@
 //! per-slot `TAG_HOLE` validation lets its private keys array grow between
 //! amortized squeezes without retiring unrelated cached slots.
 //!
-//! #8113 removed `ObjectHeader::field_count`, so the descriptor's
-//! `live_inline_slot_count` is no longer a mirror of a header word — it is the
-//! ONLY record of the bound. Every publication below is therefore
+//! The descriptor's `live_inline_slot_count` is the ONLY record of the bound, as the
+//! header has no `field_count` word (#8113). Every publication below is therefore
 //! MINT-THEN-STAMP: the successor descriptor is fully installed while the
 //! predecessor stamp is still readable, and the `parent_class_id` store is the
 //! single, allocation-free publication point. A stamp-cleared window would be a
 //! window in which the collector sees a live bound of 0 (#7154/#7164).
-//! #8047 removed `ObjectHeader::keys_array`; consumers derive the edge from
-//! this descriptor and no compatibility mirror remains.
+//! The header has no `keys_array` (#8047); consumers derive the edge from this descriptor.
 
 use crate::array::ArrayHeader;
 use std::cell::RefCell;
@@ -227,10 +221,7 @@ pub(crate) struct ShapeIndex {
 /// Immutable facts named by one ShapeId, copied out of the table.
 ///
 /// #8112: the table record's `keys` is the AUTHORITATIVE ordered-keys edge —
-/// the collector marks it and rewrites it in place. Before #8112 the header
-/// word was the sole strong edge and this field a weak copy that a post-visit
-/// callback repaired. The inversion is what #8047 needs, because deleting the
-/// header word must not unroot anything.
+/// the collector marks it and rewrites it in place (#8047: the header holds no keys word).
 ///
 /// The table stores a packed [`ShapeRecord`] in a chunked slab whose record
 /// addresses never move (#9706, `shapes_store.rs`); the incremental collector
@@ -2893,9 +2884,7 @@ pub(crate) fn shape_keys_and_proto_for_word(shape_id: LayoutWord) -> Option<(u64
 /// #9706: a slab probe — band select, page, chunk, record — with no hash,
 /// no `RefCell` borrow and no invalidation epoch; and no runtime-state fetch
 /// either: it reads this agent's published directory
-/// ([`ShapeSlab::agent_record`]). The direct-mapped way cache
-/// that used to front the hash map is gone because the slab IS that cache:
-/// a hit was "mask, compare, deref" and a probe is "shift, index, deref".
+/// ([`ShapeSlab::agent_record`]). No cache fronts it: a probe is "shift, index, deref".
 #[inline]
 pub(crate) fn shape_descriptor_for_word(shape_id: LayoutWord) -> Option<ShapeDescriptor> {
     let record = ShapeSlab::agent_record_for_word_present(shape_id)?;
@@ -4343,12 +4332,9 @@ pub(crate) unsafe fn birth_stamp_object_shape(
         // and allocation bound, so it is already the exact descriptor.  The
         // cached id can legitimately disagree when an object reserves hidden
         // inline slots that have no public key (fs.Stats has 21 keys and four
-        // hidden Date slots).  Before #8047 this fallback rebuilt the same
-        // facts from the header's `keys_array` mirror.  With that mirror gone,
-        // rebuilding through `birth_publish_object_shape` would instead use a
-        // null edge and overwrite the exact 21/25 descriptor with a keyless
-        // 0/25 one.  Keep the exact descriptor already stamped by
-        // `set_object_keys_array_with_live`.
+        // hidden Date slots).  Rebuilding through `birth_publish_object_shape` would use a null
+        // edge and overwrite the exact 21/25 descriptor with a keyless 0/25 one.  Keep the exact
+        // descriptor already stamped by `set_object_keys_array_with_live`.
         debug_assert_object_shape_parity(obj);
     }
 }
@@ -6074,15 +6060,14 @@ pub(crate) unsafe fn debug_assert_object_shape_parity_for_keys(
 /// Drop the stamp iff the word currently holds one, leaving a real
 /// `parent_class_id` untouched. Returns true when a stamp was cleared.
 ///
-/// # TEST-ONLY since #8113
+/// # TEST-ONLY
 ///
-/// Production code must never clear a stamp. The descriptor is now the sole
+/// Production code must never clear a stamp. The descriptor is the sole
 /// record of the live inline-slot bound, so an unstamped receiver reports a
 /// bound of ZERO — its payload stops being traced, rewritten, and writable.
-/// Every mutation that used to clear-then-re-mint is mint-then-stamp instead
-/// (`publish_object_live_slot_count`, `publish_object_shape_from`), which has no
-/// window at all. This survives only so tests can MANUFACTURE the unstamped
-/// state and assert what the runtime does with it.
+/// Every mutation is mint-then-stamp (`publish_object_live_slot_count`,
+/// `publish_object_shape_from`), which has no window at all. This exists only so tests
+/// can MANUFACTURE the unstamped state and assert what the runtime does with it.
 #[cfg(test)]
 #[inline]
 pub(crate) unsafe fn clear_object_shape_stamp(obj: *mut crate::object::ObjectHeader) -> bool {

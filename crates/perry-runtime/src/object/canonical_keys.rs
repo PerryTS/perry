@@ -74,17 +74,15 @@
 //!
 //! A node also holds its list's shape state ([`crate::object::shapes::ListShapes`]):
 //! the FAMILY (every descriptor minted on this list) and, on the node that owns
-//! a backing (`NodeShapes::backing_owner`), the backing's slot index. Both used to
-//! be maps keyed by the keys array's address, an image address for every image
-//! list. Only owned (dictionary) arrays keep address-keyed entries, and those
+//! a backing (`NodeShapes::backing_owner`), the backing's slot index. Only owned
+//! (dictionary) arrays keep address-keyed entries, and those
 //! are heap addresses, fixed by the allocation sequence rather than the link.
 //!
 //! ## Weak, exactly like the transition cache — and that is what bounds it
 //!
-//! #6759 phase 3 made the transition cache's `next_keys` WEAK (rewritten on
-//! move, dropped on death) after strong rooting pinned up to 16,384 keys
-//! arrays and, through them, their descriptors: 786k descriptors on a
-//! workload holding under 400 live objects. This table is weak for the same
+//! The transition cache's `next_keys` is WEAK (rewritten on move, dropped on death, #6759
+//! phase 3): strong rooting pinned up to 16,384 keys arrays and, through them, their
+//! descriptors. This table is weak for the same
 //! reason, through [`prune_dead_canonical_keys`] after full traces. I3 backings are
 //! born old and movement-pinned: minors cannot move or reclaim them.
 //!
@@ -485,8 +483,7 @@ impl CanonicalTable {
         }
     }
 
-    /// Published lists in this table (the count the deleted address index
-    /// used to hold).
+    /// Published lists in this table.
     #[cfg(test)]
     fn published_count(&self) -> usize {
         self.nodes
@@ -1099,7 +1096,7 @@ impl Appended {
 /// collision, never share a list.
 ///
 /// Out of line, so `Appended::slot_hash`'s string path stays small enough to
-/// inline into every walk, as it did before symbols had their own arm.
+/// inline into every walk.
 ///
 /// # Safety
 /// `v` is a live keys-array slot.

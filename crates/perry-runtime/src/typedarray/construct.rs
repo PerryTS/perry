@@ -75,7 +75,7 @@ pub extern "C" fn js_typed_array_new(kind: i32, val: f64) -> *mut TypedArrayHead
     }
     // Undefined → ToIndex(undefined) = 0. Null / bool / string run through
     // ToNumber then ToIndex, so `new TA(true)` and `new TA('1')` have length
-    // 1 (previously all of these built an empty array).
+    // 1.
     if bits == crate::value::TAG_UNDEFINED {
         return typed_array_alloc(kind as u8, 0);
     }
@@ -136,8 +136,8 @@ fn typed_array_new_from_heap_source(
     // is read as an array-like (`ToLength(Get(obj, "length"))` then each
     // indexed element). Registered Maps/Sets keep the shared `Array.from`
     // materialization (their `@@iterator` is native, not a stored symbol
-    // property). Functions are valid array-like/iterable sources too —
-    // previously they were reinterpreted as an `ArrayHeader` (crash).
+    // property). Functions are valid array-like/iterable sources too, so they must not be
+    // reinterpreted as an `ArrayHeader`.
     let (val, raw_addr) = {
         let val = rooted.get_nanbox_f64();
         let addr = (val.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;

@@ -17,23 +17,6 @@ crate::perry_thread_local! {
         const { std::cell::UnsafeCell::new([std::ptr::null_mut(); SMALL_INT_CACHE_SIZE]) };
 }
 
-/// Cached single-ASCII-character string table (`"\0"`..`"\x7f"`), the exact
-/// analogue of [`SMALL_INT_CACHE`] one dimension over: every `s[i]`,
-/// `s.charAt(i)`, `[...s]` and every runtime consumer of
-/// [`js_string_char_at`](super::js_string_char_at) used to MINT a fresh
-/// 32-byte heap string per character read. On the compiled claude-code TUI —
-/// which measures, wraps and ANSI-scans every rendered line — that is one of
-/// the largest single contributors to allocation volume, and the bytes are
-/// pure garbage: a one-character ASCII string has exactly 128 possible
-/// contents.
-///
-/// Same residency contract as `SMALL_INT_CACHE`, and for the same reasons:
-/// per-thread (arena pointers are not shareable), longlived-arena (so the
-/// entry never anchors a nursery block), `refcount = 0` (shared — never
-/// mutated in place, which is what makes handing the SAME pointer to every
-/// caller sound), pinned out of the young generation, and scanned by
-/// [`scan_small_int_cache_roots_mut`] so the collector rewrites the slot if
-/// the longlived object is ever relocated.
 /// The canonical one-character string for an ASCII byte: its immortal image
 /// string (`runtime_layouts::PERRY_ASCII_CHARS`), this agent's atom of the
 /// text. `refcount = 0` (an image is never mutated in place), which is what
@@ -269,10 +252,7 @@ fn small_int_cache_fill(idx: usize) -> *mut StringHeader {
 /// Shared by `js_number_to_string` (the `.toString()` path) and the
 /// string-concat fast paths so `String(n)`, `"" + n`, and `` `${n}` `` all
 /// match Node — notably scientific notation when `|n| >= 1e21` or
-/// `|n| < 1e-6` (#3987). Previously the concat fast paths used a bare
-/// `format!("{}", n)`, which emits the full decimal form (e.g.
-/// `1000000000000000000000` for `1e21`) and could even truncate
-/// `Number.MAX_VALUE`'s ~309-digit decimal into a fixed stack buffer.
+/// `|n| < 1e-6` (#3987); a bare `format!("{}", n)` emits the full decimal form instead.
 pub(crate) fn js_format_f64(value: f64) -> String {
     if value.is_nan() {
         "NaN".to_string()
@@ -549,11 +529,8 @@ pub extern "C" fn js_number_to_fixed(value: f64, decimals: f64) -> *mut StringHe
 /// the `f64` and then asks whether that product was exact — a question that
 /// only means anything while the scale itself is exact.
 ///
-/// THE TABLE'S LENGTH IS THE `dp` BOUND. It used to hold seven entries while
-/// the bound was spelled `dp <= 6` a hundred lines away and justified as an
-/// i64-overflow limit, which is how `toFixed(7)` came to cost 11x
-/// `toFixed(6)` (#10770). Anything that changes how far the fast path reaches
-/// belongs here, not there.
+/// THE TABLE'S LENGTH IS THE `dp` BOUND. Anything that changes how far the fast path
+/// reaches belongs here, not in a separate constant (#10770).
 static POW10_FIXED: [u64; 20] = [
     1,
     10,

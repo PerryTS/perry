@@ -53,9 +53,7 @@ pub(crate) fn get_field_by_name_object_tail(
                 // #340/#341: a timer handle is an ordinary object linked to
                 // `Timeout.prototype` / `Immediate.prototype`, so its
                 // `constructor` and its method surface resolve through the
-                // generic prototype walk. The arms that used to reify them for
-                // a small registry id are gone, and with them this block's
-                // reason to decode the key.
+                // generic prototype walk.
                 if !key.is_null() {
                     if let Some(value) =
                         crate::object::http_handle_prototype::field(raw as usize, key)
@@ -660,10 +658,9 @@ pub(crate) fn get_field_by_name_object_tail(
                     // `undefined`. Reify it into a BOUND_METHOD closure bound to
                     // this function as receiver; invoking it routes back through
                     // `js_native_call_method(f, "<method>", …)`. This is what makes
-                    // the "uncurry-this" idiom
-                    // `Function.prototype.call.bind(method)` work — reading `.bind`
-                    // off the reified `Function.prototype.call` previously read
-                    // back `undefined`, so the bound function was never produced.
+                    // the "uncurry-this" idiom `Function.prototype.call.bind(method)` work:
+                    // `.bind` read off the reified `Function.prototype.call` must be a callable
+                    // too.
                     if let Some(method) = reified_function_method_name(name_str) {
                         let receiver =
                             f64::from_bits(crate::value::js_nanbox_pointer(obj as i64).to_bits());
@@ -1268,9 +1265,7 @@ pub(crate) fn get_field_by_name_object_tail(
         // Slow path: linear scan through keys array.
         //
         // #8122: ONE shape-table probe for the live inline-slot bound, reused
-        // by every field read below and by the stamp; this used to be two
-        // probes here (one of them into an unused binding) plus one more
-        // inside every `js_object_get_field` the scan returned through.
+        // by every field read below and by the stamp.
         // #5054: wide objects get a validated key→index map so per-key reads
         // stay O(1) instead of O(key_count). A `None` falls through to the
         // linear scan below (the index is an accelerator, not authoritative).

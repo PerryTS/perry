@@ -386,11 +386,8 @@ fn revoked_return_with_message(msg: &str) -> f64 {
 /// bound as the trap's `this` (ECMA-262: traps are called as
 /// `Call(trap, handler, args)`). Object-literal/method traps read `this` from a
 /// reserved closure slot, while free-function traps read the `this`
-/// parameter; we supply both so either style observes the handler. Mirrors
-/// the apply/construct/getOwnPropertyDescriptor trap-call dance, which the
-/// per-trap paths (get/set/has/deleteProperty/defineProperty/…) previously
-/// skipped — they called the trap with the wrong `this` and, for get/set,
-/// dropped the trailing `receiver` argument.
+/// parameter; we supply both so either style observes the handler. Mirrors the
+/// apply/construct/getOwnPropertyDescriptor trap calls.
 fn call_trap(handler: f64, trap: f64, args: &[f64]) -> f64 {
     let this_scope = crate::gc::RuntimeHandleScope::new(); // #9445
     let handler = this_scope.root_nanbox_f64(handler);
@@ -1050,11 +1047,9 @@ mod tests {
     /// #7531: `create_list_from_array_like` backs `Reflect.apply(target,
     /// thisArg, argumentsList)` / `Reflect.construct` -- `argumentsList` is
     /// caller-supplied and can be a fetch/zlib/proxy/common-registry handle
-    /// id under the same POINTER_TAG as a real Array. The OLD "is this an
-    /// Array?" fast path was a bare magnitude floor
-    /// (`GC_HEADER_SIZE + 0x1000` = 0x1008) with NO other guard before
-    /// dereferencing `addr - GC_HEADER_SIZE` -- every probe below is at/above
-    /// that floor, so the old code would have derefed unconditionally.
+    /// id under the same POINTER_TAG as a real Array. Every probe below is at/above the
+    /// magnitude floor (`GC_HEADER_SIZE + 0x1000` = 0x1008), so a floor alone is not a guard
+    /// before dereferencing `addr - GC_HEADER_SIZE`.
     /// Calling the real function end-to-end (not just the predicate) proves
     /// the fast path is skipped without crashing; Node's semantics for a
     /// lengthless array-like is an empty list.

@@ -211,12 +211,10 @@ pub extern "C" fn js_class_direct_method_owner(receiver: f64, cid: u32) -> f64 {
 /// An instance with no recorded brand whose own class is a SUBCLASS of the
 /// guarded class: `class Other extends make("second") {}` then `new Other()`.
 /// Only a static `new` of the guarded class itself stamps a brand, so such an
-/// instance used to fall through to "the first evaluation" and every inherited
-/// member read the first evaluation's captures (`own:first own:first`, #11579).
+/// instance has none, and resolving it to "the first evaluation" is wrong (#11579).
 /// Its class's heritage names the evaluation it extends — the same walk an
 /// inherited static takes — so resolve it through the instance's class ref.
-/// An instance of the guarded class itself stays unresolved (the owner), as
-/// before.
+/// An instance of the guarded class itself stays unresolved (the owner).
 fn subclass_instance_evaluation(receiver: f64, cid: u32) -> Option<u64> {
     let value = crate::value::JSValue::from_bits(receiver.to_bits());
     if !value.is_pointer() || super::class_registry::is_class_object_value(receiver) {

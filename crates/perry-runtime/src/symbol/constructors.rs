@@ -356,8 +356,8 @@ mod registry_key_tests {
     }
 
     /// `Symbol.for(<number>)` registers under `ToString(number)`. A subnormal
-    /// double's bits can land inside the heap range, and magnitude alone used to
-    /// be enough to read them as a raw `StringHeader` — a read of unowned
+    /// double's bits can land inside the heap range, and magnitude alone must not decide to
+    /// read them as a raw `StringHeader`: a read of unowned
     /// memory, whose result depends on whatever the allocator left there. The
     /// fixture asserts both halves of the hazard: the bits are heap-plausible,
     /// and no tracked allocation owns that address.

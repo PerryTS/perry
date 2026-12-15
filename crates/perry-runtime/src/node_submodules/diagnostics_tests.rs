@@ -144,9 +144,8 @@ mod error_prop_order_tests {
     }
 
     /// #6759 phase 1: two errors must not share properties, even if one is
-    /// allocated at an address the other previously occupied. The old
-    /// address-keyed table could not express that; storage on the object does
-    /// so by construction.
+    /// allocated at an address the other previously occupied. Storage on the object
+    /// guarantees that by construction.
     #[test]
     fn properties_belong_to_the_error_not_its_address() {
         let _lock = crate::gc::global_side_table_test_lock();

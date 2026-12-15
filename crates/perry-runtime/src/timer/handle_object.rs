@@ -19,19 +19,11 @@ use super::*;
 // Honest tags (#340/#341): a `Timeout` / `Immediate` handed to JS is an
 // ORDINARY object.
 //
-// `setTimeout` used to return its registry id NaN-boxed with `POINTER_TAG`,
-// so a timer was a small integer pretending to be a pointer. That id is not
-// even unambiguous: `primitive_methods.rs` had to document that "timer ids and
-// perry-ffi registry handles share the pointer-tagged small-integer band and
-// both count from 1", so a live HTTP/2 server handle 1 and a `setTimeout` id 1
-// were the same value and the method dispatch had to guess between them.
-//
-// The value JS receives is now a `GC_TYPE_OBJECT` with a family class id, a
+// The value JS receives is a `GC_TYPE_OBJECT` with a family class id, a
 // real ShapeId and a per-family prototype carrying `ref` / `unref` / `hasRef` /
 // `refresh` / `close`, `Symbol.dispose` and (Timeout only, matching node)
 // `Symbol.toPrimitive`. The registry id rides in `ObjectMeta.native_state`, so
-// the id stays the runtime's internal currency and only the JS-visible handle
-// changes. Seven dispatch arms keyed on `is_known_timer_id` go away with it.
+// the id stays the runtime's internal currency.
 //
 // State word: bit 0 present, bit 1 immediate, bits 8.. the timer id.
 // ===========================================================================

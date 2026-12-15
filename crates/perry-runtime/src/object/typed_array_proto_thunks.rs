@@ -1213,9 +1213,7 @@ pub(crate) unsafe fn dispatch_installed_uint8_method(
             // routinely a NURSERY object: a string/object/array seed, or a
             // fresh one returned by every callback. Held in a Rust local it is
             // a pre-move NaN-boxed address that an evacuating minor rewrites
-            // nowhere. `js_array_reduce` (array/iter_methods.rs) has rooted its
-            // accumulator since the 2026-07-02 audit; the Buffer-receiver
-            // reduce and both TypedArray reduces never did.
+            // nowhere.
             let acc = scope.root_nanbox_f64(accumulator);
             for i in indexes {
                 let value = uint8_get(addr, i) as f64;

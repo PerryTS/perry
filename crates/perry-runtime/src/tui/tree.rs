@@ -3,9 +3,8 @@
 //! table so the FFI can refer to them by integer id (matching how
 //! perry/ui's widget handles work).
 //!
-//! Phase 3 (Taffy integration) extends this with layout props on Box
-//! (flexDirection, justifyContent, alignItems, padding, …); for now
-//! Box is a vertical stack of its children.
+//! A Box carries a `BoxStyle` (flexDirection, justifyContent, alignItems, padding, …) for
+//! the Taffy layout pass (`layout.rs`).
 
 use super::cell::{Grid, Style};
 use super::color::Color;

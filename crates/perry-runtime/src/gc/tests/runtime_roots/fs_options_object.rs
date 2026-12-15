@@ -1,14 +1,10 @@
 //! #7274 — `fs.readdir`'s options object must survive the allocation that the
 //! `withFileTypes` lookup performs.
 //!
-//! `fs/dirent.rs::options_with_file_types` decoded a raw `*const ObjectHeader`
-//! out of the NaN-boxed `options` argument, THEN called
-//! `js_string_from_bytes(b"withFileTypes")` — a collection point — and THEN
-//! dereferenced the address it computed before the collection. `options_value`
-//! is a plain Rust `f64` local, so nothing kept the object alive and nothing
-//! rewrote the pointer: a minor landing on that allocation either swept the
-//! object outright or evacuated it and left the local naming retired
-//! from-space, which the very next allocation recycles.
+//! `fs/dirent.rs::options_with_file_types` roots `options_value` before it allocates the key
+//! and decodes the refreshed value afterwards. Without that handle a minor landing on the key
+//! allocation either sweeps the object or evacuates it and leaves the decoded pointer naming
+//! retired from-space.
 //!
 //! `{ withFileTypes: true }` is a fresh object literal at every call site, so
 //! it is a nursery object — precisely the generation the minor triggered by the
@@ -66,9 +62,8 @@
 //! sentinel never moves and the file certifies nothing. That was observed, not
 //! assumed.
 //!
-//! SABOTAGE RECORD: reverting `options_with_file_types` to its pre-fix shape
-//! (decode, then allocate, then dereference) fails
-//! `readdir_options_object_survives_the_with_file_types_key_allocation` and
+//! SABOTAGE RECORD: changing `options_with_file_types` to decode, then allocate, then
+//! dereference fails `readdir_options_object_survives_the_with_file_types_key_allocation` and
 //! leaves the negative test green — the negative one is a regression guard, not
 //! a discriminator, and is labelled as such below.
 

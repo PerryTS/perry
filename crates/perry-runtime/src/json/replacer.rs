@@ -137,9 +137,8 @@ unsafe fn apply_to_json(value: f64) -> f64 {
         // An array can carry an own `toJSON` expando too (test262
         // JSON/stringify/value-tojson-result) — checked via the array-named-
         // property side table, not `object_get_to_json` (arrays have no
-        // `keys_array`). Buffer/TypedArray have no `GcHeader`, so exclude
-        // them first — `gc_obj_type` would otherwise misread their raw bytes
-        // as a GC_TYPE_ARRAY tag (see `stringify_value`'s matching guards).
+        // `keys_array`). Buffers and typed arrays carry their own GC types
+        // and are excluded too (see `stringify_value`'s matching guards).
         if crate::gc_type_is_array!(gc_obj_type(ptr))
             && !crate::buffer::is_registered_buffer(ptr as usize)
             && crate::typedarray_hook_slots::lookup_typed_array_kind(ptr as usize).is_none()

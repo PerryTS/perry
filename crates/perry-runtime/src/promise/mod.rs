@@ -738,9 +738,7 @@ pub(crate) static TASK_QUEUE: RefCell<std::collections::VecDeque<Task>>
     /// (`js_async_step_chain` / `js_async_step_done`) and writers
     /// (runner's `Task::Inline` / `Task::AsyncStep` arms) issue ONE
     /// `.with()` call instead of two. Each `.with()` on x86_64/aarch64
-    /// macOS is ~10 ns through `__tls_get_addr` / mrs reads; the hot
-    /// path used to do 2 reads in `js_async_step_chain` and 4 writes
-    /// per Task::AsyncStep — packing cuts both in half.
+    /// macOS is ~10 ns through `__tls_get_addr` / mrs reads.
     ///
     /// **Throw-trap routing.** If the callback throws and unwinds
     /// through the runner's outer `setjmp`, the trap reads `trap_next`

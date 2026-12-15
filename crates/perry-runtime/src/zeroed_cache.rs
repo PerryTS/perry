@@ -1,12 +1,12 @@
 //! Zero-allocated per-thread cache tables (#11507).
 //!
-//! The runtime's direct-mapped / open-addressed IC and plan caches used to be
-//! built with `vec![EMPTY; N].into_boxed_slice()`. For a struct element that
+//! The runtime's direct-mapped / open-addressed IC and plan caches are not built with
+//! `vec![EMPTY; N].into_boxed_slice()`. For a struct element that
 //! is an element-by-element fill: every page of every table is written at
 //! thread start, whether or not the program ever probes it (~1.9 MiB per
 //! thread, paid by hello-world and by every `perry/thread` worker).
 //!
-//! A zeroed allocation (the former `new_zeroed_cache`) skips the element-by-element fill,
+//! A zeroed allocation skips the element-by-element fill,
 //! but NOT the writes: mimalloc zero-fills a
 //! block it cannot prove fresh (a `memset` of the whole table at thread start,
 //! measured on Linux and macOS), so every page is still mapped and dirty.

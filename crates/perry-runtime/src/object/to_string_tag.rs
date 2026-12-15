@@ -103,8 +103,7 @@ pub(crate) fn web_builtin_to_string_tag(value: f64) -> Option<&'static str> {
         if let Some(name) = fetch_handle_interface_name(addr) {
             return Some(name);
         }
-        // #340/#341: TextEncoder/TextDecoder used to be sentinel ids handled
-        // here. They are ordinary objects linked to their prototypes now, so
+        // #340/#341: TextEncoder/TextDecoder are ordinary objects linked to their prototypes, so
         // the generic own/inherited walk finds the `Symbol.toStringTag`
         // installed there and no arm is needed.
         return None;

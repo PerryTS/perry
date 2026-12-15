@@ -21,19 +21,13 @@ static CLASS_REGISTRY: ImageTable<RwLock<Option<PtrHashMap<u32, u32>>>> =
 // `get_parent_class_id` is the single hottest class-registry read in the
 // runtime: `instanceof`, vtable dispatch, static-member lookup, `super()`
 // construction, symbol lookup and the typed-feedback guards all walk the
-// parent chain one hop at a time, and EVERY hop took a process-global
-// `RwLock` read plus a SipHash probe of a `HashMap<u32, u32>`. A scene-graph
-// program (`gc-handoff/apps/shapes.ts`: 5 classes, two `instanceof` tests and
-// three virtual calls per node) spent 2.7% of its runtime in
-// `std::hash::random::RandomState` and ~4% in `pthread_mutex_{lock,unlock}`
-// for what is semantically an indexed load.
+// parent chain one hop at a time, so a hop is an indexed load, not a lock and a hash probe.
 //
 // Codegen assigns user class ids from a small sequential counter
 // (`perry-hir::lower::context`, monomorphized specializations offset by
 // +1000), so the overwhelming majority of ids are tiny and dense. Every edge
 // whose CHILD id fits is stored in a flat array of atomics, and ONLY there
-// (#11502: it used to be inserted into the map as well, under the map's write
-// lock, for no reader); ids outside the window (the reserved builtin bands
+// (#11502); ids outside the window (the reserved builtin bands
 // `0xFFFF_00xx` / `0x7FFF_FFxx` and the high-bit synthetic ids) keep using
 // the map.
 //
@@ -118,7 +112,7 @@ pub(crate) fn get_parent_class_id(class_id: u32) -> Option<u32> {
 ///
 /// The one chain walk for code that tests membership of an ancestor in some
 /// class-id set. It goes through [`get_parent_class_id`] rather than the map,
-/// which since #11502 does not hold in-window edges at all.
+/// which does not hold in-window edges (#11502).
 pub(crate) fn any_registered_ancestor(
     class_id: u32,
     max_hops: usize,
@@ -528,9 +522,7 @@ mod dense_parent_tests {
         assert!(!crate::object::extends_builtin_typed_array(UNRELATED));
     }
 
-    /// The typed-array probe's hop bound must still terminate on a malformed
-    /// (cyclic) chain now that the edges are not all in the map it used to
-    /// count.
+    /// The typed-array probe's hop bound must terminate on a malformed (cyclic) chain.
     #[test]
     fn unbounded_ancestor_walk_terminates_on_a_cycle() {
         let _lock = crate::gc::global_side_table_test_lock();

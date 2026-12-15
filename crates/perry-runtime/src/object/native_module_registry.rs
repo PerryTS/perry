@@ -803,11 +803,10 @@ pub(crate) fn nm_stream_subclass_init(method: &str, this: f64, opts: f64) -> boo
 
 /// Per-module callable-export "attach" handlers: prototype/statics decoration
 /// for bound module exports (`stream.Readable`'s prototype tower,
-/// `sqlite.DatabaseSync`'s methods, `AsyncLocalStorage.bind`, …). Formerly a
-/// hand-written per-module ladder inside
-/// `callable_exports::bound_native_callable_export_value`, which statically
-/// pinned every module's attach machinery (and through stream, the whole
-/// readable/pipeline tower) into any binary that could mint ANY bound export.
+/// `sqlite.DatabaseSync`'s methods, `AsyncLocalStorage.bind`, …). A per-module ladder
+/// inside `callable_exports::bound_native_callable_export_value` would statically pin every
+/// module's attach machinery (and through stream, the whole readable/pipeline tower) into any
+/// binary that could mint ANY bound export, so each module registers its own handler.
 /// Registered by the same `js_nm_install_<module>()` the dispatch/ctor
 /// registries use — sound because `bound_native_callable_export_value` is
 /// only reached through a module's namespace, which exists only after its

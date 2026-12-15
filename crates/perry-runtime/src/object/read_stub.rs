@@ -90,14 +90,13 @@ pub(crate) fn read_stub_key_bits(key: *const crate::StringHeader) -> Option<u64>
 fn bucket_of(token: u64, key_bits: u64, bits: u32) -> usize {
     // Multiplicative mixing taking the TOP bits of the product. An SSO key's
     // LOW bits are its first byte, so a low-bit index collapses a whole key
-    // family onto a few buckets — measured on the write side before #8977.
+    // family onto a few buckets (measured on the write side, #8977).
     // The token is mixed BEFORE it meets the key: layout words of one program
     // are consecutive rows and short keys differ in their first byte's low
     // bits, so a bare `token ^ key_bits` maps (row r, key k) and (row r ^ d,
     // key k ^ d) to one bucket. Three such pairs thrash a two-way bucket, and
     // which pairs meet moved with every program's row numbering.
-    // The index is the product's TOP bits, a single shift with no mask, so
-    // the token's own multiply costs nothing over the old `token ^ key` hash.
+    // The index is the product's TOP bits, a single shift with no mask.
     let h =
         (token.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ key_bits).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     (h >> (64 - bits)) as usize

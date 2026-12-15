@@ -50,8 +50,7 @@ struct ExportSpec {
 /// One entry per submodule. `exports` lists every named export the
 /// codegen / parity tests reach for; the codegen's lookup is keyed by
 /// `(submodule_key, export_name)` and falls back to `TAG_TRUE` if no
-/// matching entry is found (preserving the pre-#841 behavior for any
-/// future export Perry doesn't yet know about).
+/// matching entry is found, for any future export Perry doesn't yet know about.
 pub(super) struct SubmoduleSpec {
     /// Stable key — matches the prefix used in the generated FFI symbol
     /// names (`js_node_submod_<key>_export_<name>`).
@@ -1176,9 +1175,8 @@ pub(crate) fn test_node_submodule_roots() -> (usize, usize, usize, u64) {
 
 /// Returns a NaN-boxed export singleton for the given
 /// `(submodule, export)` pair. Falls back to NaN-boxed `TAG_TRUE`
-/// (preserving the pre-#841 sentinel) if no matching entry is found —
-/// this keeps any not-yet-listed export's behavior unchanged, so
-/// later additions to `SUBMODULES` are strictly additive.
+/// if no matching entry is found — this keeps any not-yet-listed export's behavior unchanged,
+/// so later additions to `SUBMODULES` are strictly additive.
 ///
 /// # Safety
 ///

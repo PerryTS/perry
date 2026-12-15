@@ -2,10 +2,9 @@
 //! receiver's keys through the raw dense slots, never through the JS-facing
 //! element accessor.
 //!
-//! Historically this ran on every dynamic method call on a class instance, once per
-//! own key. On a natively compiled `tsc --noEmit` it was 26.4 M of the 33.7 M
-//! `js_array_get_f64` calls, which is what made that accessor the top runtime
-//! symbol in #10724's profile. Counted, not timed: `test_element_accessor_calls`
+//! The guard runs on every dynamic method call on a class instance. Once the shape index is
+//! built it looks the name up hashed; building it reads every own key, which must not pay
+//! the accessor. Counted, not timed: `test_element_accessor_calls`
 //! is the entry counter on `js_array_get_f64` itself, so reverting the scan to
 //! `js_array_get` turns every "no accessor call" assertion below red.
 //!

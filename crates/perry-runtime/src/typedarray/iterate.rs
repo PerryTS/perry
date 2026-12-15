@@ -17,17 +17,15 @@ use crate::closure::ClosureHeader;
 ///
 /// A loop here runs user code once per element, and a user callback can
 /// collect. Three values cross those calls: the receiver, the callback closure
-/// and — for `map` — the freshly created result. Each used to live in a bare
-/// Rust local, on the argument that `typed_array_alloc` places TypedArrays in
-/// the old arena as TENURED and so they do not MOVE. That argument is about
-/// relocation only. A full mark-sweep still RECLAIMS an old-arena object that
-/// nothing marks, and a closure both moves and dies: `map`'s result has no
-/// referent at all until it is returned, and on the reflective entry
-/// (`Uint8Array.prototype.map.call(u, cb)`) the callback is reachable only
-/// through the thunk's argument array on the native stack. A full collection
-/// during a callback freed `map`'s result and the caller received a swept cell
-/// (`test_gap_gc_uint8_buffer_callback_rooting`: `protoMap 1`, on every arm
-/// that runs the non-generational full collector).
+/// and — for `map` — the freshly created result. None may live in a bare Rust local.
+/// `typed_array_alloc` places TypedArrays in the old arena as TENURED, so they do not MOVE,
+/// but a full mark-sweep still RECLAIMS an old-arena object that nothing marks, and a
+/// closure both moves and dies: `map`'s result has no referent at all until it is returned,
+/// and on the reflective entry (`Uint8Array.prototype.map.call(u, cb)`) the callback is
+/// reachable only through the thunk's argument array on the native stack. A full collection
+/// during a callback would free `map`'s result and the caller would receive a swept cell
+/// (`test_gap_gc_uint8_buffer_callback_rooting`: `protoMap 1`, on every arm that runs the
+/// non-generational full collector).
 ///
 /// So the receiver is rooted here for liveness (its raw address stays valid:
 /// it does not move), the callback is rooted AND re-read before every call
@@ -493,9 +491,7 @@ pub extern "C" fn js_typed_array_reduce(
         // that is routinely a NURSERY object — a string/object/array seed, or
         // a fresh one returned by every callback — and a bare Rust local
         // holding a NaN-boxed pre-move address is a copy the collector cannot
-        // see. `js_array_reduce` (array/iter_methods.rs) has rooted its
-        // accumulator since the 2026-07-02 audit; the TypedArray siblings and
-        // the Buffer-receiver dispatcher never did.
+        // see.
         let acc = scope.root_nanbox_f64(accumulator);
         for i in start_idx..len {
             let v = load_at(ta, i);
@@ -547,9 +543,7 @@ pub extern "C" fn js_typed_array_reduce_right(
         // that is routinely a NURSERY object — a string/object/array seed, or
         // a fresh one returned by every callback — and a bare Rust local
         // holding a NaN-boxed pre-move address is a copy the collector cannot
-        // see. `js_array_reduce` (array/iter_methods.rs) has rooted its
-        // accumulator since the 2026-07-02 audit; the TypedArray siblings and
-        // the Buffer-receiver dispatcher never did.
+        // see.
         let acc = scope.root_nanbox_f64(accumulator);
         if start_idx > 0 {
             for i in (0..start_idx).rev() {

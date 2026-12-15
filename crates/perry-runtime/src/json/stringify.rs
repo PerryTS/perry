@@ -116,11 +116,8 @@ pub(crate) unsafe fn is_object_pointer(ptr: *const u8) -> bool {
         // `js_object_alloc(0, 8)` for 2 actual keys). Both shapes are real
         // objects worth stringifying; just sanity-check both fields are
         // within reasonable bounds.
-        // Previously caps were `< 1000` — any object with 1000+ keys
-        // failed the check and `JSON.stringify` emitted "null". Raised
-        // to 10M which still catches a corrupted ObjectHeader (first-
-        // fields bytes reading as 0x4059... — orders of magnitude
-        // above 10M) but allows realistic object sizes through.
+        // The caps are 10M: they still catch a corrupted ObjectHeader (first-fields bytes reading
+        // as 0x4059..., orders of magnitude above 10M) but allow realistic object sizes through.
         keys_len <= keys_cap && keys_len > 0 && keys_cap < 10_000_000 && field_count < 10_000_000
     } else {
         false
@@ -260,11 +257,10 @@ pub(crate) unsafe fn is_symbol_value(bits: u64) -> bool {
 /// `SerializeJSONProperty` (ECMA-262 §25.5.2.2 step 2) calls `value.toJSON(key)`
 /// whenever `toJSON` resolves to a callable, regardless of whether it's an own
 /// property or inherited. Effect's `Inspectable` and any plain `class { toJSON()
-/// {…} }` define `toJSON` on the prototype, so an own-key-only walk (the
-/// pre-#321 behaviour) silently dropped it. We mirror the object→string
-/// coercion fix (#2102, `value/to_string.rs`) and the inherited-method dispatch
-/// (#1969/#1982): resolve via `js_object_get_field_by_name` (own + prototype),
-/// rebind `this` to the receiver with `clone_closure_rebind_this`, and call
+/// {…} }` define `toJSON` on the prototype, so an own-key-only walk would silently drop it
+/// (#321). We mirror the object→string coercion fix (#2102, `value/to_string.rs`) and the
+/// inherited-method dispatch (#1969/#1982): resolve via `js_object_get_field_by_name` (own +
+/// prototype), rebind `this` to the receiver with `clone_closure_rebind_this`, and call
 /// through the canonical `js_native_call_value` dispatcher.
 #[inline]
 pub(crate) unsafe fn object_get_to_json(ptr: *const u8) -> Option<f64> {

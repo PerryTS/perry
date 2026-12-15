@@ -38,9 +38,8 @@ fn register_temp_root_scanner_for_tests() {
 ///
 /// This is the unit-level form of the #6951 repro. In a compiled program the
 /// slot holds the argument accumulator of `console.log("label", churn())`,
-/// which used to live in nothing but an LLVM SSA register — swept
-/// mid-statement, with the next `js_array_push_f64` landing in recycled
-/// memory, so the label silently vanished from the output.
+/// which an LLVM SSA register alone does not keep alive: it would be swept mid-statement
+/// and the next `js_array_push_f64` would land in recycled memory.
 #[test]
 fn temp_rooted_value_survives_a_real_collection() {
     // #7056: drives the BUDGETED stepper via `complete_budgeted_gc_cycle`,

@@ -162,8 +162,7 @@ fn null_prototype_absence_reads_undefined_per_receiver() {
     assert_eq!(read(key, &obj).to_bits(), TAG_UNDEFINED);
     // The receiver's record lists its keys and its prototype is null, so the
     // probe proves the absence from that record on this use (no memo: the
-    // record is the receiver's current shape; DEC 243(5) deleted the TEXT arm
-    // that used to decline here).
+    // record is the receiver's current shape).
     assert_eq!(leaf(key, &obj).map(f64::to_bits), Some(TAG_UNDEFINED));
     let same_shape = object(&scope);
     crate::object::js_object_set_prototype_of(

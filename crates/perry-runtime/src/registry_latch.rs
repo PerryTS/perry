@@ -2,14 +2,14 @@
 //!
 //! The runtime answers "is this value special?" for several exotic kinds —
 //! `Symbol`, `Map`, `Set`, class prototypes — by consulting an address-keyed
-//! side table. (Typed arrays and the whole `Buffer` family used to be on this
-//! list; since #10694 their brand is their GC type byte and they need no latch.) Those probes sit on *generic* paths (property get/set, element
-//! access, `typeof`, coercion, `JSON.stringify`, console formatting, GC header
-//! reads), so a program pays for every kind it does not use, on every value it
-//! touches. Each probe costs at minimum a thread-local resolution (on Darwin
-//! that is a real call through `_tlv_get_addr` — there is no local-exec TLS)
-//! plus a `RefCell` borrow and a hash, and for the process-global tables a
-//! mutex acquisition.
+//! side table. (Typed arrays and the `Buffer` family need no latch: their brand is their
+//! GC type byte, #10694; only an asymmetric key's overriding brand is latched.) Those
+//! probes sit on *generic* paths (property get/set, element access, `typeof`, coercion,
+//! `JSON.stringify`, console formatting, GC header reads), so a program pays for every
+//! kind it does not use, on every value it touches. Each probe costs at minimum a
+//! thread-local resolution (on Darwin that is a real call through `_tlv_get_addr` —
+//! there is no local-exec TLS) plus a `RefCell` borrow and a hash, and for the
+//! process-global tables a mutex acquisition.
 //!
 //! Symbolicated profiles of two unrelated realistic programs measured **13% of
 //! total runtime** in exactly these probes, for features neither program used:
@@ -166,11 +166,9 @@ impl RegistryLatch {
 /// here is the one the measurements above were taken at, and is deliberately
 /// not raised on speculation.
 ///
-/// `WORDS` is a per-owner parameter, defaulting to 16. Issue #10110 measured
-/// 643–648 live canonical wrappers saturating this default on a separate
-/// campaign branch. That owner needs 256 words and [`RegistryAddrIndex`] to
-/// release retired addresses; increasing a monotone filter only postpones
-/// saturation. The canonical-wrapper subsystem has not landed on `main` yet.
+/// `WORDS` is a per-owner parameter, defaulting to 16. Increasing it only postpones
+/// saturation of a monotone filter; an owner whose entries are retired needs
+/// [`RegistryAddrIndex`] to release them (#10110).
 ///
 /// **Bits accrue per ADMISSION, not per live entry.** Both tables this guards
 /// are re-keyed by the collector — a symbol or a prototype that is evacuated is

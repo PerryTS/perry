@@ -85,13 +85,10 @@ fn hot_diag_unavailable(knob: &str) -> ! {
     std::process::abort()
 }
 
-/// A failed file write used to be swallowed (`if ... .is_ok()`), so an
-/// unwritable path — a directory that does not exist, a read-only mount, a
-/// sandbox — produced *no file and no message*, which greps identically to
-/// "this instrument was never built". That is the campaign's own
-/// missing-exit-line trap in a second form, and it cost a lane a measurement
-/// run. Report the first failure on stderr, naming the path and the error,
-/// and keep writing there.
+/// A failed file write must not be swallowed: an unwritable path (a directory that does
+/// not exist, a read-only mount, a sandbox) would produce *no file and no message*, which
+/// greps identically to "this instrument was never built". Report the first failure on
+/// stderr, naming the path and the error, and keep writing there.
 pub(crate) fn write_sink(sink: &Sink, text: &str) {
     match sink {
         Sink::Stderr => eprint!("{text}"),
@@ -257,10 +254,8 @@ pub struct RegexDiag {
     /// or missed: this is the `memcmp` volume alone, which is what a 12 KB
     /// emoji pattern makes expensive and a 60-byte one does not.
     pub new_site_verify_bytes: u64,
-    /// Address-keyed side-table inserts performed per construction. This was
-    /// two (`REGEX_POINTERS` plus the source table) before the header's string
-    /// slots became traced edges, then one (`REGEX_SOURCE_TABLE`), and is zero
-    /// since #11503 made RegExp identity the header's own GC kind and magic.
+    /// Address-keyed side-table inserts performed per construction. Zero: RegExp identity is
+    /// on the object itself (#11503).
     pub new_side_table_inserts: u64,
     /// Split of the above by table, plus the death and evacuation sides. All
     /// are retained as zeroed after-controls for the #9908 measurement: no
@@ -775,8 +770,8 @@ const RECV_ROUTE_NAMES: [&str; 35] = [
     "retired_class_miss_shape",
     "retired_class_miss_ladder",
     // Runtime-counted: a by-name overwrite of a live inline slot on an object
-    // whose ShapeId carries an `F64` lane, which keeps that ShapeId (it used
-    // to declare the object's layout unknown).
+    // whose ShapeId carries an `F64` lane. Counted before the store check, so the
+    // store may still generalize the lane and restamp the object.
     "rt_overwrite_kept_typed",
     // Runtime-counted by `js_region_loop_prime`: refused because a key a bare
     // store may write a non-double into is not an `Any` lane (charter step 5).

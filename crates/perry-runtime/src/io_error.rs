@@ -72,22 +72,15 @@ pub(crate) fn io_error_errno(err: &std::io::Error) -> i32 {
 /// Attach Node's fs diagnostic fields to `err_ptr` as **own properties of the
 /// error object**.
 ///
-/// These used to be registered in six side tables keyed by the MESSAGE
-/// STRING's address (`register_error_code_pub` and friends), which produced two
-/// defects:
+/// They are not entries in a side table keyed by the message string:
 ///
-/// * **Wrong error.** Any `new Error(m)` built from the same message text
-///   inherited the unrelated fs error's fields — `new Error(e.message).code`
-///   returned `ENOENT` where node returns `undefined`, along with `.syscall`,
-///   `.errno` and `.path`. Metadata belonged to the string, not the throw.
-/// * **Invisible to reflection.** In node these are ordinary own properties:
-///   `Object.keys(e)` is `code,errno,path,syscall`, and `JSON.stringify(e)` and
-///   `{...e}` carry them. Served from a side table behind property *getters*
-///   they were absent from all of it — perry returned `{}` for both, so any
-///   code that logs or serialises an fs error silently lost every field.
+/// * **Right error.** `new Error(e.message)` must not inherit the fs error's `.code`,
+///   `.syscall`, `.errno` and `.path`; node gives `undefined`.
+/// * **Visible to reflection.** In node `Object.keys(e)` is `code,errno,path,syscall`, and
+///   `JSON.stringify(e)` and `{...e}` carry them; a getter backed by a side table is
+///   absent from all of it.
 ///
-/// Keying on the error object fixes both at once, and each field then reaches
-/// reflection through the same path a user assignment does.
+/// Each field reaches reflection through the same path a user assignment does.
 pub(crate) unsafe fn attach_fs_error_props(
     err_ptr: *mut crate::error::ErrorHeader,
     code: &str,

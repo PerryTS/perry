@@ -419,9 +419,7 @@ mod sso_tests_1781 {
 
     #[test]
     fn get_own_property_names_array_and_string_no_crash() {
-        // Regression: getOwnPropertyNames on an array/string read a bogus
-        // keys_array off the wrong header and segfaulted. Now returns the
-        // index names + "length".
+        // getOwnPropertyNames on an array/string returns the index names + "length".
         let arr = crate::array::js_array_alloc(4);
         for v in [10.0, 20.0, 30.0] {
             crate::array::js_array_push_f64(arr, v);

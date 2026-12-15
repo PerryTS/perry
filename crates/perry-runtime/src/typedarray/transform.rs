@@ -150,8 +150,7 @@ unsafe fn bigint_lane_compare(
 
 /// Comparator-sorted copy of a BigInt64/BigUint64 array's raw 64-bit lanes.
 /// The lanes live in an OWNED Rust buffer for the whole sort — no boxed
-/// BigInt pointers (the old code parked a `Vec<f64>` full of unrooted boxes
-/// across every comparator call) and no pointer into the typed-array storage
+/// BigInt pointers and no pointer into the typed-array storage
 /// are held across user code; each compare boxes its two operands lazily,
 /// mirroring the raw-lane special case the default no-comparator sort already
 /// had. The comparator closure itself is re-derived from a rooted handle per

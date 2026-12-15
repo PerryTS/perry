@@ -25,14 +25,12 @@
 //! | `[0xF0000, 0x100000)`  | reserved former Proxy-id range, never a heap payload   |
 //! |                        | (#2846 crash cluster)                                            |
 //! | `[0x100000, 0x200000)` | Web Streams ids (perry-stdlib `streams.rs`), `POINTER_TAG`-boxed |
-//! |                        | like every other registry handle. They used to travel as raw     |
-//! |                        | numeric `f64`s (#1545), which made the NUMBER 1048576 a stream   |
-//! |                        | whenever stream id 0x100000 was live. A number is always a       |
+//! |                        | like every other registry handle (#1545). A number is always a   |
 //! |                        | Number; only the tag says "handle".                              |
 //! | `>= 0x200000`          | plausible heap addresses (see [`is_valid_obj_ptr`] for the       |
 //! |                        | platform heap floor/ceiling)                                     |
 //!
-//! The handle ceiling (`0x100000` before the stream band joined it) was established by #1843 (zlib handle deref'd as
+//! The handle ceiling was established by #1843 (zlib handle deref'd as
 //! heap object), #4004 (fetch handles moved to 0x40000), and #4800
 //! (`is_builtin_iterator_class_id` used an 0x1008 floor and deref'd a Headers
 //! handle on every hono response). All allocated sub-bands must stay below

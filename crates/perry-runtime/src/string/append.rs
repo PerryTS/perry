@@ -102,11 +102,9 @@ pub extern "C" fn js_string_append(
         // A high→low surrogate pair can only newly form at the dest|src join
         // (both operands are already canonical), so detect it in O(1) from the
         // boundary bytes: ordinary appends never pay for a whole-string scan;
-        // only an actual straddling pair triggers canonicalization below. The
-        // `+=` path previously skipped this entirely, so `s += hi; s += lo`
-        // kept two lone 3-byte WTF-8 surrogates instead of the astral char's
-        // 4-byte UTF-8 (unlike expression `hi + lo`, which canonicalizes). That
-        // corrupted every emoji built up code-unit-by-code-unit. (#6728)
+        // only an actual straddling pair triggers canonicalization below. Without it,
+        // `s += hi; s += lo` would keep two lone 3-byte WTF-8 surrogates instead of the astral
+        // char's 4-byte UTF-8, corrupting emoji built up code-unit-by-code-unit (#6728).
         let flag_bits = combine_string_flags((*dest).flags, (*src).flags)
             & (STRING_FLAG_HAS_LONE_SURROGATES | STRING_FLAG_WTF8_VALIDATED);
         let boundary_pair = {

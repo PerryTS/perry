@@ -10,13 +10,9 @@ use crate::codegen_abi::{LayoutWord, ShapeId};
 /// Content hash → candidate slots for one shape, as an open-addressing table
 /// of packed `(hash tag, slot)` cells.
 ///
-/// #9754 memory. This used to be a `PtrHashMap<u64, SlotList>` per shape —
-/// a 33-byte hashbrown bucket (`(u64, enum { One(u32), Many(Vec<u32>) })`
-/// plus its control byte) for every key, in a power-of-two table. The
-/// compiled claude-code TUI holds ~34.5k of these indices, one per keys array
-/// past `KEYS_INDEX_THRESHOLD`, at **2.6 KB each: 89 MB** of the process's
-/// 170 MB of side tables (`PERRY_GC_CENSUS`, 2026-09-04), while the objects
-/// they describe are ~40 keys wide.
+/// #9754 memory: the compiled claude-code TUI holds ~34.5k of these indices, one per keys
+/// array past `KEYS_INDEX_THRESHOLD`, while the objects they describe are ~40 keys wide, so
+/// the table is packed instead of a 33-byte hashbrown bucket per key.
 ///
 /// The table's only job is to answer "which slots might hold a key with this
 /// hash" — every hit is then re-validated against the key BYTES

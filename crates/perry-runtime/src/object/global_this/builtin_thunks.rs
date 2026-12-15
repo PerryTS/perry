@@ -528,10 +528,9 @@ pub extern "C" fn js_function_ctor_from_strings(args_ptr: *const f64, args_len: 
 }
 
 /// #10424: CreateDynamicFunction applies ToString to every argument, left to
-/// right, before it assembles the source. The arguments used to be read as
-/// strings only, so anything else became `""`: `new Function(['a', 'b'], body)`
-/// lost its parameters (lodash `_.template` passes its import names as an
-/// array) and an object with a `toString` did too.
+/// right, before it assembles the source. A non-string must not read as `""`: that would
+/// drop the parameters of `new Function(['a', 'b'], body)` (lodash `_.template` passes its
+/// import names as an array) and of an object with a `toString`.
 ///
 /// All-string argument lists (the common case) read the bytes directly. Any
 /// other argument can run user code (`toString` / `valueOf` /
@@ -783,8 +782,8 @@ mod tests {
         crate::value::js_nanbox_pointer(arr as i64)
     }
 
-    /// #10424: every argument goes through ToString. A non-string used to read
-    /// as `""`, so `new Function(['a', 'b'], body)` had no parameters.
+    /// #10424: every argument goes through ToString: `new Function(['a', 'b'], body)`
+    /// keeps its parameters.
     #[test]
     fn function_ctor_arguments_are_converted_with_to_string() {
         let params = array_value(&[string_value("a"), string_value("b")]);

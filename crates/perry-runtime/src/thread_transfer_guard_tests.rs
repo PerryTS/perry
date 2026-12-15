@@ -89,7 +89,7 @@ fn transferable_trees_report_no_unsupported() {
 
 #[test]
 fn serialize_map_crosses_with_its_entries() {
-    // A Map used to be refused (#6185); it now crosses like a structured clone.
+    // A Map crosses like a structured clone.
     unsafe {
         let map = crate::map::js_map_alloc(4);
         let map = crate::map::js_map_set(map, 1.0, 2.0);

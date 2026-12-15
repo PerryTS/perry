@@ -45,10 +45,8 @@ pub(crate) unsafe fn own_symbol_property(obj_f64: f64, sym_f64: f64) -> Option<f
 /// receiver is `receiver` — the object the read started from, which differs
 /// from `obj_f64` whenever a prototype walk found the property on an ancestor.
 /// An accessor's getter runs with `this === receiver` (spec `[[Get]](P,
-/// Receiver)`). The getter used to be called with no receiver at all, so it
-/// observed whatever `IMPLICIT_THIS` the caller happened to leave behind:
-/// fastify's inherited `Reply.prototype[kRouteContext]` getter saw
-/// `this === undefined` on every request.
+/// Receiver)`). Without a receiver the getter observes whatever `IMPLICIT_THIS` the
+/// caller left behind.
 pub(crate) unsafe fn own_symbol_property_for_receiver(
     obj_f64: f64,
     sym_f64: f64,

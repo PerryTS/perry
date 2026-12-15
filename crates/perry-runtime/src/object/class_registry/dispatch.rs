@@ -5,8 +5,7 @@ use super::*;
 // private and symbol-keyed members, the method-value trampoline).
 //
 // A by-name call of a class instance's string-keyed method is answered by its
-// prototype chain's shapes (`native_call_method::class_holder`), not here: the
-// per-(class, name) caches this module used to keep for it are gone.
+// prototype chain's shapes (`native_call_method::class_holder`), not here.
 // ============================================================================
 
 /// Maximum positional arity `call_vtable_method` can invoke directly. The
@@ -15,12 +14,8 @@ use super::*;
 /// constructors (`synthesize_class_captures`) append one `__perry_cap_*` param
 /// per captured outer local; a giant minified bundle module (Next.js
 /// app-route-turbo's `rJ` route-module class) can capture 130+ IIFE-scope
-/// locals, so the cap must comfortably exceed that. Before #5437 the dispatch
-/// topped out at 64 and silently transmuted a 135-param ctor to a 64-arg
-/// signature in release builds (the `debug_assert!` was compiled out) — every
-/// param past the 64th received register/stack garbage, so a captured function
-/// (`r_`/`rQ`) arrived as a non-callable and `this.methods = r_(e)` threw
-/// "value is not a function", aborting Next route-module init → HTTP 500.
+/// locals, so the cap must comfortably exceed that (#5437). A param past the cap would
+/// receive register/stack garbage.
 pub(crate) const MAX_VTABLE_DISPATCH_ARITY: usize = 512;
 
 /// Call a `double(double this, double, …, double)` function pointer with `this`
@@ -28,19 +23,15 @@ pub(crate) const MAX_VTABLE_DISPATCH_ARITY: usize = 512;
 /// for an arbitrary `nargs` (bounded by [`MAX_VTABLE_DISPATCH_ARITY`]).
 ///
 /// The dynamic vtable path can't form an arbitrary-arity Rust `fn` type at
-/// runtime, and hand-writing a `match` arm per arity caps out (the pre-#5437
-/// 64-arm cap silently mis-called 130+-param synthesized capture ctors). This
+/// runtime, and a hand-written `match` arm per arity caps out (#5437). This
 /// uses a tiny architecture-specific trampoline: f64 args go in the FP argument
 /// registers (first 8) with the remainder spilled to the stack per the platform
 /// C ABI, exactly as a native call of that arity would. All Perry-generated
 /// method/ctor params are `f64`, so an all-f64 calling convention is faithful.
 ///
 /// #7769: the argument vector is built ONCE, in a stack buffer for the arities
-/// that actually occur. This used to be two `Vec<f64>` allocations per dynamic
-/// method call (`positional` in [`call_vtable_method`], then `all` here) —
-/// i.e. two `malloc`/`free` round-trips for a zero-argument virtual call such
-/// as `shape.area()`. On `gc-handoff/apps/shapes.ts` (360 k virtual calls)
-/// that was pure overhead against a call that does one multiply.
+/// that actually occur, so a zero-argument virtual call such as `shape.area()` does not
+/// allocate.
 const INLINE_DISPATCH_ARGS: usize = 24;
 
 /// Invoke `func_ptr` with `this_f64` followed by `param_count` positional
@@ -239,15 +230,10 @@ pub(crate) unsafe fn call_vtable_method_value(
 
     // All Perry method/ctor params are `f64`. Build the positional arg list
     // (missing trailing args → `undefined` per spec) and invoke through the
-    // arbitrary-arity all-f64 trampoline. A fixed `match`-arm-per-arity dispatch
-    // previously capped at 64 and silently mis-called 130+-param synthesized
-    // capture constructors (#5437).
+    // arbitrary-arity all-f64 trampoline (#5437).
     // REAL runtime guard (all builds, not just debug): reject any arity past the
     // dispatch cap BEFORE building the positional vec and invoking the
-    // trampoline. A `debug_assert!` alone is compiled out in release — exactly
-    // the bug class behind the original 64-cap miscompile (#5437), where an
-    // over-cap arity silently mis-called the fn pointer in release builds. Fail
-    // closed with a clear panic instead.
+    // trampoline. A `debug_assert!` alone is compiled out in release, so panic here.
     let param_count_usize = param_count as usize;
     assert!(
         param_count_usize <= MAX_VTABLE_DISPATCH_ARITY,

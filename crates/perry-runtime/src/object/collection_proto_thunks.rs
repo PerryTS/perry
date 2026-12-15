@@ -3,13 +3,12 @@
 //! `Set.prototype.add` & friends are reachable as plain values (e.g.
 //! `Set.prototype.add.call(x, v)`, `Reflect.apply`, method extraction). The
 //! fast path `s.add(v)` is lowered directly to `js_set_add` by codegen and
-//! never touches these thunks, so they only fire on the reflective path —
-//! which previously resolved to `global_this_builtin_noop_thunk` and silently
-//! did nothing. Per spec these methods must perform a `this` brand check and
+//! never touches these thunks, so they only fire on the reflective path. Per spec
+//! these methods must perform a `this` brand check and
 //! throw a `TypeError` when called on an incompatible receiver. The thunks
 //! below take the receiver as `this` (set by the `.call`/`.apply`
 //! dispatch), brand-check it, throw on mismatch, and otherwise dispatch to the
-//! real runtime helper — so reflective collection calls now also *work*.
+//! real runtime helper, so reflective collection calls work.
 //!
 //! Installed onto each collection's `.prototype` by
 //! `global_this::populate_builtin_prototype_methods`.
@@ -91,9 +90,8 @@ fn installed_collection_method_value(
 /// (`const m = s.forEach`) yields the identical function object as
 /// `Set.prototype.forEach` — which (a) makes `m === Set.prototype.forEach` hold
 /// and (b) routes `m.call(badReceiver)` through the brand check that throws a
-/// `TypeError` on an incompatible `this`. Previously the instance read returned a
-/// `js_class_method_bind` closure pre-bound to the instance, so `.call(0)` kept
-/// the bound Set and silently skipped the check (test262
+/// `TypeError` on an incompatible `this`. A closure pre-bound to the instance would
+/// keep the bound Set and skip the check (test262
 /// `Set/prototype/forEach/this-not-object-throw-*`, and the Map/Set families).
 ///
 /// `builtin_name` is one of `Map`/`Set`/`WeakMap`/`WeakSet`. Returns `None` for

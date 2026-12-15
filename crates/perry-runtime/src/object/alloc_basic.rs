@@ -22,8 +22,7 @@ pub extern "C" fn js_object_alloc(class_id: u32, field_count: u32) -> *mut Objec
 ///
 /// The `new Object(value)` form is handled separately by
 /// `js_new_function_construct`'s `"Object"` arm; this is only the bare-call
-/// path that previously fell through to the generic dispatcher and returned
-/// `undefined`.
+/// path.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_object_coerce(value: f64) -> f64 {
     let jsval = crate::value::JSValue::from_bits(value.to_bits());

@@ -67,11 +67,9 @@ fn small_native_handle_id(value: f64) -> Option<i64> {
 /// user-defined `@@hasInstance` has had its turn (that hook may legitimately
 /// answer `true` for a primitive) and BEFORE any native brand probe.
 ///
-/// #11261: native probes formerly decoded plain numbers as handle ids.
-/// So `3 instanceof EventEmitter` answered
-/// `true` whenever a live emitter happened to hold handle id 3 — the
-/// perry-stdlib-bundled emitter mints ids from 1 (the shared FFI pool), so
-/// the first few emitters in a program made small numbers "emitters".
+/// #11261: a plain number must never reach a native probe, which would decode it as a
+/// handle id: `3 instanceof EventEmitter` would answer `true` whenever a live emitter holds
+/// handle id 3 (the perry-stdlib-bundled emitter mints ids from 1, the shared FFI pool).
 ///
 /// Decided from the tag alone, without dereferencing: `undefined`, `null`,
 /// booleans, strings (heap and inline), bigints, INT32 numbers that are not
@@ -101,9 +99,8 @@ fn instanceof_lhs_is_primitive(value: f64) -> bool {
 }
 
 /// Candidate heap address of an `instanceof` operand; 0 for every primitive.
-/// #10479: this used to treat every tag band `>= 0x7FF8` as a pointer, so a
-/// 1-5 byte inline string (or an INT32 class ref) reached
-/// `object_static_prototype` as a garbage address and segfaulted.
+/// #10479: not every tag band `>= 0x7FF8` is a pointer: a 1-5 byte inline string (or an
+/// INT32 class ref) would reach `object_static_prototype` as a garbage address.
 #[inline]
 fn value_addr(value: f64) -> usize {
     crate::value::addr_class::object_ref_addr(value)
@@ -863,7 +860,7 @@ mod null_lhs_tests {
     /// short-circuits before any prototype access, so the RHS is irrelevant and
     /// no arena/runtime state is touched.
     ///
-    /// * `null`/`undefined` — #6587: previously threw `Cannot convert undefined
+    /// * `null`/`undefined` — #6587: must not throw `Cannot convert undefined
     ///   or null to object` (find-my-way@9's `FindMyWay(opts)` called without
     ///   `new` evaluates `this instanceof Router` with `this === undefined`).
     /// * boolean / int32 / string / bigint — a primitive is never `instanceof`

@@ -269,14 +269,10 @@ fn validate_create_require_base(filename_or_url: f64) {
     throw_invalid_value("filename", filename_or_url);
 }
 
-/// #6651 (pi wall #5, same family as #6644's wall #3): this used to be a
-/// hand-copied allowlist that drifted from `process.getBuiltinModule`'s and
-/// from the static-import tables — `v8` (and `sea`, `fs/promises`,
-/// `stream/consumers`, `stream/web`, `trace_events`, `test/reporters`) were
-/// implemented and statically importable but rejected here as "package/file".
-/// Both resolvers now share the Node inventory plus Perry's explicit builtin
-/// extensions, including the `node:` normalization and the scheme-only /
-/// `_`-internal carve-outs.
+/// #6651: both resolvers share the Node inventory plus Perry's explicit builtin
+/// extensions, including the `node:` normalization and the scheme-only / `_`-internal
+/// carve-outs, so a builtin that is statically importable is never rejected here as
+/// "package/file".
 fn supported_require_builtin(specifier: &str) -> Option<&str> {
     crate::process::supported_builtin_module_name(specifier)
 }

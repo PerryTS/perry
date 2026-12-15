@@ -143,8 +143,8 @@ fn method_direct_call_contract(
 /// (`descriptor_blocks_class_field_*`, `get_accessor_descriptor`,
 /// `get_property_attrs`) reads Rust-side tables
 /// and allocates nothing on the GC heap, so the payload cannot move while the
-/// borrow is live; the `String` this used to return was one `malloc` + UTF-8
-/// scan per guarded class-field access.
+/// borrow is live. Returning a `String` would cost one `malloc` + UTF-8 scan per guarded
+/// class-field access.
 fn key_as_str<'a>(key: *const crate::StringHeader) -> Option<&'a str> {
     if !valid_string_key(key) {
         return None;
