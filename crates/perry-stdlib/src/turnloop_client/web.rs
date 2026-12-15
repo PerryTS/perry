@@ -121,13 +121,17 @@ fn deliver(event: &[u8]) {
     }
 }
 
-/// The system error's code and syscall, empty where the host names none, then
-/// the message.
-fn failure(mut data: &[u8]) -> ClientError {
+/// A leading byte says whether the host saw a Node `cause`; then the system
+/// error's code and syscall, empty where the host names none, then the message.
+/// Node's own causes that carry no code (a refused redirect) keep an empty code;
+/// a browser, which never names one, gets `ERR_WEB_FETCH`.
+fn failure(data: &[u8]) -> ClientError {
+    let (&node_cause, mut data) = data.split_first().unwrap_or((&0, data));
     let code = take_string(&mut data).filter(|code| !code.is_empty());
     let syscall = take_string(&mut data).filter(|syscall| !syscall.is_empty());
+    let absent = if node_cause == 0 { "ERR_WEB_FETCH" } else { "" };
     let mut error = ClientError::new(
-        code.map_or("ERR_WEB_FETCH", |code| intern(&code)),
+        code.map_or(absent, |code| intern(&code)),
         String::from_utf8_lossy(data),
     );
     error.syscall = syscall.map(|syscall| intern(&syscall));

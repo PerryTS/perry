@@ -130,7 +130,7 @@ function createFetch(resolves, onEvent) {
         } catch (error) {
             // Node names the system error in `cause`; a browser only says the fetch failed.
             const cause = error?.cause;
-            push(id, 3, [...string(cause?.code ?? ""), ...string(cause?.syscall ?? ""),
+            push(id, 3, [new Uint8Array([cause ? 1 : 0]), ...string(cause?.code ?? ""), ...string(cause?.syscall ?? ""),
                 new TextEncoder().encode(String((cause ?? error)?.message ?? error))]);
         }
     }

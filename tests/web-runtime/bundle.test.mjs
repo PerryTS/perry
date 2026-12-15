@@ -45,12 +45,13 @@ describe("console bundle", () => {
             socket.end(`HTTP/1.1 200 OK\r\nX: ${"a".repeat(20000)}\r\n\r\n`);
         });
         const closed = createServer();
+        const redirecting = createServer((_, response) => response.writeHead(302, { location: "/again" }).end());
         const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-        await Promise.all([served, oversized, closed].map(listen));
+        await Promise.all([served, oversized, closed, redirecting].map(listen));
         const url = server => `http://127.0.0.1:${server.address().port}/`;
-        const urls = [url(served), url(closed), url(oversized)];
+        const urls = [url(served), url(closed), url(oversized), url(redirecting)];
         await new Promise(resolve => closed.close(resolve));
-        t.after(() => { served.close(); oversized.close(); });
+        t.after(() => { served.close(); oversized.close(); redirecting.close(); });
         const host = join(compile(root, program("node-fetch.ts")), "perry-host.js");
         const exec = promisify(execFile);
         const ours = (await exec(process.execPath, [host, ...urls], { timeout: 30000 })).stdout;
@@ -58,6 +59,8 @@ describe("console bundle", () => {
         assert.equal(ours, node);
         assert.match(ours, /closed .*ECONNREFUSED connect\n/);
         assert.match(ours, /oversized .*UND_ERR_HEADERS_OVERFLOW/);
+        assert.match(ours, /redirect error TypeError fetch failed unexpected redirect undefined undefined\n/);
+        assert.match(ours, /redirect limit TypeError fetch failed redirect count exceeded undefined undefined\n/);
     });
 
     test("a program exit ends a response that is still streaming", async t => {
