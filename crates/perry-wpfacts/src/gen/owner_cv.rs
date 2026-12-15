@@ -31,7 +31,15 @@
 //!   K's environment and capture table before K exists. K's one evaluation
 //!   overwrites each slot before any member of K can run, and only K's
 //!   members (and constructs of K) read them: the write reaches no read and
-//!   adds nothing to the environment.
+//!   adds nothing to the environment. That needs K's one evaluation to be
+//!   its template's shared first evaluation, the only path that runs those
+//!   steps (codegen `class_first_evaluation::lower`). A declaration whose
+//!   static parent is a binding of the same body (`evaluated_parent` with no
+//!   runtime heritage, `class K extends P` after `P = ...`) takes the fresh
+//!   path when that binding no longer holds the parent's first evaluation:
+//!   no first-evaluation snapshot runs, and the template's capture table
+//!   keeps what a pre-evaluation snapshot wrote. Such a K keeps its
+//!   pre-evaluation snapshots.
 //!
 //! Structural: both are decided from the HIR once per module (`OwnerFacts`),
 //! keyed by the address of the read or snapshot expression the walk meets.
@@ -189,17 +197,31 @@ fn clean_owners(m: &Module, bodies: &[&[Stmt]]) -> FxHashMap<u32, String> {
         .collect()
 }
 
-/// Whether evaluation `e`'s first-evaluation steps snapshot every capture of
+/// Whether evaluation `e` is its template's shared first evaluation whenever
+/// it runs first and its first-evaluation steps snapshot every capture of
 /// its template (`RegisterClassCaptures` of it).
-fn first_evaluation_snapshots(e: &Expr) -> Option<(&str, usize)> {
+fn first_evaluation_snapshots<'e>(m: &Module, e: &'e Expr) -> Option<(&'e str, usize)> {
     let Expr::ClassExprFresh {
         template,
         shared_first_evaluation: Some(s),
+        evaluated_parent,
         ..
     } = e
     else {
         return None;
     };
+    // A static parent read from a binding of the body (no runtime heritage)
+    // shares the first evaluation only while that binding holds the parent's
+    // first evaluation; a rebound parent takes the fresh path, which runs no
+    // first-evaluation snapshot (codegen `class_first_evaluation::lower`).
+    if evaluated_parent.is_some()
+        && !m
+            .classes
+            .iter()
+            .any(|c| c.name == *template && c.extends_expr.is_some())
+    {
+        return None;
+    }
     let steps: &[Expr] = match s.as_ref() {
         Expr::Sequence(v) => v,
         other => std::slice::from_ref(other),
@@ -214,7 +236,7 @@ fn first_evaluation_snapshots(e: &Expr) -> Option<(&str, usize)> {
 }
 
 /// The rule's facts of one body.
-fn body_facts(body: &[Stmt], clean: &FxHashMap<u32, String>, out: &mut OwnerFacts) {
+fn body_facts(m: &Module, body: &[Stmt], clean: &FxHashMap<u32, String>, out: &mut OwnerFacts) {
     // Owner -> (template, index of the storing top-level statement).
     let mut stored: FxHashMap<u32, (&str, usize)> = FxHashMap::default();
     // Template -> (index of the evaluating statement, snapshot length).
@@ -240,7 +262,7 @@ fn body_facts(body: &[Stmt], clean: &FxHashMap<u32, String>, out: &mut OwnerFact
                 }
             }
         }
-        if let Some((t, n)) = first_evaluation_snapshots(ev) {
+        if let Some((t, n)) = first_evaluation_snapshots(m, ev) {
             evaluated.entry(t).or_insert((i, n));
         }
     }
@@ -350,7 +372,7 @@ impl<'a> Gen<'a> {
             let clean = clean_owners(m, &all);
             let mut facts = OwnerFacts::default();
             for b in bodies {
-                body_facts(b, &clean, &mut facts);
+                body_facts(m, b, &clean, &mut facts);
             }
             self.owner_facts.insert(mi, facts);
         }

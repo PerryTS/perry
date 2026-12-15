@@ -116,3 +116,26 @@ var require_e = __commonJS((exports: any) => {
   exports.r = [before, new V2().tag(), V2.make().tag()];
 });
 console.log("closure write:", require_e().r.join());
+
+// The static parent's binding rebound before the class: K's one evaluation is
+// not its template's shared first evaluation (the fresh path), so no
+// first-evaluation snapshot runs after the snapshots taken before K.
+function idf(v: any) { return v; }
+var require_f = __commonJS((exports: any) => {
+  class P { hi() { return "P"; } }
+  let x: any = "s";
+  x = 2;
+  const P0 = P;
+  (P as any) = class extends P0 {};
+  const warm = new P().hi();
+  idf(x = { o: 1 });
+  class K extends P {
+    static mk() { return new K(); }
+    static sx() { return typeof x; }
+    static self() { return K; }
+    get x() { return typeof x; }
+  }
+  exports.r = [warm, K.mk().hi(), K.mk().x, K.sx(), K.mk() instanceof K,
+    K.self() === K, new (K.self())().x];
+});
+console.log("rebound parent:", JSON.stringify(require_f().r));
