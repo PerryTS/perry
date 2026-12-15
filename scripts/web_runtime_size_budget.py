@@ -36,6 +36,9 @@ BUDGET = HERE / "budget.json"
 FIXTURES = {
     "hello": (HERE / "hello.ts", "hello, world\n"),
     "counter": (ROOT / "docs" / "examples" / "ui" / "counter.ts", None),
+    # A keyed ForEach links perry-ui; a program that uses no http, net or worker feature must not
+    # extract perry-stdlib or an ext crate through it.
+    "keyed": (HERE / "keyed.ts", None),
 }
 # A bundle that lost its runtime is small too; these floors reject it.
 MIN_BYTES = {"index.html": 100, "perry-host.js": 1_000, "wasm": 200_000}
