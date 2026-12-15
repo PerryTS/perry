@@ -756,6 +756,9 @@ fn install_image_seeds(
             let verify = image.verify != 0;
             if verify {
                 super::canonical_keys::set_seed_image_verifies();
+                // R-STATIC-BAND S4.6: the built-in records table creation
+                // adopted, before the family records take their keys.
+                crate::state::state().shapes.verify_builtin_records();
             }
             // SAFETY: the program's seed image: its entries and nodes.
             let (entries, nodes) = unsafe { (image.seeds(), image.nodes()) };
@@ -942,6 +945,16 @@ static PROGRAM_STATIC_BAND: crate::codegen_abi::PerryStaticBandV1 =
 #[unsafe(export_name = "perry_program_proto_pages")]
 static PROGRAM_PROTO_PAGES: crate::codegen_abi::PerryProtoPagesV1 =
     crate::codegen_abi::PerryProtoPagesV1::EMPTY;
+
+/// Debug only: is `rows` the link-time program band's exact-facts array?
+/// (A test-built band array never is: the weak symbol is EMPTY there.)
+#[cfg(all(debug_assertions, not(target_family = "wasm")))]
+pub(super) fn is_program_band_facts(rows: *const u8) -> bool {
+    let band = std::hint::black_box(std::ptr::addr_of!(PROGRAM_STATIC_BAND));
+    // SAFETY: the linker's definition of the symbol: an immutable header.
+    let facts = unsafe { (*band).facts };
+    !rows.is_null() && rows == facts.cast_const().cast::<u8>()
+}
 
 /// The band has been claimed (by the primary agent, once).
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

@@ -70,6 +70,8 @@ pub(crate) use shapes_carrier_notes::{
 
 #[path = "shapes_branded_birth.rs"]
 mod shapes_branded_birth;
+#[path = "shapes_builtin_records.rs"]
+mod shapes_builtin_records;
 pub(crate) use shapes_branded_birth::branded_birth_layout;
 #[path = "shapes_birth_width.rs"]
 mod shapes_birth_width;
@@ -1289,14 +1291,6 @@ impl ShapeTableInner {
     }
 }
 
-/// The agent's native records indexed by exact facts: each intrinsic function
-/// row keyless (table creation) and keyed (`key_function_families`, before
-/// any seed), and the native birth layouts. Records sharing facts share a
-/// bucket, so this bounds the buckets they take; the table is created at
-/// this size and these records never rehash it.
-const NATIVE_FACTS_RECORDS: usize = 2 * crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize
-    + shapes_branded_birth::NATIVE_BIRTH_RECORDS;
-
 pub(crate) struct ShapeTable {
     /// The by-id store, outside the `RefCell` on purpose: `shape_descriptor_for_word`
     /// is on the hot property path (profiling a dynamic-property loop put it
@@ -1318,7 +1312,9 @@ impl ShapeTable {
         (&raw mut (*slot).slab).write(std::cell::UnsafeCell::new(ShapeSlab::new_agent()));
         (&raw mut (*slot).inner).write(RefCell::new(ShapeTableInner {
             owned_indices: crate::fast_hash::new_ptr_hash_map(),
-            by_facts: shapes_facts_index::FactsIndex::with_capacity(NATIVE_FACTS_RECORDS),
+            by_facts: shapes_facts_index::FactsIndex::with_capacity(
+                shapes_builtin_records::BUILTIN_FACTS_RECORDS,
+            ),
             owned_families: crate::fast_hash::new_ptr_hash_map(),
             keyless_family: IdList::default(),
             young_keys: crate::gc::young_log::YoungLog::new(),
@@ -1326,26 +1322,15 @@ impl ShapeTable {
         let table = &*slot;
         #[cfg(debug_assertions)]
         let created = table.inner.borrow().by_facts.capacity();
-        table.seed_function_shapes();
-        table.seed_native_birth_layouts();
+        // R-STATIC-BAND S4.6: the built-in records come from the compiler-owned
+        // table; nothing is constructed or folded here.
+        table.adopt_builtin_records();
         #[cfg(debug_assertions)]
         debug_assert_eq!(
             table.inner.borrow().by_facts.capacity(),
             created,
             "the native records rehashed the exact-facts index"
         );
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn seed_function_shapes(&self) {
-        let mut inner = self.inner.borrow_mut();
-        // Seed fixed function layouts once per agent. These keyless intrinsic
-        // records have no GC edges; the external-carrier flag retains them
-        // through full pruning. The ordinary intern sees the same records.
-        for (id, kind, proto, summary) in crate::closure::shape::intrinsic_shapes() {
-            self.seed_function_shape(&mut inner, ShapeId(id), kind, proto, summary);
-        }
     }
 
     /// R-SEED-IMAGE P1: room for `records` more exact-facts entries, sized by
@@ -1380,6 +1365,7 @@ impl ShapeTable {
             band.facts,
             band.facts_cap as usize,
             band.facts_len as usize,
+            band.builtins as usize == perry_abi::builtin_records::BUILTIN_RECORD_COUNT,
         )
     }
 
@@ -1414,14 +1400,14 @@ impl ShapeTable {
             return;
         };
         let mut inner = self.inner.borrow_mut();
-        for (id, kind, proto, summary) in crate::closure::shape::intrinsic_shapes() {
-            let index = id.wrapping_sub(crate::codegen_abi::FUNCTION_SHAPE_BASE);
-            let keys = if crate::closure::shape::family_lists_prototype(index) {
+        let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
+        for row in &perry_abi::builtin_records::BUILTIN_RECORDS[..family] {
+            let keys = if row.keys == perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR {
                 ctor_keys
             } else {
                 keys
             };
-            self.key_function_shape(&mut inner, ShapeId(id), kind, proto, summary, keys);
+            self.key_function_shape(&mut inner, row, keys);
         }
     }
 
@@ -1429,42 +1415,16 @@ impl ShapeTable {
     fn key_function_shape(
         &self,
         inner: &mut ShapeTableInner,
-        id: ShapeId,
-        kind: ShapeObjectKind,
-        proto: u64,
-        summary: u8,
+        row: &perry_abi::builtin_records::PerryBuiltinRecordV1,
         keys: super::ObjectKeys,
     ) {
-        let rep = super::field_rep::REP_ANY;
-        let index = if id == ShapeId(crate::codegen_abi::FUNCTION_DICTIONARY_SHAPE) {
-            4
-        } else {
-            id.0 - crate::codegen_abi::FUNCTION_SHAPE_BASE
-        };
-        let word = LayoutWord(crate::codegen_abi::intrinsic_function_layout_word(index));
+        let word = LayoutWord(row.word);
         let Some(r) = self.slab().handle_record_ptr(word) else {
             return;
         };
-        let facts = |node: u32, list: u64, count: u32, summary: u8| {
-            shapes_store::integrity_facts_key(
-                shapes_store::facts_key_proto_with_special(
-                    shapes_store::list_identity(node, list),
-                    count,
-                    0,
-                    0,
-                    kind,
-                    0,
-                    proto,
-                    summary,
-                    rep,
-                    &[],
-                    &[],
-                ),
-                0,
-            )
-        };
+        let summary = row.summary;
         let root = crate::object::canonical_keys::ROOT_NODE;
-        inner.facts_remove(facts(root, 0, 0, summary), word);
+        inner.facts_remove(row.facts, word);
         inner.family_remove(root, 0, word);
         let list = keys.arr() as u64;
         // SAFETY: the record is this table's published family record; no
@@ -1480,56 +1440,15 @@ impl ShapeTable {
             std::ptr::write(r, std::ptr::read(r).with_summary(keyed));
             keyed
         };
-        inner.facts_append_fresh(facts(keys.node(), list, keys.count(), keyed), word);
-        inner.family_append_fresh(keys.node(), list, word);
-    }
-
-    // Keep one installer for all nine records: constant iteration facts must
-    // not clone record construction and hashing into the startup function.
-    #[inline(never)]
-    fn seed_function_shape(
-        &self,
-        inner: &mut ShapeTableInner,
-        id: ShapeId,
-        kind: ShapeObjectKind,
-        proto: u64,
-        summary: u8,
-    ) {
-        let rep = super::field_rep::REP_ANY;
-        let mut record = ShapeRecord::new(0, 0, 0, 0, kind, 0)
-            .with_proto_id(proto)
-            .with_summary(summary)
-            .with_special_facts(rep, &[], &[]);
-        record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
-        // SAFETY: no reference into the slab is held while seeding.
-        let index = if id == ShapeId(crate::codegen_abi::FUNCTION_DICTIONARY_SHAPE) {
-            4
-        } else {
-            id.0 - crate::codegen_abi::FUNCTION_SHAPE_BASE
-        };
-        let word = LayoutWord(crate::codegen_abi::intrinsic_function_layout_word(index));
-        let id = unsafe { self.slab_mut().publish_static(id, word, record) }
-            .expect("intrinsic layout publication")
-            .word
-            .0;
-        let facts = shapes_store::integrity_facts_key(
-            shapes_store::facts_key_proto_with_special(
-                shapes_store::list_identity(crate::object::canonical_keys::ROOT_NODE, 0),
-                0,
-                0,
-                0,
-                kind,
-                0,
-                proto,
-                summary,
-                rep,
-                &[],
-                &[],
-            ),
-            0,
+        let keyed_facts = perry_abi::builtin_records::builtin_keyed_facts(
+            row,
+            keys.node(),
+            list,
+            keys.count(),
+            keyed,
         );
-        inner.facts_append_fresh(facts, LayoutWord(id));
-        inner.family_append_fresh(crate::object::canonical_keys::ROOT_NODE, 0, LayoutWord(id));
+        inner.facts_append_fresh(keyed_facts, word);
+        inner.family_append_fresh(keys.node(), list, word);
     }
 
     /// Shared view of the slab. Sound under the single-threaded agent
