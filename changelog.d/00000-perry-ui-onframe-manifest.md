@@ -1,0 +1,1 @@
+`perry/ui` `onFrame` and `cancelFrame` compile again instead of deferring to a throw of "is not implemented in Perry (ahead-of-time)": codegen lowers them by hand but the API manifest lacked them, and the unimplemented-API gate reads the manifest alone. A test now reads every hand-lowered `perry/*` call from the codegen sources and requires it to be a manifest member.
