@@ -156,10 +156,7 @@ pub(super) fn emit_string_receiver_entry_test(
 enum Op {
     /// The byte as a number; an out-of-range index is `NaN`.
     CharCodeAt,
-    /// The byte's one-character string: the runtime's image string
-    /// `PERRY_ASCII_CHARS[byte]` (the agent's atom of that text, the same
-    /// pointer `js_string_char_at` returns), STRING-tagged; as a direct
-    /// operand of a string `+`, the same character as an inline string
+    /// The byte's one-character string, as its inline (SSO) value
     /// (`expr/short_string.rs`). An out-of-range index takes the entry,
     /// which returns `""`.
     CharAt,
@@ -171,8 +168,8 @@ enum Op {
 
 /// `s.charAt(i)` through its entry (#11915), inline on an ASCII receiver:
 /// the same guards and proof as [`lower_char_code_at_inline_entry`], with
-/// the byte turned into its canonical one-character string by one load from
-/// the runtime's static table. No call, allocation or thread-local access.
+/// the byte turned into its inline one-character string. No call, allocation
+/// or thread-local access.
 pub(super) fn lower_char_at_inline_entry(
     ctx: &mut FnCtx<'_>,
     object: &Expr,
@@ -216,14 +213,10 @@ pub(crate) fn lower_index_is_inline(
     )
 }
 
-/// The STRING-tagged canonical one-character string of the ASCII `byte_i64`.
+/// The one-character string of the ASCII `byte_i64`: its inline (SSO) value,
+/// the one representation of a short ASCII string.
 fn ascii_char_value(ctx: &mut FnCtx<'_>, byte_i64: &str) -> String {
-    let slot =
-        ctx.block()
-            .gep_inbounds(crate::types::PTR, "@PERRY_ASCII_CHARS", &[(I64, byte_i64)]);
-    let string = ctx.block().load(crate::types::PTR, &slot);
-    let handle = ctx.block().ptrtoint(&string, I64);
-    crate::expr::nanbox_string_inline(ctx.block(), &handle)
+    crate::expr::short_string::char_value(ctx, byte_i64)
 }
 
 /// [`lower_char_code_at_inline`] proving `Pristine(String)` (#11915): the
