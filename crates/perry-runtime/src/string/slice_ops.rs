@@ -11,8 +11,32 @@ pub extern "C" fn js_string_slice(
     start: i32,
     end: i32,
 ) -> *mut StringHeader {
+    match slice_bounds(s, start, end) {
+        Some((a, b)) => super::slice_range::copy_utf16_range(s, a, b),
+        None => js_string_from_bytes(ptr::null(), 0),
+    }
+}
+
+/// `slice` for the boxed (`f64`) builtin entries: a result of at most
+/// `SHORT_STRING_MAX_LEN` ASCII bytes is the inline short-string value, as
+/// `charAt` returns; anything else is the heap string `js_string_slice` returns.
+pub fn js_string_slice_value(s: *const StringHeader, start: i32, end: i32) -> f64 {
+    match slice_bounds(s, start, end) {
+        Some((a, b)) => super::slice_range::copy_utf16_range_value(s, a, b),
+        None => boxed_heap(js_string_from_bytes(ptr::null(), 0)),
+    }
+}
+
+#[inline(always)]
+fn boxed_heap(p: *mut StringHeader) -> f64 {
+    f64::from_bits(crate::value::JSValue::string_ptr(p).bits())
+}
+
+/// Normalised nonempty UTF-16 range of `slice`, or `None` for the empty string.
+#[inline(always)]
+fn slice_bounds(s: *const StringHeader, start: i32, end: i32) -> Option<(u32, u32)> {
     if !is_valid_string_ptr(s) {
-        return js_string_from_bytes(ptr::null(), 0);
+        return None;
     }
 
     let len = unsafe { (*s).utf16_len } as i32;
@@ -30,10 +54,9 @@ pub extern "C" fn js_string_slice(
     };
 
     if start >= end {
-        return js_string_from_bytes(ptr::null(), 0);
+        return None;
     }
-
-    super::slice_range::copy_utf16_range(s, start as u32, end as u32)
+    Some((start as u32, end as u32))
 }
 
 /// Get a substring (similar to slice but different behavior)
@@ -46,8 +69,24 @@ pub extern "C" fn js_string_substring(
     start: i32,
     end: i32,
 ) -> *mut StringHeader {
+    match substring_bounds(s, start, end) {
+        Some((a, b)) => super::slice_range::copy_utf16_range(s, a, b),
+        None => js_string_from_bytes(ptr::null(), 0),
+    }
+}
+
+/// `substring` for the boxed (`f64`) builtin entries; see `js_string_slice_value`.
+pub fn js_string_substring_value(s: *const StringHeader, start: i32, end: i32) -> f64 {
+    match substring_bounds(s, start, end) {
+        Some((a, b)) => super::slice_range::copy_utf16_range_value(s, a, b),
+        None => boxed_heap(js_string_from_bytes(ptr::null(), 0)),
+    }
+}
+
+#[inline(always)]
+fn substring_bounds(s: *const StringHeader, start: i32, end: i32) -> Option<(u32, u32)> {
     if !is_valid_string_ptr(s) {
-        return js_string_from_bytes(ptr::null(), 0);
+        return None;
     }
 
     let len = unsafe { (*s).utf16_len } as i32;
@@ -62,10 +101,9 @@ pub extern "C" fn js_string_substring(
     }
 
     if start >= end {
-        return js_string_from_bytes(ptr::null(), 0);
+        return None;
     }
-
-    super::slice_range::copy_utf16_range(s, start as u32, end as u32)
+    Some((start as u32, end as u32))
 }
 
 /// Legacy `String.prototype.substr(start, length)` (ECMA-262 Annex B.2.3.1).
@@ -94,8 +132,36 @@ pub extern "C" fn js_string_substr(
     start_val: f64,
     length_val: f64,
 ) -> *mut StringHeader {
+    substr_with(
+        s,
+        start_val,
+        length_val,
+        || js_string_from_bytes(ptr::null(), 0),
+        super::slice_range::copy_utf16_range,
+    )
+}
+
+/// `substr` for the boxed (`f64`) builtin entries; see `js_string_slice_value`.
+pub fn js_string_substr_value(s: *const StringHeader, start_val: f64, length_val: f64) -> f64 {
+    substr_with(
+        s,
+        start_val,
+        length_val,
+        || boxed_heap(js_string_from_bytes(ptr::null(), 0)),
+        super::slice_range::copy_utf16_range_value,
+    )
+}
+
+#[inline(always)]
+fn substr_with<R>(
+    s: *const StringHeader,
+    start_val: f64,
+    length_val: f64,
+    empty: impl FnOnce() -> R,
+    copy: impl FnOnce(*const StringHeader, u32, u32) -> R,
+) -> R {
     if !is_valid_string_ptr(s) {
-        return js_string_from_bytes(ptr::null(), 0);
+        return empty();
     }
 
     let size = unsafe { (*s).utf16_len } as i64;
@@ -128,13 +194,13 @@ pub extern "C" fn js_string_substr(
     let end = (start + length).min(size);
 
     if start >= end {
-        return js_string_from_bytes(ptr::null(), 0);
+        return empty();
     }
     let start = start as i32;
     let end = end as i32;
 
     let s = s_handle.with_const_ptr::<StringHeader, _>(|s_handle_ptr| s_handle_ptr);
-    super::slice_range::copy_utf16_range(s, start as u32, end as u32)
+    copy(s, start as u32, end as u32)
 }
 
 // `#[used]` keepalive: `js_string_substr` is reached only from generated `.o`,
