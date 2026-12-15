@@ -173,4 +173,21 @@ mod tests {
         }
         assert!(peak.load(SeqCst) <= 2);
     }
+
+    #[test]
+    fn only_a_single_raster_image_is_decoded_on_the_worker() {
+        let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+        autoreleasepool(|_| unsafe {
+            let (_, rep) = fetch_decode(png).expect("a PNG loads");
+            let rep = rep.expect("a PNG has one bitmap rep");
+            let wide: isize = msg_send![&*rep, pixelsWide];
+            assert_eq!(wide, 1);
+
+            let (data, rep) = fetch_decode("data:application/pdf,%25PDF-1.4").expect("bytes load");
+            let length: usize = msg_send![&*data, length];
+            assert_eq!((length, rep.is_none()), (8, true));
+
+            assert!(fetch_decode("file:///perry/no/such/image.png").is_none());
+        });
+    }
 }
