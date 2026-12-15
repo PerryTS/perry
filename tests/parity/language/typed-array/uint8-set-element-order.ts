@@ -30,3 +30,5 @@ show("i16 source", () => t(new Int16Array([1, 300, -1])));
 show("bigint source", () => t(new BigInt64Array(2)));
 show("getter element", () => { const a: any = [1, 2, 3]; Object.defineProperty(a, 1, { get() { throw new RangeError("g"); } }); return t(a); });
 show("grown array", () => { const a: number[] = []; for (let i = 0; i < 6; i++) a.push(i); return t(a); });
+show("hole getter", () => { const u = new Uint8Array(3); const a: any = [1, , 3]; const p: any = []; Object.defineProperty(p, 1, { get: () => u[0] + 10 }); Object.setPrototypeOf(a, p); u.set(a); return u.join(); });
+show("i64 surrogates", () => { const c = new BigInt64Array(4); try { c.set("1😀2" as any); } catch (e: any) { return e.name + " " + c.join(); } });

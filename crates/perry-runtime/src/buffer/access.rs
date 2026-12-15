@@ -469,38 +469,36 @@ pub extern "C" fn js_buffer_set_from_value(
                 }
             }
             BufferSetSource::Array(array) => {
-                // Plain numbers in a dense array run no user code, so the
-                // leading ones are stored together.
-                let mut batching = !crate::array::array_has_element_descriptors(array);
-                let mut numbers: Vec<u8> = Vec::with_capacity(source_len);
-                let store_numbers = |numbers: &[u8]| {
-                    target_root.with_mut_ptr::<BufferHeader, _>(|target| {
-                        if offset + numbers.len() > super::store::length(target as usize) {
-                            return;
-                        }
+                // Reading and converting a number in an own dense slot runs no
+                // user code, so the leading ones are stored together. A hole
+                // ends them: it can reach a getter on the prototype.
+                let source_value = f64::from_bits(source_root.get_nanbox_u64());
+                let numbers: Vec<u8> = crate::array::dense_spread_source(source_value).map_or_else(
+                    Vec::new,
+                    |array| {
+                        let slots = crate::array::array_elements_ptr(array) as *const u64;
+                        let dense = source_len.min((*array).length as usize);
+                        std::slice::from_raw_parts(slots, dense)
+                            .iter()
+                            .take_while(|&&slot| crate::value::JSValue::from_bits(slot).is_number())
+                            .map(|&slot| to_uint8(f64::from_bits(slot)))
+                            .collect()
+                    },
+                );
+                target_root.with_mut_ptr::<BufferHeader, _>(|target| {
+                    if offset + numbers.len() <= super::store::length(target as usize) {
                         ptr::copy_nonoverlapping(
                             numbers.as_ptr(),
                             byte_access_data(target).add(offset),
                             numbers.len(),
                         )
-                    })
-                };
+                    }
+                });
                 let source = roots.root_raw_const_ptr(array);
-                for i in 0..source_len {
+                for i in numbers.len()..source_len {
                     let value =
                         source.with_const_ptr(|ptr| crate::array::js_array_get_f64(ptr, i as u32));
-                    if batching {
-                        if crate::value::JSValue::from_bits(value.to_bits()).is_number() {
-                            numbers.push(to_uint8(value));
-                            continue;
-                        }
-                        batching = false;
-                        store_numbers(&numbers);
-                    }
                     store(i, value);
-                }
-                if batching {
-                    store_numbers(&numbers);
                 }
             }
             BufferSetSource::Object(ptr) => {
