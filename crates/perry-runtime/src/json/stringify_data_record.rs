@@ -14,6 +14,7 @@ unsafe fn primitive(bits: u64) -> bool {
         && bits & crate::value::TAG_MASK != POINTER_TAG
         && bits & crate::value::TAG_MASK != crate::value::HANDLE_TAG
         && bits & crate::value::TAG_MASK != BIGINT_TAG
+        && !page_handle::is_page(bits)
 }
 
 unsafe fn array_pointer(bits: u64) -> Option<*const crate::ArrayHeader> {

@@ -115,6 +115,9 @@ unsafe fn apply_to_json(value: f64) -> f64 {
     // is silently skipped for a top-level/replacer-walked BigInt (test262
     // JSON/stringify/value-bigint-order). Mirror the no-replacer path's
     // `serialize_bigint`, which already applies this.
+    if page_handle::is_page(bits) {
+        return page_handle::copy(value);
+    }
     if (bits & 0xFFFF_0000_0000_0000) == BIGINT_TAG {
         if let Some(converted) = super::stringify::bigint_apply_to_json(value) {
             return converted;
@@ -1025,6 +1028,10 @@ pub(crate) unsafe fn stringify_value_pretty(
         return;
     }
 
+    if page_handle::is_page(bits) {
+        page_handle::write(buf, value, indent, depth);
+        return;
+    }
     write_number(buf, value);
 }
 
@@ -1156,7 +1163,10 @@ pub(crate) unsafe fn stringify_object_pretty(
             }
         }
         let field_bits = field_val.to_bits();
-        if field_bits == TAG_UNDEFINED || is_closure_value(field_bits) {
+        if field_bits == TAG_UNDEFINED
+            || is_closure_value(field_bits)
+            || page_handle::is_omitted(field_bits)
+        {
             continue;
         }
         let key_name = if f < keys_len {
@@ -1261,6 +1271,7 @@ unsafe fn stringify_elements_backed_pretty(
         if bits == TAG_UNDEFINED
             || is_closure_value(bits)
             || super::stringify::is_symbol_value(bits)
+            || page_handle::is_omitted(bits)
         {
             continue;
         }

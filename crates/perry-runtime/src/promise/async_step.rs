@@ -329,9 +329,10 @@ pub extern "C" fn js_promise_resolved_then(
     // `constructor` or `then` getter), and a copying minor there moves them:
     // each path reads them back from these handles after its last such call.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let value_h = scope.root_nanbox_f64(value);
     let fulfilled_h = scope.root_nanbox_f64(boxed_closure_or_undef(on_fulfilled));
     let rejected_h = scope.root_nanbox_f64(boxed_closure_or_undef(on_rejected));
+    let value = adapt_foreign_promise_value(value);
+    let value_h = scope.root_nanbox_f64(value);
 
     // The primitive fast path below bypasses `js_promise_new`/`then`, so it
     // would never fire `v8.promiseHooks` (#3139). When hooks are active, route

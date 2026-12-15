@@ -425,7 +425,9 @@ pub(crate) fn link_wasi(
     };
     if web.ffi && flavour == Flavour::P1 {
         for symbol in [
+            "perry_web_ffi_install",
             "perry_web_ffi_text",
+            "perry_web_ffi_text_failed",
             "perry_web_ffi_count",
             "perry_web_ffi_element",
             "perry_web_ffi_reserve",
