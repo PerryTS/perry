@@ -38,6 +38,12 @@ fn compile(method: &str, args: Vec<Expr>, proven: bool) -> String {
 
 /// [`compile`] with the receiver parameter declared `view_ty`.
 fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> String {
+    compile_with(method, args, proven, view_ty, false)
+}
+
+/// `function access(view, p, le, v) { while (le) view.<method>(args); }` when
+/// `looped`, else [`compile_typed`]'s single `return view.<method>(args)`.
+fn compile_with(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type, looped: bool) -> String {
     let mut hir = HirModule::new("dataview_intrinsic");
     let call = Expr::Call {
         byte_end: 0,
@@ -64,7 +70,17 @@ fn compile_typed(method: &str, args: Vec<Expr>, proven: bool, view_ty: Type) -> 
             param(VALUE, "v", Type::Number),
         ],
         return_type: Type::Any,
-        body: vec![Stmt::Return(Some(call), 0)],
+        body: if looped {
+            vec![
+                Stmt::While {
+                    condition: Expr::LocalGet(ORDER),
+                    body: vec![Stmt::Expr(call)],
+                },
+                Stmt::Return(None, 0),
+            ]
+        } else {
+            vec![Stmt::Return(Some(call), 0)]
+        },
         is_async: false,
         is_generator: false,
         is_strict: true,
@@ -351,4 +367,52 @@ fn bigint_and_float16_kinds_stay_on_the_runtime_entry() {
     }
     let ir = body(&compile("setBigInt64", set(None), true));
     assert!(!ir.contains("dv.access"), "{ir}");
+}
+
+/// The instructions of the first block whose label starts with `label`.
+fn block_text(ir: &str, label: &str) -> String {
+    ir.lines()
+        .skip_while(|l| !l.starts_with(label))
+        .skip(1)
+        .take_while(|l| !l.trim().is_empty() && !l.ends_with(':'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// R-RECV-ONCE: a DataView parameter whose loop calls an accessor resolves
+/// its cell (and the bag test) in the entry proof's refresh; the access
+/// itself reads the proof's slots and keeps only the prototype test.
+#[test]
+fn a_data_view_parameter_read_in_a_loop_resolves_its_cell_once_per_entry() {
+    let ty = Type::Named("DataView".to_string());
+    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, true));
+    assert!(ir.contains("bytes.hoist.roots"), "the entry proof is installed:\n{ir}");
+    assert!(ir.contains("dv.hoisted"), "the access reads the proof:\n{ir}");
+    let access = block_text(&ir, "dv.hoisted");
+    assert!(
+        !access.contains(&format!(", {}", brand_test())),
+        "no per-access cell test:\n{access}"
+    );
+    assert!(has_shadow_test(&access), "the declared site keeps the prototype test:\n{access}");
+    assert!(
+        ir.contains(&format!(", {}", brand_test())),
+        "the refresh still tests the DataView brand:\n{ir}"
+    );
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
+}
+
+#[test]
+fn a_data_view_parameter_outside_any_loop_resolves_per_access() {
+    let ty = Type::Named("DataView".to_string());
+    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, false));
+    assert!(!ir.contains("dv.hoisted"), "no proof for a single access:\n{ir}");
+    assert!(!ir.contains("bytes.hoist.roots"), "{ir}");
+}
+
+#[test]
+fn a_nullable_data_view_parameter_in_a_loop_gets_the_proof_and_null_takes_the_runtime_arm() {
+    let ty = Type::Union(vec![Type::Named("DataView".to_string()), Type::Null]);
+    let ir = body(&compile_with("getUint32", get("getUint32", Some(Expr::Bool(true))), false, ty, true));
+    assert!(ir.contains("dv.hoisted"), "{ir}");
+    assert_eq!(ir.matches("@js_data_view_get_direct").count(), 1, "{ir}");
 }

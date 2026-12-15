@@ -67,7 +67,7 @@ mod ctor_prologue_stores;
 /// module header for why this can only be asserted on IR.
 #[cfg(test)]
 mod ctor_return_publish_tests;
-mod dataview_intrinsic;
+pub(crate) mod dataview_intrinsic;
 #[cfg(test)]
 mod dataview_intrinsic_tests;
 mod early_branches;
