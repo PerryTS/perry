@@ -84,6 +84,13 @@ archive that `wasi-execution-p1` builds. It is part of `pr-gate`: when the plan
 selects it, a failed, cancelled or skipped run fails the gate, and so does a run
 in which no test executed.
 
+The `web-doc-examples` job compiles, without a browser, every `docs/examples`
+file whose `// targets:` banner lists `web` (`npm run test:web-doc-examples`),
+with the same compiler and archive. It is part of `pr-gate` too, and fails when
+no example compiled. An example that cannot link yet goes in `cannotLink` in
+`tests/web-doc-examples/web.test.mjs` with its reason; the test fails when a
+listed example starts to compile.
+
 For program parity in CI, provision the compiler, WASIP1 archive, linker and
 pinned Node environment before the job. Start with the two cases above; use
 `--shard N/M` and distinct report paths when expanding coverage. Preserve each

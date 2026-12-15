@@ -84,6 +84,9 @@ JOBS: dict[str, tuple[str, ...]] = {
     # tests/web-runtime/ in real browsers, on wasi-execution-p1's build. The gate
     # requires it whenever the plan selects it.
     "web_runtime_browser": ("pr", "sweep", "full"),
+    # Every docs example whose banner lists `web`, compiled with the same kit
+    # (tests/web-doc-examples/). Required by the gate whenever the plan selects it.
+    "web_doc_examples": ("pr", "sweep", "full"),
     # The GC call-effects sidecars of freshly built runtime archives, the
     # analyzer's rule checks and the pinned facts (scripts/gc_call_effects):
     # Linux reuses gap-suite-build's archives; macOS aarch64 and Windows
@@ -482,6 +485,8 @@ def _self_test() -> int:
     check("docs-only PR: WASI execution off", not docs["jobs"]["wasi_execution"])
     check("core PR: web-runtime-browser on", core["jobs"]["web_runtime_browser"])
     check("docs-only PR: web-runtime-browser off", not docs["jobs"]["web_runtime_browser"])
+    check("core PR: web-doc-examples on", core["jobs"]["web_doc_examples"])
+    check("docs-only PR: web-doc-examples off", not docs["jobs"]["web_doc_examples"])
     check("core PR: gc-stress is one PR-subset shard", core["gc_stress"] == {"mode": "pr", "total": 1, "shards": [1]})
     check("core PR: e2e-scoped on", core["jobs"]["e2e_scoped"])
     check("core PR: parity-scoped on", core["jobs"]["parity_scoped"])
@@ -564,6 +569,7 @@ def _self_test() -> int:
     check("gc-call-effects runs with the gap-suite builds it downloads", JOBS["gc_call_effects"] == JOBS["gap_suite"])
     check("gc-stress links the gap-suite builds", JOBS["gc_stress"] == JOBS["gap_suite"])
     check("web-runtime-browser runs wherever wasi-execution-p1 builds its kit", JOBS["web_runtime_browser"] == JOBS["wasi_execution"])
+    check("web-doc-examples runs wherever wasi-execution-p1 builds its kit", JOBS["web_doc_examples"] == JOBS["wasi_execution"])
     check("test262 links gap-suite-build's artifact", set(JOBS["test262"]) <= set(JOBS["gap_suite"]))
     check("full: parity sharded", full["parity"]["shards"] == list(range(1, PARITY_SHARDS + 1)))
     check("full: full GC matrix has four shards", full["gc_stress"] == {"mode": "all", "total": 4, "shards": [1, 2, 3, 4]})
