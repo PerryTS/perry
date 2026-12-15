@@ -195,12 +195,9 @@ mod tests {
     /// site by draining microtasks with an empty queue. The microtask
     /// runner installs the unwind trap via `setjmp(trap_buf)` on
     /// every drain (the buffer is an `i32` slab from
-    /// `exception.rs::js_try_push`). Before this fix, the conflicting
-    /// `*mut u64` extern in `gc.rs` and `*mut i32` extern here meant
-    /// one of them had to disagree with libc's real signature — the
-    /// resulting buffer scribble was UB, masked by macOS arm64
-    /// happening to read/write a fixed byte count regardless of
-    /// pointee type. With the shared extern, this drain should
+    /// `exception.rs::js_try_push`). A second `setjmp` extern with a different pointee type
+    /// would disagree with libc's real signature, which is UB that macOS arm64 masks by
+    /// reading/writing a fixed byte count. With the shared extern, this drain should
     /// complete cleanly even when no microtasks are queued.
     #[test]
     fn issue_856_promise_microtask_setjmp_does_not_crash() {

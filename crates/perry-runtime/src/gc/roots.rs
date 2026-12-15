@@ -359,7 +359,7 @@ pub(super) fn registered_root_scanners_block_budgeted_gc() -> bool {
         || FFI_ROOT_SCANNERS.with(|scanners| !scanners.borrow().is_empty());
     if super::gc_incremental_enabled() {
         // Phase 4 (incremental old-gen, gated): unbudgeted MUTABLE / ffi-mutable
-        // scanners no longer block the cycle — they run synchronously in the
+        // scanners do not block the cycle — they run synchronously in the
         // initial root-scan step (see `allow_synchronous_scanners`), a bounded
         // initial-mark pause. Copy-only scanners still block: they can only
         // mark, not rewrite, so a moving/incremental cycle can't tolerate them.
@@ -1396,8 +1396,7 @@ pub(super) fn visit_shadow_stack_root_slots(
                 let bound_ptr = (*entry).bound_ptr();
                 // Unbound entries expose the mirror word itself. `ShadowEntry`
                 // is `#[repr(C)]` with `value` at offset 0, so this is a
-                // correctly-aligned `*mut u64` into the buffer — the same
-                // storage the pre-#7079 parallel-`Vec` layout handed out.
+                // correctly-aligned `*mut u64` into the buffer.
                 let ptr = if bound_ptr.is_null() {
                     std::ptr::addr_of_mut!((*entry).value)
                 } else {

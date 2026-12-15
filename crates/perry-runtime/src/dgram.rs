@@ -4,8 +4,8 @@
 //! opens an OS socket and starts a recv thread via [`crate::dgram_reactor`] that
 //! delivers `'message'` events through the event pump; `send` does a real
 //! `send_to`; `addMembership`/`setBroadcast`/`setMulticastTTL`/… apply the
-//! matching socket option (#4911). Setting `PERRY_DETERMINISTIC_NET=1` reverts
-//! to the pre-#4911 in-process loopback registry so unicast delivery between two
+//! matching socket option (#4911). Setting `PERRY_DETERMINISTIC_NET=1` selects an
+//! in-process loopback registry so unicast delivery between two
 //! sockets in the same process stays reproducible in parity fixtures without
 //! touching the network.
 
@@ -845,12 +845,10 @@ mod gc_type_for_ptr_tests {
     /// #7531: `object_ptr_from_value` (via `gc_type_for_ptr`) is reachable
     /// with any receiver a caller passes -- including a Socket method
     /// borrowed via `Socket.prototype.<method>.call(fakeThis)`, where
-    /// `fakeThis` can be a fetch/zlib/proxy/common-registry handle id. The
-    /// OLD floor (`GC_HEADER_SIZE + 0x1000` = 0x1008) sits below every
-    /// handle band, so a banded id would have reached the `GcHeader` deref
-    /// in `gc_type_for_ptr` unconditionally -- SIGSEGV on Linux. Every
-    /// probe here is >= that old floor, so the old code would have admitted
-    /// it; the new predicate rejects all of them by band.
+    /// `fakeThis` can be a fetch/zlib/proxy/common-registry handle id. A floor of
+    /// `GC_HEADER_SIZE + 0x1000` (0x1008) sits below every handle band, so a banded id would
+    /// reach the `GcHeader` deref in `gc_type_for_ptr` -- SIGSEGV on Linux. Every probe here
+    /// is >= that floor, and the predicate must reject all of them by band.
     #[test]
     fn handle_band_boundaries_are_rejected_without_dereferencing() {
         const OLD_FLOOR: usize = 0x1008;

@@ -1,10 +1,8 @@
 //! Real V8-`.heapsnapshot` builder over Perry's GC heap walk (#4916).
 //!
-//! `v8.getHeapSnapshot()` / `v8.writeHeapSnapshot()` used to emit an
-//! empty-but-valid V8 heap-snapshot document — Chrome DevTools would
-//! load it and show nothing. This module walks the same object
-//! population the collector itself sees (every arena + malloc GC
-//! allocation on the calling thread) and emits the actual object graph
+//! `v8.getHeapSnapshot()` / `v8.writeHeapSnapshot()` produce their document here.
+//! The module walks the same object population the collector itself sees (every arena + malloc
+//! GC allocation on the calling thread) and emits the actual object graph
 //! in V8 snapshot JSON: real node types, real `self_size` (GcHeader
 //! included), and real reference edges discovered through the same
 //! `visit_gc_rewrite_slots` enumeration the marker traces.
@@ -332,16 +330,8 @@ pub(crate) fn gc_build_v8_heap_snapshot_json_with_format(format: HeapSnapshotFor
     // the walk picks the population (Node's writeHeapSnapshot also
     // forces a full GC).
     //
-    // #7558: this used to add "`js_gc_collect` forces the conservative
-    // native-stack scan (#4977), so top-level locals held only on the native
-    // stack survive". It no longer forces it — the collection runs on precise
-    // roots like every other one — and the snapshot is *better* for it: what
-    // it walks is now the reachable live set rather than the live set plus
-    // whatever the native stack happened to look like a heap pointer to. If a
-    // top-level local were genuinely unrooted here, the snapshot would be the
-    // least of the consequences: the program would already be reading freed
-    // memory, which is the invariant `scripts/gc_root_dominance_check.py`
-    // gates.
+    // The collection runs on precise roots like every other one: a top-level local that
+    // is unrooted here is the bug `scripts/gc_root_dominance_check.py` gates.
     js_gc_collect();
 
     // Free-list slots are dead-but-unreclaimed space inside live

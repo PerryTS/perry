@@ -134,7 +134,7 @@ crate::perry_thread_local! {
 }
 
 /// `PERRY_GC_IDLE_COMPACT_BLOCKS` — ON by default. `=0`/`off`/`false` restores
-/// the pre-#9772 page-granular selection, which predicts releasable bytes it
+/// the page-granular selection, which predicts releasable bytes it
 /// cannot return. Present so the two selections can be compared in one binary.
 fn idle_compact_block_selection_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

@@ -88,13 +88,7 @@ pub(in crate::gc) fn external_side_parse_pressure_due_with(live: usize, baseline
 /// the nursery and ~24 KB of tape in a `json_tape_store` side allocation. So
 /// the young generation reads 1/24th of what the process is actually holding,
 /// and a parse loop reaches its nursery cap 24x later than the memory says it
-/// should. Measured on `records_array_16k:parse` at `origin/main`
-/// (`PERRY_GC_DIAG=1`, 11 284 iterations): EIGHT collections, every one of them
-/// a full mark-sweep from `alloc_point_old_reclaim`, each firing at
-/// `external_side=33.6 MB` with `arena_total` between 3 and 8 MB,
-/// `old_in_use=0` and `from_space` never above 7 MB against a 16 MB nursery
-/// cap. The only pacing this workload had was the old-reclaim growth band
-/// reading those side bytes, i.e. 32 MB of dead tape per cycle.
+/// should.
 pub(in crate::gc) fn external_side_parse_pressure_due() -> bool {
     external_side_parse_pressure_due_with(
         external_side_live_bytes(),

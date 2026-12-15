@@ -195,10 +195,8 @@ unsafe fn read_encoded_pointer(
     Ok(ptr)
 }
 
-// Moved here with the decoder (#7354). The `not(target_os = "windows")` the
-// guard used to carry was belt-and-braces — `eh.rs` is itself
-// `cfg(not(windows))` — and this module is compiled on every target, so the
-// tests now cover the shared decoder on every host, Windows included.
+// This module is compiled on every target, so the tests cover the shared decoder on every
+// host, Windows included.
 #[cfg(test)]
 mod tests {
     use super::*;

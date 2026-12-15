@@ -420,9 +420,8 @@ crate::cteval!(pure);
 /// value whose bits may carry a heap pointer (codegen gates the call on
 /// `emit_may_carry_heap_pointer_check`): the parent takes the slot barrier
 /// unless it is an arena object outside the old generation while no
-/// incremental cycle is live ([`newborn_parent_needs_barrier`], the gate the
-/// store site used to emit inline). Out of line, so a store site carries one
-/// call instead of the barrier gate.
+/// incremental cycle is live ([`newborn_parent_needs_barrier`]). Out of line, so a store
+/// site carries one call instead of the barrier gate.
 ///
 /// GC leaf: no allocation, no collection, no user code.
 ///

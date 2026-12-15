@@ -7,10 +7,8 @@
 //! walks the native frames, and hands each live slot to the collector as a
 //! `MutableRootSlot` — mutable because evacuation rewrites through it.
 //!
-//! A second lowering used to exist, placing `llvm.experimental.stackmap`
-//! before mapped calls and recording alloca addresses directly. It was
-//! unsound and is deleted; only the statepoint path remains, so there is no
-//! backend selection here and no fallback between them.
+//! The statepoint path is the only lowering: there is no backend selection here and
+//! no fallback.
 //!
 //! Platform support is per-shape, not one target: Apple (macOS/iOS/iPadOS/
 //! tvOS/watchOS) reads a concatenated `__PERRY_GCMAP` Mach-O section, Linux
@@ -1031,8 +1029,8 @@ fn index_records(
 /// of the frame) but on Linux it varies per function with the callee-save
 /// area laid out below the pair — measured 0x30 and 0x60 in adjacent
 /// generated functions, which is why no `(fp, stack_size)` formula works
-/// there and the fast chain previously fell back to the DWARF unwinder for
-/// every collection (~22% of samples on a Pi 5).
+/// there; without the decoded offset the fast chain falls back to the DWARF unwinder
+/// for every collection (~22% of samples on a Pi 5).
 ///
 /// Instruction encoding: ADD (immediate, 64-bit) with Rn = 31 (sp) and
 /// Rd = 29 (fp) — `word & 0xFF80_03FF == 0x9100_03FD`, immediate in bits

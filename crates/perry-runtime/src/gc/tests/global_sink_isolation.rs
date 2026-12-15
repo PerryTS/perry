@@ -52,8 +52,8 @@ fn foreign_guard_clear() {
 // The canary: a bare process-global sink, and proof the harness catches it.
 // ---------------------------------------------------------------------------
 
-/// Deliberately NOT `per_test_global!`. This is the pre-#7672 shape of
-/// every table in this file, kept so the probe above is proven able to fail.
+/// Deliberately NOT `per_test_global!`: a plain process-global sink, kept so the
+/// probe above is proven able to fail.
 static CANARY_SINK: OnceLock<Mutex<HashMap<usize, u64>>> = OnceLock::new();
 
 fn canary() -> &'static Mutex<HashMap<usize, u64>> {

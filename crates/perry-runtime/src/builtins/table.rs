@@ -218,7 +218,7 @@ unsafe fn object_key_names(obj_ptr: *const crate::object::ObjectHeader) -> Vec<S
 /// o.a` — default-on since #9331) leaves a non-string in the keys array, and
 /// dropping it from a `Vec` renumbers every later key. Reading the fields back
 /// by the COMPACTED position then reads the tombstone itself, so
-/// `console.table({a:1,b:2})` after `delete o.a` printed `b | NaN`.
+/// `console.table({a:1,b:2})` after `delete o.a` would print `b | NaN`.
 /// `format_object_as_json` and both `console.rs` option decoders already
 /// iterate `0..key_count` and `continue` on a non-string key for exactly this
 /// reason; this is that same walk, with the index kept.

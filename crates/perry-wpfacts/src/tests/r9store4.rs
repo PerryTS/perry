@@ -82,8 +82,8 @@ fn r9store4_a3_nullish_beside() {
     assert!(known(&pf, "idx"), "A3 idx not a known-object store");
 }
 
-// K1: a subclass prototype holds a setter for the key. Since R9STORE6
-// (CWN decision 2026-11-16, per-kind store verdicts) the P arm adds the own
+// K1: a subclass prototype holds a setter for the key. By the CWN decision
+// 2026-11-16 (per-kind store verdicts) the P arm adds the own
 // key and the D arm calls the one known setter: a KnownObjectStore (no slot
 // or setter claim: the generic store), never a rule-A-only verdict.
 #[test]

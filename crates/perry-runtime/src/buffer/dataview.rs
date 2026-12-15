@@ -116,9 +116,6 @@ fn numeric_byte_offset(value: f64) -> Option<i64> {
 /// a Symbol and runs an object's `valueOf`/`toString`); a BigInt throws a
 /// TypeError (ToIndex uses ToNumber, which — unlike `Number()` — rejects BigInt);
 /// a negative or `> 2^53-1` integer (including ±Infinity) throws a RangeError.
-/// Previously this used the bare `JSValue::to_number()`, which silently produced
-/// `NaN`/`0` for those cases — so a Symbol didn't throw, `valueOf` never ran, and
-/// negative/Infinity offsets only surfaced (if at all) as a later bounds error.
 fn to_byte_offset(value: f64) -> i64 {
     // Fast path (#6386): a non-NaN f64 is by NaN-boxing construction a
     // genuine Number (every tag pattern is a NaN payload), so a valid

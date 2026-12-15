@@ -519,8 +519,8 @@ pub(crate) fn real_send_bytes(
     // callback fires from its completion. That is not an optimisation — the
     // descriptor the driver adopted is non-blocking, and the retained
     // duplicate shares that open file description, so a `send_to` here would
-    // fail with `EWOULDBLOCK` the moment the socket buffer filled instead of
-    // blocking as it used to (`dgram_reactor`'s module note).
+    // fail with `EWOULDBLOCK` the moment the socket buffer filled (`dgram_reactor`'s module
+    // note).
     let mut bytes = bytes;
     if let Some(id) = reactor_id(socket) {
         let callback_bits = callback_from_args(args).map(f64::to_bits).unwrap_or(0);

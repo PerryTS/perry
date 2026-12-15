@@ -231,7 +231,7 @@ pub(in crate::gc) fn major_pacing_backoff_shift() -> u32 {
 /// included**. `None` means arena-growth pacing is disabled
 /// (`PERRY_GC_MAJOR_PACING_FLOOR_MB=0`) and no reading escalates; a zero
 /// baseline (no full yet) reports the floor, which is the reading that
-/// escalates — not `0`, which is what it used to say.
+/// escalates, not `0`.
 // `test` as well as `diagnostics` (matching `major_pacing_backoff_shift`), so
 // the test that pins snapshot-vs-predicate agreement still builds under
 // `--no-default-features`, where the trace itself is compiled out.

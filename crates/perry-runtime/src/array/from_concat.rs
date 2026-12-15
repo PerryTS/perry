@@ -1135,12 +1135,10 @@ unsafe fn peek_plain_array_len(arr: *const ArrayHeader) -> Option<u32> {
     if crate::array::array_ptr_as_proxy(arr).is_some() {
         return None;
     }
-    // #7574: `clean_arr_ptr` now REFUSES a `GC_TYPE_OBJECT` allocation, so an
-    // array-like object — a `class X extends Array` instance among them — would
-    // fall into the null arm below and be mis-sized as an EMPTY array. It used
-    // to reach the `obj_type != GC_TYPE_ARRAY` test and answer `None`
-    // ("un-peekable, size it as 1 and take the spec-shaped per-source flow").
-    // Keep that answer: classify BEFORE the null shortcut.
+    // #7574: `clean_arr_ptr` REFUSES a `GC_TYPE_OBJECT` allocation, so an array-like object (a
+    // `class X extends Array` instance among them) would fall into the null arm below and be
+    // mis-sized as an EMPTY array. It must answer `None` ("un-peekable, size it as 1 and take
+    // the spec-shaped per-source flow"): classify BEFORE the null shortcut.
     if crate::array::subclass::raw_receiver_is_heap_object(arr) {
         return None;
     }

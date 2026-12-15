@@ -1,20 +1,15 @@
 //! #7803: an object promoted to Old DURING THE DRAIN must still get its
 //! old->young edges into the remembered set.
 //!
-//! `rebuild_evacuated_old_to_young_remembered_set` used to run above
-//! `collector.drain()`, so it only covered objects the ROOT walks moved.
-//! Everything the drain promoted — every transitively-reachable object —
-//! was appended to `moved_headers` after the rebuild had already run. A
-//! parent promoted mid-drain whose child stayed young then had no
-//! remembered-set entry (the collector's own rewrite fires no mutator
-//! barrier, so its page was never dirty), and the NEXT minor moved the
-//! child without rewriting the parent's slot.
+//! The drain itself records the edges of every ordinary parent it promotes;
+//! `rebuild_evacuated_old_to_young_remembered_set`, after the drain, covers only weak
+//! storage. Without the drain's record, a parent promoted mid-drain whose child stays young
+//! has no remembered-set entry (the collector's own rewrite fires no mutator barrier, so its
+//! page is never dirty), and the NEXT minor moves the child without rewriting its slot.
 //!
 //! The shape below is zod's: schema metadata built at module init, promoted
 //! after aging out, never written again, read on every parse. The victim
-//! surfaces arbitrarily later as a TypeError or an incoherent-header
-//! pin-latch abort, which is why #7803 burned five refuted hypotheses
-//! before the whole-heap from-space scan named this slot.
+//! surfaces arbitrarily later as a TypeError or an incoherent-header pin-latch abort.
 //!
 //! # Why this cannot pass vacuously
 //!

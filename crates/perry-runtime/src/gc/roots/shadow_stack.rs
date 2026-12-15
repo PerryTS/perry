@@ -65,43 +65,24 @@ impl ShadowStackState {
 //
 // # Why `perry_thread_local!` only on Apple aarch64
 //
-// Until #10619, `SHADOW` was unconditionally a raw `thread_local!`: every
-// `try`/`catch` paid this exact resolution once per entry, through the
-// shadow-frame savepoint a `try` used to capture. Profiling a `try`/`catch`
-// loop showed it as a genuine leaf `_tlv_get_addr` call, ~6% of total
-// instructions retired per non-throwing `try` entry. (Since ehfree slice 1 a
-// `try` captures nothing; the hot shadow paths are frame push/pop and slot
-// stores.)
+// A raw `thread_local!` on Darwin aarch64 resolves through a leaf `_tlv_get_addr`
+// call, ~6% of instructions retired per non-throwing `try` entry in a `try`/`catch`
+// loop; the fast path (`perry_thread_local!`) removes it (−8% `try`-entry, measured
+// on Darwin only).
 //
-// But that fast path is itself Darwin-aarch64-specific: `tls_hot.rs`'s own
-// module docs say the published-cache shortcut only exists there, and
-// everywhere else "resolving a thread-local is already a fixed offset and
-// the extra cache indirection has no demonstrated benefit." #10619 shipped
-// the swap unconditionally anyway, and CI's `cargo-test` job — Linux, debug
-// profile — hit a SIGSEGV that a plain `thread_local!` never produced
-// (`cargo-test` run 35374727647, job 105594641738). Local reproduction (macOS
-// on both the Darwin path and with it forced off, and a qemu-emulated Linux
-// x86_64 VM) never faulted, so causation was confirmed the direct way
-// instead: `cargo-test` on CI itself, gating `SHADOW` back to this cfg split,
-// came back green (run 35433215970, job 105871415920) at the same commit
-// that was red with the swap unconditional — so the PR *is* what caused it.
-// The internal mechanism is still not understood: this fixes it by removing
-// the change from every platform where it had no benefit anyway, not by
-// finding the fault inside `tls_hot.rs`'s resolution path. See #10709 for
-// the open half of the investigation (`fill()`'s `temp_roots`-last ordering
-// guards against a half-filled cache being *used* re-entrantly, not against
-// `fill()` being *called* re-entrantly, which remains a live suspect).
-//
-// Since the −8% `try`-entry win was only ever measured on Darwin
-// (`perry_thread_local!`'s whole premise doesn't apply anywhere the direct
-// TLS access is already a fixed offset — see `tls_hot.rs`), routing through
-// it off that platform was strictly more work for no measured benefit even
-// before the SIGSEGV: one more thread-local resolution (`HOT`) plus a
-// slot-array indirection, replacing the single direct TLS access a raw
-// `thread_local!` already was. So the fast path now ships only where it was
-// measured, and every other target keeps the original raw form — which
-// also means this file's `thread_local!` count goes back to what it was
-// before #10619 (see `scripts/thread_local_cold_allowlist.json`).
+// That fast path is Darwin-aarch64-specific: `tls_hot.rs`'s own module docs say the
+// published-cache shortcut only exists there, and everywhere else "resolving a
+// thread-local is already a fixed offset and the extra cache indirection has no
+// demonstrated benefit." Off that platform it costs one more thread-local
+// resolution (`HOT`) plus a slot-array indirection over the single direct TLS access
+// of a raw `thread_local!`, and `cargo-test` on Linux (debug profile) hit a SIGSEGV
+// with it that a plain `thread_local!` never produced (run 35374727647). Gating
+// `SHADOW` to this cfg split came back green at the same commit (run 35433215970).
+// The cause inside `tls_hot.rs`'s resolution path is not understood; see #10709 for
+// the open investigation (`fill()`'s `temp_roots`-last ordering guards against a
+// half-filled cache being *used* re-entrantly, not against `fill()` being *called*
+// re-entrantly, which remains a live suspect). This file's `thread_local!` count is
+// tracked in `scripts/thread_local_cold_allowlist.json`.
 #[cfg(all(
     target_vendor = "apple",
     target_arch = "aarch64",
@@ -437,10 +418,10 @@ pub extern "C" fn js_shadow_state_addr() -> *mut ShadowStackState {
 /// the return value of the matching `js_shadow_frame_push`. Restores
 /// the prior `SHADOW.frame_top`.
 ///
-/// Robustness: the bounds check below was previously a `debug_assert!`,
+/// Robustness: the bounds check below is a runtime check, not a `debug_assert!`,
 /// which is **compiled out in release builds**. A corrupted / out-of-range
-/// `frame_handle` therefore reached the header entry unchecked and aborted
-/// the entire process with an out-of-bounds panic. This was observed on
+/// `frame_handle` would otherwise reach the header entry unchecked and abort
+/// the entire process with an out-of-bounds panic. This can happen on
 /// Windows release builds, where codegen could thread a NaN-boxed value
 /// (e.g. boxed `undefined`, `0x7FFC_0000_0000_0001`) into this `extern "C"`
 /// argument instead of the small index `js_shadow_frame_push` returned —
@@ -484,16 +465,15 @@ fn frame_base(s: &ShadowStackState, frame_handle: u64) -> Option<usize> {
 
 /// Report an out-of-range `js_shadow_frame_pop` handle without unwinding.
 ///
-/// #7145: this guard used to be `debug_assert!(false, …)`. That is unsound
-/// *inside an `extern "C"` fn*: in a debug build the assert fires, the panic
-/// cannot unwind across the `extern "C"` boundary, and the process aborts.
-/// `gc::tests::shadow_stack_ops::out_of_range_frame_pop_is_ignored` calls this
-/// path deliberately, so `cargo test -p perry-runtime --lib` in the dev profile
-/// SIGABRTed the entire test binary — a whole profile of the runtime suite was
-/// un-runnable, and CI could not see it because CI runs `--release`, where
-/// `debug_assert!` compiles out.
+/// #7145: this guard must not be `debug_assert!(false, …)`: that is unsound
+/// *inside an `extern "C"` fn*. In a debug build the assert fires, the panic cannot
+/// unwind across the `extern "C"` boundary, and the process aborts.
+/// `gc::tests::shadow_stack_ops::out_of_range_frame_pop_is_ignored` calls this path
+/// deliberately, so it would SIGABRT the whole test binary under `cargo test -p
+/// perry-runtime --lib` in the dev profile; CI runs `--release`, where
+/// `debug_assert!` compiles out and would not see it.
 ///
-/// Skipping the malformed pop is the documented behaviour in both profiles now;
+/// Skipping the malformed pop is the documented behaviour in both profiles;
 /// the diagnostic is one line on stderr, emitted once per process so it cannot
 /// perturb a stdout parity comparison (the
 /// `report_growth_stub_skipped_below_heap_min` pattern).

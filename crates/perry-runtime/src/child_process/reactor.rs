@@ -1,10 +1,7 @@
 //! Async subprocess reactor for `child_process.spawn` — #1934.
 //!
-//! The buffered `spawn` (pre-#1934) ran the child to completion synchronously
-//! and replayed a single `data` chunk + `exit`/`close` on the next tick. That
-//! is observationally correct for short commands but precludes a *live* child:
-//! `stdin.write()` had nothing to write to, `kill()` had nothing to signal, and
-//! stdout arrived in one post-exit lump.
+//! A live child needs this: `stdin.write()` must have something to write to, `kill()`
+//! something to signal, and stdout must arrive as produced, not in one post-exit lump.
 //!
 //! This reactor launches the child without blocking and wires three background
 //! threads per child:

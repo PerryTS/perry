@@ -672,11 +672,10 @@ pub extern "C" fn js_array_sort_default(arr: *mut ArrayHeader) -> *mut ArrayHead
         // (§23.2.3.29), not `Array.prototype.sort`'s ToString order.
         //
         // #8096: asked BEFORE `clean_arr_ptr` for the reason
-        // `typed_array_receiver` documents. Written after the clean this was
+        // `typed_array_receiver` documents. Written after the clean this is
         // unreachable — since #7574 the funnel returns null for every tracked
         // non-`GC_TYPE_ARRAY` object, and every typed array is a tracked
-        // `GC_TYPE_TYPED_ARRAY` one — so `ta.sort()` returned the null'd
-        // pointer having sorted nothing, with no error and no diagnostic.
+        // `GC_TYPE_TYPED_ARRAY` one — so `ta.sort()` would sort nothing.
         if let Some(ta) = crate::array::typed_array_receiver(arr) {
             return crate::typedarray_hook_slots::js_typed_array_sort_default(ta)
                 as *mut ArrayHeader;

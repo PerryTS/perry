@@ -94,7 +94,7 @@ fn computed_key_on_module_object_reads_its_declared_members() {
 }
 
 /// S1 (soundness): `http.globalAgent.sockets` and `util.inspect.colors`
-/// are runtime-owned data objects the realm now declares. A program object
+/// are runtime-owned data objects the realm declares. A program object
 /// stored into one is reachable from the runtime and other modules, so it
 /// must still escape. C is the control: the same shape stored into a plain
 /// local object stays unescaped.

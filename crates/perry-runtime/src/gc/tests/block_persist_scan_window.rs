@@ -1,10 +1,10 @@
 //! Block persistence under a `Scan` decision.
 //!
-//! `block_persistence_is_redundant` used to treat a `Scan` decision as proof that
-//! every register-held object was already pinned. On wasm32-wasip1 the scan
+//! `block_persistence_is_redundant` must not treat a `Scan` decision as proof that
+//! every register-held object is already pinned. On wasm32-wasip1 the scan
 //! returns without walking anything, so an allocation-point valve or emergency
-//! reclaim (both run under a pinned `ManualGcScanGuard::force_full_scan`) dropped
-//! the only protection an unrooted runtime-helper local had. The wasm answer is
+//! reclaim (both run under a pinned `ManualGcScanGuard::force_full_scan`) would drop
+//! the only protection an unrooted runtime-helper local has. The wasm answer is
 //! modelled on the host through `ConservativeScanEffectiveTestGuard`.
 
 use super::super::*;
