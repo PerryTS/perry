@@ -1161,6 +1161,58 @@ fn a_literal_family_object_is_its_proven_class_by_the_layout_word() {
     );
 }
 
+/// An out-of-order fill moves a literal family object off the family word
+/// to its fill-last sibling (`shapes::fill_last`): the object is still the
+/// proven class, told by the fill-last edges from the family word.
+#[test]
+fn a_literal_family_object_on_its_fill_last_sibling_is_its_proven_class() {
+    const CLASS: u32 = 60_302;
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        crate::object::class_registry::declarations::js_register_class_declaration(
+            CLASS,
+            &LITERAL_FAMILY_DECLARATION,
+        )
+    };
+    let literal = scope.root_raw_mut_ptr(unsafe {
+        crate::object::layout_desc::perry_alloc_literal_layout(std::ptr::addr_of!(LITERAL_FAMILY))
+    });
+    let ordinary = scope.root_raw_mut_ptr(unsafe {
+        crate::object::layout_desc::perry_alloc_layout(std::ptr::addr_of!(LITERAL_OPTIONAL))
+    });
+    let (own, word) = literal.with_mut_ptr(|obj: *mut ObjectHeader| unsafe {
+        let own = (*obj).parent_class_id;
+        // Fills out of the key order: d past the holes a..c, then b with d present.
+        js_object_set_field_by_name(obj, H_D.string, 4.0);
+        js_object_set_field_by_name(obj, H_B.string, 2.0);
+        assert_eq!(get(obj, &H_B), 2.0f64.to_bits());
+        (own, (*obj).parent_class_id)
+    });
+    assert_ne!(word, own, "the out-of-order fill steps to the sibling");
+    assert!(!crate::object::layout_desc::word_is_class_family_layout(
+        word, CLASS
+    ));
+    assert!(crate::object::layout_desc::word_is_class_family_sibling(
+        word, CLASS
+    ));
+    assert!(
+        !crate::object::layout_desc::word_is_class_family_sibling(word, CLASS + 1),
+        "a class without that declaration"
+    );
+    assert!(
+        !crate::object::layout_desc::word_is_class_family_sibling(own, CLASS),
+        "the family word itself is the layout check's"
+    );
+    let other =
+        ordinary.with_const_ptr(|obj: *const ObjectHeader| unsafe { (*obj).parent_class_id });
+    assert!(
+        !crate::object::layout_desc::word_is_class_family_sibling(other, CLASS),
+        "an ordinary layout of the same geometry is no step of the family"
+    );
+}
+
 runtime_atom!(H_LATE, "holes_late", "686f6c65735f6c617465");
 
 // An array creation family's named layout as perry-codegen emits it: the
