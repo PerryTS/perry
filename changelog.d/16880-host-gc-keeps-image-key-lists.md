@@ -1,0 +1,1 @@
+- A full host (external-gc) collection no longer retires image key lists from the canonical key table; fixes the abort on document reload in embedders. (#16880).
