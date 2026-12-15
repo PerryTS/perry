@@ -5558,12 +5558,9 @@ jobs:
       shell: bash
       run: |
         chmod +x target/web-runtime-kit/perry
-        # Same command as `npm run test:web-runtime`, plus a JUnit report the next step reads.
-        PERRY_BIN="$PWD/target/web-runtime-kit/perry" PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" \
-          node --test --test-concurrency=1 \
-            --test-reporter=spec --test-reporter-destination=stdout \
-            --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/web-runtime-junit.xml" \
-            tests/web-runtime/*.test.mjs
+        # The JUnit report beside the console one is what the next step reads.
+        export NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$RUNNER_TEMP/web-runtime-junit.xml"
+        PERRY_BIN="$PWD/target/web-runtime-kit/perry" PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" npm run test:web-runtime
     # A suite that found no files, or skipped every case, exits 0; the gate must not count that as a pass.
     - name: Require the suite to have run tests
       shell: bash
@@ -5574,8 +5571,14 @@ jobs:
         import xml.etree.ElementTree as ET
         root = ET.parse(sys.argv[1]).getroot()
         cases = list(root.iter("testcase"))
-        # A file that registers no tests is reported as one unskipped case named after the file.
-        ran = [c for c in cases if c.find("skipped") is None and c.get("name") != os.path.basename(c.get("file", ""))]
+        def is_wrapper(c):
+            # A file that registers no tests is one unskipped case named by the path as passed to `node --test`.
+            f = c.get("file")
+            if f is None:
+                sys.exit("::error::a testcase has no file attribute; the report cannot be trusted")
+            n = os.path.normpath(c.get("name", ""))
+            return f == n or f.endswith(os.sep + n)
+        ran = [c for c in cases if c.find("skipped") is None and not is_wrapper(c)]
         print(f"web-runtime: {len(cases)} cases, {len(ran)} ran")
         if not ran:
             sys.exit("::error::the web-runtime suite ran no tests")
