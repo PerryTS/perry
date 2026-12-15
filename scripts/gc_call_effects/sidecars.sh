@@ -35,7 +35,27 @@ case "$(uname -s)" in
       export PATH="$(cygpath -u "$LLVM_SYS_221_PREFIX")/bin:$PATH"
     fi ;;
 esac
-if [[ -n "${GC_EFFECTS_BIN:-}" ]]; then
-  exec "$GC_EFFECTS_BIN" sidecars "$dir"
+gc_effects() {
+  if [[ -n "${GC_EFFECTS_BIN:-}" ]]; then
+    "$GC_EFFECTS_BIN" "$@"
+  else
+    cargo run --quiet --release -p perry-gc-effects -- "$@"
+  fi
+}
+gc_effects sidecars "$dir"
+# R-HELD (ii): every realm body that can run a dispatch helper declares the
+# call (`perry-gc-effects held`), checked on the runtime archive just built
+# against the realm manifest of the same build. A missing declaration fails
+# the build of the archive.
+archive=""
+for a in "$dir/libperry_runtime.a" "$dir/perry_runtime.lib"; do
+  [[ -f "$a" ]] && archive="$a"
+done
+if [[ -n "$archive" ]]; then
+  manifest="$(ls -t "$dir"/build/perry-runtime/*/out/realm-v1.json "$dir"/build/perry-runtime-*/out/realm-v1.json 2>/dev/null | head -1 || true)"
+  if [[ -z "$manifest" ]]; then
+    echo "sidecars.sh: no realm-v1.json of perry-runtime under $dir/build (held check)" >&2
+    exit 1
+  fi
+  gc_effects held --manifest "$manifest" --archive "$archive" | grep -E "^(held-|FAIL|    path)" >&2
 fi
-exec cargo run --quiet --release -p perry-gc-effects -- sidecars "$dir"

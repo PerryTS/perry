@@ -468,10 +468,10 @@ pub(crate) fn diag_trace_sync_info() -> *const crate::closure::JsFunctionInfo {
 
 /// The `%DiagTracePromise%` function info; the realm export sits with its body.
 pub(crate) fn diag_trace_promise_info() -> *const crate::closure::JsFunctionInfo {
-    crate::fn_info!(#[realm(realm_decl! { "%DiagTracePromise%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_promise, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTracePromise%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(1), prim(str)]); calls(arg(0), this = arg(2), args = [rest(3)]); stores(returned(1) | unknown -> field(arg(1), result)); stores(unknown -> field(arg(1), error)); returns(returned(1)) } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_promise, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
 }
 
 /// The `%DiagTraceCallback%` function info; the realm export sits with its body.
 pub(crate) fn diag_trace_callback_info() -> *const crate::closure::JsFunctionInfo {
-    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceCallback%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_callback, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
+    crate::fn_info!(#[realm(realm_decl! { "%DiagTraceCallback%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(2), prim(str)]); escapes(rest(0)); throws(unknown); returns(unknown) } })] export crate::node_submodules::diagnostics::diagnostics_trace::diag_trace_callback, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS))
 }

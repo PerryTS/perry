@@ -991,6 +991,11 @@ pub(crate) fn remove_subscriber(id: i64, subscriber: f64) -> bool {
     removed
 }
 
+// R-HELD (ii): the one loop over the subscribers pool; a realm body that
+// reaches it declares a call of the pool (`perry-gc-effects held`).
+crate::realm_decl! { dispatch = { pool("node:diagnostics_channel:subscribers") } }
+/// Calls the subscribers of channel `id` with `data` and the channel name.
+#[inline(never)]
 pub(crate) fn publish_channel_local(id: i64, data: f64) {
     // Fast path: no subscribers means publish is a no-op. Avoid the
     // Vec clone entirely. `console.*` hits this path on every call when
@@ -1303,7 +1308,7 @@ pub(crate) extern "C" fn store_chain_thunk(
 /// the forwarded callback arguments at two.
 pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
-        crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+        crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(0), prim(str)]); escapes(arg(0)); calls(arg(1), this = arg(2), args = [rest(3)]); returns(returned(1)) } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
         1,
     );
     crate::closure::closure_set_capture_word(c, 0, id);
