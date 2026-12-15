@@ -511,8 +511,8 @@ fn configure_reuse_addr(socket: &Socket) -> std::io::Result<()> {
     }
 }
 
-/// Real `send()`: transmit over the OS socket. Errors go to the callback when
-/// one is supplied, otherwise to an `'error'` event (Node semantics).
+/// Real `send()`: transmit over the OS socket. A send failure goes to the
+/// callback when one is supplied and is dropped otherwise (Node semantics).
 pub(crate) fn real_send_bytes(
     socket: f64,
     args: &[f64],
@@ -520,12 +520,21 @@ pub(crate) fn real_send_bytes(
     port: u16,
     address: String,
 ) -> f64 {
+    // A failed implicit bind or address lookup is `'error'`-worthy without a
+    // callback; a failure of the send itself is not (lib/dgram.js `doSend`).
+    let early = |err| match callback_from_args(args) {
+        Some(_) => finish_send(socket, args, Err(err)),
+        None => {
+            emit_error_deferred(socket, err);
+            undefined_value()
+        }
+    };
     if let Some(err) = ensure_bound_real(socket) {
-        return finish_send(socket, args, Err(err));
+        return early(err);
     }
     let dest = match resolve_send_addr(&address, port) {
         Ok(dest) => dest,
-        Err(err) => return finish_send(socket, args, Err(err)),
+        Err(err) => return early(err),
     };
     // P2: on the turnloop path the datagram is queued on the loop and the
     // callback fires from its completion. That is not an optimisation — the
@@ -569,9 +578,8 @@ pub(crate) fn real_send_bytes(
 /// Report the outcome of a datagram the driver carried.
 ///
 /// The two reporting shapes are Node's and are unchanged from the synchronous
-/// path: a supplied callback receives `(err, bytes)` and *suppresses* the
-/// error event; without one, a failure becomes an `'error'` event on the
-/// socket. Only the moment the outcome is known moved.
+/// path: a supplied callback receives `(err, bytes)`; without one a failed
+/// send is dropped, as in Node. Only the moment the outcome is known moved.
 pub(crate) fn complete_send(
     socket: f64,
     callback_bits: u64,
@@ -599,7 +607,6 @@ fn try_complete_send(
     let context_roots = context
         .as_ref()
         .map(|snapshot| crate::async_context::root_snapshot(&scope, snapshot));
-    let failed = outcome.is_err();
     let (error, bytes) = match outcome {
         Ok(size) => (null_value(), size as f64),
         Err(error) => (
@@ -609,12 +616,6 @@ fn try_complete_send(
     };
     let error = scope.root_nanbox_f64(error);
     if callback_bits == 0 {
-        if failed {
-            crate::exception::catch_thrown(|| {
-                emit_event(socket.get_nanbox_f64(), "error", &[error.get_nanbox_f64()]);
-                undefined_value()
-            })?;
-        }
         return Ok(());
     }
     if let Some(snapshot) = context.as_mut() {
@@ -668,7 +669,7 @@ pub(crate) fn finish_send(socket: f64, args: &[f64], outcome: Result<usize, f64>
         (Err(error), Some(callback)) => {
             defer_send_callback(callback, socket, error, undefined_value());
         }
-        (Err(error), None) => emit_error_deferred(socket, error),
+        (Err(_), None) => {}
     }
     undefined_value()
 }
@@ -712,7 +713,7 @@ extern "C" fn deferred_error(
     undefined_value()
 }
 
-/// Node reports a failed bind or send from a later tick, so a listener attached
+/// Node reports a failed bind or lookup from a later tick, so a listener attached
 /// right after the call (`events.once(socket, "error")`) still sees it, and an
 /// `'error'` nobody listens for is thrown as an uncaught exception.
 pub(crate) fn emit_error_deferred(socket: f64, error: f64) {
