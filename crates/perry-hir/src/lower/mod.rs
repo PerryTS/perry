@@ -148,8 +148,7 @@ pub(crate) use template::*;
 mod widget_decl;
 pub(crate) use widget_decl::*;
 
-// Newly-extracted topical siblings (split out from the previously
-// ~2,700-LOC `mod.rs` body). Each is re-exported by *explicit name*
+// Topical siblings of this module. Each is re-exported by *explicit name*
 // rather than via `use foo::*;` glob — globs don't always propagate
 // transitively when downstream files reach into `crate::lower::Name`,
 // so spelling them out keeps the public-and-internal API stable.

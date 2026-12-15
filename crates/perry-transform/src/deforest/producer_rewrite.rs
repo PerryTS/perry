@@ -31,20 +31,12 @@ pub fn rewrite_producer_body(
 
     // 2. KEEP the trailing `return out` (#7661).
     //
-    // It used to be dropped, so the producer fell through to an implicit
-    // `return undefined` and the caller kept the head it allocated before the
-    // call. `js_array_grow` does not grow in place: it allocates elsewhere,
-    // copies, and leaves a FORWARDING STUB at the old address. The producer's
-    // push write-back re-points its OWN slot — `out_param` — but nothing
-    // re-points the caller's binding, so `const keep = build(1000)` left `keep`
-    // holding a stub the moment the array outgrew `MIN_ARRAY_CAPACITY`.
-    //
-    // That is invisible through the runtime (every entry point resolves the
-    // chain via `clean_arr_ptr`) and fatal to any consumer that dereferences
-    // the head itself — #7612's element-shape clone read the pre-growth buffer
-    // and SIGBUS'd, and #7660 had to fix that consumer one at a time. Fixing
-    // the producer makes `js_array_refresh_local_head` an optimization for
-    // those consumers instead of a correctness obligation.
+    // Without it the producer falls through to an implicit `return undefined`, and the
+    // caller keeps the head it allocated before the call. `js_array_grow` leaves a
+    // FORWARDING STUB at the old address, and nothing else re-points the caller's binding,
+    // so `const keep = build(1000)` would hold a stub once the array outgrew
+    // `MIN_ARRAY_CAPACITY`: invisible through the runtime, fatal to any consumer that
+    // dereferences the head itself (#7612).
     //
     // Step 4 substitutes `out_local_id` -> `out_param`, so this becomes
     // `return out_param` — the live head, after every write-back. The call-site

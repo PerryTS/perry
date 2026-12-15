@@ -12,10 +12,8 @@
 //! `PERRY_SFW` (an explicit path), then `sfw` found by walking `PATH`.
 //! That is the whole list.
 //!
-//! It used to prefer `$XDG_DATA_HOME/perry/dev-tools/bin/sfw` — the perry
-//! dev-tools rack — over PATH, gated only on `is_file()` plus a successful
-//! `--version`. That was wrong in a way worth spelling out, because the
-//! comment here used to claim the opposite:
+//! The perry dev-tools rack (`$XDG_DATA_HOME/perry/dev-tools/bin/sfw`) is not preferred
+//! over PATH, even when it passes `is_file()` and a `--version` run:
 //!
 //! - Nothing in the shipped perry binary verifies that file. The SRI pins in
 //!   `external-tools.json` are checked by the repo's `tools:install` script,
@@ -25,13 +23,12 @@
 //!   is not evidence that perry tooling put it there.
 //! - Anything able to write under `$HOME` — an earlier malicious
 //!   `postinstall`, a shared CI home cache, a relative `XDG_DATA_HOME` —
-//!   therefore chose the binary perry executes as the user, on every
-//!   install, while perry printed `network firewalled via <that path>`.
-//!   The security claim was doing the attacker's marketing.
+//!   would therefore choose the binary perry executes as the user, on every
+//!   install, while perry prints `network firewalled via <that path>`.
 //!
-//! An ownership/permission check would not have fixed it: the threat is code
+//! An ownership/permission check would not fix it: the threat is code
 //! already running AS the user, which can write a user-owned 0644 file. The
-//! only honest options were "verify against a pin" (no pin is available at
+//! only honest options are "verify against a pin" (no pin is available at
 //! runtime) or "stop preferring an unverified path". This takes the second.
 //!
 //! `PERRY_SFW` keeps the dev-tools workflow available — it is an explicit

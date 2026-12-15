@@ -224,7 +224,7 @@ console.log(Object.prototype.hasOwnProperty.call(schema, "added"));
 }
 
 /// The static side of the same link: an inherited static DATA read, a direct
-/// static METHOD call on the class ref (which used to throw "is not a
+/// static METHOD call on the class ref (which must not throw "is not a
 /// function"), and `Object.getPrototypeOf` all resolve through it.
 #[test]
 fn set_prototype_of_class_ref_serves_the_whole_static_side() {

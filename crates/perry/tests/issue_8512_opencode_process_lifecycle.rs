@@ -2,9 +2,8 @@
 //!
 //! OpenCode adapts `child.stdin` through Effect's `NodeSink.fromWritable` for
 //! LSP framing and process pipelines. That adapter waits for Node's optional
-//! `write` / `end` completion callbacks. Perry used to perform the pipe write
-//! but drop those callbacks, leaving the sink (and therefore the LSP or
-//! formatter lifecycle) pending forever.
+//! `write` / `end` completion callbacks. Perry must call them after the pipe write,
+//! or the sink (and therefore the LSP or formatter lifecycle) stays pending forever.
 
 #![cfg(unix)]
 

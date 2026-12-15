@@ -229,10 +229,9 @@ fn collect_module_one(
     // #348 follow-up: JSON module imports (`import data from "./x.json"`,
     // optionally with `with { type: "json" }`) are NOT skipped — they compile
     // to a native module whose default export is the parsed data (synthesized
-    // as `export default <json>;` just below). Previously JSON was handed to
-    // the (now-removed) JS runtime / skipped outright, leaving the default
-    // import bound to the empty-module sentinel — which broke cli-boxes (and
-    // thus ink's `borderStyle` box-drawing).
+    // as `export default <json>;` just below). Skipping JSON would leave the default import
+    // bound to the empty-module sentinel, which breaks cli-boxes (and thus ink's
+    // `borderStyle` box-drawing).
 
     if should_use_js_runtime {
         // Skip declaration files - they're just type information
@@ -2070,8 +2069,8 @@ fn collect_module_one(
     // module when control flow actually reaches the call. The require shim
     // triggers the target's `__init` at that same call site, so an over-eager
     // classification is self-correcting at runtime (it just runs a bit early).
-    // Limited to Perry-compiled (`NativeCompiled`) targets — native stdlib /
-    // V8 modules have their own init paths.
+    // Limited to Perry-compiled (`NativeCompiled`) targets; native stdlib modules
+    // have their own init paths.
     {
         let local_of = |s: &perry_hir::ImportSpecifier| match s {
             perry_hir::ImportSpecifier::Default { local } => local.clone(),
@@ -2285,8 +2284,7 @@ fn collect_module_one(
                         }
                     }
                     ModuleKind::Interpreted => {
-                        // JS runtime (V8) support was removed, so interpreted
-                        // node_modules dependencies are not followed. A direct
+                        // Interpreted node_modules dependencies are not followed. A direct
                         // `.js` import is caught by the `should_use_js_runtime`
                         // gate at the top of `collect_modules` and surfaced as
                         // a hard error after collection completes.

@@ -240,10 +240,7 @@ pub fn select_linker_command(
                 // `-unexported_symbol` demotes the original `_main` to a local
                 // so it can't collide with the Swift/native `@main`. Without
                 // this the default shell's `perry_main_init` is never defined
-                // and every arm64_32 device link fails "undefined
-                // _perry_main_init" (the old code skipped the rename for
-                // arm64_32 expecting a codegen PERRY_ENTRY_SYMBOL emit that is
-                // never wired up).
+                // and every arm64_32 device link fails "undefined _perry_main_init".
                 let tmp = entry_obj.with_extension("aliased.o");
                 let status = Command::new("ld")
                     .args(["-r", "-arch", "arm64_32"])
@@ -982,9 +979,8 @@ pub fn select_linker_command(
         // per module), and compiled TS + game workloads recurse deeply
         // (Bloom-engine scene graphs, recursive descent over user data).
         // Large codebases (100+ modules) overflow the default 1 MB stack.
-        // Reserve 64 MiB (67108864 = 64 * 1024 * 1024) — this bakes in the
-        // `editbin /STACK:67108864` post-link step users previously had to
-        // run by hand.
+        // Reserve 64 MiB (67108864 = 64 * 1024 * 1024); no manual
+        // `editbin /STACK:67108864` post-link step is needed.
         .arg("/STACK:67108864")
         // Native libs and retained mixed-symbol UI objects can still contain
         // duplicate definitions after evidence-based archive trimming. The

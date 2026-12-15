@@ -1,16 +1,14 @@
 //! Regression test: the nursery allocation trigger must actually fire in
 //! COMPILED programs.
 //!
-//! Since the budgeted-GC slicing (2026-05-30), `gc_check_trigger` routed
-//! ArenaBytes/MallocCount pressure exclusively through the budgeted
-//! mutator-assist stepper — which `registered_root_scanners_block_budgeted_gc`
-//! permanently blocks in every compiled program (codegen registers
-//! synchronous-only root scanners at startup). Result: a compiled program
-//! that churned small allocations NEVER ran a collection cycle — 4M small
-//! objects grew RSS to 1.9 GB with zero cycles, and a weak-only-reachable
-//! target was never collected, so `WeakRef.deref()` never cleared. #5476
-//! had patched the same hole for the OldReclaim trigger only; the direct
-//! synchronous-minor arm now covers the nursery-churn triggers too.
+//! Budgeted-GC slicing (2026-05-30) routes ArenaBytes/MallocCount pressure through the
+//! budgeted mutator-assist stepper, which `registered_root_scanners_block_budgeted_gc`
+//! permanently blocks in every compiled program (codegen registers synchronous-only root
+//! scanners at startup). So `gc_check_trigger` needs a direct synchronous-minor arm for the
+//! nursery-churn triggers; without it a compiled program that churns small allocations
+//! NEVER runs a collection cycle: 4M small objects grew RSS to 1.9 GB with zero cycles, and
+//! a weak-only-reachable target was never collected, so `WeakRef.deref()` never cleared.
+//! The OldReclaim trigger has the same arm (#5476).
 //!
 //! The observable here: after ~200 MB of allocation churn with the target
 //! dead, `wr.deref()` must return undefined. Under the broken trigger this

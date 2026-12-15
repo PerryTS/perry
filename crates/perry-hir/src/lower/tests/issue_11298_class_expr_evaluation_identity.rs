@@ -69,8 +69,7 @@ fn module_top_class_expr_keeps_the_shared_template() {
 #[test]
 fn native_module_parent_keeps_the_shared_template() {
     // #10623: an implicit constructor over a native-module base must forward
-    // its `new` arguments to the base. That used to need the shared-template
-    // construct path; a native-module parent is now a fresh evaluation (as in
+    // its `new` arguments to the base. A native-module parent is a fresh evaluation (as in
     // node, `make() !== make()`) whose parent is the EVALUATED native export,
     // and the construct path forwards the arguments through that parent. Pin
     // the shape: a fresh evaluation carrying the evaluated native parent, and

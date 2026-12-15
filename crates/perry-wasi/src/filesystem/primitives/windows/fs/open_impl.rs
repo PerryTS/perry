@@ -30,8 +30,7 @@ pub(crate) fn open_impl(
     manually::open(start, path, options)
 }
 
-// TODO: Replace this with `Path::file_prefix` once that's stable. For now,
-// we use a copy of the code. This code is derived from
+// TODO: Replace this with `Path::file_prefix`. This is a copy of the code. This code is derived from
 // https://github.com/rust-lang/rust/blob/9fe9041cc8eddaed402d17aa4facb2ce8f222e95/library/std/src/path.rs#L2648
 fn file_prefix(path: &Path) -> Option<&OsStr> {
     path.file_name()

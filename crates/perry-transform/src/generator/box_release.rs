@@ -2,8 +2,8 @@
 //!
 //! Body locals are movable GC cells, traced through generated frames and
 //! state-machine closure captures. `ReleaseBoxes` retains the legacy terminal
-//! ABI that completes the activation's generation token; it no longer clears,
-//! deregisters, or recycles individual cells. Escaped closures keep their own
+//! ABI that completes the activation's generation token; it does not clear,
+//! deregister, or recycle individual cells. Escaped closures keep their own
 //! cells alive through ordinary GC edges, and unreachable cycles are collected.
 
 use perry_hir::ir::*;

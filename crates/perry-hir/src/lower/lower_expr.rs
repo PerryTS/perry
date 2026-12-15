@@ -513,11 +513,7 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         }
         // Class expression used as a value (not in `new` context) —
         // refs #740. JS semantics: a class expression evaluates to the
-        // class constructor itself. Previously we emitted an empty `new`
-        // here, which bound the local to a zero-arg instance instead of
-        // the class — so `const C = class { ... }; new C(args)` ran the
-        // ctor with no args, and `O.Inner` inside an object literal held
-        // a stillborn instance instead of a constructor. Lower to a
+        // class constructor itself, not an instance. Lower to a
         // `ClassRef` so the constructor identity survives the value path
         // and `new` site rerouting (via `local_class_aliases`) picks it
         // back up.

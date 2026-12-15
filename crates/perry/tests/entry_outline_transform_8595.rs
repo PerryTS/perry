@@ -24,7 +24,7 @@ fn perry_bin() -> PathBuf {
 }
 
 /// Exported immutable bindings exercise the module-global/export scans that
-/// used to gate outlining out entirely. `a`/`b`/`c` are heap objects defined
+/// must not gate outlining out. `a`/`b`/`c` are heap objects defined
 /// in separate chunks and read together in a later chunk.
 const SOURCE: &str = r#"
 let a = { v: 3 };
@@ -149,9 +149,9 @@ fn outlined_entry_matches_the_single_function_entry_under_a_relocating_minor() {
     run_arms(&on_bin, dir.path(), "outlined", EXPECTED);
 }
 
-/// Script-global function reflection and a `globalThis` read used to be a
-/// conservative coupling bail. Structured control flow now moves as one chunk
-/// statement, while the reflection still happens before user code.
+/// Script-global function reflection and a `globalThis` read are not a coupling bail.
+/// Structured control flow moves as one chunk statement, while the reflection still
+/// happens before user code.
 const INTERLEAVE_SOURCE: &str = r#"
 function reflected() { return 7; }
 let a = { v: 10 };

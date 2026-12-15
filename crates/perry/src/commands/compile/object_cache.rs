@@ -467,9 +467,7 @@ fn compute_object_cache_key_with_env(
 
     // HIR fingerprint (issue #686). Computed by
     // `perry_hir::stable_hash::hash_module` over the post-transform HIR
-    // that `compile_module` actually consumes. Replaces the previous
-    // source-bytes hash. Field tag is "hir" (intentionally distinct from
-    // the old "src") so any pre-#686 cache entries cleanly miss.
+    // that `compile_module` actually consumes.
     h.field("hir", &format!("{:016x}", hir_hash));
 
     // Target + top-level shape.
@@ -1444,9 +1442,8 @@ impl ObjectCache {
     /// miss, for the same reason.
     ///
     /// An entry is only a hit when both halves are present. A `.o` without
-    /// a manifest is an entry written by a pre-#6439 perry — its FFI
-    /// provenance is unknowable, and guessing "no providers" is exactly the
-    /// bug that made `api.ts` link cold and fail warm. Reporting a miss
+    /// a manifest has unknowable FFI provenance, and guessing "no providers" would make
+    /// the module link cold and fail warm. Reporting a miss
     /// recompiles the module once, writes the manifest, and the entry is
     /// whole from then on; no user action, no cache wipe.
     ///

@@ -411,8 +411,8 @@ mod esm_request_order_tests {
     fn edges_follow_source_order_across_imports_and_reexports() {
         // TypeScript's compiler barrel: `export * from "../performanceCore.js"`
         // (line 7) above `import * as performance from "./ts.performance.js"`
-        // (line 78). Imports used to be visited first, so performance.ts read
-        // `timestamp` before performanceCore.ts initialized it.
+        // (line 78). Edges follow source order: visiting imports first would make
+        // performance.ts read `timestamp` before performanceCore.ts initialized it.
         let edges = vec![
             (PathBuf::from("/p/ts.performance.ts"), "./ts.performance.js"),
             (PathBuf::from("/p/synthetic.ts"), "./synthetic.js"),

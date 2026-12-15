@@ -7,10 +7,7 @@
 //! `const h = createHook(...)` binding gets that tag from the var-decl arm;
 //! the chained form `createHook(...).enable()` has no binding and has to
 //! derive it from the factory call itself. Both consult this ONE table, so a
-//! factory added for the bound form automatically works chained. (Before
-//! #11568 the chained table was a separate five-row copy covering only the
-//! http/https/http2/tls factories, and `createHook(...).enable()` read
-//! `enable` off an untagged foreign pointer as `undefined`.)
+//! factory added for the bound form automatically works chained.
 
 use swc_ecma_ast as ast;
 

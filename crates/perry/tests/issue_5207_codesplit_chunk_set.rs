@@ -5,10 +5,10 @@
 //! The concrete blocker this guards: `bun build --splitting` / esbuild emit
 //! every chunk with a leading banner comment immediately followed by a
 //! top-level `export`/`import`. The `.js` module-vs-script detector
-//! (`looks_like_es_module`) used to read the banner comment's last character as
-//! if it were code, decide the `export` could not begin a module item, and
-//! parse the chunk as a Script — SWC then raised `ImportExportInScript` and the
-//! whole build failed. The chunk-set below exercises:
+//! (`looks_like_es_module`) must not read the banner comment's last character as
+//! if it were code, decide the `export` cannot begin a module item, and parse the
+//! chunk as a Script: SWC would then raise `ImportExportInScript` and the whole
+//! build would fail. The chunk-set below exercises:
 //!   * the entry chunk and every code-split chunk opening with a banner comment,
 //!   * a statically-knowable `import("./chunk-….js")` per route (compiled in,
 //!     not deferred),
@@ -40,7 +40,7 @@ fn target_debug_dir() -> PathBuf {
 }
 
 /// Build `libperry_runtime.a` / `libperry_stdlib.a` once so the compiled binary
-/// can link. Since #5422 runtime/stdlib are rlib-only; the staticlibs come from
+/// can link. Runtime/stdlib are rlib-only (#5422); the staticlibs come from
 /// the `perry-{runtime,stdlib}-static` wrapper crates. The CI `cargo-test` job
 /// doesn't pre-build them.
 fn ensure_runtime_archive() {

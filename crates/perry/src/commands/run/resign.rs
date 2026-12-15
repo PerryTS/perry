@@ -321,8 +321,8 @@ pub fn find_system_dev_profile(bundle_id: &str, team_id: &str) -> Option<PathBuf
 /// Steps: generate JWT → register device → find/create App ID → find dev cert →
 /// create profile → download profile content
 ///
-/// Synchronous: every call below is a blocking request, so the caller no
-/// longer needs a runtime to drive it.
+/// Synchronous: every call below is a blocking request, so the caller needs no
+/// runtime to drive it.
 pub fn create_dev_profile_via_api(
     config: &super::super::publish::PerryConfig,
     bundle_id: &str,

@@ -17,9 +17,7 @@ use std::sync::OnceLock;
 /// `perry-ext-X` wrapper even when a `node_modules/X` copy is on disk
 /// (see `is_native_module` + the resolver short-circuit). That is only
 /// safe-by-construction when the wrapper is a genuine drop-in. A wrapper
-/// that ports a *subset* of the surface (`@parcel/watcher`'s notify-backed
-/// facade; formerly undici's dispatcher-only client and node-forge's
-/// PKI-only slice) can
+/// that ports a *subset* of the surface (`@parcel/watcher`'s notify-backed facade) can
 /// silently diverge from the real package, so it is marked `Partial` and
 /// perry surfaces a diagnostic (and, under
 /// `PERRY_REQUIRE_FAITHFUL_BINDINGS=1`, refuses to auto-prefer it).
@@ -198,12 +196,10 @@ pub fn iter_well_known() -> impl Iterator<Item = &'static WellKnownBinding> {
 /// Cargo emits `lib<stem>.a` on Unix-likes but `<stem>.lib` on
 /// Windows/MSVC. `target_triple` is the rust triple being built for
 /// (`None` = host build → use the host OS). Every call site that locates
-/// a well-known binding's staticlib must go through this: previously the
-/// `lib<stem>.a` name was hardcoded, so on a Windows build the real
-/// `<stem>.lib` artifact was looked up under a name that never exists,
-/// the binding was silently skipped, and the final link failed with
-/// unresolved `js_*` symbols (e.g. perry-ext-ws's `js_ws_*` when a
-/// program `import`s `ws`).
+/// a well-known binding's staticlib must go through this: a hardcoded `lib<stem>.a`
+/// name never exists for the real `<stem>.lib` artifact on a Windows build, so the
+/// binding would be silently skipped and the final link would fail with unresolved
+/// `js_*` symbols (e.g. perry-ext-ws's `js_ws_*` when a program `import`s `ws`).
 pub fn ext_staticlib_filename(lib_stem: &str, target_triple: Option<&str>) -> String {
     let is_windows = match target_triple {
         Some(t) => t.contains("windows"),
@@ -351,13 +347,9 @@ mod tests {
 
     #[test]
     fn pg_and_mysql2_have_no_well_known_row() {
-        // optimized_libs/driver.rs used to select perry-stdlib's tokio
-        // `async-runtime` for `pg` / `mysql2` by module name (the feature
-        // and tokio are gone now): the flip loop only reaches modules with a
-        // row here, and their wrappers were removed (#10677 / #10680), so the
-        // npm packages compile from source. mongodb joined them when
-        // perry-ext-mongodb was deleted (#11337), and the pure-JS bindings
-        // after it (nodemailer, ...): those packages compile from source too.
+        // pg, mysql2, mongodb and the pure-JS bindings (nodemailer, ...) have no row here:
+        // their wrappers were removed (#10677 / #10680 / #11337), so the npm packages compile
+        // from source. optimized_libs/driver.rs's flip loop only reaches modules with a row.
         for module in [
             "pg",
             "mysql2",

@@ -5,15 +5,15 @@
 //! `with (o) { p1 = 'x1'; }` lowers the assignment to a `WithSet` whose
 //! fallback is a sloppy-implicit global that starts as a HOLE sentinel. When
 //! `o` OWNS `p1`, the write goes to `o` and the sentinel is never replaced. A
-//! later bare `p1` routes through `js_with_implicit_read`, which used to throw
-//! `ReferenceError` whenever the slot was still the HOLE — even when `p1` was a
-//! real own property of `globalThis` set independently of the `with`. Per a
+//! later bare `p1` routes through `js_with_implicit_read`, which must not throw
+//! `ReferenceError` for a slot that is still the HOLE when `p1` is a real own
+//! property of `globalThis` set independently of the `with`. Per a
 //! conforming host (and Node's `vm.runInThisContext` Test262 oracle) the read
 //! must observe the global value (`globalThis.p1`). This is the with-statement
 //! analogue of the #5579 global-scope regression
 //! (`language/statements/with/S12.10_A1.*`).
 //!
-//! The fix makes the HOLE path defer to `js_global_get_or_throw_unresolved`,
+//! The HOLE path defers to `js_global_get_or_throw_unresolved`,
 //! so a present global property reads back and a genuinely unresolvable name
 //! (`with/12.10-0-7`: `var o = {foo:1}; with(o){foo=42} foo`) still throws.
 

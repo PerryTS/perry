@@ -5,8 +5,8 @@
 //! (`PENDING_THREAD_RESULTS`, `TIMER_QUEUE` / `CALLBACK_TIMERS` /
 //! `INTERVAL_TIMERS`) with the agent that owns the heap its pointers live in,
 //! and makes every drain skip entries it does not own. The unsound drains it
-//! removes are not directly expressible in TypeScript anymore — Tier 1 (#6276)
-//! rejects the `await`-inside-a-worker that used to reach them — so the property
+//! removes are not directly expressible in TypeScript — Tier 1 (#6276)
+//! rejects the `await`-inside-a-worker that would reach them — so the property
 //! under test here is the *other* half: the queues still deliver everything they
 //! are supposed to, on the thread that owns them.
 //!

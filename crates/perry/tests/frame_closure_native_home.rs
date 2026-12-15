@@ -2,11 +2,9 @@
 //! construction path. The callback below is born in `run`'s frame and handed
 //! to `Bag.each`, whose loop back-edge poll runs moving minors. The capture
 //! word naming the young `sink` is rewritten in place only if the closure's
-//! root record is a native statepoint home. When a transport dropped the
-//! record's `!perry.native.home` attachment (the dialect reader before
-//! #16556), every write after the first minor went to the from-space copy of
-//! `sink` (AWFY CD 20 250: `som.Vector is not a constructor`, the exports
-//! object read through a stale frame closure).
+//! root record is a native statepoint home. When a transport drops the
+//! record's `!perry.native.home` attachment (#16556), every write after the first
+//! minor goes to the from-space copy of `sink`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

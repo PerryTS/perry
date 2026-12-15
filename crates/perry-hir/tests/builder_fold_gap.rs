@@ -323,7 +323,7 @@ fn a_populated_literal_does_not_skip_a_gap() {
 
 #[test]
 fn an_adjacent_builder_still_folds_into_a_populated_literal() {
-    // The pre-#10353 behaviour is unchanged when there is no gap.
+    // With no gap, an adjacent builder folds into a populated literal.
     let module = lower_src(
         r#"
         const o: any = { a: 1 };

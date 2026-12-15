@@ -533,8 +533,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         || (target.is_none() && cfg!(target_os = "linux"));
     let _is_windows = is_windows_target(target.as_deref());
     // is_watchos / is_tvos are defined below (near the per-platform link step).
-    // The is_cross_* bindings used to live here, but they're now derived
-    // inside `link::build_and_run_link` which is the only consumer.
+    // The is_cross_* bindings are derived inside `link::build_and_run_link`, which is the
+    // only consumer.
 
     // #1088 — staticlib output: bundle the object files into a `.a` / `.lib`
     // archive. Skip runtime / stdlib linking entirely; the Rust/C/C++ host

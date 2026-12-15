@@ -68,9 +68,9 @@ console.log(C.m([1, 2]));
 
 /// A leading non-default param BEFORE the synthesized `arguments` slot
 /// (`static method(x, _ = 0) { … arguments … }`) on a class expression. The
-/// synth-`arguments` dispatch branch previously pushed only the arguments
-/// object, so `x` received the (empty) arguments array — printing `x=` instead
-/// of `x=undefined` (test262 `params-dflt-meth-static-args-unmapped`). The
+/// synth-`arguments` dispatch branch must not pass only the arguments object, or `x`
+/// receives it and prints `x=` instead of `x=undefined`
+/// (test262 `params-dflt-meth-static-args-unmapped`). The
 /// `arguments` object must hold all passed args, independent of the (unmapped)
 /// named params.
 #[test]

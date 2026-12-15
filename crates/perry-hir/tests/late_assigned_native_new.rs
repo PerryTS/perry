@@ -1,9 +1,7 @@
 //! #11322: a binding declared WITHOUT an initializer and assigned a `new C(...)`
 //! later must be classified exactly like `const x = new C(...)`. The assignment
-//! path used to carry its own, looser classification that tagged the heap-object
-//! `url` URL as a `url` native instance, so `u.hostname` lowered to a
-//! receiver-bound `NativeMethodCall` returning `undefined` (mongodb 7.0.0's
-//! `HostAddress`: `let url; try { url = new URL(s) } catch {}`).
+//! path must share that classification (mongodb 7.0.0's `HostAddress`:
+//! `let url; try { url = new URL(s) } catch {}`).
 
 use perry_diagnostics::SourceCache;
 use perry_hir::lower_module;

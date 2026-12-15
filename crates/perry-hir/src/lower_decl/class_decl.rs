@@ -1082,16 +1082,10 @@ pub fn lower_class_decl(
                         let func = with_static_member_context(ctx, method.is_static, |ctx| {
                             lower_class_method(ctx, method)
                         })?;
-                        // Issue #212 fixed the broader class-method-captures-
-                        // outer-fn-local codegen gap, so the dispose family no
-                        // longer needs a silent-drop fallback — the same
-                        // hidden-field rewrite that lets `log() { captured.push(...) }`
-                        // work also lets `[Symbol.dispose]() { disposed.push(...) }`
-                        // work. The pre-fix gate at this site (`scope_depth > 0
-                        // && method_body_captures_outer(...)` → `continue`) was
-                        // removed in v0.5.319. See the v0.5.317 entry for the
-                        // history and `test_issue_154_using_dispose.ts` for the
-                        // regression test.
+                        // The dispose family needs no silent-drop fallback: the hidden-field rewrite that lets
+                        // `log() { captured.push(...) }` work (issue #212) also lets
+                        // `[Symbol.dispose]() { disposed.push(...) }` work. See
+                        // `test_issue_154_using_dispose.ts` for the regression test.
                         // `*[Symbol.iterator]()` — install the generator itself
                         // under the computed `Symbol.iterator` key, keeping the
                         // ordinary method receiver (#5128, #11170). See the

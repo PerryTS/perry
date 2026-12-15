@@ -1,20 +1,19 @@
 //! Regression test for #9180: the reverse "which declared class's `.prototype`
 //! is this heap object?" lookup.
 //!
-//! The lookup used to be a linear scan of `CLASS_DECL_PROTOTYPE_OBJECTS`; it is
-//! now answered from an index maintained alongside that table. The failure mode
-//! of getting an index like this wrong is SILENT — it does not crash, it reports
+//! The lookup reads the class id in the object's header and compares the object with
+//! that class's linked prototype (`class_id_for_decl_prototype_object`). The failure mode
+//! of getting it wrong is SILENT — it does not crash, it reports
 //! "not a prototype", and the class's vtable accessors stop being surfaced as
-//! own properties of `C.prototype`. A first attempt at a pointer-keyed cache
-//! shipped exactly that: `Object.getOwnPropertyDescriptor(C.prototype, "g")`
-//! returned `undefined` where node returns a getter/setter descriptor.
+//! own properties of `C.prototype`: `Object.getOwnPropertyDescriptor(C.prototype, "g")`
+//! would return `undefined` where node returns a getter/setter descriptor.
 //!
 //! So this pins the observable surface rather than the data structure:
 //! descriptor shapes for accessor and data properties, `hasOwnProperty`,
 //! prototype identity, and `delete` — each of which routes through the reverse
 //! lookup — with enough sibling classes materialized that a size-one table
-//! cannot make a broken index look right, and repeated across allocation churn
-//! because the collector rewrites the very addresses the index is keyed by.
+//! cannot make a broken lookup look right, and repeated across allocation churn
+//! because the collector rewrites the very addresses it compares.
 
 use std::path::PathBuf;
 use std::process::Command;

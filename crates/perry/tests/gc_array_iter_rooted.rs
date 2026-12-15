@@ -1,10 +1,9 @@
 //! Regression test for the rooted array-iteration rework (2026-07-02 audit,
-//! GC deep set): the higher-order array methods hoisted `elements_ptr` (and
-//! map/filter/flatMap their result pointers, reduce its accumulator) across
-//! user callbacks. A callback-triggered MOVING collection relocates the
-//! array — elements live inline after the header — so the hoisted pointer
-//! read from-space garbage. Every method now re-derives through a
-//! `RuntimeHandleScope` root per iteration.
+//! GC deep set): the higher-order array methods must not hoist `elements_ptr` (and
+//! map/filter/flatMap their result pointers, reduce its accumulator) across user
+//! callbacks. A callback-triggered MOVING collection relocates the array — elements live
+//! inline after the header — so a hoisted pointer would read from-space garbage. Every
+//! method re-derives through a `RuntimeHandleScope` root per iteration.
 //!
 //! The program below calls `gc()` (a manual, full, potentially-moving
 //! collection) inside EVERY callback, plus allocation pressure. Expected

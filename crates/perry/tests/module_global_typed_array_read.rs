@@ -1,17 +1,16 @@
 //! Typed-array element reads through a MODULE-GLOBAL binding are inlined to a
 //! guarded native load, not a per-element `js_typed_array_get` runtime call.
 //!
-//! The inline checked-f64 load (`expr/ta_param_f64_read.rs`) previously fired
-//! only for typed-array *locals/params* whose class the function-local type
-//! analysis proved. A typed array allocated once at module scope and read
-//! inside functions — the common bundled shape — has its class in the
-//! module-global proven-type map, not the local one, so every read fell back
+//! The inline checked-f64 load (`expr/ta_param_f64_read.rs`) fires for typed-array
+//! *locals/params* whose class the function-local type analysis proves. A typed array
+//! allocated once at module scope and read inside functions — the common bundled shape —
+//! has its class in the module-global proven-type map, not the local one, so the load
+//! also consults the module-global proof; without it every read would fall back
 //! to `call double @js_typed_array_get` (measured ~2x slower on a dense
-//! reduction). The fix consults the module-global proof; the load stays
-//! guard-protected, so a wrong/stale proof only misses the runtime kind cache
-//! and defers to the safe helper — never a correctness change.
+//! reduction). The load stays guard-protected, so a wrong/stale proof only misses the runtime
+//! kind cache and defers to the safe helper — never a correctness change.
 //!
-//! This test pins (a) the inline path now fires for a module-global receiver
+//! This test pins (a) the inline path fires for a module-global receiver
 //! (the emitted IR carries the inline path's cold fallback marker and no
 //! `js_typed_array_get` for the read), and (b) it is bit-exact with the
 //! runtime getter, including out-of-bounds → `undefined`, by differencing the

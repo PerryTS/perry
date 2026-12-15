@@ -302,9 +302,7 @@ pub(crate) fn lower_opt_chain_expr(
             // and is handled via the regular Call lowering path).
             //
             // So the short-circuit must check the *function value* (the
-            // callee), not the receiver. Issue #830: previously this
-            // checked `obj == null`, which crashed when `obj.method` was
-            // undefined while `obj` itself was a valid object.
+            // callee), not the receiver (#830).
             let callee = &call.callee;
             if let ast::Expr::SuperProp(super_prop) = callee.as_ref() {
                 return lower_super_optional_call(ctx, super_prop, call, opt_chain.span.lo.0);

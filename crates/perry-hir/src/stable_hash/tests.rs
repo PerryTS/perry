@@ -451,8 +451,7 @@ pub(crate) fn canonical_module() -> Module {
 
 /// #11150: `same_expr_structure` is the `PutValueSet` receiver identity
 /// codegen falls back to. It must say "same" for a clone (including a
-/// private-guarded base, the shape that used to be refused) and "different"
-/// for any tree that differs in a hashed field.
+/// private-guarded base) and "different" for any tree that differs in a hashed field.
 #[test]
 fn same_expr_structure_matches_clones_and_rejects_differences() {
     let private_tail = |field: &str, op: u8| Expr::PropertyGet {

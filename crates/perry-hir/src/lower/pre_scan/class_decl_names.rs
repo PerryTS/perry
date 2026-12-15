@@ -17,10 +17,9 @@
 //!
 //! The guard consults this set: a name declared as a class anywhere in the
 //! module keeps the by-name `Expr::New` lowering that codegen resolves through
-//! the module class table (the pre-#8643 behaviour); anything else is a
-//! runtime `globalThis` lookup that throws the spec `ReferenceError: X is not
-//! defined`. Only DECLARATIONS count — a named class EXPRESSION's name binds
-//! inside its own body alone.
+//! the module class table; anything else is a runtime `globalThis` lookup that throws the spec
+//! `ReferenceError: X is not defined`. Only DECLARATIONS count — a named class EXPRESSION's
+//! name binds inside its own body alone.
 
 use swc_ecma_ast as ast;
 use swc_ecma_visit::{Visit, VisitWith};

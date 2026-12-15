@@ -20,10 +20,7 @@ const CONTINUE_SENTINEL: f64 = 1_000_002.0;
 /// nested loop / closure boundaries — their own break/continue belong to
 /// those constructs, not to us. A nested `switch` captures `break` but
 /// NEVER `continue`: a switch whose cases carry a loop-level `continue` is
-/// desugared into plain `if`s first (#5868 — previously the raw
-/// `Stmt::Continue` survived verbatim inside the switch in the state body
-/// and the dispatch lowering silently ignored it, so the rest of the loop
-/// iteration ran anyway).
+/// desugared into plain `if`s first (#5868).
 pub fn rewrite_break_continue_in_stmts(
     stmts: &mut Vec<Stmt>,
     state_id: LocalId,
@@ -556,12 +553,9 @@ fn stmts_have_loop_level_continue(stmts: &[Stmt]) -> bool {
 /// (#5868). Used in two places:
 ///
 ///   1. `linearize_body`'s yielding-switch arm — a `yield`/`await` inside a
-///      case body previously fell through to the catch-all, was emitted
-///      unsplit inside one state, and codegen lowered the residual
-///      `Expr::Yield` to `0.0`.
+///      case body.
 ///   2. `rewrite_break_continue_in_stmts` — a loop-level `continue` inside
-///      a (yield-free) switch in a linearized loop body previously survived
-///      as a raw `Stmt::Continue` the dispatch loop ignored.
+///      a (yield-free) switch in a linearized loop body.
 ///
 /// Shape (JS switch semantics preserved):
 ///

@@ -106,12 +106,6 @@ pub(crate) fn register_native_fetch_and_streams(
 
     // Check if this is assigning the result of a chained native-fluent-chain
     // constructor call, e.g. `const r1 = new LRUCache(...).set(...)`.
-    //
-    // (This used to also handle `const sum = d1.plus(d2)` where `d1` is a
-    // pre-bound Decimal/Big/BigNumber builder-pattern receiver — removed
-    // along with the decimal.js/big.js/bignumber.js native binding, #10684;
-    // that generic "first try" path was always false for every OTHER class
-    // too, so removing it changes nothing else.)
     if let Some(init_expr) = &decl.init {
         if let ast::Expr::Call(call_expr) = init_expr.as_ref() {
             if let ast::Callee::Expr(callee_expr) = &call_expr.callee {

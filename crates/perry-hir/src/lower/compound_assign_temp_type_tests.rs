@@ -2,14 +2,11 @@
 //!
 //! `a[i] += 1` is desugared by `hoist_compound_member_assign` into two
 //! immutable temps so base and key are each evaluated exactly once. Those temps
-//! used to be minted with `ty: Type::Any`, which erased BOTH the receiver's
-//! array-ness and the index's integer-ness before codegen ever saw the
-//! statement — so every element tier declined and the read and the write fell
-//! to `js_object_get_index_polymorphic` / `js_object_set_index_polymorphic`,
-//! the generic OBJECT property path. Measured on `for (i) a[i] += 1` over an
-//! ordinary 400-element array: 948 instructions per element, against 16 for
-//! `a[i] = k + i` on the same array, and a `number[]` annotation did not help
-//! because the erasure happens here.
+//! carry the source binding's type, so the element tiers see the receiver's array-ness
+//! and the index's integer-ness. With `Type::Any` temps the read and the write fall to
+//! `js_object_get_index_polymorphic` / `js_object_set_index_polymorphic`, the generic
+//! OBJECT property path: 948 instructions per element on `for (i) a[i] += 1` over an
+//! ordinary 400-element array, against 16 for `a[i] = k + i` on the same array.
 //!
 //! This is a VERDICT test: the desugar is semantically correct either way and
 //! prints the same numbers, so only the recorded type distinguishes

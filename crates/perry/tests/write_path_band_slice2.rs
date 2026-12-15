@@ -5,14 +5,14 @@
 //!   tag remnants via a `top16 >= 0x7FF8` catch-all and deref'd a bare
 //!   GcHeader floor — a 2–5-char SSO payload (2–5.5TB range) passed the
 //!   macOS heap floor and deref'd unmapped memory (the write-side #5429
-//!   twin). Now POINTER-tag-only + full handle band + try_read_gc_header;
+//!   twin). The check is POINTER-tag-only + full handle band + try_read_gc_header;
 //!   everything else defers to the full dynamic path.
 //! - `structuredClone` deref'd any POINTER payload ≥ 0x10000 as GcHeader
-//!   bytes after registry probes — a fetch/zlib registry id crashed. Now
+//!   bytes after registry probes — a fetch/zlib registry id crashed. The path is
 //!   full-band gated + validated header probe.
 //! - The unhandled-rejection printer deref'd a POINTER-tagged reason with a
 //!   bare `>= 0x10000` — a thrown fetch Response id crashed instead of
-//!   printing. Now is_plausible_heap_addr-gated.
+//!   printing. The printer is is_plausible_heap_addr-gated.
 //!
 //! Expected outputs byte-for-byte vs `node --experimental-strip-types`.
 

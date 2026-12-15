@@ -1115,13 +1115,11 @@ pub struct LoweringContext {
     /// `(per_evaluation_owner_local, captured_outer_ids)`,
     /// pushed by `lower_class_expr` (skipped at module top, where
     /// `filter_module_level_captures` already strips module-level ids). The
-    /// #6037/#6052 end-of-body capture-refresh machinery previously scanned
-    /// only `ast::Decl::Class` DECLARATION statements, so `var Comparator =
-    /// class _Comparator { … }` (semver's shape in every bundled class file)
-    /// never got refresh statements: a captured var assigned AFTER the class
-    /// (`var parseOptions = require_parse_options()` at file bottom) stayed
-    /// `undefined` in the snapshot forever, and dynamic construction of the
-    /// escaped class value threw "value is not a function" at pi-native init.
+    /// #6037/#6052 end-of-body capture-refresh machinery scans `ast::Decl::Class`
+    /// DECLARATION statements; this list adds capturing class expressions such as
+    /// `var Comparator = class _Comparator { … }` (semver's shape in every bundled class
+    /// file), so a captured var assigned AFTER the class
+    /// (`var parseOptions = require_parse_options()` at file bottom) gets a refresh.
     /// Both body twins (`lower_fn_body_block_stmt` and `lower_fn_expr`) mark
     /// this list's length at entry and drain their own suffix at body end;
     /// every other body-lowering path must truncate back to its entry mark so
@@ -1294,9 +1292,7 @@ pub struct LoweringContext {
     /// seen so `require_is_shadowed_by_local` does not treat the binding as
     /// shadowing the require intrinsic; the CJS wrap's synthetic
     /// `function require(...)` (a real function with a body) still shadows
-    /// via `lookup_func`. Module-wide and scope-blind like `proxy_locals` —
-    /// strictly narrower than the pre-#8343 behavior, which ignored ALL
-    /// local `require` bindings on this path.
+    /// via `lookup_func`. Module-wide and scope-blind like `proxy_locals`.
     pub(crate) require_local_is_create_require: bool,
     /// One module-owned loader shared by first-class import.meta.require reads.
     /// With the offset of the first read, which creates it.
