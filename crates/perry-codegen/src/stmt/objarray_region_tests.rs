@@ -111,7 +111,7 @@ fn bounded_object_elements_use_checked_element_loads() {
         "no array/element region forms: {ir}"
     );
     assert!(
-        ir.contains("@js_array_get") || ir.contains("bidx.header") || ir.contains("arr_get"),
+        ir.contains("call double @perry_array_read_cold_shared("),
         "{ir}"
     );
     assert!(
@@ -128,7 +128,7 @@ fn unbounded_signed_mask_keeps_checked_element_loads() {
         "a negative mask does not prove a bounded window: {ir}"
     );
     assert!(
-        ir.contains("@js_array_get") || ir.contains("bidx.header") || ir.contains("arr_get"),
+        ir.contains("call double @perry_array_read_cold_shared("),
         "{ir}"
     );
 }
@@ -161,7 +161,7 @@ fn boxed_bound_element_loop_keeps_checked_element_loads() {
         "no element region forms: {ir}"
     );
     assert!(
-        ir.contains("@js_array_get") || ir.contains("bidx.header") || ir.contains("arr_get"),
+        ir.contains("call double @perry_array_read_cold_shared("),
         "{ir}"
     );
 }
