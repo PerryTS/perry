@@ -114,7 +114,7 @@ use super::ptr_shape::{
     chain_method_map, ptr_shape_locals_enabled,
 };
 use super::ptr_shape_report as report;
-use super::ModuleDispatchFacts;
+use super::{walk_stmts, ModuleDispatchFacts};
 
 /// The producer-side view of one candidate body — the three things
 /// [`producer_return_class`] needs, and nothing else.
@@ -764,54 +764,6 @@ fn collect_own_returns<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Expr>) -> bool {
         }
     });
     ok
-}
-
-/// Statement walker over one function body, skipping nested closure bodies
-/// (they are separate regions with their own returns and their own proof).
-fn walk_stmts<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
-    for s in stmts {
-        f(s);
-        match s {
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                walk_stmts(then_branch, f);
-                if let Some(eb) = else_branch {
-                    walk_stmts(eb, f);
-                }
-            }
-            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => walk_stmts(body, f),
-            Stmt::For { init, body, .. } => {
-                if let Some(init) = init {
-                    walk_stmts(std::slice::from_ref(init.as_ref()), f);
-                }
-                walk_stmts(body, f);
-            }
-            Stmt::Try {
-                body,
-                catch,
-                finally,
-                ..
-            } => {
-                walk_stmts(body, f);
-                if let Some(c) = catch {
-                    walk_stmts(&c.body, f);
-                }
-                if let Some(fin) = finally {
-                    walk_stmts(fin, f);
-                }
-            }
-            Stmt::Switch { cases, .. } => {
-                for c in cases {
-                    walk_stmts(&c.body, f);
-                }
-            }
-            Stmt::Labeled { body, .. } => walk_stmts(std::slice::from_ref(body.as_ref()), f),
-            _ => {}
-        }
-    }
 }
 
 /// Caller-side seeding: add every `const r = <return-shape producer>(...)` in

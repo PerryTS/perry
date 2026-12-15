@@ -62,9 +62,10 @@ pub(crate) use foreign_counter::{
 use foreign_counter::{affine_packed_loop_read, emit_affine_index_i64, foreign_packed_loop_read};
 pub(super) mod inline_dyn_typed_array;
 
+pub(super) use guarded_array::packed_f64_loop_fact;
 use guarded_array::{
     lower_guarded_array_index_get, lower_packed_f64_loop_index_get,
-    lower_region_validated_array_index_get, packed_f64_loop_fact,
+    lower_region_validated_array_index_get,
 };
 pub(super) use inline_dyn_typed_array::lower_inline_dyn_typed_array_get;
 mod runtime_key;
@@ -163,9 +164,22 @@ pub(crate) fn numeric_index_has_integer_array_index_proof(ctx: &FnCtx<'_>, index
 
 use super::proven_view_access::bitand_has_nonnegative_i32_mask;
 
+/// `cond` goes on to a new block `name`, else to `other`; the new block is
+/// current.
+pub(crate) fn branch(ctx: &mut FnCtx<'_>, cond: &str, name: &str, other: &str) {
+    let on = ctx.new_block(name);
+    let on_l = ctx.block_label(on);
+    ctx.block().cond_br(cond, &on_l, other);
+    ctx.current_block = on;
+}
+
 /// Load the packed-loop counter's i32 shadow slot and apply the constant
 /// index offset.
-fn load_packed_loop_index_i32(ctx: &mut FnCtx<'_>, i32_slot: &str, offset: i32) -> String {
+pub(super) fn load_packed_loop_index_i32(
+    ctx: &mut FnCtx<'_>,
+    i32_slot: &str,
+    offset: i32,
+) -> String {
     let idx_i32 = ctx.block().load(I32, i32_slot);
     match offset.cmp(&0) {
         std::cmp::Ordering::Equal => idx_i32,
@@ -965,6 +979,7 @@ fn with_confined_read<'a, T>(
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     if let Some(v) = lower_for_in_key(ctx, expr)? {
         return Ok(v);
     }

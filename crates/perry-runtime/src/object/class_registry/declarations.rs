@@ -99,7 +99,7 @@ const CLASS_DECL_ROLE_MASK: u32 = CLASS_DECL_ANONYMOUS | CLASS_DECL_DECLARED;
 /// A class's instance members, in definition order, the compiler's candidate
 /// shape for its prototype birth (0 for none) and summary flags. Layout
 /// shared with codegen
-/// (`{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32 }`).
+/// (`{ ptr, i32, i32, i32, i32, ptr, ptr, ptr, ptr, ptr, i32, i32, ptr, i64, ptr }`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct ClassDeclaration {
@@ -127,7 +127,21 @@ pub struct ClassDeclaration {
     pub prototype_image_keys: *mut crate::array::ArrayHeader,
     /// The class `.length` when [`CLASS_DECL_RECORD`] is set, else 0 and unread.
     pub length: u32,
-    pub reserved: u32,
+    /// R-CLASS-KEY-CELL: the field count of the class keys global whose list
+    /// is [`Self::instance_keys`] (0 with a null list).
+    pub instance_field_count: u32,
+    /// R-CLASS-KEY-CELL: the class's instance key list as the seed unit's
+    /// immutable image cell, or null. Module init no longer builds the list
+    /// (`js_build_class_keys_array`), so the class keys memo and the class's
+    /// shape-cache slot have no init entry: their readers answer from here
+    /// when no run-time build wrote one.
+    pub instance_keys: *mut crate::array::ArrayHeader,
+    /// R-CLASS-KEY-CELL: the birth rep that build gave the slot's shape.
+    pub instance_rep: u64,
+    /// R-CLASS-KEY-CELL: the seed image's node for [`Self::instance_keys`]
+    /// (the node the agent's trie births it on), or null. A hint the list's
+    /// consumers validate per use, as every holder's node.
+    pub instance_node: *const u32,
 }
 
 // SAFETY: image constants (or leaked test copies): never written after
@@ -159,7 +173,10 @@ impl ClassDeclaration {
             prototype_keys: std::ptr::null(),
             prototype_image_keys: std::ptr::null_mut(),
             length: 0,
-            reserved: 0,
+            instance_field_count: 0,
+            instance_keys: std::ptr::null_mut(),
+            instance_rep: 0,
+            instance_node: std::ptr::null(),
         }
     }
 
@@ -1450,7 +1467,10 @@ fn test_declare_member_with(
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
         length: 0,
-        reserved: 0,
+        instance_field_count: 0,
+        instance_keys: std::ptr::null_mut(),
+        instance_rep: 0,
+        instance_node: std::ptr::null(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1528,7 +1548,10 @@ pub(crate) fn test_declare_computed_member(
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
         length: 0,
-        reserved: 0,
+        instance_field_count: 0,
+        instance_keys: std::ptr::null_mut(),
+        instance_rep: 0,
+        instance_node: std::ptr::null(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1573,7 +1596,10 @@ pub(crate) fn test_declare_birth_layout(class_id: u32, identity: u32, word: u32)
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
         length: 0,
-        reserved: 0,
+        instance_field_count: 0,
+        instance_keys: std::ptr::null_mut(),
+        instance_rep: 0,
+        instance_node: std::ptr::null(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index
@@ -1612,7 +1638,10 @@ pub(crate) fn test_set_method_entry(class_id: u32, name: &str, entry: usize) {
         prototype_keys: std::ptr::null(),
         prototype_image_keys: std::ptr::null_mut(),
         length: 0,
-        reserved: 0,
+        instance_field_count: 0,
+        instance_keys: std::ptr::null_mut(),
+        instance_rep: 0,
+        instance_node: std::ptr::null(),
     }));
     if let Ok(mut index) = CLASS_DECLARATIONS.write() {
         index

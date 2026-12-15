@@ -777,6 +777,7 @@ fn compile_target(
         program_layout_ordinals,
         class_final_shapes,
         program_class_shape_ids,
+        desc_rows,
     } = static_shapes::assign(
         &ctx,
         &module_pool,
@@ -1003,6 +1004,7 @@ fn compile_target(
         program_layout_ordinals,
         program_layouts,
         program_static_seeds,
+        desc_rows,
         project_root,
         reach_report,
         cteval,

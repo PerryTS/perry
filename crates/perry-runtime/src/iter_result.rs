@@ -63,6 +63,10 @@ pub unsafe fn make_iter_result(value: JSValue, done: bool) -> f64 {
     build_iter_result_ordered(value, JSValue::bool(done), IterResultOrder::ValueDone)
 }
 
+pub(crate) fn iterator_result(value: f64, done: bool) -> f64 {
+    unsafe { make_iter_result(JSValue::from_bits(value.to_bits()), done) }
+}
+
 #[inline]
 pub unsafe fn make_sqlite_iter_result(value: JSValue, done: bool) -> f64 {
     build_iter_result_ordered(JSValue::bool(done), value, IterResultOrder::DoneValue)

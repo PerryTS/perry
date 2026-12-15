@@ -1,5 +1,17 @@
 //! `ta[i]++` / `ta[i]--` / `++ta[i]` / `--ta[i]` on a typed-array receiver.
 //!
+//! R-TA-KIND-UPDATE comes first: where the receiver's element kind is
+//! selected (`typed_element::update_kind`: a site or field the whole-program
+//! facts prove, R-TA-SITE / R-TA-KIND, or a binding whose declaration names
+//! the kind, admitted by the owner brand test), the update is one
+//! kind-specialised arm: one bounds test, one element load at the kind's
+//! width, one store of the stepped lane (`lower_kind`). This covers receivers
+//! the declaration test below never saw (a module `const` typed array read
+//! inside a function, a class field: oxipng `observationHistogram[data[i]]++`
+//! took the four-call generic update) and replaces the kind-dispatch arm
+//! below for declared ones. The rest of this header describes that arm, which
+//! remains for tracked views and the kinds with no inline arm.
+//!
 //! The generic `Expr::IndexUpdate` lowering (`member_update.rs`) is four
 //! out-of-line calls per update: `js_dyn_index_get`, `js_to_numeric`,
 //! `js_numeric_step` and `js_put_value_set`. That is right for an arbitrary
@@ -56,13 +68,17 @@ use crate::types::{DOUBLE, I32};
 use super::FnCtx;
 
 /// Whether `object[index]` is an element of a receiver this lowering serves:
-/// a declared/inferred numeric typed array (or `Uint8Array`) indexed by a
-/// Number. Non-numeric keys (a Symbol, a property name) keep the generic
-/// lowering, mirroring the typed-array `IndexSet` arm.
+/// a declared/inferred numeric typed array (or `Uint8Array`). The key may be
+/// any value but a proven Symbol (which keeps the generic lowering). A key
+/// that is not a Number (`hist[buf[i]]++` past the end reads `undefined`; an
+/// object key; a string) misses the inline read and the inline store, and
+/// each miss runs its own complete `[[Get]]` / `[[Set]]` with its own
+/// `ToPropertyKey`: GetValue and PutValue each convert the reference's name
+/// (an object key's `toString` runs twice, as in node).
 fn eligible(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
     (super::index_set::is_width_tracked_typed_array_receiver(ctx, object)
         || super::index_set::is_uint8array_receiver(ctx, object))
-        && crate::type_analysis::is_numeric_expr(ctx, index)
+        && !super::compare::is_proven_symbol_expr(ctx, index)
 }
 
 /// Lower a typed-array element update, or return `None` for the generic path.
@@ -75,7 +91,24 @@ pub(super) fn try_lower(
     prefix: bool,
     strict: bool,
     result_may_be_heap: bool,
+    element_offset: u32,
 ) -> Result<Option<String>> {
+    if let Some((kind, proven)) =
+        super::typed_element::update_kind(ctx, object, index, element_offset)
+    {
+        return lower_kind(
+            ctx,
+            object,
+            index,
+            op,
+            prefix,
+            strict,
+            result_may_be_heap,
+            kind,
+            proven,
+        )
+        .map(Some);
+    }
     if !eligible(ctx, object, index) {
         return Ok(None);
     }
@@ -125,35 +158,16 @@ pub(super) fn try_lower(
 
         // ---- anything else: ToNumeric + numeric step, complete [[Set]] ----
         ctx.current_block = slow_idx;
-        let slow_result = rooting::with_rooted_group(ctx, 2, |ctx, inner| {
-            let old_num = ctx.block().call(DOUBLE, "js_to_numeric", &[(DOUBLE, &old)]);
-            let old_root =
-                inner.adopt_emitted(ctx, Repr::Boxed, &old_num, result_may_be_heap && !prefix);
-            let new = ctx.block().call(
-                DOUBLE,
-                "js_numeric_step",
-                &[(DOUBLE, &old_num), (I32, step_arg)],
-            );
-            let new_root =
-                inner.adopt_emitted(ctx, Repr::Boxed, &new, result_may_be_heap && prefix);
-            let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
-            let new_arg = inner.reread_emitted(ctx, new_root);
-            ctx.block().call(
-                DOUBLE,
-                "js_dyn_index_set_strict",
-                &[
-                    (DOUBLE, &obj_box),
-                    (DOUBLE, &idx_box),
-                    (DOUBLE, &new_arg),
-                    (I32, strict_i32),
-                ],
-            );
-            Ok(if prefix {
-                inner.reread_emitted(ctx, new_root)
-            } else {
-                inner.reread_emitted(ctx, old_root)
-            })
-        })?;
+        let slow_result = emit_generic_step(
+            ctx,
+            group,
+            (obj, idx),
+            &old,
+            step_arg,
+            strict_i32,
+            prefix,
+            result_may_be_heap,
+        )?;
         let slow_pred = ctx.block().label.clone();
         ctx.block().br(&merge_label);
 
@@ -164,4 +178,129 @@ pub(super) fn try_lower(
         ))
     })
     .map(Some)
+}
+
+/// The generic steps on a value `old` read by a complete `[[Get]]` or a
+/// declined fast arm: ToNumeric, the numeric step, the complete `[[Set]]`.
+/// Returns the expression's value (`new` for prefix, `old_num` for postfix).
+#[allow(clippy::too_many_arguments)]
+fn emit_generic_step(
+    ctx: &mut FnCtx<'_>,
+    group: &rooting::RootedGroup<'_>,
+    (obj, idx): (usize, usize),
+    old: &str,
+    step_arg: &str,
+    strict_i32: &str,
+    prefix: bool,
+    result_may_be_heap: bool,
+) -> Result<String> {
+    rooting::with_rooted_group(ctx, 2, |ctx, inner| {
+        let old_num = ctx.block().call(DOUBLE, "js_to_numeric", &[(DOUBLE, old)]);
+        let old_root =
+            inner.adopt_emitted(ctx, Repr::Boxed, &old_num, result_may_be_heap && !prefix);
+        let new = ctx.block().call(
+            DOUBLE,
+            "js_numeric_step",
+            &[(DOUBLE, &old_num), (I32, step_arg)],
+        );
+        let new_root = inner.adopt_emitted(ctx, Repr::Boxed, &new, result_may_be_heap && prefix);
+        let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+        let new_arg = inner.reread_emitted(ctx, new_root);
+        ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_set_strict",
+            &[
+                (DOUBLE, &obj_box),
+                (DOUBLE, &idx_box),
+                (DOUBLE, &new_arg),
+                (I32, strict_i32),
+            ],
+        );
+        Ok(if prefix {
+            inner.reread_emitted(ctx, new_root)
+        } else {
+            inner.reread_emitted(ctx, old_root)
+        })
+    })
+}
+
+/// R-TA-KIND-UPDATE (`typed_element::update_kind`): the receiver's kind is
+/// known, so the update is ONE kind-specialised arm (owner tests only for a
+/// declared kind, one bounds test, one element load, one store of the
+/// stepped lane: `typed_element::emit_update_arm`). Every declined update
+/// (out of bounds, a non-Number or non-integral key, a view, a detached
+/// owner, another kind, a lying annotation) runs the complete `[[Get]]` and
+/// then the generic steps above, so its ToPropertyKey runs twice like
+/// GetValue + PutValue, and a BigInt stays a BigInt.
+#[allow(clippy::too_many_arguments)]
+fn lower_kind(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    op: BinaryOp,
+    prefix: bool,
+    strict: bool,
+    result_may_be_heap: bool,
+    kind: u8,
+    proven: bool,
+) -> Result<String> {
+    let strict_i32 = if strict { "1" } else { "0" };
+    let decrement = matches!(op, BinaryOp::Sub);
+    let step_arg = if decrement { "0" } else { "1" };
+    let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    rooting::with_rooted_group(ctx, 2, |ctx, group| {
+        let obj = group.lower(ctx, object, true)?;
+        let idx = group.lower(ctx, index, true)?;
+        if ctx.block().is_terminated() {
+            return Ok(crate::nanbox::double_literal(0.0));
+        }
+        let slow_idx = ctx.new_block("ta_update.kind.exit");
+        let merge_idx = ctx.new_block("ta_update.kind.merge");
+        let slow_label = ctx.block_label(slow_idx);
+        let merge_label = ctx.block_label(merge_idx);
+        let (old, new) = {
+            let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+            super::typed_element::emit_update_arm(
+                ctx,
+                &obj_box,
+                &idx_box,
+                kind,
+                integer_index,
+                proven,
+                decrement,
+                &slow_label,
+            )
+        };
+        let fast_result = if prefix { new } else { old };
+        let fast_pred = ctx.block().label.clone();
+        ctx.block().br(&merge_label);
+
+        ctx.current_block = slow_idx;
+        let generic_old = {
+            let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+            ctx.block().call(
+                DOUBLE,
+                "js_dyn_index_get",
+                &[(DOUBLE, &obj_box), (DOUBLE, &idx_box)],
+            )
+        };
+        let slow_result = emit_generic_step(
+            ctx,
+            group,
+            (obj, idx),
+            &generic_old,
+            step_arg,
+            strict_i32,
+            prefix,
+            result_may_be_heap,
+        )?;
+        let slow_pred = ctx.block().label.clone();
+        ctx.block().br(&merge_label);
+
+        ctx.current_block = merge_idx;
+        Ok(ctx.block().phi(
+            DOUBLE,
+            &[(&fast_result, &fast_pred), (&slow_result, &slow_pred)],
+        ))
+    })
 }

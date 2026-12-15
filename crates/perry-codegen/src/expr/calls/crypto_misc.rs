@@ -47,35 +47,30 @@ pub(crate) fn arm_crypto_create_cipheriv(
     } else {
         unreachable!()
     };
-    if args.len() < 3 {
-        return Ok(double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    }
     let (arg_values, arg_group) =
         crate::lower_call::lower_call_args_rooted(ctx, &args[..args.len().min(4)])?;
-    let alg_box = arg_values[0].clone();
-    let key_box = arg_values[1].clone();
-    let iv_box = arg_values[2].clone();
-    let options_box = arg_values
-        .get(3)
-        .cloned()
-        .unwrap_or_else(|| double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED)));
-    let blk = ctx.block();
-    let alg_handle = unbox_ffi_str_arg(blk, &alg_box);
-    let key_handle = unbox_ffi_str_arg(blk, &key_box);
-    let iv_handle = unbox_ffi_str_arg(blk, &iv_box);
+    let undefined = double_literal(f64::from_bits(crate::nanbox::TAG_UNDEFINED));
+    let arg = |n: usize| {
+        arg_values
+            .get(n)
+            .cloned()
+            .unwrap_or_else(|| undefined.clone())
+    };
+    let (alg_box, key_box, iv_box, options_box) = (arg(0), arg(1), arg(2), arg(3));
     let fname = if property == "createCipheriv" {
         "js_crypto_create_cipheriv"
     } else {
         "js_crypto_create_decipheriv"
     };
-    // Returns an already-NaN-boxed f64 (POINTER_TAG + handle id).
-    let result = blk.call(
+    // The callee validates and unboxes the arguments; returns an
+    // already-NaN-boxed f64 (POINTER_TAG + handle id).
+    let result = ctx.block().call(
         DOUBLE,
         fname,
         &[
-            (I64, &alg_handle),
-            (I64, &key_handle),
-            (I64, &iv_handle),
+            (DOUBLE, &alg_box),
+            (DOUBLE, &key_box),
+            (DOUBLE, &iv_box),
             (DOUBLE, &options_box),
         ],
     );

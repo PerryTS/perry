@@ -26,6 +26,8 @@ mod static_store_barrier_tests;
 /// compatibility wrapper, which conservatively marks the parent span.
 /// The env gate is read once and OnceLock-cached at codegen time.
 pub(crate) fn emit_write_barrier(ctx: &mut FnCtx<'_>, parent_bits: &str, child_bits: &str) {
+    // A post-store call has no SATB half (the old word is gone; the helper
+    // that stored logged it), so a static child leaves it nothing to do.
     if static_child() {
         return;
     }
@@ -86,7 +88,8 @@ pub(crate) fn emit_write_barrier(ctx: &mut FnCtx<'_>, parent_bits: &str, child_b
 
 thread_local! {
     /// The store being lowered writes a value that is no GC-heap object
-    /// (`with_static_child`).
+    /// (`with_static_child`). It says nothing about the word the store
+    /// drops: a pre-store barrier still logs that one (SATB).
     static STATIC_CHILD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -192,11 +195,14 @@ fn store_free(e: &Expr) -> bool {
 }
 
 /// Lower the store `receiver.k = value` with `f`; when the receiver is a
-/// local or `this` and `value` is `static_value`, its write barrier is
-/// skipped: a generational barrier remembers old-to-young edges and an
-/// incremental one greys a heap child, and a binary-image String is neither
-/// young nor in the heap. Layout notes and the store itself are unchanged.
-/// `PERRY_STATIC_STORE_BARRIERS=1` keeps every barrier.
+/// local or `this` and `value` is `static_value`, its write barrier loses
+/// its generational half (it remembers old-to-young edges, and a
+/// binary-image String is neither young nor in the heap) and its value
+/// test. The SATB half stays: the slot's dropped word is logged while a
+/// cycle marks, whatever the new word is (`StoredValue::NonPointer`), unless
+/// the slot is proven never to hold a heap pointer. Layout notes and the
+/// store itself are unchanged. `PERRY_STATIC_STORE_BARRIERS=1` keeps every
+/// barrier whole.
 pub(crate) fn with_static_child<R>(
     ctx: &mut FnCtx<'_>,
     receiver: &Expr,
@@ -227,9 +233,8 @@ pub(crate) fn emit_write_barrier_slot_on_block(
     slot_addr: &str,
     child_bits: &str,
 ) {
-    if static_child() {
-        return;
-    }
+    // A pre-store call: it logs the dropped word first, so a static child
+    // (no heap child) does not remove it.
     if !crate::codegen::write_barriers_enabled() {
         return;
     }
@@ -357,6 +362,8 @@ pub(crate) fn emit_write_barrier_slot_generation_tested(
     child_bits: &str,
     stem: &str,
 ) {
+    // The push's slot is above the length (`SlotStore::Init`): no dropped
+    // word to log, so a static child leaves nothing.
     if static_child() {
         return;
     }
@@ -460,10 +467,15 @@ pub(crate) fn emit_write_barrier_slot_value_and_generation_tested(
     stem: &str,
     store: SlotStore,
 ) {
-    if static_child() {
+    if !crate::codegen::write_barriers_enabled() {
         return;
     }
-    if !crate::codegen::write_barriers_enabled() {
+    if static_child() {
+        // No heap child: only the dropped word's SATB log, which an init
+        // does not owe.
+        if store == SlotStore::Overwrite {
+            emit_satb_numeric_overwrite_barrier(ctx, parent_handle, slot_addr, child_bits, stem);
+        }
         return;
     }
     let generation_idx = ctx.new_block(&format!("{}.barrier.maybe", stem));
@@ -553,10 +565,13 @@ fn emit_satb_numeric_arm(
 }
 
 /// GCCONC slice 3: the pre-store barrier of an overwrite whose VALUE carries
-/// no heap pointer by construction (a number into a slot not proven
-/// pointer-free): only the numeric arm. Labels `<stem>.satb_numeric`,
+/// no heap pointer by construction (a number, `null`, a static String
+/// literal into a slot not proven pointer-free): only the numeric arm, the
+/// SATB log of the dropped word. Labels `<stem>.satb_numeric`,
 /// `<stem>.barrier`, `<stem>.barrier.done`; on return `ctx.current_block` is
-/// the continuation, where the caller stores.
+/// the continuation, where the caller stores. `parent_handle` must be a
+/// validated, non-forwarded GC user pointer
+/// ([`emit_parent_may_need_remembering_check`]).
 pub(crate) fn emit_satb_numeric_overwrite_barrier(
     ctx: &mut FnCtx<'_>,
     parent_handle: &str,
@@ -564,7 +579,7 @@ pub(crate) fn emit_satb_numeric_overwrite_barrier(
     child_bits: &str,
     stem: &str,
 ) {
-    if static_child() || !crate::codegen::write_barriers_enabled() {
+    if !crate::codegen::write_barriers_enabled() {
         return;
     }
     let numeric_idx = ctx.new_block(&format!("{stem}.satb_numeric"));
@@ -1070,6 +1085,8 @@ pub(crate) fn emit_layout_pointer_bearing_check(blk: &mut LlBlock, value_bits: &
 
 /// Class-field JSValue slot store. A live pointer test gates the write
 /// barrier; object tracing derives its layout from ShapeId.
+/// `write_barrier_needed` as in [`emit_jsvalue_slot_store_value_tested`]:
+/// false only for a slot proven pointer-free or an init.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_jsvalue_slot_store_pointer_tested(
     ctx: &mut FnCtx<'_>,
@@ -1148,6 +1165,24 @@ pub(crate) enum StoredValue {
     /// superset of the runtime's own "heap child" decode on every input.
     /// A primitive drops the slot's old word too: it takes the SATB arm.
     ObjectOrPrimitive,
+    /// Never a heap child (a number, boolean, `null` or `undefined` by
+    /// construction, or a static child: `with_static_child`). No value test
+    /// and no generational half; the dropped word is still logged while a
+    /// cycle marks: only the SATB arm
+    /// ([`emit_satb_numeric_overwrite_barrier`]).
+    NonPointer,
+}
+
+impl StoredValue {
+    /// `Any`, or `NonPointer` for a value with non-pointer bits by
+    /// construction.
+    pub(crate) fn of_value(non_pointer: bool) -> Self {
+        if non_pointer {
+            StoredValue::NonPointer
+        } else {
+            StoredValue::Any
+        }
+    }
 }
 
 /// Top 16 bits of `TAG_UNDEFINED`, `TAG_NULL`, `TAG_FALSE`, `TAG_TRUE` and
@@ -1156,6 +1191,12 @@ const PRIMITIVE_TAG_TOP16_I64: &str = "32764"; // 0x7FFC
 
 /// [`emit_jsvalue_slot_store_pointer_tested_known`] with the value test
 /// chosen by [`StoredValue`].
+///
+/// `write_barrier_needed` is false only when the SLOT is proven never to
+/// hold a heap pointer (the field's kind fact) or the store is an init that
+/// drops nothing the snapshot reaches. A value that is no heap pointer is
+/// `StoredValue::NonPointer`, never `false` here: the store still drops the
+/// slot's old word, which the SATB arm logs while a cycle marks.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_jsvalue_slot_store_value_tested(
     ctx: &mut FnCtx<'_>,
@@ -1168,26 +1209,38 @@ pub(crate) fn emit_jsvalue_slot_store_value_tested(
     stem: &str,
     stored: StoredValue,
 ) -> Option<String> {
-    let value_is_heap_pointer = stored == StoredValue::HeapPointer;
     // `emit_write_barrier_slot_on_block` emits nothing when barrier emission is
     // compile-time disabled, so counting `write_barrier_needed` alone would put
     // a predicate, a `cond_br` and two blocks around an arm holding only a
     // `br` under `PERRY_WRITE_BARRIERS=0`. That knob exists to A/B the barrier's
     // cost; leaving dead IR in one arm of the A/B is exactly the kind of thing
     // that makes such a comparison lie.
-    // The same holds for a static child (`with_static_child`): its barrier
-    // is emitted as nothing, so the pointer test and the parent's
-    // remembering check would guard an empty arm.
-    let write_barrier_emitted = write_barrier_needed
-        && crate::codegen::write_barriers_enabled()
-        && !(static_child() && super::literal_strings::enabled());
+    let write_barrier_emitted = write_barrier_needed && crate::codegen::write_barriers_enabled();
     if !write_barrier_emitted {
-        // GC_STORE_AUDIT(POINTER_FREE): the value carries no heap pointer (its numeric
-        // arm, if owed, ran before), or barriers are compiled out; no barrier here.
+        // GC_STORE_AUDIT(POINTER_FREE): the slot is proven never to hold a heap
+        // pointer, or the store is an init, or barriers are compiled out.
         ctx.block().store(DOUBLE, value_double, slot_ptr);
         return None;
     }
+    // A static child (`with_static_child`) is no heap child: no value test
+    // and no generational arm, only the SATB log of the dropped word.
+    // `PERRY_FACTS_LITERAL_STRINGS=0` keeps the caller's value test.
+    let stored = if static_child() && super::literal_strings::enabled() {
+        StoredValue::NonPointer
+    } else {
+        stored
+    };
     let value_bits = ctx.block().bitcast_double_to_i64(value_double);
+    if stored == StoredValue::NonPointer {
+        // `layout_parent_bits` is the receiver's validated, non-forwarded GC
+        // user pointer (see the pointer arm below).
+        emit_satb_numeric_overwrite_barrier(ctx, layout_parent_bits, slot_addr, &value_bits, stem);
+        // GC_STORE_AUDIT(BARRIERED): the SATB arm above ran first; the value is
+        // no heap child, so nothing is remembered or shaded.
+        ctx.block().store(DOUBLE, value_double, slot_ptr);
+        return Some(value_bits);
+    }
+    let value_is_heap_pointer = stored == StoredValue::HeapPointer;
     let bookkeeping_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping"));
     let done_idx = ctx.new_block(&format!("{stem}.gc_bookkeeping.done"));
     let bookkeeping_label = ctx.block_label(bookkeeping_idx);
@@ -1196,8 +1249,8 @@ pub(crate) fn emit_jsvalue_slot_store_value_tested(
     // the word the store drops (the SATB log). A number can drop a pointer too:
     // while a cycle marks, the non-pointer arm also takes the barrier
     // (`emit_satb_marking_check`, +2 instructions while no cycle marks).
-    let numeric_idx = (write_barrier_emitted && !value_is_heap_pointer)
-        .then(|| ctx.new_block(&format!("{stem}.satb_numeric")));
+    let numeric_idx =
+        (!value_is_heap_pointer).then(|| ctx.new_block(&format!("{stem}.satb_numeric")));
     let not_pointer_label = match numeric_idx {
         Some(idx) => ctx.block_label(idx),
         None => done_label.clone(),
@@ -1215,6 +1268,7 @@ pub(crate) fn emit_jsvalue_slot_store_value_tested(
                 let not_primitive = blk.icmp_ne(I64, &top16, PRIMITIVE_TAG_TOP16_I64);
                 blk.cond_br(&not_primitive, &bookkeeping_label, &not_pointer_label);
             }
+            StoredValue::NonPointer => unreachable!("the SATB-only arm returned above"),
         }
     }
     ctx.current_block = bookkeeping_idx;

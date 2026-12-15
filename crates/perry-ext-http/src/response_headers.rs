@@ -14,11 +14,11 @@ use perry_ffi::{
 
 const TAG_UNDEFINED: u64 = 0x7FFC_0000_0000_0001;
 
-/// Single-value response headers: per Node's `_http_incoming.js`
+/// Single-value request/response headers: per Node's `_http_incoming.js`
 /// `matchKnownFields`, a duplicate of any of these is discarded (the
 /// first value wins) rather than joined with `, `. `set-cookie` is not
 /// in this list — it always accumulates into an array.
-fn is_single_value_header(name: &str) -> bool {
+pub(crate) fn is_single_value_header(name: &str) -> bool {
     matches!(
         name,
         "age"

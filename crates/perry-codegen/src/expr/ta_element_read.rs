@@ -97,6 +97,30 @@ pub(crate) fn byte_read_is_numeric(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
         && !crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback(ctx, index)
 }
 
+/// A byte read whose key is proven an index in bounds of its view (the loop
+/// `i < buf.length`, a guarded window): it reads an integer in `[0, 255]`,
+/// never `undefined`. Without this proof the read is a byte or `undefined`,
+/// which no integer-valued lowering may take for an integer.
+pub(crate) fn byte_read_is_in_bounds(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
+    let (Expr::Uint8ArrayGet { array: object, index }
+    | Expr::BufferIndexGet {
+        buffer: object,
+        index,
+    }) = expr
+    else {
+        return false;
+    };
+    let Expr::LocalGet(id) = object.as_ref() else {
+        return false;
+    };
+    if matches!(index.as_ref(), Expr::LocalGet(i) if ctx.receiver_descriptors.has_bounded_index(*id, *i)) {
+        return true;
+    }
+    !ctx.disable_buffer_fast_path
+        && ctx.receiver_descriptors.buffer_view(id).is_some()
+        && super::bounds_for_buffer_access_width(ctx, *id, index, 1).allows_inbounds()
+}
+
 /// A key that evaluates to a Number: a numeric literal, a Number local that
 /// cannot hold `undefined`, or integer arithmetic (`+ - *` and the bitwise
 /// operators) over such keys, which is a Number whenever its operands are
@@ -216,8 +240,73 @@ pub(crate) fn try_lower(
     index: &Expr,
     number_context: bool,
 ) -> Result<Option<String>> {
+    let want = if number_context { Want::Number } else { Want::Value };
+    Ok(try_lower_want(ctx, object, index, want)?.map(|read| read.num))
+}
+
+/// How the consumer of an element read takes its value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Want {
+    /// The JS value: `undefined` out of bounds.
+    Value,
+    /// A ToNumber consumer that needs nothing else (`- * / %`, the `+` of
+    /// two proven Numbers): NaN out of bounds, every cold arm coerced.
+    Number,
+    /// R-OOB-NAN: a consumer whose generic semantics need the raw value
+    /// whenever it is no Number (`+`, `< <= > >=`): see [`NumberRead`].
+    NumberRead,
+}
+
+/// An element read in number form (R-OOB-NAN).
+///
+/// `num` is ToNumber of the read on every arm where that is all the consumer
+/// needs: the element, NaN out of bounds (ToNumber(`undefined`)), and a cold
+/// arm's Number or `undefined`. `exotic` is true only on a cold arm whose
+/// complete `[[Get]]` gave anything else (a lying receiver's string, object,
+/// BigInt, ...); `raw` is then that value, and in general the JS value the
+/// read yields (`undefined` out of bounds), so the consumer can run its own
+/// generic semantics on it. Hot arms have `exotic` = false, so out of bounds
+/// costs the consumer nothing. In [`Want::Value`] / [`Want::Number`] form
+/// `raw` is `num` and `exotic` is `false`.
+pub(crate) struct NumberRead {
+    pub num: String,
+    pub raw: String,
+    pub exotic: String,
+}
+
+/// Can [`try_lower_want`] lower this read? Pure: the R-OOB-NAN consumers must
+/// know before they lower either operand.
+pub(crate) fn applies(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
     if !matches!(object, Expr::LocalGet(_)) {
-        return super::typed_element::try_lower_read(ctx, object, index, 0, number_context);
+        return super::typed_element::read_applies(ctx, object, index, 0);
+    }
+    receiver_kind(ctx, object).is_some() && !super::compare::is_proven_symbol_expr(ctx, index)
+}
+
+/// A cold arm's complete `[[Get]]` result `raw` in [`NumberRead`] form: a
+/// Number is its own ToNumber, `undefined` is NaN, anything else is exotic.
+/// No call: one tag test and one compare.
+pub(crate) fn cold_number_read(ctx: &mut FnCtx<'_>, raw: &str) -> (String, String) {
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(raw);
+    let abs = blk.and(I64, &bits, "9223372036854775807");
+    let boxed = blk.icmp_ugt(I64, &abs, "9221120237041090560"); // > 0x7FF8_0000_0000_0000
+    let undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    let num = blk.select(I1, &boxed, DOUBLE, "0x7FF8000000000000", raw);
+    let defined = blk.xor(I1, &undef, "true");
+    let exotic = blk.and(I1, &boxed, &defined);
+    (num, exotic)
+}
+
+/// [`try_lower`] in any [`Want`] form.
+pub(crate) fn try_lower_want(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    want: Want,
+) -> Result<Option<NumberRead>> {
+    if !matches!(object, Expr::LocalGet(_)) {
+        return super::typed_element::try_lower_read_want(ctx, object, index, 0, want);
     }
     let Some(kind) = receiver_kind(ctx, object) else {
         return Ok(None);
@@ -242,10 +331,22 @@ pub(crate) fn try_lower(
             &values[1],
             kind,
             proof.as_ref(),
-            number_context,
+            want,
             integer_index,
         )))
     })
+}
+
+/// The guarded element read of [`try_lower`] for a receiver this module's
+/// declaration test did not select (a tracked byte view whose own tier wants
+/// an integer key): the brand/owner header test, the Number-key range and
+/// exactness tests, the live-length bounds test and the load. Every miss
+/// keeps the complete `[[Get]]`: another typed-array kind reads its own
+/// element, anything else (a string key, a lying receiver) `js_dyn_index_get`.
+/// Symbol keys never reach here (the callers route them to the symbol
+/// resolver first).
+pub(crate) fn emit_get_any_key(ctx: &mut FnCtx<'_>, object: &str, key: &str, kind: u8) -> String {
+    emit_get(ctx, object, key, kind, None, Want::Value, false).num
 }
 
 fn emit_get(
@@ -254,9 +355,10 @@ fn emit_get(
     key: &str,
     kind: u8,
     proof: Option<&crate::collectors::ByteViewParamAccess>,
-    number_context: bool,
+    want: Want,
     integer_index: bool,
-) -> String {
+) -> NumberRead {
+    let number_context = want != Want::Value;
     let guard = ctx.new_block("ta.read.guard");
     let index = ctx.new_block("ta.read.index");
     let bounds = ctx.new_block("ta.read.bounds");
@@ -347,6 +449,7 @@ fn emit_get(
     } else {
         f64::from_bits(TAG_UNDEFINED)
     });
+    let undefined_raw = double_literal(f64::from_bits(TAG_UNDEFINED));
     let oob_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     // The receiver is no cell of the expected kind: a typed array of another
@@ -364,7 +467,13 @@ fn emit_get(
         "js_typed_array_get_number_key",
         &[(I64, &raw), (DOUBLE, key)],
     );
-    let (any_value, any_end) = if number_context {
+    let any_raw = any_value.clone();
+    let mut any_exotic = "false".to_owned();
+    let (any_value, any_end) = if want == Want::NumberRead {
+        let (num, exotic) = cold_number_read(ctx, &any_value);
+        any_exotic = exotic;
+        (num, ctx.block().label.clone())
+    } else if number_context {
         // A Number element is its own ToNumber; only `undefined` (no such
         // element) and a BigInt element take the coercion.
         let coerce_idx = ctx.new_block("ta.read.any_coerce");
@@ -403,7 +512,13 @@ fn emit_get(
         "js_dyn_index_get",
         &[(DOUBLE, object), (DOUBLE, key)],
     );
-    let fallback = if number_context {
+    let fallback_raw = fallback.clone();
+    let mut fallback_exotic = "false".to_owned();
+    let fallback = if want == Want::NumberRead {
+        let (num, exotic) = cold_number_read(ctx, &fallback);
+        fallback_exotic = exotic;
+        num
+    } else if number_context {
         ctx.block()
             .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)])
     } else {
@@ -412,7 +527,7 @@ fn emit_get(
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
     ctx.current_block = done;
-    ctx.block().phi(
+    let num = ctx.block().phi(
         DOUBLE,
         &[
             (&value, &load_end),
@@ -420,7 +535,33 @@ fn emit_get(
             (&any_value, &any_end),
             (&fallback, &slow_end),
         ],
-    )
+    );
+    if want != Want::NumberRead {
+        return NumberRead {
+            raw: num.clone(),
+            num,
+            exotic: "false".to_owned(),
+        };
+    }
+    let raw = ctx.block().phi(
+        DOUBLE,
+        &[
+            (&value, &load_end),
+            (&undefined_raw, &oob_end),
+            (&any_raw, &any_end),
+            (&fallback_raw, &slow_end),
+        ],
+    );
+    let exotic = ctx.block().phi(
+        I1,
+        &[
+            ("false", &load_end),
+            ("false", &oob_end),
+            (&any_exotic, &any_end),
+            (&fallback_exotic, &slow_end),
+        ],
+    );
+    NumberRead { num, raw, exotic }
 }
 
 /// The header guard excludes shared owners. Read one ordinary lane of the

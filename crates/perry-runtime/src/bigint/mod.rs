@@ -7,7 +7,7 @@ pub use crate::bigint_coerce::to_bigint as js_to_bigint;
 
 mod arith;
 mod bitwise;
-mod compare;
+pub(crate) mod compare;
 mod convert;
 #[cfg(test)]
 mod small_value_tests;

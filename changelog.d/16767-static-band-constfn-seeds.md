@@ -1,0 +1,1 @@
+- ConstFn seed records are born from their static image rows, and the shape facts index starts at its native size (Freehand --version -2.9%) (#16767).

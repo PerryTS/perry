@@ -386,6 +386,7 @@ pub(crate) fn declared_fill_layout(id: u32) -> bool {
         || id == TEXT_DECODER_PROTOTYPE::WORD
         || id == EVENT_TARGET_PROTOTYPE::WORD
         || id == ERROR_PROTOTYPE::WORD
+        || typed_array_prototype_desc(id).is_some()
 }
 
 /// The fill of `obj` when it is a prototype newborn on a layout the runtime
@@ -407,7 +408,7 @@ pub(crate) unsafe fn decl_fill_of(
         w if w == TEXT_DECODER_PROTOTYPE::WORD => TEXT_DECODER_PROTOTYPE::desc(),
         w if w == EVENT_TARGET_PROTOTYPE::WORD => EVENT_TARGET_PROTOTYPE::desc(),
         w if w == ERROR_PROTOTYPE::WORD => ERROR_PROTOTYPE::desc(),
-        _ => return None,
+        w => typed_array_prototype_desc(w)?,
     };
     Some(crate::object::layout_desc::DeclFill::of(obj, desc, word))
 }

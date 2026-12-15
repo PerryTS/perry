@@ -29,6 +29,10 @@ impl<'a> Gen<'a> {
         // A local derived below a guarded counter in this block
         // (`gen/in_bounds.rs`) is one until the block ends.
         let derived = self.in_bounds.derived.len();
+        // Rule R-DEAD-REGION (B): the arm the statements from here on run in.
+        // After an `if` whose one branch always leaves, the rest of the list
+        // runs only when the test selects the other branch.
+        let mut cur = fx.clone();
         while i < ss.len() {
             if let Some(value) = for_of_binding(&ss[i..]) {
                 // `value = arrayRecordForValue(…); state = n; let s = value`:
@@ -38,31 +42,32 @@ impl<'a> Gen<'a> {
                 let Stmt::Expr(set) = &ss[i] else {
                     unreachable!()
                 };
-                let prev = std::mem::replace(&mut self.m.cur_fn, fx.f);
-                let n = self.expr(fx, set);
+                let prev = std::mem::replace(&mut self.m.cur_fn, cur.f);
+                let n = self.expr(&cur, set);
                 self.m.cur_fn = prev;
-                self.stmt(fx, &ss[i + 1]);
-                self.for_binding = Some((fx.module, value, n));
-                self.stmt(fx, &ss[i + 2]);
+                self.stmt(&cur, &ss[i + 1]);
+                self.for_binding = Some((cur.module, value, n));
+                self.stmt(&cur, &ss[i + 2]);
                 self.for_binding = None;
                 i += 3;
                 continue;
             }
             self.last_local_set = None;
-            let da = self.def_assign_begin(fx, &ss[i]);
+            let da = self.def_assign_begin(&cur, &ss[i]);
             // Rule STMT-COMMA: the narrowings of a statement-level comma
             // expression's leading writes outlive the statement.
             let seq = std::mem::replace(&mut self.stmt_seq, stmt_comma(&ss[i]));
             let kept = std::mem::take(&mut self.stmt_seq_kept);
-            self.stmt(fx, &ss[i]);
+            self.last_if_test = None;
+            self.stmt(&cur, &ss[i]);
             pushed += std::mem::replace(&mut self.stmt_seq_kept, kept);
             self.stmt_seq = seq;
-            pushed += self.narrow_assigned(fx, &ss[i]);
-            pushed += self.def_assign_end(fx, &ss[i], da);
+            pushed += self.narrow_assigned(&cur, &ss[i]);
+            pushed += self.def_assign_end(&cur, &ss[i], da);
             // Rule ASSERT-CALL: a call of an asserting function narrows its
             // local arguments for what follows (`narrow_asserts`).
             if let Stmt::Expr(e) = &ss[i] {
-                pushed += self.narrow_asserts(fx, e);
+                pushed += self.narrow_asserts(&cur, e);
             }
             // An `if` whose one branch always leaves: what follows runs
             // under the other outcome of its test (`narrow_guard`).
@@ -77,11 +82,38 @@ impl<'a> Gen<'a> {
                 // of `x` for a `let v = x` right before it.
                 self.guard_aliases = narrow::guard_aliases(ss, i);
                 if narrow::always_exits(then_branch) && !else_exits {
-                    pushed += self.narrow_guard(fx, condition, false);
+                    pushed += self.narrow_guard(&cur, condition, false);
                 } else if else_exits && !narrow::always_exits(then_branch) {
-                    pushed += self.narrow_guard(fx, condition, true);
+                    pushed += self.narrow_guard(&cur, condition, true);
                 }
                 self.guard_aliases.clear();
+                // Rule R-DEAD-REGION (B): a list is entered only at its start
+                // (labels jump to enclosing statements; switch cases and the
+                // try, catch and finally blocks are lists of their own), so
+                // the rest after an `if` whose one branch always leaves runs
+                // only when the test selects the other branch: it takes that
+                // branch's `live` (`arm_live`, chained through `cur.live`).
+                // Only `live`, not `guard` (rule R2's presence-gated
+                // reads): `live` alone says whether the rest runs. A
+                // plain-async step arm keeps `live`, as in `if_stmt`; both
+                // branches leaving changes nothing. Only a context-free test
+                // (`bool_value::context_free`): after a test of a parameter,
+                // a local or a closure variable the rest stays ungated, so a
+                // rest is never dead in one run or closure context and live
+                // in another, and its reads keep the body's own nodes (a
+                // per-run gate on them merged keyed require runs and
+                // per-context births).
+                let then_exits = narrow::always_exits(then_branch);
+                if let Some((t, then_test, else_test, special)) = self.last_if_test.take()
+                    && !special
+                    && then_exits != else_exits
+                    && i + 1 < ss.len()
+                    && crate::r#gen::bool_value::context_free(condition)
+                {
+                    let sel = if then_exits { else_test } else { then_test };
+                    let live = self.arm_live(&cur, t, sel);
+                    cur = Fx { live, ..cur };
+                }
             }
             i += 1;
         }
@@ -158,6 +190,7 @@ impl<'a> Gen<'a> {
             self.narrow_pop(k);
             self.narrow_leave(e, pre);
         }
+        self.last_if_test = Some((t, then_test, else_test, special));
     }
 
     pub(crate) fn stmt(&mut self, fx: &Fx, s: &Stmt) {

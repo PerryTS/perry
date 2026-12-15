@@ -201,16 +201,25 @@ unsafe fn dispatch_installed(
                     return Some(f64::from_bits(JSValue::string_ptr(exported).bits()));
                 }
                 "equals" if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some() => {
-                    if args_len == 0 || args_ptr.is_null() {
+                    let other = if args_len == 0 || args_ptr.is_null() {
+                        f64::from_bits(crate::value::TAG_UNDEFINED)
+                    } else {
+                        unsafe { *args_ptr }
+                    };
+                    let other_addr = crate::value::addr_class::object_ref_addr(other);
+                    if other_addr != 0 && crate::buffer::is_secret_key(other_addr) {
                         return Some(f64::from_bits(JSValue::bool(false).bits()));
                     }
-                    let other = unsafe { *args_ptr };
                     let other_ptr = crate::value::js_get_string_pointer_unified(other)
                         as *const crate::StringHeader;
                     if other_ptr.is_null()
                         || crate::buffer::asymmetric_key_meta(other_ptr as usize).is_none()
                     {
-                        return Some(f64::from_bits(JSValue::bool(false).bits()));
+                        crate::validators::throw_invalid_arg_type(
+                            "otherKeyObject",
+                            "an instance of KeyObject",
+                            other,
+                        );
                     }
                     let eq = crate::string::js_string_equals(s_ptr, other_ptr) != 0;
                     return Some(f64::from_bits(JSValue::bool(eq).bits()));

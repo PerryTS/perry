@@ -1562,6 +1562,8 @@ impl<'a> Gen<'a> {
                 };
                 let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                 let recv = self.tok_node(t);
+                // R-DEAD-REGION (C): the global object only once the arm runs.
+                let recv = self.live_gate(fx, recv);
                 let key = Key::Named(self.m.atom(&k));
                 self.store(fx, recv, key, v, name.to_string(), None, false);
                 v
@@ -1583,6 +1585,8 @@ impl<'a> Gen<'a> {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::GlobalThis));
                     self.tok_node(t)
                 });
+                // R-DEAD-REGION (C): the global object only once the arm runs.
+                let recv = self.live_gate(fx, recv);
                 let key = Key::Named(self.m.atom(&k));
                 self.load(recv, key)
             }

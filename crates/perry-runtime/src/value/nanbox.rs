@@ -153,6 +153,20 @@ pub extern "C" fn js_nanbox_get_handle(value: f64) -> i64 {
     }
 }
 
+#[inline]
+pub(crate) fn value_addr(value: f64) -> usize {
+    let bits = value.to_bits();
+    if (bits >> 48) >= 0x7FF8 {
+        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
+    } else {
+        bits as usize
+    }
+}
+
+pub(crate) fn bool_value(value: bool) -> f64 {
+    f64::from_bits(if value { TAG_TRUE } else { TAG_FALSE })
+}
+
 /// Create a NaN-boxed string pointer value from an i64 raw pointer.
 /// Returns the value as f64 for storage in union-typed variables.
 /// This uses STRING_TAG (0x7FFF) to distinguish from object pointers.

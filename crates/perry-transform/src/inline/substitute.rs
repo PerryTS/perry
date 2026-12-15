@@ -1,6 +1,6 @@
 use perry_hir::types::LocalId;
-use perry_hir::walker::walk_expr_children_mut;
-use perry_hir::{Expr, Stmt};
+use perry_hir::walker::{stmt_for_each_child, walk_expr_children_mut};
+use perry_hir::{CatchClause, Expr, Stmt};
 use std::collections::HashMap;
 
 pub fn substitute_locals(
@@ -246,69 +246,18 @@ pub fn collect_body_local_ids(stmts: &[Stmt]) -> Vec<LocalId> {
 
     fn collect_from_stmt(stmt: &Stmt, ids: &mut Vec<LocalId>) {
         match stmt {
-            Stmt::Let { id, .. } => {
-                ids.push(*id);
-            }
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                for s in then_branch {
-                    collect_from_stmt(s, ids);
-                }
-                if let Some(else_b) = else_branch {
-                    for s in else_b {
-                        collect_from_stmt(s, ids);
-                    }
-                }
-            }
-            Stmt::While { body, .. } => {
-                for s in body {
-                    collect_from_stmt(s, ids);
-                }
-            }
-            Stmt::For { init, body, .. } => {
-                if let Some(init_stmt) = init {
-                    collect_from_stmt(init_stmt, ids);
-                }
-                for s in body {
-                    collect_from_stmt(s, ids);
-                }
-            }
+            Stmt::Let { id, .. } => ids.push(*id),
             Stmt::Try {
-                body,
-                catch,
-                finally,
+                catch:
+                    Some(CatchClause {
+                        param: Some((param_id, _)),
+                        ..
+                    }),
                 ..
-            } => {
-                for s in body {
-                    collect_from_stmt(s, ids);
-                }
-                if let Some(catch_clause) = catch {
-                    // Also collect the catch parameter if present
-                    if let Some((param_id, _)) = &catch_clause.param {
-                        ids.push(*param_id);
-                    }
-                    for s in &catch_clause.body {
-                        collect_from_stmt(s, ids);
-                    }
-                }
-                if let Some(finally_stmts) = finally {
-                    for s in finally_stmts {
-                        collect_from_stmt(s, ids);
-                    }
-                }
-            }
-            Stmt::Switch { cases, .. } => {
-                for case in cases {
-                    for s in &case.body {
-                        collect_from_stmt(s, ids);
-                    }
-                }
-            }
+            } => ids.push(*param_id),
             _ => {}
         }
+        stmt_for_each_child(stmt, &mut |child| collect_from_stmt(child, ids));
     }
 
     for stmt in stmts {
@@ -434,6 +383,36 @@ fn substitute_locals_in_stmts_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn body_local_ids_include_lets_under_do_while_and_labels() {
+        let let_stmt = |id| Stmt::Let {
+            id,
+            name: format!("v{id}"),
+            ty: perry_hir::types::Type::Any,
+            mutable: true,
+            init: None,
+            byte_offset: 0,
+            lexical: true,
+        };
+        let body = vec![
+            let_stmt(1),
+            Stmt::DoWhile {
+                body: vec![let_stmt(2)],
+                condition: Expr::Bool(false),
+            },
+            Stmt::Labeled {
+                label: "outer".into(),
+                body: Box::new(Stmt::For {
+                    init: Some(Box::new(let_stmt(3))),
+                    condition: None,
+                    update: None,
+                    body: vec![let_stmt(4)],
+                }),
+            },
+        ];
+        assert_eq!(collect_body_local_ids(&body), vec![1, 2, 3, 4]);
+    }
 
     #[test]
     fn scoped_temp_is_lexical_and_fresh_for_each_inline_expansion() {

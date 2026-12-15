@@ -1,5 +1,6 @@
 //! Pending import Promises and committed response roots belong to managed rows.
 use super::*;
+use crate::component::async_value::text;
 use crate::promise::{Promise, PromiseState};
 const REQUEST: u32 = 0;
 const LOW: u32 = 1;
@@ -9,12 +10,6 @@ const LIFETIME: u32 = 4;
 const TYPE: u32 = 5;
 fn import_list(driver_owner: f64) -> f64 {
     payload::state_get(driver_owner, &PUMP, b"imports")
-}
-fn text(bytes: &[u8]) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        bytes.as_ptr(),
-        bytes.len() as u32,
-    ) as i64)
 }
 fn schema_string(ty: &Value) -> f64 {
     let bytes = serde_json::to_vec(ty).expect("native WIT schema");

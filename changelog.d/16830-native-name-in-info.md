@@ -1,0 +1,1 @@
+- A builtin function whose static info names it is born without a props bag: name and length come from the info (Freehand TUI first frame -4.9% instructions) (#16830).

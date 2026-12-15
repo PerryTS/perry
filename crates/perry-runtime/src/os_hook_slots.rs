@@ -174,23 +174,47 @@ pub(crate) fn js_process_signal_has_active() -> i32 {
         .get()
         .map_or_else(|| 0, |run| run())
 }
+/// K-B1 R-STDIO-VALUE-REACH: a stdio stream read with no `process-stdio`
+/// install. The compiler links the install whenever the program can hold a
+/// stdio stream as a value, so reaching here means its reach scan missed a
+/// site: abort with the reason, never answer a silent `undefined`.
+#[cold]
+fn stdio_unreached(what: &str) -> f64 {
+    eprintln!(
+        "perry: {what} reached without stdio reach (the process-stdio install is not \
+         linked): compiler bug in the K-B1 stdio reach scan"
+    );
+    std::process::abort()
+}
+/// `process.stderr` when the `process-stdio` install is linked; `None` when
+/// the program cannot hold it (no stream exists, nothing can have replaced
+/// its `write`, so the caller writes fd 2 itself).
+pub(crate) fn js_process_stderr_if_linked() -> Option<f64> {
+    JS_PROCESS_STDERR.get().map(|run| run())
+}
 static JS_PROCESS_STDERR: Hook<extern "C" fn() -> f64> = Hook::empty();
+/// `process.stderr` as a stream object (filled by the `process-stdio`
+/// install). Empty = [`stdio_unreached`].
 pub(crate) fn js_process_stderr() -> f64 {
     JS_PROCESS_STDERR
         .get()
-        .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |run| run())
+        .map_or_else(|| stdio_unreached("process.stderr"), |run| run())
 }
 static JS_PROCESS_STDIN: Hook<extern "C" fn() -> f64> = Hook::empty();
+/// `process.stdin` as a stream object (filled by the `process-stdio`
+/// install). Empty = [`stdio_unreached`].
 pub(crate) fn js_process_stdin() -> f64 {
     JS_PROCESS_STDIN
         .get()
-        .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |run| run())
+        .map_or_else(|| stdio_unreached("process.stdin"), |run| run())
 }
 static JS_PROCESS_STDOUT: Hook<extern "C" fn() -> f64> = Hook::empty();
+/// `process.stdout` as a stream object (filled by the `process-stdio`
+/// install). Empty = [`stdio_unreached`].
 pub(crate) fn js_process_stdout() -> f64 {
     JS_PROCESS_STDOUT
         .get()
-        .map_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED), |run| run())
+        .map_or_else(|| stdio_unreached("process.stdout"), |run| run())
 }
 static JS_UTIL_CONVERT_PROCESS_SIGNAL_TO_EXIT_CODE: Hook<extern "C" fn(f64) -> f64> = Hook::empty();
 pub(crate) fn js_util_convert_process_signal_to_exit_code(signal_code: f64) -> f64 {
@@ -298,8 +322,6 @@ pub(crate) fn install() {
         EMIT_PROCESS_EVENT.set(crate::os::os_process_emitter::emit_process_event);
         EMIT_PROCESS_UNCAUGHT_EXCEPTION
             .set(crate::os::os_process_emitter::emit_process_uncaught_exception);
-        ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS.set(crate::os::enable_process_stdin_keypress_events);
-        IS_PROCESS_STDIN_HANDLE.set(crate::os::is_process_stdin_handle);
         JS_PROCESS_ADD_LISTENER.set(crate::os::os_process_emitter::js_process_add_listener);
         JS_PROCESS_EMIT.set(crate::os::os_process_emitter::js_process_emit);
         JS_PROCESS_EMIT_EXIT.set(crate::os::os_process_emitter::js_process_emit_exit);
@@ -324,26 +346,39 @@ pub(crate) fn install() {
         JS_PROCESS_SIGNAL_DRAIN.set(crate::os::os_process_emitter::js_process_signal_drain);
         JS_PROCESS_SIGNAL_HAS_ACTIVE
             .set(crate::os::os_process_emitter::js_process_signal_has_active);
-        JS_PROCESS_STDERR.set(crate::os::js_process_stderr);
-        JS_PROCESS_STDIN.set(crate::os::js_process_stdin);
-        JS_PROCESS_STDOUT.set(crate::os::js_process_stdout);
         JS_UTIL_CONVERT_PROCESS_SIGNAL_TO_EXIT_CODE
             .set(crate::os::signal::js_util_convert_process_signal_to_exit_code);
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         ON_SIGNAL_COMPLETION.set(crate::os::signal::on_signal_completion);
-        PROCESS_STDIN_NEEDS_PUMP.set(crate::os::process_stdin_needs_pump);
-        PUMP_PROCESS_STDIN.set(crate::os::pump_process_stdin);
-        REFRESH_TTY_STREAM_SIZES.set(crate::os::refresh_tty_stream_sizes);
         REMOVE_INTERNAL_PROCESS_LISTENER
             .set(crate::os::os_process_emitter::remove_internal_process_listener);
         #[cfg(unix)]
         SIGNALS_ON_TURNLOOP.set(crate::os::signal::signals_on_turnloop);
-        STDIN_LISTENERS_KEEP_LOOP_ALIVE.set(crate::os::stdin_listeners_keep_loop_alive);
-        #[cfg(test)]
-        STDIN_PUSH_BYTES.set(crate::os::stdin_push_bytes);
         REGISTER_ROOTS.set(register_roots);
     });
     register_installed_roots();
+}
+
+/// K-B1 R-STDIO-VALUE-REACH: the stdio stream objects (`process.stdout`,
+/// `process.stderr`, `process.stdin`: the legacy Stream family, EventEmitter,
+/// the tty prototypes) and the stdin pump / listener plumbing. perry installs
+/// it only for a program that can hold a stdio stream as a value; every other
+/// program writes `process.stdout.write(...)` to fd 1 directly
+/// (`js_process_stdout_write_unborn`) and links none of the stream code.
+pub(crate) fn install_stdio() {
+    crate::perry_install_once!({
+        ENABLE_PROCESS_STDIN_KEYPRESS_EVENTS.set(crate::os::enable_process_stdin_keypress_events);
+        IS_PROCESS_STDIN_HANDLE.set(crate::os::is_process_stdin_handle);
+        JS_PROCESS_STDERR.set(crate::os::js_process_stderr);
+        JS_PROCESS_STDIN.set(crate::os::js_process_stdin);
+        JS_PROCESS_STDOUT.set(crate::os::js_process_stdout);
+        PROCESS_STDIN_NEEDS_PUMP.set(crate::os::process_stdin_needs_pump);
+        PUMP_PROCESS_STDIN.set(crate::os::pump_process_stdin);
+        REFRESH_TTY_STREAM_SIZES.set(crate::os::refresh_tty_stream_sizes);
+        STDIN_LISTENERS_KEEP_LOOP_ALIVE.set(crate::os::stdin_listeners_keep_loop_alive);
+        #[cfg(test)]
+        STDIN_PUSH_BYTES.set(crate::os::stdin_push_bytes);
+    });
 }
 
 /// `js_process_emit_before_exit` with the pending `process.exitCode` as the

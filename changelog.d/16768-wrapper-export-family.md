@@ -1,0 +1,1 @@
+- A class extending a bundler wrapper export (`var { Vector } = require_som(); class Plan extends Vector`) gets its family layout when the wrapper writes the export once with a class; proven family accesses also check the facts parent chain (AWFY DeltaBlue -15.6%, Havlak -8.3%, Json -4.6% instructions) (#16768).

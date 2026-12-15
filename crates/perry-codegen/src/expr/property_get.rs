@@ -45,6 +45,9 @@ use super::property_get_names::{
 mod accessor_arm;
 mod buffer_alias;
 mod byte_length;
+pub(crate) mod data_view_named;
+#[cfg(test)]
+mod data_view_named_tests;
 pub(crate) mod generic_dispatch;
 pub(crate) mod globalget;
 mod helpers;
@@ -85,6 +88,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     }
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     // I32 at rest (PR C): a read of a key some class keeps in an I32 lane.
     if let Some(value) = crate::try_lower!(ctx, super::rest_fields::try_lower(ctx, expr))? {
         return Ok(value);
@@ -165,6 +169,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             ctx,
             super::wpfacts_access::try_lower_url_getter(ctx, expr, object, property, *byte_offset)
         )? {
+            return Ok(v);
+        }
+        // A declared DataView's `byteLength` / `byteOffset` / `buffer` from its cell.
+        if let Some(v) = data_view_named::try_lower(ctx, object, property, *byte_offset)? {
             return Ok(v);
         }
     }

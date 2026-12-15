@@ -1206,7 +1206,9 @@ pub(crate) unsafe fn atom_colour(key: *const StringHeader) -> Option<(u32, u32)>
 
 /// Give this agent's atom of `bytes` colour `(bit, slot)`; returns that atom.
 /// A colour that does not fit (`bit >= 127`, `slot >= 256`) stays unset, so
-/// those keys never enter a mask.
+/// those keys never enter a mask. One caller: the per-atom loop of
+/// `layout_probe::seed_colours`.
+#[inline]
 pub(crate) unsafe fn set_atom_colour(
     bytes: &[u8],
     hash: u64,

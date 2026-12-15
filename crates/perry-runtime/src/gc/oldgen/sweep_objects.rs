@@ -66,7 +66,9 @@ pub(super) struct ArenaSweepObjectsState {
     /// Blocks this sweep reclaims without entering (`skip_dead_blocks`), and
     /// their bump bytes.
     dead_blocks: u64,
-    dead_block_bytes: u64,
+    pub(super) dead_block_bytes: u64,
+    /// GCCOUNT1: objects `reclaim_dead_object` reclaimed one by one.
+    pub(super) dead_objects: u64,
     /// Per block: this sweep parsed every header of it, found no hole and
     /// freed nothing in it, so the hole-list rebuild need not parse it.
     hole_free: Vec<bool>,
@@ -120,6 +122,7 @@ impl ArenaSweepObjectsState {
             active_survivor_blocks: crate::arena::active_survivor_block_index_range(),
             dead_blocks: 0,
             dead_block_bytes: 0,
+            dead_objects: 0,
             hole_free: vec![false; n_blocks],
             full_dead_owners_pruned: false,
             // The probe reads the whole-block walk of a full's sweep, whose
@@ -773,6 +776,7 @@ impl ArenaSweepObjectsState {
         }
         let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
         self.freed_bytes = self.freed_bytes.saturating_add(total_size as u64);
+        self.dead_objects += 1;
         if block_idx < self.resettable_general_n && !self.large_block(block_idx) {
             self.eden_dead_bytes = self.eden_dead_bytes.saturating_add(total_size as u64);
         }

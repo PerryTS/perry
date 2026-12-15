@@ -72,6 +72,7 @@ pub(in crate::derive) fn literal_store(
         })
     };
     let chain_ok = match protos(t).as_deref() {
+        _ if crate::derive::absence::unmade_literal_proto(m, t) => true,
         Some([p]) if *p == op => true,
         Some([p]) => {
             m.toks[*p as usize] == TokKind::Proto(tm)

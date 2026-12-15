@@ -390,6 +390,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             op,
             prefix,
             strict,
+            element_offset,
             ..
         } => {
             // #7628. The operand pair is consumed by FOUR calls with collection
@@ -439,6 +440,7 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 *prefix,
                 *strict,
                 result_may_be_heap,
+                *element_offset,
             )? {
                 return Ok(result);
             }

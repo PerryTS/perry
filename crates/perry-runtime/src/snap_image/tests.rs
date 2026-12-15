@@ -606,13 +606,10 @@ extern "C" fn registry_probe_init() {}
 #[test]
 fn module_inits_registered_in_the_path_registry_become_a_replay_record() {
     let key = b"\0module-init:img-probe";
-    unsafe {
-        crate::module_require::js_register_path_init(
-            key.as_ptr(),
-            key.len() as i64,
-            registry_probe_init as *const () as usize as i64,
-        );
-    }
+    assert!(crate::module_require::register_path_init_for_test(
+        std::str::from_utf8(key).unwrap(),
+        registry_probe_init as *const () as usize
+    ));
     let (b, _) = probe_baseline();
     let img = build(Some(&b), Vec::new(), false);
     let r = img

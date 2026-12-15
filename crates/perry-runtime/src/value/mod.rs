@@ -109,7 +109,7 @@ pub use handle::{
 };
 
 // ----- Basic NaN-box pack / unpack FFI -----
-pub(crate) use nanbox::nanbox_string_key;
+pub(crate) use nanbox::{bool_value, nanbox_string_key, value_addr};
 pub use nanbox::{
     js_checkpoint, js_debug_val, js_ffi_arg_ptr, js_get_string_pointer_unified, js_nanbox_bigint,
     js_nanbox_get_bigint, js_nanbox_get_handle, js_nanbox_get_pointer,
@@ -127,6 +127,7 @@ pub use dynamic_arith::{
 };
 
 // ----- Dynamic index get/set + bare-NaN check -----
+pub(crate) use dyn_index::{finite_nonnegative_i32_index, finite_nonnegative_u32_index};
 pub use dyn_index::{
     js_dyn_index_get, js_dyn_index_set, js_dyn_index_set_strict, js_is_undefined_or_bare_nan,
 };

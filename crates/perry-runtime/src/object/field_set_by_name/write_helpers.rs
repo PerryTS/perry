@@ -194,6 +194,12 @@ pub(crate) unsafe fn nm_field_set_override(
     // must store the override (read back via `vt_get_own_field`)
     // instead of falling through to the frozen-object throw.
     if !module_name.is_empty() && property_name != "__module__" {
+        super::nm_namespace_hooks::interp_refuse_nm_member(
+            obj as usize,
+            &module_name,
+            property_name,
+            false,
+        );
         super::native_module::native_namespace_prop_override_store(
             &module_name,
             property_name,

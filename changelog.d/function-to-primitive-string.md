@@ -1,0 +1,1 @@
+`String(f)` and `` `${f}` `` on a function or arrow with an own `Symbol.toPrimitive` method call it with the hint "string" (and throw a TypeError for an object result), as for any other object; before, they printed the function source.

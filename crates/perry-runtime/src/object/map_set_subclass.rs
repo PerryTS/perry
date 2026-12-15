@@ -43,7 +43,7 @@ pub(crate) enum CollectionBacking {
     Set(*mut SetHeader),
 }
 
-unsafe fn instance_object_ptr(this: f64) -> Option<*mut ObjectHeader> {
+pub(crate) unsafe fn instance_object_ptr(this: f64) -> Option<*mut ObjectHeader> {
     let raw = crate::object::property_ops::set::raw_ptr_from_value(this)?;
     // `this` can be a raw, header-less collection/buffer handle (a real Map/Set,
     // a Buffer, or a typed array) when this runs before raw collection dispatch.

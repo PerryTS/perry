@@ -39,6 +39,8 @@ use crate::rooting;
 use crate::type_analysis::{is_array_expr, is_numeric_expr, is_string_expr, receiver_class_name};
 use crate::types::{DOUBLE, I32, I64};
 
+use super::index_get::load_packed_loop_index_i32;
+pub(super) use super::index_get::packed_f64_loop_fact;
 use super::index_set_packed_loop::lower_packed_numeric_loop_index_set;
 use super::index_set_typed_array::lower_inline_dyn_typed_array_set;
 use super::{
@@ -213,17 +215,6 @@ fn bitand_has_nonnegative_i32_mask(left: &Expr, right: &Expr) -> bool {
         .is_some_and(|mask| (0..=i32::MAX as i64).contains(&mask))
 }
 
-pub(super) fn packed_f64_loop_fact(
-    ctx: &FnCtx<'_>,
-    arr_id: u32,
-    idx_id: u32,
-) -> Option<PackedF64LoopFact> {
-    ctx.receiver_descriptors
-        .packed_f64_loop_facts()
-        .find(|fact| fact.array_local_id == arr_id && fact.index_local_id == idx_id)
-        .cloned()
-}
-
 /// #6011: fact lookup for `(arr, index-expr)` where the index may be
 /// `i` or `i ± c`. Non-zero offsets only match hole-tolerant (range-guarded)
 /// facts — see the twin helper in `index_get.rs`.
@@ -243,15 +234,6 @@ fn packed_f64_loop_fact_for_index(
         return None;
     }
     Some((fact, idx_id, offset))
-}
-
-fn load_packed_loop_index_i32(ctx: &mut FnCtx<'_>, i32_slot: &str, offset: i32) -> String {
-    let idx_i32 = ctx.block().load(I32, i32_slot);
-    match offset.cmp(&0) {
-        std::cmp::Ordering::Equal => idx_i32,
-        std::cmp::Ordering::Greater => ctx.block().add(I32, &idx_i32, &offset.to_string()),
-        std::cmp::Ordering::Less => ctx.block().sub(I32, &idx_i32, &(-offset).to_string()),
-    }
 }
 
 fn numeric_index_has_loop_array_index_proof(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
@@ -596,6 +578,7 @@ fn lower_unguarded(
 ) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     match expr {
         Expr::IndexSet {
             object,
@@ -625,6 +608,19 @@ fn lower_unguarded(
             // Step 4b / #10741: a planned-bare element store inside a loop
             // region (a dense raw-f64 array, the index and value proven).
 
+            if let Some(result) = super::typed_array_rmw::try_lower_kind(
+                ctx,
+                object,
+                index,
+                value,
+                *element_offset,
+                assignment_strict,
+            )? {
+                if value_discarded {
+                    return Ok(double_literal(0.0));
+                }
+                return Ok(result);
+            }
             if let Some(result) = super::typed_array_rmw::try_lower_guarded_uint32_add(
                 ctx,
                 object,

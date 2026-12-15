@@ -151,6 +151,253 @@ mod tests {
         assert_eq!(refused["ambiguous-export"], 1);
     }
 
+    /// LAYOUT2: a bundle in `__commonJS` form. `$EXPORT` is the export
+    /// statement of the `som` wrapper, `$PARENT` Vector's heritage, `$DB` more
+    /// code in the `db` wrapper after Plan.
+    const BUNDLE: &str = r#"
+var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+var require_som = __commonJS(function($PARAMS) {
+  class Vector $PARENT { constructor(n) { $SUPER this.storage = n; this.firstIdx = 0; this.lastIdx = 0; } size() { return this.lastIdx - this.firstIdx; } }
+  class Other { constructor() { this.other = 1; } }
+  $EXPORT
+});
+var require_db = __commonJS(function(exports) {
+  var { Vector } = require_som();
+  class Plan extends Vector { constructor() { super(15); this.mark = 1; } }
+  $DB
+  exports.Plan = Plan;
+});
+var require_q = __commonJS(function(exports) {
+  var som = require_som();
+  var Vector = som.Vector;
+  class Queue extends Vector { constructor() { super(4); this.q = 2; } }
+  exports.newInstance = () => new Queue();
+});
+var require_sub = __commonJS(function(exports) {
+  var { Plan } = require_db();
+  class Sub extends Plan { constructor() { super(); this.sub = 3; } }
+  exports.newInstance = () => new Sub();
+});
+"#;
+
+    fn bundle(export: &str, db: &str) -> HirModule {
+        bundle_with("exports", "", export, db)
+    }
+
+    fn bundle_with(params: &str, parent: &str, export: &str, db: &str) -> HirModule {
+        let sup = if parent.is_empty() { "" } else { "super();" };
+        let src = BUNDLE
+            .replace("$PARAMS", params)
+            .replace("$PARENT", parent)
+            .replace("$SUPER", sup)
+            .replace("$EXPORT", export)
+            .replace("$DB", db);
+        module("/bundle", &src, 0)
+    }
+
+    /// The family of class `name`, when admitted.
+    fn family_of<'a>(
+        families: &'a [RawFamily],
+        hir: &HirModule,
+        name: &str,
+    ) -> Option<&'a RawFamily> {
+        let id = hir
+            .classes
+            .iter()
+            .find(|c| c.name == name)
+            .expect("class")
+            .id;
+        families.iter().find(|f| f.class_id == id)
+    }
+
+    fn families_of(hir: &HirModule) -> (Vec<RawFamily>, BTreeMap<String, u32>) {
+        let mut refused = BTreeMap::new();
+        let families = program_families(&[("/bundle", hir)], &BTreeMap::new(), &mut refused);
+        (families, refused)
+    }
+
+    fn class_id(hir: &HirModule, name: &str) -> u32 {
+        hir.classes
+            .iter()
+            .find(|c| c.name == name)
+            .expect("class")
+            .id
+    }
+
+    #[test]
+    fn a_wrapper_export_written_once_with_a_class_names_the_heritage() {
+        let hir = bundle("exports.Vector = Vector;", "");
+        let (families, _) = families_of(&hir);
+        let plan = family_of(&families, &hir, "Plan").expect("Plan is a family on Vector");
+        assert_eq!(plan.parent, class_id(&hir, "Vector"));
+        assert_eq!(plan.keys, vec!["storage", "firstIdx", "lastIdx", "mark"]);
+        // A second child in another wrapper (via `T.K`), with its own key.
+        let queue = family_of(&families, &hir, "Queue").expect("Queue");
+        assert_eq!(queue.parent, class_id(&hir, "Vector"));
+        assert_eq!(queue.keys, vec!["storage", "firstIdx", "lastIdx", "q"]);
+        // A grandchild through the child's own wrapper export.
+        let sub = family_of(&families, &hir, "Sub").expect("Sub");
+        assert_eq!(sub.parent, class_id(&hir, "Plan"));
+        assert_eq!(
+            sub.keys,
+            vec!["storage", "firstIdx", "lastIdx", "mark", "sub"]
+        );
+    }
+
+    /// `module.exports = {...}` (an object literal: an anonymous shape
+    /// birth) is not read by the rule: the child keeps no family.
+    #[test]
+    fn a_module_exports_literal_is_left_without_a_family() {
+        let hir = bundle_with(
+            "exports, module",
+            "",
+            "module.exports = { Vector, Other };",
+            "",
+        );
+        let (families, _) = families_of(&hir);
+        assert!(family_of(&families, &hir, "Plan").is_none());
+    }
+
+    /// Every case where the export or the binding is not the one class
+    /// written once keeps Plan without a family layout (`unresolved-binding`).
+    #[test]
+    fn an_export_not_written_once_with_a_class_names_nothing() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("exports", "exports.Vector = Vector; exports.Vector = Vector;", "twice"),
+            ("exports", "if (globalThis.x) exports.Vector = Vector;", "conditionally"),
+            ("exports", "for (;;) { exports.Vector = Vector; break; }", "in a loop"),
+            ("exports", "try { exports.Vector = Vector; } finally {}", "in a try"),
+            ("exports", "(() => { exports.Vector = Vector; })();", "in a nested function"),
+            ("exports", "exports.Vector = Vector; (() => { exports.Vector = Other; });", "again in a nested function"),
+            ("exports", "exports.Vector = Vector; exports[globalThis.k] = Other;", "computed key"),
+            ("exports", "exports.Vector = Vector; Object.assign(exports, { Vector: Other });", "Object.assign"),
+            ("exports", "Object.defineProperty(exports, 'Vector', { get() { return Vector; } });", "getter"),
+            ("exports", "exports.Vector = Vector; Object.defineProperty(exports, 'Vector', { get() { return Other; } });", "getter after"),
+            ("exports", "exports.Vector = Vector; delete exports.Vector;", "deleted"),
+            ("exports", "exports.Vector = Vector; globalThis.e = exports;", "escapes"),
+            ("exports, module", "exports.Vector = Vector; module.exports = { Vector: Other };", "module.exports replaced"),
+            ("exports, module", "exports.Vector = Vector; module.exports.Vector = Other;", "module used"),
+            ("exports, module", "module.exports = { Vector }; module.exports = { Vector };", "module.exports twice"),
+            ("exports, module", "module.exports = { Vector, Vector: Other };", "literal key twice"),
+            ("exports, module", "module.exports = { Vector }; exports.Vector = Other;", "both forms"),
+            ("exports", "exports.Vector = () => Vector;", "function returning a class"),
+            ("exports", "exports.Vector = (function () { return Vector; })();", "call returning a class"),
+            ("exports", "exports.Vector = globalThis.x ? Vector : Other;", "class chosen at run time"),
+            ("exports", "exports.Vector = 5;", "non-class"),
+            ("exports", "var V = Vector; V = Other; exports.Vector = V;", "rebound class local"),
+            ("exports", "exports.Vector = Vector; arguments[0][globalThis.k] = Other;", "arguments aliases exports"),
+            ("exports", "exports.Vector = Vector; globalThis.o = {}; globalThis.o.Vector = Other;", "key written on another object"),
+        ];
+        for (params, export, why) in cases {
+            let hir = bundle_with(params, "", export, "");
+            let (families, refused) = families_of(&hir);
+            assert!(
+                family_of(&families, &hir, "Plan").is_none(),
+                "{why}: Plan must stay without a family"
+            );
+            assert!(
+                refused.get("unresolved-binding").copied().unwrap_or(0) >= 1,
+                "{why}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_rebound_or_shadowed_heritage_local_names_nothing() {
+        // The destructured local written again.
+        let hir = bundle("exports.Vector = Vector;", "Vector = globalThis.V;");
+        let (families, _) = families_of(&hir);
+        assert!(family_of(&families, &hir, "Plan").is_none());
+        // The require result written again.
+        let src = BUNDLE
+            .replace("$PARAMS", "exports")
+            .replace("$PARENT", "")
+            .replace("$SUPER", "")
+            .replace("$EXPORT", "exports.Vector = Vector;")
+            .replace("$DB", "")
+            .replace(
+                "var som = require_som();",
+                "var som = require_som(); som = globalThis.s;",
+            );
+        let hir = module("/bundle", &src, 0);
+        let (families, _) = families_of(&hir);
+        assert!(family_of(&families, &hir, "Queue").is_none());
+        assert!(family_of(&families, &hir, "Plan").is_some());
+        // A shadowing local of the same name is another binding.
+        let hir = bundle(
+            "exports.Vector = Vector;",
+            "function f() { let Vector = globalThis.V; class Y extends Vector { constructor() { super(); this.y = 1; } } return Y; }",
+        );
+        let (families, _) = families_of(&hir);
+        assert!(family_of(&families, &hir, "Y").is_none());
+        assert!(family_of(&families, &hir, "Plan").is_some());
+    }
+
+    #[test]
+    fn a_builtin_parent_or_reflect_construct_keeps_the_child_without_a_family() {
+        let hir = bundle_with("exports", "extends Array", "exports.Vector = Vector;", "");
+        let (families, _) = families_of(&hir);
+        assert!(family_of(&families, &hir, "Plan").is_none());
+        let hir = bundle(
+            "exports.Vector = Vector;",
+            "globalThis.r = Reflect.construct(Vector, [1], Plan);",
+        );
+        let (families, refused) = families_of(&hir);
+        assert!(family_of(&families, &hir, "Plan").is_none(), "{refused:?}");
+    }
+
+    /// The child keeps every inherited key at its parent's slot (prefix),
+    /// a late key a parent method adds included, and enumeration order is the
+    /// key sequence (store order). No facts are an input: an aborted solve
+    /// gets the same layouts.
+    #[test]
+    fn the_child_layout_extends_the_parents_slots() {
+        let src = BUNDLE
+            .replace("$PARAMS", "exports")
+            .replace("$PARENT", "")
+            .replace("$SUPER", "")
+            .replace("$EXPORT", "exports.Vector = Vector;")
+            .replace("$DB", "")
+            .replace("size() {", "grow() { this.extra = 9; } size() {");
+        let hir = module("/bundle", &src, 0);
+        let layouts = crate::layout_families::compute([("/bundle", &hir)], true, &BTreeMap::new());
+        let fam = |n: &str| {
+            layouts
+                .families
+                .get(&class_id(&hir, n))
+                .unwrap_or_else(|| panic!("{n} family"))
+        };
+        let (vector, plan, queue) = (fam("Vector"), fam("Plan"), fam("Queue"));
+        assert_eq!(plan.parent_class_id, class_id(&hir, "Vector"));
+        // Birth keys (the constructor chain's): late keys are placed per
+        // family after its own keys (`late::add_late_keys`, as for every
+        // family), so `extra` may sit elsewhere in a child.
+        for (k, slot) in vector.keys.iter().filter(|(k, _)| *k != "extra") {
+            for child in [plan, queue, fam("Sub")] {
+                let at = child.keys.iter().find(|(c, _)| c == k).map(|(_, s)| *s);
+                assert_eq!(at, Some(*slot), "inherited key {k:?} at the parent's slot");
+            }
+        }
+        let names = |f: &FamilyLayout| {
+            f.keys
+                .iter()
+                .map(|(k, _)| format!("{k:?}"))
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            names(plan)
+                .iter()
+                .take(4)
+                .zip(["storage", "firstIdx", "lastIdx", "mark"])
+                .all(|(a, b)| a.contains(b)),
+            "{:?}",
+            names(plan)
+        );
+        // Two children of one parent with different own keys do not share
+        // a family: each own key has its own family's slot.
+        assert_ne!(plan.class_id, queue.class_id);
+    }
+
     #[test]
     fn an_extends_call_is_refused_by_reason() {
         let hir = module("/leaf", "class Base {} function choose() { return Base; } class Leaf extends choose() { constructor() { super(); this.leaf = 2; } }", 100);
@@ -173,7 +420,17 @@ impl<'a> Parents<'a> {
                 .map(|(i, (p, _))| (*p, i))
                 .collect(),
             owners: HashMap::new(),
-            bindings: modules.iter().map(|(_, m)| class_bindings(m)).collect(),
+            bindings: modules
+                .iter()
+                .map(|(_, m)| {
+                    let mut b = class_bindings(m);
+                    let exports = export_bindings(m, &b);
+                    for (id, class) in exports {
+                        b.entry(id).or_insert(class);
+                    }
+                    b
+                })
+                .collect(),
             writes: HashMap::new(),
             reexports,
         };
@@ -408,4 +665,263 @@ impl<'a> Parents<'a> {
         };
         self.named(module, name, &mut Vec::new()).map(Some)
     }
+}
+
+/// LAYOUT2: heritage locals bound to a module wrapper's export, local id ->
+/// class name. A local `L` names class `C` when, in this module:
+///
+/// 1. `L` is initialised `R().K`, or `T.K` with `T` initialised `R()` (a
+///    destructuring `var {K} = R()`), and neither `L` nor `T` is written
+///    again;
+/// 2. `R` is initialised by a call whose one argument is a function
+///    expression `F` (no rest parameter, no `arguments`), and `R` is not
+///    written again;
+/// 3. `F` writes property `K` of its result exactly once, with class `C`:
+///    every occurrence of `F`'s first parameter `P` (nested
+///      functions included) is a static-key read `P.X` or a static-key
+///      write `P.X = v` / `P["X"] = v`; `P` and `F`'s second parameter are
+///      not otherwise used (no escape, no computed key, no delete, no
+///      `module.exports` replacement); the one write of `K` is a statement of
+///      `F`'s own statement list (not under a condition, a loop, a `try` or
+///      a nested function);
+///    no other static-key write of `K` exists in the module (on any
+///    object: `require_x().K = D` elsewhere names nothing); and the written
+///    value is `ClassRef(C)` or a local bound to class `C`
+///    that is never written again.
+///
+/// A proposal only, like every parent edge here: the runtime admits a birth
+/// on the family layout only when the class's runtime parent is the layout's
+/// (`layout_desc::family_of_class`), and a direct field access additionally
+/// requires the facts' parent chain to be the family's
+/// (`wpfacts_access::family_slot`). What `R()` returns is not assumed: a
+/// heritage that evaluates to anything else gives keyless births and guarded
+/// accesses.
+fn export_bindings(hir: &HirModule, classes: &HashMap<u32, String>) -> HashMap<u32, String> {
+    let mut written: std::collections::HashSet<u32> = Default::default();
+    // Every initialiser of a binding but the `undefined` a hoisted `var`
+    // declares it with first.
+    let mut inits: HashMap<u32, Vec<&Expr>> = HashMap::new();
+    for body in module_bodies(hir) {
+        visit_stmts(
+            body,
+            &mut |s| {
+                if let Stmt::Let {
+                    id,
+                    init: Some(init),
+                    ..
+                } = s
+                {
+                    if !matches!(init, Expr::Undefined) {
+                        inits.entry(*id).or_default().push(init);
+                    }
+                }
+            },
+            &mut |e| match e {
+                Expr::LocalSet(id, _) | Expr::Update { id, .. } | Expr::ScopedTemp { id, .. } => {
+                    written.insert(*id);
+                }
+                _ => {}
+            },
+        );
+    }
+    let fixed = |id: u32| !written.contains(&id);
+    // Static-key property writes of the module by key, on any object: an
+    // export key the module writes elsewhere too (`require_x().K = D`,
+    // `som.K = D`) names nothing.
+    let mut key_writes: HashMap<&str, usize> = HashMap::new();
+    for body in module_bodies(hir) {
+        visit_stmts(body, &mut |_| {}, &mut |e| {
+            let k = match e {
+                Expr::PropertySet { property, .. } => Some(property.as_str()),
+                Expr::PutValueSet { key, .. } => match key.as_ref() {
+                    Expr::String(k) => Some(k.as_str()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(k) = k {
+                *key_writes.entry(k).or_default() += 1;
+            }
+        });
+    }
+    // Bindings initialised exactly once and never written again.
+    let lets: HashMap<u32, &Expr> = inits
+        .iter()
+        .filter(|(id, v)| v.len() == 1 && fixed(**id))
+        .map(|(id, v)| (*id, v[0]))
+        .collect();
+    // The class a written value names.
+    let class_of = |v: &Expr| match v {
+        Expr::ClassRef(n) => Some(n.clone()),
+        Expr::LocalGet(id) if fixed(*id) => classes.get(id).cloned(),
+        _ => None,
+    };
+    // `R` -> the export key -> its class, per wrapper function.
+    let mut exported: HashMap<u32, HashMap<String, String>> = HashMap::new();
+    for (&r, init) in &lets {
+        if !fixed(r) {
+            continue;
+        }
+        let Expr::Call { args, .. } = init else {
+            continue;
+        };
+        let [f @ Expr::Closure { .. }] = args.as_slice() else {
+            continue;
+        };
+        if let Some(keys) = wrapper_exports(f, &class_of) {
+            exported.insert(r, keys);
+        }
+    }
+    // `R()` with `R` a wrapper; a destructuring's `RequireObjectCoercible`
+    // (it throws on null/undefined, else is its argument) is looked through.
+    let required = |e: &Expr| match e {
+        Expr::NativeMethodCall {
+            module,
+            method,
+            object: None,
+            args,
+            ..
+        } if module == "__perry_runtime" && method == "requireObjectCoercible" => {
+            match args.first() {
+                Some(Expr::Call { callee, args, .. }) if args.is_empty() => match callee.as_ref() {
+                    Expr::LocalGet(r) => exported.get(r),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        Expr::Call { callee, args, .. } if args.is_empty() => match callee.as_ref() {
+            Expr::LocalGet(r) => exported.get(r),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut out = HashMap::new();
+    for (&l, init) in &lets {
+        if !fixed(l) || classes.contains_key(&l) {
+            continue;
+        }
+        let Expr::PropertyGet {
+            object, property, ..
+        } = init
+        else {
+            continue;
+        };
+        let keys = match object.as_ref() {
+            Expr::LocalGet(t) if fixed(*t) => lets.get(t).and_then(|i| required(i)),
+            other => required(other),
+        };
+        if key_writes.get(property.as_str()) != Some(&1) {
+            continue;
+        }
+        if let Some(c) = keys.and_then(|k| k.get(property)) {
+            if explain() {
+                eprintln!("perry: layout export binding: local {l} .{property} -> class {c}");
+            }
+            out.insert(l, c.clone());
+        }
+    }
+    out
+}
+
+/// [`export_bindings`] rule 3: the keys wrapper function `f` writes exactly
+/// once with a class, or `None` when its result escapes the rule.
+fn wrapper_exports(
+    f: &Expr,
+    class_of: &dyn Fn(&Expr) -> Option<String>,
+) -> Option<HashMap<String, String>> {
+    let Expr::Closure { params, body, .. } = f else {
+        return None;
+    };
+    let p = params.first().map(|p| p.id);
+    let m = params.get(1).map(|p| p.id);
+    // `arguments` (a hidden parameter) or a rest parameter aliases `P`.
+    if params.len() > 2
+        || params
+            .iter()
+            .any(|p| p.default.is_some() || p.is_rest || p.arguments_object.is_some())
+    {
+        return None;
+    }
+    let is = |e: &Expr, id: Option<u32>| matches!(e, Expr::LocalGet(x) if Some(*x) == id);
+    // Every occurrence of `P` / `M`, and those the rule admits.
+    let (mut p_uses, mut p_admitted, mut m_uses) = (0usize, 0usize, 0usize);
+    let mut deleted = false;
+    let mut writes: HashMap<String, usize> = HashMap::new();
+    visit_stmts(body, &mut |_| {}, &mut |e| {
+        if is(e, p) {
+            p_uses += 1;
+        }
+        if is(e, m) {
+            m_uses += 1;
+        }
+        match e {
+            Expr::PropertyGet { object, .. } if is(object, p) => p_admitted += 1,
+            Expr::PropertySet {
+                object, property, ..
+            } if is(object, p) => {
+                p_admitted += 1;
+                *writes.entry(property.clone()).or_default() += 1;
+            }
+            Expr::PutValueSet {
+                target,
+                key,
+                receiver,
+                ..
+            } if is(target, p) && is(receiver, p) => {
+                if let Expr::String(k) = key.as_ref() {
+                    p_admitted += 2;
+                    *writes.entry(k.clone()).or_default() += 1;
+                }
+            }
+            // `delete P.K` reads nothing: it removes the key.
+            Expr::Delete(inner) if matches!(inner.as_ref(), Expr::PropertyGet { object, .. } if is(object, p)) =>
+            {
+                deleted = true;
+            }
+            _ => {}
+        }
+    });
+    // A statement `X.K = v` / `X["K"] = v` with `X` a local: (X, K, v).
+    fn top(s: &Stmt) -> Option<(Option<u32>, String, &Expr)> {
+        let Stmt::Expr(e) = s else { return None };
+        match e {
+            Expr::PropertySet {
+                object,
+                property,
+                value,
+                ..
+            } => match object.as_ref() {
+                Expr::LocalGet(x) => Some((Some(*x), property.clone(), value)),
+                _ => None,
+            },
+            Expr::PutValueSet {
+                target,
+                key,
+                value,
+                receiver,
+                ..
+            } => match (target.as_ref(), key.as_ref()) {
+                (Expr::LocalGet(x), Expr::String(k)) if matches!(receiver.as_ref(), Expr::LocalGet(r) if r == x) => {
+                    Some((Some(*x), k.clone(), value))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+    let mut out = HashMap::new();
+    if m_uses == 0 && p.is_some() && p_uses == p_admitted && !deleted {
+        // Exports form.
+        for s in body {
+            if let Some((target, key, value)) = top(s) {
+                if target == p && writes.get(&key) == Some(&1) {
+                    if let Some(c) = class_of(value) {
+                        out.insert(key, c);
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
 }

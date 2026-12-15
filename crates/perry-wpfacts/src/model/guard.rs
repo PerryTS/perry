@@ -64,6 +64,19 @@ pub const NOT_DATE_CTOR: u8 = 26;
 /// table). No object is one, so only `NOT_SYMBOL` admits one.
 pub const IS_SYMBOL: u8 = 27;
 pub const NOT_SYMBOL: u8 = 28;
+/// Rule R-DEAD-REGION (A): `typeof x === "object"` true (`TYPEOF_OBJ`) or
+/// false (`NOT_TYPEOF_OBJ`), and the same for "function" (`TYPEOF_FN`,
+/// `NOT_TYPEOF_FN`). ECMA-262 13.5.3 table: "object" for `null` and an
+/// object without [[Call]], "function" for an object with [[Call]]; every
+/// other primitive gives its own name. The primitive kinds are exact. An
+/// object token admits a side unless it surely is on the other one
+/// (`solve/apply/filters/narrow.rs`): a function (`typeof_function_tok`)
+/// never gives "object", an object `never_callable` never gives
+/// "function"; a Proxy admits both (its [[Call]] is found during the solve).
+pub const TYPEOF_OBJ: u8 = 29;
+pub const NOT_TYPEOF_OBJ: u8 = 30;
+pub const TYPEOF_FN: u8 = 31;
+pub const NOT_TYPEOF_FN: u8 = 32;
 
 /// The primitive kinds (`prim` bits) a test admits.
 pub fn prims(test: u8) -> u16 {
@@ -102,6 +115,10 @@ pub fn prims(test: u8) -> u16 {
         NOT_OBJECT => p::ALL,
         IS_SYMBOL => p::SYMBOL,
         NOT_SYMBOL => p::ALL & !p::SYMBOL,
+        TYPEOF_OBJ => p::NULL,
+        NOT_TYPEOF_OBJ => p::ALL & !p::NULL,
+        TYPEOF_FN => 0,
+        NOT_TYPEOF_FN => p::ALL,
         // `0`, `""`, `false`, `0n`, `null`, `undefined`.
         _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
     }

@@ -1,0 +1,1 @@
+fix(runtime): an asymmetric `KeyObject`'s `equals` throws `ERR_INVALID_ARG_TYPE` naming `otherKeyObject` for a non-KeyObject argument instead of returning `false` (#16347), as Node does and as the secret-key arm already does. It still returns `false` for a secret `KeyObject`.
