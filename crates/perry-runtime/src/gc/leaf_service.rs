@@ -134,7 +134,7 @@ mod oracle {
                 trace.addr(word.addr());
             }
         });
-        let scanners = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+        let scanners = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
         {
             let mut mark = |v: f64| {
                 if let Some(word) = decode_nanboxed_root_word(v.to_bits()) {
@@ -207,7 +207,7 @@ pub(super) fn collect() {
             verdict.addr(word.addr());
         }
     });
-    let scanners = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone());
+    let scanners = MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec());
     {
         let mut mark = |v: f64| {
             if let Some(word) = decode_nanboxed_root_word(v.to_bits()) {

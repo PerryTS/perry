@@ -650,9 +650,17 @@ pub(crate) fn requested_instrument_knob() -> Option<&'static str> {
 }
 
 /// Startup check for binaries built without the instruments (see above).
+/// `walked` is the one-pass environment answer of the process's first entry
+/// thread (`crate::startup_knobs`); without it the knobs are read one by one.
 #[cfg(not(perry_gc_instruments))]
-pub(crate) fn refuse_instrument_knobs_without_instruments() {
-    if let Some(knob) = requested_instrument_knob() {
+pub(crate) fn refuse_instrument_knobs_without_instruments(
+    walked: Option<crate::startup_knobs::StartupKnobs>,
+) {
+    let knob = match walked {
+        Some(walked) => walked.instrument,
+        None => requested_instrument_knob(),
+    };
+    if let Some(knob) = knob {
         instruments_unavailable(knob);
     }
 }

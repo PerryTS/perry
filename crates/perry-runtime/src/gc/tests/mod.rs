@@ -134,6 +134,7 @@ mod rooted_define_property;
 mod rooted_for_in;
 mod rooted_object_super_get;
 mod roots;
+mod runtime_root_table;
 mod runtime_roots;
 mod satb_droppers;
 mod satb_log;

@@ -1707,7 +1707,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     let scanners: Vec<MutableRootScannerEntry> = if untraced {
         Vec::new()
     } else {
-        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone())
+        MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec())
     };
     {
         let mut root_sources = trace
@@ -1893,7 +1893,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         let scanners: Vec<MutableRootScannerEntry> = if untraced {
             Vec::new()
         } else {
-            MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().clone())
+            MUTABLE_ROOT_SCANNERS.with(|s| s.borrow().to_vec())
         };
         let mut root_sources = trace
             .as_mut()
