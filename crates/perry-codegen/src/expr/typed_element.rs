@@ -41,6 +41,7 @@
 //! against a Number tests the ordered case inline (`ucomisd`) and gives the
 //! unordered case (NaN, `undefined`, anything a lying annotation produced) to
 //! the runtime's relational helper. That is exact for every value.
+use super::ta_element_read::{NumberRead, Want};
 use super::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 use anyhow::Result;
@@ -306,6 +307,29 @@ pub(crate) fn try_lower_read(
     element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
+    let want = if number_context { Want::Number } else { Want::Value };
+    Ok(try_lower_read_want(ctx, object, index, element_offset, want)?.map(|read| read.num))
+}
+
+/// Can [`try_lower_read_want`] lower this read? (Pure; R-OOB-NAN.)
+pub(crate) fn read_applies(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> bool {
+    selected_kind(ctx, object, element_offset).is_some_and(|(kind, _)| !is_bigint(kind))
+        && key_is_element_candidate(ctx, index)
+}
+
+/// [`try_lower_read`] in any [`Want`] form.
+pub(crate) fn try_lower_read_want(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+    want: Want,
+) -> Result<Option<NumberRead>> {
     let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
@@ -321,7 +345,7 @@ pub(crate) fn try_lower_read(
             &values[1],
             kind,
             integer_index,
-            number_context,
+            want,
             proven,
             hoisted.as_ref(),
             in_range,
@@ -330,7 +354,7 @@ pub(crate) fn try_lower_read(
             "TypedArrayGet",
             None,
             "TypedArrayGet.declared_kind_inline",
-            &crate::native_value::LoweredValue::js_value(value.clone()),
+            &crate::native_value::LoweredValue::js_value(value.num.clone()),
             None,
             None,
             None,
@@ -582,11 +606,11 @@ fn emit_read(
     key: &str,
     kind: u8,
     integer_index: bool,
-    number_context: bool,
+    want: Want,
     proven: bool,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
-) -> String {
+) -> NumberRead {
     let slow = ctx.new_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
     let slow_l = ctx.block_label(slow);
@@ -618,20 +642,41 @@ fn emit_read(
         "js_dyn_index_get",
         &[(DOUBLE, boxed), (DOUBLE, key)],
     );
-    let fallback = if number_context {
-        ctx.block()
-            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)])
-    } else {
-        fallback
+    // The hot arm (when there is one) is the element itself: a Number.
+    let mut raws = incoming.clone();
+    let mut exotics: Vec<(String, String)> =
+        incoming.iter().map(|(_, l)| ("false".to_owned(), l.clone())).collect();
+    let fallback_raw = fallback.clone();
+    let (fallback, fallback_exotic) = match want {
+        Want::NumberRead => super::ta_element_read::cold_number_read(ctx, &fallback),
+        Want::Number => (
+            ctx.block()
+                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]),
+            "false".to_owned(),
+        ),
+        Want::Value => (fallback, "false".to_owned()),
     };
-    incoming.push((fallback, ctx.block().label.clone()));
+    let slow_end = ctx.block().label.clone();
+    incoming.push((fallback, slow_end.clone()));
+    raws.push((fallback_raw, slow_end.clone()));
+    exotics.push((fallback_exotic, slow_end));
     ctx.block().br(&done_l);
     ctx.current_block = done;
-    let incoming: Vec<(&str, &str)> = incoming
-        .iter()
-        .map(|(v, l)| (v.as_str(), l.as_str()))
-        .collect();
-    ctx.block().phi(DOUBLE, &incoming)
+    let phi = |ctx: &mut FnCtx<'_>, ty, arms: &[(String, String)]| {
+        let arms: Vec<(&str, &str)> = arms.iter().map(|(v, l)| (v.as_str(), l.as_str())).collect();
+        ctx.block().phi(ty, &arms)
+    };
+    let num = phi(ctx, DOUBLE, &incoming);
+    if want != Want::NumberRead {
+        return NumberRead {
+            raw: num.clone(),
+            num,
+            exotic: "false".to_owned(),
+        };
+    }
+    let raw = phi(ctx, DOUBLE, &raws);
+    let exotic = phi(ctx, I1, &exotics);
+    NumberRead { num, raw, exotic }
 }
 
 /// How one element read is admitted inline.
@@ -1481,6 +1526,9 @@ pub(crate) fn try_lower_relational(
         CompareOp::Ge => ("oge", "js_rel_ge"),
         _ => return Ok(None),
     };
+    if let Some(bit) = super::oob_nan::try_lower_relational(ctx, pred, helper, left, right)? {
+        return Ok(Some(bit));
+    }
     let number = |ctx: &FnCtx<'_>, e: &Expr| {
         crate::type_analysis::is_numeric_expr(ctx, e)
             && !crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback(ctx, e)
