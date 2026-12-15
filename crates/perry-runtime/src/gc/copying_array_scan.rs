@@ -121,14 +121,8 @@ impl<const PAR: bool> CopyingNurseryCollector<PAR> {
         };
         #[cfg(test)]
         sabotage::note_scan();
-        #[cfg(test)]
-        let cross_check = !sabotage::cross_check_disabled();
-        #[cfg(all(not(test), debug_assertions))]
-        let cross_check = true;
         #[cfg(any(test, debug_assertions))]
-        if cross_check {
-            assert_matches_generic_walk(header, &plan);
-        }
+        assert_matches_generic_walk(header, &plan);
         if plan.is_empty() {
             return true;
         }
@@ -199,7 +193,6 @@ pub(crate) mod sabotage {
     thread_local! {
         static DROP_LAST_ELEMENT: Cell<bool> = const { Cell::new(false) };
         static FORGET_REMEMBERING: Cell<bool> = const { Cell::new(false) };
-        static NO_CROSS_CHECK: Cell<bool> = const { Cell::new(false) };
         static SCANS: Cell<u32> = const { Cell::new(0) };
     }
 
@@ -210,10 +203,6 @@ pub(crate) mod sabotage {
     /// Arrays this path scanned on this thread.
     pub(crate) fn scans() -> u32 {
         SCANS.with(Cell::get)
-    }
-
-    pub(super) fn cross_check_disabled() -> bool {
-        NO_CROSS_CHECK.with(Cell::get)
     }
 
     pub(super) fn forgetting_remembering() -> bool {
@@ -248,5 +237,4 @@ pub(crate) mod sabotage {
 
     guard!(DropLastElement, DROP_LAST_ELEMENT);
     guard!(ForgetRemembering, FORGET_REMEMBERING);
-    guard!(NoCrossCheck, NO_CROSS_CHECK);
 }

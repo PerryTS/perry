@@ -679,22 +679,20 @@ pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader)
     if proto_obj.is_null() {
         return;
     }
-    unsafe {
-        let func_ptr = crate::fn_info!(#[realm("Function.prototype[\"@@hasInstance\"]")] export crate::object::instanceof::function_prototype_has_instance_thunk, 1; with_name("[Symbol.hasInstance]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
-        let closure = crate::closure::js_closure_alloc(func_ptr, 0);
-        if closure.is_null() {
-            return;
-        }
-        super::super::native_module::set_bound_native_closure_name(closure, "[Symbol.hasInstance]");
-        super::super::native_module::set_builtin_closure_length(closure as usize, 1);
-        let fn_value = f64::from_bits(crate::value::js_nanbox_pointer(closure as i64).to_bits());
-        super::proto_methods::install_builtin_well_known_symbol_value(
-            proto_obj,
-            "hasInstance",
-            fn_value,
-            crate::object::PropertyAttrs::new(false, false, false),
-        );
+    let func_ptr = crate::fn_info!(#[realm("Function.prototype[\"@@hasInstance\"]")] export crate::object::instanceof::function_prototype_has_instance_thunk, 1; with_name("[Symbol.hasInstance]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
+    let closure = crate::closure::js_closure_alloc(func_ptr, 0);
+    if closure.is_null() {
+        return;
     }
+    super::super::native_module::set_bound_native_closure_name(closure, "[Symbol.hasInstance]");
+    super::super::native_module::set_builtin_closure_length(closure as usize, 1);
+    let fn_value = f64::from_bits(crate::value::js_nanbox_pointer(closure as i64).to_bits());
+    super::proto_methods::install_builtin_well_known_symbol_value(
+        proto_obj,
+        "hasInstance",
+        fn_value,
+        crate::object::PropertyAttrs::new(false, false, false),
+    );
 }
 
 fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {

@@ -588,7 +588,7 @@ mod tests {
                 (true, true, URL_SAFE_NO_PAD),
             ] {
                 let encoded = coding::encode_base64_string(&bytes, url, omit_padding);
-                let text = unsafe { crate::string::string_as_str(encoded) };
+                let text = crate::string::string_as_str(encoded);
                 assert_eq!(text, codec.encode(&bytes), "len {len} url {url}");
             }
         }

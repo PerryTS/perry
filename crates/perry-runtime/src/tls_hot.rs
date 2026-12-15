@@ -707,6 +707,8 @@ impl Default for SlotId {
 mod linked {
     use super::SlotId;
 
+    // Only the bounds' addresses cross the linker boundary, never a `SlotId`.
+    #[allow(improper_ctypes)]
     #[cfg(not(target_vendor = "apple"))]
     unsafe extern "C" {
         #[link_name = "__start_perry_tls_slots"]
@@ -714,6 +716,7 @@ mod linked {
         #[link_name = "__stop_perry_tls_slots"]
         static STOP: SlotId;
     }
+    #[allow(improper_ctypes)]
     #[cfg(target_vendor = "apple")]
     unsafe extern "C" {
         #[link_name = "\u{1}section$start$__DATA$__perry_tls"]

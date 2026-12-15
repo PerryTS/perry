@@ -76,6 +76,7 @@ pub unsafe extern "C" fn perry_array_read_cold_shared(
 /// element read of `receiver` run code? Not when nothing indexed sits on the
 /// default chain and the receiver is a number, a string, a plain array (no
 /// own `[[Prototype]]`, no element descriptor) or a byte view.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) unsafe fn cteval_read_runs_no_code(receiver: f64) -> bool {
     if PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.load(Ordering::Relaxed) & super::INDEX_INVALIDATED
         != 0

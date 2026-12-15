@@ -830,14 +830,16 @@ fn gc_start_budgeted_full_cycle_with(
     } else {
         sweep_units
     };
-    let mut goal = opened_reading.saturating_add(owed.headroom);
+    let goal = opened_reading.saturating_add(owed.headroom);
     #[cfg(test)]
-    if budgeted_test::GOAL_FROM_BAND_SABOTAGED.with(Cell::get) {
+    let goal = if budgeted_test::GOAL_FROM_BAND_SABOTAGED.with(Cell::get) {
         let baseline = GC_LAST_OLD_RECLAIM_IN_USE_BYTES.with(TriggerInput::get);
-        goal = baseline.saturating_add(super::old_reclaim::gc_old_reclaim_growth_band_bytes(
+        baseline.saturating_add(super::old_reclaim::gc_old_reclaim_growth_band_bytes(
             baseline,
-        ));
-    }
+        ))
+    } else {
+        goal
+    };
     if super::super::telemetry::gc_log_enabled() {
         eprintln!(
             "[gc-log] kind=open arm={} trigger={trigger_kind:?} reading={opened_reading} H={} goal={goal} old={} promote={} units_sweep={sweep_units}",

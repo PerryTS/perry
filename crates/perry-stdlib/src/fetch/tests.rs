@@ -705,7 +705,7 @@ fn headers_prototype_holds_the_declared_keys() {
     crate::test_runtime::initialize();
     let scope = perry_runtime::gc::RuntimeHandleScope::new();
     let proto = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
-    proto.with_mut_ptr(headers::install_headers_prototype);
+    proto.with_mut_ptr(|p| headers::install_headers_prototype(p));
     let value = proto.with_mut_ptr(|p: *mut perry_runtime::ObjectHeader| {
         perry_runtime::js_nanbox_pointer(p as i64)
     });
