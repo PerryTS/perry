@@ -568,11 +568,11 @@ fn executable_and_app_dylib_both_register_lazy_path_initializers() {
         };
         assert!(ir.contains(entry_symbol), "missing {entry_symbol}\n{ir}");
         assert!(
-            ir.contains("call void @js_register_path_init("),
+            ir.contains("call void @js_register_path_module_table("),
             "{output_type} entry omitted the provider-visible lazy path registration\n{ir}"
         );
         assert!(
-            ir.contains("ptrtoint (ptr @lazy_chunk_js__init to i64)"),
+            ir.contains("ptr @lazy_chunk_js__init }"),
             "{output_type} entry did not register the generated init function\n{ir}"
         );
         assert!(
@@ -611,15 +611,15 @@ fn dylib_entry_registers_nextjs_runtime_paths() {
         "a Next dylib must seed AsyncLocalStorage before module init"
     );
     assert!(
-        ir.contains("call void @js_register_path_init("),
+        ir.contains("call void @js_register_path_module_table("),
         "a Next dylib must register deferred .next/server modules"
     );
     assert!(
-        ir.contains("ptrtoint (ptr @next_chunk_300__init to i64)"),
+        ir.contains("ptr @next_chunk_300__init }"),
         "the path registry must point at the generated chunk init"
     );
     let path_registration = ir
-        .find("call void @js_register_path_init(")
+        .find("call void @js_register_path_module_table(")
         .expect("missing path registration");
     let eager_init = ir
         .find("call void @eager_route__init()")
@@ -653,14 +653,58 @@ fn compile_package_and_dynamic_import_paths_do_not_seed_async_local_storage() {
             "{output_type}: a program without a .next/server module must not seed AsyncLocalStorage\n{ir}"
         );
         assert!(
-            ir.contains("ptrtoint (ptr @pkg_index_js__init to i64)"),
+            ir.contains("ptr @pkg_index_js__init }"),
             "{output_type}: the compile-package module keeps its path registration\n{ir}"
         );
         assert!(
-            ir.contains("call void @js_register_path_inits_lazily("),
-            "{output_type}: the dynamic-import target keeps its lazy path anchor\n{ir}"
+            ir.contains("ptr @ui_ts__init }"),
+            "{output_type}: the dynamic-import target keeps its path row\n{ir}"
         );
     }
+}
+
+/// R-MODULE-INDEX: the eager and on-demand path modules are ONE constant table,
+/// rows sorted by path bytes and one row per path, handed over in one call; no
+/// per-module registration call and no lazy registrar remain.
+#[test]
+fn path_modules_are_one_sorted_deduplicated_table() {
+    let mut opts = entry_opts("executable");
+    opts.non_entry_module_prefixes =
+        vec!["b_js".to_string(), "a_js".to_string(), "c_js".to_string()];
+    for prefix in &opts.non_entry_module_prefixes.clone() {
+        std::sync::Arc::make_mut(&mut opts.deferred_module_prefixes).insert(prefix.clone());
+    }
+    opts.nextjs_path_init_modules = vec![
+        ("/fixture/b.js".to_string(), "b_js".to_string()),
+        ("/fixture/a.js".to_string(), "a_js".to_string()),
+    ];
+    opts.lazy_path_init_modules = vec![
+        ("/fixture/c.js".to_string(), "c_js".to_string()),
+        ("/fixture/a.js".to_string(), "a_js".to_string()),
+    ];
+    let ir = String::from_utf8(compile_module(&empty_module(), opts).unwrap())
+        .expect("LLVM IR should be UTF-8");
+    assert_eq!(
+        ir.matches("call void @js_register_path_module_table(")
+            .count(),
+        1,
+        "{ir}"
+    );
+    assert!(!ir.contains("js_register_path_init"), "{ir}");
+    assert!(!ir.contains("__perry_lazy_path_inits"), "{ir}");
+    let table = ir
+        .lines()
+        .find(|line| line.contains("__perry_path_module_table = private constant"))
+        .unwrap_or_else(|| panic!("missing module table\n{ir}"));
+    assert!(table.contains("[3 x { ptr, i64, ptr }]"), "{table}");
+    let a = table.find("ptr @a_js__init").expect("row a");
+    let b = table.find("ptr @b_js__init").expect("row b");
+    let c = table.find("ptr @c_js__init").expect("row c");
+    assert!(a < b && b < c, "rows sorted by path: {table}");
+    assert!(
+        ir.contains(", i64 3)"),
+        "the call passes the row count\n{ir}"
+    );
 }
 
 #[test]

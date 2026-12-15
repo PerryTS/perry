@@ -536,15 +536,14 @@ pub struct CompileOptions {
     /// Next.js wall 54 (part 2): `(absolute_source_path, sanitized_prefix)` for
     /// every module a runtime `require(absolutePath)` may load: the
     /// `.next/server/**` modules ([`is_nextjs_runtime_module`]) and the
-    /// `perry.compilePackages` modules. The entry's `main` or
-    /// `perry_module_init` emits a `js_register_path_init` for each so such a
-    /// require can lazily trigger the module's init. Only populated for the
-    /// entry module; empty otherwise.
+    /// `perry.compilePackages` modules. Each is a row of the program's module
+    /// table, which the entry's `main` or `perry_module_init` hands to the
+    /// runtime in one `js_register_path_module_table` call, so such a require
+    /// can lazily trigger the module's init. Only populated for the entry
+    /// module; empty otherwise.
     pub nextjs_path_init_modules: Vec<(String, String)>,
     /// The same pairs for the on-demand CommonJS modules of a program that is
-    /// not closed (design CJS_LINK §2.2): registered by one generated
-    /// function the runtime runs at its first path lookup
-    /// (`js_register_path_inits_lazily`), not one by one at startup.
+    /// not closed (design CJS_LINK §2.2): rows of the same module table.
     pub lazy_path_init_modules: Vec<(String, String)>,
 
     /// Issue #753: sanitized prefixes of modules whose init must NOT
@@ -1511,8 +1510,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     pub dynamic_import_path_to_prefix: std::collections::HashMap<String, String>,
     /// Next.js wall 54 (part 2): `(absolute_source_path, sanitized_prefix)` for
     /// every Deferred `.next/server/**` module — see [`CompileOptions`]. The
-    /// entry's executable or dylib initializer emits one
-    /// `js_register_path_init` per entry.
+    /// entry's executable or dylib initializer emits one module-table row per
+    /// entry (`js_register_path_module_table`).
     pub nextjs_path_init_modules: Vec<(String, String)>,
     /// See [`CompileOptions::lazy_path_init_modules`].
     pub lazy_path_init_modules: Vec<(String, String)>,
