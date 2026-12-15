@@ -195,6 +195,8 @@ impl<const GB: u32> ShapeSlab<GB> {
         word: LayoutWord,
         mut record: ShapeRecord,
     ) -> ShapeRecord {
+        #[cfg(test)]
+        WRITTEN_CALLS.with(|calls| calls.set(calls.get() + 1));
         record.proto_cell = self
             .protos
             .identity_slot_ensure(record.proto_id)
@@ -1118,4 +1120,17 @@ unsafe fn verify_plain_list(record: &ShapeRecord) {
         std::process::abort();
     }
     crate::object::canonical_keys::note_plain_list_verified();
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Records `ShapeSlab::written` derived on this thread (R-STATIC-BAND S4.4
+    /// tests: a copied row derives none).
+    static WRITTEN_CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// The records `ShapeSlab::written` derived on this thread so far.
+#[cfg(test)]
+pub(crate) fn written_calls() -> u32 {
+    WRITTEN_CALLS.with(|calls| calls.get())
 }

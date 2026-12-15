@@ -61,6 +61,18 @@ pub const fn attribute_word_summary(word: u64) -> u8 {
 /// The default [[Prototype]] identity (`shapes::PROTO_ID_DEFAULT`): answered
 /// from the realm, never a word a record carries.
 pub const PROTO_ID_DEFAULT: u64 = 0;
+/// The tag of a class prototype identity (`shapes::PROTO_ID_CLASS`): class
+/// `c`'s instances' prototype identity is `PROTO_ID_CLASS | c`.
+pub const PROTO_ID_CLASS: u64 = 1 << 62;
+/// The enumeration bit "some key is a canonical array index"
+/// (`key_attrs::ENUM_INDEX_KEY`).
+pub const ENUM_INDEX_KEY: u32 = 1 << 8;
+/// The enumeration bit "some own string key may be enumerable"
+/// (`key_attrs::ENUM_ANY`).
+pub const ENUM_ANY: u32 = 1 << 9;
+/// The enumeration bit "some key is a runtime-internal name"
+/// (`key_attrs::ENUM_INTERNAL_KEY`).
+pub const ENUM_INTERNAL_KEY: u32 = 1 << 10;
 /// The domain tag of a list folded as its trie node.
 pub const LIST_NODE_DOMAIN: u64 = 0x4c4e_4f44 << 32;
 

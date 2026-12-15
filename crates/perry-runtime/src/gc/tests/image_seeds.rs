@@ -1202,3 +1202,197 @@ fn a_snapshot_restore_refuses_an_adopted_band() {
     adopt_value_done();
     crate::object::canonical_keys::band::snapshot_reset_for_test();
 }
+
+/// The `{value, done}` image list's two trie nodes (ordinals 0, 1).
+fn value_done_nodes(
+    list: *mut ArrayHeader,
+    k: &[PerryLayoutKey],
+) -> [crate::codegen_abi::PerryTrieNodeImageV2; 2] {
+    use crate::codegen_abi::{PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE};
+    unsafe {
+        [
+            PerryTrieNodeImageV2 {
+                parent: SEED_IMAGE_NO_NODE,
+                len: 1,
+                edge_hash: (*k[0].atom).hash,
+                cell: list as *const u8,
+            },
+            PerryTrieNodeImageV2 {
+                parent: 0,
+                len: 2,
+                edge_hash: (*k[1].atom).hash,
+                cell: list as *const u8,
+            },
+        ]
+    }
+}
+
+/// The exact-facts key of a two-key, two-slot plain record on band node 2
+/// (the driver's fold, `perry_abi::facts`).
+fn value_done_facts() -> u64 {
+    use perry_abi::facts as f;
+    f::integrity_facts_key(
+        f::facts_finish(f::facts_fold_scalars(
+            f::list_identity(2, 0),
+            2,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )),
+        0,
+    )
+}
+
+/// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): a band descriptor row whose record
+/// facts the driver derived, born on the `{value, done}` image list by
+/// `birth_declared_row`: (born, records `ShapeSlab::written` derived during
+/// the birth, the verifier's verdict against the computed record).
+fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
+    use crate::codegen_abi::{PerryBandDescRowV1, ShapeId};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let rows = value_done_nodes(list, keys());
+    ck::reset_for_test();
+    let word = LayoutWord(fixture_word(0x3a7));
+    let id = ShapeId(word.0.wrapping_add(0x10000));
+    let facts = value_done_facts();
+    let row = PerryBandDescRowV1 {
+        desc: std::ptr::null(),
+        node: 2,
+        first_new: 0,
+        end_new: 0,
+        flags,
+        enum_bits: perry_abi::facts::ENUM_ANY,
+        _pad: 0,
+        facts,
+        // A bit no key of the list holds in this agent: birth drops it.
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+        proto_cell: std::ptr::null_mut(),
+    };
+    unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let keys =
+            ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        let before = shapes::shapes_store::written_calls();
+        shapes::DESC_ROW_SABOTAGE.with(|s| s.set(sabotage));
+        let born = shapes::birth_declared_row(
+            id,
+            word,
+            0,
+            keys.view(),
+            2,
+            2,
+            shapes::PROTO_ID_DEFAULT,
+            0,
+            &row,
+        );
+        shapes::DESC_ROW_SABOTAGE.with(|s| s.set(false));
+        let derived = shapes::shapes_store::written_calls() - before;
+        let differs = born
+            .then(|| shapes::born_declared_row_differs(word, facts))
+            .flatten();
+        (born, derived, differs)
+    }
+}
+
+const DESC_ROW_PLAIN: u32 =
+    crate::codegen_abi::DESC_ROW_RECORD | crate::codegen_abi::DESC_ROW_NO_FUNCTION_METHOD;
+
+/// R-STATIC-BAND S4.4: a descriptor row's record is copied from the row: no
+/// list derivation runs (`written` derives nothing), and it equals the record
+/// `install_declared_layout` computes, indexed under its facts key and in its
+/// list's family.
+#[test]
+fn a_desc_row_record_is_copied_not_derived() {
+    let (born, derived, differs) = born_desc_row(false, DESC_ROW_PLAIN);
+    assert!(born, "the row's record is born");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the copied record is the computed one");
+}
+
+/// Twin: a birth that loses the row's enumeration bits differs.
+#[test]
+fn sabotaged_desc_row_birth_dropping_enum_bits_differs_from_the_computed_record() {
+    let (born, _, differs) = born_desc_row(true, DESC_ROW_PLAIN);
+    assert!(born);
+    assert!(differs.is_some(), "the twin must go red");
+}
+
+/// R-PROTO-STATIC: a row naming a class prototype whose cell is not this
+/// agent's identity word of the descriptor's prototype is refused, with
+/// nothing published (the caller computes it).
+#[test]
+fn a_desc_row_whose_prototype_is_not_the_descriptors_is_refused() {
+    let (born, derived, _) =
+        born_desc_row(false, DESC_ROW_PLAIN | crate::codegen_abi::DESC_ROW_CLASS_PROTO);
+    assert!(!born, "the row is refused");
+    assert_eq!(derived, 0);
+}
+
+/// R-STATIC-BAND S4.4: an UNBANDED imaged row (past its node's band
+/// capacity) is skipped by `birth_seed_records` and born by
+/// `birth_unbanded_row`: the computed record, indexed by birth itself, with
+/// no list derivation.
+fn born_unbanded_row(sabotage: Option<shapes::SeedRecordSabotage>) -> (u32, bool, u32, Option<&'static str>) {
+    use crate::codegen_abi::{
+        PerrySeedImageEntryV2, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED, SEED_RECORD_UNBANDED,
+    };
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = value_done_nodes(list, k);
+    ck::reset_for_test();
+    let mut seed = Seed::new(0x3a8, b"value\0done\0");
+    let row = seed.row(Some(k), list);
+    let word = seed.word();
+    let entry = PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED | SEED_RECORD_UNBANDED,
+        facts: value_done_facts(),
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+    };
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let mut born = [0u64];
+        let banded = shapes::birth_seed_records(&[row], &[entry], &mut born, false);
+        let before = shapes::shapes_store::written_calls();
+        let unbanded = shapes::birth_unbanded_row(&row, &entry);
+        let derived = shapes::shapes_store::written_calls() - before;
+        (banded + born[0] as u32, unbanded, derived, shapes::born_seed_record_differs(&row, &entry, word))
+    };
+    match sabotage {
+        Some(which) => shapes::with_seed_record_sabotage(which, birth),
+        None => birth(),
+    }
+}
+
+#[test]
+fn an_unbanded_row_is_born_after_the_band_rows_as_the_computed_record() {
+    let (banded, unbanded, derived, differs) = born_unbanded_row(None);
+    assert_eq!(banded, 0, "birth_seed_records leaves an unbanded row");
+    assert!(unbanded, "birth_unbanded_row bears it");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the born record is the computed one, indexed, in its family");
+}
+
+/// Twin: an unbanded birth that skips the facts index differs.
+#[test]
+fn sabotaged_unbanded_birth_without_the_facts_index_differs() {
+    let (_, unbanded, _, differs) =
+        born_unbanded_row(Some(shapes::SeedRecordSabotage::SkipFactsIndex));
+    assert!(unbanded);
+    assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
+}
+

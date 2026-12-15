@@ -645,6 +645,7 @@ fn emit_image_descriptor(
             true,
             None,
             Vec::new(),
+            (0, 0, 0),
         );
     }
     llmod.insert_raw_global(mark, format!(
@@ -965,6 +966,7 @@ fn note_desc_band_row(
     carried: bool,
     proto: Option<(u64, bool)>,
     keys: Vec<(String, u64, u8, u32)>,
+    record: (u32, u64, u32),
 ) {
     if identity != 0
         || !carried
@@ -978,9 +980,10 @@ fn note_desc_band_row(
     {
         return;
     }
-    let row = proto.is_some_and(|(tag, class_family)| {
-        perry_abi::section_proto_link(tag as usize, class_family).is_some()
-    }) && image_keys != "null"
+    let link = proto
+        .and_then(|(tag, class_family)| perry_abi::section_proto_link(tag as usize, class_family));
+    let row = link.is_some()
+        && image_keys != "null"
         && !keys.is_empty()
         && keys.iter().all(|(atom, ..)| {
             atom.strip_prefix("perry_atom_").is_some_and(|hex| {
@@ -991,6 +994,13 @@ fn note_desc_band_row(
         symbol: desc_name.to_owned(),
         keys: if row { keys } else { Vec::new() },
         walked: !row,
+        slot_count: record.0,
+        rep: record.1,
+        class_proto: if row && link == Some(perry_abi::SectionProtoLink::Class) {
+            record.2
+        } else {
+            0
+        },
     });
 }
 
@@ -1099,6 +1109,7 @@ fn emit_desc(
         true,
         Some((proto as u64, class.0 != 0)),
         key_tuples,
+        (slot_count, 0, class.0),
     );
     llmod.insert_raw_global(mark, format!(
         "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 0, ptr inttoptr (i64 {} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 {}, i32 {}, ptr {methods}, i32 0, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",
@@ -1765,6 +1776,7 @@ fn emit_descriptor(
             layout_id != 0,
             proto.parse::<u64>().ok().map(|tag| (tag, false)),
             key_tuples,
+            (slot_count, rep, 0),
         );
         llmod.insert_raw_global(mark, format!(
             "@{desc_name} = global {DESC_TY} {{ i32 {family}, i16 0, i8 0, i8 0, i32 {slot_count}, i32 {}, i64 {}, ptr inttoptr (i64 {proto} to ptr), ptr @{keys_name}, i32 {count}, i32 {}, ptr @{index_name}, i32 0, i32 0, ptr null, i32 {identity}, i32 {}, ptr {image_keys}, {tail} }}, section \"{sect}\", align 8",

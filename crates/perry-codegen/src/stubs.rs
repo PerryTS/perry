@@ -486,6 +486,180 @@ fn seed_record_row(
     (facts_key, colour, store)
 }
 
+/// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): an index-key literal seed's list is
+/// imaged as a record when every key is a plain spelling or a canonical
+/// array index (`perry_abi::canonical_array_index_bytes`), at least one an
+/// index: its list facts are the plain ones plus the index-key enumeration
+/// bit (`perry_abi::SEED_RECORD_INDEX_KEYS`). Any other decoded name (an
+/// internal `_`/`#` name, a digit-led non-index) keeps the computed path.
+fn seed_keys_index_listed(names: &[&[u8]]) -> bool {
+    let mut index = false;
+    for name in names {
+        if perry_abi::canonical_array_index_bytes(name).is_some() {
+            index = true;
+        } else if !perry_abi::key_spelling_is_plain(name) {
+            return false;
+        }
+    }
+    index
+}
+
+/// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): a descriptor row's finished record
+/// facts, by the runtime's own rules, for its list born as band node `node`:
+/// `(flags, enum_bits, facts key, colour mask, colour store mask)` of
+/// `perry_abi::PerryBandDescRowV1`. The summary folds the keys' attribute
+/// words (`perry_abi::canonical_key_attribute_word`); the list facts are an
+/// image list's (immutable, dense, string keys) read key by key as the
+/// runtime's `ListFacts::of` reads them; the facts key folds generation 0, no
+/// hole, `Ordinary`, the section-position prototype (the default, or
+/// `PROTO_ID_CLASS | class id`), no integrity; the colour masks follow the
+/// runtime's `layout_probe::colour_masks` at each key's storage slot. `None`
+/// for a list holding an empty name or one the runtime decodes
+/// (`perry_abi::key_name_needs_decoding`): the runtime computes that record
+/// from its list, as before.
+pub(crate) fn desc_row_record(
+    row: &crate::layout_ordinals::DescBandRow,
+    node: u32,
+) -> Option<(u32, u32, u64, [u64; 2], [u64; 2])> {
+    use perry_abi::facts;
+    let names: Vec<Vec<u8>> = row
+        .keys
+        .iter()
+        .map(|(atom, ..)| {
+            let hex = atom.strip_prefix("perry_atom_").unwrap_or_default();
+            (0..hex.len() / 2)
+                .filter_map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok())
+                .collect()
+        })
+        .collect();
+    if names.is_empty()
+        || names.iter().any(|b| {
+            b.first()
+                .is_none_or(|&f| perry_abi::key_name_needs_decoding(f))
+        })
+    {
+        return None;
+    }
+    let summary_of = |entry: u8| {
+        facts::attribute_word_summary(perry_abi::canonical_key_attribute_word(0, entry, 0, None))
+    };
+    let mut word = 0;
+    for (_, _, attrs, _) in &row.keys {
+        word = perry_abi::canonical_key_attribute_word(word, *attrs, 0, None);
+    }
+    let summary = facts::attribute_word_summary(word);
+    // `ListFacts::of`: an entry is read under a non-zero summary; its
+    // enumeration bits under a non-enumerable or private summary.
+    let entry_of = |attrs: u8| if summary != 0 { attrs } else { 0 };
+    let enum_attrs = summary
+        & (summary_of(perry_abi::LAYOUT_KEY_NON_ENUMERABLE)
+            | summary_of(perry_abi::LAYOUT_KEY_PRIVATE))
+        != 0;
+    let mut enum_bits = 0;
+    let mut no_function_method = true;
+    let mut element_descriptors = false;
+    for ((_, _, attrs, _), name) in row.keys.iter().zip(&names) {
+        let entry = entry_of(*attrs);
+        let enum_entry = if enum_attrs { entry } else { 0 };
+        if enum_entry & (perry_abi::LAYOUT_KEY_NON_ENUMERABLE | perry_abi::LAYOUT_KEY_PRIVATE) == 0
+        {
+            enum_bits |= facts::ENUM_ANY;
+        }
+        no_function_method &= !perry_abi::FUNCTION_METHOD_KEYS.contains(&name.as_slice());
+        // No decoded name (above): an attributed `length` is the only element
+        // descriptor.
+        element_descriptors |= entry != 0 && name.as_slice() == b"length";
+    }
+    // `layout_probe::colour_masks`: an entry is read under an accessor,
+    // private or non-writable summary.
+    let colour_attrs = summary
+        & (summary_of(perry_abi::LAYOUT_KEY_ACCESSOR)
+            | summary_of(perry_abi::LAYOUT_KEY_PRIVATE)
+            | summary_of(perry_abi::LAYOUT_KEY_NON_WRITABLE))
+        != 0;
+    let mut colour = [0u64; 2];
+    let mut store = [0u64; 2];
+    for (s, ((_, _, attrs, storage), name)) in row.keys.iter().zip(&names).enumerate().take(256) {
+        let Some((bit, slot)) = std::str::from_utf8(name)
+            .ok()
+            .and_then(crate::layout_desc::colour_of)
+        else {
+            continue;
+        };
+        // A later position naming the same key owns the property.
+        if names[s + 1..].contains(name) {
+            continue;
+        }
+        let entry = if colour_attrs { *attrs } else { 0 };
+        let lane = if *storage < perry_abi::SHAPE_REP_SLOTS {
+            (row.rep >> (2 * storage)) & 3
+        } else {
+            0
+        };
+        let (read, write) = facts::colour_position(
+            bit,
+            slot,
+            *storage,
+            row.slot_count,
+            lane,
+            false,
+            entry
+                & (perry_abi::LAYOUT_KEY_ACCESSOR
+                    | perry_abi::LAYOUT_KEY_HAS_GET
+                    | perry_abi::LAYOUT_KEY_HAS_SET
+                    | perry_abi::LAYOUT_KEY_PRIVATE)
+                == 0,
+            entry & perry_abi::LAYOUT_KEY_NON_WRITABLE == 0,
+            true,
+        );
+        if read {
+            colour[(bit / 64) as usize] |= 1u64 << (bit % 64);
+        }
+        if write {
+            store[(bit / 64) as usize] |= 1u64 << (bit % 64);
+        }
+    }
+    let proto = if row.class_proto != 0 {
+        facts::PROTO_ID_CLASS | u64::from(row.class_proto)
+    } else {
+        facts::PROTO_ID_DEFAULT
+    };
+    let facts_key = facts::integrity_facts_key(
+        facts::facts_finish(facts::facts_fold_scalars(
+            facts::list_identity(node, 0),
+            row.keys.len() as u32,
+            row.slot_count,
+            0,
+            perry_abi::ShapeObjectKind::Ordinary.code(),
+            0,
+            proto,
+            summary,
+            row.rep,
+        )),
+        0,
+    );
+    let flag = |on: bool, bit: u32| if on { bit } else { 0 };
+    let flags = summary as u32
+        | perry_abi::DESC_ROW_RECORD
+        | flag(no_function_method, perry_abi::DESC_ROW_NO_FUNCTION_METHOD)
+        | flag(element_descriptors, perry_abi::DESC_ROW_ELEMENT_DESCRIPTORS)
+        | flag(row.class_proto != 0, perry_abi::DESC_ROW_CLASS_PROTO);
+    Some((flags, enum_bits, facts_key, colour, store))
+}
+
+/// R-STATIC-BAND S3/S4.4: one descriptor row as the band emits it: the
+/// descriptor symbol, its band node and new nodes (image ordinals), its
+/// finished record facts ([`desc_row_record`]) and its class id (0: the
+/// default prototype).
+struct DescBandEmit {
+    symbol: String,
+    node: u32,
+    first: u32,
+    end: u32,
+    record: Option<(u32, u32, u64, [u64; 2], [u64; 2])>,
+    class_proto: u32,
+}
+
 /// R-STATIC-BAND S1: the program's static band: the seed image's trie as
 /// the runtime stores it (`perry_abi::PerryBandNodeV1` rows, root first,
 /// image ordinal `i` as node `i + 1`, bucket links as birth chains them) and
@@ -506,7 +680,7 @@ fn emit_static_band(
     records: &[(u32, u64, u32)],
     seeds: usize,
     desc_nodes: u32,
-    desc_rows: &[(String, u32, u32, u32)],
+    desc_rows: &[DescBandEmit],
     complete: bool,
 ) {
     use perry_abi::facts::NO_NODE;
@@ -666,19 +840,61 @@ fn emit_static_band(
     // band node ids (image ordinal + 1). A descriptor is named weakly: a
     // descriptor whose object is not linked reads as null and the runtime
     // refuses the band.
-    const DESC_ROW_TY: &str = "{ ptr, i32, i32, i32, i32 }";
+    // S4.4 (R-RECORD-IMAGE): a row with its finished record facts; a class
+    // row's identity word is a link-time address in the program's static
+    // proto pages (R-PROTO-STATIC), one zero-filled page per
+    // `PROTO_WORD_PAGE_LEN` compiled class ids up to the largest row's.
+    const DESC_ROW_TY: &str =
+        "{ ptr, i32, i32, i32, i32, i32, i32, i64, [2 x i64], [2 x i64], ptr }";
+    const PROTO_PAGES: &str = "perry_program_proto_pages_data";
+    let page_len = perry_abi::PROTO_WORD_PAGE_LEN as u64;
+    let page_bytes = std::mem::size_of::<perry_abi::PerryProtoWordPageV1>() as u64;
+    let proto_pages = desc_rows
+        .iter()
+        .filter(|row| row.record.is_some() && row.class_proto != 0)
+        .map(|row| u64::from(row.class_proto) / page_len + 1)
+        .max()
+        .unwrap_or(0);
+    if proto_pages != 0 {
+        llmod.add_raw_global(format!(
+            "@{PROTO_PAGES} = internal global [{proto_pages} x [{page_bytes} x i8]] zeroinitializer, align 8"
+        ));
+        llmod.add_raw_global(format!(
+            "@{} = constant {{ i32, i32, ptr }} {{ i32 {proto_pages}, i32 0, ptr @{PROTO_PAGES} }}, align 8",
+            perry_abi::PROGRAM_PROTO_PAGES_SYMBOL
+        ));
+    }
     let mut declared: std::collections::BTreeSet<&str> = Default::default();
     let desc_items: Vec<String> = desc_rows
         .iter()
-        .map(|(symbol, node, first, end)| {
-            if declared.insert(symbol) {
-                llmod.add_raw_global(format!("@{symbol} = extern_weak global i8"));
+        .map(|row| {
+            if declared.insert(&row.symbol) {
+                llmod.add_raw_global(format!("@{} = extern_weak global i8", row.symbol));
             }
+            let (flags, enum_bits, facts, colour, store) =
+                row.record.unwrap_or((0, 0, 0, [0; 2], [0; 2]));
+            let cell = if row.record.is_some() && row.class_proto != 0 {
+                let id = u64::from(row.class_proto);
+                format!(
+                    "getelementptr (i8, ptr @{PROTO_PAGES}, i64 {})",
+                    id / page_len * page_bytes + id % page_len * 8
+                )
+            } else {
+                "null".to_owned()
+            };
             format!(
-                "{DESC_ROW_TY} {{ ptr @{symbol}, i32 {}, i32 {}, i32 {}, i32 0 }}",
-                node + 1,
-                first + 1,
-                end + 1
+                "{DESC_ROW_TY} {{ ptr @{}, i32 {}, i32 {}, i32 {}, i32 {}, i32 {}, i32 0, i64 {}, [2 x i64] [i64 {}, i64 {}], [2 x i64] [i64 {}, i64 {}], ptr {cell} }}",
+                row.symbol,
+                row.node + 1,
+                row.first + 1,
+                row.end + 1,
+                flags as i32,
+                enum_bits as i32,
+                facts as i64,
+                colour[0] as i64,
+                colour[1] as i64,
+                store[0] as i64,
+                store[1] as i64
             )
         })
         .collect();
@@ -842,6 +1058,7 @@ pub fn static_shape_seed_ll_with_plan(
         let mut seed_node = None;
         let mut image_list: Option<String> = None;
         let mut seed_record = None;
+        let mut seed_flags = 0;
         if image_keys {
             let names: Vec<&[u8]> = shape
                 .keys
@@ -942,8 +1159,22 @@ pub fn static_shape_seed_ll_with_plan(
                             // `seed_record_imageable`: a literal seed, which has its word.
                             let word = word.expect("an imageable record is a literal seed's");
                             band_records.push((parent, row.0, word));
-                            seed_record = Some(row);
+                        } else {
+                            // S4.4 (R-RECORD-IMAGE): past the band's capacity
+                            // the record is still the row's; birth indexes it.
+                            seed_flags |= perry_abi::SEED_RECORD_UNBANDED;
                         }
+                        seed_record = Some(row);
+                    } else if !plain
+                        && seed_record_imageable(shape)
+                        && shape.constfn.is_empty()
+                        && seed_keys_index_listed(&names)
+                    {
+                        // S4.4 (R-RECORD-IMAGE): an index-key literal; the
+                        // band holds no word of it.
+                        seed_flags |=
+                            perry_abi::SEED_RECORD_UNBANDED | perry_abi::SEED_RECORD_INDEX_KEYS;
+                        seed_record = Some(seed_record_row(shape, parent, &names));
                     }
                 }
             }
@@ -970,7 +1201,7 @@ pub fn static_shape_seed_ll_with_plan(
         let (node, mut flags) = seed_node.unwrap_or((perry_abi::SEED_IMAGE_NO_NODE, 0));
         let (facts, colour, store) = match seed_record {
             Some((facts, colour, store)) => {
-                flags |= perry_abi::SEED_RECORD_IMAGED;
+                flags |= perry_abi::SEED_RECORD_IMAGED | seed_flags;
                 (facts, colour, store)
             }
             None => (0, [0; 2], [0; 2]),
@@ -1081,7 +1312,7 @@ pub fn static_shape_seed_ll_with_plan(
             // the runtime's link hashes them), one row per descriptor. Only
             // the primary's adopted band carries them; every other agent
             // links them computed, as before.
-            let mut desc_band: Vec<(String, u32, u32, u32)> = Vec::new();
+            let mut desc_band: Vec<DescBandEmit> = Vec::new();
             let image_nodes = band_rows.len();
             let lays_rows = image_keys && !triple.contains("windows");
             // S4.1 (R-BAND-COMPLETE): the band is complete when no startup
@@ -1122,12 +1353,14 @@ pub fn static_shape_seed_ll_with_plan(
                                     (band_rows.len() - 1) as u32
                                 });
                     }
-                    desc_band.push((
-                        row.symbol.clone(),
-                        parent,
-                        first_new,
-                        band_rows.len() as u32,
-                    ));
+                    desc_band.push(DescBandEmit {
+                        symbol: row.symbol.clone(),
+                        node: parent,
+                        first: first_new,
+                        end: band_rows.len() as u32,
+                        record: desc_row_record(row, parent + 1),
+                        class_proto: row.class_proto,
+                    });
                 }
             }
             emit_static_band(
@@ -1791,6 +2024,9 @@ mod tests {
             symbol: "perry_layout_m_proto_image".to_owned(),
             keys: Vec::new(),
             walked: true,
+            slot_count: 0,
+            rep: 0,
+            class_proto: 0,
         }]);
         assert!(walked.ends_with("i32 0, i32 0 }, align 8"), "{walked}");
         assert!(
@@ -2094,6 +2330,78 @@ mod tests {
         let ll = startup_registration_ll("perry_register_x", Some("aarch64-unknown-linux-gnu"));
         assert!(ll.contains("section \".init_array\""), "{ll}");
         assert!(!ll.contains("@llvm.global_ctors"), "{ll}");
+    }
+
+    /// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): a plain literal past its node's
+    /// band capacity and an index-key literal are imaged records the band
+    /// holds no word of (UNBANDED; INDEX_KEYS for the index list); a list
+    /// with an internal or a digit-led non-index name keeps the computed
+    /// path.
+    #[test]
+    fn rows_past_the_band_and_index_key_rows_are_imaged_unbanded() {
+        let seed = |keys: &[u8], count: u32, live: u32| crate::BirthShape {
+            keys: keys.to_vec(),
+            key_count: count,
+            live,
+            proto: crate::BirthProto::Literal,
+            typed: None,
+            rep: 0,
+            constfn: Vec::new(),
+            private: Vec::new(),
+            brands: Vec::new(),
+            attrs: Vec::new(),
+        };
+        let seeds = [
+            (0x1000_0042, seed(b"u\0v\0", 2, 2)),
+            (0x1000_0043, seed(b"u\0v\0", 2, 3)),
+            (0x1000_0044, seed(b"u\0v\0", 2, 4)),
+            (0x1000_0045, seed(b"u\0v\0", 2, 5)),
+            (0x1000_0046, seed(b"57441\0x\0", 2, 2)),
+            (0x1000_0047, seed(b"1\0_q\0", 2, 2)),
+            (0x1000_0048, seed(b"01\0x\0", 2, 2)),
+        ];
+        let plan = crate::ProgramLayoutOrdinals::assign(
+            crate::layout_ordinals::native_inputs(),
+            seeds
+                .iter()
+                .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+        )
+        .expect("seed plan");
+        let ll = static_shape_seed_ll_with_plan(
+            &seeds,
+            &plan,
+            true,
+            Some("x86_64-unknown-linux-gnu"),
+            true,
+            None,
+            &[],
+            Some(false),
+        );
+        let entries = ll
+            .lines()
+            .find(|line| line.starts_with("@perry_seed_image_entries = "))
+            .unwrap_or_else(|| panic!("{ll}"));
+        let flags: Vec<u32> = entries
+            .split("{ i32, i32, i64, [2 x i64], [2 x i64] } { i32 ")
+            .skip(1)
+            .map(|rest| {
+                rest.split(", ")
+                    .nth(1)
+                    .unwrap()
+                    .trim_start_matches("i32 ")
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        use perry_abi::{
+            SEED_KEYS_PLAIN as P, SEED_RECORD_IMAGED as R, SEED_RECORD_INDEX_KEYS as I,
+            SEED_RECORD_UNBANDED as U,
+        };
+        assert_eq!(
+            flags,
+            [P | R, P | R, P | R, P | R | U, R | U | I, 0, 0],
+            "{entries}"
+        );
     }
 }
 
