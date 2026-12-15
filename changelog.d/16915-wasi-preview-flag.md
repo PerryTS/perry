@@ -4,7 +4,7 @@
 
 ### Deprecated
 
-- `--target wasip1` still works for one more release and prints one warning on stderr naming `--target wasi --wasi-preview 1`; with `--wasi-preview 2` it is refused. The triples `wasm32-wasip1` and `wasm32-wasip2` and the spelling `wasip2` keep working without a warning, and a triple that contradicts `--wasi-preview` is refused.
+- `--target wasip1` still works and goes away in the next release; it prints one warning on stderr naming `--target wasi --wasi-preview 1`; with `--wasi-preview 2` it is refused. The triples `wasm32-wasip1` and `wasm32-wasip2` and the spelling `wasip2` keep working without a warning, and a triple that contradicts `--wasi-preview` is refused.
 
 ### Fixed
 

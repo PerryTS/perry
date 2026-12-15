@@ -100,7 +100,7 @@ perry main.ts -o app
 | `--type-check` | Enable type checking via tsgo |
 | `--minify` | Minify and obfuscate output (`perry run web-legacy` enables it; no effect, with a warning, for `--target web`) |
 | `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](flags.md#precompressed-output)) |
-| `--wasi-preview <1|2>` | With `--target wasi`, the WASI preview to build: `2` (default) is a WASI 0.2 component, `1` a preview 1 core module. `--target wasip1` is a deprecated spelling of `--target wasi --wasi-preview 1` and warns; a target or triple that contradicts the flag, and any other target, is an error |
+| `--wasi-preview <1\|2>` | With `--target wasi`, the WASI preview to build: `2` (default) is a WASI 0.2 component, `1` a preview 1 core module. `--target wasip1` is a deprecated spelling of `--target wasi --wasi-preview 1` and warns; a target or triple that contradicts the flag, and any other target, is an error |
 | `--app-bundle-id <ID>` | Bundle ID (required for widget targets) |
 | `--bundle-extensions <DIR>` | Bundle TypeScript extensions from directory |
 

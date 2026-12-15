@@ -78,21 +78,39 @@ impl LockArgs {
     }
 }
 
+/// The archives of the target `--target` and `--wasi-preview` resolve to, which
+/// is what the build links; `collect` receives the resolved name, never the typed one.
+fn scan_archives(
+    args: &LockArgs,
+    format: crate::OutputFormat,
+    collect: impl FnOnce(
+        &std::path::Path,
+        Option<&std::path::Path>,
+        Option<&str>,
+        crate::OutputFormat,
+    ) -> Result<Vec<crate::commands::perry_lock::ArchiveEntry>>,
+) -> Result<Vec<crate::commands::perry_lock::ArchiveEntry>> {
+    let target = crate::commands::compile::resolve_wasi_target(
+        args.target.clone(),
+        args.wasi_preview.as_deref(),
+    )?;
+    collect(
+        &args.project_root,
+        args.input.as_deref(),
+        target.as_deref(),
+        format,
+    )
+}
+
 /// Entry point for `perry lock`. Discovers every prebuilt archive
 /// the project would consume at link time and runs the lock
 /// verify/write pass in the requested mode.
 pub fn run(args: LockArgs, format: crate::OutputFormat, _use_color: bool) -> Result<()> {
     let mode = args.mode();
-    let wasi = crate::commands::compile::resolve_wasi_target(
-        args.target.clone(),
-        args.wasi_preview.as_deref(),
-    )?;
-
-    let archives = crate::commands::compile::collect_native_archives_for_lock(
-        &args.project_root,
-        args.input.as_deref(),
-        wasi.as_deref(),
+    let archives = scan_archives(
+        &args,
         format,
+        crate::commands::compile::collect_native_archives_for_lock,
     )?;
 
     // Canonicalize project root so the lockfile lives next to
@@ -211,5 +229,60 @@ mod tests {
             frozen: false,
         };
         assert!(matches!(args.mode(), LockMode::Default));
+    }
+
+    fn args(target: Option<&str>, preview: Option<&str>) -> LockArgs {
+        LockArgs {
+            project_root: ".".into(),
+            input: None,
+            target: target.map(String::from),
+            wasi_preview: preview.map(String::from),
+            update: vec![],
+            update_all: false,
+            frozen: false,
+        }
+    }
+
+    fn scanned(target: Option<&str>, preview: Option<&str>) -> Result<Option<String>> {
+        let seen = std::cell::RefCell::new(None);
+        scan_archives(
+            &args(target, preview),
+            crate::OutputFormat::Text,
+            |_, _, t, _| {
+                *seen.borrow_mut() = Some(t.map(String::from));
+                Ok(vec![])
+            },
+        )?;
+        Ok(seen.into_inner().unwrap())
+    }
+
+    #[test]
+    fn the_scan_gets_the_resolved_target_not_the_typed_one() {
+        assert_eq!(
+            scanned(Some("wasi"), Some("1")).unwrap().as_deref(),
+            Some("wasip1")
+        );
+        assert_eq!(
+            scanned(Some("wasi"), None).unwrap().as_deref(),
+            Some("wasi")
+        );
+        assert_eq!(
+            scanned(Some("linux"), None).unwrap().as_deref(),
+            Some("linux")
+        );
+    }
+
+    #[test]
+    fn a_contradiction_is_refused_before_anything_is_scanned() {
+        let err = scan_archives(
+            &args(Some("wasm32-wasip1"), Some("2")),
+            crate::OutputFormat::Text,
+            |_, _, _, _| panic!("scanned"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("contradicts --wasi-preview 2"), "{err}");
+        let err = scanned(Some("linux"), Some("1")).unwrap_err().to_string();
+        assert!(err.contains("--wasi-preview"), "{err}");
     }
 }

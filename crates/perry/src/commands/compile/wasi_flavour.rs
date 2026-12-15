@@ -69,7 +69,7 @@ pub(crate) struct Resolved {
     pub(crate) warning: Option<&'static str>,
 }
 
-const WASIP1_WARNING: &str = "warning: `--target wasip1` is now `--target wasi --wasi-preview 1`; the old name still works and will be removed in a later release.";
+const WASIP1_WARNING: &str = "warning: `--target wasip1` is now `--target wasi --wasi-preview 1`; the old name still works and goes away in the next release.";
 
 /// Fold the WASI target spellings and `--wasi-preview` into the two driver
 /// names, in one place. `wasi` is WASI 0.2 unless `--wasi-preview 1` selects

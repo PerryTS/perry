@@ -19,8 +19,7 @@ and then failed because `wasi:cli/exit@0.2.12`'s `exit-with-code` was missing.
 | 0.2 (Preview 2) | `wasi` (`--wasi-preview 2`, the default) | `wasip2`, `wasm32-wasip2` | Command component | `wasmtime run -W exceptions=y app.wasm` |
 | 0.3 (Preview 3) | none yet | `wasip3` and `wasm32-wasip3` fail with an error | | |
 
-`wasm32-wasip1` and `wasm32-wasip2` are the triples wasi-sdk and Rust use. The
-`--wasi-preview` picks the preview for `--target wasi`; a name or triple that
+`wasm32-wasip1` and `wasm32-wasip2` are the triples wasi-sdk and Rust use. `--wasi-preview` picks the preview for `--target wasi`; a name or triple that
 contradicts it is an error, and every spelling in a row builds the same output. Wasmtime
 48 enables exception handling by default, so `-W exceptions=y` only matters for
 older hosts and is harmless on newer ones.
