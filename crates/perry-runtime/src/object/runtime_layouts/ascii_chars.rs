@@ -151,6 +151,23 @@ mod ascii_char_images {
     ascii_image!(I7D, "\u{7d}", "7d");
     ascii_image!(I7E, "\u{7e}", "7e");
     ascii_image!(I7F, "\u{7f}", "7f");
+
+    // The empty string: the program literal `""` folds with it as well, so a
+    // key `""` has one atom like every other spelling (`empty_string_atom`).
+    #[used(linker)]
+    #[linkage = "weak_odr"]
+    #[unsafe(export_name = "perry_image_literal_0_")]
+    #[cfg_attr(
+        target_vendor = "apple",
+        unsafe(link_section = "__TEXT,__perry_strings")
+    )]
+    #[cfg_attr(target_os = "windows", unsafe(link_section = ".perrystr$m"))]
+    #[cfg_attr(
+        not(any(target_vendor = "apple", target_os = "windows", target_family = "wasm")),
+        unsafe(link_section = "perry_strings")
+    )]
+    static IEMPTY: ImageString<1> = image_bytes(b"\0");
+    wasm_string_image!(IEMPTY);
 }
 
 /// The leading words of an image string: its GC header, then the string.
@@ -417,6 +434,16 @@ unsafe extern "C" {
     safe static ASCII_IMAGE_7E: ImageHead;
     #[link_name = "perry_image_literal_0_7f"]
     safe static ASCII_IMAGE_7F: ImageHead;
+    #[link_name = "perry_image_literal_0_"]
+    safe static EMPTY_IMAGE: ImageHead;
+}
+
+/// The image string of the empty text: this agent's atom of `""`, seeded at
+/// the table's birth beside the one-character strings. The program literal
+/// `""` is the same object (same symbol), so a key `""` reaches one atom from
+/// a literal, an SSO immediate or any computed empty string.
+pub(crate) fn empty_string_atom() -> *const StringHeader {
+    &raw const EMPTY_IMAGE.string
 }
 
 /// `PERRY_ASCII_CHARS[b]`: the image string of the one-character text `b`.

@@ -63,12 +63,10 @@ pub extern "C" fn js_array_set_string_key(
         );
         return arr;
     }
-    // Read the key as a Rust &str via the standard StringHeader layout.
+    // Read the key as a Rust &str via the standard StringHeader layout. The
+    // empty key is no index: it is a named property like any other.
     let key_str = unsafe {
         let len = (*key).byte_len as usize;
-        if len == 0 {
-            return arr;
-        }
         let data = (key as *const u8).add(std::mem::size_of::<crate::StringHeader>());
         let bytes = std::slice::from_raw_parts(data, len);
         match std::str::from_utf8(bytes) {
