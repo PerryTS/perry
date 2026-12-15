@@ -41,6 +41,7 @@ await run("read()", "utf8", euro, { read: true });
 await run("read() truncated", "utf8", [[0x61, 0xe2, 0x82]], { read: true });
 await run("read(1)", "utf8", euro, { read: true, size: 1 });
 await run("read(1) buffered", "utf8", [[0x61, 0xe2, 0x82, 0xac, 0x62]], { read: true, size: 1 });
+await run("read(2) buffered", "utf8", [[0x61, 0xe2, 0x82, 0xac, 0x62]], { read: true, size: 2 });
 await run("read(1) truncated", "utf8", [[0x61, 0xe2, 0x82]], { read: true, size: 1 });
 
 // EOF arrives while the socket is paused inside a character.

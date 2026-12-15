@@ -374,18 +374,19 @@ pub(crate) fn read(handle: Handle, size: Option<usize>) -> f64 {
         };
         let mut bytes: Vec<u8> = im.body.drain(..n).collect();
         if let Some(encoding) = im.encoding.as_deref() {
-            // `null` means an empty buffer: a size that stops inside a
-            // character reads on to the end of it.
+            // A size that stops inside a character reads on to the end of it:
+            // `null` means an empty buffer.
+            let mut text = Vec::new();
             while !bytes.is_empty() {
                 let end = im.read.eof_seen && im.body.is_empty();
                 let pending = &mut im.decoder_pending;
-                let ready = crate::client_surface::take_decodable(pending, &bytes, encoding, end);
-                if !ready.is_empty() {
-                    bytes = ready.into_owned();
-                    break;
-                }
-                bytes = im.body.drain(..im.body.len().min(1)).collect();
+                text.extend_from_slice(&crate::client_surface::take_decodable(
+                    pending, &bytes, encoding, end,
+                ));
+                let more = usize::from(!pending.is_empty()).min(im.body.len());
+                bytes = im.body.drain(..more).collect();
             }
+            bytes = text;
         }
         let finished = im.body.is_empty() && im.read.eof_seen && !im.read.ended;
         Some((bytes, im.encoding.clone(), finished))
