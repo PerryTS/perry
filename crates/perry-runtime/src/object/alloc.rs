@@ -39,9 +39,11 @@ fn remember_class_keys(class_id: u32, field_count: u32, keys: crate::object::Obj
 /// weakening this table safe rather than merely possible.
 ///
 /// The table is this agent's, so every address in it belongs to this agent's
-/// heap: an address the header probe cannot attribute has been recycled, not
-/// borrowed from another thread, and is dropped — the same `None` arm the
-/// canonical trie uses (`canonical_keys::canonical_address_is_recycled`).
+/// heap: an address that holds no tracked cell has been recycled, not
+/// borrowed from another thread, and is dropped. An address the host's
+/// post-trace query does not attribute is kept: the refusal proves nothing.
+/// The same arms as the canonical trie
+/// (`canonical_keys::canonical_address_is_recycled`).
 #[cold]
 pub(crate) fn prune_dead_class_keys_entries(is_dead_owner: &dyn Fn(usize) -> bool) {
     let st = crate::state::state();
@@ -58,12 +60,17 @@ pub(crate) fn prune_dead_class_keys_entries(is_dead_owner: &dyn Fn(usize) -> boo
         // whatever `is_dead_owner` says about the new occupant.
         // SAFETY: a read-only tracked-header probe.
         unsafe {
-            match crate::value::addr_class::try_read_tracked_gc_header(addr) {
-                Some(gc) => {
+            use crate::value::addr_class::TrackedProbe;
+            match crate::value::addr_class::probe_tracked_gc_header(addr) {
+                TrackedProbe::Live(gc) => {
                     let ty = (*gc.as_ptr()).obj_type;
                     crate::gc_type_is_array!(ty) || ty == crate::gc::GC_TYPE_LAZY_ARRAY
                 }
-                None => false,
+                TrackedProbe::Dead => false,
+                TrackedProbe::Unknown => {
+                    crate::value::addr_class::debug_assert_unknown_is_immortal(addr);
+                    true
+                }
             }
         }
     });

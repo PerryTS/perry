@@ -506,6 +506,13 @@ pub extern "C" fn perry_host_symbol_is_persistent_v1(bits: u64) -> i32 {
 #[path = "symbol/host_persistent_tests.rs"]
 mod host_persistent_tests;
 
+/// Does the raw word `addr` lie on a handed-out cell of the leaked symbol
+/// space (well-known and persistent runtime symbols)? Reads no memory.
+#[inline]
+pub(crate) fn is_permanent_symbol_space(addr: usize) -> bool {
+    space::holds(addr)
+}
+
 /// Could the raw word `ptr` be a symbol cell of the realm image? Its header
 /// and a whole symbol payload lie inside the image section, aligned: bounds
 /// only, no read.
