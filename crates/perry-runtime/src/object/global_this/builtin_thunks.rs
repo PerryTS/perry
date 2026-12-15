@@ -313,11 +313,12 @@ pub(crate) extern "C" fn math_hypot_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    let mut result = 0.0;
-    for value in global_this_rest_array_values(rest) {
-        result = crate::math::js_math_hypot(result, math_number_arg(value).abs());
-    }
-    result
+    // ToNumber every argument in order, then V8's algorithm over all of them.
+    let values: Vec<f64> = global_this_rest_array_values(rest)
+        .into_iter()
+        .map(math_number_arg)
+        .collect();
+    perry_math::hypot_n(&values)
 }
 
 // #2905: thunks for the standard global helper functions. Each coerces its

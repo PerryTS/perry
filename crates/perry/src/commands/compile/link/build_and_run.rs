@@ -914,7 +914,13 @@ pub(crate) fn build_and_run_link(
         // and we also link perry-runtime directly for symbols DCE'd from stdlib.
         // macOS Mach-O uses first-definition-wins natively; ELF linkers need this flag.
         cmd.arg("-Wl,--allow-multiple-definition")
+            // perry-runtime defines the C math names on glibc (perry-math
+            // `c-abi`): libm.so stays NEEDED only if a user or native object
+            // still calls a libm function perry does not provide. Ubuntu's gcc
+            // links as needed by default, Fedora's and Arch's do not.
+            .arg("-Wl,--push-state,--as-needed")
             .arg("-lm")
+            .arg("-Wl,--pop-state")
             .arg("-lpthread")
             .arg("-ldl");
         // No -lssl/-lcrypto: perry-stdlib bundles its own OpenSSL
