@@ -18,8 +18,6 @@ pub mod calendar;
 pub mod camera;
 pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
-pub mod chart;
-#[cfg(not(target_os = "tvos"))]
 pub mod combobox;
 #[cfg(not(target_os = "tvos"))]
 pub mod date_picker;
@@ -32,11 +30,8 @@ pub mod image;
 #[cfg(not(target_os = "tvos"))]
 pub mod image_gallery;
 pub mod lazyvstack;
-pub mod map_view;
 pub mod navstack;
 pub mod padding;
-#[cfg(not(target_os = "tvos"))]
-pub mod pdf_view;
 #[cfg_attr(target_os = "visionos", path = "visionos/picker.rs")]
 pub mod picker;
 pub mod progressview;
@@ -64,8 +59,6 @@ pub mod toggle;
 #[cfg(not(target_os = "tvos"))]
 pub mod tree_view;
 pub mod vstack;
-#[cfg(not(target_os = "tvos"))]
-pub mod webview;
 #[cfg(not(target_os = "tvos"))]
 pub mod wheel_picker;
 pub mod window;
@@ -968,7 +961,6 @@ pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
         image_gallery::scan_image_gallery_gc_roots(visitor);
         rich_text::scan_rich_text_gc_roots(visitor);
         tree_view::scan_tree_view_gc_roots(visitor);
-        webview::scan_webview_gc_roots(visitor);
         wheel_picker::scan_wheel_picker_gc_roots(visitor);
     }
 }

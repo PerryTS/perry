@@ -39,5 +39,4 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::widgets::toggle::scan_macos_toggle_gc_roots(visitor);
     crate::widgets::toolbar::scan_macos_toolbar_gc_roots(visitor);
     crate::widgets::tree_view::scan_macos_tree_view_gc_roots(visitor);
-    crate::widgets::webview::scan_macos_webview_gc_roots(visitor);
 }

@@ -27,4 +27,7 @@ pub mod uikit;
 #[cfg(any(target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
 mod unsupported;
 
+#[cfg(not(target_os = "watchos"))]
+pub mod widgets;
+
 pub use gc::ensure_gc_scanner_registered;

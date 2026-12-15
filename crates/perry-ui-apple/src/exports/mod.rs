@@ -21,8 +21,6 @@ mod pickers;
 mod rich_content;
 mod system;
 mod text;
-#[cfg(not(target_os = "tvos"))]
-mod webview;
 mod widget;
 mod windows;
 
@@ -44,8 +42,6 @@ pub use pickers::*;
 pub use rich_content::*;
 pub use system::*;
 pub use text::*;
-#[cfg(not(target_os = "tvos"))]
-pub use webview::*;
 pub use widget::*;
 pub use windows::*;
 

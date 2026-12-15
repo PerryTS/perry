@@ -1,34 +1,33 @@
-//! iOS PDF viewer — `PDFView` from PDFKit (issue #516 / iOS parity).
-//! Mirrors the macOS impl. PDFKit linked from
-//! `crates/perry/src/commands/compile/link.rs`.
+//! PDF viewer: `PDFView` from PDFKit, reached by class name so that this crate
+//! does not link the framework. The program does.
 
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
-use objc2_ui_kit::UIView;
 
+use super::NativeView;
 use perry_ffi::copy_string_from_raw as str_from_header;
 
+/// `kPDFDisplaySinglePageContinuous`.
+const SINGLE_PAGE_CONTINUOUS: isize = 1;
+
+/// Returns 0 if PDFKit is not loaded.
 pub fn create(width: f64, height: f64) -> i64 {
     unsafe {
         let Some(cls) = AnyClass::get(c"PDFView") else {
             return 0;
         };
         let alloc: *mut AnyObject = msg_send![cls, alloc];
-        let frame = objc2_core_foundation::CGRect::new(
-            objc2_core_foundation::CGPoint::new(0.0, 0.0),
-            objc2_core_foundation::CGSize::new(width.max(40.0), height.max(40.0)),
-        );
+        let frame = super::frame(width.max(40.0), height.max(40.0));
         let raw: *mut AnyObject = msg_send![alloc, initWithFrame: frame];
         let view: Retained<AnyObject> = match Retained::from_raw(raw) {
             Some(r) => r,
             None => return 0,
         };
-        let _: () = msg_send![&*view, setDisplayMode: 1u64];
+        let _: () = msg_send![&*view, setDisplayMode: SINGLE_PAGE_CONTINUOUS];
         let _: () = msg_send![&*view, setAutoScales: true];
-        let nsview: Retained<UIView> = Retained::cast_unchecked(view);
-        super::register_widget(nsview)
+        super::register_widget(Retained::cast_unchecked::<NativeView>(view))
     }
 }
 
@@ -76,6 +75,7 @@ pub fn get_page_count(handle: i64) -> i64 {
     }
 }
 
+/// Jump to a 0-based page. An index out of range does nothing.
 pub fn go_to_page(handle: i64, page_index: i64) {
     if page_index < 0 {
         return;
@@ -100,6 +100,7 @@ pub fn go_to_page(handle: i64, page_index: i64) {
     }
 }
 
+/// The 0-based index of the page on screen, -1 without a document.
 pub fn get_current_page(handle: i64) -> i64 {
     let Some(view) = super::get_widget(handle) else {
         return -1;

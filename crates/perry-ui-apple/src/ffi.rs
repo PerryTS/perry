@@ -4,7 +4,7 @@ use std::ffi::c_void;
 
 unsafe extern "C" {
     pub(crate) fn js_nanbox_get_pointer(value: f64) -> i64;
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+    #[cfg(not(target_os = "tvos"))]
     fn js_nanbox_string(ptr: i64) -> f64;
     #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
     pub(crate) fn js_get_string_pointer_unified(value: f64) -> i64;
@@ -35,7 +35,7 @@ pub(crate) fn runtime_string(s: &str) -> i64 {
 }
 
 /// A runtime string as a JS value.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "watchos"))]
+#[cfg(not(target_os = "tvos"))]
 pub(crate) fn js_string(s: &str) -> f64 {
     unsafe { js_nanbox_string(runtime_string(s)) }
 }
