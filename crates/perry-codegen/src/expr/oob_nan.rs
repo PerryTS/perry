@@ -23,7 +23,7 @@ use super::ta_element_read::{self, Want};
 use super::FnCtx;
 use crate::types::{DOUBLE, I1, I64};
 use anyhow::{anyhow, Result};
-use perry_hir::{BinaryOp, Expr};
+use perry_hir::{BinaryOp, Expr, LogicalOp};
 
 /// The receiver and key of an element read.
 fn element_read(e: &Expr) -> Option<(&Expr, &Expr)> {
@@ -37,6 +37,41 @@ fn element_read(e: &Expr) -> Option<(&Expr, &Expr)> {
     }
 }
 
+/// `Sequence([check(id), inner])`: a read of a module binding that may run
+/// in its temporal dead zone (`perry_hir::tdz_check`). The check runs first
+/// and throws there; otherwise the value is `inner`'s.
+fn tdz_guarded(e: &Expr) -> Option<(&Expr, &Expr)> {
+    let Expr::Sequence(parts) = e else {
+        return None;
+    };
+    let [check @ Expr::Call { callee, args, .. }, inner] = parts.as_slice() else {
+        return None;
+    };
+    (matches!(callee.as_ref(), Expr::ExternFuncRef { name, .. } if name == perry_hir::tdz_check::TDZ_CHECK)
+        && matches!(args.first(), Some(Expr::LocalGet(_))))
+    .then_some((check, inner))
+}
+
+/// An element read, seen through the TDZ checks around it or around its
+/// receiver binding: the checks (in evaluation order), the receiver and the
+/// key. Lowering runs the checks before the read, which is the order the
+/// unwrapped tree evaluates in: the receiver's check precedes the key.
+fn read_parts(e: &Expr) -> Option<([Option<&Expr>; 2], &Expr, &Expr)> {
+    let (outer, e) = match tdz_guarded(e) {
+        Some((check, inner)) => (Some(check), inner),
+        None => (None, e),
+    };
+    let (object, index) = element_read(e)?;
+    match tdz_guarded(object) {
+        Some((check, binding @ Expr::LocalGet(_))) => Some(([outer, Some(check)], binding, index)),
+        _ => Some(([outer, None], object, index)),
+    }
+}
+
+fn is_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    read_parts(e).is_some_and(|(_, object, index)| ta_element_read::applies(ctx, object, index))
+}
+
 /// An operand of an R-OOB-NAN consumer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
@@ -44,11 +79,31 @@ enum Side {
     Read,
     /// A value that is a canonical Number on every path (never a NaN box).
     Number,
+    /// `read || b` with `b` a Number that evaluating early cannot observe
+    /// (a literal or a local): `read` when truthy, else `b`.
+    OrRead,
+}
+
+/// A Number operand whose evaluation has no effect: a literal, or a local
+/// that is a canonical Number.
+fn pure_number(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    matches!(e, Expr::Number(_) | Expr::Integer(_) | Expr::LocalGet(_)) && side(ctx, e) == Some(Side::Number)
 }
 
 fn side(ctx: &FnCtx<'_>, e: &Expr) -> Option<Side> {
-    if element_read(e).is_some_and(|(object, index)| ta_element_read::applies(ctx, object, index)) {
+    if is_read(ctx, e) {
         return Some(Side::Read);
+    }
+    if let Expr::Logical {
+        op: LogicalOp::Or,
+        left,
+        right,
+        ..
+    } = e
+    {
+        if is_read(ctx, left) && pure_number(ctx, right) {
+            return Some(Side::OrRead);
+        }
     }
     (crate::type_analysis::is_numeric_expr(ctx, e)
         && !crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback(ctx, e)
@@ -59,7 +114,7 @@ fn side(ctx: &FnCtx<'_>, e: &Expr) -> Option<Side> {
 /// Both operands qualify and at least one is an element read.
 fn sides(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<[Side; 2]> {
     let (l, r) = (side(ctx, left)?, side(ctx, right)?);
-    (l == Side::Read || r == Side::Read).then_some([l, r])
+    (l != Side::Number || r != Side::Number).then_some([l, r])
 }
 
 /// Lower one operand: its JS value (rooted by the caller's group) and its
@@ -67,7 +122,10 @@ fn sides(ctx: &FnCtx<'_>, left: &Expr, right: &Expr) -> Option<[Side; 2]> {
 fn lower_side(ctx: &mut FnCtx<'_>, e: &Expr, side: Side) -> Result<(String, (String, String))> {
     match side {
         Side::Read => {
-            let (object, index) = element_read(e).expect("Side::Read is an element read");
+            let (checks, object, index) = read_parts(e).expect("Side::Read is an element read");
+            for check in checks.into_iter().flatten() {
+                super::lower_expr(ctx, check)?;
+            }
             let read = ta_element_read::try_lower_want(ctx, object, index, Want::NumberRead)?
                 .ok_or_else(|| anyhow!("R-OOB-NAN: element read declined after applies()"))?;
             Ok((read.raw, (read.num, read.exotic)))
@@ -75,6 +133,39 @@ fn lower_side(ctx: &mut FnCtx<'_>, e: &Expr, side: Side) -> Result<(String, (Str
         Side::Number => {
             let v = super::lower_expr(ctx, e)?;
             Ok((v.clone(), (v, "false".to_owned())))
+        }
+        Side::OrRead => {
+            let Expr::Logical { left, right, .. } = e else {
+                unreachable!("Side::OrRead is a Logical");
+            };
+            let (raw, (num, exotic)) = lower_side(ctx, left, Side::Read)?;
+            let b = super::lower_expr(ctx, right)?;
+            // A Number is truthy unless 0 or NaN (`undefined` read as NaN).
+            let truthy_num = ctx.block().fcmp("one", &num, "0.0");
+            let truthy = if exotic == "false" {
+                truthy_num
+            } else {
+                let hot_end = ctx.block().label.clone();
+                let cold_b = ctx.new_block("oobnan.or.cold");
+                let join_b = ctx.new_block("oobnan.or.join");
+                let (cold_l, join_l) = (ctx.block_label(cold_b), ctx.block_label(join_b));
+                ctx.block().cond_br(&exotic, &cold_l, &join_l);
+                ctx.current_block = cold_b;
+                let t = ctx.block().call(crate::types::I32, "js_is_truthy", &[(DOUBLE, &raw)]);
+                let truthy_raw = ctx.block().icmp_ne(crate::types::I32, &t, "0");
+                let cold_end = ctx.block().label.clone();
+                ctx.block().br(&join_l);
+                ctx.current_block = join_b;
+                ctx.block().phi(I1, &[(&truthy_num, &hot_end), (&truthy_raw, &cold_end)])
+            };
+            let num = ctx.block().select(I1, &truthy, DOUBLE, &num, &b);
+            let raw = ctx.block().select(I1, &truthy, DOUBLE, &raw, &b);
+            let exotic = if exotic == "false" {
+                exotic
+            } else {
+                ctx.block().and(I1, &exotic, &truthy)
+            };
+            Ok((raw, (num, exotic)))
         }
     }
 }
