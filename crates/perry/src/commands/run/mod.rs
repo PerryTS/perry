@@ -145,8 +145,8 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     let (target, device_udid) = resolve_target(platform, &args)?;
 
     let web_runtime = target.as_deref() == Some(web_runtime::TARGET);
-    if web_runtime && args.remote {
-        bail!("web-runtime builds locally only; drop --remote");
+    if web_runtime {
+        web_runtime::check_args(&args)?;
     }
 
     // 3. Decide local vs remote compilation

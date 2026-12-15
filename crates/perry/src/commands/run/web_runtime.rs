@@ -12,6 +12,17 @@ use crate::OutputFormat;
 /// The `--target` name `perry run web-runtime` compiles for.
 pub(super) const TARGET: &str = "web-runtime";
 
+/// A page is built locally and has no command line to receive arguments.
+pub(super) fn check_args(args: &super::RunArgs) -> Result<()> {
+    if args.remote {
+        anyhow::bail!("web-runtime builds locally only; drop --remote");
+    }
+    if !args.program_args.is_empty() {
+        anyhow::bail!("a web-runtime page has no command line; drop the arguments after `--`");
+    }
+    Ok(())
+}
+
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// Whether to open a browser: not on request, not for machine-readable output,
@@ -133,6 +144,27 @@ mod tests {
         assert_eq!(target("web").as_deref(), Some("web"));
         assert_eq!(target("web-runtime").as_deref(), Some(TARGET));
         assert_eq!(target("Web-Runtime").as_deref(), Some(TARGET));
+    }
+
+    #[test]
+    fn a_page_takes_no_remote_build_and_no_program_arguments() {
+        assert!(check_args(&args()).is_ok());
+        let remote = super::super::RunArgs {
+            remote: true,
+            ..args()
+        };
+        assert!(check_args(&remote)
+            .unwrap_err()
+            .to_string()
+            .contains("--remote"));
+        let with_args = super::super::RunArgs {
+            program_args: vec!["--flag".into()],
+            ..args()
+        };
+        assert!(check_args(&with_args)
+            .unwrap_err()
+            .to_string()
+            .contains("no command line"));
     }
 
     #[test]

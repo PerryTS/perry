@@ -216,7 +216,7 @@ or a Linux session has neither `DISPLAY` nor `WAYLAND_DISPLAY`. With `--format j
 the command prints the compile record, then one line
 `{"target":"web-runtime","url":"http://127.0.0.1:PORT/","directory":"..."}` and keeps
 serving; a script reads that line, drives the URL, then sends SIGINT. `--remote` is
-refused: the page is always built locally.
+refused: the page is always built locally. Arguments after `--` are refused too: a page has no command line.
 
 ### Precompressed output
 
