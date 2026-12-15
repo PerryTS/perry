@@ -42,6 +42,7 @@ static OPS: NativeOps = NativeOps {
     closure_ptr: nanboxed_closure_ptr,
     child_handle: nanboxed_child_handle,
     defer_foreach: None,
+    observe_textfield: None,
     textfield: TextfieldSync {
         suppress: false,
         after_callbacks: false,

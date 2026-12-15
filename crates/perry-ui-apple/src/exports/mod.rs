@@ -4,7 +4,6 @@
 //! tvOS lacks it. The backend exports the rest, and the stubs tvOS needs.
 
 mod app;
-mod bindings;
 mod containers;
 mod content;
 mod dialogs;
@@ -24,7 +23,6 @@ mod widget;
 mod windows;
 
 pub use app::*;
-pub use bindings::*;
 pub use containers::*;
 pub use content::*;
 pub use dialogs::*;
@@ -48,8 +46,8 @@ use crate::input::{menu, pointer};
 #[cfg(not(target_os = "tvos"))]
 use crate::system::clipboard;
 use crate::system::{background, file_dialog, location, websocket};
+use crate::uikit as widgets;
 #[cfg(not(target_os = "tvos"))]
 use crate::uikit::camera;
 #[cfg(target_os = "tvos")]
 use crate::unsupported::clipboard;
-use crate::{state, uikit as widgets};

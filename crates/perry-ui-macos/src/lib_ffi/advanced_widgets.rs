@@ -453,9 +453,3 @@ pub extern "C" fn perry_ui_widget_animate_position(
 ) {
     widgets::animate_position(handle, dx, dy, duration_secs);
 }
-
-/// Register an onChange callback for a state cell.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_state_on_change(state_handle: i64, callback: f64) {
-    state::state_on_change(state_handle, callback);
-}

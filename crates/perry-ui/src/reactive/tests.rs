@@ -37,6 +37,7 @@ const fn fake(textfield: TextfieldSync, defer_foreach: Option<fn() -> bool>) -> 
         closure_ptr: nanboxed_closure_ptr,
         child_handle: nanboxed_child_handle,
         defer_foreach,
+        observe_textfield: None,
         textfield,
     }
 }
@@ -207,6 +208,11 @@ fn suppressed_textfield_is_not_written_back() {
     setup(&SUPPRESSING);
     let s = state_create(0.0);
     let binding = bind_textfield(s, 50);
+    assert_eq!(
+        take_log(),
+        ["field 50 0"],
+        "a bound field shows the state's value"
+    );
     assert!(textfield_binding(50).is_some_and(|b| Rc::ptr_eq(&b, &binding)));
     binding.suppress.set(true);
     state_set(s, 1.0);

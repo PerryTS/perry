@@ -589,6 +589,17 @@ pub mod drift {
                 sources.push(entry.path());
             }
         }
+        let calls_macro = |source: &PathBuf| {
+            let state = if source.is_dir() {
+                &source.join("state.rs")
+            } else {
+                source
+            };
+            fs::read_to_string(state).is_ok_and(|s| s.contains("export_state_bindings!"))
+        };
+        if sources.iter().any(calls_macro) {
+            sources.push(workspace_root.join("crates/perry-ui/src/reactive/exports.rs"));
+        }
         sources
     }
 
