@@ -2077,6 +2077,10 @@ fn facts_rep(r: perry_wpfacts::Rep) -> perry_codegen::FactsRep {
             at_rest: a.at_rest
                 || (a.elem == ElemRep::I32
                     && std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("restrep")),
+            // Negative control `noptr` (R-NOPTR-ELEM): every Array is claimed
+            // to hold no pointer element, so the check mode witness fires on
+            // an Array that holds an object.
+            noptr: a.noptr || std::env::var("PERRY_FACTS_SABOTAGE").as_deref() == Ok("noptr"),
         }),
         // A record's lanes reach codegen apart from this rep (`record_locals`,
         // `record_layouts`, the signatures' record slots); here it is Boxed.
