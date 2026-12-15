@@ -287,6 +287,7 @@ pub(crate) struct GcCollectOutcome {
 pub(super) struct CopiedMinorFastPathOutcome {
     pub(super) freed_bytes: u64,
     pub(super) malloc_swept: bool,
+    pub(super) counts: super::telemetry::CollectionCounts,
 }
 
 impl GcCollectOutcome {

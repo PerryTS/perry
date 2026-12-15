@@ -177,6 +177,11 @@ pub(super) struct SweepTraceStats {
     /// `arena::arena_live_from_space_bytes` for why the block high-water is the
     /// wrong quantity to subtract.
     pub(super) arena_live_from_space_bytes: u64,
+    /// GCCOUNT1: objects this sweep reclaimed one by one (arena walk and
+    /// malloc walk). Objects in wholly dead blocks reclaimed unwalked are not
+    /// visited; their bytes are `dead_block_bytes`.
+    pub(super) dead_objects: u64,
+    pub(super) dead_block_bytes: u64,
 }
 
 pub(super) fn evacuation_policy_initial_decision(
@@ -618,6 +623,8 @@ struct MallocSweepCycleState {
     positions: crate::fast_hash::PtrHashMap<usize, usize>,
     cursor: usize,
     freed_bytes: u64,
+    /// GCCOUNT1: malloc objects this sweep freed.
+    dead_objects: u64,
 }
 
 impl MallocSweepCycleState {
@@ -636,6 +643,7 @@ impl MallocSweepCycleState {
             positions,
             cursor: 0,
             freed_bytes: 0,
+            dead_objects: 0,
         }
     }
 
@@ -701,6 +709,7 @@ impl MallocSweepCycleState {
             let obj_type = (*header).obj_type;
             let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
             self.freed_bytes = self.freed_bytes.saturating_add(total_size as u64);
+            self.dead_objects += 1;
             layout_clear_for_ptr(user_ptr as usize);
             gc_type_finalize_unmarked_payload(obj_type, user_ptr);
             if crate::arena::old_sweep_quarantine_enabled() {
@@ -1205,6 +1214,8 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
         arena_live_bytes,
         arena_large_live_bytes: 0,
         arena_live_from_space_bytes: 0,
+        dead_objects: 0,
+        dead_block_bytes: 0,
     }
 }
 
@@ -1399,6 +1410,11 @@ impl IncrementalSweepState {
                         arena_live_bytes: self.arena.arena_live_bytes,
                         arena_large_live_bytes: self.arena.arena_large_live_bytes,
                         arena_live_from_space_bytes: self.arena.arena_live_from_space_bytes,
+                        dead_objects: self
+                            .malloc
+                            .dead_objects
+                            .saturating_add(self.arena.dead_objects),
+                        dead_block_bytes: self.arena.dead_block_bytes,
                     };
                     self.subphase = SweepCycleSubphase::Done;
                     return true;
