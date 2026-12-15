@@ -184,6 +184,9 @@ fn compile_target(
 
     // #15750: needs the whole static import graph, and runs before every
     // backend and HIR transform reads the module bodies.
+    // R-TDZ-DONE: the same graph, for module-level let/const (first: it
+    // reads the class start markers class_tdz strips).
+    module_tdz::apply(&mut ctx);
     class_tdz::apply(&mut ctx);
 
     if let Some(result) = tiny_program::try_compile(&args, &ctx, format, verbose)? {
