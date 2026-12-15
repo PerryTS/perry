@@ -51,35 +51,84 @@ unsafe fn register_around_lazy_span(program: &crate::codegen_abi::PerryProgramTa
     }
 }
 
+#[cfg(any(test, debug_assertions))]
+crate::perry_thread_local! {
+    /// Rows the startup walk visited in this agent (debug and test builds
+    /// only): a complete band visits none.
+    pub(crate) static STARTUP_WALK_ROWS: std::cell::Cell<u32> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// R-STATIC-BAND S4.1 (R-BAND-COMPLETE), verify mode: the startup walk was
+/// skipped, so every row it would visit must be one it leaves unchanged: a
+/// row it skips, a function constructor (startup hands it no prototype), or
+/// one whose identity cell already names an installed record (a band
+/// descriptor row, a seed-published identity).
+#[cold]
+#[inline(never)]
+pub(crate) fn verify_skipped_walk() {
+    let mut rows = 0u32;
+    unsafe {
+        for (index, desc) in image_layouts().enumerate() {
+            if walk_skips_row(desc) {
+                continue;
+            }
+            if layout_id_of_index(index as u32).is_none() {
+                break;
+            }
+            rows += 1;
+            if !walk_leaves_row(desc) {
+                super::super::canonical_keys::broken_seed_image(&format!(
+                    "a complete band left section row {index} (word {:#x}) to the startup walk",
+                    (*desc).layout_id
+                ));
+            }
+        }
+    }
+    eprintln!("perry-static-band: walk skipped ({rows} rows already installed)");
+}
+
+/// The rows [`register_static_row`] passes over before drawing an id.
+#[inline(always)]
+unsafe fn walk_skips_row(desc: *const PerryLayoutDesc) -> bool {
+    (*desc).family == SENTINEL_FAMILY
+        || (*desc).keys.is_null() && (*desc).key_count != 0
+        || (*desc).layout_id == 0
+        // WRT step 2: a runtime layout or a module namespace draws its id
+        // and installs its shape at its first birth
+        // ([`layout_word_for_birth`], [`register_namespace_layout`]);
+        // startup installs the program's own layouts only. The id cell is
+        // process-wide, so every agent still sees one id per layout.
+        || (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_NAMESPACE
+        || is_runtime_layout_word((*desc).layout_id)
+}
+
+/// A row [`register_bound`] returns from unchanged at startup.
+pub(crate) unsafe fn walk_leaves_row(desc: *const PerryLayoutDesc) -> bool {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    if (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR {
+        return true;
+    }
+    let id = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut())
+        .load(Ordering::Acquire);
+    id != 0
+        && (binding_symbol_keys(&*desc) != 0
+            || super::super::shapes::shape_descriptor_by_id(ShapeId(id)).is_some())
+}
+
 /// One static row at startup; false stops the walk (no ids left).
 #[inline(always)]
 unsafe fn register_static_row(index: usize, desc: *mut PerryLayoutDesc) -> bool {
-    {
-        {
-            if (*desc).family == SENTINEL_FAMILY || (*desc).keys.is_null() && (*desc).key_count != 0
-            {
-                return true;
-            }
-            if (*desc).layout_id == 0 {
-                return true;
-            }
-            // WRT step 2: a runtime layout or a module namespace draws its id
-            // and installs its shape at its first birth
-            // ([`layout_word_for_birth`], [`register_namespace_layout`]);
-            // startup installs the program's own layouts only. The id cell is
-            // process-wide, so every agent still sees one id per layout.
-            if (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_NAMESPACE
-                || is_runtime_layout_word((*desc).layout_id)
-            {
-                return true;
-            }
-            let Some(id) = layout_id_of_index(index as u32) else {
-                return false;
-            };
-            let _ = register_one(desc, id);
-            true
-        }
+    #[cfg(any(test, debug_assertions))]
+    STARTUP_WALK_ROWS.with(|rows| rows.set(rows.get() + 1));
+    if walk_skips_row(desc) {
+        return true;
     }
+    let Some(id) = layout_id_of_index(index as u32) else {
+        return false;
+    };
+    let _ = register_one(desc, id);
+    true
 }
 
 /// Is `word` a runtime layout's (`runtime_layout!`: the ABI's native rows,
