@@ -413,7 +413,9 @@ mod tests {
 }
 
 /// Class ids shared by runtime and binding crates.
-pub use perry_abi::{native_class_ids, RECEIVER_HANDLE_FLOOR};
+pub use perry_abi::{
+    native_class_ids, RECEIVER_HANDLE_FLOOR, UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+};
 
 mod native_handle_record;
 pub use native_handle_record::{NativePayloadRecord, NativePropertyBag};

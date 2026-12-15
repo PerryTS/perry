@@ -19,7 +19,6 @@ thread_local! {
     static WINDOWS: RefCell<HashMap<i64, windows::Win32::Foundation::HWND>> = RefCell::new(HashMap::new());
     #[cfg(not(target_os = "windows"))]
     static WINDOWS: RefCell<HashMap<i64, isize>> = RefCell::new(HashMap::new());
-    static NEXT_WINDOW_ID: RefCell<i64> = RefCell::new(1);
     /// Maps window id → root widget handle so we can re-layout on resize.
     static WINDOW_ROOTS: RefCell<HashMap<i64, i64>> = RefCell::new(HashMap::new());
     /// Reverse map: HWND (as isize) → window id, for the wndproc.
@@ -160,15 +159,19 @@ unsafe extern "system" fn window_default_wnd_proc(
     }
 }
 
+static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
+    set_body: crate::ffi::app_window::perry_ui_window_set_body,
+    show: crate::ffi::app_window::perry_ui_window_show,
+    hide: crate::ffi::app_window::perry_ui_window_hide,
+    close: crate::ffi::app_window::perry_ui_window_close,
+    set_size: crate::ffi::app_window::perry_ui_window_set_size,
+    on_focus_lost: crate::ffi::app_window::perry_ui_window_on_focus_lost,
+};
+
 /// Create a new window.
 pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let title = unsafe { str_from_header(title_ptr) };
-    let id = NEXT_WINDOW_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
+    let id = perry_ui::window::next_id(&WINDOW_OPS);
 
     #[cfg(target_os = "windows")]
     {
