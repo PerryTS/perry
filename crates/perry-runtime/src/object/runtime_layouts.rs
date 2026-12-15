@@ -544,7 +544,7 @@ macro_rules! runtime_layout {
         #[unsafe(export_name = concat!("perry_runtime_layout_", stringify!($name)))]
         pub static mut $name: PerryLayoutDesc = PerryLayoutDesc {
             image_keys: std::ptr::null_mut(),
-            shape_id: 0,
+            shape_id: std::sync::atomic::AtomicU32::new(0),
             gc_plan: perry_abi::layout_gc_plan($name::SLOT_COUNT as u32, 0),
             family: $family, variant: $variant, kind: $kind, integrity: 0,
             slot_count: $name::SLOT_COUNT as u32,

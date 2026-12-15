@@ -318,7 +318,9 @@ pub struct PerryLayoutDesc {
     pub parent_class_id: u32,
     /// Immutable layout-owned method index, or null.
     pub methods: *const methods::PerryFamilyMethods,
-    pub shape_id: u32,
+    /// The id the first birth or registration publishes into the image. Atomic
+    /// because it is written while `&PerryLayoutDesc` borrows are live.
+    pub shape_id: std::sync::atomic::AtomicU32,
     /// The static GC scan plan ([`crate::codegen_abi::layout_gc_plan`]): bit 31
     /// set and the slots that may hold a heap pointer in bits 0..=30, or 0 for
     /// the generic walk. Immutable image data emitted by codegen; the
@@ -503,7 +505,7 @@ section_sentinel!(
     PerryLayoutDesc,
     PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         family: SENTINEL_FAMILY,
         variant: 0,
@@ -1312,7 +1314,13 @@ pub(crate) unsafe fn prototype_image(
     {
         return None;
     }
-    if !bound.is_empty() && register_one_bound(d, (*d).shape_id, bound) != id {
+    if !bound.is_empty()
+        && register_one_bound(
+            d,
+            d.shape_id.load(std::sync::atomic::Ordering::Acquire),
+            bound,
+        ) != id
+    {
         return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -2216,8 +2224,8 @@ pub(crate) unsafe fn snap_image_replay_birth(
     id: u32,
     fam_serial: u64,
 ) -> Result<u32, String> {
-    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire};
-    let cell = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    use std::sync::atomic::{AtomicU64, Ordering::Acquire};
+    let cell = &(*desc).shape_id;
     let layout = (*desc).layout_id;
     if !lazy && cell.load(Acquire) != 0 {
         return Err(format!(
@@ -2267,7 +2275,7 @@ pub(crate) unsafe fn snap_image_test_family_layout() -> *const PerryLayoutDesc {
     let mut fam = std::ptr::read((*orig).proto);
     fam.serial = 0;
     let mut d = std::ptr::read(orig);
-    d.shape_id = 0;
+    d.shape_id = std::sync::atomic::AtomicU32::new(0);
     d.proto = Box::leak(Box::new(fam));
     Box::leak(Box::new(d))
 }

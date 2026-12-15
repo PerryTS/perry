@@ -30,7 +30,7 @@ static mut SENTINEL: PerryLayoutDesc = PerryLayoutDesc {
     class_id: 0,
     parent_class_id: 0,
     methods: std::ptr::null(),
-    shape_id: 0,
+    shape_id: std::sync::atomic::AtomicU32::new(0),
     gc_plan: 0,
     gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),
     chain_image: std::ptr::null(),
@@ -190,7 +190,7 @@ unsafe fn first_birth(desc: *const PerryLayoutDesc, index: u32) -> Option<u32> {
     // The immutable word comes from the whole-image DPA ordinal plan. The
     // existing identity allocator and agent Region publish its shape facts.
     let requested = super::super::static_shapes::resolve_layout_fields(
-        std::ptr::addr_of!((*desc).shape_id).cast_mut(),
+        &d.shape_id,
         LayoutWord(d.layout_id),
         super::super::shapes::PROTO_ID_DEFAULT,
     )
