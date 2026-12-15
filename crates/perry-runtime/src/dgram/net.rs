@@ -522,19 +522,19 @@ pub(crate) fn real_send_bytes(
 ) -> f64 {
     // A failed implicit bind or address lookup is `'error'`-worthy without a
     // callback; a failure of the send itself is not (lib/dgram.js `doSend`).
-    let early = |err| match callback_from_args(args) {
+    let early = |err, bind| match callback_from_args(args) {
         Some(_) => finish_send(socket, args, Err(err)),
         None => {
-            emit_error_deferred(socket, err);
+            emit_error_deferred(socket, err, bind);
             undefined_value()
         }
     };
     if let Some(err) = ensure_bound_real(socket) {
-        return early(err);
+        return early(err, true);
     }
     let dest = match resolve_send_addr(&address, port) {
         Ok(dest) => dest,
-        Err(err) => return early(err),
+        Err(err) => return early(err, false),
     };
     // P2: on the turnloop path the datagram is queued on the loop and the
     // callback fires from its completion. That is not an optimisation — the
@@ -707,6 +707,11 @@ extern "C" fn deferred_error(
 ) -> f64 {
     let socket = crate::closure::js_closure_get_capture_f64(closure, 0);
     let error = crate::closure::js_closure_get_capture_f64(closure, 1);
+    // A bind that failed on a socket closed meanwhile is dropped, as in Node.
+    let bind = crate::closure::js_closure_get_capture_f64(closure, 2) != 0.0;
+    if bind && is_truthy_hidden(socket, KEY_CLOSED) {
+        return undefined_value();
+    }
     if !emit_event(socket, "error", &[error]) {
         crate::exception::throw_program_value(error);
     }
@@ -716,14 +721,15 @@ extern "C" fn deferred_error(
 /// Node reports a failed bind or lookup from a later tick, so a listener attached
 /// right after the call (`events.once(socket, "error")`) still sees it, and an
 /// `'error'` nobody listens for is thrown as an uncaught exception.
-pub(crate) fn emit_error_deferred(socket: f64, error: f64) {
+pub(crate) fn emit_error_deferred(socket: f64, error: f64, bind: bool) {
     let scope = crate::gc::RuntimeHandleScope::new();
     let socket = scope.root_nanbox_f64(socket);
     let error = scope.root_nanbox_f64(error);
     let closure =
-        crate::closure::js_closure_alloc(crate::fn_info!(deferred_error, 0; with_declared(0)), 2);
+        crate::closure::js_closure_alloc(crate::fn_info!(deferred_error, 0; with_declared(0)), 3);
     crate::closure::js_closure_set_capture_f64(closure, 0, socket.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 1, error.get_nanbox_f64());
+    crate::closure::js_closure_set_capture_f64(closure, 2, f64::from(bind as u8));
     crate::builtins::js_queue_microtask(closure as i64);
 }
 

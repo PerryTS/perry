@@ -17,3 +17,8 @@ try {
 } catch (e: any) {
     console.log("once rejected", e.code, e.syscall);
 }
+
+// A bind that failed on a socket closed in the same tick is dropped, as in Node.
+const closed = dgram.createSocket("udp4");
+closed.bind(0);
+closed.close();
