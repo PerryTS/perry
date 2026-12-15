@@ -7,7 +7,6 @@
 //! - `allowlist_matches` — the host-allowlist pattern matcher for
 //!   `perry.nativeLibrary` / `perry.compilePackages` (#497).
 
-use std::fs;
 
 use crate::OutputFormat;
 
