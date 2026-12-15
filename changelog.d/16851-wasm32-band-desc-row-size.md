@@ -1,0 +1,1 @@
+The wasm32 runtime builds again: the compile-time size assert on `PerryBandDescRowV1` expected 24 bytes on every target, but the row is 20 bytes where pointers are 4 bytes wide, so `perry-abi` failed to compile for wasm32-wasip1 and `wasi-execution-p1` was red. The assert is now per pointer width; native layout is unchanged.
