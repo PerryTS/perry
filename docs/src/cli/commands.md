@@ -329,7 +329,7 @@ perry publish android
 | `-o, --output <PATH>` | Artifact output directory (default: `dist`) |
 | `--no-download` | Skip artifact download |
 
-Apple-specific flags:
+Apple-specific flags (macOS, iOS, visionOS, tvOS and watchOS only):
 
 | Flag | Description |
 |------|-------------|
@@ -353,7 +353,9 @@ Android-specific flags:
 
 On first use, `publish` auto-registers a free license key.
 
-`perry publish web` never reads, prompts for, uploads or saves Apple credentials, and ignores the `--apple-*`, `--certificate` and `--provisioning-profile` flags. It sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
+Only the macOS, iOS, visionOS, tvOS and watchOS targets read, prompt for, export from the Keychain, upload or save Apple credentials. For every other target (Android, Linux, Windows, web) the `--apple-*`, `--certificate` and `--provisioning-profile` flags are ignored, and one line on stderr names the flags that were, never their values. Windows signing uses the `[windows]` Google Cloud KMS fields in `perry.toml`, not these flags.
+
+`perry publish web` sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
 
 ## setup
 
