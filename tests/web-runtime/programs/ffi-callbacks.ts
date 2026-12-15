@@ -20,13 +20,20 @@ const add = (a: number) => a + 1;
 console.log(host_same(add, add), host_echo(add) === add, host_echo(add)(41));
 
 // Inside objects and arrays; a string with the marker survives.
-console.log(host_props({ label: "x", onClick: () => "clicked", nested: { f: () => 1 }, list: [() => 2], text: "﷐mark" }));
+console.log(host_props({ label: "x", onClick: () => "clicked", nested: { f: () => 1 }, list: [() => 2], text: "\uFDD0mark" }));
 
 // Exceptions: an Error keeps its class, any other value is thrown as itself,
 // and an error a page call raised inside the callback reaches the page again.
 console.log(host_catch(() => { throw new RangeError("bad range"); }));
 console.log(host_catch(() => { throw { code: 7 }; }));
 console.log(host_catch(() => host_throws("type")));
+
+// A result or a thrown value the page cannot get a copy of.
+const cycle: any = {};
+cycle.self = cycle;
+console.log(host_catch(() => cycle));
+console.log(host_catch(() => { throw cycle; }));
+console.log(host_catch(() => ({ toJSON() { throw new RangeError("no copy"); } })));
 try {
     host_call(() => { throw new TypeError("through the page"); });
 } catch (e: any) {

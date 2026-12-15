@@ -122,6 +122,8 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
             case 0: return decode(word);
             case 1: throw decode(word);
             case 2: throw rebuild(JSON.parse(at(word)));
+            case 4: return parse(at(word));
+            case 5: throw parse(at(word));
             default: throw new TypeError("web-runtime: the program released this function");
         }
     }
@@ -154,15 +156,11 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
         getGuest().perry_web_ffi_throw(...thrown(error));
     }
 
-    function text(word) {
-        let packed;
-        try {
-            packed = getGuest().perry_web_ffi_text(word);
-        } catch (error) {
-            getGuest().perry_web_ffi_text_failed();
-            throw error;
-        }
-        return at(packed);
+    const text = word => at(getGuest().perry_web_ffi_text(word));
+
+    function parse(json) {
+        if (!json) return undefined;
+        return json.includes(MARK) ? JSON.parse(json, revive) : JSON.parse(json);
     }
 
     // The text at a guest `address << 32 | length`.
@@ -178,11 +176,7 @@ function createFfiImports(names, spreadNames, getGuest, answers, state) {
             case 0x7FFC: return constants[low];
             case 0x7FFE: return low | 0;
             case 0x7FF9: case 0x7FFF: return text(word);
-            case 0x7FFD: {
-                const json = text(word);
-                if (!json) return undefined;
-                return json.includes(MARK) ? JSON.parse(json, revive) : JSON.parse(json);
-            }
+            case 0x7FFD: return parse(text(word));
             case 0x7FFB: return handles[low];
             case 0x7FFA: throw new TypeError("web-runtime: a declare function cannot take a bigint");
             default: view.setBigUint64(0, word); return view.getFloat64(0);

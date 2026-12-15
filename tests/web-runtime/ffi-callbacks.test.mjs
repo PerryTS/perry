@@ -13,6 +13,9 @@ function clicked 1 2 true x
 RangeError: bad range
 {"code":7}
 TypeError: wrong type
+TypeError: Converting circular structure to JSON
+TypeError: Converting circular structure to JSON
+RangeError: no copy
 caught true through the page
 count 2 5 5
 main done
@@ -28,7 +31,7 @@ function syncStubs() {
         },
         host_same: (a, b) => typeof a === "function" && a === b,
         host_echo: value => value,
-        host_props: v => [typeof v.onClick, v.onClick(), v.nested.f(), v.list[0](), v.text === "﷐mark", v.label].join(" "),
+        host_props: v => [typeof v.onClick, v.onClick(), v.nested.f(), v.list[0](), v.text === "\uFDD0mark", v.label].join(" "),
         host_catch: fn => {
             try {
                 fn();
@@ -96,7 +99,7 @@ describe("program functions on the page", () => {
     const exit = compile(root, program("ffi-callback-exit.ts"));
 
     test("Node reports the exit of a call and does not wait for one", () => {
-        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5], ["kept", 7]]) {
+        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5], ["result", 8], ["kept", 7]]) {
             const stubs = "data:text/javascript," + encodeURIComponent(
                 mode === "kept" ? `(${exitStubs})("idle"); __ffiImports.host_later = fn => { globalThis.kept = fn; };`
                     : `(${exitStubs})("${mode}")`);
@@ -144,7 +147,7 @@ describe("program functions on the page", () => {
             await until(() => page.printed().endsWith("\nfrom the page\n"), true);
         });
 
-        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5]]) {
+        for (const [mode, code] of [["nested", 3], ["waiting", 4], ["idle", 5], ["result", 8]]) {
             test(`an exit in a call ends the program (${mode})`, async t => {
                 const { page } = await open(t, exit, { init: `(${exitStubs})("${mode}")` });
                 await page.locator(`html[data-exit-code="${code}"]`).waitFor({ state: "attached" });
@@ -180,7 +183,7 @@ describe("program functions on the page", () => {
             const { page } = await open(t, release, { init: releaseStubs });
             await until(page.printed, "handed out\n");
             // Only Chromium lets a test collect the page's garbage on demand.
-            if (page.context().browser().browserType().name() !== "chromium") return;
+            if (page.context().browser().browserType().name() !== "chromium") return t.skip("no garbage collection on demand");
             const session = await page.context().newCDPSession(page);
             const deadline = Date.now() + 10000;
             while (!page.printed().includes("released") && Date.now() < deadline) {
