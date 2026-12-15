@@ -1721,13 +1721,20 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
             if count == 0 {
                 return None;
             }
-            let bytes = buffer.drain(..count).collect::<Vec<u8>>();
+            let mut bytes = buffer.drain(..count).collect::<Vec<u8>>();
             let Some(tag) = fields.encoding else {
                 return Some((bytes, None));
             };
-            let end = fields.read_ended && fields.read_buffer.is_empty();
-            let ready = perry_ffi::take_decodable(&mut fields.undecoded, &bytes, tag, end);
-            (!ready.is_empty()).then(|| (ready.into_owned(), Some(tag)))
+            // `null` means an empty buffer: a size that stops inside a
+            // character reads on to the end of it.
+            loop {
+                let end = fields.read_ended && buffer.is_empty();
+                let ready = perry_ffi::take_decodable(&mut fields.undecoded, &bytes, tag, end);
+                if !ready.is_empty() {
+                    return Some((ready.into_owned(), Some(tag)));
+                }
+                bytes = vec![buffer.pop_front()?];
+            }
         })
     };
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and

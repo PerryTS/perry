@@ -1,6 +1,6 @@
 import net from "node:net";
 // Each write is its own packet; the peer waits between them.
-async function run(label: string, enc: any, parts: number[][], opts: { read?: boolean } = {}) {
+async function run(label: string, enc: any, parts: number[][], opts: { read?: boolean; size?: number } = {}) {
   const out: string[] = [];
   await new Promise<void>((done) => {
     const server = net.createServer(async (s) => {
@@ -12,7 +12,7 @@ async function run(label: string, enc: any, parts: number[][], opts: { read?: bo
       const c = net.connect((server.address() as net.AddressInfo).port);
       try { c.setEncoding(enc); } catch (e: any) { out.push(e.code, e.message); c.destroy(); server.close(); return done(); }
       out.push("enc=" + c.readableEncoding);
-      if (opts.read) c.on("readable", () => { let d: any; while ((d = c.read()) !== null) out.push(d); });
+      if (opts.read) c.on("readable", () => { let d: any; while ((d = c.read(opts.size)) !== null) out.push(d); });
       else c.on("data", (d: any) => out.push(d));
       c.on("end", () => { out.push("end"); server.close(); done(); });
     });
@@ -39,3 +39,6 @@ await run("null", null, euro);
 await run("unknown", "nope", euro);
 await run("read()", "utf8", euro, { read: true });
 await run("read() truncated", "utf8", [[0x61, 0xe2, 0x82]], { read: true });
+await run("read(1)", "utf8", euro, { read: true, size: 1 });
+await run("read(1) buffered", "utf8", [[0x61, 0xe2, 0x82, 0xac, 0x62]], { read: true, size: 1 });
+await run("read(1) truncated", "utf8", [[0x61, 0xe2, 0x82]], { read: true, size: 1 });
