@@ -147,7 +147,9 @@ pub struct CompileArgs {
     /// Target platform: ios-simulator, ios, visionos-simulator, visionos,
     /// android, android-x86_64, ios-widget, ios-widget-simulator, watchos-widget,
     /// watchos-widget-simulator, android-widget, wearos-tile, web, web-legacy
-    /// (`web-runtime` and `wasm` still mean `web`), windows, windows-x86_64, windows-aarch64, linux (default: native host).
+    /// (`web-runtime` and `wasm` still mean `web`), wasi (WASI 0.2; with
+    /// `--wasi-preview 1` a preview 1 module; `wasip1` is a deprecated spelling
+    /// of that), windows, windows-x86_64, windows-aarch64, linux (default: native host).
     /// See docs/src/cli/flags.md
     /// for the full target table.
     #[arg(long)]
@@ -311,6 +313,11 @@ pub struct CompileArgs {
     /// `perry run web-legacy` enables it; no effect for --target web.
     #[arg(long)]
     pub minify: bool,
+
+    /// The WASI preview `--target wasi` builds: `2` (default) is a WASI 0.2
+    /// component, `1` a preview 1 core module.
+    #[arg(long, value_name = "1|2", value_parser = ["1", "2"])]
+    pub wasi_preview: Option<String>,
 
     /// Also write a Brotli copy (`<file>.br`, quality 11) of each file of a
     /// `--target web` page, for a host that serves precompressed files.

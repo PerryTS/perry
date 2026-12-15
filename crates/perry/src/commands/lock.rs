@@ -37,6 +37,11 @@ pub struct LockArgs {
     #[arg(long)]
     pub target: Option<String>,
 
+    /// The WASI preview of `--target wasi`, as for `perry compile`: `2`
+    /// (default) or `1`.
+    #[arg(long, value_name = "1|2", value_parser = ["1", "2"])]
+    pub wasi_preview: Option<String>,
+
     /// `--update <pkg>` - refresh the SHA-256 hash for `<pkg>` in
     /// `perry.lock` even if it currently mismatches. Repeat to
     /// refresh multiple packages. Run after a deliberate dep
@@ -78,11 +83,15 @@ impl LockArgs {
 /// verify/write pass in the requested mode.
 pub fn run(args: LockArgs, format: crate::OutputFormat, _use_color: bool) -> Result<()> {
     let mode = args.mode();
+    let wasi = crate::commands::compile::resolve_wasi_target(
+        args.target.clone(),
+        args.wasi_preview.as_deref(),
+    )?;
 
     let archives = crate::commands::compile::collect_native_archives_for_lock(
         &args.project_root,
         args.input.as_deref(),
-        args.target.as_deref(),
+        wasi.as_deref(),
         format,
     )?;
 
@@ -148,6 +157,7 @@ mod tests {
             project_root: ".".into(),
             input: None,
             target: None,
+            wasi_preview: None,
             update: vec![],
             update_all: false,
             frozen: true,
@@ -161,6 +171,7 @@ mod tests {
             project_root: ".".into(),
             input: None,
             target: None,
+            wasi_preview: None,
             update: vec!["pkg-a".into(), "pkg-b".into()],
             update_all: false,
             frozen: false,
@@ -177,6 +188,7 @@ mod tests {
             project_root: ".".into(),
             input: None,
             target: None,
+            wasi_preview: None,
             update: vec![],
             update_all: true,
             frozen: false,
@@ -193,6 +205,7 @@ mod tests {
             project_root: ".".into(),
             input: None,
             target: None,
+            wasi_preview: None,
             update: vec![],
             update_all: false,
             frozen: false,

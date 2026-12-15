@@ -3,7 +3,7 @@
 //! component. The pinned SDK emits WASI 0.2.12 imports; the host must provide
 //! those interfaces and Wasm EH (tested with Wasmtime 48).
 //!
-//! `--target wasip1` is the same pipeline for a WASI preview1 core module
+//! `--target wasi --wasi-preview 1` is the same pipeline for a WASI preview1 core module
 //! (runtime built for `wasm32-wasip1`): it imports only
 //! `wasi_snapshot_preview1`, carries no component-model adapter and so has no
 //! `cabi_realloc`, and is not wrapped into a component. It runs `wasm-ld`
@@ -238,7 +238,7 @@ fn select_wasm_ld(
             Some(crate::embedded_wasm_ld::ARG),
         )),
         None => Err(anyhow!(
-            "--target wasip1 links with wasm-ld, which was not found and is not built into \
+            "--target wasi --wasi-preview 1 links with wasm-ld, which was not found and is not built into \
              this perry: install wasi-sdk (WASI_SDK_PATH) or put LLVM's wasm-ld (lld) on PATH"
         )),
     }

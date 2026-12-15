@@ -261,6 +261,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         type_check: args.type_check,
         minify: target.as_deref() == Some(web_target::WEB_LEGACY),
         brotli: false,
+        wasi_preview: None,
         features: None,
         enable_geisterhand: args.enable_geisterhand || args.geisterhand_port.is_some(),
         geisterhand_port: args.geisterhand_port,
