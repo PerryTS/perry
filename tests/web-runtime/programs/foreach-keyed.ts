@@ -69,6 +69,7 @@ App({
             copy.splice(1, 0, { id: next++, label: "m" + next })
             set(copy)
         }),
+        Button("last first", () => set([items.value[items.value.length - 1], ...items.value.slice(0, -1)])),
         Button("reverse", () => set(items.value.slice().reverse())),
         Button("replace all", () => set([{ id: 10, label: "r1" }, { id: 11, label: "r2" }])),
         Button("empty", () => set([])),

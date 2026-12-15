@@ -69,6 +69,43 @@ describe("keyed foreach", () => {
             assert.equal(renders(page).length, initial + 1);
         });
 
+        for (const [name, init] of [["moveBefore", undefined], ["reinsert", () => { delete Element.prototype.moveBefore; }]]) test(`a row the reconcile moves keeps focus, value, selection and scroll (${name})`, async t => {
+            const { page } = await open(t, dir, { init });
+            await until(items(page), ["item 0:a", "item 1:b", "item 2:c"]);
+            await click(page, "append");
+            await until(items(page), ["item 0:a", "item 1:b", "item 2:c", "item 3:n5"]);
+            // Rotating the last row to the front moves only that row: a, b, c are the
+            // longest increasing run and stay where they are.
+            const state = () => page.evaluate(() => {
+                const input = document.activeElement;
+                return {
+                    row: input.parentElement.querySelector("span")?.textContent,
+                    value: input.value,
+                    start: input.selectionStart,
+                    end: input.selectionEnd,
+                    scroll: input.scrollLeft,
+                };
+            });
+            const events = await page.evaluate(() => {
+                const input = document.querySelectorAll("#perry-root input")[3];
+                input.value = "long text ".repeat(20);
+                input.focus();
+                input.setSelectionRange(150, 160);
+                input.scrollLeft = 400;
+                globalThis.__events = [];
+                for (const type of ["focus", "blur", "focusin", "focusout"]) {
+                    input.addEventListener(type, e => __events.push(e.type));
+                }
+                return input.scrollLeft;
+            });
+            assert.ok(events > 0, "the input scrolls");
+            const before = await state();
+            await click(page, "last first");
+            await until(items(page), ["item 0:n5", "item 1:a", "item 2:b", "item 3:c"]);
+            await until(state, { ...before, row: "item 0:n5" });
+            assert.deepEqual(await page.evaluate(() => globalThis.__events), [], "the input's own handlers saw no focus change");
+        });
+
         test("a changed item or position updates the row's text without rendering it again", async t => {
             const { page } = await open(t, dir);
             await until(items(page), ["item 0:a", "item 1:b", "item 2:c"]);

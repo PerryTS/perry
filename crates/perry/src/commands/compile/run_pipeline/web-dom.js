@@ -99,6 +99,42 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     if (parent.dataset.perryZstack !== undefined) child.style.setProperty("grid-area", "1 / 1");
   }
 
+  // Moves `element` before `before` in `stack`, keeping focus, selection and scroll of what it
+  // holds. `moveBefore` leaves them alone; without it a reinsert drops focus, so it is put back
+  // while the page's own focus and blur handlers are kept from seeing the round trip.
+  function moveKeepingFocus(stack, element, before) {
+    if (stack.moveBefore) {
+      try { stack.moveBefore(element, before); return; } catch {}
+    }
+    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    const kept = focused && {
+      start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection,
+      left: focused.scrollLeft, top: focused.scrollTop,
+    };
+    const quiet = event => { if (element.contains(event.target)) event.stopImmediatePropagation(); };
+    const events = ["focus", "blur", "focusin", "focusout"];
+    for (const type of events) window.addEventListener(type, quiet, true);
+    try {
+      stack.insertBefore(element, before);
+      if (focused) {
+        focused.focus({ preventScroll: true });
+        if (kept.start !== null) {
+          try { focused.setSelectionRange(kept.start, kept.end, kept.direction); } catch {}
+        }
+        const scroll = () => {
+          void focused.scrollWidth; // lay out first, or the offset clamps to 0
+          focused.scrollLeft = kept.left;
+          focused.scrollTop = kept.top;
+        };
+        scroll();
+        // WebKit reveals the selection a frame later; undo that too.
+        requestAnimationFrame(() => requestAnimationFrame(scroll));
+      }
+    } finally {
+      for (const type of events) window.removeEventListener(type, quiet, true);
+    }
+  }
+
   function addChild(parent, child) {
     perry_ui_widget_add_child(parent, child);
     const stack = uiGet(parent), element = uiGet(child);
@@ -602,7 +638,10 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     perry_dom_insert(parent, child, index) {
       const stack = uiGet(parent), element = uiGet(child);
       if (!stack || !element) return;
-      stack.insertBefore(element, children(stack)[Math.max(0, index)] ?? null);
+      // An attached child moves; `index` then counts the children without it.
+      const before = children(stack).filter(c => c !== element)[Math.max(0, index)] ?? null;
+      if (element.parentNode === stack) moveKeepingFocus(stack, element, before);
+      else stack.insertBefore(element, before);
       adopt(stack, element);
     },
     perry_dom_remove(parent, child) {
