@@ -207,6 +207,7 @@ CORE_OVERRIDES = (
     ".github/actions/**",
     "docs/api/**",  # generated API docs are checked for drift by `check`
     "docs/src/api/**",
+    "docs/examples/**",  # programs the web-doc-examples job and doc-tests compile
     "AGENTS.md",  # lint's doc-claim audits read it
 )
 
@@ -537,6 +538,11 @@ def _self_test() -> int:
     check("a .ts test file is core", is_core("tests/fixtures/programs/test_gap_x.ts"))
     check("scripts are core", is_core("scripts/parity.py"))
     check("generated api docs are core", is_core("docs/api/perry.d.ts"))
+    check("a docs example is core", is_core("docs/examples/ui/counter.ts"))
+    example = plan("pull_request", "refs/pull/1/merge", changed=["docs/examples/ui/counter.ts"])
+    check("a docs example alone is not docs-only", not example["scope"]["docs_only"])
+    check("a docs example alone: web-doc-examples on", example["jobs"]["web_doc_examples"])
+    check("a docs example alone: WASI execution on", example["jobs"]["wasi_execution"])
 
     # 3. Sweep and full.
     sweep = plan("push", "refs/heads/main")

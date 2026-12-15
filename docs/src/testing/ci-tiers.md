@@ -91,7 +91,7 @@ This keeps large layout migrations scoped without accepting a shortened list.
 
 Within the **pr** tier the changed-file list narrows the plan further:
 
-- **docs-only** (only `docs/`, `*.md`, `benchmarks/`, `npm/`, `packaging/`,
+- **docs-only** (only `docs/` apart from `docs/examples/`, which are programs we compile, `*.md`, `benchmarks/`, `npm/`, `packaging/`,
   `.claude/`, … — see `NON_CORE_GLOBS` in `ci_plan.py`) → `lint` and the
   mandatory `tokio-ban` preflight run.
 - **core** (anything that can change the compiler, the runtime, or a test outcome)

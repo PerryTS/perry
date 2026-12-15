@@ -87,7 +87,7 @@ in which no test executed.
 The `web-doc-examples` job compiles, without a browser, every `docs/examples`
 file whose `// targets:` banner lists `web` (`npm run test:web-doc-examples`),
 with the same compiler and archive. It is part of `pr-gate` too, and fails when
-no example compiled. An example that cannot link yet goes in `cannotLink` in
+no test in its report ran. An example that cannot link yet goes in `cannotLink` in
 `tests/web-doc-examples/web.test.mjs` with its reason; the test fails when a
 listed example starts to compile.
 
