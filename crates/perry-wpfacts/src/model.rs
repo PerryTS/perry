@@ -3877,6 +3877,15 @@ pub struct Model {
     /// The records the runtime's `link_parent` (`module_require.rs`) links
     /// to the requiring module's record (`builtins::cjs_linked`).
     pub cjs_linked: Option<NodeId>,
+    /// What every computed `require` reads of the loader state, once per
+    /// model (`modules.rs` `cjs_cached`): the program's `require.cache`
+    /// under any key, those records' `exports`, the `require.extensions`
+    /// handlers.
+    pub cjs_cached: Option<(NodeId, NodeId, NodeId)>,
+    /// The record the runtime's `cache_exports` makes for a value a
+    /// computed require loads (`modules.rs` `fresh_cache_record`, rule
+    /// CJS-FRESH-ONE): one allocation site, one token.
+    pub cjs_fresh: Option<Tok>,
     /// The realm's `navigator` object (namespace `navigator`, its
     /// [[Prototype]] `Navigator.prototype`), born once per model: what
     /// Node's `get navigator` on the global object returns.
