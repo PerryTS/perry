@@ -107,6 +107,7 @@ mod oldgen;
 mod os_tag;
 mod overflow_growth_barrier;
 mod owed_release;
+mod parse_args_roots;
 mod pinned_roots;
 mod pool_handle_weak_keys;
 mod precise_root_contract;

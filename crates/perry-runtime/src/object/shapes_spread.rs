@@ -39,6 +39,17 @@ impl ShapeRecordRef {
             && r.proves_no_symbols()
     }
 
+    /// The record's key list is its enumeration order: no key may be an
+    /// array index (those enumerate first, ascending) or a runtime-internal
+    /// name (never enumerated).
+    #[inline]
+    pub(crate) fn keys_in_enumeration_order(self) -> bool {
+        self.enum_bits()
+            & (crate::object::key_attrs::ENUM_INDEX_KEY
+                | crate::object::key_attrs::ENUM_INTERNAL_KEY)
+            == 0
+    }
+
     /// E4 same-layout spread source: an ordinary default-prototype record
     /// with no holes, no attribute summary, no symbols, no integrity level (a
     /// fresh copy is extensible) and no runtime-internal key name (the birth
