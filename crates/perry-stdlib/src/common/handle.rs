@@ -33,14 +33,10 @@ const COMMON_HANDLE_ID_END: Handle =
 /// Common ids come from perry-ffi's SHARED numeric pool, under this registry's
 /// own domain — the same arrangement perry-ext-net uses for its sockets.
 ///
-/// This used to be a private `NativeRegistrationRegistry` over the same
-/// `[1, COMMON_HANDLE_BAND_END)` band, so it minted `1, 2, 3, …` independently
-/// of perry-ffi, which every `perry-ext-*` wrapper allocates from. The first
-/// bundled-events `EventEmitter` and the first ext-net socket were therefore
-/// BOTH handle 1, and every consumer that asks "is this id in my registry?"
-/// answered for the wrong object: `events.once(socket, 'connect')` found the
-/// emitter, parked its promise there, and never listened on the socket, so
-/// redis@6.1.0's `connect()` hung forever (#11196).
+/// A private counter over the same `[1, COMMON_HANDLE_BAND_END)` band would
+/// hand out ids that `perry-ext-*` wrappers also hold, and every consumer that
+/// asks "is this id in my registry?" would answer for the wrong object
+/// (`events.once(socket, …)` parking its promise on an emitter, #11196).
 pub(super) static REGISTRATIONS: Lazy<NativeRegistrationRegistry> =
     Lazy::new(perry_ffi::shared_handle_id_pool);
 static COMMON_DOMAIN: Lazy<NativeRegistryDomain> =
@@ -307,9 +303,7 @@ pub fn drop_handle(handle: Handle) -> bool {
 
 /// Retirement parks the id until a full heap trace proves no JS value still
 /// holds it (`perry_ffi::handle_lifecycle`), then recycles it. A timer quarantine would
-/// recycle ids that JS still holds as bare numbers, with no lease to stop it;
-/// before #11453 the id was tombstoned forever instead, which bounded a
-/// process to one band's worth of common handles.
+/// recycle ids that JS still holds as bare numbers, with no lease to stop it.
 fn remove_payload(handle: Handle) -> Option<Box<dyn Any + Send + Sync>> {
     let identity = common_handle_registration(handle)?;
     if !REGISTRATIONS.begin_retirement_of(identity) {

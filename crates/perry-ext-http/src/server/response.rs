@@ -609,9 +609,7 @@ pub extern "C" fn js_node_http_res_get_header_names(handle: i64) -> f64 {
 /// `ERR_HTTP_HEADERS_SENT` if the head was already committed. The runtime's
 /// `js_node_setheaders_entries` returns original Map entries or converted
 /// Headers entries (undefined for an invalid type) without ever
-/// dereferencing a registry handle — the old path JSON-stringified the
-/// `Headers` handle directly, walking its fetch-band id (`0x40000`+) as a heap
-/// `GcHeader` and segfaulting nondeterministically (#4965).
+/// dereferencing a registry handle (#4965).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();

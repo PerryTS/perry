@@ -14,9 +14,8 @@ use crate::*;
 /// branches would emit duplicate content.
 ///
 /// Functions called from BOTH module-init AND closures are also excluded
-/// from this pass for now (the duplicate-emit hazard would require a
-/// more involved merge); they fall back to v0.5.489 inlining (renders
-/// the initial state but doesn't update on tap). Tracked as a follow-up.
+/// (lifting them needs a merge to avoid duplicate emit); they are inlined,
+/// which renders the initial state but doesn't update on tap.
 pub(crate) fn collect_view_builders(module: &Module, next_group_id: &mut u32) -> Vec<ViewBuilder> {
     use std::collections::HashSet;
 

@@ -1,23 +1,12 @@
 //! The outbound WebSocket client, on turnloop.
 //!
-//! # What moved, and what did not
-//!
-//! Nothing about the *protocol* moved: [`crate::handshake::ClientUpgrade`] and
+//! The *protocol* is elsewhere: [`crate::handshake::ClientUpgrade`] and
 //! [`crate::codec::Codec`] are `turnloop_websocket`'s sans-I/O state machines
-//! over byte slices, and they were already driving both of this crate's
-//! transports. What this module replaces is the four things
-//! `tokio_tungstenite::connect_async` did around them — resolve the name, open
-//! the socket, negotiate TLS, and read until the `101` — each of which now has
-//! a turnloop primitive:
-//!
-//! | was | is |
-//! |---|---|
-//! | `tokio::net::TcpStream::connect((host, port))` (which also resolved) | `tl::tcp_connect`, whose lookup runs on the shared blocking pool |
-//! | `perry_ext_net::connect_tls_client` → `tokio_rustls` | [`perry_tls_session::TlsClientSession`] above the same handle |
-//! | a `tokio::spawn`ed read/write task per connection | one multishot `tl::read_start` and direct `tl::write` submissions |
-//! | `tokio::sync::mpsc` carrying `send`/`close`/`terminate` | the FFI call submits where it happens |
-//!
-//! So a `new WebSocket(url)` no longer needs a runtime, a task or a channel.
+//! over byte slices. This module resolves the name and opens the socket
+//! (`tl::tcp_connect`, whose lookup runs on the shared blocking pool),
+//! negotiates TLS ([`perry_tls_session::TlsClientSession`] above the same
+//! handle), and reads until the `101` (one multishot `tl::read_start`, direct
+//! `tl::write` submissions).
 //!
 //! # Where the state lives
 //!
@@ -33,8 +22,7 @@
 //! The sink runs on the agent thread, from the loop's own turn, so it may
 //! touch this crate's registries directly. It **does not run JS**: decoded
 //! frames go through [`crate::emit_incoming`] onto `WS_PENDING_EVENTS` and are
-//! dispatched by `js_ws_process_pending` on its own tick, exactly as the tokio
-//! task's did.
+//! dispatched by `js_ws_process_pending` on its own tick.
 //!
 //! The one JS-visible thing here is the `new WebSocket(url)` promise, held as
 //! a [`JsNativeAsyncCompletion`] — the runtime's pinned, root-scanned handle
@@ -688,11 +676,10 @@ mod tests {
     ///
     /// This is the non-vacuous half. `register_sink` refuses outright when the
     /// runtime's `NetCompletion` layout does not match this crate's, and it
-    /// refuses a slot at or above the runtime's `MAX_SUBSYSTEMS` — which the
-    /// server's slot 8 was, before this lane raised the ceiling from 8 to 16.
-    /// Either refusal leaves `available()` false and every `new WebSocket(url)`
-    /// / `new WebSocketServer({port})` declining to a transport that no longer
-    /// exists, which is a silent no-WebSockets build rather than a failure.
+    /// refuses a slot at or above the runtime's `MAX_SUBSYSTEMS`. Either refusal
+    /// leaves `available()` false and every `new WebSocket(url)`
+    /// / `new WebSocketServer({port})` declining, which is a silent
+    /// no-WebSockets build rather than a failure.
     ///
     /// `sink_installed` is the discriminating quantity: it is false for a slot
     /// nothing registered, so this cannot pass with nothing listening.

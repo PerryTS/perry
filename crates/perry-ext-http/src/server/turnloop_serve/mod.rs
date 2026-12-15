@@ -173,10 +173,9 @@ impl AgentJob for LoopJob {
 /// Run `op` on the thread that owns this agent's turnloop loop, which serves
 /// the same JS heap as the caller (turnloop P10, `perry_ffi::agent_post`).
 ///
-/// This is what replaced the hyper accept loop a thread without its own loop
-/// used to run (perry-ext-net's `turnloop_io::on_loop` is the same route):
-/// such a thread is a second thread acting for an agent another thread already
-/// owns, so the owner binds and serves for it. It is also how a
+/// A thread without its own loop is a second thread acting for an agent
+/// another thread already owns, so the owner binds and serves for it
+/// (perry-ext-net's `turnloop_io::on_loop` is the same route). It is also how a
 /// thread that is not a JS thread at all (the SCHED_RR descriptor bridge) gets
 /// a connection onto the loop — which is why this does not ask [`enabled`]
 /// first: the first thread to ask *claims* its agent's route, and a foreign

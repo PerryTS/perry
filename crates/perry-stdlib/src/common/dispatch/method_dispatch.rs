@@ -5,8 +5,7 @@ use crate::common::feature_hooks::{Hook, MethodArm, RawMethodArm};
 
 // One slot per optional-feature position in `js_handle_method_dispatch`, in
 // hub order. Filled by the owning feature's install (see `feature_hooks`); an
-// empty slot is skipped, which is exactly what the `#[cfg]` that used to gate
-// the arm did in a build without that feature.
+// empty slot is skipped.
 static RAW_EXTERNAL_HTTP_CLIENT: Hook<RawMethodArm> = Hook::empty();
 static ARM_STREAMS: Hook<MethodArm> = Hook::empty();
 static ARM_NODE_SQLITE: Hook<MethodArm> = Hook::empty();
@@ -428,15 +427,12 @@ unsafe fn arm_sqlite(handle: i64, method_name: &str, args: &[f64]) -> Option<f64
     //
     // Gated on `database-sqlite` so the dispatch fn (and its extern
     // refs to `js_sqlite_stmt_*`) are only emitted when sqlite is in
-    // the build. The well-known flip used to strip this feature when
-    // `better-sqlite3` routed to perry-ext-better-sqlite3, which
-    // would have left this arm cfg'd out of every actually-using
-    // binary — `optimized_libs.rs` now keeps `database-sqlite` for
-    // exactly this reason (the duplicate `js_sqlite_*` symbols are
-    // resolved by the linker to a single impl).
+    // the build; `optimized_libs.rs` keeps the feature even when
+    // `better-sqlite3` routes to perry-ext-better-sqlite3 (the duplicate
+    // `js_sqlite_*` symbols are resolved by the linker to a single impl).
     // Handle id spaces are not unified, so a `get` on any other handle (a
     // fetch Response's `headers`, …) reaches this arm too. Claim only handles
-    // the sqlite registry owns: since #11919 the sqlite entry points throw
+    // the sqlite registry owns: the sqlite entry points throw
     // "The database connection is not open" for a handle they do not know.
     unsafe extern "C" {
         fn js_sqlite_is_stmt_handle(handle: i64) -> i32;
@@ -789,8 +785,7 @@ unsafe fn arm_fetch(handle: i64, method_name: &str, args: &[f64]) -> Option<f64>
         // on an any-typed / computed-key receiver. Hono's `HonoRequest.#cachedBody`
         // does `raw[key]()` (computed key) on the underlying Request, which loses
         // the static type and lands here. Fetch-family ids are unified, so the
-        // registry-membership gate inside cleanly distinguishes a Request from a
-        // Response with the (formerly colliding) same id.
+        // registry-membership gate inside distinguishes a Request from a Response.
         if let Some(v) = crate::fetch::dispatch_request_method(handle as usize, method_name, &args)
         {
             return Some(v);

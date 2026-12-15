@@ -246,7 +246,7 @@ pub unsafe extern "C" fn js_stdlib_init_dispatch() {
     crate::common::feature_hooks::run_feature_installer();
 }
 
-// ---- per-feature registrations (formerly `#[cfg]` blocks in `js_stdlib_init_dispatch`) ----
+// ---- per-feature registrations ----
 
 #[cfg(feature = "web-fetch")]
 pub(super) unsafe fn install_fetch_registrations() {
@@ -336,9 +336,7 @@ pub(super) unsafe fn install_fetch_registrations() {
     // runtime can't walk a prototype chain — register a kind-probe so
     // `x instanceof Response` (Hono's route-fallback guard) resolves. Gated on
     // `web-fetch` — the feature that actually compiles the fetch module and
-    // `js_fetch_handle_kind` (since #5174 split `http-client = ["web-fetch"]`,
-    // auto-optimize enables `web-fetch` directly for bare `new Response()`; the
-    // old `http-client` gate left the probe unregistered in that build).
+    // `js_fetch_handle_kind`.
     {
         unsafe extern "C" {
             fn js_register_fetch_handle_kind_probe(f: unsafe extern "C" fn(usize) -> u8);

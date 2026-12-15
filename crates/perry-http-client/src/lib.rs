@@ -1,9 +1,7 @@
 //! A blocking HTTP/1.1 and WebSocket client on a self-owned `turnloop::Loop`.
 //!
 //! This exists so that Perry's **command-line driver** and the `perry-ext-*`
-//! HTTP bindings can make requests without a `tokio::runtime::Runtime` and a
-//! `reqwest::Client`. It is the P11 lane of the turnloop migration; see
-//! `docs/turnloop/p11-report.md`.
+//! HTTP bindings can make requests without an async runtime.
 //!
 //! # Who may use this, and who may not
 //!
@@ -19,8 +17,7 @@
 //! * the `perry` CLI, which compiles TypeScript and talks to registries — it
 //!   has no JS agent at all;
 //! * a `perry-ext-*` binding's request body, which already runs inside
-//!   `perry_ffi::spawn_blocking` on a pool thread and used to block that thread
-//!   on `tokio::runtime::Handle::current().block_on` in exactly the same place.
+//!   `perry_ffi::spawn_blocking` on a pool thread.
 //!
 //! Calling into this crate from a thread that owns a `turnloop::Loop` would
 //! create a second loop on that thread, which is the mixed-transport deadlock

@@ -48,9 +48,8 @@ struct Building {
     /// to `'upgrade'` rather than `'request'`, *if* a listener exists.
     ///
     /// Recognized here, from the head, rather than taken from the decoder.
-    /// Since turnloop-http 0.1.0-alpha.7 the request-mode decoder DOES raise
-    /// `Event::Upgrade` (it used to be reachable only in `Mode::Response`, a
-    /// client reading a 101), but that event is routed into the same arm as
+    /// The request-mode decoder raises `Event::Upgrade` too, but that event is
+    /// routed into the same arm as
     /// `Event::End` and the routing still keys off this flag — the two do not
     /// agree on CONNECT, which sets the decoder's `upgrade_request` but is not
     /// an `Upgrade` header and so is not one of these.
@@ -1476,13 +1475,10 @@ fn settle_eof(id: &RootedSocket, answering: bool, partial: bool) {
 ///
 /// Node's server socket ends an HTTP connection with `destroySoon()` —
 /// `end()`, and `destroy()` on `'finish'` — so the handle is closed as soon as
-/// the FIN is out, whichever side finished first. This used to wait for the
-/// peer's EOF instead, and nothing did the waiting: `on_eof` returns early on
-/// a connection that is already `closing`, and one whose peer FINed *before*
-/// the shutdown (a keep-alive client that hangs up — `curl`, an
-/// `agent: false` `http.get`) had already had its EOF. Either way the
-/// connection was never closed: one descriptor per connection for the life of
-/// the process (#11452).
+/// the FIN is out, whichever side finished first. Waiting for the peer's EOF
+/// instead would leak the descriptor: `on_eof` returns early on a connection
+/// that is already `closing`, and a peer that FINed *before* the shutdown has
+/// already had its EOF (#11452).
 ///
 /// A WebSocket is the exception, as it is in Node: `ws` ends its socket and
 /// lets it go when the peer's FIN arrives too, so the close is whichever of

@@ -1022,8 +1022,8 @@ pub unsafe extern "C" fn js_node_http_im_set_encoding(
     handle
 }
 
-/// `req.setTimeout(msecs[, callback])` — timeout scheduling is transport-owned
-/// for now; expose Node's chainable shape.
+/// `req.setTimeout(msecs[, callback])` — timeout scheduling is
+/// transport-owned; this exposes Node's chainable shape.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
     if let Some(v) = crate::server::request_payload::call(

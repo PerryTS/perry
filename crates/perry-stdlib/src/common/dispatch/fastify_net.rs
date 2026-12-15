@@ -169,8 +169,7 @@ pub(crate) unsafe fn dispatch_external_net_socket(handle: i64, method: &str, arg
         }
         // Chainable Socket option setters — Node returns `this` from each
         // so feature-detect-and-call sites stay flowing on any-typed
-        // receivers. Pre-#2131 these returned `undefined` here and the
-        // very next `.write(...)` lost its handle.
+        // receivers.
         "setNoDelay" | "setKeepAlive" | "setTimeout" | "setEncoding" | "pause" | "resume"
         | "ref" | "unref" | "cork" | "uncork" | "setDefaultEncoding" => nanbox_handle(handle),
         _ => f64::from_bits(0x7FFC_0000_0000_0001),

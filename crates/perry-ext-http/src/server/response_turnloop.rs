@@ -28,13 +28,9 @@ impl ResponseShape {
     /// timeout at 2002 ms, i.e. `keepAliveTimeout + keepAliveTimeoutBuffer`,
     /// whose default is 1000 ms). Zero means "no timeout", not "no keep-alive".
     ///
-    /// Perry used to fold the two decisions together — `should_keep_alive &&
-    /// keep_alive_timeout_ms > 0.0` — so a server that disabled the timeout
-    /// got `Connection: close` on every response and no connection reuse at
-    /// all. They are now separate: the *reuse* decision comes from the
-    /// protocol version and the request's `Connection` tokens, and the
-    /// timeout only decides whether a `Keep-Alive: timeout=N` header advertises
-    /// one.
+    /// Reuse and timeout are separate decisions: reuse comes from the protocol
+    /// version and the request's `Connection` tokens, and the timeout only
+    /// decides whether a `Keep-Alive: timeout=N` header advertises one.
     pub fn apply_default_connection_headers_for(
         &mut self,
         wire_version: u8,

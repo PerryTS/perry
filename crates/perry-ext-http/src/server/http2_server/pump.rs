@@ -28,9 +28,8 @@ pub(crate) fn try_recv_pending_h2_nonblocking(server_handle: i64) -> Option<Http
     crate::server::turnloop_serve::take_pending(server_handle)
 }
 
-/// Dispatch one HTTP/2 pending request. Per the issue #604
-/// architectural change, we no longer block on the handler-returned
-/// Promise.
+/// Dispatch one HTTP/2 pending request, without blocking on the
+/// handler-returned Promise (#604).
 pub(crate) fn process_pending_h2(mut pending: HttpPendingRequest) {
     // The request and response are rooted for the dispatch: every callback
     // below can run a moving collection. The fresh words go back before

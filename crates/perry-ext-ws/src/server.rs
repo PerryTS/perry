@@ -8,14 +8,7 @@
 //! server *is* an HTTP server that answers exactly one kind of request, and
 //! the thing it has to get right before the `101` — decoding a request head,
 //! answering a malformed one with a `400`, not parsing a pipelined frame as a
-//! second request — is that core's, already tested. What used to be here was a
-//! `tokio::net::TcpListener` accept loop plus a hand-rolled `read`-until-head
-//! loop (`accept_on_stream`), and it is gone.
-//!
-//! `perry-http-server`'s upgrade hook went in *for this caller*: its module
-//! header recorded the hook as withheld until a WebSocket implementation
-//! existed that did not need an owned `AsyncRead + AsyncWrite`, and
-//! [`crate::turnloop_link`] is that implementation.
+//! second request — is that core's, already tested.
 use super::*;
 
 use perry_http_server::{Request as HttpRequest, Response as HttpResponse, Upgraded};
@@ -39,8 +32,7 @@ const IDLE_CLOSE_MS: u64 = 0;
 /// Every method runs inside the completion sink — on the loop thread, after a
 /// turn — so nothing here runs JS. What an upgrade produces is a
 /// `PendingWsEvent::Connection`, which `js_ws_process_pending` dispatches on
-/// its own tick, exactly where the accept task's channel send used to deliver
-/// it.
+/// its own tick.
 struct WsHost {
     server_handle: Handle,
 }

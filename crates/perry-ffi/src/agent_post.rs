@@ -1,20 +1,14 @@
 //! Run a job on the loop of the agent this thread is acting for (turnloop P10).
 //!
-//! # The decline this deletes
-//!
-//! Every binding in this repo that still links tokio keeps it for one sentence:
-//! *"a thread that could not get a loop of its own"*. Since turnloop P9 gave
-//! every JS agent a loop, that thread is not a worker — it is a **second thread
-//! acting for an agent another thread already owns**. Android is the shape: the
+//! A thread that cannot get a loop of its own is a **second thread acting for
+//! an agent another thread already owns**. Android is the shape: the
 //! `perry-native` thread runs the compiled TypeScript on the primary heap while
 //! the UI thread pumps for the same agent, and whichever claims the route first
-//! leaves the other unable to submit. Until now the loser's only answer was to
-//! keep a whole async runtime alive for itself.
+//! leaves the other unable to submit.
 //!
-//! [`post_job`] is the other answer. The work runs on the agent's **owner**,
-//! which is a thread serving the *same JS heap*, so the reply is built where
-//! that agent's values live — the #1824 rule the `spawn_blocking` paths had to
-//! obey by hand, now structural.
+//! [`post_job`] runs the work on the agent's **owner**, which is a thread
+//! serving the *same JS heap*, so the reply is built where that agent's values
+//! live (#1824).
 //!
 //! # What a binding does with it
 //!
