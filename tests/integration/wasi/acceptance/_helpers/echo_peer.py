@@ -15,6 +15,9 @@ import time
 
 DELAY = 0.0002
 ROUNDS = 200
+# The runner reads the ports line before its own timeout starts, so a lost
+# reply during calibration must end the peer, not wait for it.
+CALIBRATION_TIMEOUT = 10
 BATCHES = 5
 
 
@@ -61,13 +64,14 @@ def main() -> None:
     threading.Thread(target=tcp, args=(t,), daemon=True).start()
     udp_client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_client.bind(("127.0.0.1", 0))
+    udp_client.settimeout(CALIBRATION_TIMEOUT)
     udp_target = u.getsockname()
 
     def udp_round_trip() -> None:
         udp_client.sendto(b"x" * 16, udp_target)
         udp_client.recvfrom(64)
 
-    tcp_client = socket.create_connection(t.getsockname())
+    tcp_client = socket.create_connection(t.getsockname(), timeout=CALIBRATION_TIMEOUT)
     tcp_client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
 
     def tcp_round_trip() -> None:
