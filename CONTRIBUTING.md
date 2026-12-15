@@ -49,8 +49,7 @@ The runner includes committed, staged, and unstaged paths relative to the base
 revision; stage new files before running it because untracked paths are ignored.
 Use `--dry-run` to inspect its per-crate Cargo commands, or set
 `PERRY_TEST_BASE` to change the default base. It mirrors CI's
-`scripts/ci_test_scope.py` selection and unit-target filtering, including the
-single-threaded `perry-runtime` run. It deliberately skips integration tests
+`scripts/ci_test_scope.py` selection and unit-target filtering. It deliberately skips integration tests
 under `crates/*/tests/`; CI runs those through its scoped and nightly jobs.
 Never replace it with `cargo test --workspace`: Perry's per-crate feature sets
 must remain isolated.

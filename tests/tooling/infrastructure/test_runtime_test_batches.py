@@ -26,7 +26,8 @@ class RuntimeTestBatches(unittest.TestCase):
             if '--exact' in command:
                 number = sum('--exact' in c for c in calls)
                 names = command[command.index('never') + 1:]
-                self.assertEqual(command[command.index('--test-threads=1')], '--test-threads=1')
+                self.assertFalse([a for a in command if a.startswith('--test-threads')])
+                self.assertEqual(kwargs['env']['RUST_TEST_NOCAPTURE'], '0')
                 if fail_batch == number:
                     return subprocess.CompletedProcess(command, 101, 'test failed\n')
                 passed = len(names) - 1 if incomplete else len(names)
@@ -46,7 +47,7 @@ class RuntimeTestBatches(unittest.TestCase):
         self.assertTrue(all(c[c.index('--profile') + 1] == 'dev' for c in calls))
         for command in (c for c in calls if '--exact' in c):
             self.assertEqual(command[command.index('--format') + 1], 'pretty')
-            self.assertIn('--nocapture', command)
+            self.assertNotIn('--nocapture', command)
 
     def test_child_process_summaries_do_not_replace_parent_coverage(self):
         _, base_run = self.runner()

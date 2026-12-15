@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Run every runtime unit test serially, bounding test-only retained arenas.
+"""Run every runtime unit test in exact-name batches and check that each one ran.
 
-Arena::drop deliberately keeps test-build blocks mapped (#4665). libtest gives
-successive tests fresh threads, so a single full-suite process retains their
-combined arenas and can fail to fork PTY children with ENOMEM. Exact-name batches
-preserve the inventory and serial execution while releasing those mappings at
-process exit. Full mode also preserves integration tests and doctests.
+`panic-abort-tests` (.cargo/config.toml) makes libtest run each test in its own
+process, so a batch uses libtest's default thread count. Full mode also runs the
+integration tests and doctests.
 """
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -48,11 +47,12 @@ def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=subprocess.ru
     for offset in range(0, len(names), batch_size):
         batch = names[offset:offset + batch_size]
         print(f"Runtime tests {offset + 1}–{offset + len(batch)} / {len(names)}", flush=True)
-        # A process abort has no libtest summary. Keep the active test name
-        # and its diagnostics visible so a release failure is attributable.
-        result = run([*unit, "--", "--exact", "--test-threads=1", "--format", "pretty", "--nocapture",
-                      "--color", "never", *batch],
-                     cwd=ROOT, text=True, stdout=subprocess.PIPE)
+        # Captured output: libtest prints a failed test's output under its name,
+        # where uncaptured output of parallel tests interleaves. CI sets
+        # RUST_TEST_NOCAPTURE for the whole job.
+        result = run([*unit, "--", "--exact", "--format", "pretty", "--color", "never", *batch],
+                     cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                     env={**os.environ, "RUST_TEST_NOCAPTURE": "0"})
         print(result.stdout, flush=True)
         if result.returncode:
             return result.returncode

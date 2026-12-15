@@ -131,9 +131,10 @@ target in the `cargo-test` job while the complete Perry integration inventory
 stays in the nightly/release shards; this avoids repeating the expensive serial
 integration loop on every merge without dropping it from the full-suite gate.
 A run that approaches its cap should trigger a measured build/test optimization,
-not a larger timeout. Keep
-`RUST_TEST_THREADS=1` for `perry-runtime`: its tests share process-global GC,
-arena, timer, and notification state. Keep `CARGO_BUILD_JOBS=1` for the
+not a larger timeout. `perry-runtime` tests run on
+libtest's default thread count: `panic-abort-tests` in `.cargo/config.toml` gives
+each test its own process. In full workspace scope the job runs every package
+even after one fails, and reports all the failed packages at the end. Keep `CARGO_BUILD_JOBS=1` for the
 runtime-linked test binaries until runner memory measurements support increasing
 it. Mr Boxington-backed release jobs use mbx's default cache policy; local
 `make build-dev` and `make build-prod` leave
