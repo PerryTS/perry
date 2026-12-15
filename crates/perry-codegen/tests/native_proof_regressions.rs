@@ -2985,18 +2985,12 @@ fn named_import_native_fn_routes_to_runtime_dispatch() {
         Stmt::Return(Some(int(0)), 0),
     ];
     let ir = compile_ir("named_import_native_fn_dispatch.ts", body);
-    // The value-form call must reach the runtime by-name dispatcher (the same
-    // path the member form `fs.realpathSync(...)` uses), not the dead-end
-    // TAG_UNDEFINED sentinel.
+    // The call must reach the module's export, not the dead-end TAG_UNDEFINED
+    // sentinel. The symbol spells `fs` and `realpathSync` in hex.
+    let callee = "call double @js_native_export_6673_7265616c7061746853796e63(";
     assert!(
-        ir.contains("@js_native_call_method"),
-        "named-import native fn must route through js_native_call_method:\n{ir}"
-    );
-    // It must also install the fs dispatch bucket via the module-namespace
-    // receiver synthesis so the method actually resolves at runtime.
-    assert!(
-        ir.contains("@js_nm_install_fs") || ir.contains("@js_create_native_module_namespace"),
-        "fs module namespace receiver must be synthesized:\n{ir}"
+        ir.contains(callee) && ir.contains("call double @js_closure_call1("),
+        "named-import native fn must call its export:\n{ir}"
     );
 }
 
@@ -8198,7 +8192,7 @@ fn boxed_jsvalue_storage_uses_bits_helpers_for_strings_objects_and_tags() {
                 Expr::String("captured".to_string()),
                 Expr::String("replacement".to_string()),
             ),
-            "js_string_from_bytes",
+            r#"c"captured\00""#,
         ),
         (
             "short_string_candidate",
@@ -16306,12 +16300,13 @@ fn put_value_set_index_keeps_the_numeric_array_fast_path() {
          no longer sees the PutValueSet key (#6299):\n{ir}"
     );
     assert!(
-        ir.contains("@js_typed_feedback_numeric_array_index_get_guard"),
+        ir.contains("arr.guard.deref")
+            && !ir.contains("call double @js_array_get_index_or_string("),
         "`arr[i]` read through PutValueSet's value subtree must keep the guarded \
          numeric fast path, not fall back to js_array_get_index_or_string (#6299):\n{ir}"
     );
     assert!(
-        ir.contains("@js_typed_feedback_numeric_array_index_set_guard"),
+        ir.contains("call i32 @js_typed_feedback_numeric_array_index_set_guard("),
         "`arr[i] = ...` through PutValueSet must keep the guarded numeric store \
          fast path (#6299):\n{ir}"
     );
