@@ -263,7 +263,7 @@ impl Model {
         if matches!(key, Key::Named(a) if self.atoms[a as usize] == "length")
             && self.ta_length_getter(t)
         {
-            self.add_prim(dst, prim::NUM);
+            self.len_u32_into(dst);
             let g = self.ta_len_gate(t);
             self.edge(g, dst);
             return;
