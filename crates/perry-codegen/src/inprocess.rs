@@ -20,6 +20,7 @@ pub(crate) use assemble::assemble_text;
 mod branch;
 mod coff;
 mod cold_paths;
+mod constant_relocates;
 #[cfg(test)]
 mod dead_statepoint_tests;
 mod equivalent_shape_bodies;

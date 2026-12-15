@@ -241,6 +241,8 @@ pub(super) fn optimize_and_emit(
     }
     super::equivalent_shape_bodies::apply(module);
     if native_roots {
+        // After the optimizer, which is what shows the last constants.
+        super::constant_relocates::fold(module);
         native_homes::publish(module)?;
         module
             .verify()
