@@ -72,8 +72,8 @@ const CLANG_CHECK: &str = "clang (Windows --embed, PERRY_LLVM_INPROCESS=0)";
 
 /// An unusable host clang fails every compile on the external backend, and
 /// only Windows `--embed` on the bundled LLVM.
-fn unusable_clang() -> CheckStatus {
-    if perry_codegen::linker::host_clang_emits_objects() {
+fn unusable_clang(external_backend: bool) -> CheckStatus {
+    if external_backend {
         CheckStatus::Error
     } else {
         CheckStatus::Warning
@@ -81,10 +81,11 @@ fn unusable_clang() -> CheckStatus {
 }
 
 fn check_clang() -> CheckResult {
+    let external_backend = perry_codegen::linker::host_clang_emits_objects();
     match perry_codegen::linker::find_clang() {
         Some(path) => {
             let version_output = perry_codegen::linker::clang_version_output(&path);
-            classify_clang(&path, version_output.as_deref())
+            classify_clang(&path, version_output.as_deref(), external_backend)
         }
         None => {
             let hint = if cfg!(windows) {
@@ -96,14 +97,18 @@ fn check_clang() -> CheckResult {
             };
             CheckResult {
                 name: CLANG_CHECK.to_string(),
-                status: unusable_clang(),
+                status: unusable_clang(external_backend),
                 details: Some(hint.to_string()),
             }
         }
     }
 }
 
-fn classify_clang(path: &std::path::Path, version_output: Option<&str>) -> CheckResult {
+fn classify_clang(
+    path: &std::path::Path,
+    version_output: Option<&str>,
+    external_backend: bool,
+) -> CheckResult {
     let version = version_output
         .and_then(|output| output.lines().next())
         .unwrap_or("unknown clang version");
@@ -112,7 +117,7 @@ fn classify_clang(path: &std::path::Path, version_output: Option<&str>) -> Check
         if major < perry_codegen::linker::MINIMUM_CLANG_MAJOR {
             return CheckResult {
                 name: CLANG_CHECK.to_string(),
-                status: unusable_clang(),
+                status: unusable_clang(external_backend),
                 details: Some(format!(
                     "{} at {} is too old ({} < {}); install clang-{}+ or set \
                      PERRY_LLVM_CLANG to a supported binary",
@@ -536,11 +541,16 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn clang_14_is_a_doctor_warning() {
-        let result = classify_clang(
-            Path::new("/usr/bin/clang"),
-            Some("Ubuntu clang version 14.0.0-1ubuntu1.1"),
-        );
+    fn clang_14_is_an_error_only_on_the_external_backend() {
+        let classify = |external_backend| {
+            classify_clang(
+                Path::new("/usr/bin/clang"),
+                Some("Ubuntu clang version 14.0.0-1ubuntu1.1"),
+                external_backend,
+            )
+        };
+        assert!(matches!(classify(true).status, CheckStatus::Error));
+        let result = classify(false);
         assert!(matches!(result.status, CheckStatus::Warning));
         let details = result
             .details
@@ -554,10 +564,15 @@ mod tests {
         let supported = classify_clang(
             Path::new("/usr/bin/clang-15"),
             Some("Debian clang version 15.0.6"),
+            true,
         );
         assert!(matches!(supported.status, CheckStatus::Ok));
 
-        let unknown = classify_clang(Path::new("/opt/toolchain/clang"), Some("custom wrapper"));
+        let unknown = classify_clang(
+            Path::new("/opt/toolchain/clang"),
+            Some("custom wrapper"),
+            true,
+        );
         assert!(matches!(unknown.status, CheckStatus::Warning));
     }
 }

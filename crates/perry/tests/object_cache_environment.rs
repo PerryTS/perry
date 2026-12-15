@@ -147,8 +147,13 @@ fn objects_survive_job_count_output_path_and_path_wrappers() {
 
     // Negative control: the external backend runs `clang`, so a different one
     // first on PATH is a different toolchain and every module misses.
-    let Some(real_clang) = perry_codegen::linker::find_clang() else {
-        eprintln!("no clang found; skipping the toolchain negative control");
+    let supported = |clang: &PathBuf| {
+        perry_codegen::linker::clang_version_output(clang)
+            .and_then(|banner| perry_codegen::linker::parse_clang_major_version(&banner))
+            .is_some_and(|major| major >= perry_codegen::linker::MINIMUM_CLANG_MAJOR)
+    };
+    let Some(real_clang) = perry_codegen::linker::find_clang().filter(supported) else {
+        eprintln!("no supported clang; skipping the toolchain negative control");
         return;
     };
     let external = |output, path| compile_with_backend(project, output, "1", path, "0");
