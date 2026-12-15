@@ -99,6 +99,16 @@ fn forget_host(container: i64) {
     js_foreach_unregister_container(container);
 }
 
+/// Whether `owner` is still the pass `container` renders; a row that sets its own count replaces
+/// the pass that is running it.
+pub(super) fn is_current(container: i64, owner: u64) -> bool {
+    PASSES.with(|p| {
+        p.borrow()
+            .get(&container)
+            .is_some_and(|pass| pass.owner == owner)
+    })
+}
+
 /// Opens the owner for one pass of `container`'s host, ending the previous pass's; the caller
 /// pushes the returned id on the owner stack while the rows render.
 pub(super) fn begin_pass(container: i64) -> u64 {

@@ -10,6 +10,8 @@ const deep = State<number[]>([1, 2])
 const wraps2 = State(0)
 const deep2 = State<number[]>([1])
 let armed = true
+const self = State(0)
+let resets = false
 
 // First on `outer`, so it runs while the rows' listeners are still to come.
 stateOnChange(outer, () => {
@@ -76,6 +78,19 @@ App({
                 ),
             ]),
         ),
+        // A row that sets its own count while it renders replaces the pass that is still running.
+        ForEach(self, (i: number) => {
+            if (resets) {
+                resets = false
+                self.set(0)
+            }
+            stateOnChange(other, () => console.log("self " + i))
+            return Text(`self ${i}`)
+        }),
+        Button("grow self", () => {
+            resets = true
+            self.set(3)
+        }),
         Button("show wrap2", () => {
             try {
                 wraps2.set(1)

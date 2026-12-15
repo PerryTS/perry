@@ -336,6 +336,12 @@ extern "C" fn render_foreach(container: i64, render: f64, state: f64) {
             f64::from(index),
         );
         let child = value::js_nanbox_get_pointer(child);
+        if !owners::is_current(container, owner) {
+            // The replacing pass owns the container now; what this row bound after the
+            // replacement was recorded under the owner it already ended.
+            owners::dispose(owner);
+            break;
+        }
         if child != 0 {
             Web::append(container, child);
         }

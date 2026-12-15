@@ -44,6 +44,19 @@ describe("row-owned bindings", () => {
             assert.deepEqual(await bump(page, "inner 0"), ["key 1", "key 3", "count 0", "inner 0"]);
         });
 
+        test("a pass replaced while it renders stops and leaves nothing bound", async t => {
+            const { page } = await open(t, dir);
+            await page.getByText("key 3 v0").waitFor();
+            await click(page, "grow self");
+            await page.getByText("key 3 v0").waitFor();
+            assert.deepEqual((await texts(page)).filter(s => s.startsWith("self")), []);
+            const from = page.printed().length;
+            await click(page, "bump other");
+            await click(page, "bump");
+            await until(() => page.printed().slice(from).includes("inner 1"), true);
+            assert.ok(!page.printed().slice(from).includes("self"), "no listener of the replaced pass runs");
+        });
+
         test("a nested ForEach goes with its outer row", async t => {
             const { page } = await open(t, dir);
             await page.getByText("inner 1").waitFor();
