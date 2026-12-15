@@ -9,7 +9,7 @@ archive (feature `wasm-image-selftest`), run at program start from
 `js_gc_init`, and executed here under wasmtime from a program that Perry
 compiles and links the same way as any other `--target wasi` program.
 
-`--flavour p1` runs the same checks in a `--target wasip1` core module and
+`--flavour p1` runs the same checks in a `--target wasi --wasi-preview 1` core module and
 checks that the linked module imports only `wasi_snapshot_preview1`.
 
 Needs the same environment as wasi_build_runtime.py (wasi-sdk configured).
@@ -27,10 +27,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 import wasi_imports_check  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
-# flavour -> (rust target triple of the archive, perry --target, extra wasmtime flags)
+# flavour -> (rust target triple of the archive, perry --target arguments, extra wasmtime flags)
 FLAVOURS = {
-    "p2": ("wasm32-wasip2", "wasi", []),
-    "p1": ("wasm32-wasip1", "wasip1", ["-W", "exceptions=y"]),
+    "p2": ("wasm32-wasip2", ["wasi"], []),
+    "p1": ("wasm32-wasip1", ["wasi", "--wasi-preview", "1"], ["-W", "exceptions=y"]),
 }
 MINIMUM_CHECKS = 4
 # Moving collections with the evacuation verifier, and their log. These are GC
@@ -47,7 +47,7 @@ def main() -> int:
     parser.add_argument("--target-dir", type=Path, default=ROOT / "target" / "wasi-image-selftest",
                         help="separate cargo target dir so the selftest archive never replaces the shipped one")
     parser.add_argument("--flavour", choices=sorted(FLAVOURS), default="p2",
-                        help="p2: component (--target wasi); p1: core module (--target wasip1)")
+                        help="p2: component (--target wasi); p1: core module (--target wasi --wasi-preview 1)")
     args = parser.parse_args()
     triple, perry_target, wasmtime_flags = FLAVOURS[args.flavour]
     perry = args.perry.resolve()
@@ -82,7 +82,7 @@ def main() -> int:
         (work / "ir").mkdir()
         compile_env = dict(os.environ, PERRY_NO_AUTO_OPTIMIZE="1", PERRY_NO_CACHE="1",
                            PERRY_RUNTIME_DIR=str(archive_dir), PERRY_SAVE_LL=str(work / "ir"), **GC_KNOBS)
-        compiled = subprocess.run([str(perry), "compile", str(source), "--target", perry_target, "-o", str(wasm)],
+        compiled = subprocess.run([str(perry), "compile", str(source), "--target", *perry_target, "-o", str(wasm)],
                                   cwd=work, env=compile_env, capture_output=True, text=True)
         if compiled.returncode or not wasm.is_file():
             sys.exit(f"compile failed ({compiled.returncode}):\n{compiled.stdout}{compiled.stderr}")

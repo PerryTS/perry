@@ -96,7 +96,7 @@ pub fn run_with_parse_cache(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    // #13953: `wasm32-wasip2` / `wasip2` / `wasm32-wasip1` name Perry's WASI
+    // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
     let mut args = args;
@@ -106,7 +106,9 @@ pub fn run_with_parse_cache(
         }
         args.target = Some(resolved.name.into());
     }
-    args.target = super::wasi_flavour::canonical_target(args.target.take())?;
+    args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
+    // The flag is folded into `target`; the build-cache key hashes the whole args.
+    args.wasi_preview = None;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
