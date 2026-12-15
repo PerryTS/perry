@@ -5012,6 +5012,7 @@ name = "perry"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
+ "brotli",
  "cc",
  "clap",
  "console",

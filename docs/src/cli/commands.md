@@ -99,6 +99,7 @@ perry main.ts -o app
 | `--enable-wasm-runtime` | Force-link the wasmi WebAssembly host runtime (auto-detected on `WebAssembly.*` use) |
 | `--type-check` | Enable type checking via tsgo |
 | `--minify` | Minify and obfuscate output (auto-enabled for `--target web`) |
+| `--brotli` | With `--target web-runtime`, also write a Brotli copy of each page file ([details](flags.md#precompressed-output)) |
 | `--app-bundle-id <ID>` | Bundle ID (required for widget targets) |
 | `--bundle-extensions <DIR>` | Bundle TypeScript extensions from directory |
 
