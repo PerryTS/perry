@@ -99,7 +99,6 @@ pub(super) mod sink {
     ) {
     }
 
-    pub(crate) unsafe fn perry_dom_scroll_into_view(_: i32) {}
     pub(crate) unsafe fn perry_dom_toast(_: *const u8, _: usize) {}
 
     pub(crate) unsafe fn perry_dom_announce(ptr: *const u8, len: usize) {

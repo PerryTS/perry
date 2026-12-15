@@ -157,20 +157,6 @@ pub fn set_child(scroll_handle: i64, child_handle: i64) {
     }
 }
 
-/// Scroll so that the given child widget is visible.
-pub fn scroll_to(scroll_handle: i64, child_handle: i64) {
-    if let (Some(scroll_view), Some(child)) = (
-        super::get_widget(scroll_handle),
-        super::get_widget(child_handle),
-    ) {
-        unsafe {
-            let _sv: &NSScrollView = &*(Retained::as_ptr(&scroll_view) as *const NSScrollView);
-            let child_frame: CGRect = msg_send![&*child, frame];
-            let _: () = msg_send![&*child, scrollRectToVisible: child_frame];
-        }
-    }
-}
-
 /// Get the vertical scroll offset (contentView.bounds.origin.y).
 pub fn get_offset(scroll_handle: i64) -> f64 {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {

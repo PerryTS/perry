@@ -180,20 +180,6 @@ pub fn set_child(scroll_handle: i64, child_handle: i64) {
     }
 }
 
-/// Scroll so that the given child widget is visible.
-pub fn scroll_to(_scroll_handle: i64, child_handle: i64) {
-    if let Some(child) = super::get_widget(child_handle) {
-        unsafe {
-            let frame: objc2_core_foundation::CGRect = msg_send![&*child, frame];
-            // Find the scroll view parent
-            let superview: *const objc2::runtime::AnyObject = msg_send![&*child, superview];
-            if !superview.is_null() {
-                let _: () = msg_send![superview, scrollRectToVisible: frame, animated: true];
-            }
-        }
-    }
-}
-
 /// Get the vertical scroll offset (contentOffset.y).
 pub fn get_offset(scroll_handle: i64) -> f64 {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {

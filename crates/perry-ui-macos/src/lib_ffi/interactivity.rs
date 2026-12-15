@@ -30,10 +30,10 @@ pub extern "C" fn perry_ui_textfield_get_selection_end(handle: i64) -> f64 {
     widgets::textfield::selection_end(handle)
 }
 
-/// Scroll a ScrollView to make a child visible.
+/// Scroll a ScrollView to a content offset. Only the vertical one applies.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, child_handle: i64) {
-    widgets::scrollview::scroll_to(scroll_handle, child_handle);
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 /// Get the vertical scroll offset.
@@ -44,8 +44,8 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
 
 /// Set the vertical scroll offset.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, offset: f64) {
-    widgets::scrollview::set_offset(scroll_handle, offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 // =============================================================================

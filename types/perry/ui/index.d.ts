@@ -1350,6 +1350,8 @@ export function scrollViewSetChild(scrollView: Widget, child: Widget): void;
 // but the type stub only exposes the modern 2-arg `(x, y)` shape — old
 // code calling `scrollviewSetOffset(sv, 100)` will need to migrate to
 // `scrollviewSetOffset(sv, 0, 100)` or `scrollViewScrollTo(sv, 0, 100)`.
+// `SetOffset` and `ScrollTo` scroll to `y`, the offset `scrollviewGetOffset` returns. `x` applies on
+// iOS only: a `ScrollView` scrolls vertically everywhere else.
 export function scrollviewGetOffset(scrollView: Widget): number;
 export function scrollViewGetOffset(scrollView: Widget): number;
 export function scrollviewSetOffset(scrollView: Widget, x: number, y: number): void;

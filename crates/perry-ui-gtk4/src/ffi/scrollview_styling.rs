@@ -11,10 +11,10 @@ pub extern "C" fn perry_ui_scrollview_set_child(scroll_handle: i64, child_handle
     widgets::scrollview::set_child(scroll_handle, child_handle);
 }
 
-/// Scroll to make a child visible.
+/// Scroll to a content offset. Only the vertical one applies.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, child_handle: i64) {
-    widgets::scrollview::scroll_to(scroll_handle, child_handle);
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 /// Get scroll offset.
@@ -25,8 +25,8 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
 
 /// Set scroll offset.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, offset: f64) {
-    widgets::scrollview::set_offset(scroll_handle, offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 // =============================================================================

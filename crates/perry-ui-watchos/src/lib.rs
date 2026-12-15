@@ -913,13 +913,13 @@ pub extern "C" fn perry_ui_textfield_set_font_size(_h: i64, _s: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_text_color(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, _child: i64) {}
+pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, _x: f64, _y: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_get_offset(_handle: i64) -> f64 {
     0.0
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_offset(_handle: i64, _offset: f64) {}
+pub extern "C" fn perry_ui_scrollview_set_offset(_handle: i64, _x: f64, _y: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _cb: f64) {}
 #[unsafe(no_mangle)]

@@ -47,6 +47,10 @@ A scrollable container. Built empty, then filled via `scrollviewSetChild`:
 {{#include ../../examples/ui/layout/snippets.ts:scrollview}}
 ```
 
+`scrollviewSetOffset(scroll, x, y)` and `scrollviewScrollTo(scroll, x, y)`
+scroll to `y`, the offset `scrollviewGetOffset(scroll)` returns. `x` applies on
+iOS only: a `ScrollView` scrolls vertically everywhere else.
+
 ## LazyVStack
 
 A vertically scrolling list that lazily renders items. More efficient than
