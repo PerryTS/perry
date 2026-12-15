@@ -155,6 +155,9 @@ pub(super) fn write_atom_image(
                 // R-ATOM-PLACED: only an executable's link is the whole link
                 // the driver saw (a staticlib's host links objects of its own).
                 complete: args.output_type == "executable" && census.places_every_atom(&keys),
+                // R-COLOUR-CONST: likewise only an executable's colouring is
+                // decided by the inputs the driver read.
+                colours: (args.output_type == "executable").then(|| census.colours(&keys)),
             },
         );
     let bytes = perry_codegen::stubs::generate_atom_image_object(
@@ -193,6 +196,18 @@ struct AtomCensus {
     /// String records the image cannot name: without a symbol, or named
     /// otherwise. With one, birth still walks the atoms section.
     unnamed_strings: usize,
+    /// R-COLOUR-CONST: the colour `(bit, slot)` of each spelling a coloured
+    /// atom record names (codegen marks one with `_pad[0] = 1`, `index = bit |
+    /// slot << 8`; `perry-codegen` `layout_desc::atom`, `colour_record`).
+    colour_of: std::collections::BTreeMap<Vec<u8>, (u32, u32)>,
+    /// The spellings of string records `perry_atom_<hex>` defined strongly:
+    /// such a record wins the link over codegen's weak coloured one.
+    strong_named: std::collections::HashSet<Vec<u8>>,
+    /// The colour bits (flags >> 16) each definition of the image string
+    /// `perry_image_literal_0_<hex>` carries, by spelling (key-length
+    /// spellings only); `u32::MAX` for a definition whose bytes the census
+    /// cannot read.
+    image_colours: std::collections::HashMap<Vec<u8>, std::collections::BTreeSet<u32>>,
 }
 
 impl AtomCensus {
@@ -200,6 +215,7 @@ impl AtomCensus {
     /// `__perry_atoms`, COFF `.perryatm$m`).
     fn add_object<'d, R: object::ReadRef<'d>>(&mut self, file: &object::File<'d, R>) {
         use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
+        self.add_image_colours(file);
         let mut records = std::collections::HashMap::new();
         let mut relocated: std::collections::HashMap<_, std::collections::HashSet<u64>> =
             std::collections::HashMap::new();
@@ -255,10 +271,24 @@ impl AtomCensus {
             } else {
                 name
             };
+            if is_string {
+                let spelling = bare
+                    .strip_prefix("perry_atom_")
+                    .or_else(|| bare.strip_prefix("perry_colour_atom_"))
+                    .and_then(hex_spelling);
+                if let (Some(spelling), Some(section)) = (spelling, section.as_ref()) {
+                    if let Some(colour) = record_colour(section, offset, file.is_little_endian()) {
+                        self.colour_of.insert(spelling, colour);
+                    }
+                }
+            }
             match bare.strip_prefix("perry_atom_").and_then(hex_spelling) {
                 Some(spelling) => {
                     if is_string {
                         self.named.insert(spelling.clone());
+                        if !symbol.is_weak() {
+                            self.strong_named.insert(spelling.clone());
+                        }
                     }
                     if spelling.len() > 1 {
                         self.spellings.insert(spelling);
@@ -294,6 +324,91 @@ impl AtomCensus {
                     .count();
             }
         }
+    }
+
+    /// R-COLOUR-CONST: the colour bits of every definition of an image
+    /// string of a key-length spelling in `file`'s strings section (ELF
+    /// `perry_strings`, Mach-O `__perry_strings`, COFF `.perrystr$m`).
+    fn add_image_colours<'d, R: object::ReadRef<'d>>(&mut self, file: &object::File<'d, R>) {
+        use object::{Object, ObjectSection, ObjectSymbol};
+        // The string header's flags word: after the GC header (8 bytes) and
+        // four `u32` (utf16_len, byte_len, capacity, refcount).
+        const FLAGS_AT: u64 = 24;
+        for symbol in file.symbols().filter(|s| s.is_definition()) {
+            let Ok(name) = symbol.name() else {
+                continue;
+            };
+            let bare = name.strip_prefix('_').unwrap_or(name);
+            let Some(spelling) = bare
+                .strip_prefix("perry_image_literal_0_")
+                .filter(|hex| hex.len() <= 2 * KEY_MAX_BYTES)
+                .and_then(hex_spelling)
+            else {
+                continue;
+            };
+            let flags = symbol
+                .section_index()
+                .and_then(|index| file.section_by_index(index).ok())
+                .and_then(|section| {
+                    let word = section
+                        .data_range(symbol.address() + FLAGS_AT, 4)
+                        .ok()
+                        .flatten()?;
+                    let word: [u8; 4] = word.try_into().ok()?;
+                    Some(if file.is_little_endian() {
+                        u32::from_le_bytes(word)
+                    } else {
+                        u32::from_be_bytes(word)
+                    })
+                });
+            self.image_colours
+                .entry(spelling)
+                .or_default()
+                .insert(flags.map_or(u32::MAX, |flags| flags >> 16));
+        }
+    }
+
+    /// R-COLOUR-CONST: the program's coloured keys as the linked image holds
+    /// them, the colouring the agent's seed computed from the atoms section:
+    /// - a coloured record's colour reaches the section unless a strong
+    ///   `perry_atom_<hex>` record of the spelling wins over codegen's weak one
+    ///   and no colour record (`perry_colour_atom_<hex>`, a name only codegen
+    ///   defines) keeps it;
+    /// - the key's atom is the string of its atom image entry (or, one byte,
+    ///   the one-character string): a spelling neither has no atom with the
+    ///   colour;
+    /// - flagless unless every definition of the spelling's image string
+    ///   carries exactly the colour in its flags (whichever the link keeps, a
+    ///   flagged one then answers from its flags; an unread one counts as
+    ///   flagless, which answers the same).
+    fn colours(
+        &self,
+        keys: &std::collections::BTreeSet<(bool, Vec<u8>)>,
+    ) -> Vec<perry_codegen::stubs::ColourRow> {
+        self.colour_of
+            .iter()
+            .filter(|(bytes, _)| match bytes.len() {
+                0 => false,
+                1 => bytes[0] < 0x80,
+                _ => keys.contains(&(false, bytes.to_vec())),
+            })
+            .filter(|(bytes, _)| {
+                self.coloured.contains(*bytes) || !self.strong_named.contains(*bytes)
+            })
+            .map(|(bytes, &(bit, slot))| {
+                let flags = (bit + 1) | (slot << 8);
+                let flagged = self
+                    .image_colours
+                    .get(bytes)
+                    .is_some_and(|seen| seen.len() == 1 && seen.contains(&flags));
+                perry_codegen::stubs::ColourRow {
+                    bit,
+                    slot,
+                    bytes: bytes.clone(),
+                    flagless: !flagged,
+                }
+            })
+            .collect()
     }
 
     /// R-ATOM-PLACED: the image's rows are every atom birth tables beyond
@@ -426,6 +541,40 @@ fn record_is_string<'d, 'f, R: object::ReadRef<'d>>(
                 .any(|&b| b != 0))
 }
 
+/// The longest spelling an atom table keeps (perry-runtime
+/// `string::INTERN_MAX_BYTE_LEN`): a longer image string is no key's atom.
+const KEY_MAX_BYTES: usize = 64;
+
+/// R-COLOUR-CONST: the colour `(bit, slot)` of the coloured atom record at
+/// `offset` of `section` (`_pad[0]`, after the kind byte, is 1; `index`, the
+/// `u32` after the padding, is `bit | slot << 8`). None for any other record.
+fn record_colour<'d, 'f, R: object::ReadRef<'d>>(
+    section: &object::Section<'d, 'f, R>,
+    offset: u64,
+    little_endian: bool,
+) -> Option<(u32, u32)> {
+    use object::ObjectSection;
+    const MARK_AT: usize = 17;
+    const INDEX_AT: usize = 20;
+    let record = section
+        .data_range(
+            section.address() + offset,
+            perry_abi::STATIC_ATOM_RECORD_BYTES,
+        )
+        .ok()
+        .flatten()?;
+    if record[MARK_AT] != 1 {
+        return None;
+    }
+    let word: [u8; 4] = record[INDEX_AT..INDEX_AT + 4].try_into().ok()?;
+    let index = if little_endian {
+        u32::from_le_bytes(word)
+    } else {
+        u32::from_be_bytes(word)
+    };
+    Some((index & 0xFF, index >> 8))
+}
+
 /// The bytes a `perry_atom_<hex>` name spells, if the rest is hex pairs.
 fn hex_spelling(hex: &str) -> Option<Vec<u8>> {
     if hex.is_empty() || hex.len() % 2 != 0 {
@@ -541,6 +690,107 @@ mod atom_census_tests {
         let stray = format!("@perry_colour_atom_6f74686572 = global {STRING}");
         let census = census_of(&[&named, &stray]);
         assert!(!census.places_every_atom(&keys), "a colour record of no key");
+    }
+
+    /// Add one object of `globals` (LLVM global definitions, each with its
+    /// section) to `census`.
+    fn add_globals(census: &mut AtomCensus, globals: &[(&str, &str)]) {
+        let mut ll = String::from("@text = private constant [4 x i8] c\"abc\\00\", align 8\n");
+        for (global, section) in globals {
+            ll.push_str(&format!("{global}, section \"{section}\", align 8\n"));
+        }
+        let used: Vec<String> = globals
+            .iter()
+            .map(|(g, _)| format!("ptr {}", g.split(' ').next().unwrap()))
+            .collect();
+        ll.push_str(&format!(
+            "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+            used.len(),
+            used.join(", ")
+        ));
+        let bytes =
+            perry_codegen::linker::compile_ll_to_object(&ll, Some("x86_64-unknown-linux-gnu"))
+                .expect("globals compile");
+        census.add_object(&object::File::parse(&*bytes).expect("an object"));
+    }
+
+    /// A coloured atom record of colour `(bit, slot)`.
+    fn coloured_record(name: &str, linkage: &str, bit: u32, slot: u32) -> String {
+        format!(
+            "@{name} = {linkage} global {{ i64, ptr, i8, [3 x i8], i32 }} {{ i64 1, ptr @text, i8 0, [3 x i8] [i8 1, i8 0, i8 0], i32 {} }}",
+            bit | (slot << 8)
+        )
+    }
+
+    /// An image string of `text` (4 bytes) with string flags `flags`.
+    fn image_string(hex: &str, text: &str, linkage: &str, flags: u32) -> String {
+        format!(
+            "@perry_image_literal_0_{hex} = {linkage} constant {{ i8, i8, i16, i32, i32, i32, i32, i32, i32, [5 x i8], i64 }} {{ i8 3, i8 21, i16 18765, i32 48, i32 4, i32 4, i32 4, i32 0, i32 {flags}, [5 x i8] c\"{text}\\00\", i64 0 }}"
+        )
+    }
+
+    /// R-COLOUR-CONST: a coloured record's key is a row with its colour; it
+    /// is flagged only while every definition of its image string carries the
+    /// colour; a strong record of the spelling (the runtime's) takes the
+    /// colour out of the section unless a colour record keeps it; a key with
+    /// no entry has no row, a one-byte key has one.
+    #[test]
+    fn the_colour_rows_are_the_coloured_keys_the_linked_section_keeps() {
+        let keys: std::collections::BTreeSet<(bool, Vec<u8>)> =
+            [(false, b"name".to_vec()), (false, b"cwds".to_vec())]
+                .into_iter()
+                .collect();
+        let flagged = 28 | (4 << 16) | (1 << 24);
+        let program = [
+            (
+                coloured_record("perry_atom_6e616d65", "weak_odr", 3, 1),
+                "perry_atoms",
+            ),
+            (
+                coloured_record("perry_atom_78", "weak_odr", 5, 2),
+                "perry_atoms",
+            ),
+            (
+                coloured_record("perry_atom_6f746872", "weak_odr", 6, 0),
+                "perry_atoms",
+            ),
+            (
+                image_string("6e616d65", "name", "weak_odr", flagged),
+                "perry_strings",
+            ),
+        ];
+        let program: Vec<(&str, &str)> = program.iter().map(|(g, s)| (g.as_str(), *s)).collect();
+        let mut census = AtomCensus::default();
+        add_globals(&mut census, &program);
+        let row = |bytes: &[u8], bit, slot, flagless| perry_codegen::stubs::ColourRow {
+            bit,
+            slot,
+            bytes: bytes.to_vec(),
+            flagless,
+        };
+        assert_eq!(
+            census.colours(&keys),
+            vec![row(b"name", 3, 1, false), row(b"x", 5, 2, true)],
+            "every image of name is coloured; x is the runtime's character"
+        );
+        // The runtime's image of the same spelling, without the colour.
+        let runtime = image_string("6e616d65", "name", "weak_odr", 28);
+        add_globals(&mut census, &[(runtime.as_str(), "perry_strings")]);
+        assert_eq!(census.colours(&keys)[0], row(b"name", 3, 1, true));
+        // A strong runtime record of cwds wins over codegen's coloured one...
+        let mut census = AtomCensus::default();
+        let cwds = coloured_record("perry_atom_63776473", "weak_odr", 7, 0);
+        add_globals(&mut census, &[(cwds.as_str(), "perry_atoms")]);
+        let strong = "@perry_atom_63776473 = global { i64, ptr, i8, [3 x i8], i32 } { i64 1, ptr @text, i8 0, [3 x i8] zeroinitializer, i32 0 }";
+        add_globals(&mut census, &[(strong, "perry_atoms")]);
+        assert!(
+            census.colours(&keys).is_empty(),
+            "the colour does not reach the section"
+        );
+        // ...unless the colour record keeps it.
+        let record = coloured_record("perry_colour_atom_63776473", "weak_odr", 7, 0);
+        add_globals(&mut census, &[(record.as_str(), "perry_atoms")]);
+        assert_eq!(census.colours(&keys), vec![row(b"cwds", 7, 0, true)]);
     }
 
     /// SEEDEXT1: the slot array is laid out only for the one entry layout

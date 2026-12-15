@@ -86,7 +86,7 @@ impl AtomTable {
     /// section's records after them as before.
     pub(super) unsafe fn seed_from_image(
         &mut self,
-        image: &crate::codegen_abi::PerryAtomImageV4,
+        image: &crate::codegen_abi::PerryAtomImageV5,
         claimed: &std::sync::atomic::AtomicBool,
     ) {
         use crate::object::layout_desc::{atom_bytes, image_atoms, StaticAtom};
@@ -236,7 +236,7 @@ static IMAGE_SLOTS_CLAIMED: std::sync::atomic::AtomicBool =
 /// for another archive's entry is placed into a table of its own. Only the
 /// claiming agent ever reads or writes the array afterwards.
 fn claim_image_slots(
-    image: &crate::codegen_abi::PerryAtomImageV4,
+    image: &crate::codegen_abi::PerryAtomImageV5,
     claimed: &std::sync::atomic::AtomicBool,
 ) -> Option<&'static mut [AtomEntry]> {
     if image.slots.is_null()
@@ -273,17 +273,34 @@ fn claim_image_slots(
 #[used(linker)]
 #[linkage = "weak"]
 #[unsafe(export_name = "perry_program_atom_image")]
-static PROGRAM_ATOM_IMAGE: crate::codegen_abi::PerryAtomImageV4 =
-    crate::codegen_abi::PerryAtomImageV4::EMPTY;
+static PROGRAM_ATOM_IMAGE: crate::codegen_abi::PerryAtomImageV5 =
+    crate::codegen_abi::PerryAtomImageV5::EMPTY;
 
 /// The image birth takes, if the program has one. Read through the address
 /// (the definition is weak: the program's replaces it at link time).
 #[cfg(not(target_family = "wasm"))]
-fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV4> {
+fn program_atom_image() -> Option<&'static crate::codegen_abi::PerryAtomImageV5> {
     let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_ATOM_IMAGE));
     // SAFETY: the linker's definition of the symbol: an immutable image.
     let image = unsafe { &*image };
     (image.key_records != 0).then_some(image)
+}
+
+/// R-COLOUR-CONST: the program's colouring as the driver decided it, when
+/// its atom image carries one (`layout_probe::seed_colours` takes it), and
+/// whether the image asks birth to check it against the computed one.
+pub(crate) fn program_colour_image(
+) -> Option<(&'static crate::codegen_abi::PerryColourImageV1, bool)> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let image = program_atom_image()?;
+        // SAFETY: null or the driver's immutable `@perry_colour_image`.
+        unsafe { image.colours.as_ref() }.map(|colours| (colours, image.verify != 0))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        None
+    }
 }
 
 /// The `perry_keys` section: one pointer per key-capable image string.
@@ -465,7 +482,7 @@ mod tests {
     fn image_of_key_records(
         covered: usize,
         runtime_bound: Option<usize>,
-    ) -> &'static crate::codegen_abi::PerryAtomImageV4 {
+    ) -> &'static crate::codegen_abi::PerryAtomImageV5 {
         image_laid_out(covered, runtime_bound, ATOM_ENTRY_LAYOUT, RuntimeRows::None)
     }
 
@@ -505,7 +522,7 @@ mod tests {
 
     /// An image with the driver's runtime rows ([`RuntimeRows`]) and a slot
     /// array sized for exactly them.
-    fn image_with_runtime_rows(rows: RuntimeRows) -> &'static crate::codegen_abi::PerryAtomImageV4 {
+    fn image_with_runtime_rows(rows: RuntimeRows) -> &'static crate::codegen_abi::PerryAtomImageV5 {
         let records = key_records().iter().filter(|s| !s.is_null()).count();
         image_laid_out(records, Some(0), ATOM_ENTRY_LAYOUT, rows)
     }
@@ -531,7 +548,7 @@ mod tests {
         runtime_bound: Option<usize>,
         layout: [u32; 2],
         runtime_rows: RuntimeRows,
-    ) -> &'static crate::codegen_abi::PerryAtomImageV4 {
+    ) -> &'static crate::codegen_abi::PerryAtomImageV5 {
         let mut seen = std::collections::BTreeSet::new();
         let mut entries = Vec::new();
         let mut records = 0usize;
@@ -553,7 +570,8 @@ mod tests {
         if runtime_rows == RuntimeRows::AllButOne {
             rows.pop().expect("the test binary holds runtime atoms");
         }
-        const HEADER: usize = 7;
+        // Word 7: the colour image pointer (null: the agent computes it).
+        const HEADER: usize = 8;
         let mut words = vec![0u64; HEADER + 2 * entries.len()];
         words[0] = entries.len() as u64 | ((covered.min(records) as u64) << 32);
         words[3] = rows.len() as u64 | (u64::from(runtime_rows != RuntimeRows::None) << 32);
@@ -583,9 +601,9 @@ mod tests {
             words[HEADER + 1 + 2 * i] = string;
         }
         let words: &'static [u64] = Box::leak(words.into_boxed_slice());
-        // SAFETY: a header of eight u32, the slot, slot-index and runtime row
-        // pointers, then `count` {u64, ptr} entries.
-        unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV4) }
+        // SAFETY: a header of eight u32, the slot, slot-index, runtime row and
+        // colour pointers, then `count` {u64, ptr} entries.
+        unsafe { &*(words.as_ptr() as *const crate::codegen_abi::PerryAtomImageV5) }
     }
 
     /// Identity: a table born from the image holds exactly the atoms the
@@ -915,7 +933,7 @@ mod tests {
                 Box::leak(Box::new(std::sync::atomic::AtomicBool::new(false)));
             let worker_claimed = std::thread::spawn(move || {
                 crate::agent::enter_agent_for_test(7);
-                let image = &*(image_addr as *const crate::codegen_abi::PerryAtomImageV4);
+                let image = &*(image_addr as *const crate::codegen_abi::PerryAtomImageV5);
                 let mut worker = AtomTable::new();
                 worker.seed_from_image(image, claimed);
                 let on_image = worker.slots.is_image();

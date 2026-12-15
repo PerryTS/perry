@@ -384,10 +384,115 @@ pub(crate) fn reset_native_atom_colours() {
 /// Colour this agent's atoms of the program's coloured keys (object model
 /// step 5, case 2c). Runs once per agent with the static atom seeds, before
 /// any key list is built from user code.
+///
+/// R-COLOUR-CONST: a program whose driver decided the colouring
+/// (`perry_abi::PerryColourImageV1`) gives it to every agent finished: the
+/// agent copies it ([`adopt_colours`]) and walks no atoms section. The copy
+/// keeps the colouring per agent: none before its seed (the records gc init
+/// mints first carry no colour), and the external-gc reset clears it.
+/// Without one the agent computes it from the atoms section.
 pub(crate) fn seed_colours() {
     verify::init();
     crate::object::layout_desc::family_diag_init();
-    seed_colours_from(&crate::object::layout_desc::coloured_atoms());
+    match crate::string::program_colour_image() {
+        Some((image, check)) => {
+            adopt_colours(image);
+            if check {
+                verify_colours_against_computed();
+            }
+        }
+        None => seed_colours_from(&crate::object::layout_desc::coloured_atoms()),
+    }
+}
+
+/// R-COLOUR-CONST: take the driver's colouring `image` as this agent's.
+pub(crate) fn adopt_colours(image: &crate::codegen_abi::PerryColourImageV1) {
+    for (entry, &atom) in COLOUR_ATOMS.iter().zip(&image.atoms) {
+        // SEEDCOLOUR1: address identity only on immortal strings, on the copy
+        // path as on the compute path.
+        debug_assert!(
+            atom.is_null() || unsafe { permanent_colour_atom(atom as *const crate::StringHeader) },
+            "a driver colour atom is not an image string"
+        );
+        entry.set(atom as usize);
+    }
+    for (entry, &slot) in COLOUR_SLOTS.iter().zip(&image.slots) {
+        entry.set(slot);
+    }
+    for (entry, &bit) in COLOUR_BY_HASH.iter().zip(&image.by_hash) {
+        entry.set(bit);
+    }
+}
+
+/// This agent's colouring as the mint and birth see it: per colour bit, the
+/// bit's agent atom and the colour [`agent_key_colour`] gives that atom.
+fn agent_colouring() -> Vec<(usize, Option<(u32, u32)>)> {
+    COLOUR_ATOMS
+        .iter()
+        .map(|entry| {
+            let a = entry.get();
+            // SAFETY: a colour entry is a live image string of this agent.
+            let colour = (a != 0)
+                .then(|| unsafe { agent_key_colour(STRING_TAG | a as u64) })
+                .flatten();
+            (a, colour)
+        })
+        .collect()
+}
+
+/// R-COLOUR-CONST verify mode: does this agent's colouring answer as the
+/// one [`seed_colours_from`] computes from `atoms` (the coloured atom
+/// records)? Every bit: the same agent atom, the same colour for it. The
+/// agent keeps its own colouring.
+pub(crate) fn colouring_equals_computed(
+    atoms: &[(&[u8], u64, u32, u32, *const crate::StringHeader)],
+) -> Result<(), String> {
+    let adopted = agent_colouring();
+    let saved: Vec<(usize, u32)> = COLOUR_ATOMS
+        .iter()
+        .zip(&COLOUR_SLOTS)
+        .map(|(a, s)| (a.get(), s.get()))
+        .collect();
+    let saved_index: Vec<u8> = COLOUR_BY_HASH.iter().map(std::cell::Cell::get).collect();
+    for (entry, slot) in COLOUR_ATOMS.iter().zip(&COLOUR_SLOTS) {
+        entry.set(0);
+        slot.set(0);
+    }
+    for entry in &COLOUR_BY_HASH {
+        entry.set(0);
+    }
+    seed_colours_from(atoms);
+    let computed = agent_colouring();
+    for ((entry, slot), &(a, s)) in COLOUR_ATOMS.iter().zip(&COLOUR_SLOTS).zip(&saved) {
+        entry.set(a);
+        slot.set(s);
+    }
+    for (entry, &b) in COLOUR_BY_HASH.iter().zip(&saved_index) {
+        entry.set(b);
+    }
+    match adopted.iter().zip(&computed).position(|(x, y)| x != y) {
+        None => Ok(()),
+        Some(bit) => Err(format!(
+            "colour bit {bit}: image {:?}, computed {:?}",
+            adopted[bit], computed[bit]
+        )),
+    }
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: the driver's colouring must be the computed one.
+#[cold]
+#[inline(never)]
+fn verify_colours_against_computed() {
+    if let Err(difference) =
+        colouring_equals_computed(&crate::object::layout_desc::coloured_atoms())
+    {
+        eprintln!("Perry internal error: the colour image differs from the sections: {difference}");
+        std::process::abort();
+    }
+    eprintln!(
+        "perry-seed-image: colours verified ({} coloured keys)",
+        COLOUR_ATOMS.iter().filter(|entry| entry.get() != 0).count()
+    );
 }
 
 /// [`seed_colours`] over the coloured atom records `atoms`
@@ -2709,6 +2814,10 @@ static KEEP_PERRY_PROBE_GET_BINDING: unsafe extern "C" fn(*const u8, i64, u64, u
 #[cfg(test)]
 #[path = "builtin_layout_probe_tests.rs"]
 mod builtin_layout_probe_tests;
+
+#[cfg(test)]
+#[path = "layout_probe_colour_image_tests.rs"]
+mod colour_image_tests;
 
 #[cfg(test)]
 #[path = "layout_probe_overflow_tests.rs"]
