@@ -1,0 +1,1 @@
+- util.parseArgs reads its options in Node's order from own keys only and roots every held value; Freehand-tui --version -88k instructions (-7%), stripped -74 KB. (#16854).
