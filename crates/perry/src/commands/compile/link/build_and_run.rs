@@ -253,13 +253,13 @@ pub(crate) fn build_and_run_link(
             //
             // Native glibc Linux only: not the static musl target, not a cross
             // link, not Android or HarmonyOS (those produce shared objects).
-            if is_linux
-                && !is_musl
-                && !is_android
-                && !is_harmonyos
-                && matches!(target, None | Some("linux"))
-            {
+            if is_native_glibc_executable(is_linux, is_musl, is_android, is_harmonyos, target) {
                 cmd.arg("-no-pie");
+                // The unwinder (`_Unwind_*`, 13 imports) comes from
+                // libgcc_eh.a instead of libgcc_s.so: one NEEDED object less
+                // to map, version-check and relocate before `main`
+                // (-28.5k instructions on a Freehand `--version`).
+                cmd.arg("-static-libgcc");
             }
             if let Some(mode) = lld {
                 super::elf_linker::add_link_args(&mut cmd, mode);
@@ -1959,6 +1959,34 @@ fn workspace_build_std_args() -> Vec<String> {
         format!("-Zbuild-std={}", list("build-std")),
         format!("-Zbuild-std-features={}", list("build-std-features")),
     ]
+}
+
+/// A native glibc Linux executable: not the static musl target, not a cross
+/// link, not Android or HarmonyOS (those produce shared objects).
+fn is_native_glibc_executable(
+    is_linux: bool,
+    is_musl: bool,
+    is_android: bool,
+    is_harmonyos: bool,
+    target: Option<&str>,
+) -> bool {
+    is_linux && !is_musl && !is_android && !is_harmonyos && matches!(target, None | Some("linux"))
+}
+
+#[cfg(test)]
+mod native_glibc_link_tests {
+    use super::is_native_glibc_executable as native;
+
+    #[test]
+    fn only_native_glibc_executables_qualify() {
+        assert!(native(true, false, false, false, None));
+        assert!(native(true, false, false, false, Some("linux")));
+        assert!(!native(true, true, false, false, None));
+        assert!(!native(true, false, true, false, None));
+        assert!(!native(true, false, false, true, None));
+        assert!(!native(false, false, false, false, None));
+        assert!(!native(true, false, false, false, Some("aarch64-linux-android")));
+    }
 }
 
 #[cfg(test)]
