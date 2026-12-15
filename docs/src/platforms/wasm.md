@@ -76,6 +76,17 @@ In a browser, `perry-host.js` answers from the page:
 - `localStorage` is the origin's `localStorage`. `sessionStorage` lasts for one
   load.
 
+A `perry/ui` program fills the window, and the document does not scroll. The
+page's own CSS can change that, for an app inside a longer document:
+
+```css
+html, body { height: auto; overflow: visible; }
+#perry-root { overflow: visible; }
+```
+
+The styles of `perry/ui` work under `style-src 'self'`; `script-src` needs
+`'self' 'wasm-unsafe-eval'`.
+
 `perry/system` behaves as on `--target web-legacy`. `openURL`, `isDarkMode`,
 `getDeviceIdiom`, `hapticPlay`, `shareUrl` and `notificationSend` use the
 browser's APIs. `preferencesSet` stores the string form of the value in
