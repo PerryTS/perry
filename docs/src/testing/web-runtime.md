@@ -66,8 +66,9 @@ fetch nothing but its own bundle.
 | `runtime-collections.test.mjs` | methods and iterators of `Map`s and `Set`s the runtime builds |
 
 In CI the `web-runtime-browser` job runs the suite against the compiler and
-archive that `wasi-execution-p1` builds. It reports on pull requests but is not
-part of `pr-gate`.
+archive that `wasi-execution-p1` builds. It is part of `pr-gate`: when the plan
+selects it, a failed, cancelled or skipped run fails the gate, and so does a run
+in which no test executed.
 
 For program parity in CI, provision the compiler, WASIP1 archive, linker and
 pinned Node environment before the job. Start with the two cases above; use
