@@ -17,6 +17,7 @@ pub(crate) mod events;
 mod forms;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 pub mod keyed;
+mod lazy;
 pub mod owners;
 mod table;
 #[cfg(test)]
@@ -113,9 +114,12 @@ fn with_text(text: &gc::RuntimeHandle<'_>, write: impl FnOnce(&[u8])) {
     unsafe { text.with_string_bytes(write) };
 }
 
-/// A table, camera or WebView reports what happened inside it as text.
+/// A table, list, camera or WebView reports what happened inside it as text.
 pub(crate) fn on_widget_event(widget: i64, event: &str) {
-    if !table::on_event(widget, event) && !webview::on_event(widget, event) {
+    if !table::on_event(widget, event)
+        && !lazy::on_event(widget, event)
+        && !webview::on_event(widget, event)
+    {
         camera::on_event(widget, event);
     }
 }
@@ -431,25 +435,6 @@ pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_frame_split_add_child(split: i64, child: i64) {
     Web::append(split, child);
-}
-
-/// Renders every row at once, not only the visible ones.
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
-    let scope = gc::RuntimeHandleScope::new();
-    let render = scope.root_nanbox_f64(render);
-    let list = Web::create(Kind::Column);
-    Web::set_style(list, "overflow", "auto");
-    web_state::retain_rows(list, render.get_nanbox_f64());
-    render_foreach(list, render.get_nanbox_f64(), count);
-    list
-}
-
-#[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_lazyvstack_update(list: i64, count: i64) {
-    if let Some(render) = web_state::rows(list) {
-        render_foreach(list, render, count as f64);
-    }
 }
 
 /// The handle-based `ForEach(state, render)`.

@@ -679,9 +679,9 @@ export function Window(title: string, width: number, height: number): Window;
 
 /**
  * Virtualized vertical list. `render(index)` is invoked lazily — on macOS
- * (NSTableView), iOS, tvOS and visionOS (UITableView) and Android (ListView)
- * only for the rows within the visible rect. Use this for lists of hundreds or thousands of items; for small
- * lists a plain `VStack` + `ForEach` is simpler.
+ * (NSTableView), iOS, tvOS and visionOS (UITableView), Android (ListView)
+ * and the web only for the rows within the visible rect. Use this for lists of
+ * hundreds or thousands of items; for small lists a plain `VStack` + `ForEach` is simpler.
  *
  * Row height defaults to 44pt (uniform). Override with `lazyvstackSetRowHeight`.
  * Call `lazyvstackUpdate(handle, newCount)` when the underlying data changes.

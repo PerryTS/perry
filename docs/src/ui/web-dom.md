@@ -18,8 +18,8 @@ implemented:
 - the widgets `TabBar`, `BottomNavigation`, `TreeView`, `TreeNode`, `Calendar`,
   `Combobox`, `Chart`, `MapView`, `PdfView`, `RichTextEditor`, `AttributedText`,
   `ImageGallery` and `AdBanner`, with their setters and getters;
-- the command palette, pull-to-refresh and scroll-end callbacks on `ScrollView`
-  and `LazyVStack`, `lazyvstackSetRowHeight`, drag and drop (`widgetSetDrag*`,
+- the command palette, pull-to-refresh on `ScrollView` and `LazyVStack`, the
+  scroll-end callback on `ScrollView`, drag and drop (`widgetSetDrag*`,
   `widgetOnDrop`) and the mouse-down, move and up callbacks;
 - `widgetSetRichTooltip`, `textSetTruncationMode`, `buttonSetFontFamily`,
   `textfieldSetSelectionRange`, `textfieldGetSelectionStart`/`End`,
@@ -86,8 +86,9 @@ The web target also builds these, following the [shared semantics](semantics.md)
 
 It also builds the layout, widget-tree, style, animation and navigation calls:
 
-- `VStackWithInsets`, `HStackWithInsets`, `LazyVStack` and `lazyvstackUpdate`
-  (every row is rendered at once), `SplitView`, `frameSplitCreate`, `ImageFile`,
+- `VStackWithInsets`, `HStackWithInsets`, `LazyVStack` with `lazyvstackUpdate`,
+  `lazyvstackSetRowHeight` and `lazyvstackSetScrollEndCallback` (see
+  [LazyVStack](layout.md#lazyvstack)), `SplitView`, `frameSplitCreate`, `ImageFile`,
   `imageSetSize` and `imageSetTint`.
 - `widgetAddChildAt`, `widgetRemoveChild`, `widgetReorderChild`,
   `widgetClearChildren`, `widgetAddOverlay`, `widgetSetOverlayFrame`,
@@ -205,6 +206,7 @@ listed below the table, and `perry_dom_get_property`, `perry_dom_load_image` and
 | `perry_dom_canvas_gradient(node, args, colors)`, `perry_dom_canvas_image(node, image, args)` | Fills a polygon with a linear gradient; draws an image. |
 | `perry_dom_load_image(node, url)` | Suspends until the image decodes; 0 when it cannot. |
 | `perry_dom_on_pick(node, listener)` | Passes clicks in `data-perry-pick` elements and up and down arrow keys as text. |
+| `perry_dom_on_visible(node, listener)` | Reports which part of a node can be seen, in pixels below its top, as text. |
 | `perry_dom_camera(node, action)`, `perry_dom_camera_sample(node, x, y)` | Stops, starts, pauses or resumes a `getUserMedia` stream; reads one pixel of it. |
 | `perry_dom_on_tap(node, listener)` | Passes the normalized position of each click as text. |
 | `perry_dom_camera_frames(node, listener)`, `perry_dom_camera_frame(node, rgb, width, height)` | Reports each new video frame, one at a time (listener 0 stops); copies it as RGB. |

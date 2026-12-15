@@ -29,6 +29,7 @@ const nav = NavStack();
 widgetAddChild(nav, Text("Home"));
 
 const lazy = LazyVStack(2, (i: number) => Text(`lazy ${i}`));
+widgetSetHeight(lazy, 132);
 
 const split = SplitView();
 splitViewAddChild(split, Text("left"));

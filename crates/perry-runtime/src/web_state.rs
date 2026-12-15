@@ -91,8 +91,6 @@ struct Registry {
     last_binding: u64,
     states: BTreeMap<i64, State>,
     controls: BTreeMap<i32, (Control, Callback)>,
-    // Each lazy list's row renderer, by container.
-    lists: BTreeMap<i64, Callback>,
     callbacks: Vec<Callback>,
     // Filled by the host, which invokes the text event before any other guest call.
     input: Vec<u8>,
@@ -535,20 +533,6 @@ pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRo
 }
 
 /// Keeps a list's row renderer alive for a later `lazyvstackUpdate`.
-pub(crate) fn retain_rows(container: i64, render: f64) {
-    if is_callback(render) {
-        register();
-        with_registry_mut(|ui| {
-            let slot = ui.retain(render);
-            ui.lists.insert(container, slot);
-        });
-    }
-}
-
-pub(crate) fn rows(container: i64) -> Option<f64> {
-    with_registry(|ui| Some(ui.lists.get(&container)?.get()))
-}
-
 fn render_rows(handle: i64, id: u64) {
     let Some((rows, render, current)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;
