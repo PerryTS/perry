@@ -7,6 +7,8 @@
 //! the function that needs them, behind `cfg(target_os)`.
 #![cfg(target_vendor = "apple")]
 
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod app;
 pub mod crash_log;
 pub mod device;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]

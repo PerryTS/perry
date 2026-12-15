@@ -10,6 +10,5 @@ pub use perry_ui_apple::uikit::{camera, screenshot};
 pub use perry_ui_apple::{state, uikit as widgets, ws_log};
 
 pub mod app;
-mod gc;
 
 mod ffi;

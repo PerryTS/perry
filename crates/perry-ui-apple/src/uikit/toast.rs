@@ -1,4 +1,4 @@
-//! iOS toast presenter for `showToast(msg)` (Phase 2 v3.3).
+//! Toast presenter for `showToast(msg)` (Phase 2 v3.3).
 //!
 //! Renders a HUD-style banner near the top of the key UIWindow for ~2.5s
 //! using a UIView overlay with a translucent dark rounded background and a
@@ -10,11 +10,11 @@
 //! Alpha 0→1 over 0.25s via `UIView.animateWithDuration:`, holds for 2s,
 //! then fades out 1→0 over 0.25s and removes the view. Uses NSTimer for the
 //! hold and cleanup steps — same scheduling pattern as the pump timer in
-//! `app::PerryPumpTarget`.
+//! `app::pump`.
 //!
 //! ## Wiring
 //!
-//! `app::register_cross_platform_text_handlers` calls
+//! `app::runtime_hooks::register` calls
 //! `js_register_show_toast_handler` at app startup, passing
 //! `show_toast_handler` here. When user TS calls `showToast("Saved!")` the
 //! codegen emits `perry_arkts_show_toast`; the runtime forwards (ptr, len)
@@ -195,7 +195,7 @@ fn present_toast(msg: String) {
 }
 
 // ===========================================================================
-// NSTimer target classes — same define_class! pattern as PerryPumpTarget
+// NSTimer target classes — same define_class! pattern as `app::pump`
 // ===========================================================================
 
 pub struct PerryToastFadeOutTargetIvars;

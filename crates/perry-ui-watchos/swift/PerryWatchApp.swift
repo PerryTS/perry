@@ -23,6 +23,10 @@ func perry_watchos_dispatch_background_task(_ id: UnsafePointer<CChar>)
 // callback).
 @_silgen_name("js_callback_timer_tick") func js_callback_timer_tick() -> Int32
 @_silgen_name("js_interval_timer_tick") func js_interval_timer_tick() -> Int32
+@_silgen_name("js_promise_run_microtasks") func js_promise_run_microtasks() -> Int32
+@_silgen_name("js_run_stdlib_pump") func js_run_stdlib_pump()
+@_silgen_name("js_loop_settle_once") func js_loop_settle_once()
+@_silgen_name("js_loop_turn_nonblocking") func js_loop_turn_nonblocking()
 // perry-runtime's embedder GC stepper (#6183): spends up to `budgetUs`
 // advancing an ACTIVE budgeted collection in bounded work units; a cheap
 // status probe when no cycle is active (out=nil is allowed).
@@ -120,6 +124,13 @@ class PerryBridge: ObservableObject {
             // Drive JS runtime timers (setInterval, setTimeout) each frame.
             _ = js_callback_timer_tick()
             _ = js_interval_timer_tick()
+            _ = js_promise_run_microtasks()
+            // The generated event loop does not run under this shell, so only
+            // these turns write a fetch, node:net or node:http request and
+            // collect its answer.
+            js_loop_settle_once()
+            js_run_stdlib_pump()
+            js_loop_turn_nonblocking()
             // #6183 (2026-07-09 GC audit): spend a bounded idle budget on any
             // active budgeted GC cycle at the pump boundary — the JS stack is
             // fully unwound here, so this is a precise-root safepoint. A 2 ms

@@ -118,118 +118,115 @@ fn is_four_by_three(width: f64, height: f64) -> bool {
 }
 
 fn current_snapshot() -> Option<LayoutSnapshot> {
-    crate::app::APPS.with(|apps| {
-        let apps = apps.borrow();
-        let window = &apps.last()?.window;
-        unsafe {
-            let bounds: CGRect = msg_send![&**window, bounds];
-            let screen: *mut AnyObject = msg_send![&**window, screen];
-            let screen_bounds: CGRect = if screen.is_null() {
-                bounds
-            } else {
-                msg_send![screen, bounds]
-            };
-            let scale: f64 = if screen.is_null() {
-                1.0
-            } else {
-                msg_send![screen, scale]
-            };
+    let window = perry_ui_apple::app::window()?;
+    unsafe {
+        let bounds: CGRect = msg_send![&*window, bounds];
+        let screen: *mut AnyObject = msg_send![&*window, screen];
+        let screen_bounds: CGRect = if screen.is_null() {
+            bounds
+        } else {
+            msg_send![screen, bounds]
+        };
+        let scale: f64 = if screen.is_null() {
+            1.0
+        } else {
+            msg_send![screen, scale]
+        };
 
-            // iOS 27's effectiveGeometry is the authoritative scene frame and
-            // interactive-resize state. Selectors keep this binary compatible
-            // with earlier deployment targets and SDK-built UI archives.
-            let scene: *mut AnyObject = msg_send![&**window, windowScene];
-            let effective_geometry_selector = Sel::register(c"effectiveGeometry");
-            let has_effective_geometry = !scene.is_null()
-                && msg_send![scene, respondsToSelector: effective_geometry_selector];
-            let effective_geometry: *mut AnyObject = if has_effective_geometry {
-                msg_send![scene, effectiveGeometry]
-            } else {
-                std::ptr::null_mut()
-            };
-            let window_frame: CGRect = msg_send![&**window, frame];
-            let system_frame: CGRect = if effective_geometry.is_null() {
-                window_frame
-            } else {
-                msg_send![effective_geometry, systemFrame]
-            };
-            let interactive_selector = Sel::register(c"isInteractivelyResizing");
-            let is_interactively_resizing = !effective_geometry.is_null()
-                && msg_send![effective_geometry, respondsToSelector: interactive_selector]
-                && msg_send![effective_geometry, isInteractivelyResizing];
-            let orientation_locked_selector = Sel::register(c"isInterfaceOrientationLocked");
-            let is_interface_orientation_locked = !effective_geometry.is_null()
-                && msg_send![effective_geometry, respondsToSelector: orientation_locked_selector]
-                && msg_send![effective_geometry, isInterfaceOrientationLocked];
+        // iOS 27's effectiveGeometry is the authoritative scene frame and
+        // interactive-resize state. Selectors keep this binary compatible
+        // with earlier deployment targets and SDK-built UI archives.
+        let scene: *mut AnyObject = msg_send![&*window, windowScene];
+        let effective_geometry_selector = Sel::register(c"effectiveGeometry");
+        let has_effective_geometry =
+            !scene.is_null() && msg_send![scene, respondsToSelector: effective_geometry_selector];
+        let effective_geometry: *mut AnyObject = if has_effective_geometry {
+            msg_send![scene, effectiveGeometry]
+        } else {
+            std::ptr::null_mut()
+        };
+        let window_frame: CGRect = msg_send![&*window, frame];
+        let system_frame: CGRect = if effective_geometry.is_null() {
+            window_frame
+        } else {
+            msg_send![effective_geometry, systemFrame]
+        };
+        let interactive_selector = Sel::register(c"isInteractivelyResizing");
+        let is_interactively_resizing = !effective_geometry.is_null()
+            && msg_send![effective_geometry, respondsToSelector: interactive_selector]
+            && msg_send![effective_geometry, isInteractivelyResizing];
+        let orientation_locked_selector = Sel::register(c"isInterfaceOrientationLocked");
+        let is_interface_orientation_locked = !effective_geometry.is_null()
+            && msg_send![effective_geometry, respondsToSelector: orientation_locked_selector]
+            && msg_send![effective_geometry, isInterfaceOrientationLocked];
 
-            let traits: *mut AnyObject = msg_send![&**window, traitCollection];
-            let horizontal: isize = if traits.is_null() {
-                0
-            } else {
-                msg_send![traits, horizontalSizeClass]
-            };
-            let vertical: isize = if traits.is_null() {
-                0
-            } else {
-                msg_send![traits, verticalSizeClass]
-            };
-            let idiom: isize = if traits.is_null() {
-                -1
-            } else {
-                msg_send![traits, userInterfaceIdiom]
-            };
+        let traits: *mut AnyObject = msg_send![&*window, traitCollection];
+        let horizontal: isize = if traits.is_null() {
+            0
+        } else {
+            msg_send![traits, horizontalSizeClass]
+        };
+        let vertical: isize = if traits.is_null() {
+            0
+        } else {
+            msg_send![traits, verticalSizeClass]
+        };
+        let idiom: isize = if traits.is_null() {
+            -1
+        } else {
+            msg_send![traits, userInterfaceIdiom]
+        };
 
-            let root: *mut AnyObject = msg_send![&**window, rootViewController];
-            let safe_area = if root.is_null() {
+        let root: *mut AnyObject = msg_send![&*window, rootViewController];
+        let safe_area = if root.is_null() {
+            zero_insets()
+        } else {
+            let view: *mut AnyObject = msg_send![root, view];
+            if view.is_null() {
                 zero_insets()
             } else {
-                let view: *mut AnyObject = msg_send![root, view];
-                if view.is_null() {
-                    zero_insets()
-                } else {
-                    msg_send![view, safeAreaInsets]
-                }
-            };
+                msg_send![view, safeAreaInsets]
+            }
+        };
 
-            let width = bounds.size.width.max(0.0);
-            let height = bounds.size.height.max(0.0);
-            let aspect_ratio = if height > 0.0 { width / height } else { 0.0 };
-            let orientation = if nearly_equal(width, height) {
-                "square"
-            } else if width > height {
-                "landscape"
-            } else {
-                "portrait"
-            };
-            let (window_mode, is_multitasking) = classify_window_mode(
-                system_frame.size.width,
-                system_frame.size.height,
-                screen_bounds.size.width,
-                screen_bounds.size.height,
-                idiom == 1, // UIUserInterfaceIdiomPad
-            );
+        let width = bounds.size.width.max(0.0);
+        let height = bounds.size.height.max(0.0);
+        let aspect_ratio = if height > 0.0 { width / height } else { 0.0 };
+        let orientation = if nearly_equal(width, height) {
+            "square"
+        } else if width > height {
+            "landscape"
+        } else {
+            "portrait"
+        };
+        let (window_mode, is_multitasking) = classify_window_mode(
+            system_frame.size.width,
+            system_frame.size.height,
+            screen_bounds.size.width,
+            screen_bounds.size.height,
+            idiom == 1, // UIUserInterfaceIdiomPad
+        );
 
-            Some(LayoutSnapshot {
-                width,
-                height,
-                aspect_ratio,
-                display_scale: scale,
-                horizontal_size_class: size_class_name(horizontal),
-                vertical_size_class: size_class_name(vertical),
-                orientation,
-                window_mode,
-                is_multitasking,
-                is_four_by_three: is_four_by_three(width, height),
-                system_frame_x: system_frame.origin.x,
-                system_frame_y: system_frame.origin.y,
-                system_frame_width: system_frame.size.width,
-                system_frame_height: system_frame.size.height,
-                is_interactively_resizing,
-                is_interface_orientation_locked,
-                safe_area,
-            })
-        }
-    })
+        Some(LayoutSnapshot {
+            width,
+            height,
+            aspect_ratio,
+            display_scale: scale,
+            horizontal_size_class: size_class_name(horizontal),
+            vertical_size_class: size_class_name(vertical),
+            orientation,
+            window_mode,
+            is_multitasking,
+            is_four_by_three: is_four_by_three(width, height),
+            system_frame_x: system_frame.origin.x,
+            system_frame_y: system_frame.origin.y,
+            system_frame_width: system_frame.size.width,
+            system_frame_height: system_frame.size.height,
+            is_interactively_resizing,
+            is_interface_orientation_locked,
+            safe_area,
+        })
+    }
 }
 
 unsafe fn string_value(value: &str) -> f64 {
