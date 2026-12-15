@@ -1943,6 +1943,7 @@ mod buffer_callee;
 mod builtin_ctor_number_key;
 mod callregion;
 mod case_typeof;
+mod cjs_cache_exact;
 mod cjs_fresh_key;
 mod cjs_module_statics;
 mod cliffd;
