@@ -2178,11 +2178,29 @@ impl<'a> Gen<'a> {
             // `extends` value is that parent unless the binding changed.
             // The value is checked after the solve (`settle_parent_values`),
             // not given to unknown code (§17.4, DECISIONS 48).
+            //
+            // Rule REBOUND: until the check, the solve still runs what
+            // ClassDefinitionEvaluation does with `v` (ECMA-262 15.7.14
+            // steps 5-8): the class object's [[Prototype]] is `v` and its
+            // `prototype` object's is `v.prototype`. A heritage binding the
+            // program rebound (`P = class extends P0 {}; class K extends P
+            // {}`) then reaches `super()` and the inherited members through
+            // every class the binding holds, not only the linked one. With
+            // the binding unchanged `v` is the linked class, which the
+            // static link already put there: nothing new.
             None if tm.is_some_and(|tm| self.m.tmpls[tm as usize].parent.is_some()) => {
                 let tm = tm.unwrap();
                 let chk = self.m.node_l("parent-check");
                 self.m.edge(v, chk);
                 self.m.parent_checks.push((tm, chk));
+                let c = self.m.tok(TokKind::ClassObj(tm));
+                let cp = self.m.proto_node(c);
+                self.m.edge(v, cp);
+                let pa = self.m.atom("prototype");
+                let vp = self.load(v, Key::Named(pa));
+                let p = self.m.tok(TokKind::Proto(tm));
+                let pp = self.m.proto_node(p);
+                self.m.edge(vp, pp);
             }
             // A class linked by name to a built-in parent (`extends Error`):
             // `super()` runs the evaluated `extends` value with `this` = the

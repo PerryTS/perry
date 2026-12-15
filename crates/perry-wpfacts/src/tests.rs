@@ -382,6 +382,7 @@ mod raw1;
 mod reach_accessor;
 mod reach_proto_members;
 mod reach_thenable;
+mod rebound_parent;
 mod realm_accessor_call;
 mod realm_accessor_receivers;
 mod realm_chain_computed_key;
