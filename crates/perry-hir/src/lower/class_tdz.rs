@@ -90,7 +90,7 @@ fn markers(module: &Module) -> Vec<(usize, LocalId, String)> {
 }
 
 /// Class name -> init index of its start marker.
-fn starts(module: &Module) -> HashMap<String, usize> {
+pub(super) fn starts(module: &Module) -> HashMap<String, usize> {
     module
         .init
         .iter()
@@ -106,7 +106,7 @@ fn starts(module: &Module) -> HashMap<String, usize> {
 
 /// Keeps each class's `decl_stmt` on its statement when one is inserted at
 /// (`delta == 1`) or removed from (`delta == -1`) init index `at`.
-fn shift_decl_stmts(module: &mut Module, at: usize, delta: i64) {
+pub(super) fn shift_decl_stmts(module: &mut Module, at: usize, delta: i64) {
     for class in &mut module.classes {
         if let Some(stmt) = class.decl_stmt.as_mut() {
             if (*stmt as usize) > at || (delta > 0 && *stmt as usize == at) {

@@ -34,6 +34,7 @@ mod cjs_link;
 pub(crate) mod cjs_wrap;
 mod class_imports;
 mod class_tdz;
+mod module_tdz;
 mod codegen_steps;
 mod collect_modules;
 mod collect_modules_helpers;

@@ -398,7 +398,7 @@ fn import_tag(path: &std::path::Path) -> String {
 }
 
 /// Strongly connected component id of each module (Tarjan).
-fn components(
+pub(super) fn components(
     paths: &[PathBuf],
     edges: &HashMap<PathBuf, Vec<PathBuf>>,
 ) -> HashMap<PathBuf, usize> {
