@@ -1,0 +1,1 @@
+A local stepped only by `++` inside a counted loop (`buf[p++] = ...`) rides the loop's integer copy as an i32, behind one entry test that its entry value plus the steps the loop can take still fits in int32 (oxipng -2.0% instructions).
