@@ -42,3 +42,16 @@ await run("read() truncated", "utf8", [[0x61, 0xe2, 0x82]], { read: true });
 await run("read(1)", "utf8", euro, { read: true, size: 1 });
 await run("read(1) buffered", "utf8", [[0x61, 0xe2, 0x82, 0xac, 0x62]], { read: true, size: 1 });
 await run("read(1) truncated", "utf8", [[0x61, 0xe2, 0x82]], { read: true, size: 1 });
+
+// EOF arrives while the socket is paused inside a character.
+const server = net.createServer((s) => { s.end(Buffer.from([0x61, 0xe2, 0x82])); });
+server.listen(0, () => {
+  const c = net.connect((server.address() as net.AddressInfo).port);
+  c.setEncoding("utf8");
+  c.on("data", (d: any) => {
+    console.log("paused", JSON.stringify(d));
+    c.pause();
+    setTimeout(() => c.resume(), 100);
+  });
+  c.on("end", () => { console.log("paused end"); server.close(); });
+});

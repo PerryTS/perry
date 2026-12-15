@@ -410,6 +410,16 @@ fn encoding_tag(name: &str) -> i32 {
     }
 }
 
+/// [`perry_ffi::take_decodable`] by encoding name.
+pub(crate) fn take_decodable<'a>(
+    pending: &mut Vec<u8>,
+    chunk: &'a [u8],
+    encoding: &str,
+    end: bool,
+) -> std::borrow::Cow<'a, [u8]> {
+    perry_ffi::take_decodable(pending, chunk, encoding_tag(encoding), end)
+}
+
 pub(crate) fn body_chunk_value(body: &[u8], encoding: Option<&str>) -> f64 {
     let value = match encoding {
         Some(encoding) => perry_ffi::decode_bytes(body, encoding_tag(encoding)),
@@ -434,7 +444,7 @@ pub(crate) fn streaming_body_chunk_value(
     end: bool,
 ) -> Option<f64> {
     let ready = match encoding {
-        Some(name) => perry_ffi::take_decodable(pending, body, encoding_tag(name), end),
+        Some(name) => take_decodable(pending, body, name, end),
         None => body.into(),
     };
     (!ready.is_empty()).then(|| body_chunk_value(&ready, encoding))
