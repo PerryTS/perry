@@ -92,6 +92,28 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
   const children = element => Array.from(element.children).filter(
     child => child.tagName !== "LEGEND" && child.tagName !== "SUMMARY");
 
+  const isTitle = child => child.tagName === "LEGEND" || child.tagName === "SUMMARY";
+
+  // The widget of `stack` at `index` among its widgets without `element`, or null past the end. A
+  // title is always first, so the widgets count is known without a scan, and the walk starts from
+  // the nearer end: appending and prepending cost O(1), not a pass over every child.
+  function widgetAt(stack, element, index) {
+    let titles = 0;
+    for (let c = stack.firstElementChild; c && isTitle(c); c = c.nextElementSibling) titles++;
+    const total = stack.childElementCount - titles - (element.parentNode === stack ? 1 : 0);
+    index = Math.max(0, index);
+    if (index >= total) return null;
+    const skip = c => c === element || isTitle(c);
+    if (index < total / 2) {
+      let c = stack.firstElementChild;
+      for (let seen = -1; c; c = c.nextElementSibling) if (!skip(c) && ++seen === index) return c;
+      return null;
+    }
+    let c = stack.lastElementChild;
+    for (let seen = total - 1; c; c = c.previousElementSibling) if (!skip(c) && seen-- === index) return c;
+    return null;
+  }
+
   // What appending to `parent` also does: stack sizing, and one grid cell in a ZStack.
   function adopt(parent, child) {
     uiStackItem(parent, child);
@@ -664,7 +686,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       const stack = uiGet(parent), element = uiGet(child);
       if (!stack || !element) return;
       // An attached child moves; `index` then counts the children without it.
-      const before = children(stack).filter(c => c !== element)[Math.max(0, index)] ?? null;
+      const before = widgetAt(stack, element, index);
       if (element.parentNode === stack) moveKeepingFocus(stack, element, before);
       else stack.insertBefore(element, before);
       adopt(stack, element);
