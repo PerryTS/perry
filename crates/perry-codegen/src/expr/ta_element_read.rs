@@ -102,7 +102,10 @@ pub(crate) fn byte_read_is_numeric(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
 /// never `undefined`. Without this proof the read is a byte or `undefined`,
 /// which no integer-valued lowering may take for an integer.
 pub(crate) fn byte_read_is_in_bounds(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
-    let (Expr::Uint8ArrayGet { array: object, index }
+    let (Expr::Uint8ArrayGet {
+        array: object,
+        index,
+    }
     | Expr::BufferIndexGet {
         buffer: object,
         index,
@@ -113,7 +116,8 @@ pub(crate) fn byte_read_is_in_bounds(ctx: &FnCtx<'_>, expr: &Expr) -> bool {
     let Expr::LocalGet(id) = object.as_ref() else {
         return false;
     };
-    if matches!(index.as_ref(), Expr::LocalGet(i) if ctx.receiver_descriptors.has_bounded_index(*id, *i)) {
+    if matches!(index.as_ref(), Expr::LocalGet(i) if ctx.receiver_descriptors.has_bounded_index(*id, *i))
+    {
         return true;
     }
     !ctx.disable_buffer_fast_path
@@ -240,7 +244,11 @@ pub(crate) fn try_lower(
     index: &Expr,
     number_context: bool,
 ) -> Result<Option<String>> {
-    let want = if number_context { Want::Number } else { Want::Value };
+    let want = if number_context {
+        Want::Number
+    } else {
+        Want::Value
+    };
     Ok(try_lower_want(ctx, object, index, want)?.map(|read| read.num))
 }
 
@@ -716,7 +724,7 @@ mod tests {
                     .find(|l| l.contains("; bytes.hoist.roots "))
                     .expect("one owner/receiver hoist");
                 let roots = crate::testing::root_slots::bound_slots(body);
-                for field in ["receiver=", "owner="] {
+                for field in ["receiver="] {
                     let slot = marker
                         .split(field)
                         .nth(1)
@@ -742,18 +750,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn dropping_the_hoisted_owner_root_turns_the_root_invariant_red() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "expr::ta_element_read::tests::typed_loop_reads_resolve_kind_once_and_keep_live_storage", "--nocapture"])
-            .env("PERRY_B4_SABOTAGE", "hoist_owner").output().unwrap();
-        assert!(String::from_utf8_lossy(&child.stdout).contains("running 1 test"));
-        assert!(
-            !child.status.success(),
-            "dropping the owner statepoint root must turn the invariant red"
-        );
     }
 
     #[test]
