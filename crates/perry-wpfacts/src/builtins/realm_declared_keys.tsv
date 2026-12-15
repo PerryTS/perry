@@ -5354,6 +5354,7 @@ native	node:http.STATUS_CODES	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:http.STATUS_CODES	toLocaleString	Object.prototype.toLocaleString
 native	node:http.STATUS_CODES	toString	Object.prototype.toString
 native	node:http.STATUS_CODES	valueOf	Object.prototype.valueOf
+native	node:http.Server.prototype	@@asyncDispose	node:http.Server.prototype["@@asyncDispose"]
 native	node:http.Server.prototype	close	node:http.Server.prototype.close
 native	node:http.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
 native	node:http.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
@@ -5846,6 +5847,7 @@ native	node:net.BlockList.prototype	check	node:net.BlockList.prototype.check
 native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
+native	node:net.Server.prototype	@@asyncDispose	node:net.Server.prototype["@@asyncDispose"]
 native	node:net.Server.prototype	address	node:net.Server.prototype.address
 native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server

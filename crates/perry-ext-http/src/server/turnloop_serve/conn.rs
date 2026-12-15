@@ -725,7 +725,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
     }
 }
 
-fn has_listener(server_handle: i64, name: &str) -> bool {
+pub(crate) fn has_listener(server_handle: i64, name: &str) -> bool {
     // A server built on its JavaScript receiver keeps its listeners on that
     // receiver's EventEmitter, not in the native lists; `fire_upgrade_listeners`
     // emits there too.
@@ -806,8 +806,20 @@ fn finish_request(
         "1.1".to_string()
     };
 
-    let is_check_continue =
-        building.expects_continue && has_listener(c.server.address(), "checkContinue");
+    // `'checkContinue'` listeners of a server object are counted at dispatch:
+    // `listenerCount` is JavaScript, which must not run inside this borrow.
+    let is_check_continue = building.expects_continue
+        && building.version != 0
+        && match c.server {
+            ServerOwner::Http(_) => true,
+            ServerOwner::Legacy(id) => with_base_server(id, |server| {
+                server
+                    .listeners
+                    .get("checkContinue")
+                    .is_some_and(|l| !l.is_empty())
+            })
+            .unwrap_or(false),
+        };
     // Node's `100 Continue` is automatic unless a `'checkContinue'` listener
     // takes over. hyper sent it when the body was polled; here the caller
     // sends it as soon as the head says the client is waiting, once it has

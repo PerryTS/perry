@@ -1,6 +1,5 @@
 //! `Server.prototype[Symbol.asyncDispose]` of `node:net` and `node:http`:
 //! `await promisify(this.close).call(this)`.
-use super::*;
 use crate::closure::{ClosureHeader, JsThis};
 use crate::promise::{self, Promise};
 use crate::value::TAG_UNDEFINED;
@@ -11,17 +10,6 @@ fn undefined() -> f64 {
 
 fn promise_ptr(value: f64) -> *mut Promise {
     crate::value::js_nanbox_get_pointer(value) as *mut Promise
-}
-
-/// The callback `close` gets: settles the promise in its capture.
-extern "C" fn closed(closure: *const ClosureHeader, _this: JsThis, error: f64) -> f64 {
-    let promise = promise_ptr(crate::closure::js_closure_get_capture_f64(closure, 0));
-    if crate::value::js_is_truthy(error) != 0 {
-        promise::js_promise_reject(promise, error);
-    } else {
-        promise::js_promise_resolve(promise, undefined());
-    }
-    undefined()
 }
 
 fn dispose(this: JsThis, resolves_when_not_listening: bool) -> f64 {
@@ -43,21 +31,12 @@ fn dispose(this: JsThis, resolves_when_not_listening: bool) -> f64 {
             promise::js_promise_resolve(promise_ptr(result.get_nanbox_f64()), undefined());
             return;
         }
-        let close = scope.root_nanbox_f64(get(b"close"));
-        let capture = [result.get_nanbox_u64()];
-        let callback = crate::closure::js_closure_alloc_init(
-            crate::fn_info!(closed, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR)),
-            1,
-            capture.as_ptr(),
+        let close = crate::util_promisify::js_util_promisify(get(b"close"));
+        crate::messaging::settle_with_call(
+            result.get_nanbox_f64(),
+            close,
+            receiver.get_nanbox_f64(),
         );
-        let callback = crate::value::js_nanbox_pointer(callback as i64);
-        unsafe {
-            crate::closure::call_value(
-                close.get_nanbox_f64(),
-                JsThis::from_f64(receiver.get_nanbox_f64()),
-                &[callback],
-            )
-        };
     });
     if let Err(reason) = outcome {
         promise::js_promise_reject(promise_ptr(result.get_nanbox_f64()), reason);

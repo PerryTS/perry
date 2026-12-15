@@ -1503,7 +1503,11 @@ fn process_pending(mut pending: HttpPendingRequest) {
     ));
 
     if typed {
-        let event = if pending.is_check_continue {
+        let event = if pending.is_check_continue
+            && crate::server::turnloop_serve::has_listener(
+                object_handle(owner.get()),
+                "checkContinue",
+            ) {
             "checkContinue"
         } else {
             "request"

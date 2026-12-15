@@ -416,20 +416,30 @@ pub(crate) fn bytes_of_text(bytes: &[u8], encoding: &str, units: usize) -> usize
     match encoding_tag(encoding) {
         0 => {
             let (mut at, mut seen) = (0, 0);
-            while seen < units {
-                let Some(lead) = bytes.get(at) else {
-                    return bytes.len() + 1;
-                };
-                let width = match lead {
-                    0xC0..=0xDF => 2,
-                    0xE0..=0xEF => 3,
-                    0xF0..=0xF7 => 4,
-                    _ => 1,
-                };
-                at += width;
-                seen += if width == 4 { 2 } else { 1 };
+            for chunk in bytes.utf8_chunks() {
+                for c in chunk.valid().chars() {
+                    if seen >= units {
+                        return at;
+                    }
+                    at += c.len_utf8();
+                    seen += c.len_utf16();
+                }
+                if seen >= units {
+                    return at;
+                }
+                let invalid = chunk.invalid();
+                let unfinished = at + invalid.len() == bytes.len()
+                    && std::str::from_utf8(invalid).is_err_and(|e| e.error_len().is_none());
+                if !invalid.is_empty() && !unfinished {
+                    at += invalid.len();
+                    seen += 1;
+                }
             }
-            at
+            if seen >= units {
+                at
+            } else {
+                bytes.len() + 1
+            }
         }
         1 => units.div_ceil(2),
         2 | 3 => units.div_ceil(4).saturating_mul(3),
