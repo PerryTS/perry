@@ -127,6 +127,7 @@ _CODEGEN_SUITES = [
     "error_subclass_field_init",
     "export_function_alias_identity",
     "generated_inline_budget",
+    "gradient_angle_lowering",
     "hoisted_var_callee_direct",
     "i32_counter_start",
     "i64_spec_ternary_recursion",
