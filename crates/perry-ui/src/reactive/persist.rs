@@ -8,8 +8,8 @@
 //! round-trip: heap values (strings, objects, closures) do not survive a new
 //! process and are recorded as a placeholder that restores nothing.
 
-use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 const ENV_STATE_FILE: &str = "PERRY_DEV_STATE";
 const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
@@ -76,38 +76,33 @@ struct Session {
     snapshot: Vec<Option<(Kind, u64)>>,
 }
 
-thread_local! {
-    static SESSION: RefCell<Option<Option<Session>>> = const { RefCell::new(None) };
-}
-
-fn with_session<R>(f: impl FnOnce(&Session) -> R) -> Option<R> {
-    SESSION.with(|s| {
-        let mut slot = s.borrow_mut();
-        let session = slot.get_or_insert_with(|| {
+/// `None` when `PERRY_DEV_STATE` is not set.
+fn session() -> Option<&'static Session> {
+    static SESSION: OnceLock<Option<Session>> = OnceLock::new();
+    SESSION
+        .get_or_init(|| {
             let path = PathBuf::from(std::env::var_os(ENV_STATE_FILE)?);
             let snapshot = std::fs::read_to_string(&path)
                 .map(|t| decode(&t))
                 .unwrap_or_default();
             Some(Session { path, snapshot })
-        });
-        session.as_ref().map(f)
-    })
+        })
+        .as_ref()
 }
 
 /// The value state number `index` starts with.
 pub(super) fn on_create(index: usize, initial: f64) -> f64 {
-    with_session(|s| restored(&s.snapshot, index, initial)).unwrap_or(initial)
+    session().map_or(initial, |s| restored(&s.snapshot, index, initial))
 }
 
 /// Rewrites the snapshot after a state changed. Write-then-rename keeps a
 /// reader from seeing a torn file when the dev loop kills the process.
 pub(super) fn on_change(states: &[f64]) {
-    with_session(|s| {
-        let tmp = s.path.with_extension("tmp");
-        if std::fs::write(&tmp, encode(states)).is_ok() {
-            let _ = std::fs::rename(&tmp, &s.path);
-        }
-    });
+    let Some(s) = session() else { return };
+    let tmp = s.path.with_extension("tmp");
+    if std::fs::write(&tmp, encode(states)).is_ok() {
+        let _ = std::fs::rename(&tmp, &s.path);
+    }
 }
 
 #[cfg(test)]
