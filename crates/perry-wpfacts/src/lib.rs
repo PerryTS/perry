@@ -670,6 +670,8 @@ fn generate<'a>(
         || std::env::var("PERRY_FACTS_TOPCALLEE").is_ok_and(|v| v == "0");
     g.m.litpos_off = cfg.sabotage.as_deref() == Some("litpos")
         || std::env::var("PERRY_FACTS_LITPOS").is_ok_and(|v| v == "0");
+    g.m.symdef_off = cfg.sabotage.as_deref() == Some("symdef")
+        || std::env::var("PERRY_FACTS_SYMDEF").is_ok_and(|v| v == "0");
     g.m.obsbirth_off = matches!(cfg.sabotage.as_deref(), Some("obsbirth" | "sharedalone"))
         || std::env::var("PERRY_FACTS_OBS_BIRTH").is_ok_and(|v| v == "0");
     g.m.mixed_key_sabotage = cfg.sabotage.as_deref() == Some("mixedkey");

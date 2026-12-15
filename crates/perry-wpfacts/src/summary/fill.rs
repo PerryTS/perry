@@ -138,13 +138,26 @@ impl Model {
             // Its Strings likewise: that node's constants cover them
             // (`Node::strs` only grows). A seed without an original node (a
             // birth field's) is any string.
-            let strs = match self.cur_src {
-                src if src != NO_NODE => self.nodes[src as usize].strs,
-                _ => crate::model::STRS_TOP,
+            let (strs, syms) = match self.cur_src {
+                src if src != NO_NODE => {
+                    let n = &self.nodes[src as usize];
+                    (n.strs, n.syms)
+                }
+                _ => (crate::model::STRS_TOP, crate::model::STRS_TOP),
             };
             let pm = self.prov_mode;
             self.prov_mode = crate::provenance::PM_SEED;
-            self.add_s(base[slot as usize], toks, prim, strs);
+            // Rule R-SYM-DEFINE (seeds): its Symbols likewise keep the
+            // identities that node holds (rule SYM-ID, `Node::syms`, a union
+            // that only grows): `Symbol.hasInstance` in a summarized body is
+            // the one well-known Symbol in every run, not a Symbol of
+            // unknown identity (which sent zod's `defineProperty(_,
+            // Symbol.hasInstance, ..)` in each `$constructor` run down the
+            // any-key path).
+            match self.symdef_off {
+                true => self.add_s(base[slot as usize], toks, prim, strs),
+                false => self.add_sy(base[slot as usize], toks, prim, strs, syms),
+            }
             self.prov_mode = pm;
             self.cur_range = saved_range;
             if refuted {

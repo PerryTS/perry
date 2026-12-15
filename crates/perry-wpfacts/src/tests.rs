@@ -2118,6 +2118,7 @@ mod static_field_self_new;
 mod static_species_accessor;
 mod substr1;
 mod super_ctor;
+mod sym_define;
 mod sym_id;
 mod symfor_call;
 mod symglob1;

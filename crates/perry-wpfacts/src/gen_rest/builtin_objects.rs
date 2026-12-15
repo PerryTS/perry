@@ -199,7 +199,10 @@ impl<'a> Gen<'a> {
                     Some(kp) => self.define_keyed(fx, on, kp, dn, r, accessor, own),
                     None => {
                         let hidden = !accessor && self.non_enumerable_literal(mi, d);
-                        self.define_property(fx, on, key, dn, r, accessor, own, Some(kn), hidden);
+                        // A Symbol key (`Symbol.x`, `Symbol.for("s")`):
+                        // never the String "__proto__" (R-SYM-DEFINE).
+                        let sym = k.known_symbol().is_some();
+                        self.define_property(fx, on, key, dn, r, accessor, own, Some((kn, sym)), hidden);
                     }
                 }
                 on
