@@ -680,7 +680,7 @@ pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader)
         return;
     }
     unsafe {
-        let func_ptr = crate::fn_info!(#[realm("Function.prototype[\"@@hasInstance\"]")] export crate::object::instanceof::function_prototype_has_instance_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
+        let func_ptr = crate::fn_info!(#[realm("Function.prototype[\"@@hasInstance\"]")] export crate::object::instanceof::function_prototype_has_instance_thunk, 1; with_name("[Symbol.hasInstance]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
         let closure = crate::closure::js_closure_alloc(func_ptr, 0);
         if closure.is_null() {
             return;

@@ -70,21 +70,19 @@ pub(crate) fn getter(f: DeclFill, pos: u32, key: &str, info: *const JsFunctionIn
         if closure.is_null() {
             return;
         }
+        // Its family first (a WebIDL getter has no `prototype`), then its
+        // name and length.
+        if style == Getter::Web {
+            super::native_module::set_builtin_closure_non_constructable(closure as usize);
+        }
         super::native_module::set_bound_native_closure_name(closure, &format!("get {key}"));
         super::native_module::set_builtin_closure_length(closure as usize, 0);
         match style {
-            Getter::Web => {
-                super::native_module::set_builtin_closure_non_constructable(closure as usize)
-            }
-            Getter::Ecma => {
-                for k in ["name", "length"] {
-                    super::set_builtin_property_attrs(
-                        closure as usize,
-                        k.to_string(),
-                        super::PropertyAttrs::new(false, false, true),
-                    );
-                }
-            }
+            Getter::Web => {}
+            // `name` and `length` already carry the intrinsic attributes
+            // (`{ writable: false, enumerable: false, configurable: true }`),
+            // in the bag the naming defined or, bag-less, from the family word.
+            Getter::Ecma => {}
         }
         let pair = super::accessor_pair::pair_from(&super::AccessorDescriptor {
             get: crate::value::js_nanbox_pointer(closure as i64).to_bits(),
