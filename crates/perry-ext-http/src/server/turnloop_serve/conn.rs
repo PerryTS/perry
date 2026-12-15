@@ -36,7 +36,6 @@ use crate::server::server::{with_base_server, with_base_server_mut, HttpPendingR
 struct Building {
     method: String,
     url: String,
-    headers_lower: HashMap<String, String>,
     raw_headers: Vec<(String, String)>,
     body: Vec<u8>,
     version: u8,
@@ -544,7 +543,7 @@ fn decode_step(c: &mut Conn) -> Step {
                     &mut head.headers,
                     &c.input[..consumed],
                 );
-                let mut building = building_from(&head);
+                let mut building = building_from(head);
                 // A client that sent `Expect: 100-continue` withholds the
                 // body until it sees `100 Continue`, and this decoder only
                 // dispatches a request at its END — so waiting for the
@@ -759,34 +758,44 @@ fn has_upgrade_listener(server_handle: i64) -> bool {
     .unwrap_or(false)
 }
 
-fn building_from(head: &http1::Head) -> Building {
-    let mut headers_lower = HashMap::new();
-    let mut raw_headers = Vec::with_capacity(head.headers.len());
-    for header in &head.headers {
-        let Ok(value) = std::str::from_utf8(&header.value) else {
-            continue;
-        };
-        headers_lower.insert(header.name.to_ascii_lowercase(), value.to_string());
-        raw_headers.push((header.name.clone(), value.to_string()));
-    }
-    let connection = headers_lower.get("connection").cloned();
-    let websocket_upgrade = headers_lower
-        .get("upgrade")
-        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
-        && headers_lower.contains_key("sec-websocket-key");
-    let upgrade = headers_lower.contains_key("upgrade")
+/// The value of the last header line named `name`.
+fn last_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .rfind(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// The lowercase-keyed map of a request that stays a registry handle; an
+/// object request builds node's `headers` from its raw list instead.
+fn lowercase_headers(headers: &[(String, String)]) -> HashMap<String, String> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
+        .collect()
+}
+
+fn building_from(head: http1::Head) -> Building {
+    let raw_headers: Vec<(String, String)> = head
+        .headers
+        .into_iter()
+        .filter_map(|header| Some((header.name, String::from_utf8(header.value).ok()?)))
+        .collect();
+    let connection = last_header(&raw_headers, "connection").map(str::to_owned);
+    let upgrade_to = last_header(&raw_headers, "upgrade");
+    let websocket_upgrade = upgrade_to.is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+        && last_header(&raw_headers, "sec-websocket-key").is_some();
+    let upgrade = upgrade_to.is_some()
         && connection.as_deref().is_some_and(|v| {
             v.to_ascii_lowercase()
                 .split(',')
                 .any(|t| t.trim() == "upgrade")
         });
-    let expects_continue = headers_lower
-        .get("expect")
+    let expects_continue = last_header(&raw_headers, "expect")
         .is_some_and(|v| v.to_ascii_lowercase().contains("100-continue"));
     Building {
-        method: head.method.clone(),
-        url: head.target.clone(),
-        headers_lower,
+        method: head.method,
+        url: head.target,
         raw_headers,
         body: Vec::new(),
         version: head.version,
@@ -807,7 +816,7 @@ fn finish_request(
     let mut im = IncomingMessage::new(
         building.method.clone(),
         building.url,
-        building.headers_lower,
+        HashMap::new(),
         building.raw_headers,
         building.body,
         c.peer_address.clone(),
@@ -1684,7 +1693,7 @@ fn on_websocket(id: &RootedSocket, building: Building) {
     let mut im = IncomingMessage::new(
         building.method,
         building.url,
-        building.headers_lower,
+        lowercase_headers(&building.raw_headers),
         building.raw_headers,
         Vec::new(),
         String::new(),
@@ -1745,7 +1754,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     let mut im = IncomingMessage::new(
         building.method,
         building.url,
-        building.headers_lower,
+        lowercase_headers(&building.raw_headers),
         building.raw_headers,
         Vec::new(),
         String::new(),
@@ -1768,6 +1777,50 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
         raw_socket_value: id.value(),
         head,
     });
+}
+
+#[cfg(test)]
+mod building_tests {
+    use super::*;
+
+    fn building(headers: &[(&str, &[u8])]) -> Building {
+        building_from(http1::Head {
+            method: "GET".into(),
+            target: "/".into(),
+            status: 0,
+            version: 1,
+            headers: headers
+                .iter()
+                .map(|(name, value)| http1::Header::new(name, value))
+                .collect(),
+            keep_alive: true,
+        })
+    }
+
+    #[test]
+    fn head_facts_read_the_last_line_of_a_name_in_any_case() {
+        let b = building(&[
+            ("CONNECTION", b"close"),
+            ("Connection", b"keep-alive, Upgrade"),
+            ("Upgrade", b"WebSocket"),
+            ("sec-websocket-KEY", b"k"),
+            ("Expect", b"100-Continue"),
+            ("X-Bad", b"\xff"),
+        ]);
+        assert_eq!(b.connection.as_deref(), Some("keep-alive, Upgrade"));
+        assert!(b.upgrade && b.websocket && b.expects_continue);
+        assert_eq!(
+            b.raw_headers.len(),
+            5,
+            "a value that is not UTF-8 is dropped"
+        );
+        assert_eq!(
+            lowercase_headers(&b.raw_headers).get("connection").unwrap(),
+            "keep-alive, Upgrade"
+        );
+        let b = building(&[("Upgrade", b"websocket"), ("Connection", b"keep-alive")]);
+        assert!(!b.upgrade && !b.websocket && !b.expects_continue);
+    }
 }
 
 #[cfg(test)]

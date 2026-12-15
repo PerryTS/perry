@@ -786,7 +786,12 @@ fn adjust_events_count(target: f64, change: CountChange) -> f64 {
             ),
         }
     });
-    set_named(target.get_nanbox_f64(), key, count.get_nanbox_f64());
+    let created =
+        crate::object::field_get_set::runtime_read_site::object_receiver(target.get_nanbox_f64())
+            .is_some_and(|obj| layout_create(obj, EVENTS_COUNT_KEY, count.get_nanbox_f64()));
+    if !created {
+        set_named(target.get_nanbox_f64(), key, count.get_nanbox_f64());
+    }
     count.get_nanbox_f64()
 }
 

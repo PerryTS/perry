@@ -75,7 +75,7 @@ fn string_value(text: &str) -> f64 {
 /// parser's fields are [[Set]]s. Returns the object word. Allocates and runs
 /// program code: the caller holds no borrow and roots what it keeps.
 pub(crate) unsafe fn alloc_parsed_request(
-    im: IncomingMessage,
+    mut im: IncomingMessage,
     socket: f64,
     class: Option<f64>,
 ) -> f64 {
@@ -108,6 +108,12 @@ pub(crate) unsafe fn alloc_parsed_request(
         let version = roots.root_nanbox(string_value(&im.http_version));
         let url = roots.root_nanbox(string_value(&im.url));
         let method = roots.root_nanbox(string_value(&im.method));
+        // The object's own fields hold the head from here on; a copy in the
+        // payload would stay allocated until a full collection sweeps its cell.
+        im.raw_headers = Vec::new();
+        im.headers = Default::default();
+        im.url = String::new();
+        im.method = String::new();
         if let Some(class) = class {
             let args = [socket.get()];
             let custom = roots.root_nanbox(js_new_function_construct(

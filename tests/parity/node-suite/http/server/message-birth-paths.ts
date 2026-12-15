@@ -42,14 +42,21 @@ const describe = (req: any, res: any) => ({
 });
 
 async function main() {
+  const served: http.IncomingMessage[] = [];
   const plain = http.createServer((req, res) => {
     console.log(describe(req, res));
     res.writeHead(201, { "content-length": "2" });
     const head = (res as any)._header;
     res.end("ok");
     console.log(res.statusMessage, head === (res as any)._header, Object.keys(res).slice(-3));
+    // `_eventsCount` is created by the first listener, after the constructor's keys.
+    console.log(Object.keys(res).indexOf("_eventsCount"), (res as any)._eventsCount);
+    console.log(Object.keys(req).indexOf("_eventsCount"), Object.keys(req).indexOf("_maxListeners"));
+    served.push(req);
   });
   console.log(await exchange(plain, get("/a") + get("/b", true)));
+  // A request keeps its head after its exchange.
+  for (const req of served) console.log(req.url, req.method, req.headers, req.rawHeaders);
 
   const custom = http.createServer({ IncomingMessage: Req, ServerResponse: Res } as any, (req, res) => {
     console.log(describe(req, res));

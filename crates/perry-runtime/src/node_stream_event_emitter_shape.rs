@@ -251,6 +251,27 @@ pub(super) fn state_set(target: f64, key: crate::runtime_state_key::NamedStateKe
     }
 }
 
+/// Create the absent state key `name` in its slot of `obj`'s node instance
+/// layout ([`create_absent`]). `false`, having changed nothing, for an object
+/// on no such layout, a present key or an intercepted store.
+///
+/// [`create_absent`]: crate::object::native_instance_layout::create_absent
+pub(super) fn layout_create(
+    obj: *mut crate::object::ObjectHeader,
+    name: &[u8],
+    value: f64,
+) -> bool {
+    use crate::object::native_instance_layout as nil;
+    // SAFETY: the caller's live ordinary object.
+    unsafe {
+        let Some(layout) = nil::instance_layout(obj) else {
+            return false;
+        };
+        matches!(nil::instance_layout_slot(obj, name, None), Some(Some(slot))
+            if nil::create_absent(obj, (*layout).layout_id, slot, value))
+    }
+}
+
 /// [`state_set`] on `target`'s object header `obj`.
 pub(super) fn state_set_object(
     target: f64,
@@ -258,7 +279,10 @@ pub(super) fn state_set_object(
     key: crate::runtime_state_key::NamedStateKey,
     value: f64,
 ) {
-    if unsafe { key.write_existing(obj, value) || key.add_family(obj, value) } {
+    if unsafe { key.write_existing(obj, value) }
+        || layout_create(obj, key.bytes, value)
+        || unsafe { key.add_family(obj, value) }
+    {
         return;
     }
     // The shared by-name store proves a plain add from the live shape and
