@@ -2592,6 +2592,12 @@ pub struct Model {
     /// its index slots, and a read under a canonical index name reads the
     /// object's elements (`field_any`), not its slot.
     pub litpos_off: bool,
+    /// Rule R-SYM-DEFINE off (`PERRY_FACTS_SYMDEF=0`, or
+    /// `PERRY_FACTS_SABOTAGE=symdef`): a define whose key holds Symbols of
+    /// known identity takes the any-Symbol path again (a function receiver
+    /// the any-key path), and a well-known Symbol key records an own
+    /// computed key that may be `"__proto__"`.
+    pub symdef_off: bool,
     /// Negative control (`PERRY_FACTS_OBS_BIRTH=0`, or
     /// `PERRY_FACTS_SABOTAGE=obsbirth`, also under `sharedalone`): rule
     /// R-OBS-BIRTH off, the shared
