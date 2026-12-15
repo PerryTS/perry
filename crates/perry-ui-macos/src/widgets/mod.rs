@@ -22,6 +22,7 @@ pub mod lazyvstack;
 pub mod map_view;
 mod max_width;
 pub use max_width::set_max_width;
+pub mod accessibility;
 pub mod navstack;
 pub(crate) mod padding;
 pub mod pdf_view;
@@ -282,10 +283,9 @@ fn release_widget(handle: i64) {
 /// VoiceOver skips, so the name goes on the control inside.
 pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
     let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr) };
-    let Some(view) = toggle::switch(handle).or_else(|| get_widget(handle)) else {
+    let Some(view) = accessibility::target(handle) else {
         return;
     };
-    let view = textarea::text_view(&view).unwrap_or(view);
     let label = objc2_foundation::NSString::from_str(&text);
     unsafe {
         let _: () = objc2::msg_send![&*view, setAccessibilityLabel: &*label];

@@ -97,6 +97,8 @@ trait Host {
     fn animate(node: i64, name: &str, from: &str, to: &str, seconds: f64);
     fn scroll_into_view(node: i64);
     fn toast(message: &[u8]);
+    /// Screen readers speak `message`; nothing shows on the page.
+    fn announce(message: &[u8]);
 }
 
 /// Lends the bytes of a guest string to `write`, unless the pointer is null.
@@ -621,6 +623,56 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(widget: i64, label: i6
     with_text(&label, |bytes| {
         Web::set_attribute(widget, "aria-label", bytes)
     });
+}
+
+fn text_attribute(widget: i64, name: &str, text: i64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let text = scope.root_string_ptr(text as *const StringHeader);
+    with_text(&text, |bytes| Web::set_attribute(widget, name, bytes));
+}
+
+/// ARIA has no role for static text, so `"text"` is ignored like an unknown name.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_role(widget: i64, role: i64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let role = scope.root_string_ptr(role as *const StringHeader);
+    with_text(&role, |bytes| {
+        let role: &[u8] = match bytes {
+            b"image" => b"img",
+            b"textfield" => b"textbox",
+            b"button" | b"link" | b"checkbox" | b"radio" | b"slider" | b"list" | b"group" => bytes,
+            _ => return,
+        };
+        Web::set_attribute(widget, "role", role);
+    });
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_value(widget: i64, text: i64) {
+    text_attribute(widget, "aria-valuetext", text);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_hint(widget: i64, text: i64) {
+    text_attribute(widget, "aria-description", text);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_hidden(widget: i64, hidden: i64) {
+    let hidden: &[u8] = if hidden != 0 { b"true" } else { b"false" };
+    Web::set_attribute(widget, "aria-hidden", hidden);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_widget_set_accessibility_identifier(widget: i64, id: i64) {
+    text_attribute(widget, "data-testid", id);
+}
+
+#[cfg_attr(not(test), unsafe(no_mangle))]
+pub extern "C" fn perry_ui_accessibility_announce(text: i64) {
+    let scope = gc::RuntimeHandleScope::new();
+    let text = scope.root_string_ptr(text as *const StringHeader);
+    with_text(&text, Web::announce);
 }
 
 /// 0 regular, 1 small, 2 mini, 3 large.

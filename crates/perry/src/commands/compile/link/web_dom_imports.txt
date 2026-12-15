@@ -1,4 +1,5 @@
 perry_dom_animate
+perry_dom_announce
 perry_dom_clear
 perry_dom_create
 perry_dom_get_property

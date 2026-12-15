@@ -982,6 +982,25 @@ export function widgetSetTooltip(widget: Widget, text: string): void;
  */
 export function widgetSetAccessibilityLabel(widget: Widget, text: string): void;
 /**
+ * The role a screen reader reports for `widget`: `"button"`, `"link"`, `"image"`, `"text"`,
+ * `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`. Any other
+ * string is ignored, as is `"text"` on web. macOS and `--target web-runtime` only; a no-op elsewhere.
+ */
+export function widgetSetAccessibilityRole(widget: Widget, role: string): void;
+/** The value a screen reader reads for `widget`, such as "3 of 5". macOS and `--target web-runtime` only; a no-op elsewhere. */
+export function widgetSetAccessibilityValue(widget: Widget, text: string): void;
+/** The hint a screen reader reads after the name, such as "Opens the page". macOS and `--target web-runtime` only; a no-op elsewhere. */
+export function widgetSetAccessibilityHint(widget: Widget, text: string): void;
+/**
+ * `1` hides `widget` from screen readers while it stays on screen; `0` shows it again.
+ * macOS and `--target web-runtime` only; a no-op elsewhere.
+ */
+export function widgetSetAccessibilityHidden(widget: Widget, hidden: number): void;
+/** The identifier UI automation finds `widget` by (web `data-testid`). macOS and `--target web-runtime` only; a no-op elsewhere. */
+export function widgetSetAccessibilityIdentifier(widget: Widget, id: string): void;
+/** Have the screen reader speak `text` without moving focus. macOS and `--target web-runtime` only; a no-op elsewhere. */
+export function accessibilityAnnounce(text: string): void;
+/**
  * A caption for a form field. Web: a `<label for>` bound to `field` (or to the first
  * input, textarea or select inside it), so tapping the caption focuses the field and a
  * screen reader announces it; two Labels for one field are read together in document

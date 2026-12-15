@@ -118,6 +118,47 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
     widgets::set_accessibility_label(handle, text_ptr as *const u8);
 }
 
+/// Set the role VoiceOver reports; a name outside the documented set is ignored.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_role(handle: i64, role_ptr: i64) {
+    let role = unsafe { perry_ffi::copy_string_from_raw(role_ptr as *const u8) };
+    widgets::accessibility::set_role(handle, &role);
+}
+
+/// Set the value VoiceOver reads for a control.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_value(handle: i64, text_ptr: i64) {
+    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
+    widgets::accessibility::set_value(handle, &text);
+}
+
+/// Set the hint VoiceOver reads after the name.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hint(handle: i64, text_ptr: i64) {
+    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
+    widgets::accessibility::set_hint(handle, &text);
+}
+
+/// Hide (1) or show (0) a widget for VoiceOver only.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hidden(handle: i64, hidden: i64) {
+    widgets::accessibility::set_hidden(handle, hidden != 0);
+}
+
+/// Set the identifier UI automation finds a widget by.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_identifier(handle: i64, id_ptr: i64) {
+    let id = unsafe { perry_ffi::copy_string_from_raw(id_ptr as *const u8) };
+    widgets::accessibility::set_identifier(handle, &id);
+}
+
+/// Have the screen reader speak `text`.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
+    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
+    widgets::accessibility::announce(&text);
+}
+
 /// Create a Button. label_ptr = raw string, on_press = NaN-boxed closure.
 /// Returns widget handle.
 #[unsafe(no_mangle)]

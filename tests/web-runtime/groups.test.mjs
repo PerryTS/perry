@@ -48,7 +48,13 @@ describe("groups", () => {
             assert.equal(await inline(styled, "-webkit-line-clamp"), "2");
             await assertStyles(button(page, "after"), { color: "rgb(255, 0, 0)" });
 
+            const labelled = page.getByTestId("go-label");
+            for (const [name, value] of [
+                ["role", "link"], ["aria-valuetext", "3 of 5"], ["aria-description", "Opens the page"],
+            ]) assert.equal(await labelled.getAttribute(name), value);
+
             const moved = exact(page, "moved");
+            assert.equal(await moved.getAttribute("aria-hidden"), "true");
             await button(page, "move").click();
             await button(page, "move").click();
             await page.waitForFunction(() => {
@@ -60,6 +66,7 @@ describe("groups", () => {
             await button(page, "scroll").click();
             await exact(page, "offset 40").waitFor();
             await page.locator("[data-perry-toast]", { hasText: "toasted" }).waitFor();
+            await page.locator("[aria-live=polite]", { hasText: "spoken" }).waitFor({ state: "attached" });
         });
     });
 });

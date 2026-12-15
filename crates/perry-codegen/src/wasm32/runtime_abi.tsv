@@ -3700,10 +3700,9 @@ js_register_native_property_bag_dispatch	void	ptr
 js_register_net_socket_handle_probe	void	ptr
 js_register_node_stream_web_adapter_callbacks	void	ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr,ptr
 js_register_object_url_fns	void	ptr,ptr,ptr
-js_register_path_init	void	ptr,i64,i64
-js_register_path_inits_lazily	void	ptr
 js_register_path_module	void	f64,f64
 js_register_path_module_partial	void	f64,f64,f64
+js_register_path_module_table	void	ptr,i64
 js_register_prototype_method	void	i32u,ptr,usize,f64
 js_register_readable_handle_predicate	void	ptr
 js_register_sea_profile	void	
@@ -5655,6 +5654,7 @@ perry_system_preferences_set	void	i64,f64
 perry_system_share_url	void	i64,i64
 perry_tui_state_setter_trampoline	f64	ptr,i64,f64
 perry_typed_array_proto_get	f64	ptr,i64,i64,i64
+perry_ui_accessibility_announce	void	i64
 perry_ui_add_keyboard_shortcut	void	i64,f64,f64
 perry_ui_alert	void	i64,i64,f64,f64
 perry_ui_alert_simple	void	i64,i64
@@ -5855,7 +5855,12 @@ perry_ui_widget_match_parent_height	void	i64
 perry_ui_widget_match_parent_width	void	i64
 perry_ui_widget_remove_child	void	i64,i64
 perry_ui_widget_reorder_child	void	i64,f64,f64
+perry_ui_widget_set_accessibility_hidden	void	i64,i64
+perry_ui_widget_set_accessibility_hint	void	i64,i64
+perry_ui_widget_set_accessibility_identifier	void	i64,i64
 perry_ui_widget_set_accessibility_label	void	i64,i64
+perry_ui_widget_set_accessibility_role	void	i64,i64
+perry_ui_widget_set_accessibility_value	void	i64,i64
 perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
 perry_ui_widget_set_context_menu	void	i64,i64
 perry_ui_widget_set_control_size	void	i64,i64
