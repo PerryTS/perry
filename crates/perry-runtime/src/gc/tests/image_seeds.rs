@@ -546,7 +546,15 @@ fn sabotaged_birth_without_edges_lets_a_walk_mint_a_second_list() {
 /// the verifier's difference (`None`: the born record is the computed one,
 /// indexed and in its family), and whether an intern of the same facts
 /// returns the born word without minting.
-fn born_seed_record(sabotage: Option<shapes::SeedRecordSabotage>) -> (Option<&'static str>, bool) {
+///
+/// With `rival`, another key (a runtime image atom outside the list) is this
+/// agent's coloured atom of the row's bit at the row's slot, as a separately
+/// compiled image's colouring names it (SEEDCOLOUR1): the bit is "seeded",
+/// yet no key of the list holds it.
+fn born_seed_record(
+    sabotage: Option<shapes::SeedRecordSabotage>,
+    rival: bool,
+) -> (Option<&'static str>, bool) {
     use crate::codegen_abi::{
         PerrySeedImageEntryV2, PerryTrieNodeImageV2, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN,
         SEED_RECORD_IMAGED,
@@ -598,6 +606,16 @@ fn born_seed_record(sabotage: Option<shapes::SeedRecordSabotage>) -> (Option<&'s
         colour_mask: [1 << 5, 0],
         colour_store_mask: [1 << 5, 0],
     };
+    if rival {
+        // SAFETY: the runtime's layout descriptor keys are immortal atoms.
+        let other = unsafe {
+            let desc = crate::object::runtime_layouts::DGRAM_RINFO::desc();
+            &*(*(*desc).keys).atom
+        };
+        let bytes =
+            unsafe { crate::object::layout_desc::atom_bytes(other) }.expect("a string atom");
+        crate::object::layout_probe::seed_colours_from(&[(bytes, other.hash, 5, 1, other.string)]);
+    }
     let birth = || unsafe {
         let _no_gc = GcSuppressScope::new();
         assert!(ck::birth_seed_nodes(&rows));
@@ -623,7 +641,7 @@ fn born_seed_record(sabotage: Option<shapes::SeedRecordSabotage>) -> (Option<&'s
 
 #[test]
 fn born_seed_records_are_the_computed_records() {
-    let (differs, interned) = born_seed_record(None);
+    let (differs, interned) = born_seed_record(None, false);
     assert_eq!(
         differs, None,
         "the born record is the computed one, indexed, in its family"
@@ -632,6 +650,70 @@ fn born_seed_records_are_the_computed_records() {
         interned,
         "an intern of the seed's facts returns the born word"
     );
+}
+
+/// SEEDCOLOUR1: a row bit whose agent atom is another key (the bit as a
+/// worker image's colouring names it) is no colour of the record: birth
+/// keeps a bit by the key the list holds, as the mint does, not by the bit.
+#[test]
+fn a_row_bit_held_by_another_key_is_dropped_at_birth() {
+    let (differs, interned) = born_seed_record(None, true);
+    assert_eq!(
+        differs, None,
+        "the born record's masks are the minted ones although the bit is coloured"
+    );
+    assert!(interned);
+}
+
+/// Twin: the same row kept whole carries the rival's bit.
+#[test]
+fn sabotaged_birth_keeping_a_bit_another_key_holds_differs_from_the_computed_record() {
+    let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours), true);
+    assert_eq!(differs, Some("record fields"), "the twin must go red");
+}
+
+/// SEEDCOLOUR1 (GC liveness of `COLOUR_ATOMS`): a colour entry is compared
+/// by address for the agent's whole life, so only an image string may be
+/// one. A heap program atom (a data atom promoted "until it dies") still has
+/// its colour flags written but gets no entry, so a list holding it keeps no
+/// bit; a runtime image atom gets its entry and its bit.
+#[test]
+fn a_heap_program_atom_gets_no_colour_entry_and_an_image_atom_does() {
+    let _list = hold_list();
+    let _no_gc = GcSuppressScope::new();
+    unsafe {
+        let bytes: &[u8] = b"seedColourOneHeapProgramKey";
+        let heap = crate::string::property_atom_from_bytes(bytes);
+        assert!(!crate::string::is_image_string(heap));
+        // The data-atom promotion (intern.rs, `flags |= PROGRAM_ATOM`).
+        (*(heap as *mut crate::StringHeader)).flags |= crate::string::IMAGE_ATOM_FLAGS;
+        let hash = crate::string::property_atom_hash(heap);
+        crate::object::layout_probe::seed_colours_from(&[(bytes, hash, 101, 0, heap)]);
+        assert_eq!(
+            crate::string::atom_colour(heap),
+            Some((101, 0)),
+            "the refused heap atom still carries its colour flags"
+        );
+        let image = {
+            let desc = crate::object::runtime_layouts::DGRAM_RINFO::desc();
+            &*(*(*desc).keys).atom
+        };
+        assert!(crate::string::is_image_string(image.string));
+        let ibytes = crate::object::layout_desc::atom_bytes(image).expect("a string atom");
+        crate::object::layout_probe::seed_colours_from(&[(ibytes, image.hash, 5, 1, image.string)]);
+        let cell = std::ptr::addr_of_mut!(LIST);
+        (*cell).slots = [
+            crate::JSValue::string_ptr(heap.cast_mut()).bits(),
+            crate::JSValue::string_ptr(image.string.cast_mut()).bits(),
+        ];
+        let held =
+            crate::object::layout_probe::agent_row_colours(std::ptr::addr_of!((*cell).arr), 2);
+        assert_eq!(
+            held,
+            [1 << 5, 0],
+            "heap atom: no bit 101; image atom: bit 5 at slot 1"
+        );
+    }
 }
 
 /// A ConstFn body for the S2 fixture (never called).
@@ -773,7 +855,8 @@ fn sabotaged_constfn_record_birth_without_the_facts_index_differs() {
 /// same facts mint a second word.
 #[test]
 fn sabotaged_record_birth_without_the_facts_index_lets_an_intern_mint_a_second_word() {
-    let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::SkipFactsIndex));
+    let (differs, interned) =
+        born_seed_record(Some(shapes::SeedRecordSabotage::SkipFactsIndex), false);
     assert_eq!(differs, Some("exact-facts index"));
     assert!(
         !interned,
@@ -785,7 +868,7 @@ fn sabotaged_record_birth_without_the_facts_index_lets_an_intern_mint_a_second_w
 /// receivers do not hold.
 #[test]
 fn sabotaged_record_birth_keeping_unseeded_colours_differs_from_the_computed_record() {
-    let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours));
+    let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours), false);
     assert_eq!(
         differs,
         Some("record fields"),
@@ -796,7 +879,8 @@ fn sabotaged_record_birth_keeping_unseeded_colours_differs_from_the_computed_rec
 /// Twin: a record indexed under another facts key is not found by its own.
 #[test]
 fn sabotaged_record_birth_under_a_wrong_facts_key_is_caught_by_the_verifier() {
-    let (differs, interned) = born_seed_record(Some(shapes::SeedRecordSabotage::WrongFactsKey));
+    let (differs, interned) =
+        born_seed_record(Some(shapes::SeedRecordSabotage::WrongFactsKey), false);
     assert_eq!(differs, Some("exact-facts index"), "the twin must go red");
     assert!(!interned);
 }
