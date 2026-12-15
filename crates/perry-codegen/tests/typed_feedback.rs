@@ -1165,8 +1165,8 @@ fn typed_feedback_guards_direct_class_method_specialization() {
         .expect("the probe is emitted");
     let probe = &ir[probe_start..probe_start + ir[probe_start..].find("\n}\n").unwrap()];
     assert!(!probe.contains("call double @js_class_field_add("));
-    // The generic arm of the direct method site is the id-keyed dynamic call.
-    assert!(ir.contains("call double @js_native_call_method"));
+    // The generic arm of the direct method site is the by-name dispatch.
+    assert!(probe.contains("call double @js_method_call_slow("));
 }
 
 #[test]
@@ -1297,7 +1297,7 @@ fn synthetic_arguments_only_method_uses_shape_guarded_direct_call() {
         "a length-only direct call must not allocate or fill an argument bundle:\n{probe_ir}"
     );
     assert!(
-        probe_ir.contains("call double @js_native_call_method_by_id")
+        probe_ir.contains("call double @js_method_call_slow(")
             && !probe_ir.contains("call double @js_object_get_own_field_or_undef"),
         "a guard miss should preserve dynamic override dispatch without an eager own-property scan:\n{probe_ir}"
     );

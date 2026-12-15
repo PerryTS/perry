@@ -1067,9 +1067,17 @@ fn local_type_hints_never_answer_truthiness() {
     ];
     let ir = compile_ir("local_binding_truthiness_7846.ts", body);
 
+    // The first binding is never written after its String initializer, so its
+    // value is proven a String and its length answers, whatever its
+    // declaration says. Nothing proves the other two: the total predicate.
+    assert_eq!(
+        ir.matches("\nstrtruthy.merge.").count(),
+        1,
+        "only the unwritten String initializer is a proof:\n{ir}"
+    );
     assert_eq!(
         ir.matches("call i32 @js_is_truthy(").count(),
-        3,
+        2,
         "declared and initializer-refined local types may select only the total runtime truthiness predicate:\n{ir}"
     );
 }

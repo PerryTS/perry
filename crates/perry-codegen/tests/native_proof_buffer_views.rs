@@ -1259,7 +1259,9 @@ fn artifact_records_native_owned_typed_array_facts() {
         }),
         "expected native-owned f64 typed-array store record:\n{artifact:#}"
     );
-    assert_eq!(artifact["summary"]["native_owned_view_count"], 4);
+    // Each access records its view and its element: the store once, the read
+    // once in each copy of its loop (generic and poll-free).
+    assert_eq!(artifact["summary"]["native_owned_view_count"], 2 * (1 + 2));
 }
 
 #[test]
@@ -1999,15 +2001,27 @@ fn bounded_buffer_read_modify_write_keeps_inline_byte_store() {
     assert!(ir.contains("bytes.hoist.roots"), "{ir}");
     assert!(!ir.contains("call ptr @js_native_buffer_data_ptr"), "{ir}");
     assert!(ir.contains("bytes.hoisted.read"), "{ir}");
-    for label in ["u8c.get.load.", "u8c.set.store."] {
-        let line = ir
-            .lines()
-            .find(|line| line.starts_with(label) && line.ends_with(':'))
-            .unwrap_or_else(|| panic!("missing admitted {label}:\n{ir}"));
-        let block = ir[ir.find(line).unwrap() + line.len()..]
+    // The loop has two copies. In the fast one, entered with the view
+    // admitted, the read and the store are each one bounds test and one byte
+    // access; the slow one admits per access.
+    let fast_at = ir
+        .find("\nfor.byte_view_fast.body.")
+        .unwrap_or_else(|| panic!("missing the admitted loop copy:\n{ir}"));
+    let slow_at = ir
+        .find("\nfor.byte_view_slow.body.")
+        .unwrap_or_else(|| panic!("missing the per-access loop copy:\n{ir}"));
+    assert!(fast_at < slow_at, "{ir}");
+    for (copy, label, access) in [
+        (&ir[fast_at..slow_at], "bufacc.inbounds.", " = load i8, "),
+        (&ir[fast_at..slow_at], "bufacc.inbounds.", "  store i8 "),
+        (&ir[slow_at..], "u8c.getv.load.", " = load i8, "),
+        (&ir[slow_at..], "u8c.set.store.", "  store i8 "),
+    ] {
+        let block = copy
             .split("\n\n")
-            .next()
-            .unwrap();
+            .map(str::trim_start)
+            .find(|block| block.starts_with(label) && block.contains(access))
+            .unwrap_or_else(|| panic!("missing admitted {label} with {access:?}:\n{ir}"));
         assert!(
             !block.contains("call "),
             "admitted byte access calls a helper: {block}"
@@ -2044,8 +2058,8 @@ fn any_key_byte_read_in_int_context_takes_the_keyed_get() {
         empty_opts(),
     );
     assert!(
-        ir.contains("call double @js_typed_array_index_get_dynamic("),
-        "an unproven key must take the integer-indexed [[Get]]:\n{ir}"
+        ir.contains("call double @js_dyn_index_get("),
+        "an unproven key must take the keyed [[Get]]:\n{ir}"
     );
     assert!(
         !ir.contains("call double @js_object_get_index_polymorphic("),

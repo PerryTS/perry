@@ -74,12 +74,13 @@ fn proofs(body: &str) -> Vec<i64> {
     out
 }
 
-/// The receiver range tests (`sub` of the pointer bias) in `body`: one per
-/// 2c head, per re-proof and per ordinary site (each access has one); a 2c
-/// follower addresses from the head's.
+/// The receiver range tests (the compare of the unbiased receiver against the
+/// payload span) in `body`: one per 2c head, per re-proof and per ordinary
+/// site (each access has one). A 2c follower subtracts the bias from its own
+/// read of the receiver and compares nothing.
 fn range_tests(body: &str) -> usize {
     body.lines()
-        .filter(|l| l.contains(" = sub i64 ") && l.ends_with(", 9222527611926740992"))
+        .filter(|l| l.contains(" = icmp ult i64 ") && l.ends_with(", 281474974613504"))
         .count()
 }
 
@@ -235,8 +236,7 @@ fn a_call_inside_a_transparent_operator_ends_the_run() {
 }
 
 /// The head of a read run tests every follower's bit at once (one `and` +
-/// `cmp` of the mask word) and the followers test none; they address from the
-/// head's receiver payload. A cold arm's re-proof tests the bits of the reads
+/// `cmp` of the mask word) and the followers test none. A cold arm's re-proof tests the bits of the reads
 /// after it.
 #[test]
 fn a_run_head_tests_every_bit_of_the_run() {
