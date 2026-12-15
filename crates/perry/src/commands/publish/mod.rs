@@ -303,7 +303,6 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
 
     // Auto-increment build_number for targets that need monotonic build numbers
     let is_windows = target_name == "windows";
-    let is_web = target_name == "web";
     let is_macos = target_name == "macos";
     let macos_needs_upload =
         is_macos && matches!(macos_distribute.as_deref(), Some("appstore") | Some("both"));
