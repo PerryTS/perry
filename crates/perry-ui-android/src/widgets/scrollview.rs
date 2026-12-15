@@ -146,6 +146,9 @@ pub fn set_child(scroll_handle: i64, child_handle: i64) {
 
 /// Get the vertical scroll offset.
 pub fn get_offset(scroll_handle: i64) -> f64 {
+    if let Some(offset) = super::lazyvstack::offset(scroll_handle) {
+        return offset;
+    }
     if let Some(scroll_ref) = super::get_widget(scroll_handle) {
         return jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 8);
