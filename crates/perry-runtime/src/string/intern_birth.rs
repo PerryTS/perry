@@ -47,6 +47,7 @@ impl AtomTable {
             let text = [byte as u8];
             self.seed_if_absent(&text, atom_hash(&text), string);
         }
+        self.seed_empty_string();
         for atom in image_atoms() {
             if let Some(bytes) = atom_bytes(atom)
                 && !bytes.is_empty()
@@ -162,9 +163,26 @@ impl AtomTable {
                 self.seed_if_absent(bytes, property_atom_hash(string), string);
             }
         }
+        // The image's names are 1..=64 bytes: the empty text is absent and
+        // placed without a probe.
+        self.insert(
+            crate::object::runtime_layouts::atom_hash(&[]),
+            crate::object::runtime_layouts::empty_string_atom(),
+        );
         if image.verify != 0 {
             self.verify_against_computed();
         }
+    }
+
+    /// The empty text's atom: the runtime's `""` image, which the program
+    /// literal `""` folds with. Codegen writes no key record for a 0-byte
+    /// string and the driver's image does not place one, so both birth paths
+    /// add it (the image path without a probe). Without it the first computed `""` key minted a heap
+    /// atom while the literal `""` (an image, taken as its own atom) named a
+    /// second key for the same text.
+    unsafe fn seed_empty_string(&mut self) {
+        use crate::object::runtime_layouts::{atom_hash, empty_string_atom};
+        self.seed_if_absent(&[], atom_hash(&[]), empty_string_atom());
     }
 
     /// A name the caller proved absent from the table (born empty, distinct

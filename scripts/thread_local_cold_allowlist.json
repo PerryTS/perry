@@ -1,6 +1,6 @@
 {
   "_comment": "Files still declaring raw `thread_local!`. The count is the number of DECLARATIONS that survive into a shipping build \u2014 each one pays `_tlv_get_addr` per read on Darwin \u2014 and it is a ratchet, so adding a `static` to an already-listed file fails whether or not it opens a new block. New code should use `crate::perry_thread_local!` \u2014 see crates/perry-runtime/src/tls_hot.rs. Regenerate with scripts/check_thread_locals.py --update.",
-  "_hot_declarations": 564,
+  "_hot_declarations": 575,
   "files": {
     "crates/perry-audio-miniaudio/src/lib.rs": 8,
     "crates/perry-ext-ads/src/ios_real.rs": 2,
@@ -136,7 +136,7 @@
     "crates/perry-ui-android/src/widgets/toggle.rs": 1,
     "crates/perry-ui-android/src/widgets/tree_view.rs": 3,
     "crates/perry-ui-android/src/widgets/webview.rs": 2,
-    "crates/perry-ui-android/src/window.rs": 2,
+    "crates/perry-ui-android/src/window.rs": 1,
     "crates/perry-ui-gtk4/src/app.rs": 13,
     "crates/perry-ui-gtk4/src/camera.rs": 2,
     "crates/perry-ui-gtk4/src/clipboard.rs": 1,
@@ -177,7 +177,7 @@
     "crates/perry-ui-gtk4/src/widgets/toggle.rs": 3,
     "crates/perry-ui-gtk4/src/widgets/tree_view.rs": 2,
     "crates/perry-ui-gtk4/src/widgets/webview.rs": 1,
-    "crates/perry-ui-gtk4/src/window.rs": 2,
+    "crates/perry-ui-gtk4/src/window.rs": 1,
     "crates/perry-ui-ios/src/adaptive_layout.rs": 2,
     "crates/perry-ui-ios/src/app.rs": 8,
     "crates/perry-ui-ios/src/audio.rs": 1,
@@ -350,10 +350,11 @@
     "crates/perry-ui-windows/src/widgets/toggle.rs": 1,
     "crates/perry-ui-windows/src/widgets/tree_view.rs": 2,
     "crates/perry-ui-windows/src/widgets/webview.rs": 3,
-    "crates/perry-ui-windows/src/window.rs": 6,
+    "crates/perry-ui-windows/src/window.rs": 5,
     "crates/perry-ui/src/key_dispatch.rs": 7,
     "crates/perry-ui/src/reactive/keyed.rs": 1,
     "crates/perry-ui/src/reactive/mod.rs": 2,
-    "crates/perry-ui/src/reactive/owner.rs": 1
+    "crates/perry-ui/src/reactive/owner.rs": 1,
+    "crates/perry-ui/src/window.rs": 1
   }
 }

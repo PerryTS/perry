@@ -36,7 +36,7 @@ for the full file.
 | `opacity` | number (0..=1) | `widgetSetOpacity` |
 | `shadow` | `{ color, blur, offsetX, offsetY }` | `widgetSetShadow` |
 | `textDecoration` | `"none" \| "underline" \| "strikethrough"` | `textSetDecoration` |
-| `gradient` | `{ angle, stops: [c1, c2] }` | `widgetSetBackgroundGradient` |
+| `gradient` | `{ angle, stops: [c1, c2] }`; `angle` as in CSS (see [Background Gradient](#background-gradient)) | `widgetSetBackgroundGradient` |
 | `fontSize`, `fontWeight`, `fontFamily` | number / string | `textSetFont*` |
 | `tooltip` | string | `widgetSetTooltip` |
 | `hidden` | boolean | `widgetSetHidden` |
@@ -186,6 +186,19 @@ Development builds print a diagnostic when a native view has no padding support.
 ```typescript
 {{#include ../../examples/ui/styling/snippets.ts:gradient}}
 ```
+
+The `gradient` style option takes the angle of CSS `linear-gradient(<angle>deg, c1, c2)`:
+`0` runs bottom to top, `90` left to right, `180` top to bottom and `270` right to left.
+Any finite angle is valid, negative ones and ones past `360` included; a non-finite angle
+runs top to bottom, as CSS does without one.
+
+`--target web` draws the exact angle. Every other target draws the nearest of the four
+directions above, and a diagonal (`45`, `135`, `225`, `315`) takes the next direction
+clockwise (`45` → `90`, `135` → `180`, `225` → `270`, `315` → `0`). `--target web-legacy`
+still reads the value as a `0`/`1` direction.
+
+`widgetSetBackgroundGradient` takes a direction, not an angle: below `0.5` the gradient
+runs top to bottom, otherwise left to right.
 
 ### Control Size
 

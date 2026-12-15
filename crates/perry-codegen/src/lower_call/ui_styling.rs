@@ -15,7 +15,7 @@ use anyhow::Result;
 use perry_hir::Expr;
 
 use crate::expr::{lower_expr, unbox_to_i64, FnCtx};
-use crate::types::{DOUBLE, I32, I64, VOID};
+use crate::types::{DOUBLE, I1, I32, I64, VOID};
 
 // `extract_options_fields` and `get_raw_string_ptr` stay in
 // `lower_call.rs` (the parent module) — they're used by other parts
@@ -251,15 +251,50 @@ pub(super) fn apply_inline_style(
                 );
             }
             "gradient" => {
-                // Phase C step 6: `{ angle, stops: [c1, c2] }` →
-                // `widgetSetBackgroundGradient(handle, r1, g1, b1, a1,
-                //   r2, g2, b2, a2, angle)`. The runtime FFI is 2-color
-                // only; if more stops are passed, we use the first two.
+                // `{ angle, stops: [c1, c2] }` follows CSS `linear-gradient(<angle>deg, ..)`.
+                // The runtime FFI is 2-color only; if more stops are passed, we use the
+                // first two. A page draws the exact angle. Every other backend has the
+                // two axes of `widgetSetBackgroundGradient`, so the angle, which may be
+                // a runtime value, is reduced by `perry_ui_gradient_axis` to a direction
+                // and, for a gradient that runs bottom to top or right to left, a swap
+                // of the stops.
                 if let Some((angle, c1, c2)) = extract_gradient_obj(ctx, val)? {
+                    let page = ctx.target_triple.starts_with("wasm32");
+                    let (symbol, c1, c2, last) = if page {
+                        (
+                            "perry_ui_widget_set_background_gradient_angle",
+                            c1,
+                            c2,
+                            angle,
+                        )
+                    } else {
+                        ctx.pending_declares.push((
+                            "perry_ui_gradient_axis".to_string(),
+                            DOUBLE,
+                            vec![DOUBLE],
+                        ));
+                        let blk = ctx.block();
+                        let code = blk.call(DOUBLE, "perry_ui_gradient_axis", &[(DOUBLE, &angle)]);
+                        let direction = blk.frem(&code, "2.0");
+                        let swap = blk.fcmp("oge", &code, "2.0");
+                        let mut pick = |first: &str, second: &str| {
+                            blk.select(I1, &swap, DOUBLE, second, first)
+                        };
+                        let (r1, r2) = (pick(&c1.0, &c2.0), pick(&c2.0, &c1.0));
+                        let (g1, g2) = (pick(&c1.1, &c2.1), pick(&c2.1, &c1.1));
+                        let (b1, b2) = (pick(&c1.2, &c2.2), pick(&c2.2, &c1.2));
+                        let (a1, a2) = (pick(&c1.3, &c2.3), pick(&c2.3, &c1.3));
+                        (
+                            "perry_ui_widget_set_background_gradient",
+                            (r1, g1, b1, a1),
+                            (r2, g2, b2, a2),
+                            direction,
+                        )
+                    };
                     let (r1, g1, b1, a1) = c1;
                     let (r2, g2, b2, a2) = c2;
                     ctx.pending_declares.push((
-                        "perry_ui_widget_set_background_gradient".to_string(),
+                        symbol.to_string(),
                         VOID,
                         vec![
                             I64, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE, DOUBLE,
@@ -267,7 +302,7 @@ pub(super) fn apply_inline_style(
                         ],
                     ));
                     ctx.block().call_void(
-                        "perry_ui_widget_set_background_gradient",
+                        symbol,
                         &[
                             (I64, handle),
                             (DOUBLE, &r1),
@@ -278,7 +313,7 @@ pub(super) fn apply_inline_style(
                             (DOUBLE, &g2),
                             (DOUBLE, &b2),
                             (DOUBLE, &a2),
-                            (DOUBLE, &angle),
+                            (DOUBLE, &last),
                         ],
                     );
                 }

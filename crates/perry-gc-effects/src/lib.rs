@@ -11,6 +11,7 @@
 
 #[cfg(feature = "analyzer")]
 mod archive;
+mod archive_digest;
 #[cfg(feature = "analyzer")]
 pub mod births;
 #[cfg(feature = "analyzer")]
