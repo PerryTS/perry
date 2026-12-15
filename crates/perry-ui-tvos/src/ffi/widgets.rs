@@ -318,11 +318,3 @@ pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, _id_ptr: i64) -> i64 {
-    perry_ui_text_create(text_ptr)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_set_text(_id_ptr: i64, _value_ptr: i64) {}

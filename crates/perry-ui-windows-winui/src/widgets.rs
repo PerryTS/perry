@@ -17,8 +17,6 @@ pub use perry_ui_windows::widgets::{
     command_palette, date_picker, image, image_gallery, map_view, navstack, pdf_view, picker,
     qrcode, rich_text, rich_tooltip, table, textarea, toast, tree_view, webview, WidgetKind,
 };
-#[path = "../../perry-ui-windows/src/widgets/text_registry.rs"]
-pub mod text_registry;
 
 unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;

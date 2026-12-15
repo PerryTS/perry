@@ -1315,12 +1315,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-android/src/widgets/tree_view.rs",
       "name": "TREE_NODES",
       "verdict": "not_a_gc_pointer",
@@ -1687,12 +1681,6 @@
       "why": "TextSpacing maps native widget handle indices to optional finite f64 kern and line-height scalars. Both setters reject non-finite input before storage, and no field contains a JavaScript value or GC heap pointer."
     },
     {
-      "file": "crates/perry-ui-macos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-macos/src/widgets/tree_view.rs",
       "name": "NODES",
       "verdict": "not_a_gc_pointer",
@@ -1739,12 +1727,6 @@
       "name": "VISIBILITY_BINDINGS",
       "verdict": "not_a_gc_pointer",
       "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
-      "file": "crates/perry-ui-watchos/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows-winui/src/app.rs",
@@ -1955,12 +1937,6 @@
       "name": "HWND_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/tree_view.rs",

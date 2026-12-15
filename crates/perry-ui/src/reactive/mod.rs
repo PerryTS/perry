@@ -18,10 +18,14 @@ mod handle;
 mod keyed;
 pub mod owner;
 mod persist;
+mod runtime_hooks;
+mod text_ids;
 mod update;
 pub use keyed::{
     for_each_keyed_init, foreach_keyed_handler, forget_host, has_host, register_state_ops, StateOps,
 };
+pub use runtime_hooks::{install_runtime_hooks, ShowToast};
+pub use text_ids::{name_text, set_text_by_id};
 pub use update::{
     for_each_init, foreach_render_handler, has_deferred_rebuilds, replay_deferred_rebuilds,
     state_set,

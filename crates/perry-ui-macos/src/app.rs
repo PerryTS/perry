@@ -401,12 +401,7 @@ pub fn app_run(_app_handle: i64) {
     // pressure (WARN → minor, CRITICAL → full collect). See memory_pressure.rs.
     crate::memory_pressure::install();
 
-    // Phase 2 v3.3: register cross-platform showToast / setText handlers.
-    // These are no-ops on harmonyos (where the ArkUI drain-queue path
-    // owns the dispatch) but on macOS they wire `perry_arkts_show_toast`
-    // and `perry_arkts_set_text` to our native NSPanel toast presenter
-    // and NSTextField setStringValue: respectively.
-    register_cross_platform_text_handlers();
+    crate::state::install_runtime_hooks(widgets::toast::show_toast_handler);
 
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
 
@@ -1928,53 +1923,4 @@ pub fn get_app_icon(path_ptr: *const u8) -> i64 {
             widgets::register_widget(view)
         }
     })
-}
-
-// ============================================================================
-// Phase 2 v3.3: cross-platform showToast / setText wiring.
-// ============================================================================
-
-unsafe extern "C" {
-    /// Defined in `perry-runtime/src/ui_text_registry.rs`. Stores the
-    /// passed handler in an AtomicPtr that
-    /// `perry_arkts_show_toast`/`perry_arkts_set_text`/`perry_arkts_register_text_id`
-    /// consult on each call. No-op when `ohos-napi` is on (the drain-queue
-    /// path owns dispatch there).
-    fn js_register_show_toast_handler(f: extern "C" fn(msg_ptr: *const u8, msg_len: usize));
-    fn js_register_set_text_handler(
-        f: extern "C" fn(id_ptr: *const u8, id_len: usize, val_ptr: *const u8, val_len: usize),
-    );
-    fn js_register_text_id_handler(
-        f: extern "C" fn(widget_handle: i64, id_ptr: *const u8, id_len: usize),
-    );
-    /// Issue #535 Layer 2 — `js_state_set` calls this for every NavStack
-    /// route bound to the changed state's synth id. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `NAVSTACK_REGISTRY` block.
-    fn js_register_widget_hidden_handler(f: extern "C" fn(widget_handle: i64, hidden: i32));
-    /// Issue #610 — `js_state_set` calls this for every ForEach binding
-    /// when the bound `State<number>`'s value changes. The handler clears
-    /// the host's children, calls `render_closure(i)` for each
-    /// `i in [0..count)`, and adds each returned widget. Defined in
-    /// `perry-runtime/src/ui_text_registry.rs`'s `FOREACH_REGISTRY` block.
-    fn js_register_foreach_render_handler(
-        f: extern "C" fn(container_handle: i64, render_closure: f64, count: f64),
-    );
-    fn js_register_foreach_keyed_handler(
-        f: extern "C" fn(container_handle: i64, key_closure: f64, render_closure: f64, items: f64),
-    );
-}
-
-extern "C" fn navstack_set_widget_hidden(widget_handle: i64, hidden: i32) {
-    widgets::set_hidden(widget_handle, hidden != 0);
-}
-
-fn register_cross_platform_text_handlers() {
-    unsafe {
-        js_register_show_toast_handler(widgets::toast::show_toast_handler);
-        js_register_set_text_handler(widgets::text_registry::set_text_handler);
-        js_register_text_id_handler(widgets::text_registry::register_text_id_handler);
-        js_register_widget_hidden_handler(navstack_set_widget_hidden);
-        js_register_foreach_render_handler(widgets::foreach_registry::render_handler);
-        js_register_foreach_keyed_handler(widgets::foreach_registry::keyed_handler);
-    }
 }

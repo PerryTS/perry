@@ -11,14 +11,6 @@
 //! then fades out 1→0 over 0.25s and removes the view. Uses NSTimer for the
 //! hold and cleanup steps — same scheduling pattern as the pump timer in
 //! `app::pump`.
-//!
-//! ## Wiring
-//!
-//! `app::runtime_hooks::register` calls
-//! `js_register_show_toast_handler` at app startup, passing
-//! `show_toast_handler` here. When user TS calls `showToast("Saved!")` the
-//! codegen emits `perry_arkts_show_toast`; the runtime forwards (ptr, len)
-//! to this handler on the main thread.
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};

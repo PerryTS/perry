@@ -366,59 +366,9 @@ pub extern "C" fn perry_ui_camera_sample_color(_x: f64, _y: f64) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_camera_set_on_tap(_handle: i64, _callback: f64) {}
 
-// --- Cross-platform toast + reactive setText stubs (Phase 2 v3.3) ---
-// Full GTK4 implementation in perry-ui-gtk4. Symbols present here so code
-// that calls showToast / setText links on macOS targets today. Replace with
-// real AppKit/UNUserNotificationCenter + NSLabel implementations in #326.
-
+/// `showToast` compiles to the runtime's `perry_arkts_show_toast`, not to this.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}
-
-/// `Text(content, id)` — 2-arg form that registers the created NSTextField
-/// with the per-id text registry so a later `state.set(...)` (which lowers
-/// to `js_state_set`) can find this widget and update its `setStringValue:`
-/// without needing the JS side to track the handle.
-///
-/// Pre-fix this stub created the widget but ignored `id_ptr` entirely, so
-/// `state.text()` (which desugars to `Text(initial, synth_id)` via
-/// `state_desugar.rs::state_text_call`) never landed in the registry —
-/// `state.set("AFTER UPDATE")` then fired `setText(synth_id, "AFTER UPDATE")`,
-/// the registry lookup missed, and the widget kept its initial text.
-/// Issue #599.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_create_with_id(text_ptr: i64, id_ptr: i64) -> i64 {
-    let handle = perry_ui_text_create(text_ptr);
-    if id_ptr != 0 {
-        // SAFETY: the FFI contract supplies a runtime string.
-        let id = unsafe { perry_ffi::copy_string_from_raw(id_ptr as *const u8) };
-        widgets::text_registry::register_text_id_handler(handle, id.as_ptr(), id.len());
-    }
-    handle
-}
-
-/// `setText(id, value)` — direct C-ABI entry point. The runtime's
-/// `js_state_set` pump routes through the registered cross-platform
-/// `set_text_handler` (see `app.rs::js_register_set_text_handler`), so
-/// most setText calls flow through that path. This direct shim covers
-/// the `import { setText } from "perry/ui"` user-code surface for
-/// completeness; it reads the StringHeaders and forwards to the same
-/// handler. Issue #599.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_set_text(id_ptr: i64, value_ptr: i64) {
-    if id_ptr == 0 {
-        return;
-    }
-    // SAFETY: non-null FFI arguments point to runtime strings.
-    let id = unsafe { perry_ffi::copy_string_from_raw(id_ptr as *const u8) };
-    let value = (value_ptr != 0)
-        .then(|| unsafe { perry_ffi::copy_string_from_raw(value_ptr as *const u8) });
-    let (value_data, value_len) = value
-        .as_ref()
-        .map_or((std::ptr::null(), 0), |value| (value.as_ptr(), value.len()));
-    {
-        widgets::text_registry::set_text_handler(id.as_ptr(), id.len(), value_data, value_len);
-    }
-}
 
 // =============================================================================
 // AttributedText (Issue #710)

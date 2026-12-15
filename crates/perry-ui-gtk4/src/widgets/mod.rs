@@ -26,7 +26,6 @@ pub mod slider;
 pub mod spacer;
 pub mod splitview;
 pub mod text;
-pub mod text_registry;
 pub mod textarea;
 pub mod textfield;
 pub mod toast;

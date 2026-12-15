@@ -525,7 +525,22 @@ static FOREACH_RENDER_HANDLER: AtomicPtr<()> = AtomicPtr::new(null_mut());
 #[cfg(not(feature = "ohos-napi"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn js_register_foreach_render_handler(f: ForEachRenderHandler) {
-    FOREACH_RENDER_HANDLER.store(f as *mut (), Ordering::Release);
+    let first = FOREACH_RENDER_HANDLER
+        .swap(f as *mut (), Ordering::AcqRel)
+        .is_null();
+    if !first {
+        return;
+    }
+    // A `ForEach` in the `App` body registers before `App` installs this
+    // handler; paint those hosts now.
+    let synth_ids: Vec<String> = crate::gc::lock_gc_root_registry(&FOREACH_REGISTRY)
+        .as_ref()
+        .map(|m| m.keys().cloned().collect())
+        .unwrap_or_default();
+    for synth_id in synth_ids {
+        let count = with_state_values(|m| m.get(&synth_id).copied()).unwrap_or(f64::NAN);
+        foreach_dispatch_state_change(&synth_id, count);
+    }
 }
 
 #[cfg(feature = "ohos-napi")]
@@ -952,4 +967,22 @@ pub(crate) fn test_keyed_foreach_roots_snapshot() -> (u64, u64) {
         .map_or((0, 0), |b| {
             (b.key_closure.to_bits(), b.render_closure.to_bits())
         })
+}
+
+#[cfg(all(test, not(feature = "ohos-napi")))]
+#[test]
+fn a_count_for_each_built_before_the_handler_paints_when_it_registers() {
+    static PAINTED: Mutex<Vec<(i64, f64)>> = Mutex::new(Vec::new());
+    extern "C" fn paint(container: i64, _render: f64, count: f64) {
+        PAINTED.lock().unwrap().push((container, count));
+    }
+    let previous = FOREACH_RENDER_HANDLER.swap(null_mut(), Ordering::AcqRel);
+    test_seed_ui_text_registry_roots(3.0, f64::NAN);
+
+    js_register_foreach_render_handler(paint);
+    js_register_foreach_render_handler(paint);
+
+    FOREACH_RENDER_HANDLER.store(previous, Ordering::Release);
+    test_clear_ui_text_registry_roots();
+    assert_eq!(*PAINTED.lock().unwrap(), [(1, 3.0)]);
 }
