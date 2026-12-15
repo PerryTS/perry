@@ -661,7 +661,6 @@ object PerryBridge {
     // Attaches a scroll listener that fires `nativeInvokeCallback0(key)`
     // once when `getScrollY() + height >= contentBottom - thresholdPx`,
     // and re-arms only when the user scrolls back up past the threshold.
-    // Used by both ScrollView and the future LazyVStack-on-Android path.
     private val scrollEndArmed = mutableMapOf<View, Boolean>()
 
     @JvmStatic
@@ -891,6 +890,24 @@ object PerryBridge {
 
     @JvmStatic
     external fun nativeTableRenderCell(key: Long, row: Int, column: Int): View?
+
+    // --- LazyVStack ---
+
+    @JvmStatic
+    fun createLazyList(): View = PerryLazyList(activity).also {
+        // Takes the space its stack has left, as a list on Apple does.
+        layoutIntent(it, 3, 1f)
+        layoutIntent(it, 4, 1f)
+    }
+
+    @JvmStatic
+    external fun nativeLazyRow(list: Long, position: Int, row: Long): View?
+
+    @JvmStatic
+    external fun nativeLazyRowGone(list: Long, row: Long)
+
+    @JvmStatic
+    external fun nativeLazyScrolled(list: Long, below: Double, rowHeight: Double): Boolean
 
     // --- Spinner (Picker) callback ---
 

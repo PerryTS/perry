@@ -75,19 +75,21 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
 pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
-// Matches the iOS stub (perry-ui-ios/src/lib.rs). Without this export, the
-// Android UI lib is missing a symbol that the TS `lazyvstackSetRowHeight`
-// API lowers to, and `dlopen(libperry_app.so)` fails at launch with an
-// UnsatisfiedLinkError. No-op is fine: LinearLayout sizes children by their
-// own measurement; per-row height isn't applied on Android today.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_row_height(_handle: i64, _height: f64) {}
+pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
+    catch_panic_void("perry_ui_lazyvstack_set_row_height", || {
+        widgets::lazyvstack::set_row_height(handle, height)
+    });
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
-    _handle: i64,
-    _callback: f64,
-    _threshold_items: i64,
+    handle: i64,
+    callback: f64,
+    threshold_items: i64,
 ) {
+    catch_panic_void("perry_ui_lazyvstack_set_scroll_end_callback", || {
+        widgets::lazyvstack::set_scroll_end_callback(handle, callback, threshold_items)
+    });
 }
 
 #[unsafe(no_mangle)]

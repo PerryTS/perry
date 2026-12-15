@@ -55,7 +55,8 @@ iOS only: a `ScrollView` scrolls vertically everywhere else.
 
 A vertically scrolling list that lazily renders items. More efficient than
 `ScrollView` + `VStack` for thousands of rows: on macOS (`NSTableView`), iOS,
-tvOS and visionOS (`UITableView`) only the rows in the visible rect are created.
+tvOS and visionOS (`UITableView`) and Android (`ListView`) only the rows in the
+visible rect are created.
 
 ```typescript
 {{#include ../../examples/ui/layout/snippets.ts:lazyvstack}}
