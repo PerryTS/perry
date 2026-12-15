@@ -1,34 +1,18 @@
 #![cfg(target_os = "tvos")]
 
 pub use perry_ui_apple::crash_log::{self, catch_callback_panic};
+pub use perry_ui_apple::input::{menu, pointer};
+pub use perry_ui_apple::system::{background, file_dialog, location, websocket};
+#[cfg(feature = "geisterhand")]
+pub use perry_ui_apple::uikit::geisterhand_style;
+pub use perry_ui_apple::uikit::screenshot;
 pub use perry_ui_apple::{uikit as widgets, ws_log};
 
 pub mod app;
-#[path = "../../perry-ui-ios/src/background.rs"]
-pub mod background;
 pub mod clipboard;
-pub mod deeplinks_stub;
-pub mod drag_drop;
-#[path = "../../perry-ui-ios/src/file_dialog.rs"]
-pub mod file_dialog;
 mod gc;
-pub mod issue_552_stub;
 pub mod keyboard;
-#[path = "../../perry-ui-ios/src/location.rs"]
-pub mod location;
-pub mod menu;
-pub mod network_stub;
-#[path = "../../perry-ui-ios/src/pointer.rs"]
-pub mod pointer;
-#[path = "../../perry-ui-ios/src/screenshot.rs"]
-pub mod screenshot;
 pub mod state;
-#[path = "../../perry-ui-ios/src/websocket.rs"]
-pub mod websocket;
-
-#[cfg(feature = "geisterhand")]
-#[path = "../../perry-ui-ios/src/geisterhand_style.rs"]
-pub mod geisterhand_style;
 
 // =============================================================================
 // FFI exports — identical signatures to perry-ui-macos
@@ -40,21 +24,6 @@ pub mod geisterhand_style;
 // =============================================================================
 
 pub mod ffi;
-
-// The geisterhand modules shared with iOS reach these through the crate root, where iOS keeps them.
-#[cfg(feature = "geisterhand")]
-use ffi::{
-    core_widgets::perry_ui_state_set,
-    cross_cutting::perry_ui_widget_set_enabled,
-    menus_dialog::perry_ui_textfield_set_string,
-    reactive_state::perry_ui_set_widget_hidden,
-    styling::perry_ui_text_set_color,
-    system_styling::{
-        perry_ui_widget_set_border_color, perry_ui_widget_set_border_width,
-        perry_ui_widget_set_edge_insets, perry_ui_widget_set_opacity,
-    },
-    timer_canvas::{perry_ui_widget_set_background_color, perry_ui_widget_set_corner_radius},
-};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_create(title_ptr: i64, width: f64, height: f64) -> i64 {

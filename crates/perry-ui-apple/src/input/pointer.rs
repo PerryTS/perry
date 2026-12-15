@@ -1,4 +1,4 @@
-//! Continuous pointer events for perry/ui on iOS (issue #1868).
+//! Continuous pointer events for perry/ui on UIKit (issue #1868).
 //!
 //! Implementation uses a custom `UIGestureRecognizer` subclass that
 //! observes raw `touchesBegan:` / `touchesMoved:` / `touchesEnded:` /
@@ -20,7 +20,7 @@ use objc2_core_foundation::CGPoint;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use crate::widgets::get_widget;
+use crate::uikit::get_widget;
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;

@@ -1,8 +1,9 @@
-//! Native iOS WebSocket using NSURLSessionWebSocketTask.
+//! WebSocket using NSURLSessionWebSocketTask.
 //!
 //! Bypasses tokio (which doesn't work on iOS) and uses Apple's
 //! native networking stack instead.
 
+use crate::ffi::js_string_from_bytes;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -11,7 +12,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 
@@ -55,7 +55,7 @@ define_class!(
         #[unsafe(method(URLSession:webSocketTask:didOpenWithProtocol:))]
         fn did_open(&self, _session: &AnyObject, _task: &AnyObject, _protocol: Option<&NSString>) {
             let cid = self.ivars().conn_id.get();
-            crate::ws_log!("[WS-iOS] didOpen for conn_id={}", cid);
+            crate::ws_log!("[WS] didOpen for conn_id={}", cid);
             CONNECTIONS.with(|conns| {
                 if let Some(conn) = conns.borrow_mut().get_mut(&cid) {
                     conn.is_open = true;
@@ -68,7 +68,7 @@ define_class!(
         #[unsafe(method(URLSession:webSocketTask:didCloseWithCode:reason:))]
         fn did_close(&self, _session: &AnyObject, _task: &AnyObject, _code: i64, _reason: Option<&AnyObject>) {
             let cid = self.ivars().conn_id.get();
-            crate::ws_log!("[WS-iOS] didClose for conn_id={}, code={}", cid, _code);
+            crate::ws_log!("[WS] didClose for conn_id={}, code={}", cid, _code);
             CONNECTIONS.with(|conns| {
                 if let Some(conn) = conns.borrow_mut().get_mut(&cid) {
                     conn.is_open = false;
@@ -83,12 +83,12 @@ define_class!(
                 let desc: *const NSString = unsafe { msg_send![err, localizedDescription] };
                 if !desc.is_null() {
                     let msg = unsafe { (*desc).to_string() };
-                    crate::ws_log!("[WS-iOS] didCompleteWithError conn_id={}: {}", cid, msg);
+                    crate::ws_log!("[WS] didCompleteWithError conn_id={}: {}", cid, msg);
                 } else {
-                    crate::ws_log!("[WS-iOS] didCompleteWithError conn_id={}: (no description)", cid);
+                    crate::ws_log!("[WS] didCompleteWithError conn_id={}: (no description)", cid);
                 }
             } else {
-                crate::ws_log!("[WS-iOS] didComplete conn_id={} (no error)", cid);
+                crate::ws_log!("[WS] didComplete conn_id={} (no error)", cid);
             }
             CONNECTIONS.with(|conns| {
                 if let Some(conn) = conns.borrow_mut().get_mut(&cid) {
@@ -111,7 +111,7 @@ impl PerryWsDelegate {
 /// Schedule receiving one message, then re-schedule on success.
 fn schedule_receive_raw(conn_id: u32, task_ptr: *const AnyObject) {
     crate::ws_log!(
-        "[WS-iOS] schedule_receive_raw conn_id={} task_null={}",
+        "[WS] schedule_receive_raw conn_id={} task_null={}",
         conn_id,
         task_ptr.is_null()
     );
@@ -127,13 +127,13 @@ fn schedule_receive_raw(conn_id: u32, task_ptr: *const AnyObject) {
                         let desc: *const NSString = msg_send![error, localizedDescription];
                         if !desc.is_null() {
                             crate::ws_log!(
-                                "[WS-iOS] recv error conn_id={}: {}",
+                                "[WS] recv error conn_id={}: {}",
                                 conn_id,
                                 (*desc).to_string()
                             );
                         }
                     } else {
-                        crate::ws_log!("[WS-iOS] recv nil message conn_id={}", conn_id);
+                        crate::ws_log!("[WS] recv nil message conn_id={}", conn_id);
                     }
                     CONNECTIONS.with(|conns| {
                         if let Some(conn) = conns.borrow_mut().get_mut(&conn_id) {
@@ -149,7 +149,7 @@ fn schedule_receive_raw(conn_id: u32, task_ptr: *const AnyObject) {
                     if !ns_string.is_null() {
                         let rust_string = (*ns_string).to_string();
                         crate::ws_log!(
-                            "[WS-iOS] recv conn_id={} len={} first80={}",
+                            "[WS] recv conn_id={} len={} first80={}",
                             conn_id,
                             rust_string.len(),
                             &rust_string[..rust_string.len().min(80)]
@@ -169,11 +169,11 @@ fn schedule_receive_raw(conn_id: u32, task_ptr: *const AnyObject) {
                         .map(|c| c.is_open)
                         .unwrap_or(false)
                 });
-                crate::ws_log!("[WS-iOS] re-schedule? still_open={}", still_open);
+                crate::ws_log!("[WS] re-schedule? still_open={}", still_open);
                 if still_open {
                     schedule_receive_raw(conn_id, task_ptr);
                 } else {
-                    crate::ws_log!("[WS-iOS] NOT re-scheduling, conn closed");
+                    crate::ws_log!("[WS] NOT re-scheduling, conn closed");
                 }
             });
         let _: () = msg_send![task_ptr, receiveMessageWithCompletionHandler: &*block];
@@ -183,9 +183,9 @@ fn schedule_receive_raw(conn_id: u32, task_ptr: *const AnyObject) {
 /// Connect to a WebSocket URL. Returns a connection handle (f64).
 pub fn connect(url_ptr: *const u8) -> f64 {
     let url_str = unsafe { str_from_header(url_ptr) };
-    crate::ws_log!("[WS-iOS] connect called, url={}", url_str);
+    crate::ws_log!("[WS] connect called, url={}", url_str);
     if url_str.is_empty() {
-        crate::ws_log!("[WS-iOS] empty URL, returning 0");
+        crate::ws_log!("[WS] empty URL, returning 0");
         return 0.0;
     }
 
@@ -194,14 +194,14 @@ pub fn connect(url_ptr: *const u8) -> f64 {
         *id.borrow_mut() = current + 1;
         current
     });
-    crate::ws_log!("[WS-iOS] conn_id={}", conn_id);
+    crate::ws_log!("[WS] conn_id={}", conn_id);
 
     unsafe {
         let ns_url_str = NSString::from_str(&url_str);
         let url_cls = AnyClass::get(c"NSURL").unwrap();
         let url: *const AnyObject = msg_send![url_cls, URLWithString: &*ns_url_str];
         if url.is_null() {
-            crate::ws_log!("[WS-iOS] NSURL is null!");
+            crate::ws_log!("[WS] NSURL is null!");
             return 0.0;
         }
         CFRetain(url as *const _);
@@ -283,7 +283,7 @@ pub fn receive(handle: f64) -> f64 {
                 let msg = conn.messages.remove(0);
                 let bytes = msg.as_bytes();
                 unsafe {
-                    let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
+                    let str_ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
                     return js_nanbox_string(str_ptr as i64);
                 }
             }

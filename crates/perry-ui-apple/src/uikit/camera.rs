@@ -3,6 +3,10 @@
 // Uses AVCaptureSession + AVCaptureVideoPreviewLayer for live preview,
 // AVCaptureVideoDataOutput for frame capture, and CVPixelBuffer for color sampling.
 
+use crate::ffi::{
+    class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
+    sel_registerName,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, Encode, Encoding, RefEncode};
@@ -12,7 +16,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-use crate::widgets;
+use crate::uikit as widgets;
 
 unsafe extern "C" {
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
@@ -42,24 +46,6 @@ unsafe extern "C" {
     fn CMSampleBufferGetImageBuffer(sbuf: *mut c_void) -> CVPixelBufferRef;
     fn CFRetain(cf: *mut c_void) -> *mut c_void;
     fn CFRelease(cf: *mut c_void);
-}
-
-// ObjC runtime FFI for dynamic class registration
-unsafe extern "C" {
-    fn objc_allocateClassPair(
-        superclass: *const c_void,
-        name: *const i8,
-        extra_bytes: usize,
-    ) -> *mut c_void;
-    fn objc_registerClassPair(cls: *mut c_void);
-    fn class_addMethod(
-        cls: *mut c_void,
-        sel: *const c_void,
-        imp: *const c_void,
-        types: *const i8,
-    ) -> bool;
-    fn sel_registerName(name: *const i8) -> *const c_void;
-    fn objc_getClass(name: *const i8) -> *const c_void;
 }
 
 // =============================================================================

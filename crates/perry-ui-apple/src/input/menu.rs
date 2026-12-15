@@ -1,4 +1,4 @@
-//! iOS menu system — UIMenu / UIAction / UIKeyCommand for iPadOS menu bar and context menus.
+//! Menus — UIMenu / UIAction / UIKeyCommand for iPadOS menu bar and context menus.
 //!
 //! On iPadOS 26+, menus appear as a native menu bar. On iPhone / older iPad,
 //! keyboard shortcuts still work via UIKeyCommand discoverability.
@@ -38,7 +38,7 @@ thread_local! {
     static MENUS: RefCell<Vec<Vec<MenuItemEntry>>> = RefCell::new(Vec::new());
     static MENUBARS: RefCell<Vec<MenuBarEntry>> = RefCell::new(Vec::new());
     /// The attached menu bar handle (if any). Read by buildMenuWithBuilder:.
-    pub(crate) static ATTACHED_MENUBAR: RefCell<Option<i64>> = RefCell::new(None);
+    static ATTACHED_MENUBAR: RefCell<Option<i64>> = RefCell::new(None);
     /// Global action counter for unique selector names.
     static NEXT_ACTION_ID: RefCell<usize> = RefCell::new(1);
     /// Map from action tag (usize) to callback f64.
@@ -416,7 +416,7 @@ unsafe fn build_uiaction(
 
 /// Called from the perryMenuAction: selector on the responder.
 /// Extracts the tag from the sender's discoverabilityTitle and invokes the callback.
-pub(crate) unsafe fn dispatch_menu_action(sender: *mut AnyObject) {
+pub unsafe fn dispatch_menu_action(sender: *mut AnyObject) {
     if sender.is_null() {
         return;
     }
@@ -463,7 +463,7 @@ fn parse_shortcut(s: &str) -> (String, u64) {
 
 /// Build the complete menu bar for the UIMenuBuilder.
 /// Called from the `buildMenuWithBuilder:` override on PerryViewController.
-pub(crate) unsafe fn build_menubar_for_builder(builder: *mut AnyObject) {
+pub unsafe fn build_menubar_for_builder(builder: *mut AnyObject) {
     let bar_handle = ATTACHED_MENUBAR.with(|a| *a.borrow());
     let bar_handle = match bar_handle {
         Some(h) => h,

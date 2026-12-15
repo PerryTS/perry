@@ -14,6 +14,8 @@ pub mod bottom_nav;
 pub mod button;
 #[cfg(not(target_os = "tvos"))]
 pub mod calendar;
+#[cfg(not(target_os = "tvos"))]
+pub mod camera;
 pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
 pub mod chart;
@@ -23,6 +25,8 @@ pub mod combobox;
 pub mod date_picker;
 pub mod divider;
 pub mod form;
+#[cfg(feature = "geisterhand")]
+pub mod geisterhand_style;
 pub mod hstack;
 pub mod image;
 #[cfg(not(target_os = "tvos"))]
@@ -42,6 +46,7 @@ pub mod qrcode;
 pub mod rich_text;
 #[cfg(not(target_os = "tvos"))]
 pub mod rich_tooltip;
+pub mod screenshot;
 mod scroll_mutation_gate;
 pub mod scrollview;
 pub mod securefield;
@@ -377,6 +382,48 @@ unsafe extern "C" {
 /// Returns a +1 retained CGColorRef that must be released with CGColorRelease.
 pub unsafe fn create_cg_color(r: f64, g: f64, b: f64, a: f64) -> *mut c_void {
     CGColorCreateSRGB(r, g, b, a)
+}
+
+/// Set the border color of a widget's layer.
+pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
+    if let Some(view) = get_widget(handle) {
+        unsafe {
+            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
+            if !layer.is_null() {
+                let color = create_cg_color(r, g, b, a);
+                let _: () = objc2::msg_send![layer, setBorderColor: color];
+                CGColorRelease(color);
+            }
+        }
+    }
+}
+
+/// Set the border width of a widget's layer.
+pub fn set_border_width(handle: i64, width: f64) {
+    if let Some(view) = get_widget(handle) {
+        unsafe {
+            let layer: *mut AnyObject = objc2::msg_send![&*view, layer];
+            if !layer.is_null() {
+                let _: () = objc2::msg_send![layer, setBorderWidth: width];
+            }
+        }
+    }
+}
+
+/// Set the opacity of a widget.
+pub fn set_opacity(handle: i64, alpha: f64) {
+    if let Some(view) = get_widget(handle) {
+        unsafe {
+            let _: () = objc2::msg_send![&*view, setAlpha: alpha];
+        }
+    }
+}
+
+/// Set the inner padding of a widget.
+pub fn set_edge_insets(handle: i64, top: f64, left: f64, bottom: f64, right: f64) {
+    if let Some(view) = get_widget(handle) {
+        padding::set_edge_insets(&view, top, left, bottom, right);
+    }
 }
 
 /// Set a solid background color on any widget.
@@ -913,6 +960,7 @@ pub(crate) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     #[cfg(not(target_os = "tvos"))]
     {
         calendar::scan_calendar_gc_roots(visitor);
+        camera::scan_camera_gc_roots(visitor);
         combobox::scan_combobox_gc_roots(visitor);
         date_picker::scan_date_picker_gc_roots(visitor);
         image_gallery::scan_image_gallery_gc_roots(visitor);

@@ -1,5 +1,5 @@
 //! Background tasks (issue #538) — BGTaskScheduler-backed UIKit implementation,
-//! compiled into the iOS, tvOS and visionOS crates. On tvOS "background" only
+//! for iOS, tvOS and visionOS. On tvOS "background" only
 //! means another app has focus: there is no locked-device refresh.
 //!
 //! BGTaskScheduler enforces a "register all handlers during launch" contract:

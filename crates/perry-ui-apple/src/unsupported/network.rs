@@ -1,15 +1,11 @@
-//! Network reachability stubs (issue #582).
-//!
-//! tvOS Apple TVs are typically wired (or always-on Wi-Fi) and the Network
-//! framework is available, but Perry's tvOS surface ships UI-only today.
-//! Until a real `NWPathMonitor` impl lands, these stubs report `connected =
-//! true` with `kind = "unknown"` and suppress change events. Apps that need
-//! true reachability detection should target iOS / macOS / Android.
+//! Network reachability (issue #582): the status is always `(true, "unknown")`
+//! and change events never fire.
+
+use crate::ffi::js_string_from_bytes;
 
 unsafe extern "C" {
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 

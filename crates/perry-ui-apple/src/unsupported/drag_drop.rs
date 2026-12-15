@@ -1,16 +1,4 @@
-//! Drag & drop FFI (issue #4773).
-//!
-//! Widget-level drag/drop setters exported by every `perry-ui-*` backend so
-//! that `widgetOnDrop` / `widgetSetDrag*` compile and link on every
-//! `--target`: codegen emits a single symbol name regardless of platform (see
-//! `crates/perry-dispatch/src/ui_table.rs`), so the symbol must exist in each
-//! platform's static library or the link fails.
-//!
-//! This backend currently provides no-op implementations. Native behavior is
-//! landed per platform as follow-up work (macOS AppKit `NSDraggingDestination`
-//! / `NSDraggingSource`, UIKit `UIDropInteraction` / `UIDragInteraction`,
-//! GTK4 `GtkDropTarget` / `GtkDragSource`, Win32 `IDropTarget` / `DoDragDrop`,
-//! Android `View.OnDragListener` / `startDragAndDrop`).
+//! Drag and drop (issue #4773): the setters do nothing.
 
 /// Register `widget` as a drop destination. `callback` (a NaN-boxed closure)
 /// is invoked with a `{ text?, files?, urls? }` object describing the payload
