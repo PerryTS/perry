@@ -20,7 +20,7 @@ declare const __platform__: number
 // 2 = Android
 // 3 = Windows
 // 4 = Linux
-// 5 = Web (browser, --target web / --target wasm)
+// 5 = Web (browser, --target web)
 // 6 = tvOS
 // 7 = watchOS
 // 8 = visionOS

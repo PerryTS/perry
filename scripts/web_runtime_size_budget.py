@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shipped-size budget for `--target web-runtime` bundles.
+"""Shipped-size budget for `--target web` bundles.
 
 Compiles a hello-world and docs/examples/ui/counter.ts, gzips every file of
 each output directory and compares the sum with
@@ -100,7 +100,7 @@ def measure(perry: str, name: str, source: Path, expected, work: Path) -> int:
            if k not in ("PERRY_KEEP_SYMBOLS", "PERRY_DEBUG_SYMBOLS")}
     env["PATH"] = TOOL_PATH
     compiled = run(
-        name, [perry, "compile", copy.name, "--target", "web-runtime", "-o", name, "--no-cache"],
+        name, [perry, "compile", copy.name, "--target", "web", "-o", name, "--no-cache"],
         300, cwd=work, env=env)
     if compiled.returncode != 0:
         raise GateError(f"{name}: compile failed\n{compiled.stdout[-3000:]}{compiled.stderr[-3000:]}")
@@ -180,7 +180,7 @@ def main() -> int:
         budget["max_gzip_bytes"] = lowered(sizes, budget["max_gzip_bytes"])
         BUDGET.write_text(json.dumps(budget, indent=2, sort_keys=True) + "\n")
     failed = False
-    print(f"web-runtime size budget, gzip bytes, tolerance {budget['tolerance_pct']}%")
+    print(f"web size budget, gzip bytes, tolerance {budget['tolerance_pct']}%")
     for name, size, limit, verdict, bad in judge(sizes, budget["max_gzip_bytes"], budget["tolerance_pct"]):
         print(f"  {name:8} {size:>10,}  budget {limit:>10,}  {verdict}")
         failed |= bad

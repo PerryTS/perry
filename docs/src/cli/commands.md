@@ -89,7 +89,7 @@ perry main.ts -o app
 
 | Flag | Description |
 |------|-------------|
-| `-o, --output <PATH>` | Output file path, or a directory for [web-runtime](flags.md#experimental-web-runtime) |
+| `-o, --output <PATH>` | Output file path, or a directory for [`--target web`](flags.md#the-web-target) |
 | `--target <TARGET>` | Platform target (see [Compiler Flags](flags.md)) |
 | `--output-type <TYPE>` | `executable` (default) or `dylib` (plugin) |
 | `--print-hir` | Print HIR intermediate representation |
@@ -98,8 +98,8 @@ perry main.ts -o app
 | `--enable-js-runtime` | Enable V8 JavaScript runtime fallback |
 | `--enable-wasm-runtime` | Force-link the wasmi WebAssembly host runtime (auto-detected on `WebAssembly.*` use) |
 | `--type-check` | Enable type checking via tsgo |
-| `--minify` | Minify and obfuscate output (auto-enabled for `--target web`) |
-| `--brotli` | With `--target web-runtime`, also write a Brotli copy of each page file ([details](flags.md#precompressed-output)) |
+| `--minify` | Minify and obfuscate output (`perry run web-legacy` enables it; no effect, with a warning, for `--target web`) |
+| `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](flags.md#precompressed-output)) |
 | `--app-bundle-id <ID>` | Bundle ID (required for widget targets) |
 | `--bundle-extensions <DIR>` | Bundle TypeScript extensions from directory |
 
@@ -129,7 +129,7 @@ perry run                          # Auto-detect entry file
 perry run ios                      # Run on iOS device/simulator
 perry run visionos                 # Run on Apple Vision Pro simulator/device
 perry run android                  # Run on Android device
-perry run web-runtime              # Serve the web-runtime page and open it
+perry run web                      # Serve the web page and open it
 perry run -- --port 3000           # Forward args to your program
 ```
 
@@ -138,9 +138,9 @@ perry run -- --port 3000           # Forward args to your program
 | `ios` | Target iOS (device or simulator) |
 | `visionos` | Target visionOS (device or simulator) |
 | `macos` | Target macOS (default on macOS host) |
-| `web` | Target web (opens in browser) |
-| `web-runtime` | Experimental web-runtime page, served on `127.0.0.1` ([details](flags.md#perry-run-web-runtime)) |
-| `--no-open` | With `web-runtime`: serve the page without opening a browser |
+| `web` | The page, served on `127.0.0.1` and opened in the browser ([details](flags.md#perry-run-web)) |
+| `web-legacy` | The previous browser backend; opens its HTML file. Goes away in the next release |
+| `--no-open` | With `web`: serve the page without opening a browser |
 | `android` | Target Android device |
 | `--simulator <UDID>` | Specify iOS simulator by UDID |
 | `--device <UDID>` | Specify iOS physical device by UDID |
@@ -170,11 +170,11 @@ perry run ios --simulator 12345-ABCDE
 # Force remote build
 perry run ios --remote
 
-# Run web target
+# Serve the page and open it; Ctrl-C stops it
 perry run web
 
-# Serve the web-runtime page; Ctrl-C stops it
-perry run web-runtime
+# The previous browser backend, for one more release
+perry run web-legacy
 ```
 
 ## dev
@@ -353,7 +353,7 @@ Android-specific flags:
 
 On first use, `publish` auto-registers a free license key.
 
-`perry publish web-runtime` is refused before anything is uploaded: the build hub has no web-runtime target yet. Build the page with `perry compile main.ts --target web-runtime -o dist/` and host the directory.
+`perry publish web` sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
 
 ## setup
 

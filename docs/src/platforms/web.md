@@ -1,19 +1,25 @@
 # Web
 
-`--target web` and `--target wasm` are aliases for the same backend. Both produce a self-contained HTML file with embedded WebAssembly and a JavaScript bridge for DOM widgets.
+`--target web` writes a page directory: `index.html`, `perry-host.js` and the program's WebAssembly module, which runs on Perry's Rust runtime.
 
 ```bash
-perry app.ts -o app --target web    # same output as --target wasm
-open app.html
+perry app.ts -o dist --target web
+perry run web app.ts      # compile, serve on 127.0.0.1 and open the browser
 ```
 
 See **[WebAssembly / Web](wasm.md)** for the full documentation: how it works, supported features, UI mapping, FFI, threading, limitations, and examples.
 
-## One target, two names
+## Names
 
-`--target web` is parsed as `--target wasm`: both are routed to `compile_for_wasm`, which runs the `perry-codegen-wasm` backend. The CLI has no JavaScript-emitting browser backend, so `--target web` never produces a transpiled `.js` application; the output is the same HTML + WASM bundle as `--target wasm`.
+| Name | Meaning |
+|------|---------|
+| `web` | The page described above. |
+| `web-runtime`, `wasm` | Older names of `web`. They still work and print a warning on stderr. |
+| `web-legacy` | The previous backend: one HTML file with the module and a JavaScript bridge embedded. It prints a deprecation warning and goes away in the next release. |
 
-Browser apps therefore get near-native performance, FFI imports, and Web Worker threading. The DOM widget runtime is embedded in `wasm_runtime.js`.
+## Browsers
+
+A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 137, Firefox 153, Safari 27 or later. An older browser, Safari 26 and iOS 26 included, shows a message that names these versions and runs nothing.
 
 ## Next Steps
 

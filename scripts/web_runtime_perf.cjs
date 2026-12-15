@@ -1,4 +1,4 @@
-// Measure the same UI programs on `--target web` and `--target web-runtime`.
+// Measure the same UI programs on `--target web-legacy` and `--target web`.
 // Report only: there are no thresholds. See docs/src/testing/web-runtime.md.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
@@ -11,7 +11,7 @@ const { delimiter, extname, join, resolve } = require("node:path");
 const { parseArgs } = require("node:util");
 const { chromium, webkit } = require("playwright-core");
 
-const ARMS = ["web", "web-runtime"];
+const ARMS = ["web-legacy", "web"];
 const CLICKS = 200, INPUTS = 200;
 
 const list = n => `import { App, VStack, Text, Button, State, widgetAddChild } from "perry/ui";
@@ -56,7 +56,7 @@ function probe() {
         return module;
     };
     WebAssembly.instantiate = async (source, imports) => {
-        // Only web-runtime imports the UI from `env`.
+        // Only the web page imports the UI from `env`.
         const run = imports.env?.perry_ui_app_run;
         if (run) imports.env.perry_ui_app_run = (...args) => {
             perf.appRun ??= performance.now();
@@ -172,9 +172,9 @@ function build(compiler, root) {
             mkdirSync(cwd, { recursive: true });
             writeFileSync(join(cwd, "app.ts"), source);
             const out = join(cwd, "dist");
-            if (arm === "web") mkdirSync(out);
+            if (arm === "web-legacy") mkdirSync(out);
             execFileSync(compiler, ["compile", "--no-cache", "app.ts", "--target", arm,
-                "-o", arm === "web" ? join(out, "index.html") : out],
+                "-o", arm === "web-legacy" ? join(out, "index.html") : out],
             { cwd, timeout: 300000, stdio: ["ignore", 2, 2] });
             const paths = readdirSync(out).map(file => {
                 files.set(`/${name}/${arm}/${file}`, join(out, file));
@@ -225,7 +225,7 @@ async function main() {
         clicksPerRun: CLICKS,
         inputsPerRun: INPUTS,
         notes: [
-            "compile/instantiate/appRun timestamps are web-runtime only: the legacy page compiles inside instantiate and imports no app_run.",
+            "compile/instantiate/appRun timestamps are web only: the legacy page compiles inside instantiate and imports no app_run.",
             "Click and backlog times end at the DOM write, not at paint.",
         ],
         browsers: {},

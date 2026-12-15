@@ -1498,7 +1498,7 @@ pub(super) fn compile_for_wasm(
 
     Ok(CompileResult {
         output_path,
-        target: "wasm".to_string(),
+        target: super::web_target::WEB_LEGACY.to_string(),
         bundle_id: None,
         is_dylib: false,
         codegen_cache_stats: None,

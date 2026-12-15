@@ -2,7 +2,7 @@
 // a single State-backed status label
 // docs: docs/src/ui/events.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, web, wasm
+// targets: ios-simulator, web
 
 import {
     App,

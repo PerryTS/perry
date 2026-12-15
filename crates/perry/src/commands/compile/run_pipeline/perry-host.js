@@ -132,7 +132,8 @@ function createFfiImports(names, spreadNames, getGuest) {
 
 async function run() {
     if (!WebAssembly.Suspending || !WebAssembly.promising) {
-        throw new Error("web-runtime requires WebAssembly JavaScript Promise Integration (JSPI).");
+        throw new Error("This page needs a newer browser: Chrome or Edge 137 or later, Firefox 153 or later, "
+            + "or Safari 27 or later. It relies on WebAssembly JavaScript Promise Integration (JSPI).");
     }
     const module = await WebAssembly.compile(await load());
     let instance;

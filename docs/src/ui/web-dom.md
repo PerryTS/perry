@@ -1,22 +1,37 @@
-# Counter DOM adapter
+# UI on `--target web`
 
 From the repository root, build and serve the example:
 
 ```sh
-perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/
+perry compile docs/examples/ui/counter.ts --target web -o counter/
 python3 -m http.server 8000 --bind 127.0.0.1 --directory counter
 ```
 
 In a browser with JSPI, open `http://127.0.0.1:8000/` and click **Increment**.
 The TypeScript callback updates [guest State](web-state.md) and its listener
 sets the label. The browser does not implement a second state store.
-The supported subset is deliberately small: other UI imports can fail at link time.
+`--target web` builds most of `perry/ui`: the lists below name what it implements.
+A call it does not implement fails when the program links, with
+`undefined symbol: perry_ui_<name>`, before any page is written. These are not
+implemented:
+
+- the widgets `TabBar`, `BottomNavigation`, `TreeView`, `TreeNode`, `Calendar`,
+  `Combobox`, `Chart`, `MapView`, `PdfView`, `RichTextEditor`, `AttributedText`,
+  `ImageGallery` and `AdBanner`, with their setters and getters;
+- the command palette, pull-to-refresh and scroll-end callbacks on `ScrollView`
+  and `LazyVStack`, `lazyvstackSetRowHeight`, drag and drop (`widgetSetDrag*`,
+  `widgetOnDrop`) and the mouse-down, move and up callbacks;
+- `widgetSetRichTooltip`, `textSetTruncationMode`, `buttonSetFontFamily`,
+  `textfieldSetSelectionRange`, `textfieldGetSelectionStart`/`End`,
+  `textfieldSetNextKeyView`, `onBackPressed`, `pollOpenFile` and the native-handle
+  calls `embedNSView` and `bloomViewGet*`.
+
 Rebuilding the same entry point in the same directory can add or remove UI.
 The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
-The legacy HTML backend and web-runtime use the same DOM functions for
-App, VStack, HStack, Spacer, Divider and Text. web-runtime builds its other
+The legacy HTML backend and the web target use the same DOM functions for
+App, VStack, HStack, Spacer, Divider and Text. The web target builds its other
 widgets in Rust from [DOM primitives](#dom-primitives). For a horizontal counter,
 import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
 
@@ -44,7 +59,7 @@ with the same command and a fresh output directory. The adapter supports:
 - `widgetSetMaxWidth`, which centers the widget and includes padding in its
   width limit. See `docs/examples/ui/layout/max-width.ts`.
 
-web-runtime also builds these, following the [shared semantics](semantics.md):
+The web target also builds these, following the [shared semantics](semantics.md):
 
 - `SecureField` and `TextArea`, which report their whole text like `TextField`
   and accept `stateBindTextfield`.
@@ -79,21 +94,21 @@ It also builds the layout, widget-tree, style, animation and navigation calls:
   `widgetMatchParentWidth`/`Height`, `widgetSetHugging`, `stackSetAlignment`,
   `stackSetDistribution`, the `scrollview` offset and scroll calls, and
   `ForEach` over a `State`.
-- The `textSet*`, `textfieldSet*` and `buttonSet*` setters,
+- The other `textSet*`, `textfieldSet*` and `buttonSet*` setters,
   `widgetSetControlSize`, `widgetSetAccessibilityLabel` and the other
   `widgetSetAccessibility*` setters (ARIA attributes), `accessibilityAnnounce`,
   `Text(content, id)` with `setText`, and `showToast`.
 - `widgetAnimateOpacity`, `widgetAnimatePosition`, `NavStack`, `navstackPush`
   and `navstackPop`.
 
-As on `--target web`, the appearance colour setters, `buttonSetImage`,
+As on `--target web-legacy`, the appearance colour setters, `buttonSetImage`,
 `buttonSetImagePosition` and `stackSetDetachesHidden` do nothing. Unlike it,
 `ForEach` over a `State` renders its rows, and `SplitView`, `NavStack`,
 `ImageFile` and `widgetAddChildAt` work.
 
-`--target web` differs in three of them: its `ZStack` places the children side
+`--target web-legacy` differs in three of them: its `ZStack` places the children side
 by side, its gradient runs left to right only for a direction of exactly `1`,
-and its fixed height can shrink. web-runtime follows the shared semantics.
+and its fixed height can shrink. `--target web` follows the shared semantics.
 
 It also implements [events](events.md) and the clipboard:
 
@@ -111,7 +126,7 @@ It also implements [events](events.md) and the clipboard:
   event callbacks) returns `undefined`, as a native read without text does.
 
 It also implements menus, windows, [dialogs](dialogs.md), the app lifecycle
-and the router, with the shared semantics where `--target web` differs:
+and the router, with the shared semantics where `--target web-legacy` differs:
 
 - `menuCreate`, `menuAddItem`, `menuAddItemWithShortcut`, `menuAddSeparator`,
   `menuAddSubmenu`, `menuClear`, `menuBarCreate`, `menuBarAddMenu`,
@@ -141,7 +156,7 @@ matching slot in `wasm_runtime.js` before minification. Keep the two sets of
 markers in the same order. The legacy `__perryUiDispatch` table and
 `callWasmClosure` still handle legacy values.
 
-For web-runtime, load `UI_DOM_JS` and `web-dom.js` in the same browser scope.
+For the web target, load `UI_DOM_JS` and `web-dom.js` in the same browser scope.
 `createWebDomImports({ getMemory, resolveCallback, onRun })` returns the DOM
 functions for the Wasm `env` namespace, not a complete import object.
 
@@ -164,7 +179,7 @@ separately. Rust owns State and sends updated text through
 
 ## DOM primitives
 
-web-runtime writes its Rust widgets to the DOM through these imports. The calls
+The web target writes its Rust widgets to the DOM through these imports. The calls
 listed below the table, and `perry_dom_get_property`, `perry_dom_load_image` and
 `perry_dom_camera_sample`, return a value:
 

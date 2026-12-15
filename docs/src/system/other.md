@@ -61,7 +61,7 @@ Linux. On the web target it is `"phone"` or `"pad"` for a touch screen (narrower
 (`"iPhone15,2"`, `"MacBookPro18,3"`, etc. — on macOS this is sysctl
 `hw.model`). `getLocale()` returns the two-letter language (`"en"`, `"fr"`).
 
-With `--target web-runtime`, `getDeviceModel()` is the model the browser names
+With `--target web`, `getDeviceModel()` is the model the browser names
 (Chrome on Android, for example `"Pixel 7"`) and otherwise its platform
 (`"macOS"`, `"iPhone"`, `"Linux x86_64"`): browsers do not expose the hardware
 identifier.

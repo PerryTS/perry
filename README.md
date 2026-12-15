@@ -27,7 +27,7 @@ Millions of developers write TypeScript every day — but shipping it has always
 | **iOS · Android · watchOS · TV** | ✅ from the same codebase | — | — | — |
 | **Multicore** | Real OS threads, data-race-safe at compile time | worker_threads | workers | processes |
 
-<sub>Table describes Perry's native targets. `--target web` / `--target wasm` emit JavaScript / WebAssembly that runs in the browser rather than as a native binary.</sub>
+<sub>Table describes Perry's native targets. `--target web` writes a WebAssembly page directory that runs in the browser rather than a native binary (Chrome and Edge 137, Firefox 153, Safari 27 or later).</sub>
 
 ## Performance
 

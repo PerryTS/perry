@@ -5,15 +5,12 @@ use perry_codegen::typed_feedback_profile::{ModuleIdentity, Session};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-pub(super) fn prepare(args: &CompileArgs) -> Result<Option<Session>> {
-    if args.typed_feedback_profile.is_none() && args.typed_feedback_sites.is_none() {
-        return Ok(None);
-    }
-    if matches!(
-        args.target.as_deref(),
+/// Targets that do not go through the native LLVM pipeline.
+pub(super) fn is_non_llvm_target(target: Option<&str>) -> bool {
+    matches!(
+        target,
         Some(
-            "web"
-                | "wasm"
+            "web-legacy"
                 | "ios-widget"
                 | "ios-widget-simulator"
                 | "watchos-widget"
@@ -21,7 +18,14 @@ pub(super) fn prepare(args: &CompileArgs) -> Result<Option<Session>> {
                 | "android-widget"
                 | "wearos-tile"
         )
-    ) {
+    )
+}
+
+pub(super) fn prepare(args: &CompileArgs) -> Result<Option<Session>> {
+    if args.typed_feedback_profile.is_none() && args.typed_feedback_sites.is_none() {
+        return Ok(None);
+    }
+    if is_non_llvm_target(args.target.as_deref()) {
         anyhow::bail!("typed-feedback capture/replay requires a native LLVM target");
     }
     let profile = args

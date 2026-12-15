@@ -1,4 +1,4 @@
-// Shared by the web-runtime browser tests: compile a program with `--target web-runtime`,
+// Shared by the web-runtime browser tests: compile a program with `--target web`,
 // serve the output on an ephemeral port and drive it with playwright-core.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -36,7 +36,7 @@ export function workspace() {
 export function compile(root, source, { out = basename(source, ".ts"), args = ["--no-cache"], env } = {}) {
     const file = basename(source);
     copyFileSync(source, join(root, file));
-    execFileSync(compiler, ["compile", file, "--target", "web-runtime", "-o", out, ...args], {
+    execFileSync(compiler, ["compile", file, "--target", "web", "-o", out, ...args], {
         cwd: root, timeout: 120000, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8",
         env: { ...process.env, ...env },
     });

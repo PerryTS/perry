@@ -6,6 +6,7 @@ use console::style;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::compile::web_target;
 use super::compile::{CompileArgs, CompileResult};
 use crate::{OutputFormat, Platform};
 
@@ -41,7 +42,8 @@ pub use resign::{
 #[derive(Args, Debug)]
 pub struct RunArgs {
     /// Positional args: [platform] [input]. Platform is one of: macos, ios,
-    /// visionos, watchos, tvos, android, wearos, linux, windows, web, web-runtime. If the first arg is not a
+    /// visionos, watchos, tvos, android, wearos, linux, windows, web, web-legacy (`web-runtime` and `wasm` still mean
+    /// `web`, with a warning). If the first arg is not a
     /// known platform it is treated as the input file/directory.
     pub positional: Vec<String>,
 
@@ -84,7 +86,7 @@ pub struct RunArgs {
     #[arg(long)]
     pub geisterhand_port: Option<u16>,
 
-    /// With `web-runtime`: serve the page but do not open a browser. Also the
+    /// With `web`: serve the page but do not open a browser. Also the
     /// default for `--format json`, on CI (`CI` set) and on a Linux session
     /// without a display.
     #[arg(long)]
@@ -130,6 +132,8 @@ pub fn parse_platform(s: &str) -> Option<Platform> {
         "windows" => Some(Platform::Windows),
         "web" => Some(Platform::Web),
         "web-runtime" => Some(Platform::WebRuntime),
+        "wasm" => Some(Platform::Wasm),
+        "web-legacy" => Some(Platform::WebLegacy),
         _ => None,
     }
 }
@@ -145,7 +149,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     let (target, device_udid) = resolve_target(platform, &args)?;
 
     let web_runtime = target.as_deref() == Some(web_runtime::TARGET);
-    web_runtime::check_args(&args, web_runtime)?;
+    web_runtime::check_args(&args, target.as_deref())?;
 
     // 3. Decide local vs remote compilation
     let needs_cross = matches!(
@@ -255,7 +259,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         asset_module: Vec::new(),
         module_alias: Vec::new(),
         type_check: args.type_check,
-        minify: target.as_deref() == Some("web"),
+        minify: target.as_deref() == Some(web_target::WEB_LEGACY),
         brotli: false,
         features: None,
         enable_geisterhand: args.enable_geisterhand || args.geisterhand_port.is_some(),

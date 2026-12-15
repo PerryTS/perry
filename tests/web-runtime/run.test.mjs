@@ -1,4 +1,4 @@
-// `perry run web-runtime`: compile, serve on loopback, and run in a browser until interrupted.
+// `perry run web`: compile, serve on loopback, and run in a browser until interrupted.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync } from "node:fs";
@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { compiler, eachEngine, program, until, workspace } from "./harness.mjs";
 
-/** Starts `perry run web-runtime` on a copy of `source`; resolves with the child and its serving record. */
+/** Starts `perry run web` on a copy of `source`; resolves with the child and its serving record. */
 async function run(root, source, flags = []) {
     copyFileSync(program(source), join(root, source));
-    const child = spawn(compiler, ["--format", "json", "run", "web-runtime", source, ...flags], {
+    const child = spawn(compiler, ["--format", "json", "run", "web", source, ...flags], {
         cwd: root, stdio: ["ignore", "pipe", "pipe"],
     });
     let text = "", errors = "";
@@ -42,7 +42,15 @@ describe("perry run web-runtime", () => {
     const root = workspace();
     let served;
     before(async () => { served = await run(root, "run-page.ts"); });
-    after(() => { if (served?.child.exitCode === null) served.child.kill("SIGKILL"); });
+    after(async () => {
+        const { child, exited } = served ?? {};
+        if (!child || child.exitCode !== null || child.signalCode !== null) return;
+        // An interrupt lets perry remove its directory; a hung child is forced after the timeout.
+        child.kill("SIGINT");
+        const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+        await exited;
+        clearTimeout(timer);
+    });
     eachEngine(({ newPage }) => {
         test("serves the page it compiled, and a browser runs it", async t => {
             assert.match(served.record.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
