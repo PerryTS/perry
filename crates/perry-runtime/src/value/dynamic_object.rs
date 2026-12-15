@@ -453,8 +453,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         }
     }
     // A revocable Proxy value reaching this generic dynamic getter must go
-    // through the Proxy's `get` trap. Proxy ids live at the TOP of the handle
-    // band ([PROXY_ID_BAND_START, HANDLE_BAND_MAX)), so without this branch the
+    // through the Proxy's `get` trap. Without this branch the
     // `is_handle_band` dispatch further down routes the read to the stdlib
     // handle dispatcher and the trap never fires. The Promise resolution
     // procedure's `Get(resolution, "then")` runs through here, so
@@ -1056,7 +1055,7 @@ mod length_handle_band_tests {
             addr_class::FETCH_HANDLE_BAND_START,     // 0x40000
             addr_class::FETCH_HANDLE_BAND_START + 5, // 0x40005 — the crash addr
             addr_class::FETCH_HANDLE_BAND_END - 1,   // top of fetch band
-            addr_class::PROXY_ID_BAND_START,         // revocable-proxy id
+            addr_class::UI_STATE_ID_BAND_START,      // ui state id
             addr_class::HANDLE_BAND_MAX - 1,         // 0x1FFFFF — last handle-band id
         ] {
             assert!(addr_class::is_handle_band(id));

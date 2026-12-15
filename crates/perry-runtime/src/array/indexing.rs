@@ -582,7 +582,7 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     unsafe {
         // #11875: the floor is the handle band, not one page. A Proxy held in
         // a `T[]` binding (`sum(new Proxy(arr, {}))`) arrives as a masked
-        // proxy id in `[PROXY_ID_BAND_START, HANDLE_BAND_MAX)`, which the old
+        // proxy id in the handle band, which the old
         // `GC_HEADER_SIZE + 0x1000` floor let through to a header read from
         // unmapped memory (SIGSEGV). Still a single compare.
         if crate::value::addr_class::is_above_handle_band(raw_ptr as usize) {

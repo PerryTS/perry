@@ -136,7 +136,7 @@
     "crates/perry-ui-android/src/widgets/toggle.rs": 1,
     "crates/perry-ui-android/src/widgets/tree_view.rs": 3,
     "crates/perry-ui-android/src/widgets/webview.rs": 2,
-    "crates/perry-ui-android/src/window.rs": 2,
+    "crates/perry-ui-android/src/window.rs": 1,
     "crates/perry-ui-gtk4/src/app.rs": 13,
     "crates/perry-ui-gtk4/src/camera.rs": 2,
     "crates/perry-ui-gtk4/src/clipboard.rs": 1,
@@ -177,7 +177,7 @@
     "crates/perry-ui-gtk4/src/widgets/toggle.rs": 3,
     "crates/perry-ui-gtk4/src/widgets/tree_view.rs": 2,
     "crates/perry-ui-gtk4/src/widgets/webview.rs": 1,
-    "crates/perry-ui-gtk4/src/window.rs": 2,
+    "crates/perry-ui-gtk4/src/window.rs": 1,
     "crates/perry-ui-ios/src/adaptive_layout.rs": 2,
     "crates/perry-ui-ios/src/app.rs": 8,
     "crates/perry-ui-ios/src/audio.rs": 1,
@@ -351,10 +351,11 @@
     "crates/perry-ui-windows/src/widgets/toggle.rs": 1,
     "crates/perry-ui-windows/src/widgets/tree_view.rs": 2,
     "crates/perry-ui-windows/src/widgets/webview.rs": 3,
-    "crates/perry-ui-windows/src/window.rs": 6,
+    "crates/perry-ui-windows/src/window.rs": 5,
     "crates/perry-ui/src/key_dispatch.rs": 7,
     "crates/perry-ui/src/reactive/keyed.rs": 1,
     "crates/perry-ui/src/reactive/mod.rs": 2,
-    "crates/perry-ui/src/reactive/owner.rs": 1
+    "crates/perry-ui/src/reactive/owner.rs": 1,
+    "crates/perry-ui/src/window.rs": 1
   }
 }
