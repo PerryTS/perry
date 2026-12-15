@@ -229,6 +229,10 @@ pub struct FactsArrRep {
     /// may hold stores its elements as I32 words (`expr::rest_elems`), so a
     /// rep-keyed load decodes the word through that accessor (B2).
     pub at_rest: bool,
+    /// wpfacts `ArrRep::noptr` (R-NOPTR-ELEM): no element word of any Array
+    /// the value may hold is ever a pointer (a double, an INT32 box, a
+    /// singleton special or the hole), so a Boxed store retires none.
+    pub noptr: bool,
 }
 
 /// wpfacts `ElemRep`.
@@ -325,6 +329,7 @@ impl FactsArrRep {
             fixed: a.fixed && b.fixed,
             im: a.im && b.im,
             at_rest: a.at_rest && b.at_rest,
+            noptr: a.noptr && b.noptr,
         }
     }
 }

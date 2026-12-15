@@ -35,6 +35,7 @@ mod array_iteration;
 mod array_length;
 mod array_member_mixin;
 mod array_named_keys;
+mod array_noptr;
 mod array_numeric;
 mod array_record;
 mod array_reps;

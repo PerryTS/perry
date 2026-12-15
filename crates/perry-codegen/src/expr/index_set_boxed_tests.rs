@@ -18,6 +18,7 @@ const BOXED: FactsArrRep = FactsArrRep {
     fixed: false,
     im: false,
     at_rest: false,
+    noptr: false,
 };
 
 /// IR of `SRC` with both functions' `a` given `Arr(rep)`.
@@ -140,8 +141,32 @@ fn a_value_that_may_be_a_pointer_keeps_its_store() {
 fn an_at_rest_rep_takes_no_boxed_arm() {
     let rep = FactsArrRep {
         at_rest: true,
+        noptr: false,
         ..BOXED
     };
     let f = body(&ir(rep), "storeFlag");
     assert!(!f.contains("arep.set"), "{f}");
+}
+
+/// R-NOPTR-ELEM: no element word is ever a pointer, so the overwritten
+/// element needs no test; the kind test and the misses stay.
+#[test]
+fn a_noptr_rep_stores_without_the_old_special_test() {
+    let rep = FactsArrRep {
+        noptr: true,
+        ..BOXED
+    };
+    let f = body(&ir(rep), "storeFlag");
+    assert!(f.contains("arep.set.anykind"), "{f}");
+    assert!(!f.contains("arep.set.special"), "{f}");
+    let store = block(&f, "arep.set.store");
+    assert!(store.contains("store double"), "{store}");
+    assert!(!store.contains(", 32764"), "{store}");
+    assert!(
+        !store.contains(" call "),
+        "no barrier, no layout note\n{store}"
+    );
+    assert!(f.contains("arep.set.add"), "{f}");
+    let cold = block(&f, "arep.set.cold");
+    assert!(cold.contains("idxset.runtime_key"), "{cold}");
 }

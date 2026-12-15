@@ -58,6 +58,14 @@
 //!   Any other old word takes the guarded inline store, which retires an
 //!   old pointer inline (barrier and layout note).
 //!
+//! R-NOPTR-ELEM (`r.noptr`, wpfacts `ArrRep::noptr`): when no element word
+//! of the rep's Arrays is ever a pointer (each is a double, an INT32 box, a
+//! singleton special or the hole), the old own element retires no pointer
+//! whatever it is: the special test goes, and with a dense key below the
+//! floor the old slot is not loaded at all. The kind test stays (an F64-kind
+//! Array takes a boolean only through its kind transition), and so does
+//! every miss.
+//!
 //! A hole is the same element add (`emit_add`) under the kind test.
 //!
 //! Every miss (forwarded, out of the capacity, a hole past the length, an
@@ -142,13 +150,14 @@ fn diag(ctx: &FnCtx<'_>, read: RepRead, tested: bool) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var("PERRY_STORE_ARM_DIAG").as_deref() == Ok("1")) {
         eprintln!(
-            "[perry store arm] {} {} arm=rep elem={:?} floor={} moved={} value={}",
+            "[perry store arm] {} {} arm=rep elem={:?} floor={} moved={} value={} noptr={}",
             ctx.func.name,
             read.receiver.label(),
             read.rep.elem,
             read.rep.floor,
             !read.rep.unmoved() as u8,
-            if tested { "tested" } else { "int" }
+            if tested { "tested" } else { "int" },
+            read.rep.noptr as u8
         );
     }
 }
@@ -194,8 +203,10 @@ pub(super) fn emit(
     let plain_value = int_value || value_plain;
     diag(ctx, read, !plain_value);
     let floor_key = read.in_floor && r.floor > 0;
-    // The Boxed arm (module docs): a non-pointer value, tested slot.
+    // The Boxed arm (module docs): a non-pointer value, tested slot unless
+    // no element is ever a pointer (R-NOPTR-ELEM).
     let boxed = r.elem == FactsElemRep::Boxed;
+    let old_special = boxed && !r.noptr;
     if !boxed && r.unmoved() && floor_key && r.dense && plain_value {
         // No test is left: the store is the address and the raw store.
         super::store_census::bump(ctx, super::store_census::ELEM_STORE_INBOUNDS);
@@ -309,7 +320,7 @@ pub(super) fn emit(
     // The slot holds an own element unless it is a hole: tested unless the
     // facts prove it (`ArrRep` D, L: a dense key below the floor). A hole is
     // an element add ([`emit_add`]).
-    let tested_old = (!(floor_key && r.dense) || boxed).then(|| ctx.block().load(I64, &slot));
+    let tested_old = (!(floor_key && r.dense) || old_special).then(|| ctx.block().load(I64, &slot));
     if !(floor_key && r.dense) {
         let old = tested_old.clone().expect("a hole test loads the old slot");
         let hole = ctx.block().icmp_eq(I64, &old, TAG_HOLE_I64);
@@ -330,7 +341,7 @@ pub(super) fn emit(
         );
         ctx.current_block = store_idx;
     }
-    if boxed {
+    if old_special {
         // The Boxed arm retires no pointer: the old own element is one of
         // the singleton specials (`undefined`, `null`, a boolean; tag
         // 0x7FFC). Any other old word takes the miss block, the guarded
@@ -348,7 +359,8 @@ pub(super) fn emit(
         // GC_STORE_AUDIT(POINTER_FREE): a plain double over an own Number
         // slot of an Array whose elements the facts prove Numbers, or (the
         // Boxed arm) a non-pointer word over a tested singleton special: no
-        // edge is created or retired, so no barrier and no layout note.
+        // edge is created or retired, so no barrier and no layout note; with
+        // `noptr` no element word is a pointer, so none is retired.
         blk.store(DOUBLE, &stored, &slot);
         blk.br(&merge_label);
     }
