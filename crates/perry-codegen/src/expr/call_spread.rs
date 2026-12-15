@@ -454,7 +454,9 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     Expr::GlobalGet(_) | Expr::NativeModuleRef(_)
                 ) || (!function_method
                     && matches!(object.as_ref(), Expr::ExternFuncRef { name, .. }
-                            if !ctx.imported_vars.contains(name.as_str())));
+                            if !ctx.imported_vars.contains(name.as_str())
+                                && !(ctx.class_ids.contains_key(name)
+                                    && !ctx.namespace_imports.contains(name))));
                 // `recv.prop(...args)` where `prop` is an instance ACCESSOR
                 // (`get prop()`) is NOT a method call: it must READ the accessor
                 // (running the getter, which yields a function) and CALL that
