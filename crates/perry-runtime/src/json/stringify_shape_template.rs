@@ -499,7 +499,7 @@ pub(crate) unsafe fn try_emit_shape_element(
             let field_val = f64::from_bits(fb);
             // UNDEFINED desyncs comma placement → roll back and let the
             // slow object path emit this element correctly.
-            if fb == TAG_UNDEFINED {
+            if fb == TAG_UNDEFINED || page_handle::is_page(fb) {
                 buf.truncate(save_pos);
                 return false;
             }
@@ -569,7 +569,7 @@ pub(crate) unsafe fn try_emit_shape_element(
     let mut has_pointer_fields = false;
     for f in 0..shape_fields as usize {
         let fb = field_bits_at(f);
-        if fb == TAG_UNDEFINED {
+        if fb == TAG_UNDEFINED || page_handle::is_page(fb) {
             return false;
         }
         if (fb & 0xFFFF_0000_0000_0000) == POINTER_TAG {

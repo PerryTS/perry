@@ -681,7 +681,9 @@ unsafe fn stringify_object_walk(
         // pointer-tagged values). Guarded by has_closure_field: if no field
         // is a closure/Symbol, the in-loop check is skipped entirely for
         // every field.
-        if has_closure_field && (is_closure_value(field_bits) || is_symbol_value(field_bits)) {
+        if has_closure_field && (is_closure_value(field_bits) || is_symbol_value(field_bits))
+            || page_handle::is_omitted(field_bits)
+        {
             continue;
         }
 
@@ -860,7 +862,11 @@ unsafe fn stringify_elements_backed_object(
             name.len() as i64,
         );
         let bits = value.to_bits();
-        if bits == TAG_UNDEFINED || is_closure_value(bits) || is_symbol_value(bits) {
+        if bits == TAG_UNDEFINED
+            || is_closure_value(bits)
+            || is_symbol_value(bits)
+            || page_handle::is_omitted(bits)
+        {
             continue;
         }
         let _value_h = iter_scope.root_nanbox_f64(value);

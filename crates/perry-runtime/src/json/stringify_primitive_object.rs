@@ -13,6 +13,7 @@ pub(super) fn field_is_primitive(bits: u64) -> bool {
         && bits & crate::value::TAG_MASK != POINTER_TAG
         && bits & crate::value::TAG_MASK != crate::value::HANDLE_TAG
         && bits & crate::value::TAG_MASK != BIGINT_TAG
+        && !page_handle::is_page(bits)
 }
 
 /// The caller has proved that `count` logical slots fit the live inline

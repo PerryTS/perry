@@ -33,6 +33,7 @@ function stubs() {
 const root = workspace();
 const bundle = compile(root, program("ffi.ts"));
 const calls = compile(root, program("ffi-calls.ts"));
+const pageObjects = compile(root, program("ffi-page-objects.ts"));
 const builtins = compile(root, program("ffi-builtins.ts"));
 copyFileSync(program("ffi-metadata-lib.ts"), join(root, "ffi-metadata-lib.ts"));
 const metadata = compile(root, program("ffi-metadata.ts"));
@@ -63,7 +64,55 @@ function callStubs() {
     };
 }
 
+const PAGE_OBJECTS = `[object Object] [object Object] [object Object] a date
+bare true
+{"x":7} undefined
+{"a":1,"h":{"x":7}} [{"x":7},null]
+{
+  "inner": {
+    "x": 7
+  }
+}
+{"h":{"x":8}}
+{"h":{"x":7}}
+{"nested":[{"x":7}]}
+circular true
+circular true
+top level
+string resolved true
+true true 3
+type true wrong type
+plain false plain
+bigint true web-runtime: a declare function cannot return a bigint
+done
+`;
+
+function pageObjectStubs() {
+    const object = { x: 7 }, circular = {};
+    circular.self = circular;
+    globalThis.__ffiImports = {
+        host_object: () => object,
+        host_function: () => () => {},
+        host_date: () => ({ toString: () => "a date" }),
+        host_circular: () => circular,
+        host_bare: () => Object.create(null),
+        host_show: value => JSON.stringify(value),
+        host_later: (value, ms) => new Promise(resolve => setTimeout(() => resolve(value), ms)),
+        host_rejects: async kind => {
+            if (kind === "type") throw new TypeError("wrong type");
+            if (kind === "bigint") return 1n;
+            throw "plain";
+        },
+    };
+}
+
 eachEngine(({ open }) => {
+    test("a page object converts to text and JSON, and a page promise is awaited", async t => {
+        const { page } = await open(t, pageObjects, { init: pageObjectStubs });
+        await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });
+        assert.equal(page.printed(), PAGE_OBJECTS);
+    });
+
     test("a call passes what it writes and its errors are catchable", async t => {
         const { page } = await open(t, calls, { init: callStubs });
         await page.locator('html[data-exit-code="0"]').waitFor({ state: "attached" });

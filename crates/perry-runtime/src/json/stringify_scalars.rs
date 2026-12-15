@@ -24,6 +24,10 @@ pub(crate) unsafe fn write_number(buf: &mut String, value: f64) {
         super::stringify::stringify_value_depth(value, TYPE_UNKNOWN, buf, 1);
         return;
     }
+    if page_handle::is_page(value.to_bits()) {
+        page_handle::write(buf, value, "", 0);
+        return;
+    }
     // #2089: a Date is now a NaN-boxed `DateCell` pointer, handled in
     // `stringify_value`/`stringify_value_depth` before this numeric funnel —
     // so no Date detection is needed here anymore.
