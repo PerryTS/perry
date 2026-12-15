@@ -173,6 +173,18 @@ fn byte_read_number_key(ctx: &FnCtx<'_>, index: &Expr) -> bool {
     }
 }
 
+/// A key that is a Number on every evaluation, never `undefined`: what
+/// [`byte_read_number_key`] admits, or a byte read in bounds of its view.
+/// `is_numeric_expr` is weaker here: it also admits a read that may miss
+/// (`u8[k]` past the length is `undefined`), and an `undefined` key is the
+/// property "undefined", which the receiver may hold as an expando.
+fn key_is_number(ctx: &FnCtx<'_>, index: &Expr) -> bool {
+    byte_read_number_key(ctx, index)
+        || (matches!(index, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
+            && byte_read_is_numeric(ctx, index)
+            && byte_read_is_in_bounds(ctx, index))
+}
+
 /// Register B4's loop proofs before any body call is emitted. In particular,
 /// a callback before the first global-table read must dirty that proof on
 /// every iteration, including iterations after its initial admission.
@@ -325,6 +337,7 @@ pub(crate) fn try_lower_want(
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let number_key = key_is_number(ctx, index);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let brand = [super::byte_cell::brand_for_kind(kind)];
         let brands = if kind == 1 {
@@ -341,6 +354,7 @@ pub(crate) fn try_lower_want(
             proof.as_ref(),
             want,
             integer_index,
+            number_key,
         )))
     })
 }
@@ -354,7 +368,7 @@ pub(crate) fn try_lower_want(
 /// Symbol keys never reach here (the callers route them to the symbol
 /// resolver first).
 pub(crate) fn emit_get_any_key(ctx: &mut FnCtx<'_>, object: &str, key: &str, kind: u8) -> String {
-    emit_get(ctx, object, key, kind, None, Want::Value, false).num
+    emit_get(ctx, object, key, kind, None, Want::Value, false, false).num
 }
 
 fn emit_get(
@@ -365,6 +379,7 @@ fn emit_get(
     proof: Option<&crate::collectors::ByteViewParamAccess>,
     want: Want,
     integer_index: bool,
+    number_key: bool,
 ) -> NumberRead {
     let number_context = want != Want::Value;
     let guard = ctx.new_block("ta.read.guard");
@@ -419,7 +434,29 @@ fn emit_get(
         ctx.block().and(I1, &ge, &lt)
     };
     let range = ctx.block().and(I1, &range, &admitted_storage);
-    ctx.block().cond_br(&range, &index_l, &slow_l);
+    // The receiver is a typed array of this kind: its [[Get]] of a Number
+    // key never consults the prototype. ToPropertyKey of a Number is its
+    // canonical numeric string, so a key that is no valid integer index
+    // (negative, fractional, NaN, infinite, past 2^32 - 2) reads `undefined`
+    // like an index past the length: the out-of-bounds arm, no call. Only
+    // a key that may be no Number keeps the complete `[[Get]]`.
+    let not_index_l = if number_key {
+        oob_l.clone()
+    } else {
+        let not_index = ctx.new_block("ta.read.not_index");
+        let not_index_l = ctx.block_label(not_index);
+        ctx.block().cond_br(&range, &index_l, &not_index_l);
+        ctx.current_block = not_index;
+        let bits = ctx.block().bitcast_double_to_i64(key);
+        let abs = ctx.block().and(I64, &bits, "9223372036854775807");
+        let boxed = ctx.block().icmp_ugt(I64, &abs, "9221120237041090560");
+        ctx.block().cond_br(&boxed, &slow_l, &oob_l);
+        ctx.current_block = guard;
+        String::new()
+    };
+    if number_key {
+        ctx.block().cond_br(&range, &index_l, &not_index_l);
+    }
     ctx.current_block = index;
     let idx = ctx.block().fptosi(DOUBLE, key, I64);
     let exact = if integer_index {
@@ -428,7 +465,8 @@ fn emit_get(
         let back = ctx.block().sitofp(I64, &idx, DOUBLE);
         ctx.block().fcmp("oeq", key, &back)
     };
-    ctx.block().cond_br(&exact, &bounds_l, &slow_l);
+    // `range` held: the key is a Number, so an inexact one is a fraction.
+    ctx.block().cond_br(&exact, &bounds_l, &oob_l);
     ctx.current_block = bounds;
     let len = ctx.block().zext(I32, &access.len, I64);
     let in_bounds = ctx.block().icmp_ult(I64, &idx, &len);

@@ -1761,6 +1761,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         // operands, so a pointer-bearing left operand must
                         // survive the right operand's evaluation.
                         let fname = bigint_dynamic_helper(*op);
+                        // R-OOB-NAN: element reads of `- * /` in number form.
+                        if let Some(v) = super::oob_nan::try_lower_arith(ctx, *op, fname, left, right)? {
+                            return Ok(v);
+                        }
                         // `-`, `*` and `/` take the same guarded diamond `+`
                         // got in #9159. The bail above is reached whenever an
                         // operand MIGHT be a BigInt, which for an unproven
