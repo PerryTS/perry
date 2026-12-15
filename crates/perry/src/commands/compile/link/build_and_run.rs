@@ -276,8 +276,11 @@ pub(crate) fn build_and_run_link(
             // rejects a named global the program doesn't define.
             if is_android {
                 let script = ctx.cache_dir.join("android-exports.map");
-                fs::create_dir_all(&ctx.cache_dir)?;
-                fs::write(&script, android_exports_map(&android_companion_imports))?;
+                super::super::cache_files::create_dir_all(&ctx.cache_dir)?;
+                super::super::cache_files::write_atomic(
+                    &script,
+                    android_exports_map(&android_companion_imports),
+                )?;
                 cmd.arg(format!("-Wl,--version-script={}", script.display()));
                 android_exports_script = Some(script);
             }
