@@ -1639,12 +1639,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/text_registry.rs",
-      "name": "TEXT_IDS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Text registry maps Rust string ids to numeric native widget handles; it contains no JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/tree_view.rs",
       "name": "NODES",
       "verdict": "not_a_gc_pointer",
