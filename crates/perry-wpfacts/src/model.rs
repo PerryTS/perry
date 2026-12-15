@@ -2886,7 +2886,7 @@ pub struct Model {
     pub has_instance_arg: crate::pts::FxHashMap<Tok, NodeId>,
     pub construct_done: crate::pts::FxHashSet<(CallId, Tok)>,
     /// Rule PXNEWT: the object `Reflect.construct( T, args, P )` with a Proxy
-    /// new target P makes, per (call, Proxy, T) (`proxy_nt_inst`).
+    /// new target P makes, per (birth context, Proxy, T) (`proxy_nt_inst`).
     pub proxy_nt_inst: crate::pts::FxHashMap<(CallId, u32, Tok), Tok>,
     /// Rule PXNEWT: those objects. Their prototype is what
     /// Get(P, "prototype") returns alone (10.1.14), so `proto_node` seeds
