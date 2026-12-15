@@ -1,12 +1,12 @@
 // R9BIRTH1 (2026-11-15): RED fixtures for "key not a definite birth field"
 // on sites three.js loses class-wide (r9 census items 2 and 4), small JS:
-// A: a computed-key store whose key has a known shape counted as a writer of
-//    EVERY key of the class (`writers_post`), so a method call on the class
-//    (`scale.set( 1, 1, 1 )`) found "a written own key" for the method name;
+// A: a computed-key store whose key has a known shape is no writer of EVERY key of
+//    the class (`writers_post`), so a method call on the class
+//    (`scale.set( 1, 1, 1 )`) finds no written own key for the method name;
 // B: a `switch` whose cases each start where the cases above left the
 //    layout order, also after a `break` (PropertyMixer's constructor);
 // C: a subclass constructor storing an inherited key after `super()`
-//    (`this.type = 'MeshStandardMaterial'`) counted as an out-of-order add.
+//    (`this.type = 'MeshStandardMaterial'`) is no out-of-order add.
 // Proven = a verdict that is neither No(..) nor Throws.
 use super::*;
 use perry_hir::Module;

@@ -320,12 +320,9 @@ mod tests {
         }
     }
 
-    // #5226 successor (2026-07-09 audit): every buffer — including the
-    // formerly slab-allocated small tier — now carries a REAL GcHeader with
-    // `GC_TYPE_BUFFER`, so the runtime's `*(ptr - GC_HEADER_SIZE)` type
-    // probes read a genuine header (matching no other GC_TYPE) instead of
-    // the old zeroed off-heap sentinel. The classification property the
-    // sentinel protected must keep holding.
+    // #5226 successor (2026-07-09 audit): every buffer, small ones included, carries a REAL
+    // GcHeader with `GC_TYPE_BUFFER`, so the runtime's `*(ptr - GC_HEADER_SIZE)` type
+    // probes read a genuine header (matching no other GC_TYPE).
     #[test]
     fn small_buffer_reserves_zeroed_header_sentinel() {
         for cap in [0u32, 1, 3, 16, 255] {

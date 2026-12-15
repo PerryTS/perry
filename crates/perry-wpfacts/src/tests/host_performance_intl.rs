@@ -15,7 +15,7 @@ fn site_top(pf: &ProgramFacts, key: &str) -> bool {
 }
 
 /// No ⊤ origin of the dump names a host global. The `# family_reach` lines
-/// are not ⊤ origins: since #14563 a family's reason names what made it live,
+/// are not ⊤ origins: a family's reason names what made it live,
 /// and `L2:global Intl` says the solve resolved the read of `Intl` to the
 /// realm's declared namespace (the opposite of ⊤), so they are not searched.
 fn no_host_top(pf: &ProgramFacts) {

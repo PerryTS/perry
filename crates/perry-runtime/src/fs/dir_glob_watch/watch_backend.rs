@@ -1,13 +1,6 @@
 //! Change-detection backend for `fs.watch` / `fsPromises.watch` (#9591).
 //!
-//! Before #9591 every watcher was a 25 ms `setInterval` whose tick re-walked
-//! the WHOLE watch target (`read_dir` + `symlink_metadata` per entry) and
-//! diffed two `BTreeMap`s — ~3.4 µs per file per tick, 40 ticks a second, on
-//! the main thread. A 3 000-file tree cost 41 % of a core; claude-code watches
-//! its cwd, and a 362 k-file cwd extrapolates to ~1.2 s of walking per 25 ms
-//! schedule, which is a wedged event loop (#9588's symptom exactly).
-//!
-//! Now the OS tells us. A [`NativeInstance`] is inotify on Linux/Android,
+//! The OS reports changes. A [`NativeInstance`] is inotify on Linux/Android,
 //! `ReadDirectoryChangesW` on Windows and kqueue on the BSDs (all through
 //! `notify`), and FSEvents on macOS (`watch_fsevents`, bound at runtime via
 //! `dlopen` so no binary grows a CoreServices load command). Each backend runs
@@ -39,7 +32,7 @@
 //! routinely delivers two `'change'` events per write on Linux, so consumers
 //! already debounce.
 //!
-//! The walker survives only as [`PollHandle`]: the fallback when the native
+//! The walker is used only as [`PollHandle`]: the fallback when the native
 //! watch cannot be established (inotify watch limit, an unsupported target,
 //! or `PERRY_FS_WATCH_POLL=1`). It runs on its own thread — the walk never
 //! blocks the loop — and paces itself to at most 1/[`POLL_DUTY_DIVISOR`] of
@@ -68,8 +61,8 @@ use super::watch_fsevents::NativeInstance;
 #[cfg(not(target_os = "macos"))]
 use native::NativeInstance;
 
-/// Lower bound of the fallback poller's cadence — the pre-#9591 fixed rate,
-/// kept for tiny trees where a walk is cheaper than the interval.
+/// Lower bound of the fallback poller's cadence, for tiny trees where a walk is cheaper
+/// than the interval.
 pub(super) const POLL_MIN_INTERVAL_MS: u64 = 25;
 /// Upper bound of the fallback poller's cadence: `fs.watchFile`'s default
 /// interval, Node's own number for "polling is all we have".

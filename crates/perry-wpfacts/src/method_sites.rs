@@ -47,9 +47,9 @@
 //! rule 2026-11-29).
 //!
 //! `PERRY_FACTS_TYPED_ARRAY_SITES=0` exports no typed-array fact (codegen
-//! then trusts the annotation, as before); `PERRY_FACTS_ARRAY_METHOD_SITES=0`
+//! then trusts the annotation); `PERRY_FACTS_ARRAY_METHOD_SITES=0`
 //! exports no Array-member fact (codegen then guards every site at run
-//! time, as before); `PERRY_FACTS_COLLECTION_SITES=0` exports no collection
+//! time); `PERRY_FACTS_COLLECTION_SITES=0` exports no collection
 //! fact (codegen then tests the receiver's brand at every Map / Set site).
 //! `PERRY_FACTS_SABOTAGE=collsite` claims every site a Map and a Set
 //! receiver. The negative controls `PERRY_FACTS_SABOTAGE=tasite` and

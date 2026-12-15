@@ -1418,12 +1418,9 @@ pub(crate) fn reset_gc_trigger_arena_probe() {
 thread_local! {
 
     /// Cached running sum of `block.size` across every arena (general,
-    /// longlived, old-gen). `arena_total_bytes()` previously walked
-    /// every block of every arena summing this on every call — and
-    /// `gc_check_trigger()` calls it on every `gc_malloc`, so for an
-    /// 80-block working set the per-allocation overhead was ~250 ns
-    /// just to recompute a total that almost never changes (only on
-    /// fresh-block alloc and tombstone release). Maintained via deltas
+    /// longlived, old-gen), so `arena_total_bytes()` need not walk every block.
+    /// `gc_check_trigger()` calls it on every `gc_malloc`, and the total almost never changes
+    /// (only on fresh-block alloc and tombstone release). Maintained via deltas
     /// at the four mutation sites (ArenaCell::initialize initial block, fresh
     /// alloc into a tombstone slot or the end, and release inside
     /// `arena_reset_empty_blocks`).

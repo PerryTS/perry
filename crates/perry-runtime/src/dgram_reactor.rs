@@ -1,57 +1,42 @@
 //! UDP transport for the real `node:dgram` sockets (#4911), on turnloop since
 //! P2 (`docs/turnloop/p2-report.md`, DESIGN §12 "P2").
 //!
-//! # What this used to be
-//!
-//! Every bound socket got a background thread that blocked in `recv_from`
-//! with a 250 ms read timeout — the timeout existing only so the thread could
-//! periodically recheck a `closing` flag — pushed `(id, bytes, src)` onto a
-//! global queue and called `js_notify_main_thread()`. `close()` then had to
-//! send the socket an empty datagram to unblock its own reader and `join()`
-//! the thread. Sends went straight out of the main thread on a blocking
-//! socket.
-//!
-//! # What it is now
-//!
-//! The socket is still created and bound by [`crate::dgram::net`] with
+//! The socket is created and bound by [`crate::dgram::net`] with
 //! `socket2`, because that is where Node's bind-time `SO_REUSEADDR` /
 //! `SO_REUSEPORT` / `IPV6_V6ONLY` decisions live and where every post-bind
 //! option setter (`addMembership`, `setMulticastInterface`, `setTTL`, …)
-//! still acts. What changed is who waits: a **duplicate** of the descriptor
-//! is adopted by this agent's `turnloop::Loop`, which carries the receives and
-//! the sends as operations, and the thread is gone.
+//! acts. A **duplicate** of the descriptor is adopted by this agent's `turnloop::Loop`, which
+//! carries the receives and the sends as operations; no thread waits.
 //!
 //! `dup(2)` shares one open file description, so the retained `Arc<UdpSocket>`
 //! names the same socket the driver is receiving on — `setsockopt` through it
 //! is the same `setsockopt`, and `getsockname` answers about the same binding.
 //! It is deliberately **never** read or written: turnloop sets `O_NONBLOCK` on
 //! the description it adopts and the duplicate sees that too, so a blocking
-//! `send_to` there would have become a silent `EWOULDBLOCK`. That is precisely
-//! why sends moved to the driver as well, rather than only receives.
+//! `send_to` there would become a silent `EWOULDBLOCK`. That is why sends go through the
+//! driver as well, not only receives.
 //!
 //! The thread path survives as a fallback for an agent with no loop (a
 //! `worker_threads` agent before P3/P4, or a host where loop creation
-//! failed) — the P1 coexistence rule, unchanged.
+//! failed) — the P1 coexistence rule.
 //! [`uses_turnloop`] reports which path a socket actually took, so a test can
 //! assert its subject ran instead of passing vacuously.
 //!
 //! # Ordering
 //!
-//! Received datagrams still land on [`QUEUE`] and are still drained by
-//! [`pump`] from `js_run_stdlib_pump`. Only the producer changed — from a
-//! thread to a completion delivered on the owning thread — so the tick at
-//! which a `'message'` event fires, the AsyncLocalStorage context it restores
-//! and the order of datagrams within a socket are all exactly what they were.
+//! Received datagrams land on [`QUEUE`] and are drained by [`pump`] from
+//! `js_run_stdlib_pump`. The producer is a completion delivered on the owning thread, so
+//! the tick at which a `'message'` event fires, the AsyncLocalStorage context it restores
+//! and the order of datagrams within a socket are the same on both paths.
 //!
 //! # GC
 //!
 //! [`scan_roots_mut`] roots the socket object and the bind-time async context,
-//! as before, and now also every **pending send callback**: a `send(msg, cb)`
+//! and every **pending send callback**: a `send(msg, cb)`
 //! whose completion has not arrived holds `cb` in [`PendingSend`], which is a
 //! JS value this registry owns from submit to completion (DESIGN D3/D4). The
 //! datagram bytes themselves are never JS memory — they are copied out of
-//! turnloop's pooled lease inside dispatch, into the same `Vec<u8>` the thread
-//! used to push.
+//! turnloop's pooled lease inside dispatch, into the same `Vec<u8>` the thread path pushes.
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
@@ -269,9 +254,7 @@ pub(crate) fn on_completion(id: u64, event: StreamEvent) {
                 data: bytes,
                 src: from,
             });
-            // Preserve the pre-P2 contract exactly: the producer used to be a
-            // thread that had to wake the loop, and the waiter's fast path is
-            // still what carries this tick into `js_run_stdlib_pump`.
+            // The waiter's fast path is what carries this tick into `js_run_stdlib_pump`.
             crate::event_pump::js_notify_main_thread();
         }
         StreamEvent::Wrote { user, len, .. } => {

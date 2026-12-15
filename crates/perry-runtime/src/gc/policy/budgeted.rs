@@ -905,9 +905,7 @@ fn gc_start_budgeted_minor_fallback_cycle_with_snapshot(
     let previous_pause_us = gc_last_pause_us();
     let current_rss_bytes = crate::process::get_rss_bytes();
     let low_pause_non_moving = progress_kind.is_budgeted();
-    // #7611: the `PERRY_GEN_GC_EVACUATE` conjunct that used to be here was
-    // deleted as an untested configuration. The flag's controllers are
-    // `low_pause_non_moving` (behavioural test
+    // The move veto has two controllers (#7611): `low_pause_non_moving` (behavioural test
     // `budgeted_low_pause_minor_does_not_evacuate`) and the imprecise-point
     // veto (`an_imprecise_point_moves_no_object`), both in `evacuation_veto`.
     let move_veto = evacuation_veto(low_pause_non_moving);
@@ -1046,9 +1044,9 @@ fn gc_start_budgeted_cycle_for_pressure(progress_kind: GcProgressKind) -> Option
 /// `GcDebtSnapshot` costs a second evaluation of the nursery cap, the arena
 /// trigger and the old-reclaim band on every poll that finds nothing due.
 ///
-/// Attaching the debt after the step returns reads the same values it used to
-/// read inside the step: the snapshot was always the last thing a step
-/// computed, and the only work between that point and the caller is dropping
+/// Attaching the debt after the step returns reads the same values as reading it
+/// inside the step: the snapshot is the last thing a step computes, and the only
+/// work between that point and the caller is dropping
 /// `BudgetedGcStepGuard`, which clears a flag the snapshot does not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct GcStepReport {

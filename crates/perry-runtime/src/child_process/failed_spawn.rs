@@ -48,8 +48,7 @@ pub(super) extern "C" fn emit_error_then_close(
 /// Returns the error when no `error` listener took it (#10730). Node's
 /// EventEmitter throws an `error` event nobody listens for, so a failed
 /// `spawn("/no/such/file")` without a handler dies with `Unhandled 'error'
-/// event`. Perry used to drop it and carry on, which made a missing binary
-/// look like a child that ran and exited.
+/// event`.
 pub(super) fn emit_spawn_error(cp: f64) -> Option<f64> {
     let scope = crate::gc::RuntimeHandleScope::new();
     let cp = scope.root_nanbox_f64(cp);

@@ -434,9 +434,6 @@ pub(super) fn evacuation_policy_final_decision(
     // at 256 MB+ of RSS with ANY movable candidate (checked above), refusing
     // to compact because the candidates look small is exactly backwards —
     // the small scattered candidates are what's pinning the blocks.
-    // Previously these gates `return`ed before the RSS checks, so a heap of
-    // sparsely-pinned blocks could sit above the hard threshold forever with
-    // reason `reclaimable_candidate_bytes_below_threshold`.
     let hard_rss_pressure = snapshot.rss_bytes >= gc_rss_hard_pressure_dyn_bytes();
     if hard_rss_pressure {
         decision.enabled = true;
@@ -759,18 +756,13 @@ impl MallocSweepCycleState {
 
 /// Sweep variant that folds the minor-GC age-bump pass into the same arena walk.
 ///
-/// `gc_collect_minor` previously did:
-///   1. arena_walk_objects to update HAS_SURVIVED/TENURED on marked young objects
-///   2. arena_walk_objects_with_block_index in `sweep` to free dead objects and
-///      compute block_has_live
-///
-/// Both walks visit every arena object header. With ~1.6M objects per cycle in
-/// perf-comprehensive, removing the dedicated age-bump walk saves ~10ms/cycle
-/// and avoids touching every header twice. The age-bump update is folded into
-/// the sweep walk's "alive" branches, gated on `block_idx < general_n` so only
-/// general-arena (nursery) objects age — longlived and old-gen are skipped, as
-/// in the original standalone age-bump pass (which used `pointer_in_old_gen`
-/// for the same gate).
+/// A separate age-bump walk would update HAS_SURVIVED/TENURED on marked young objects
+/// in one `arena_walk_objects` pass and free dead objects and compute block_has_live in
+/// `sweep` with `arena_walk_objects_with_block_index`, visiting every arena object
+/// header twice. With ~1.6M objects per cycle in perf-comprehensive, one walk saves
+/// ~10ms/cycle. The age-bump update sits in the sweep walk's "alive" branches, gated on
+/// `block_idx < general_n` so only general-arena (nursery) objects age; longlived and
+/// old-gen objects are skipped.
 #[cfg(test)]
 pub(super) fn sweep_with_age_bump(do_age_bump: bool) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, true)
@@ -883,10 +875,7 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
     let mut retained_forwarded_stub_bytes: usize = 0;
     let mut arena_live_bytes: u64 = 0;
 
-    // Sweep arena objects with per-block live tracking, in ONE walk. (The
-    // "two-phase probe-then-track" strategy this comment used to describe was
-    // replaced by the single walk below; the per-object HashMap it existed to
-    // avoid is gone.)
+    // Sweep arena objects with per-block live tracking, in ONE walk.
     //
     // Per object: live → set `block_has_live[block_idx]` and clear the mark bit
     // inline; dead → zero its payload so stale pointers cannot retain anything

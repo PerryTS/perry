@@ -781,9 +781,7 @@ pub(super) fn array_buffer_to_index(value: f64) -> i32 {
     }
     // ToIndex(length) → ToNumber: a BigInt throws TypeError; `js_number_coerce`
     // is the full ToNumber — it runs an object's `valueOf`/`toString` (so a
-    // throwing one propagates) and throws TypeError on a Symbol. The bare
-    // `JSValue::to_number()` previously produced NaN→0 for objects/symbols, so
-    // `new ArrayBuffer({valueOf(){return 42}})` silently became length 0.
+    // throwing one propagates) and throws TypeError on a Symbol.
     let n = crate::builtins::js_number_coerce(value);
     // ToIndex truncates toward zero (ToIntegerOrInfinity) BEFORE the range
     // check, so a fractional value in (-1, 0] like `-0.1` or `-0.99999` maps to
@@ -871,9 +869,7 @@ fn dataview_to_index(value: f64, what: &str) -> i64 {
     }
     // ToIndex → ToNumber: a BigInt throws a TypeError (ToNumber rejects it), and
     // `js_number_coerce` is the full ToNumber — it throws a TypeError on a Symbol
-    // and runs an object's `valueOf`/`toString`. The bare `JSValue::to_number()`
-    // previously produced `NaN`→0 for those, so `new DataView(buf, Symbol())`
-    // didn't throw and a `valueOf` never ran.
+    // and runs an object's `valueOf`/`toString`.
     let n = crate::builtins::js_number_coerce(value);
     if n.is_nan() {
         // ToIntegerOrInfinity(NaN) = 0.

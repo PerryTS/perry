@@ -179,7 +179,7 @@ pub(super) mod sabotage {
         NEVER_BACK_OFF.with(Cell::get)
     }
 
-    /// The cohort takes copy-tenured bytes too, as it did before #10241.
+    /// Sabotage: when armed, the cohort takes copy-tenured bytes too.
     pub(super) fn counting_tenured() -> bool {
         COUNT_TENURED.with(Cell::get)
     }

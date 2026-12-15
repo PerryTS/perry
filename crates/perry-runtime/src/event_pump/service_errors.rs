@@ -374,8 +374,6 @@ mod tests {
         assert_eq!(mapped.code, "ECONNREFUSED");
         // `errno` is libuv's number. On unix that IS the negated OS code; on
         // Windows it is libuv's own -4078, NOT -10061 (see `libuv_errno`).
-        // This assertion used to read `-refused` on every platform, which
-        // quietly encoded the Windows bug it was meant to describe.
         #[cfg(unix)]
         assert_eq!(mapped.errno, -refused);
         #[cfg(windows)]

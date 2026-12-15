@@ -47,8 +47,7 @@
 //! 3. `gc_force_evacuate_enabled()` becomes true, so a scheduled minor **moves**
 //!    survivors instead of sweeping in place. Without this the mode would be a
 //!    knob whose name promises relocation stress and whose effect is sweep
-//!    pressure — the failure `PERRY_GC_FORCE_EVACUATE` already cost this project
-//!    once (#6942 / #6946).
+//!    pressure (#6942 / #6946).
 //!
 //! It does **not**:
 //!
@@ -59,9 +58,8 @@
 //!   counter**, so the schedule stays aligned with safepoints that could have
 //!   collected;
 //! - leave survivors in place: a resolved seed implies forced evacuation
-//!   UNCONDITIONALLY. `PERRY_GEN_GC_EVACUATE`, whose `=0` used to veto that,
-//!   was deleted by #7611 precisely because an ambient veto silently turned
-//!   the #7154 instrument into a no-op — the vacuous-green shape the knob
+//!   UNCONDITIONALLY. No env var may veto it (#7611): an ambient veto would
+//!   silently turn the #7154 instrument into a no-op — the vacuous-green shape the knob
 //!   kill-policy exists to catch;
 //! - emit loop back-edge polls. Those are a **compile-time** property
 //!   (`PERRY_GC_MOVING_LOOP_POLLS`, default ON since #7721; a binary compiled

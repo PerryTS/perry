@@ -1,7 +1,6 @@
 //! Device-derived heap budget (2026-07-09 GC audit, theme T1).
 //!
-//! Split from `policy.rs` (repo lint caps files at 2000 lines). See the
-//! banner comment below for the full design rationale.
+//! See the banner comment below for the full design rationale.
 
 use std::sync::OnceLock;
 
@@ -33,7 +32,7 @@ use super::policy::{
 //
 // Budgets of ≥1 GB clamp nothing (every scaled fraction exceeds its
 // desktop default), and are represented as `None` so all accessors stay on
-// their historical constant path — desktop/server behavior is unchanged.
+// their constant path.
 // ─────────────────────────────────────────────────────────────────────────
 
 pub(crate) fn gc_heap_budget_bytes() -> Option<usize> {
@@ -124,7 +123,7 @@ budget_scaled_accessor!(
     2 * 1024 * 1024
 );
 budget_scaled_accessor!(
-    /// Post-collection headroom floor (historically 16 MB) — scales down
+    /// Post-collection headroom floor (16 MB by default) — scales down
     /// with the trigger so a small-budget device doesn't get 16 MB of
     /// headroom on an 8 MB trigger.
     gc_trigger_headroom_floor_bytes,
@@ -215,9 +214,8 @@ budget_scaled_accessor!(
     1024 * 1024
 );
 
-/// RSS evacuation-pressure thresholds (historically 192/256 MB — above the
-/// entire process budget of every small device, so the pressure arms never
-/// fired exactly where they matter most).
+/// RSS evacuation-pressure thresholds (192/256 MB by default, above the entire
+/// process budget of every small device, so they are scaled down there).
 pub(crate) fn gc_rss_pressure_dyn_bytes() -> u64 {
     static CACHED: OnceLock<u64> = OnceLock::new();
     *crate::once_init::get_or_init(&CACHED, || {

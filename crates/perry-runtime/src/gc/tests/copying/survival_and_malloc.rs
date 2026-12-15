@@ -774,10 +774,10 @@ fn test_copying_minor_falls_back_for_transitive_pinned_young_child() {
 }
 
 // Regression (2026-07 GC audit, old→malloc hole): minors sweep the malloc
-// registry, old parents are black leaves, and the barrier used to remember
-// only old→NURSERY children — a malloc-GC child (RegExp, hook-mode Promise,
-// Symbol, large-capture closure) whose sole referrer was a clean old parent
-// was freed while live on the next MallocCount/ArenaBytes minor.
+// registry, old parents are black leaves, and the barrier must remember old→malloc
+// edges too, not only old→NURSERY: a malloc-GC child (RegExp, hook-mode Promise,
+// Symbol, large-capture closure) whose sole referrer is a clean old parent would be
+// freed while live on the next MallocCount/ArenaBytes minor.
 #[test]
 fn test_copying_minor_old_to_malloc_child_survives_sweep() {
     let _guard = CopyingNurseryTestGuard::new(0);
@@ -1012,8 +1012,8 @@ fn test_copied_minor_promotable_census_filtered_walk_matches_unfiltered() {
     }
     let _old = unsafe { alloc_old_test_symbol() };
 
-    // Reference value: the pre-#6181 implementation — the unfiltered walk
-    // with the active-range check inside the callback.
+    // Reference value: the unfiltered walk with the active-range check inside the
+    // callback.
     let active_range = crate::arena::active_survivor_block_index_range();
     let mut expected = 0usize;
     crate::arena::arena_walk_objects_with_block_index(|header_ptr, block_idx| {

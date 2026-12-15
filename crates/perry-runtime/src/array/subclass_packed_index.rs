@@ -20,9 +20,7 @@ pub extern "C" fn js_packed_arraylike_index_get(receiver: f64, index: f64) -> f6
         if js.is_pointer() {
             let raw = js.as_pointer::<u8>();
             if let Some(header) = crate::value::addr_class::pointer_value_header(js.bits()) {
-                // #10114's lazy-JSON-array tier. It used to be three emitted
-                // blocks and a direct `js_lazy_array_index_probe` call at
-                // EVERY indexed read site; it lives here now, so a site pays
+                // #10114's lazy-JSON-array tier lives here, so a site pays
                 // nothing for it and a `JSON.parse` result still skips the
                 // `js_array_get_f64` -> `lazy_get` chain (~227 retired
                 // instructions for `rows[7].id`). `TAG_HOLE` is the probe's
@@ -36,10 +34,7 @@ pub extern "C" fn js_packed_arraylike_index_get(receiver: f64, index: f64) -> f6
                 // the probe's contract is "a live, UNFORWARDED
                 // `GC_TYPE_LAZY_ARRAY` pointer -- the caller proves that from
                 // the GC header", and since #10098 a lazy array is movable and
-                // nursery-resident, so a forwarded one is reachable here. When
-                // this tier was three emitted blocks that proof came from
-                // `arrlike.ic.header`, which dominated them; folding the tier
-                // into this helper moved the obligation here with it. A
+                // nursery-resident, so a forwarded one is reachable here. A
                 // forwarded receiver falls through to `js_array_get_f64`,
                 // whose `clean_arr_ptr` resolves the forwarding pointer.
                 //

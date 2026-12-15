@@ -221,9 +221,7 @@ fn spawn_sync(
     Ok(result.finish())
 }
 
-/// Spawn a process asynchronously
-/// Note: This returns a simplified handle for now
-/// Full async support would require integration with the async runtime
+/// Dead FFI symbol kept so the dispatch table stays link-complete; it returns null.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_child_process_spawn(
     _cmd_ptr: *const StringHeader,
@@ -231,17 +229,11 @@ pub extern "C" fn js_child_process_spawn(
     _options_ptr: *const ObjectHeader,
 ) -> *mut ObjectHeader {
     cp_require_process_support();
-    // DEAD/LEGACY path: user-level `child_process.spawn(...)` no longer
-    // routes here. It lowers to `Expr::ChildProcessSpawn`
-    // (crates/perry-codegen/src/expr/child_proc.rs), which builds a real
-    // streaming ChildProcess (stdin/stdout/stderr Readable streams, pid,
-    // kill(), spawn/exit/close/error events) — issue #1780. This FFI
-    // symbol predates that and is retained only so the dispatch table
-    // stays link-complete; it is not reachable from emitted code. (The
-    // stub-elimination audit's #4912 "spawn returns null" premise was
-    // stale against current main — spawn is real; #4912 closed the
-    // remaining `exec`/`execFile` "secretly synchronous" gap: both now run
-    // off the main thread and call back on a later tick via the reactor.)
+    // DEAD/LEGACY path: user-level `child_process.spawn(...)` does not route here. It lowers
+    // to `Expr::ChildProcessSpawn` (crates/perry-codegen/src/expr/child_proc.rs), which builds
+    // a real streaming ChildProcess (stdin/stdout/stderr Readable streams, pid,
+    // kill(), spawn/exit/close/error events) — issue #1780. This FFI symbol is retained only
+    // so the dispatch table stays link-complete; it is not reachable from emitted code.
     std::ptr::null_mut()
 }
 

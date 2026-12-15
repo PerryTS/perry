@@ -1635,9 +1635,8 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
-    // 250): a `__proto__` store into an Object-prototype record escapes
-    // nothing (was E6).
+    // The runtime reads by name only (owner 2026-11-24 #1; DEC 250): a
+    // `__proto__` store into an Object-prototype record escapes nothing.
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "__proto__"),
         None

@@ -1327,17 +1327,15 @@ impl GcCycleState {
     /// requested and cannot run: a `Scan` decision on a target with no stack
     /// walk (wasm32, `roots::conservative_scan_is_effective`). Where the scan
     /// ran, it pinned those objects itself; where none was requested, there are
-    /// none. Native never runs the pass (its scan is effective), as before.
+    /// none. Native never runs the pass (its scan is effective).
     ///
-    /// This used to also run whenever a shadow frame was live, which on wasm is
-    /// the whole program (the event loop runs inside the generated main's
-    /// frame), so every precise safepoint and pump-boundary cycle force-marked
-    /// its recent window. The pass pushes each resurrected object onto the trace
-    /// worklist, so it also retains everything reachable FROM the dead objects
-    /// (#9628: 13,364 objects force-marked by one `gc()`, none reachable).
+    /// The pass does not run merely because a shadow frame is live: on wasm that is the whole
+    /// program (the event loop runs inside the generated main's frame), so every precise
+    /// safepoint and pump-boundary cycle would force-mark its recent window. The pass pushes
+    /// each resurrected object onto the trace worklist, so it also retains everything reachable
+    /// FROM the dead objects.
     ///
-    /// `PERRY_GC_BLOCK_PERSIST_ALWAYS=1` restores the pre-#9628 behaviour for
-    /// bisection.
+    /// `PERRY_GC_BLOCK_PERSIST_ALWAYS=1` runs the pass on every cycle, for bisection.
     fn block_persistence_is_redundant(&self) -> bool {
         if block_persist_always_enabled() {
             return false;

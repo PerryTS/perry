@@ -1626,8 +1626,7 @@ mod pos_tests {
         let body = "var a = 1;\nfunction f() {\n  return g(a);\n}\n";
         let wrapped = format!("{prefix}{body}");
         let off = wrapped.find("g(a)").unwrap() as u32;
-        // The offset is past the end of the unwrapped file: the old code read
-        // the file and clamped it to the last position.
+        // The offset is past the end of the unwrapped file.
         assert!(off as usize > body.len() - 4);
         let m = model(Some((&wrapped, 2)), vec!["/nonexistent/x.js".into()]);
         assert_eq!(m.pos_text((0, off)), "/nonexistent/x.js:3:10");

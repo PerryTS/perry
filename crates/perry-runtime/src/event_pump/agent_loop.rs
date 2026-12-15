@@ -147,15 +147,11 @@ fn wait_config() -> Config {
 /// pending, which is backpressure), but it would cost an extra turn per read.
 fn net_config() -> Config {
     Config {
-        // 4096 handles meant a server refused the 2,049th connection: a
-        // connection costs two handles, and the refusal was flat rather than
-        // backpressure (perry#10351). The number was small because turnloop
-        // used to ALLOCATE it -- `Table::new` built every slot and the whole
-        // free list up front, so the ceiling was paid whether or not it was
-        // used. Since turnloop 0.1.0-alpha.5 the slot tables are paged
-        // (turnloop#75): a loop's idle cost is one page and is byte-identical
-        // from 1K to 1M handles, so the ceiling is free and only the
-        // high-water mark costs anything. 64K handles is ~32K connections.
+        // 4096 handles would refuse a server's 2,049th connection: a connection costs two
+        // handles, and the refusal is flat rather than backpressure (perry#10351). The slot
+        // tables are paged (turnloop#75): a loop's idle cost is one page and is byte-identical
+        // from 1K to 1M handles, so the ceiling is free and only the high-water mark costs
+        // anything. 64K handles is ~32K connections.
         max_handles: 65_536,
         // NOT simply "two per connection". `max_operations` sizes two very
         // different things in turnloop: the paged `ops` table (free at any
@@ -785,12 +781,10 @@ const _: () = assert!(
 /// `turnloop::Loop::new` failed on a thread that had already won its agent's
 /// route. Fatal, deliberately.
 ///
-/// This used to set [`LoopState::Declined`] and keep the legacy tokio park.
-/// But `STATE` is `perry_thread_local!` and neither [`net_available`] nor
-/// [`eligible`] ever retries a decline, so ONE transient failure pinned that
-/// thread to the legacy transport for the rest of its life — an fd-ceiling bug
-/// presenting as an unexplained throughput and RSS regression on a single
-/// thread, and only under `PERRY_LOOP_STATS`, which nobody sets in production.
+/// Declining instead would pin the thread to the legacy tokio park for the rest of its
+/// life: `STATE` is `perry_thread_local!` and neither [`net_available`] nor [`eligible`]
+/// ever retries a decline, so ONE transient failure would surface only as an unexplained
+/// throughput and RSS regression on a single thread.
 /// Nor can a caller recover: every caller's fallback *is* that degradation.
 ///
 /// `abort` rather than a panic or a warning. perry-runtime ships

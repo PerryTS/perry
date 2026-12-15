@@ -12,7 +12,7 @@
 //!
 //! The declared effects run with `this` and `result` the object made. The
 //! illegal constructor (`returns(never)`) makes nothing. An interface
-//! object without a construct keeps its old path (no entry here).
+//! object without a construct has no entry here.
 use super::table::CONSTRUCT;
 use crate::model::{Atom, CallId, Model, TmplKind, Tok, TokKind};
 use perry_hir::realm_manifest::{RealmEffect, RealmEntry, RealmOperand};

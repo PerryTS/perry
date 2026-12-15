@@ -69,9 +69,9 @@
 //! cell stays a small young cell (at most 8 KiB of slots), never a large
 //! object. `ArrRep::fixed` is unchanged; codegen reads "never moves" as
 //! `fixed || at_rest`. `PERRY_REST_CAPACITY=0` (also `off`, `false`) admits
-//! no moving length: main's facts.
+//! no moving length.
 //!
-//! `PERRY_REST_ELEMS=0` (also `off`, `false`) admits nothing: main's facts.
+//! `PERRY_REST_ELEMS=0` (also `off`, `false`) admits nothing.
 //! Negative control `PERRY_FACTS_SABOTAGE=restelem`: a builtin method and the
 //! stores it makes are no use (`builtins::collections::array_method`,
 //! `Cons::MCall`, `Cons::Store`), so an Array a native `fill` writes with

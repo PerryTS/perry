@@ -6,7 +6,7 @@
 //! invisible to every other agent's drain, and must survive — not be silently
 //! eaten — when a foreign agent pumps.
 //!
-//! The end-to-end JS behavior (a worker's `await` no longer stealing the main
+//! The end-to-end JS behavior (a worker's `await` never takes the main
 //! thread's `spawn` completion) rides on top of this and is covered by the
 //! compiled integration test in
 //! `crates/perry/tests/issue_6185_thread_owner_tagged_dispatch.rs`.

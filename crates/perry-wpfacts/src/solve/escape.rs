@@ -227,7 +227,7 @@ impl Model {
         // the program stored onto a built-in object under a name the runtime
         // reads at run time (E20) escapes too, and only it: the runtime acts
         // on it per its builtin contract and does not write intrinsics (owner
-        // 2026-11-24: the E20 realm hold is dropped).
+        // 2026-11-24).
         // PREMISE (owner-approved 2026-11-19): unknown code handed a value
         // never writes or replaces a member of an intrinsic it reaches along
         // that value's chain (`Array.from.k = v` through

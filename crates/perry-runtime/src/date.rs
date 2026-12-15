@@ -24,11 +24,9 @@ pub fn alloc_date_cell(ts: f64) -> f64 {
             crate::gc::GC_TYPE_DATE_CELL,
         ) as *mut DateCell;
         // MUST be explicit: the arena reuses free-list memory without zeroing,
-        // and since #6759 phase 1 this cell is no longer pointer-free — the
-        // collector now scans this slot, so leftover bytes would be followed
-        // as a pointer. Since the rule-3 relayout it is also the word the
-        // emitted read path loads as a ShapeId, so it is written FIRST: the
-        // cell must never be observable carrying a dead tenant's shape.
+        // and the collector scans this slot, so leftover bytes would be followed as a pointer.
+        // It is also the word the emitted read path loads as a ShapeId, so it is written FIRST:
+        // the cell must never be observable carrying a dead tenant's shape.
         *crate::object::cell_meta::date_cell_meta_slot(ptr) = std::ptr::null_mut();
         #[cfg(target_pointer_width = "32")]
         {

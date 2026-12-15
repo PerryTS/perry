@@ -77,7 +77,7 @@ fn defer_within_slack() -> bool {
 /// The allocation-point arm of an owed old reclaim (#11873): defer it to the
 /// next precise safepoint, or past the slack run it here as the valve, behind
 /// the conservative scan. Out of line and cold, so the trigger evaluation every
-/// allocation slow path runs keeps its pre-#11873 shape.
+/// allocation slow path runs is not enlarged by it.
 #[cold]
 #[inline(never)]
 pub(super) fn old_reclaim_at_allocation_point() {
@@ -125,14 +125,12 @@ impl Drop for OldReclaimReentryGuard {
     }
 }
 
-/// #10928: DIAGNOSTIC ONLY - this no longer gates any collection.
+/// #10928: DIAGNOSTIC ONLY - this gates no collection.
 ///
-/// It was the #7937 absolute first-crossing threshold. That arm is deleted
-/// (see `old_reclaim_pressure_due`), so the sole live old-reclaim input is
-/// `gc_old_reclaim_growth_band_bytes`. What remains here is the value the
-/// `[gc-trigger]` line prints as `old_threshold=`, kept so the parsers three
-/// lanes point at this trace keep working; `old_threshold_governs=0` is
-/// printed next to it. Delete both after the campaign.
+/// The sole live old-reclaim input is `gc_old_reclaim_growth_band_bytes`. This
+/// value is only what the `[gc-trigger]` line prints as `old_threshold=`, kept so
+/// the parsers three lanes point at this trace keep working;
+/// `old_threshold_governs=0` is printed next to it. Delete both after the campaign.
 ///
 /// Do not reach for this constant in new code: an orphaned tunable that
 /// still prints is worse than an inert arm, because it looks live.
@@ -219,25 +217,10 @@ pub(in crate::gc) fn gc_old_reclaim_growth_band_bytes(baseline: usize) -> usize 
 
 /// #10928: the single live old-reclaim pacing rule.
 ///
-/// The #7937 absolute first-crossing arm used to sit here and was DELETED. It
-/// fired on `old_in_use >= 48 MiB && baseline < 48 MiB`, which is not a
-/// property of the heap: every reclaim resets the baseline BELOW the
-/// threshold, so the "first crossing" re-arms and fires again on the next
-/// ~18 MiB of growth. Evaluating both arms per trigger on `tscwork.ts` x3
-/// measured the absolute arm true in 422/438 observations (96.3%) on
-/// v0.5.1633 and 428/444 (96.4%) on PR #10931s head, the proportional arm
-/// alone in 5 and 3, and BOTH TOGETHER IN ZERO. One arm did all the work.
-///
-/// The other could not bind. `gc_old_reclaim_growth_band_bytes` is
-/// `max(32 MiB floor, baseline/2)`, and `baseline/2` passes the floor only
-/// above a 64 MiB baseline; tsc peaks at 57.6 MiB before #10931 and 49.3 MiB
-/// after it, so the band read exactly 32 MiB in 438/438 and 444/444
-/// observations. Shrinking the live set moved the heap FURTHER from the
-/// proportional regime, so the defect deepens as the object-model work
-/// succeeds - which is why this is a rewrite and not a retuned constant.
-///
-/// What is left is one proportional rule with one adaptive input: the
-/// productivity of the preceding old-reclaim full.
+/// It is one proportional rule with one adaptive input: the productivity of the
+/// preceding old-reclaim full. There is no absolute first-crossing arm (#7937): every
+/// reclaim resets the baseline below its threshold, so such an arm re-arms and fires
+/// again on the next ~18 MiB of growth.
 #[inline]
 pub(in crate::gc) fn old_reclaim_pressure_due(old_in_use: usize, baseline: usize) -> bool {
     let due = old_reclaim_pressure_due_inner(old_in_use, baseline);

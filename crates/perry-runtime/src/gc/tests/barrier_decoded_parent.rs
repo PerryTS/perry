@@ -1,13 +1,13 @@
 //! #7187: the Rust-side write-barrier entry points hand
-//! `write_barrier_slot_inner` a parent address they already hold. They used to
-//! re-encode it as a bare `u64` so `decode_heap_addr` could re-derive it — and
-//! that arm pays a full `classify_heap_generation` immediately before
-//! `barrier_parent_needs_remembering` classifies the same address again.
+//! `write_barrier_slot_inner` a parent address they already hold, without
+//! re-encoding it as a bare `u64` for `decode_heap_addr` to re-derive (that arm
+//! pays a full `classify_heap_generation` immediately before
+//! `barrier_parent_needs_remembering` classifies the same address again).
 //!
-//! These tests pin the two things removing the round-trip depends on: that the
-//! decoded route leaves the collector exactly the remembered set the NaN-boxed
-//! route did, and that the filtering the round-trip was silently providing is
-//! now explicit — `malloc_gc_parent_addr` DEREFERENCES its argument.
+//! These tests pin the two things the decoded route depends on: that it leaves the
+//! collector exactly the remembered set the NaN-boxed route does, and that the
+//! filtering the round-trip would provide is explicit — `malloc_gc_parent_addr`
+//! DEREFERENCES its argument.
 
 use super::super::barrier::malloc_gc_parent_addr;
 use super::super::*;
@@ -224,10 +224,10 @@ fn runtime_write_barrier_slot_matches_nanboxed_entry_point() {
     }
 
     // Every parent generation the barrier distinguishes, paired with every
-    // child kind. `malloc_parent` is the case the removed `decode_heap_addr`
-    // filter used to reject outright (classify == Unknown → address 0 →
-    // `NonPointerParentSkips`); it now reaches `barrier_parent_needs_remembering`
-    // and exits at `ParentNotOldSkips` instead. Same remembered-set effect.
+    // child kind. `malloc_parent` is the case a `decode_heap_addr` filter would reject
+    // outright (classify == Unknown → address 0 → `NonPointerParentSkips`); the decoded
+    // route reaches `barrier_parent_needs_remembering` and exits at `ParentNotOldSkips`
+    // instead. Same remembered-set effect.
     let malloc_parent = gc_malloc(
         std::mem::size_of::<crate::object::ObjectHeader>() + 8,
         GC_TYPE_OBJECT,
@@ -455,9 +455,8 @@ fn birth_slots_barrier_remembers_value_slots_and_skips_raw_lanes() {
 
 /// THR9: the store site's out-of-line obligations: an old parent's young
 /// edge is remembered exactly as the validated-parent entry remembers it, a
-/// young arena parent outside an incremental cycle takes no record (the gate
-/// the site used to emit inline), and a heap string aliased into the slot is
-/// demoted to shared whatever the parent's generation.
+/// young arena parent outside an incremental cycle takes no record, and a heap
+/// string aliased into the slot is demoted to shared whatever the parent's generation.
 #[test]
 fn slot_store_obligations_remember_old_parents() {
     let _guard = GcTestIsolationGuard::new();
