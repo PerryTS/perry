@@ -23,7 +23,7 @@ const INPUT_BUS: usize = 0;
 
 const WAVEFORM_SIZE: usize = 256;
 static WAVEFORM_WRITE_INDEX: AtomicU64 = AtomicU64::new(0);
-static mut WAVEFORM_BUFFER: [f64; WAVEFORM_SIZE] = [0.0; WAVEFORM_SIZE];
+static WAVEFORM_BUFFER: [AtomicU64; WAVEFORM_SIZE] = [const { AtomicU64::new(0) }; WAVEFORM_SIZE];
 
 // =============================================================================
 // Recording state
@@ -266,7 +266,9 @@ pub fn get_waveform(count: f64) -> f64 {
         let mut array = perry_ffi::js_array_alloc(n as u32);
         for i in 0..n {
             let idx = (write_idx + WAVEFORM_SIZE - n + i) % WAVEFORM_SIZE;
-            let reading = perry_ffi::JsValue::from_number(WAVEFORM_BUFFER[idx]);
+            let reading = perry_ffi::JsValue::from_number(f64::from_bits(
+                WAVEFORM_BUFFER[idx].load(Ordering::Relaxed),
+            ));
             array = perry_ffi::js_array_push(array, reading);
         }
         f64::from_bits(perry_ffi::JsValue::from_object_ptr(array).bits())
@@ -401,6 +403,6 @@ unsafe fn process_audio_buffer(buffer: *mut AnyObject, sample_rate: f64) {
     CURRENT_PEAK.store((peak as f64).to_bits(), Ordering::Relaxed);
 
     let idx = WAVEFORM_WRITE_INDEX.load(Ordering::Relaxed) as usize % WAVEFORM_SIZE;
-    WAVEFORM_BUFFER[idx] = smoothed;
+    WAVEFORM_BUFFER[idx].store(smoothed.to_bits(), Ordering::Relaxed);
     WAVEFORM_WRITE_INDEX.store((idx + 1) as u64, Ordering::Relaxed);
 }
