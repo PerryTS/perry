@@ -380,8 +380,8 @@ pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64
         Ok(udp) => udp,
         Err(err) => {
             return Err(bind_error_value(
-                &format!("bind {} {address}:{port}", io_error_code(&err)),
-                io_error_code(&err),
+                &format!("bind {} {address}:{port}", bind_error_code(&err)),
+                bind_error_code(&err),
                 &address,
                 port,
             ));
@@ -402,6 +402,18 @@ pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64
     set_hidden_value(socket, KEY_PORT, actual_port as f64);
     set_hidden_value(socket, KEY_BOUND, bool_value(true));
     Ok(())
+}
+
+/// `wasm32-wasip1` has no UDP: std's `bind` fails as `Unsupported`, which has no
+/// errno. The page also has no address to bind, so it reports the code a
+/// `listen` there reports (`perry_wasi_net.c`) and Node's own for a bind that
+/// no local address satisfies.
+fn bind_error_code(err: &std::io::Error) -> &'static str {
+    #[cfg(all(target_os = "wasi", target_env = "p1"))]
+    if err.kind() == std::io::ErrorKind::Unsupported {
+        return "EADDRNOTAVAIL";
+    }
+    io_error_code(err)
 }
 
 fn bind_error_value(message: &str, code: &'static str, address: &str, port: u16) -> f64 {
@@ -656,9 +668,7 @@ pub(crate) fn finish_send(socket: f64, args: &[f64], outcome: Result<usize, f64>
         (Err(error), Some(callback)) => {
             defer_send_callback(callback, socket, error, undefined_value());
         }
-        (Err(error), None) => {
-            emit_event(socket, "error", &[error]);
-        }
+        (Err(error), None) => emit_error_deferred(socket, error),
     }
     undefined_value()
 }
@@ -687,6 +697,32 @@ fn defer_send_callback(callback: f64, socket: f64, error: f64, bytes: f64) {
     crate::closure::js_closure_set_capture_f64(closure, 1, socket.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 2, error.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 3, bytes);
+    crate::builtins::js_queue_microtask(closure as i64);
+}
+
+extern "C" fn deferred_error(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let socket = crate::closure::js_closure_get_capture_f64(closure, 0);
+    let error = crate::closure::js_closure_get_capture_f64(closure, 1);
+    if !emit_event(socket, "error", &[error]) {
+        crate::exception::throw_program_value(error);
+    }
+    undefined_value()
+}
+
+/// Node reports a failed bind or send from a later tick, so a listener attached
+/// right after the call (`events.once(socket, "error")`) still sees it, and an
+/// `'error'` nobody listens for is thrown as an uncaught exception.
+pub(crate) fn emit_error_deferred(socket: f64, error: f64) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(socket);
+    let error = scope.root_nanbox_f64(error);
+    let closure =
+        crate::closure::js_closure_alloc(crate::fn_info!(deferred_error, 0; with_declared(0)), 2);
+    crate::closure::js_closure_set_capture_f64(closure, 0, socket.get_nanbox_f64());
+    crate::closure::js_closure_set_capture_f64(closure, 1, error.get_nanbox_f64());
     crate::builtins::js_queue_microtask(closure as i64);
 }
 
