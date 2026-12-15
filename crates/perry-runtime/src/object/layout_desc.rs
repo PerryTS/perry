@@ -687,6 +687,11 @@ pub(crate) use registration::register_one_bound;
 #[cfg(test)]
 pub(crate) use registration::register_static_layouts;
 pub(crate) use registration::register_static_layouts_in;
+pub(crate) use registration::verify_skipped_walk;
+#[cfg(test)]
+pub(crate) use registration::walk_leaves_row;
+#[cfg(any(test, debug_assertions))]
+pub(crate) use registration::STARTUP_WALK_ROWS;
 
 /// Allocate an object of a registered layout: the header, `slot_count`
 /// slots holding the hole marker, and the layout word. The caller (a static

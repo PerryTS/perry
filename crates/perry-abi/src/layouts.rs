@@ -617,7 +617,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 3;
+pub const STATIC_BAND_ABI: u64 = 4;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -697,6 +697,14 @@ pub struct PerryStaticBandV1 {
     /// Descriptor rows at `desc_rows`.
     pub desc_row_count: u32,
     pub desc_rows: *const PerryBandDescRowV1,
+    /// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): nonzero when every descriptor
+    /// the startup walk acts on is a descriptor row: each other descriptor
+    /// of the walked section is one the walk leaves unchanged (an uncarried
+    /// word, a module namespace, a runtime layout, a static identity its seed
+    /// publishes). The primary agent that installed every row then skips the
+    /// walk as a whole.
+    pub complete: u32,
+    pub _pad: u32,
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
@@ -716,7 +724,10 @@ pub struct PerryBandDescRowV1 {
     pub _pad: u32,
 }
 
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 20);
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): the prototype a startup descriptor whose
 /// identity is its section position links to.
@@ -768,6 +779,8 @@ impl PerryStaticBandV1 {
         desc_nodes: 0,
         desc_row_count: 0,
         desc_rows: core::ptr::null(),
+        complete: 0,
+        _pad: 0,
     };
 
     /// # Safety

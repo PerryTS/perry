@@ -626,6 +626,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
     ),
     (
+        "PERRY_DEV_STATE",
+        "Read by the compiled program at run time to restore State values; the compiler never reads it.",
+    ),
+    (
         "PERRY_DEV_VERBOSE",
         "Controls scheduling or progress telemetry, not codegen partitioning or emitted bytes.",
     ),

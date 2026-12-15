@@ -163,6 +163,11 @@ This program is built and run by CI (`scripts/run_doc_tests.sh`), so the
 snippet above always matches the compiled artifact under
 [`docs/examples/ui/state/todo_app.ts`](../../examples/ui/state/todo_app.ts).
 
+## Under `perry dev`
+
+`perry dev` keeps number and boolean state values across its rebuild restart;
+see [`perry dev`](../cli/commands.md#dev) for the matching rules and limits.
+
 ## Next Steps
 
 - [Events](events.md) — Click, hover, keyboard events
