@@ -68,9 +68,17 @@ fn check_perry_version() -> CheckResult {
     }
 }
 
-/// The bundled LLVM generates and assembles every ordinary compile, so only
-/// the paths named by `CLANG_CHECK` need a host clang.
 const CLANG_CHECK: &str = "clang (Windows --embed, PERRY_LLVM_INPROCESS=0)";
+
+/// An unusable host clang fails every compile on the external backend, and
+/// only Windows `--embed` on the bundled LLVM.
+fn unusable_clang() -> CheckStatus {
+    if perry_codegen::linker::host_clang_emits_objects() {
+        CheckStatus::Error
+    } else {
+        CheckStatus::Warning
+    }
+}
 
 fn check_clang() -> CheckResult {
     match perry_codegen::linker::find_clang() {
@@ -88,7 +96,7 @@ fn check_clang() -> CheckResult {
             };
             CheckResult {
                 name: CLANG_CHECK.to_string(),
-                status: CheckStatus::Warning,
+                status: unusable_clang(),
                 details: Some(hint.to_string()),
             }
         }
@@ -104,7 +112,7 @@ fn classify_clang(path: &std::path::Path, version_output: Option<&str>) -> Check
         if major < perry_codegen::linker::MINIMUM_CLANG_MAJOR {
             return CheckResult {
                 name: CLANG_CHECK.to_string(),
-                status: CheckStatus::Warning,
+                status: unusable_clang(),
                 details: Some(format!(
                     "{} at {} is too old ({} < {}); install clang-{}+ or set \
                      PERRY_LLVM_CLANG to a supported binary",

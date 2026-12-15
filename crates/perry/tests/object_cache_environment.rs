@@ -1,5 +1,6 @@
 //! A recompile of unchanged sources reuses every cached module object whatever
-//! the job count, output path, PATH wrapper or host `clang`.
+//! the job count, output path, PATH wrapper or host `clang`. On the external
+//! backend another `clang` on PATH changes the key.
 #![cfg(target_os = "linux")]
 
 use serde_json::Value;
@@ -11,6 +12,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn compile(project: &Path, output: &str, jobs: &str, path: &OsString) -> Value {
+    compile_with_backend(project, output, jobs, path, "1")
+}
+
+fn compile_with_backend(
+    project: &Path,
+    output: &str,
+    jobs: &str,
+    path: &OsString,
+    inprocess: &str,
+) -> Value {
     let out = Command::new(env!("CARGO_BIN_EXE_perry"))
         .current_dir(project)
         .args(["--format", "json", "compile", "main.ts", "-o", output])
@@ -19,6 +30,7 @@ fn compile(project: &Path, output: &str, jobs: &str, path: &OsString) -> Value {
         .env("PATH", path)
         .env("PERRY_NO_AUTO_OPTIMIZE", "1")
         .env("PERRY_DISABLE_BUILD_CACHE", "1")
+        .env("PERRY_LLVM_INPROCESS", inprocess)
         .env("PERRY_MODULE_JOBS", jobs)
         .env("PERRY_CODEGEN_UNIT_JOBS", jobs)
         .env("PERRY_CODEGEN_CPU_SLOTS", jobs)
@@ -132,4 +144,26 @@ fn objects_survive_job_count_output_path_and_path_wrappers() {
         "{other}"
     );
     assert_eq!(run(&project.join("app3")), "42 x!,y!\n");
+
+    // Negative control: the external backend runs `clang`, so a different one
+    // first on PATH is a different toolchain and every module misses.
+    let Some(real_clang) = perry_codegen::linker::find_clang() else {
+        eprintln!("no clang found; skipping the toolchain negative control");
+        return;
+    };
+    let external = |output, path| compile_with_backend(project, output, "1", path, "0");
+    external("app4", &base_path);
+    let warm = external("app4", &base_path);
+    assert_eq!(warm["codegen_cache"]["misses"], 0, "{warm}");
+    fs::write(
+        &shim_clang,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then \"{0}\" --version; echo object-cache-test-shim; exit 0; fi\nexec \"{0}\" \"$@\"\n",
+            real_clang.display()
+        ),
+    )
+    .unwrap();
+    let other = external("app5", &prefixed_path(shim.path()));
+    assert_eq!(other["codegen_cache"]["hits"], 0, "{other}");
+    assert_eq!(run(&project.join("app5")), "42 x!,y!\n");
 }

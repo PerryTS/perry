@@ -1080,18 +1080,36 @@ fn bundled_llvm_text_is_assembled_without_a_host_clang() {
     // `ldapr` needs the generator's default CPU, `apple-m1`.
     let mach_o = "\t.text\n\t.globl\t_f\n_f:\n\tldapr\tx0, [x0]\n\tret\n";
     let elf = "\t.text\n\t.globl\tf\nf:\n\tret\n";
-    for (target, text, magic) in [
-        ("x86_64-pc-windows-msvc", coff.as_str(), &[0x64, 0x86][..]),
-        ("arm64-apple-ios17.0", mach_o, &[0xcf, 0xfa, 0xed, 0xfe]),
-        ("aarch64-unknown-linux-gnu", elf, b"\x7fELF"),
-        ("x86_64-unknown-linux-gnu", elf, b"\x7fELF"),
+    let sve = "\t.text\n\t.globl\tf\nf:\n\tmov\tz1.d, #1\n\tret\n";
+    let no_flags: &[String] = &[];
+    for (target, text, flags, magic) in [
+        (
+            "x86_64-pc-windows-msvc",
+            coff.as_str(),
+            no_flags,
+            &[0x64, 0x86][..],
+        ),
+        (
+            "arm64-apple-ios17.0",
+            mach_o,
+            no_flags,
+            &[0xcf, 0xfa, 0xed, 0xfe],
+        ),
+        ("aarch64-unknown-linux-gnu", elf, no_flags, b"\x7fELF"),
+        (
+            "aarch64-unknown-linux-gnu",
+            sve,
+            &["-mcpu=neoverse-n2".to_string()],
+            b"\x7fELF",
+        ),
+        ("x86_64-unknown-linux-gnu", elf, no_flags, b"\x7fELF"),
     ] {
         let dir =
             std::env::temp_dir().join(format!("perry_gc_map_{target}_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (asm_path, obj_path) = (dir.join("module.s"), dir.join("module.o"));
         fs::write(&asm_path, text).unwrap();
-        let result = compact_and_assemble(None, target, &asm_path, &obj_path, &[]);
+        let result = compact_and_assemble(None, target, &asm_path, &obj_path, flags);
         let object = fs::read(&obj_path);
         let _ = fs::remove_dir_all(&dir);
         result.unwrap_or_else(|e| panic!("{target}: {e:#}"));

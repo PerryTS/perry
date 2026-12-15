@@ -47,7 +47,7 @@ sudo xbps-install -S base-devel
 ```
 
 Run `perry doctor` afterwards to verify the linker and platform tools; it warns
-when clang is missing or too old.
+when clang is missing or too old, and fails if the external backend is selected.
 
 A source build has additional Rust, LLVM 22, and libclang prerequisites; see
 [Building from Source](../contributing/building.md) before running Cargo.

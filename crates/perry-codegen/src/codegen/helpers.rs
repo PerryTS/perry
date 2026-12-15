@@ -914,11 +914,11 @@ pub(crate) fn default_target_triple() -> String {
 /// returning `None` leaves the triple to the host default.
 ///
 /// Supported:
-///  * `ios`, `ios-simulator`           → aarch64-apple-ios
+///  * `ios`, `ios-simulator`           → arm64-apple-ios17.0{,-simulator}
 ///  * `visionos`, `visionos-simulator` → arm64-apple-xros1.0{,-simulator}
-///  * `watchos`                        → aarch64-apple-watchos (arm64, S9+ / watchOS 26)
+///  * `watchos`                        → arm64-apple-watchos26.0 (S9+)
 ///  * `watchos-simulator`              → arm64-apple-watchos10.0-simulator
-///  * `tvos`, `tvos-simulator`         → aarch64-apple-tvos
+///  * `tvos`, `tvos-simulator`         → arm64-apple-tvos17.0{,-simulator}
 ///  * `android`                        → aarch64-unknown-linux-android
 ///  * `linux` / `linux-x86_64`         → x86_64-unknown-linux-gnu
 ///  * `linux-aarch64` / `linux-arm64`  → aarch64-unknown-linux-gnu
@@ -930,7 +930,10 @@ pub(crate) fn default_target_triple() -> String {
 ///  * anything else                    → None (use host default)
 pub fn resolve_target_triple(name: &str) -> Option<String> {
     match name {
-        "ios" => Some("aarch64-apple-ios".to_string()),
+        // An Apple triple carries the deployment target the link uses: without
+        // a version LLVM writes no platform into the object, and `ld` warns
+        // that it has to assume one.
+        "ios" => Some("arm64-apple-ios17.0".to_string()),
         "ios-simulator" => Some("arm64-apple-ios17.0-simulator".to_string()),
         "visionos" => Some("arm64-apple-xros1.0".to_string()),
         "visionos-simulator" => Some("arm64-apple-xros1.0-simulator".to_string()),
@@ -938,9 +941,10 @@ pub fn resolve_target_triple(name: &str) -> Option<String> {
         // otherwise arm64 (S9+). Sets the arch of the emitted TS object files,
         // which must match the runtime/native-lib/link triples.
         "watchos" if std::env::var("PERRY_WATCHOS_ARM64_32").is_ok() => {
-            Some("arm64_32-apple-watchos".to_string())
+            let min = std::env::var("PERRY_WATCHOS_MIN").unwrap_or_else(|_| "11.0".to_string());
+            Some(format!("arm64_32-apple-watchos{min}"))
         }
-        "watchos" => Some("aarch64-apple-watchos".to_string()),
+        "watchos" => Some("arm64-apple-watchos26.0".to_string()),
         "watchos-simulator" => Some("arm64-apple-watchos10.0-simulator".to_string()),
         // Standalone WASI (#11375): only a compiler built with `target-wasi`
         // knows the name; a default build keeps resolving it to None.
@@ -948,7 +952,7 @@ pub fn resolve_target_triple(name: &str) -> Option<String> {
         // The WASI preview1 flavour: a core module for hosts without the
         // component model. The runtime and the link use `wasm32-wasip1`.
         "wasip1" if cfg!(feature = "target-wasi") => Some("wasm32-unknown-wasip1".to_string()),
-        "tvos" => Some("aarch64-apple-tvos".to_string()),
+        "tvos" => Some("arm64-apple-tvos17.0".to_string()),
         "tvos-simulator" => Some("arm64-apple-tvos17.0-simulator".to_string()),
         "harmonyos" => Some("aarch64-unknown-linux-ohos".to_string()),
         "harmonyos-simulator" => Some("x86_64-unknown-linux-ohos".to_string()),
@@ -1129,6 +1133,22 @@ mod target_os_tests {
             };
             assert_eq!(target_os_of(&triple), Some(expected), "{name}: {triple}");
         }
+    }
+
+    /// Without an OS version LLVM writes no platform load command, and `ld`
+    /// warns on every object that it has to assume one.
+    #[test]
+    fn apple_triples_carry_a_deployment_target() {
+        let apple = TARGET_NAMES
+            .iter()
+            .filter_map(|name| resolve_target_triple(name))
+            .filter_map(|triple| triple.split_once("-apple-").map(|(_, os)| os.to_string()));
+        let mut seen = 0;
+        for os in apple {
+            seen += 1;
+            assert!(os.contains(|c: char| c.is_ascii_digit()), "{os}");
+        }
+        assert_eq!(seen, 10);
     }
 
     #[test]

@@ -67,8 +67,8 @@ fn machine(target: &str, cpu_flags: &[&String]) -> (String, String) {
     }
 }
 
-/// COFF: `text` without what the printer of the carrier module emits
-/// itself: the `@feat.00` definition ("redefinition of '@feat.00'"
+/// COFF and ELF: `text` without what the printer of the carrier module emits
+/// itself: COFF's `@feat.00` definition ("redefinition of '@feat.00'"
 /// otherwise) and the single-parameter `.file "name"`, whose name is
 /// returned so the carrier prints it instead (one `.file` symbol, as
 /// `clang -c` gives).
@@ -124,13 +124,13 @@ fn without_carrier_directives(text: &str) -> Result<(String, Option<String>)> {
 /// Object bytes for assembly `text` targeting `target`.
 pub(crate) fn assemble_text(text: &str, target: &str, cpu_flags: &[&String]) -> Result<Vec<u8>> {
     global_init(&[]);
-    let coff_text;
-    let (text, file) = if target.contains("windows") && target.starts_with("x86_64") {
-        let (stripped, file) = without_carrier_directives(text)?;
-        coff_text = stripped;
-        (coff_text.as_str(), file)
-    } else {
+    let stripped_text;
+    let (text, file) = if target.contains("apple") {
         (text, None)
+    } else {
+        let (stripped, file) = without_carrier_directives(text)?;
+        stripped_text = stripped;
+        (stripped_text.as_str(), file)
     };
     let triple = TargetTriple::create(target);
     let llvm_target =

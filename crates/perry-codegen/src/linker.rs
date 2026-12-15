@@ -715,6 +715,11 @@ fn find_opt() -> Option<PathBuf> {
         .or_else(|| which_in_path("opt"))
 }
 
+/// Whether a module can reach the external `opt` and `clang` backend.
+pub fn host_clang_emits_objects() -> bool {
+    !inprocess_requested(false)
+}
+
 /// The external tools object emission runs, for the object-cache key: each
 /// tool's resolved path, size, mtime and `--version` text (two snapshot
 /// builds of one LLVM can share a path and a version string). PATH and the `PERRY_LLVM_*`
@@ -725,7 +730,7 @@ fn find_opt() -> Option<PathBuf> {
 pub fn object_toolchain_key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| {
-        if inprocess_requested(false) {
+        if !host_clang_emits_objects() {
             return "bundled".to_string();
         }
         [("opt", find_opt()), ("clang", find_clang())]
