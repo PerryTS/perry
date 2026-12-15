@@ -1905,6 +1905,9 @@ impl Model {
             // names a kind that may reach a named key whenever one did.
             if was == Hard::B1Exposed && kind != Hard::B1Exposed {
                 self.hard.insert(t, (kind, reason));
+                // Rule C1-B1: the getter held under B1 alone
+                // (`ta_length_getter`); this kind may reach `length`.
+                self.ta_len_open(t);
                 for s in self.wide_sites(t) {
                     self.mark_hard_as(s, kind, reason, seed);
                 }
@@ -1927,7 +1930,10 @@ impl Model {
             self.with_s(|m| m.resume_stopped(t));
         }
         self.hard.insert(t, (kind, reason));
-        self.ta_len_open(t);
+        // Rule C1-B1: B1 alone keeps the `length` getter (`ta_length_getter`).
+        if kind != Hard::B1Exposed {
+            self.ta_len_open(t);
+        }
         if matches!(
             self.toks[t as usize],
             TokKind::NativeProto(..) | TokKind::ObjectProto
