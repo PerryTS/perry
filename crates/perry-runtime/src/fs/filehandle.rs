@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::closure::ClosureHeader;
+use crate::value::bool_value;
 
 use super::*;
 
@@ -490,14 +491,6 @@ fn undefined_value() -> f64 {
 
 fn null_value() -> f64 {
     f64::from_bits(crate::value::TAG_NULL)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
 }
 
 fn boxed_ptr(ptr: *const u8) -> f64 {

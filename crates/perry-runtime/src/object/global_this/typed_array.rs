@@ -584,7 +584,10 @@ extern "C" fn typed_array_to_string_tag_getter_thunk(
 /// `Object.getOwnPropertyDescriptor(%TypedArray%.prototype, Symbol.toStringTag)`
 /// reflects a real accessor descriptor with a callable `.get`. The getter's
 /// `this`-based result drives `safe-stable-stringify`'s typed-array detection.
-fn install_typed_array_to_string_tag(proto_obj: *mut ObjectHeader) {
+fn install_typed_array_to_string_tag(
+    proto_obj: *mut ObjectHeader,
+    fill: Option<crate::object::layout_desc::DeclFill>,
+) {
     if proto_obj.is_null() {
         return;
     }
@@ -594,6 +597,18 @@ fn install_typed_array_to_string_tag(proto_obj: *mut ObjectHeader) {
     }
     unsafe {
         let f = crate::fn_info!(#[realm("%TypedArray%.prototype[\"@@toStringTag\"].<get>", effects = { returns(prim(str) | prim(undefined)) })] export crate::object::global_this::typed_array::typed_array_to_string_tag_getter_thunk, 0; with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
+        if let Some(fill) = fill {
+            // R-DECL-FILL: the accessor pair into its declared slot.
+            use crate::object::decl_fill_members as m;
+            m::getter(
+                fill,
+                crate::object::runtime_layouts::ta_proto_pos::TO_STRING_TAG,
+                "[Symbol.toStringTag]",
+                f,
+                m::Getter::Ecma,
+            );
+            return;
+        }
         let c = crate::closure::js_closure_alloc(f, 0);
         if c.is_null() {
             return;
@@ -616,37 +631,38 @@ fn install_typed_array_to_string_tag(proto_obj: *mut ObjectHeader) {
 /// constructor's prototype object so `Object.getOwnPropertyDescriptor`
 /// reflects them as `{ get, set: undefined, enumerable: false,
 /// configurable: true }`. #2060.
-fn install_typed_array_proto_accessors(proto_obj: *mut ObjectHeader) {
-    unsafe {
+fn install_typed_array_proto_accessors(
+    proto_obj: *mut ObjectHeader,
+    fill: Option<crate::object::layout_desc::DeclFill>,
+) {
+    use crate::object::runtime_layouts::ta_proto_pos as p;
+    let getters: [(&str, u32, *const crate::closure::JsFunctionInfo); 4] = [
+        ("buffer", p::BUFFER, crate::fn_info!(#[realm("%TypedArray%.prototype.buffer.<get>", provider = intrinsic_closure, effects = { returns(islot(this, ViewedArrayBuffer)) })] export crate::object::global_this::typed_array::typed_array_buffer_getter_thunk, 0; with_name("get buffer"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
+        ("byteLength", p::BYTE_LENGTH, crate::fn_info!(#[realm("%TypedArray%.prototype.byteLength.<get>", effects = { returns(prim(num)) }, provider = intrinsic_closure)] export crate::object::global_this::typed_array::typed_array_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
+        ("byteOffset", p::BYTE_OFFSET, crate::fn_info!(#[realm("%TypedArray%.prototype.byteOffset.<get>", effects = { returns(prim(num)) }, provider = intrinsic_closure)] export crate::object::global_this::typed_array::typed_array_byte_offset_getter_thunk, 0; with_name("get byteOffset"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
+        ("length", p::LENGTH, crate::fn_info!(#[realm("%TypedArray%.prototype.length.<get>", effects = { returns(prim(num)) }, provider = intrinsic_closure)] export crate::object::global_this::typed_array::typed_array_length_getter_thunk, 0; with_name("get length"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
+    ];
+    for (key, pos, info) in getters {
+        if let Some(f) = fill {
+            // R-DECL-FILL: the accessor pair into its declared slot.
+            crate::object::decl_fill_members::getter(
+                f,
+                pos,
+                key,
+                info,
+                crate::object::decl_fill_members::Getter::Ecma,
+            );
+            continue;
+        }
         // 0-arg getters: `.call(this)` forwards 0 user args.
-        let mk = |f: *const crate::closure::JsFunctionInfo| -> u64 {
-            let c = crate::closure::js_closure_alloc(f, 0);
-            if c.is_null() {
-                0
-            } else {
-                crate::value::js_nanbox_pointer(c as i64).to_bits()
-            }
+        let c = crate::closure::js_closure_alloc(info, 0);
+        let bits = if c.is_null() {
+            0
+        } else {
+            crate::value::js_nanbox_pointer(c as i64).to_bits()
         };
-        install_builtin_getter(
-            proto_obj,
-            "buffer",
-            mk(crate::fn_info!(#[realm("%TypedArray%.prototype.buffer.<get>", provider = intrinsic_closure, effects = { returns(islot(this, ViewedArrayBuffer)) })] export crate::object::global_this::typed_array::typed_array_buffer_getter_thunk, 0; with_name("get buffer"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
-        );
-        install_builtin_getter(
-            proto_obj,
-            "byteLength",
-            mk(crate::fn_info!(#[realm("%TypedArray%.prototype.byteLength.<get>", effects = { returns(prim(num)) }, provider = intrinsic_closure)] export crate::object::global_this::typed_array::typed_array_byte_length_getter_thunk, 0; with_name("get byteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
-        );
-        install_builtin_getter(
-            proto_obj,
-            "byteOffset",
-            mk(crate::fn_info!(#[realm("%TypedArray%.prototype.byteOffset.<get>", effects = { returns(prim(num)) }, provider = intrinsic_closure)] export crate::object::global_this::typed_array::typed_array_byte_offset_getter_thunk, 0; with_name("get byteOffset"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
-        );
-        install_builtin_getter(
-            proto_obj,
-            "length",
-            mk(crate::fn_info!(#[realm("%TypedArray%.prototype.length.<get>", effects = { returns(prim(num)) }, provider = intrinsic_closure)] export crate::object::global_this::typed_array::typed_array_length_getter_thunk, 0; with_name("get length"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR))),
-        );
+        // SAFETY: the live prototype newborn.
+        unsafe { install_builtin_getter(proto_obj, key, bits) };
     }
 }
 
@@ -664,7 +680,7 @@ pub(crate) fn install_function_has_instance_symbol(proto_obj: *mut ObjectHeader)
         return;
     }
     unsafe {
-        let func_ptr = crate::fn_info!(#[realm("Function.prototype[\"@@hasInstance\"]")] export crate::object::instanceof::function_prototype_has_instance_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
+        let func_ptr = crate::fn_info!(#[realm("Function.prototype[\"@@hasInstance\"]")] export crate::object::instanceof::function_prototype_has_instance_thunk, 1; with_name("[Symbol.hasInstance]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR));
         let closure = crate::closure::js_closure_alloc(func_ptr, 0);
         if closure.is_null() {
             return;
@@ -749,10 +765,33 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
         crate::fn_info!(#[realm(realm_decl! { BigInt64Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 8.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); BigUint64Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 8.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Float16Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 2.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Float32Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 4.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Float64Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 8.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Int16Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 2.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Int32Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 4.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Int8Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 1.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Uint16Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 2.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Uint32Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 4.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Uint8Array, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { fromBase64; fromHex; prototype; BYTES_PER_ELEMENT = 1.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); Uint8ClampedArray, kind = constructor, provider = builtin_constructor, extends = "%TypedArray%", members = { BYTES_PER_ELEMENT = 1.0; }, spec = {length = 3}, emit = metadata(realm_suppressederror_metadata); "%TypedArray%", kind = constructor, capture = [ref(Uint8Array.prototype)], members = { from; of; [Symbol.species] = accessor(get = "%TypedArray%[\"@@species\"].<get>"); }, spec = {name = "TypedArray"}, emit = metadata(realm_typed_array_public), births = [ArrayBuffer]; })] export crate::object::global_this::ctor_thunks::typed_array_constructor_call_thunk, 1; with_declared(0)),
         1,
     );
-    let proto = crate::realm_decl! { birth js_object_alloc(0, 0); realm { "%TypedArray%.prototype", members = { constructor; buffer = accessor(get = "%TypedArray%.prototype.buffer.<get>"); byteLength = accessor(get = "%TypedArray%.prototype.byteLength.<get>"); byteOffset = accessor(get = "%TypedArray%.prototype.byteOffset.<get>"); length = accessor(get = "%TypedArray%.prototype.length.<get>"); entries; keys; values; at; copyWithin; every; fill; filter; find; findIndex; findLast; findLastIndex; forEach; includes; indexOf; join; lastIndexOf; map; reverse; reduce; reduceRight; set; slice; some; sort; subarray; toReversed; toSorted; with; toLocaleString; toString = ref(Array.prototype.toString); [Symbol.toStringTag] = accessor(get = "%TypedArray%.prototype[\"@@toStringTag\"].<get>"); [Symbol.iterator] = ref("%TypedArray%.prototype.values"); }, births = ["%ArrayIteratorPrototype%", ArrayBuffer]; } };
+    // Born on `runtime_layouts::TYPED_ARRAY_PROTOTYPE` when the realm reaches
+    // it (filled slot by slot below, R-DECL-FILL), else an ordinary object its
+    // installers define.
+    let proto = if crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::defined()
+        && crate::typedarray_hook_slots::typed_array_proto_fill_installed()
+    {
+        // SAFETY: a registered runtime descriptor with the default prototype,
+        // in this no-move window.
+        unsafe { crate::realm_decl! { birth crate::object::layout_desc::alloc_layout_prototype(crate::object::runtime_layouts::TYPED_ARRAY_PROTOTYPE::desc(), 0); realm { "%TypedArray%.prototype", members = { constructor; buffer = accessor(get = "%TypedArray%.prototype.buffer.<get>"); byteLength = accessor(get = "%TypedArray%.prototype.byteLength.<get>"); byteOffset = accessor(get = "%TypedArray%.prototype.byteOffset.<get>"); length = accessor(get = "%TypedArray%.prototype.length.<get>"); entries; keys; values; at; copyWithin; every; fill; filter; find; findIndex; findLast; findLastIndex; forEach; includes; indexOf; join; lastIndexOf; map; reverse; reduce; reduceRight; set; slice; some; sort; subarray; toReversed; toSorted; with; toLocaleString; toString = ref(Array.prototype.toString); [Symbol.toStringTag] = accessor(get = "%TypedArray%.prototype[\"@@toStringTag\"].<get>"); [Symbol.iterator] = ref("%TypedArray%.prototype.values"); }, births = ["%ArrayIteratorPrototype%", ArrayBuffer]; } } }
+    } else {
+        js_object_alloc(0, 0)
+    };
     if ctor.is_null() || proto.is_null() {
         return (std::ptr::null_mut(), std::ptr::null_mut());
     }
+    // Born on `runtime_layouts::TYPED_ARRAY_PROTOTYPE` (the realm reaches it):
+    // filled slot by slot (R-DECL-FILL), then sealed. It carries the serial
+    // the kind prototype layouts name as their parent either way.
+    // SAFETY: the live newborn; its own word is read.
+    let fill = unsafe { crate::object::runtime_layouts::decl_fill_of(proto) };
+    // SAFETY: the fresh intrinsic, no serial yet, in this no-move window.
+    unsafe {
+        crate::object::proto_validity::assign_intrinsic_prototype_serial(
+            proto as usize,
+            crate::closure::shape::INTRINSIC_SERIAL_TYPED_ARRAY_PROTOTYPE,
+        )
+    };
 
     super::super::native_module::set_bound_native_closure_name(ctor, realm_typed_array_public!(name));
     super::super::native_module::set_builtin_closure_length(ctor as usize, 0);
@@ -779,14 +818,24 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
         "prototype".to_string(),
         super::super::PropertyAttrs::new(false, false, false),
     );
-    let constructor_key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
-    super::super::define_builtin_data_property(
-        proto,
-        constructor_key,
-        crate::value::js_nanbox_pointer(ctor as i64),
-        "constructor".to_string(),
-        super::super::PropertyAttrs::new(true, false, true),
-    );
+    if let Some(fill) = fill {
+        // SAFETY: position 0 of the newborn's declared layout, once.
+        unsafe {
+            fill.fill(
+                crate::object::runtime_layouts::DECL_FILL_CONSTRUCTOR,
+                crate::value::js_nanbox_pointer(ctor as i64),
+            )
+        };
+    } else {
+        let constructor_key = crate::string::js_string_from_bytes(b"constructor".as_ptr(), 11);
+        super::super::define_builtin_data_property(
+            proto,
+            constructor_key,
+            crate::value::js_nanbox_pointer(ctor as i64),
+            "constructor".to_string(),
+            super::super::PropertyAttrs::new(true, false, true),
+        );
+    }
     // #2060: the four reflectable `length`/`byteLength`/`byteOffset`/`buffer`
     // accessor descriptors are own properties of `%TypedArray%.prototype` per
     // spec, NOT of the per-kind proto. Pre-#2145 they were installed on each
@@ -796,7 +845,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // proto, the descriptors must live on the intrinsic itself for
     // `Object.getOwnPropertyDescriptor(getPrototypeOf(Int8Array.prototype),
     // "length")` to keep working.
-    install_typed_array_proto_accessors(proto);
+    install_typed_array_proto_accessors(proto, fill);
     // #11193: `%TypedArray%[Symbol.species]`, inherited by `Uint8Array` & co.
     super::install_builtin_species_accessor(ctor);
     // The per-kind prototypes (`Int8Array.prototype`, …) inherit ALL of their
@@ -821,13 +870,32 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // `%TypedArray%.prototype.<m>.call(badReceiver)` must fire when the method
     // is read off the intrinsic, and the per-kind protos resolve their reads
     // here via the `[[Prototype]]` chain.
-    crate::typedarray_hook_slots::typed_array_proto_methods(proto);
+    if let Some(fill) = fill {
+        use crate::object::runtime_layouts::ta_proto_pos as p;
+        let values = crate::typedarray_hook_slots::typed_array_proto_fill(fill);
+        // SAFETY: declared positions of the newborn, each once.
+        unsafe {
+            // `toString` is %Array.prototype.toString% (ECMA-262 23.2.3.33):
+            // the realm's function, the one Array's birth installs.
+            fill.fill(p::TO_STRING, super::proto_methods::realm_array_to_string());
+        }
+        install_typed_array_to_string_tag(proto, Some(fill));
+        // SAFETY: as above; `@@iterator` is `values` (ECMA-262 23.2.3.37).
+        unsafe {
+            fill.fill(p::ITERATOR, values);
+            fill.establish();
+            crate::object::builtin_proto::seal_runtime_object(proto);
+        }
+    } else {
+        crate::typedarray_hook_slots::typed_array_proto_methods(proto);
+    }
     // An unborn Array's `toString` is made now, so the key is present from
     // the first observation of the prototype; Array's birth installs the
     // same function object.
-    if crate::array::intrinsic_prototype_addr_if_bound(
-        crate::object::BuiltinConstructorIdentity::Array,
-    ) == 0
+    if fill.is_none()
+        && crate::array::intrinsic_prototype_addr_if_bound(
+            crate::object::BuiltinConstructorIdentity::Array,
+        ) == 0
     {
         super::install_static::install_proto_method_alias(
             proto,
@@ -843,8 +911,10 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     // install_typed_array_proto_methods so that it captures the final
     // `values` closure (the `%TypedArray%.prototype[@@iterator] ===
     // %TypedArray%.prototype.values` identity invariant).
-    install_typed_array_to_string_tag(proto);
-    install_typed_array_iterator_symbol(proto);
+    if fill.is_none() {
+        install_typed_array_to_string_tag(proto, None);
+        install_typed_array_iterator_symbol(proto);
+    }
     install_constructor_static(
         ctor,
         "from",

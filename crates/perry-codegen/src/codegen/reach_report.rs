@@ -1153,7 +1153,7 @@ fn registration(line: &str) -> bool {
         "js_register_static_method",
         "js_register_class_static_method",
         "js_gc_register_global_root",
-        "js_register_path_init",
+        "js_register_path_module_table",
         "js_worker_threads_register_entry",
         "js_register_class_static_method_entry",
         "js_register_class_static_getter",

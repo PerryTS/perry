@@ -36,8 +36,8 @@ fn is_object_value(value: f64) -> bool {
 }
 
 /// `IsConstructor(value)` — a user `class` ref, or a callable that is not a
-/// non-constructable built-in. Mirrors the typed-array species check.
-fn is_constructor(value: f64) -> bool {
+/// non-constructable built-in.
+pub(crate) fn is_constructor(value: f64) -> bool {
     if crate::object::class_ref_id(value).is_some() {
         return true;
     }
@@ -73,7 +73,7 @@ unsafe fn read_constructor(original: f64) -> f64 {
 }
 
 /// `Get(C, @@species)` — runs any species getter, propagating exceptions.
-unsafe fn get_species(c: f64) -> f64 {
+pub(crate) unsafe fn get_species(c: f64) -> f64 {
     let sp = crate::symbol::well_known_symbol("species");
     if sp.is_null() {
         return f64::from_bits(TAG_UNDEFINED);

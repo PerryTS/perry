@@ -639,9 +639,16 @@ pub extern "C" fn js_shape_run_static_seed() {
         // SEEDLINK S2: the seeds' lists are the agent's first trie nodes
         // (birth copies them from the image), so they go in before any other
         // list.
-        install_image_seeds(program, band);
+        let adopted = install_image_seeds(program, band);
         #[cfg(debug_assertions)]
         STATIC_RECORDS_BORN.with(|born| born.set(true));
+        // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
+        // install from their band nodes; the walk below returns early for
+        // each of them.
+        if let (true, Some(band)) = (adopted, band) {
+            // SAFETY: this agent's adopted band, before the walk.
+            unsafe { super::layout_desc::birth_band_desc_rows(program, band) };
+        }
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
@@ -701,10 +708,12 @@ pub(crate) fn reserve_for_seeds(seeds: &[crate::codegen_abi::PerryStaticSeedV1],
     }
 }
 
+/// True when this agent adopted `band`.
 fn install_image_seeds(
     program: &crate::codegen_abi::PerryProgramTableV1,
     band: Option<&'static crate::codegen_abi::PerryStaticBandV1>,
-) {
+) -> bool {
+    let mut band_adopted = false;
     // SAFETY: the program's table: `count` seeds follow its header.
     let seeds = unsafe { program.seeds() };
     #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
@@ -760,6 +769,7 @@ fn install_image_seeds(
                             band.map_or(0, |band| band.facts_len)
                         );
                     }
+                    band_adopted = adopted;
                     let born = adopted || super::canonical_keys::birth_seed_nodes(nodes);
                     let records = if born {
                         shapes::birth_seed_records(seeds, entries, &mut born_rows, adopted)
@@ -822,6 +832,7 @@ fn install_image_seeds(
             seeds.len() - unimageable
         );
     }
+    band_adopted
 }
 
 #[cfg(all(feature = "wasm-image-selftest", target_family = "wasm"))]
@@ -891,12 +902,42 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
         // SAFETY: the linker's definition of the symbol: an immutable header.
         let band = unsafe { &*band };
         if band.fingerprint != perry_abi::static_band_fingerprint()
-            || band.node_count != image.node_count + 1
+            || band.node_count != image.node_count + 1 + band.desc_nodes
         {
+            return None;
+        }
+        // R-STATIC-BAND S3 (R-DESC-ROW): every descriptor row names a linked
+        // descriptor with an image list and band nodes past the image's.
+        let image_nodes = image.node_count + 1;
+        // SAFETY: the band's descriptor rows: `desc_row_count` rows.
+        let rows = unsafe { band.desc_rows() };
+        if rows.iter().any(|row| {
+            row.desc.is_null()
+                // SAFETY: a linked descriptor of the program's image.
+                || unsafe { (*row.desc.cast::<super::layout_desc::PerryLayoutDesc>()).image_keys }
+                    .is_null()
+                || row.node == 0
+                || row.node >= band.node_count
+                || row.first_new > row.end_new
+                || (row.first_new < row.end_new
+                    && (row.first_new < image_nodes || row.end_new > band.node_count))
+        }) {
             return None;
         }
         if BAND_CLAIMED.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return None;
+        }
+        // The descriptor nodes witness the image list of the first row
+        // through them (their data `addr` is 0): filled once, by the one
+        // agent that claimed the band, before its adoption reads them.
+        for row in rows {
+            // SAFETY: as above.
+            let cell =
+                unsafe { (*row.desc.cast::<super::layout_desc::PerryLayoutDesc>()).image_keys };
+            for id in row.first_new..row.end_new {
+                // SAFETY: a band node row (`id < node_count`), unread so far.
+                unsafe { (*band.nodes.add(id as usize)).addr = cell as *const u8 };
+            }
         }
         Some(band)
     }
@@ -921,6 +962,21 @@ fn program_seed_image() -> Option<&'static crate::codegen_abi::PerrySeedImageV1>
         // SAFETY: the linker's definition of the symbol: an immutable image.
         let image = unsafe { &*image };
         (image.seed_count != 0).then_some(image)
+    }
+}
+
+/// R-CLASS-KEY-CELL B1: the program's empty key list cell (an immutable
+/// image list of no keys), if its seed image names one. Read whatever the
+/// seed count: a program can hold keys globals of no keys and no seed.
+pub(crate) fn program_empty_list() -> Option<*mut ArrayHeader> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
+        // SAFETY: the linker's definition of the symbol: an immutable image.
+        let list = unsafe { (*image).empty_list };
+        (!list.is_null()).then_some(list as *mut ArrayHeader)
     }
 }
 
@@ -1053,6 +1109,12 @@ fn install_seed(
     if keys.arr() as usize != seed.list as usize {
         seed_list_not_canonical();
     }
+    // R-CLASS-KEY-CELL: a list-only row (a class content's key list; no
+    // request) publishes no record: the class's own mint does, on the
+    // prototype its class implies.
+    if seed.request.is_null() {
+        return;
+    }
     if seed.constfn_count == 0 {
         publish_layout_facts(
             path,
@@ -1108,33 +1170,57 @@ pub(crate) unsafe fn canonical_keys_for_names(names: &[&[u8]]) -> super::ObjectK
 /// # Safety
 /// The agent's shape table exists; collection is suppressed.
 pub(crate) unsafe fn function_family_keys(constructing: bool) -> Option<super::ObjectKeys> {
-    use super::key_attrs::{ENTRY_NON_ENUMERABLE, ENTRY_NON_WRITABLE};
+    use super::key_attrs::{ENTRY_NON_CONFIGURABLE, ENTRY_NON_ENUMERABLE, ENTRY_NON_WRITABLE};
     use super::layout_desc::{layout_key_off, PerryLayoutKey, StaticAtom};
-    const ATTRS: u8 = ENTRY_NON_WRITABLE | ENTRY_NON_ENUMERABLE;
+    use perry_abi::FUNCTION_FAMILY_KEYS as KEYS;
+    // `length` and `name`: non-writable, non-enumerable; a constructing
+    // family's `prototype`: writable, non-enumerable, non-configurable
+    // (`closure::shape::FAMILY_PROTOTYPE_POS`).
+    const _: () = assert!(
+        KEYS[0].1 == ENTRY_NON_WRITABLE | ENTRY_NON_ENUMERABLE
+            && KEYS[1].1 == ENTRY_NON_WRITABLE | ENTRY_NON_ENUMERABLE
+            && KEYS[2].1 == ENTRY_NON_ENUMERABLE | ENTRY_NON_CONFIGURABLE
+    );
     let key = |atom: *const StaticAtom, slot: u32| PerryLayoutKey {
         atom,
         slot,
-        attrs: ATTRS,
+        attrs: KEYS[slot as usize].1,
         _pad: 0,
         off: layout_key_off(slot),
     };
     let keys = [
         key(&raw const super::runtime_layouts::FAMILY_ATOM_LENGTH, 0),
         key(&raw const super::runtime_layouts::FAMILY_ATOM_NAME, 1),
-        // A constructing family's `prototype`: writable, non-enumerable,
-        // non-configurable (`closure::shape::FAMILY_PROTOTYPE_POS`).
-        PerryLayoutKey {
-            attrs: ENTRY_NON_ENUMERABLE | super::key_attrs::ENTRY_NON_CONFIGURABLE,
-            ..key(&raw const super::runtime_layouts::BP_ATOM_PROTOTYPE, 2)
-        },
+        key(&raw const super::runtime_layouts::BP_ATOM_PROTOTYPE, 2),
     ];
     let keys = if constructing { &keys[..] } else { &keys[..2] };
-    super::canonical_keys::static_seed::from_static_layout(
-        &super::canonical_keys::SharedLayout::shape_cache_entry(),
-        keys,
-        false,
-    )
-    .map(|c| c.view())
+    let shared = super::canonical_keys::SharedLayout::shape_cache_entry();
+    // R-STATIC-BAND S3 (R-FAMILY-CELLS): the program's image cell of this
+    // list, linked without allocating; a program without one (or a cell the
+    // link refuses) builds the list.
+    if let Some(cell) = program_family_list(constructing) {
+        if let Some(linked) =
+            super::canonical_keys::static_seed::link_image_list(&shared, keys, cell)
+        {
+            return Some(linked.view());
+        }
+    }
+    super::canonical_keys::static_seed::from_static_layout(&shared, keys, false).map(|c| c.view())
+}
+
+/// R-STATIC-BAND S3: the program's function family key list cell (with
+/// `prototype` when `constructing`), if its seed image names one. Read
+/// whatever the seed count, as [`program_empty_list`].
+fn program_family_list(constructing: bool) -> Option<*mut ArrayHeader> {
+    #[cfg(target_family = "wasm")]
+    return None;
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let image = std::hint::black_box(std::ptr::addr_of!(PROGRAM_SEED_IMAGE));
+        // SAFETY: the linker's definition of the symbol: an immutable image.
+        let list = unsafe { (*image).family_lists[usize::from(constructing)] };
+        (!list.is_null()).then_some(list as *mut ArrayHeader)
+    }
 }
 
 #[cfg(feature = "keepalive-anchors")]
@@ -1279,6 +1365,7 @@ pub extern "C" fn js_object_layout_for_class_keys_static(
     class_id: u32,
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     rep: u64,
+    node: u32,
 ) -> u32 {
     let lanes = if key_count >= super::field_rep::REP_SLOTS {
         u64::MAX
@@ -1288,12 +1375,21 @@ pub extern "C" fn js_object_layout_for_class_keys_static(
     if rep & !lanes != 0 {
         return shapes::publish_shape_result(Err(shapes::ShapeDescriptorError::InvalidFacts)).0;
     }
-    // The class's keys memo holds this list with its trie node.
-    let list: shapes::ShapeKeys = match super::alloc::registered_class_keys_array(class_id) {
-        Some((view, _)) if view.arr() as usize as u64 == keys && view.count() == key_count => {
-            view.into()
+    // An imaged list (R-CLASS-KEY-CELL) is the seed's cell, and the call
+    // carries the node the seed births it on; a list module init built is in
+    // the class's keys memo with its trie node.
+    let arr = keys as usize as *mut ArrayHeader;
+    let list: shapes::ShapeKeys = if node != super::canonical_keys::NO_NODE
+        && super::canonical_keys::node_publishes(arr, key_count, node)
+    {
+        super::ObjectKeys::with_node(arr, key_count, node).into()
+    } else {
+        match super::alloc::registered_class_keys_array(class_id) {
+            Some((view, _)) if view.arr() as usize as u64 == keys && view.count() == key_count => {
+                view.into()
+            }
+            _ => (arr as *const ArrayHeader).into(),
         }
-        _ => (keys as usize as *const ArrayHeader).into(),
     };
     publish_layout_facts(
         "class",
@@ -1556,6 +1652,7 @@ static KEEP_JS_OBJECT_LAYOUT_FOR_CLASS_KEYS_STATIC: extern "C" fn(
     u32,
     *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
     u64,
+    u32,
 ) -> u32 = js_object_layout_for_class_keys_static;
 
 #[cfg(feature = "keepalive-anchors")]

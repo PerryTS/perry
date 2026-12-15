@@ -1214,6 +1214,36 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
             let result = crate::buffer::js_buffer_fill_value_range(buf_ptr, value, start, end, enc);
             f64::from_bits(JSValue::pointer(result as *mut u8).bits())
         }
+        // A secret KeyObject is a buffer cell, but its `equals` is
+        // `KeyObject.prototype.equals`, not `Buffer.prototype.equals`.
+        "equals" if crate::buffer::is_secret_key(addr) => {
+            let other = args
+                .first()
+                .copied()
+                .unwrap_or_else(|| f64::from_bits(crate::value::TAG_UNDEFINED));
+            let other_addr = crate::value::addr_class::object_ref_addr(other);
+            if other_addr != 0 && crate::buffer::is_secret_key(other_addr) {
+                return i32_bool(crate::buffer::js_buffer_equals(
+                    buf_ptr,
+                    other_addr as *const crate::buffer::BufferHeader,
+                ));
+            }
+            let other_key = if other_addr != 0 {
+                other_addr
+            } else if JSValue::from_bits(other.to_bits()).is_string() {
+                crate::value::js_get_string_pointer_unified(other) as usize
+            } else {
+                0
+            };
+            if other_key == 0 || crate::buffer::asymmetric_key_meta(other_key).is_none() {
+                crate::validators::throw_invalid_arg_type(
+                    "otherKeyObject",
+                    "an instance of KeyObject",
+                    other,
+                );
+            }
+            i32_bool(0)
+        }
         "equals" => {
             validate_buffer_target(
                 args.first()

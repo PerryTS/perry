@@ -37,6 +37,7 @@
 //! body of at most 2 KiB of source (both arms lower it). `PERRY_LITERAL_FOR_OF=0`
 //! keeps the IteratorRecord loop only (A/B control).
 use super::{lower_expr, stmt_loops::lower_stmt_for_of_inner, LoweringContext};
+use crate::iterator_record::runtime;
 use crate::lower_decl::lower_body_stmt;
 use crate::types::Type;
 use crate::{CompareOp, Expr, Module, Stmt, UnaryOp, UpdateOp};
@@ -108,17 +109,6 @@ fn admitted_binding(stmt: &ast::ForOfStmt) -> Option<(&ast::VarDecl, &ast::Bindi
     let mut labeled = LabeledJump(false);
     stmt.body.visit_with(&mut labeled);
     (!labeled.0).then_some((var_decl.as_ref(), binding))
-}
-
-fn runtime(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
-    Expr::NativeMethodCall {
-        byte_offset,
-        module: "__perry_runtime".into(),
-        class_name: None,
-        object: None,
-        method: method.into(),
-        args,
-    }
 }
 
 /// The source annotations the typed-array for-of lowering walks by index.

@@ -92,7 +92,7 @@ pub(crate) fn path_arg_header(value: f64) -> *const StringHeader {
 /// test under the rate-1 seeded schedule (402k copying minors): zero faults, byte-
 /// identical output. It is written this way because it is the shape the
 /// invariant asks for and it costs nothing, not because an instrument caught it.
-fn with_two_headers<R>(
+pub(crate) fn with_two_headers<R>(
     a: f64,
     b: f64,
     f: impl FnOnce(*const StringHeader, *const StringHeader) -> R,

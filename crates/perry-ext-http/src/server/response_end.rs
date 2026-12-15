@@ -9,10 +9,11 @@
 
 use perry_ffi::{ArrayHeader, JsClosure, JsThis, JsValue, RawClosureHeader};
 
+use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
 use crate::server::request::emit_no_arg_to_listeners;
 use crate::server::response::{
-    callback_from_bits, finalize_buffered_end, pick_trailing_callback, response_event_listeners,
-    socket_write_str, take_write_callbacks, EndOutcome,
+    finalize_buffered_end, response_event_listeners, socket_write_str, take_write_callbacks,
+    EndOutcome,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
 use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};

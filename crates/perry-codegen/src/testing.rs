@@ -78,6 +78,17 @@
 pub mod root_slots;
 pub mod temp_slots;
 
+/// `%reg` -> the text right of `=` on its defining line, within one function.
+fn defs(fn_ir: &str) -> std::collections::BTreeMap<&str, &str> {
+    fn_ir
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('%'))
+        .filter_map(|line| line.split_once(" = "))
+        .map(|(reg, def)| (reg.trim(), def.trim()))
+        .collect()
+}
+
 pub use crate::codegen::helpers::NativeRootsPin;
 
 /// Parse `ll_text` with LLVM and run the module verifier. Integration suites

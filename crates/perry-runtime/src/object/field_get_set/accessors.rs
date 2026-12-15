@@ -772,10 +772,14 @@ pub(crate) unsafe fn invoke_accessor_getter(get_bits: u64, receiver: f64) -> JSV
         as *const crate::closure::ClosureHeader;
     let result_f64 = {
         let _boundary = crate::object::prototype_chain::UserCodeResolutionBoundary::enter();
-        crate::closure::js_closure_call0(
+        // R-INTERP-NS: a program getter is its own writer.
+        let word = crate::dyn_eval_hooks::suspend_write_target(closure);
+        let r = crate::closure::js_closure_call0(
             closure,
             crate::closure::JsThis::from_f64(recv_h.get_nanbox_f64()),
-        )
+        );
+        crate::dyn_eval_hooks::resume_write_target(word);
+        r
     };
     JSValue::from_bits(result_f64.to_bits())
 }
@@ -819,11 +823,14 @@ pub(crate) unsafe fn invoke_accessor_setter(set_bits: u64, receiver: f64, value:
     }
     let closure = (call_h.get_nanbox_u64() & crate::value::POINTER_MASK)
         as *const crate::closure::ClosureHeader;
+    // R-INTERP-NS: a program setter is its own writer.
+    let word = crate::dyn_eval_hooks::suspend_write_target(closure);
     let _ = crate::closure::js_closure_call1(
         closure,
         crate::closure::JsThis::from_f64(recv_h.get_nanbox_f64()),
         value_h.get_nanbox_f64(),
     );
+    crate::dyn_eval_hooks::resume_write_target(word);
 }
 
 /// The caller has resolved this holder's key to `slot` under its current

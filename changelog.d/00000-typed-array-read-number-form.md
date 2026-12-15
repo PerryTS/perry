@@ -1,0 +1,1 @@
+Typed-array element reads consumed by `+` or `< <= > >=` (and byte reads under `- * / %`) are read as numbers, NaN out of bounds, so the consumer is one native op on every hot path (R-OOB-NAN); `2 + u8[7]` and `u8[7] % 3` on an unproven byte read now give NaN instead of `undefined` / -2.

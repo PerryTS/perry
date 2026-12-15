@@ -49,6 +49,8 @@
 
 use std::sync::Once;
 
+use crate::client_dispatch_ext::name_str;
+
 unsafe extern "C" {
     fn js_register_handle_method_dispatch_extension(
         f: unsafe extern "C" fn(i64, *const u8, usize, *const f64, usize, *mut f64) -> i32,
@@ -333,17 +335,6 @@ fn is_h2_stream_member(name: &str) -> bool {
             | "bufferSize"
             | "endAfterHeaders"
     )
-}
-
-#[inline]
-unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
-    unsafe {
-        if ptr.is_null() || len == 0 {
-            ""
-        } else {
-            std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("")
-        }
-    }
 }
 
 /// Method-call extension. Claims (returns 1, sets `*out`) ONLY when `handle`

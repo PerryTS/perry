@@ -48,7 +48,7 @@ mod closure_analysis;
 mod closure_call_arity_tests;
 mod console_promise;
 pub(crate) mod field_read_call;
-mod unborn_site;
+pub(crate) mod unborn_site;
 pub(crate) use console_promise::{
     call_naming_callee, emit_method_args_buffer, emit_native_method_str_dispatch,
     lower_split_method_call, try_lower_optional_method_call,
@@ -67,7 +67,7 @@ mod ctor_prologue_stores;
 /// module header for why this can only be asserted on IR.
 #[cfg(test)]
 mod ctor_return_publish_tests;
-mod dataview_intrinsic;
+pub(crate) mod dataview_intrinsic;
 #[cfg(test)]
 mod dataview_intrinsic_tests;
 mod early_branches;

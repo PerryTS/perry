@@ -5,8 +5,10 @@ fn buffer(bytes: &[u8]) -> i64 {
 }
 
 fn decipher(alg: &str, key: &[u8], iv: &[u8]) -> Result<f64, f64> {
-    let alg = js_string_from_bytes(alg.as_ptr(), alg.len() as u32) as i64;
-    let (key, iv) = (buffer(key), buffer(iv));
+    let alg = js_string_from_bytes(alg.as_ptr(), alg.len() as u32);
+    let alg = f64::from_bits(JSValue::string_ptr(alg).bits());
+    let boxed = |b: &[u8]| perry_runtime::value::js_nanbox_pointer(buffer(b));
+    let (key, iv) = (boxed(key), boxed(iv));
     perry_runtime::exception::catch_js_throw(|| unsafe {
         js_crypto_create_decipheriv(alg, key, iv, nanbox_undefined())
     })

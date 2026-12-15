@@ -282,7 +282,7 @@ fn walk_modules(
         submit(&stack, visited);
     }
     worker_url::link_accepted(ctx, format);
-    Ok(())
+    super::unresolved::report(ctx)
 }
 
 /// Write the CommonJS support module (`cjs_wrap::support`) once the walk has

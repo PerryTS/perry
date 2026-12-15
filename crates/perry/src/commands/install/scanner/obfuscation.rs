@@ -25,9 +25,9 @@
 
 use perry_perex::tooling::Regex;
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use super::patterns::collect_entry_files;
 use super::report::{Finding, Severity};
 use super::ScannedPackage;
 
@@ -90,87 +90,6 @@ pub fn check(pkg: &ScannedPackage) -> Vec<Finding> {
         }
     }
     findings
-}
-
-fn collect_entry_files(pkg: &ScannedPackage) -> Vec<PathBuf> {
-    use serde_json::Value;
-
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    let main = pkg
-        .manifest
-        .get("main")
-        .and_then(|v| v.as_str())
-        .unwrap_or("index.js");
-    candidates.push(pkg.dir.join(main));
-    if let Some(m) = pkg.manifest.get("module").and_then(|v| v.as_str()) {
-        candidates.push(pkg.dir.join(m));
-    }
-    if let Some(bin) = pkg.manifest.get("bin") {
-        match bin {
-            Value::String(s) => candidates.push(pkg.dir.join(s)),
-            Value::Object(map) => {
-                for v in map.values() {
-                    if let Some(s) = v.as_str() {
-                        candidates.push(pkg.dir.join(s));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Some(exports) = pkg.manifest.get("exports") {
-        collect_exports_paths(exports, &pkg.dir, &mut candidates);
-    }
-    let mut resolved = Vec::new();
-    for cand in candidates {
-        if let Some(r) = resolve_entry(&cand) {
-            if !resolved.contains(&r) {
-                resolved.push(r);
-            }
-        }
-    }
-    resolved
-}
-
-fn resolve_entry(path: &Path) -> Option<PathBuf> {
-    if path.is_file() {
-        return Some(path.to_path_buf());
-    }
-    for ext in &["js", "mjs", "cjs"] {
-        let with_ext = path.with_extension(ext);
-        if with_ext.is_file() {
-            return Some(with_ext);
-        }
-    }
-    if path.is_dir() {
-        for fname in &["index.js", "index.mjs", "index.cjs"] {
-            let p = path.join(fname);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-fn collect_exports_paths(value: &serde_json::Value, base: &Path, out: &mut Vec<PathBuf>) {
-    use serde_json::Value;
-    match value {
-        Value::String(s) if s.starts_with("./") => {
-            out.push(base.join(s));
-        }
-        Value::Object(map) => {
-            for v in map.values() {
-                collect_exports_paths(v, base, out);
-            }
-        }
-        Value::Array(items) => {
-            for v in items {
-                collect_exports_paths(v, base, out);
-            }
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]

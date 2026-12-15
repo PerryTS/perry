@@ -17,6 +17,7 @@
 //! slot after them.
 use super::host_core_intrinsics::{
     completion, define_data, factory_function, intrinsic_default_prototype, object_bits, protected,
+    text,
 };
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
@@ -97,12 +98,6 @@ fn is_nullish(value: f64) -> bool {
 }
 fn is_object(value: f64) -> bool {
     crate::builtins::arithmetic::js_value_is_object(value)
-}
-fn text(value: &str) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        value.as_ptr(),
-        value.len() as u32,
-    ) as i64)
 }
 fn symbol(name: &str) -> f64 {
     crate::value::js_nanbox_pointer(crate::symbol::well_known_symbol(name) as i64)

@@ -23,6 +23,16 @@ fn define_bound_native_closure_metadata(
     name: &str,
     length: Option<u32>,
 ) {
+    // R1 NATIVE-NAME-IN-INFO: a body whose static info states this name and
+    // length already has them as intrinsic own keys; the function is born
+    // with no bag (a later own definition births it, these values first).
+    if !closure.is_null()
+        && unsafe {
+            crate::closure::props::info_states_intrinsics(closure as usize, name.as_bytes(), length)
+        }
+    {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let closure_handle = scope.root_raw_mut_ptr(closure);
     let ptr = crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32);
@@ -49,6 +59,15 @@ fn define_bound_native_closure_metadata(
 
 /// The spec length is an own data property, including its attributes.
 pub(crate) fn set_builtin_closure_length(closure: usize, length: u32) {
+    // R1: a bag-less function whose intrinsic `length` already is `length`.
+    if closure != 0
+        && unsafe {
+            crate::closure::props::on_bagless_family(closure)
+                && crate::closure::props::intrinsic_length_is(closure, length)
+        }
+    {
+        return;
+    }
     let attrs = crate::object::PropertyAttrs::new(false, false, true);
     if crate::closure::closure_define_first_props_with_attrs(
         closure,

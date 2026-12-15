@@ -1337,7 +1337,7 @@ unsafe fn build_arg_array(values: &[f64]) -> f64 {
 
 /// Decode a NaN-boxed JS array value into a `Vec<f64>` of its elements.
 /// Returns an empty vec for null/non-array inputs.
-fn unbox_arg_array(arr_value: f64) -> Vec<f64> {
+pub(crate) fn unbox_arg_array(arr_value: f64) -> Vec<f64> {
     let arr = js_nanbox_get_pointer(arr_value) as *const crate::array::ArrayHeader;
     if arr.is_null() {
         return Vec::new();

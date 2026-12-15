@@ -790,6 +790,10 @@ pub struct CompilationContext {
     /// the clock; `uses_perf_hooks` records every other `performance` use.
     pub(crate) uses_performance_now: bool,
     pub(crate) uses_os: bool,
+    /// Some module can hold a stdio stream as a value (K-B1
+    /// R-STDIO-VALUE-REACH, `perry_hir::stdio_reach`): the static half of
+    /// `optimized_libs::links_process_stdio`.
+    pub(crate) reaches_process_stdio: bool,
     pub(crate) uses_messaging: bool,
     pub(crate) uses_event_target: bool,
     /// The program may read `navigator` / `Navigator` (named, or through an
@@ -1215,6 +1219,10 @@ pub struct CompilationContext {
     /// `lookup` / `resolve*` / `reverse`; programs without it keep those FFIs
     /// out of the link (see `js_dns_install_exports`).
     pub uses_dns: bool,
+    /// Unresolved static imports the module walk found, one line each
+    /// (specifier, importing `file:line`, places searched). The walk fails
+    /// with all of them at its end (`collect_modules::unresolved`).
+    pub unresolved_imports: std::collections::BTreeSet<String>,
     /// Whether `perry/thread` is imported. When true, the runtime must
     /// keep `panic = "unwind"` so that worker-thread panics translate to
     /// promise rejections via `catch_unwind` in `perry-runtime/src/thread.rs`
@@ -1625,6 +1633,7 @@ impl CompilationContext {
             uses_perf_hooks: false,
             uses_performance_now: false,
             uses_os: false,
+            reaches_process_stdio: false,
             uses_messaging: false,
             uses_event_target: false,
             uses_navigator: false,
@@ -1741,6 +1750,7 @@ impl CompilationContext {
             uses_dynamic_native_constants: false,
             uses_upgrade_to_tls: false,
             uses_dns: false,
+            unresolved_imports: Default::default(),
             needs_thread: false,
             cross_module_class_field_types: Default::default(),
             patched_builtins: Default::default(),

@@ -74,12 +74,38 @@ pub(super) fn class_keys_cache_slot(class_id: u32, field_count: u32) -> u32 {
 pub(super) fn class_keys_birth_rep(
     class_id: u32,
     field_count: u32,
-    keys: crate::object::ObjectKeys,
+    keys: &mut crate::object::ObjectKeys,
 ) -> u64 {
     if class_id == 0 {
         return super::field_rep::REP_ANY;
     }
-    let (cached, id) = super::shape_cache_get_with_id(class_keys_cache_slot(class_id, field_count));
+    let slot = class_keys_cache_slot(class_id, field_count);
+    let (mut cached, mut id) = super::shape_cache_get_with_id(slot);
+    if id == 0 {
+        // R-CLASS-KEY-CELL: no run-time build filled the slot. When `keys` is
+        // the record's image list, the slot gets the entry module init's
+        // build wrote before (that list, the class's birth rep); the list is
+        // an image cell, so nothing the caller holds can move.
+        match super::alloc::class_record_keys(class_id) {
+            Some((cell, fc, rep))
+                if fc == field_count
+                    && cell.arr() == keys.arr()
+                    && cell.count() == keys.count() =>
+            {
+                // The record's view carries the list's node: the birth mint
+                // below starts from it rather than from the content.
+                let (_, inserted) = super::shape_cache_insert(
+                    slot,
+                    crate::object::canonical_keys::LiveObject::none(),
+                    cell,
+                    rep,
+                );
+                *keys = inserted;
+                (cached, id) = super::shape_cache_get_with_id(slot);
+            }
+            _ => return super::field_rep::REP_ANY,
+        }
+    }
     if id == 0 || cached.arr() != keys.arr() || cached.count() != keys.count() {
         return super::field_rep::REP_ANY;
     }
@@ -104,7 +130,8 @@ pub(super) fn alloc_class_instance_with_keys_impl(
     premark_plain: bool,
 ) -> *mut ObjectHeader {
     // Read before the allocation: `keys` is current only until then.
-    let rep = class_keys_birth_rep(class_id, field_count, keys);
+    let mut keys = keys;
+    let rep = class_keys_birth_rep(class_id, field_count, &mut keys);
     let (ptr, birth_slots, _, keys) = super::alloc::object_alloc_class_inline_keys_impl(
         class_id,
         parent_class_id,

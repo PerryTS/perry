@@ -2431,6 +2431,8 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             arena_live_bytes: 0,
             arena_large_live_bytes: 0,
             arena_live_from_space_bytes: 0,
+            dead_objects: 0,
+            dead_block_bytes: 0,
         };
         trace.pause_us = start.elapsed().as_micros() as u64;
         trace.capture_layout_scans();
@@ -2641,6 +2643,14 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     CopiedMinorAttempt::Done(Some(CopiedMinorFastPathOutcome {
         freed_bytes,
         malloc_swept: malloc_sweep_due,
+        counts: super::telemetry::CollectionCounts {
+            copied_objects: collector.stats.copied_objects as u64,
+            copied_bytes: collector.stats.copied_bytes as u64,
+            promoted_objects: collector.stats.promoted_objects as u64,
+            promoted_bytes: collector.stats.promoted_bytes as u64,
+            rem_slots: remembered_slots as u64,
+            ..Default::default()
+        },
     }))
 }
 

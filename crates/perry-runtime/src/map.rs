@@ -4,6 +4,7 @@
 //! The entries array is separately allocated and can be reallocated
 //! without changing the MapHeader address between GC moves.
 
+use crate::set::extract_string_ptr_from_value;
 use crate::string::StringHeader;
 use std::alloc::Layout;
 use std::hash::{Hash, Hasher};
@@ -1081,19 +1082,6 @@ fn normalize_number_key_from_boxed(key: f64) -> Option<f64> {
         Some(normalize_zero(key))
     } else {
         None
-    }
-}
-
-/// Extract a string pointer from a value that might be NaN-boxed with various tags.
-/// Returns the raw pointer if the value looks like it contains a string pointer, or null otherwise.
-/// Does NOT handle SHORT_STRING_TAG (SSO) — those don't carry a heap pointer;
-/// use `string_view_from_bits` for representation-agnostic content access.
-fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
-    let upper = bits >> 48;
-    match upper {
-        0x7FFF => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // STRING_TAG
-        0x7FFD => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // POINTER_TAG (string stored as generic pointer)
-        _ => std::ptr::null(),
     }
 }
 

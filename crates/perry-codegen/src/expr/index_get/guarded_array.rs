@@ -895,7 +895,7 @@ pub(super) fn emit_read_cold(
     value
 }
 
-pub(super) fn packed_f64_loop_fact(
+pub(in crate::expr) fn packed_f64_loop_fact(
     ctx: &FnCtx<'_>,
     arr_id: u32,
     idx_id: u32,

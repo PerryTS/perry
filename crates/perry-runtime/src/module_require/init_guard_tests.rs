@@ -26,11 +26,15 @@ fn folded_evaluation_bodies_keep_distinct_module_records() {
     // Records are named by the numbers assigned on first evaluation.
     let first = MODULE_INIT_SEQUENCE.load(Ordering::Relaxed) + 1;
     let keys: Vec<_> = (0..2)
-        .map(|i| format!("\0module-init:{:x}", first + i))
+        .map(|i| path_registry::ModuleRef::Guarded {
+            number: first + i,
+            init_addr: 0,
+            guard: 0,
+        })
         .collect();
     MODULE_PATH_REGISTRY.with(|r| {
         for key in &keys {
-            r.remove_for_test(key);
+            r.remove_for_test(*key);
         }
     });
     unsafe {
@@ -42,7 +46,7 @@ fn folded_evaluation_bodies_keep_distinct_module_records() {
     assert_eq!(EVALUATIONS.load(Ordering::Relaxed), 2);
     MODULE_PATH_REGISTRY.with(|r| {
         for key in &keys {
-            r.remove_for_test(key);
+            r.remove_for_test(*key);
         }
     });
 }

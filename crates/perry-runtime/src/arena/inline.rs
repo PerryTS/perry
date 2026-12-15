@@ -157,11 +157,12 @@ fn js_inline_arena_slow_alloc_body(
             super::allocators::quantum_tripped(
                 offset,
                 size,
-                (*state).size,
+                super::alloc_sample::quantum_trip_limit((*state).data as usize, (*state).size),
                 arena.blocks[current].bump_end,
             )
         };
         if quantum_trip {
+            super::alloc_sample::quantum_trip_taken();
             crate::gc::gc_assist_quantum_trip();
         }
         // Allocate via existing path (may push a new block + run GC).
@@ -265,9 +266,14 @@ pub(crate) fn allocation_limit(data: *mut u8, offset: usize, bump_end: usize) ->
     // R-ASSIST-QUANTUM: an open old full trips one assist slice every `q`
     // bytes (`gc::open_full_assist_quantum`); outside one this is one TLS
     // bool test here, on refill/sample entries, never on the bump itself.
+    // The sampler's cap and the quantum's compose (min); the sampler keeps
+    // the quantum's point across its own refreshes (`quantum_point`).
     match crate::gc::open_full_assist_quantum() {
-        Some(q) => limit.min(offset.saturating_add(q)),
-        None => limit,
+        Some(q) => limit.min(super::alloc_sample::quantum_point(data as usize, offset, q)),
+        None => {
+            super::alloc_sample::no_quantum();
+            limit
+        }
     }
 }
 

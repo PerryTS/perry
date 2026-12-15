@@ -1,0 +1,1 @@
+- R-STATIC-BAND S3: function family key lists and startup descriptor key lists are static image band cells, linked instead of built per agent (--version -42.8K Ir, hello2 -30.3K, TUI first frame -27.6K, .text -77K) (#16821).

@@ -223,6 +223,7 @@ pub(super) fn build(
         program_has_tla,
         program_may_register_loader_hooks,
         performance_now_is_clock: !crate::commands::compile::optimized_libs::links_perf_hooks(ctx),
+        process_stdio_unlinked: !crate::commands::compile::optimized_libs::links_process_stdio(ctx),
         module_graph_has_tla,
         // Issue #842: signal side-effect-only dynamic-import
         // targets to codegen so it still emits

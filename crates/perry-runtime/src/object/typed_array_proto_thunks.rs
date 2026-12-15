@@ -85,6 +85,25 @@ enum TypedArrayProtoReceiver {
 /// these are not the shared no-op thunk, a `.call`/`.apply` on the value flows
 /// through the normal closure-dispatch path straight into the thunk, where the
 /// brand check runs.
+/// R-DECL-FILL: [`install_typed_array_proto_methods`] for a
+/// `%TypedArray%.prototype` born on its declared layout: the same function
+/// objects, each filled into its declared slot (the methods are the layout's
+/// keys from `ta_proto_pos::FIRST_METHOD`, in this list's order; checked
+/// against the declaration by test). Returns the `values` function, which
+/// `@@iterator` is (ECMA-262 23.2.3.37).
+pub(crate) fn fill_typed_array_proto_methods(fill: super::layout_desc::DeclFill) -> f64 {
+    use crate::object::runtime_layouts::ta_proto_pos as p;
+    let mut values = f64::from_bits(crate::value::TAG_UNDEFINED);
+    for (i, &(name, arity)) in TYPED_ARRAY_PROTO_METHODS.iter().enumerate() {
+        let pos = p::FIRST_METHOD + i as u32;
+        let value = super::decl_fill_members::method(fill, pos, name, thunk_for(name), arity);
+        if pos == p::VALUES {
+            values = value;
+        }
+    }
+    values
+}
+
 pub(crate) fn install_typed_array_proto_methods(proto_obj: *mut ObjectHeader) {
     // `TYPED_ARRAY_PROTO_METHODS` is in node's own-key order (`Reflect.ownKeys`).
     use super::global_this::install_proto_method as ipm;
@@ -1620,7 +1639,12 @@ pub(super) extern "C" fn u8_set_from_hex_thunk(
 /// arity is widened to 3 (the uniform native thunk signature) so omitted trailing
 /// arguments are padded with `undefined` instead of reading unset register slots
 /// — the same convention `install_typed_array_proto_methods` uses.
-pub(super) fn install_uint8array_base64_hex_proto_methods(proto_obj: *mut ObjectHeader) {
+/// `fill`: the prototype is born on `UINT8_ARRAY_PROTOTYPE` (R-DECL-FILL), and
+/// each method is filled into its declared slot (`ta_kind_pos`) instead.
+pub(super) fn install_uint8array_base64_hex_proto_methods(
+    proto_obj: *mut ObjectHeader,
+    fill: Option<super::layout_desc::DeclFill>,
+) {
     use super::global_this::install_proto_method as ipm;
     use crate::closure::FN_BUILTIN;
     use crate::fn_info;
@@ -1646,8 +1670,17 @@ pub(super) fn install_uint8array_base64_hex_proto_methods(proto_obj: *mut Object
             realm_uint8array_prototype_setfromhex_metadata!(length),
         ),
     ];
-    for &(name, info, spec_length) in methods {
-        ipm(proto_obj, name, info, spec_length);
+    for (i, &(name, info, spec_length)) in methods.iter().enumerate() {
+        match fill {
+            Some(f) => {
+                let pos =
+                    crate::object::runtime_layouts::ta_kind_pos::FIRST_UINT8_METHOD + i as u32;
+                super::decl_fill_members::method(f, pos, name, info, spec_length);
+            }
+            None => {
+                ipm(proto_obj, name, info, spec_length);
+            }
+        }
     }
 }
 
@@ -1769,4 +1802,35 @@ pub(crate) fn native_uint8_codec_methods(
             &*crate::fn_info!(u8_set_from_hex_thunk,3;with_declared(1),with_flags(FLAGS))
         }),
     ]
+}
+
+#[cfg(test)]
+mod decl_fill_position_tests {
+    use super::TYPED_ARRAY_PROTO_METHODS;
+    use crate::object::runtime_layouts::{
+        atom_hash, ta_proto_pos as p, TYPED_ARRAY_PROTOTYPE as L,
+    };
+
+    /// The fill writes method `i` at `FIRST_METHOD + i` and the last three
+    /// keys at their named positions: each must be the declared key there,
+    /// or a fill lands in another key's slot.
+    #[test]
+    fn typed_array_fill_positions_name_their_layout_keys() {
+        let atoms = L::ATOMS;
+        for (i, &(name, _)) in TYPED_ARRAY_PROTO_METHODS.iter().enumerate() {
+            let pos = p::FIRST_METHOD as usize + i;
+            assert_eq!(
+                atoms[pos].1,
+                atom_hash(name.as_bytes()),
+                "%TypedArray%.prototype position {pos} ({name})"
+            );
+        }
+        assert_eq!(
+            p::FIRST_METHOD as usize + TYPED_ARRAY_PROTO_METHODS.len(),
+            p::TO_STRING as usize
+        );
+        assert_eq!(atoms[p::VALUES as usize].1, atom_hash(b"values"));
+        assert_eq!(atoms[p::TO_STRING as usize].1, atom_hash(b"toString"));
+        assert_eq!(atoms.len(), p::ITERATOR as usize + 1);
+    }
 }

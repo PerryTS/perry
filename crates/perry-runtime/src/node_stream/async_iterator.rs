@@ -1,4 +1,5 @@
 use super::*;
+use crate::iter_result::iterator_result;
 
 const READABLE_ITERATOR_SHAPE_ID: u32 = 0x7FFF_FF60;
 const READABLE_ITERATOR_STREAM_KEY: &[u8] = b"__perryReadableIteratorStream";
@@ -37,15 +38,6 @@ const READABLE_ITERATOR_ERROR_CB_KEY: &[u8] = b"__perryReadableIteratorErrorCb";
 // yields on its single pull.
 const SINGLE_VALUE_ITERATOR_SHAPE_ID: u32 = 0x7FFF_FF64;
 const SINGLE_VALUE_ITERATOR_VALUE_KEY: &[u8] = b"__perrySingleValueIteratorValue";
-
-fn iterator_result(value: f64, done: bool) -> f64 {
-    unsafe {
-        crate::iter_result::make_iter_result(
-            crate::value::JSValue::from_bits(value.to_bits()),
-            done,
-        )
-    }
-}
 
 fn readable_iterator_done() -> f64 {
     resolved_promise(iterator_result(f64::from_bits(TAG_UNDEFINED), true))

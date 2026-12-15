@@ -2185,6 +2185,23 @@ pub fn compute<'a>(
     families: bool,
     reexports: &BTreeMap<(String, String), String>,
 ) -> ProgramLayouts {
+    compute_image(modules, families, true, reexports)
+}
+
+/// [`compute`] for an image that may or may not colour keys. `colour` is
+/// false for an image that does not own its agent's static layouts (a
+/// `--native-dynamic-layouts` worker image): an agent has ONE colouring,
+/// its application image's, which every coloured atom, image string flag,
+/// seed row and 2c arm of the agent names. A second image's own colouring
+/// would give the same mask bit to other keys (a record coloured for one
+/// image's key answering the other image's read of another key), so such an
+/// image colours nothing and its reads take the record probe.
+pub fn compute_image<'a>(
+    modules: impl IntoIterator<Item = (&'a str, &'a HirModule)>,
+    families: bool,
+    colour: bool,
+    reexports: &BTreeMap<(String, String), String>,
+) -> ProgramLayouts {
     let program: Vec<(&str, &HirModule)> = modules.into_iter().collect();
     let modules: Vec<&HirModule> = program.iter().map(|(_, m)| *m).collect();
     let literal_keys: BTreeMap<u32, Vec<String>> = modules
@@ -2194,7 +2211,11 @@ pub fn compute<'a>(
         .map(|c| (c.id, c.fields.iter().map(|f| f.name.clone()).collect()))
         .collect();
     let literal_ids: BTreeSet<u32> = literal_keys.keys().copied().collect();
-    let colours = colouring(&modules);
+    let colours = if colour {
+        colouring(&modules)
+    } else {
+        ProgramLayouts::default()
+    };
     let mut refused = BTreeMap::new();
     let mut fams: Vec<RawFamily> = Vec::new();
     if families && !families_disabled() {

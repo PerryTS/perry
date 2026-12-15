@@ -18,6 +18,11 @@
 //!   ```text
 //!   f = js_process_stdout_write_callee(); args...; js_process_stdout_write_call(f, args, argc, text)
 //!   ```
+//!
+//!   K-B1 R-STDIO-VALUE-REACH: in a program that cannot hold a stdio stream
+//!   as a value (`CompileOptions::process_stdio_unlinked`) no stream and no
+//!   stream prototype is ever born, so the read is always the builtin and the
+//!   site is the write itself: `args...; js_process_stdout_write_unborn(args, argc)`.
 
 use anyhow::Result;
 use perry_hir::Expr;
@@ -127,9 +132,49 @@ fn lower_performance_now(
     )))
 }
 
+/// K-B1 R-STDIO-VALUE-REACH: a stdio stream lowered as a value in a program
+/// whose reach scan found none (`perry_hir::stdio_reach`) would read an empty
+/// `process-stdio` slot. The scan missed a site: a compiler bug, never a
+/// silent fallback.
+pub(crate) fn require_stdio_reach(ctx: &FnCtx<'_>, what: &str) -> Result<()> {
+    if ctx.process_stdio_unlinked {
+        anyhow::bail!(
+            "{what} reached without stdio reach: the K-B1 stdio reach scan \
+             (perry_hir::stdio_reach) missed this site (compiler bug)"
+        );
+    }
+    Ok(())
+}
+
+/// K-B1: `process.stdout.write(...)` in a program without stdio reach. The
+/// arguments are rooted across each other (an argument can collect).
+fn lower_stdout_write_unborn(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<String> {
+    crate::expr::note_site("stdout-write-fd");
+    crate::rooting::with_rooted_group(ctx, args.len(), |ctx, roots| {
+        let mut idxs = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+            idxs.push(roots.lower(ctx, a, collects)?);
+        }
+        let mut values = Vec::with_capacity(idxs.len());
+        for i in idxs {
+            values.push(roots.reread(ctx, i)?);
+        }
+        let (args_ptr, argc) = super::emit_method_args_buffer(ctx, &values);
+        Ok(ctx.block().call(
+            DOUBLE,
+            "js_process_stdout_write_unborn",
+            &[(PTR, &args_ptr), (I64, &argc)],
+        ))
+    })
+}
+
 /// R-STDOUT-WRITE-UNBORN. The callee is rooted across the arguments (an
 /// argument can collect); the call reads it and the arguments' buffer.
 fn lower_stdout_write(ctx: &mut FnCtx<'_>, args: &[Expr]) -> Result<String> {
+    if ctx.process_stdio_unlinked {
+        return lower_stdout_write_unborn(ctx, args);
+    }
     crate::expr::note_site("stdout-write-unborn");
     crate::rooting::with_rooted_group(ctx, 1 + args.len(), |ctx, roots| {
         let callee = ctx

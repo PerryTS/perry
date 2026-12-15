@@ -18,7 +18,7 @@
 use anyhow::{bail, Result};
 use std::fmt;
 use std::fs::File;
-use std::io::{self, BufReader, Read};
+use std::io::{self, Read};
 use std::path::Path;
 
 const STAMP_MAGIC: &str = "PERRY_RUNTIME_BUILD_STAMP_V1";
@@ -98,45 +98,53 @@ enum ScannedStamp {
 
 /// Stream instead of reading the whole archive into memory. Release runtime
 /// archives can be tens of megabytes, while the record is at most 512 bytes.
+/// `memmem` keeps the scan fast in `perry-dev`, where this crate is built at
+/// opt-level 1 and a byte loop costs a noticeable share of every compile.
 fn scan_stamp(path: &Path) -> io::Result<ScannedStamp> {
-    let mut reader = BufReader::new(File::open(path)?);
-    let mut buffer = [0_u8; 64 * 1024];
-    let mut prefix_match = 0_usize;
+    let finder = memchr::memmem::Finder::new(STAMP_PREFIX);
+    let keep = STAMP_PREFIX.len() - 1;
+    let mut file = File::open(path)?;
+    let mut chunk = vec![0_u8; 64 * 1024];
+    let mut window = Vec::with_capacity(chunk.len() + keep);
     let mut record: Option<Vec<u8>> = None;
 
     loop {
-        let read = reader.read(&mut buffer)?;
+        let read = file.read(&mut chunk)?;
         if read == 0 {
             return Ok(match record {
                 Some(_) => ScannedStamp::Unterminated,
                 None => ScannedStamp::Missing,
             });
         }
-        for &byte in &buffer[..read] {
-            if let Some(bytes) = record.as_mut() {
-                if byte == 0 {
-                    return Ok(ScannedStamp::Bytes(std::mem::take(bytes)));
-                }
-                if bytes.len() >= MAX_STAMP_LEN {
-                    return Ok(ScannedStamp::Unterminated);
-                }
-                bytes.push(byte);
-                continue;
+        if let Some(bytes) = record.as_mut() {
+            if let Some(done) = extend_record(bytes, &chunk[..read]) {
+                return Ok(done);
             }
-
-            if byte == STAMP_PREFIX[prefix_match] {
-                prefix_match += 1;
-                if prefix_match == STAMP_PREFIX.len() {
-                    record = Some(STAMP_PREFIX.to_vec());
-                    prefix_match = 0;
-                }
-            } else {
-                // The marker has no multi-byte self-overlap; preserving a
-                // leading `P` is enough to handle a mismatch at a new prefix.
-                prefix_match = usize::from(byte == STAMP_PREFIX[0]);
+            continue;
+        }
+        window.extend_from_slice(&chunk[..read]);
+        if let Some(at) = finder.find(&window) {
+            let mut bytes = Vec::new();
+            if let Some(done) = extend_record(&mut bytes, &window[at..]) {
+                return Ok(done);
             }
+            record = Some(bytes);
+        } else {
+            // Keep a prefix-length tail so a marker split across reads is found.
+            window.drain(..window.len().saturating_sub(keep));
         }
     }
+}
+
+/// Appends `data` up to the record's NUL terminator; `None` means read more.
+fn extend_record(bytes: &mut Vec<u8>, data: &[u8]) -> Option<ScannedStamp> {
+    let end = memchr::memchr(0, data);
+    let take = end.unwrap_or(data.len());
+    if bytes.len() + take > MAX_STAMP_LEN {
+        return Some(ScannedStamp::Unterminated);
+    }
+    bytes.extend_from_slice(&data[..take]);
+    end.map(|_| ScannedStamp::Bytes(std::mem::take(bytes)))
 }
 
 pub(crate) fn runtime_library_status(path: &Path) -> RuntimeLibraryStatus {
@@ -247,6 +255,30 @@ mod tests {
         assert!(matches!(
             runtime_library_status(archive.path()),
             RuntimeLibraryStatus::Compatible(_)
+        ));
+    }
+
+    #[test]
+    fn reads_stamp_body_across_reader_chunk_boundary() {
+        let expected = current();
+        let mut bytes = vec![b'x'; 64 * 1024 - STAMP_PREFIX.len() - 5];
+        bytes.extend(encoded(&expected));
+        let archive = write_archive(&bytes);
+        assert!(matches!(
+            runtime_library_status(archive.path()),
+            RuntimeLibraryStatus::Compatible(found) if found == expected
+        ));
+    }
+
+    #[test]
+    fn rejects_stamp_longer_than_the_record_limit() {
+        let mut bytes = STAMP_PREFIX.to_vec();
+        bytes.extend(vec![b'v'; MAX_STAMP_LEN]);
+        bytes.push(0);
+        let archive = write_archive(&bytes);
+        assert!(matches!(
+            runtime_library_status(archive.path()),
+            RuntimeLibraryStatus::MalformedStamp(_)
         ));
     }
 

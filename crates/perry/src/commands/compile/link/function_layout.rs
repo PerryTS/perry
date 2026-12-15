@@ -71,7 +71,7 @@ pub(super) fn add_link_args(
     fs::create_dir_all(&dir)?;
     if elf {
         let script = dir.join(format!("{:016x}.v5.ld", order.digest()));
-        fs::write(
+        write_atomically(
             &script,
             order.elf_linker_script().map_err(anyhow::Error::msg)?,
         )?;
@@ -87,7 +87,7 @@ pub(super) fn add_link_args(
             order.digest(),
             if lld { "lld" } else { "ld64" }
         ));
-        fs::write(&file, order.linker_ordering_file(!lld))?;
+        write_atomically(&file, order.linker_ordering_file(!lld))?;
         if lld {
             cmd.arg(format!("-Wl,--symbol-ordering-file={}", file.display()));
             cmd.arg("-Wl,--no-warn-symbol-ordering");
@@ -106,10 +106,12 @@ pub(super) fn add_link_args(
 }
 
 /// Concurrent links share the cache: a reader never sees a half-written
-/// script (write a sibling, then rename over the final name).
-fn write_atomically(path: &Path, contents: &str) -> Result<()> {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    fs::write(&tmp, contents)?;
-    fs::rename(&tmp, path)?;
+/// file (write a uniquely named sibling, then rename over the final name).
+pub(super) fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    use std::io::Write;
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut tmp = tempfile::NamedTempFile::new_in(dir.unwrap_or(Path::new(".")))?;
+    tmp.write_all(contents.as_ref())?;
+    tmp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }

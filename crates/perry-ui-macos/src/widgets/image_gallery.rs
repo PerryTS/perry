@@ -269,92 +269,16 @@ fn recompute_index(handle: i64) {
     }
 }
 
-/// Load a remote image on a background thread and apply it on the main
-/// thread when the bytes arrive. We use `+[NSData dataWithContentsOfURL:]`
-/// (synchronous, but on a background dispatch queue) — sufficient for
-/// the gallery use case and avoids the block-bridging complexity of
-/// NSURLSession's completion-handler form.
+/// Load a remote image on the shared worker pool and set it on the main thread.
 fn load_remote(url: &str, image_view: Retained<AnyObject>) {
-    unsafe extern "C" {
-        fn dispatch_get_global_queue(identifier: i64, flags: u64) -> *const std::ffi::c_void;
-        static _dispatch_main_q: std::ffi::c_void;
-        fn dispatch_async_f(
-            queue: *const std::ffi::c_void,
-            context: *mut std::ffi::c_void,
-            work: unsafe extern "C" fn(*mut std::ffi::c_void),
-        );
-    }
-
-    let url_string = url.to_string();
-    let leaked_view = Box::into_raw(Box::new(image_view));
-
-    struct WorkPkg {
-        url: String,
-        view_box: *mut Retained<AnyObject>,
-    }
-
-    let pkg = Box::into_raw(Box::new(WorkPkg {
-        url: url_string,
-        view_box: leaked_view,
-    }));
-
-    unsafe extern "C" fn worker(ctx: *mut std::ffi::c_void) {
-        let _ = std::panic::catch_unwind(|| {
-            let pkg = Box::from_raw(ctx as *mut WorkPkg);
-            unsafe {
-                let url_cls = AnyClass::get(c"NSURL").unwrap();
-                let ns_url_str = NSString::from_str(&pkg.url);
-                let nsurl: *mut AnyObject = msg_send![url_cls, URLWithString: &*ns_url_str];
-                if nsurl.is_null() {
-                    let _ = Box::from_raw(pkg.view_box);
-                    return;
-                }
-                let data_cls = AnyClass::get(c"NSData").unwrap();
-                let data: *mut AnyObject = msg_send![data_cls, dataWithContentsOfURL: nsurl];
-                if data.is_null() {
-                    let _ = Box::from_raw(pkg.view_box);
-                    return;
-                }
-                // Hop back to main thread to install the image.
-                struct ApplyPkg {
-                    data: *mut AnyObject,
-                    view_box: *mut Retained<AnyObject>,
-                }
-                // Retain the data so it survives until the main-thread block runs.
-                let _: *mut AnyObject = msg_send![data, retain];
-                let apply = Box::into_raw(Box::new(ApplyPkg {
-                    data,
-                    view_box: pkg.view_box,
-                }));
-
-                unsafe extern "C" fn apply_main(ctx: *mut std::ffi::c_void) {
-                    let _ = std::panic::catch_unwind(|| {
-                        let p = Box::from_raw(ctx as *mut ApplyPkg);
-                        let view = *Box::from_raw(p.view_box);
-                        unsafe {
-                            let img_cls = AnyClass::get(c"NSImage").unwrap();
-                            let image: *mut AnyObject = msg_send![img_cls, alloc];
-                            let image: *mut AnyObject = msg_send![image, initWithData: p.data];
-                            if !image.is_null() {
-                                let _: () = msg_send![&*view, setImage: image];
-                            }
-                            let _: () = msg_send![p.data, release];
-                        }
-                    });
-                }
-                dispatch_async_f(
-                    &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                    apply as *mut std::ffi::c_void,
-                    apply_main,
-                );
-            }
-        });
-    }
-
-    unsafe {
-        let q = dispatch_get_global_queue(0, 0);
-        dispatch_async_f(q, pkg as *mut std::ffi::c_void, worker);
-    }
+    struct View(Retained<AnyObject>);
+    // Only dereferenced on the main thread, where it was created.
+    unsafe impl Send for View {}
+    let view = View(image_view);
+    super::image::fetch::load(url.to_string(), move |img| unsafe {
+        let view = view;
+        let _: () = msg_send![&*view.0, setImage: img];
+    });
 }
 
 fn _touch(state: &GalleryState) -> *const AnyObject {

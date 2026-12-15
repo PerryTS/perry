@@ -410,7 +410,10 @@ pub(super) fn constant(ts: &[Token<'_>]) -> Result<Value, String> {
             inner
         };
         let binding = path(inner)?;
-        if !binding.starts_with("process.") && !binding.starts_with("navigator.") {
+        if !["process.", "navigator.", "worker_threads."]
+            .iter()
+            .any(|p| binding.starts_with(p))
+        {
             return Err("unknown runtime value provider".into());
         }
         let binding = if ts[0].text == "target" {

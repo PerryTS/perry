@@ -6,6 +6,7 @@ use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
+use super::array_only_methods::is_named_or_generic_non_array;
 use super::url_search_params::build_url_search_params_method_call;
 use super::{
     is_array_generic_base, is_qualified_type_name, is_typed_array_type,
@@ -146,23 +147,6 @@ fn type_is_class_instance(
         Type::Union(variants) => variants
             .iter()
             .any(|v| type_is_class_instance(v, ctx, builtin_generic_bases)),
-        _ => false,
-    }
-}
-
-/// #10796: is `ty` a `Named`/`Generic` (i.e. class-shaped, non-`Array`) type
-/// — looking *through* `Union`, at any nesting depth. A narrower, `ctx`-free
-/// sibling of `type_is_class_instance` above: this one doesn't consult the
-/// class registry, it just asks "does this look like a class rather than an
-/// array", which is what the per-method-name match below (inside the array
-/// block) wants as its own belt-and-suspenders check. Duplicated in
-/// `array_only_methods.rs` as `is_named_or_generic_non_array` — both are
-/// six lines and `ctx`-free, so a shared home would cost more in
-/// cross-module plumbing than it saves.
-fn is_named_or_generic_non_array(ty: &Type) -> bool {
-    match ty {
-        Type::Named(_) | Type::Generic { .. } => !matches!(ty, Type::Array(_)),
-        Type::Union(variants) => variants.iter().any(is_named_or_generic_non_array),
         _ => false,
     }
 }
