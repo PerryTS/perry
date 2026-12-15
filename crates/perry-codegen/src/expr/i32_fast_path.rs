@@ -440,7 +440,10 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
                     .unwrap_or(I32_CHAIN_LEAF_BITS),
             )
         }
-        Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. } => Some(8),
+        // A byte read without a bounds proof is no leaf of its own: out of
+        // range it is `undefined`, which `+ - *` turn into NaN while its i32
+        // lowering reads 0. Only a ToInt32 consumer makes the two agree
+        // ([`byte_read_operand_bits`]); a bounds-proven read is a region leaf.
         Expr::MathImul(a, b) => {
             // `Math.imul(x, y) == ToInt32(ToUint32(x) * ToUint32(y) mod 2^32)`
             // — defined as an exact low-32 multiply, so it is NOT subject to
@@ -449,6 +452,7 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
             // constant). Its *result* is an i32.
             let operand_ok = |e: &Expr| {
                 matches!(e, Expr::Integer(n) if integer_is_i32_bit_representable(*n))
+                    || is_byte_read(e)
                     || i32_chain_magnitude_bits(e, env).is_some()
             };
             (operand_ok(a) && operand_ok(b)).then_some(I32_CHAIN_LEAF_BITS)
@@ -464,11 +468,12 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
             // other `E` is a leaf lowered as the whole `E | 0`
             // ([`lower_toint32_leaf`]).
             i32_chain_magnitude_bits(left, env)
+                .or_else(|| byte_read_operand_bits(BinaryOp::BitOr, left))
                 .map_or(I32_CHAIN_LEAF_BITS, |l| l.min(I32_CHAIN_LEAF_BITS)),
         ),
         Expr::Binary { op, left, right, .. } if is_i32_chain_op(*op) => {
-            let l = i32_chain_magnitude_bits(left, env)?;
-            let r = i32_chain_magnitude_bits(right, env)?;
+            let l = i32_chain_magnitude_bits(left, env).or_else(|| byte_read_operand_bits(*op, left))?;
+            let r = i32_chain_magnitude_bits(right, env).or_else(|| byte_read_operand_bits(*op, right))?;
             combine_i32_chain_bits(*op, left, right, l, r)
         }
         // #10512: over a Number, `~x` IS `x ^ -1` — ToInt32 the operand, flip
@@ -478,7 +483,8 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
         Expr::Unary {
             op: UnaryOp::BitNot,
             operand,
-        } => i32_chain_magnitude_bits(operand, env).map(|_| I32_CHAIN_LEAF_BITS),
+        } => (is_byte_read(operand) || i32_chain_magnitude_bits(operand, env).is_some())
+            .then_some(I32_CHAIN_LEAF_BITS),
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
             let Expr::FuncRef(fid) = callee.as_ref() else {
                 return None;
@@ -518,6 +524,60 @@ fn i32_chain_magnitude_bits(e: &Expr, env: I32ChainEnv<'_>) -> Option<u32> {
         .then_some(I32_CHAIN_LEAF_BITS),
         _ => None,
     }
+}
+
+/// A `Uint8Array` / `Buffer` element read (`Uint8ArrayGet`, `BufferIndexGet`).
+fn is_byte_read(e: &Expr) -> bool {
+    matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
+}
+
+/// Is `op` one of `& | ^ << >> >>>`, whose operands each take ToInt32 (a
+/// shift count ToUint32)?
+fn is_toint32_operand_op(op: BinaryOp) -> bool {
+    matches!(
+        op,
+        BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+            | BinaryOp::UShr
+    )
+}
+
+/// A byte read as the direct operand of a ToInt32 operator: 8 bits wide.
+/// Its i32 lowering (`lower_uint8array_get_i32`) is ToInt32 of the element
+/// read, 0 for an out-of-range index, which is exactly ToInt32(`undefined`):
+/// `(h[i] ^ k) | 0` is right for every `i`. Under `+ - *` it is not:
+/// `h[i] + 1` is NaN out of range, so there the read needs a bounds proof
+/// ([`byte_read_is_bounds_proven`]).
+fn byte_read_operand_bits(op: BinaryOp, e: &Expr) -> Option<u32> {
+    (is_toint32_operand_op(op) && is_byte_read(e)).then_some(8)
+}
+
+/// A byte read whose index is proven in bounds of its view (a loop
+/// `i < buf.length`, a guarded window): it reads an integer in `[0, 255]`.
+fn byte_read_is_bounds_proven(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    let (Expr::Uint8ArrayGet { array: object, index }
+    | Expr::BufferIndexGet {
+        buffer: object,
+        index,
+    }) = e
+    else {
+        return false;
+    };
+    let Expr::LocalGet(id) = object.as_ref() else {
+        return false;
+    };
+    // The loop rule: `for (let i = 0; i < buf.length; i++)` whose body keeps
+    // `i` and `buf.length` (the hoisted-length classification) makes
+    // `buf[i]` in bounds in the body, a view or not.
+    if matches!(index.as_ref(), Expr::LocalGet(i) if ctx.receiver_descriptors.has_bounded_index(*id, *i)) {
+        return true;
+    }
+    !ctx.disable_buffer_fast_path
+        && ctx.receiver_descriptors.buffer_view(id).is_some()
+        && super::bounds_for_buffer_access_width(ctx, *id, index, 1).allows_inbounds()
 }
 
 /// (Issue #49) Return `true` if `e` can be lowered as an i32-native
@@ -845,9 +905,12 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
     // default: a region leaf `E` keeps its tighter bound.
     if let Some(left) = toint32_leaf_operand(e) {
         return Some(
-            region_i32_chain_magnitude_bits(ctx, left)
+            region_chain_operand_bits(ctx, BinaryOp::BitOr, left)
                 .map_or(I32_CHAIN_LEAF_BITS, |l| l.min(I32_CHAIN_LEAF_BITS)),
         );
+    }
+    if byte_read_is_bounds_proven(ctx, e) {
+        return Some(8);
     }
     if let Some(bits) = i32_chain_magnitude_bits(e, ctx_i32_chain_env(ctx)) {
         return Some(bits);
@@ -869,7 +932,8 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
         Expr::Unary {
             op: UnaryOp::BitNot,
             operand,
-        } => region_i32_chain_magnitude_bits(ctx, operand).map(|_| I32_CHAIN_LEAF_BITS),
+        } => (is_byte_read(operand) || region_i32_chain_magnitude_bits(ctx, operand).is_some())
+            .then_some(I32_CHAIN_LEAF_BITS),
         Expr::Call { callee, args, .. } | Expr::RegionCall { callee, args, .. } => {
             let Expr::FuncRef(fid) = callee.as_ref() else {
                 return None;
@@ -909,11 +973,13 @@ fn region_i32_chain_magnitude_bits(ctx: &FnCtx<'_>, e: &Expr) -> Option<u32> {
     }
 }
 
-/// An operand of a chain operator: a chain node, or (CHAIN-LEAF) a Number
-/// local read by a bitwise operator.
+/// An operand of a chain operator: a chain node, (CHAIN-LEAF) a Number
+/// local read by a bitwise operator, or a byte read by one
+/// ([`byte_read_operand_bits`]).
 fn region_chain_operand_bits(ctx: &FnCtx<'_>, op: BinaryOp, e: &Expr) -> Option<u32> {
     region_i32_chain_magnitude_bits(ctx, e)
         .or_else(|| number_local_bitwise_leaf(ctx, op, e).then_some(I32_CHAIN_LEAF_BITS))
+        .or_else(|| byte_read_operand_bits(op, e))
 }
 
 /// CHAIN-LEAF: `x OP y` with OP one of `& | ^ << >> >>>` applies
@@ -1145,7 +1211,7 @@ fn toint32_leaf_operand(e: &Expr) -> Option<&Expr> {
 /// folds against the `sitofp` that lowering ends in. `left` is evaluated
 /// once, at this point of the chain, so source order is kept.
 fn lower_toint32_leaf(ctx: &mut FnCtx<'_>, e: &Expr, left: &Expr) -> Result<String> {
-    if region_i32_chain_magnitude_bits(ctx, left).is_some() {
+    if region_i32_chain_magnitude_bits(ctx, left).is_some() || is_byte_read(left) {
         return Ok(lower_expr_native_i32(ctx, left)?.value);
     }
     // A Number local is the CHAIN-LEAF case: the bitwise operand path

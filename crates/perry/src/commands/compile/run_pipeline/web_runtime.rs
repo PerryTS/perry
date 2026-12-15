@@ -278,16 +278,46 @@ fn publication_lock(dir: &Path) -> Result<fs::File> {
     Ok(file)
 }
 
+// Quality 11 and the 16 MB window, the largest a browser accepts.
+fn brotli_copy(mut plain: &[u8]) -> io::Result<Vec<u8>> {
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 11,
+        lgwin: 24,
+        size_hint: plain.len(),
+        ..Default::default()
+    };
+    let mut packed = Vec::new();
+    brotli::BrotliCompress(&mut plain, &mut packed, &params)?;
+    Ok(packed)
+}
+
 fn publish(
     dir: &Path,
     stage: &Path,
     wasm: &str,
     host: &str,
     initial: Destination<'_>,
+    brotli: bool,
 ) -> Result<()> {
-    let _publishing = publication_lock(dir)?;
     let source = stage.join(wasm);
     let module = dir.join(wasm);
+    let names = [wasm, "perry-host.js", "index.html"].map(|name| format!("{name}.br"));
+    // Compress before taking the lock: quality 11 is slow.
+    let compressed = if brotli {
+        let plain = [
+            fs::read(&source)?,
+            host.as_bytes().to_vec(),
+            PAGE.as_bytes().to_vec(),
+        ];
+        let mut packed = Vec::new();
+        for bytes in &plain {
+            packed.push(brotli_copy(bytes)?);
+        }
+        packed
+    } else {
+        Vec::new()
+    };
+    let _publishing = publication_lock(dir)?;
     if check_destination(dir, wasm, initial.host.unwrap_or(host))? != initial {
         bail!(
             "web-runtime output changed during compilation: {}",
@@ -299,6 +329,17 @@ fn publish(
             "web-runtime will not overwrite {}; choose an empty output directory",
             module.display()
         );
+    }
+
+    // A server prefers the `.br` copy, so none may outlive the file it copies:
+    // drop the old ones first and write the new ones only after publication.
+    for name in &names {
+        match fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("removing {name}"));
+            }
+            _ => {}
+        }
     }
 
     // Install the module last so a failed companion write cannot strand it.
@@ -352,7 +393,13 @@ fn publish(
         restore_host(backup, &dir.join("perry-host.js"), old, host, exchange)
             .with_context(|| format!("{failure:#}; restoring perry-host.js"))?;
     }
-    result
+    result?;
+    for (name, bytes) in names.iter().zip(&compressed) {
+        let path = stage.join(name);
+        fs::write(&path, bytes)?;
+        fs::rename(&path, dir.join(name)).with_context(|| format!("publishing {name}"))?;
+    }
+    Ok(())
 }
 
 fn switch_host(
@@ -447,6 +494,7 @@ pub(super) fn compile(
     if args.no_link || args.output_type != "executable" {
         bail!("--target web-runtime requires a linked executable");
     }
+    let brotli = args.brotli;
     let dir = args.output.take().unwrap_or_else(|| "dist".into());
     let stem = args
         .input
@@ -478,7 +526,7 @@ pub(super) fn compile(
     }
 
     let selected = if ui { &*dom_host } else { &host };
-    publish(&dir, stage.path(), &wasm, selected, initial)?;
+    publish(&dir, stage.path(), &wasm, selected, initial, brotli)?;
     result.target = WEB_RUNTIME.into();
     result.output_path = dir.join("index.html");
     match format {
@@ -538,6 +586,71 @@ mod tests {
         assert_eq!(fs::read(&output).unwrap(), b"edited");
     }
 
+    const FILES: [&str; 3] = ["app.wasm", "perry-host.js", "index.html"];
+
+    fn stage_app(root: &Path, wasm: &[u8]) -> tempfile::TempDir {
+        let stage = tempfile::tempdir_in(root).unwrap();
+        fs::write(stage.path().join("app.wasm"), wasm).unwrap();
+        stage
+    }
+
+    #[test]
+    fn brotli_publication_writes_exact_copies_and_replaces_stale_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("app.wasm.br"), b"stale").unwrap();
+        let stage = stage_app(root, b"\0asm compiled");
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        publish(root, stage.path(), "app.wasm", HOST, initial, true).unwrap();
+        for name in FILES {
+            let packed = fs::read(root.join(format!("{name}.br"))).unwrap();
+            let mut plain = Vec::new();
+            brotli::BrotliDecompress(&mut &packed[..], &mut plain).unwrap();
+            assert_eq!(plain, fs::read(root.join(name)).unwrap(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_build_without_brotli_writes_no_copies_and_removes_the_previous_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stage = stage_app(root, b"first");
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        publish(root, stage.path(), "app.wasm", HOST, initial, false).unwrap();
+        for name in FILES {
+            assert!(!root.join(format!("{name}.br")).exists(), "{name}");
+        }
+
+        // A server prefers `<file>.br`, so a copy of an older build must go.
+        for name in FILES {
+            fs::write(root.join(format!("{name}.br")), b"old build").unwrap();
+        }
+        // The same bytes need no file exchange, which Windows lacks.
+        fs::write(stage.path().join("app.wasm"), b"first").unwrap();
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        publish(root, stage.path(), "app.wasm", HOST, initial, false).unwrap();
+        assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"first");
+        for name in FILES {
+            assert!(!root.join(format!("{name}.br")).exists(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_failed_publication_leaves_no_copy_of_the_previous_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let stage = stage_app(root, b"first");
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        publish(root, stage.path(), "app.wasm", HOST, initial, true).unwrap();
+        fs::write(stage.path().join("app.wasm"), b"next").unwrap();
+        fs::create_dir(stage.path().join("index.html")).unwrap();
+        let initial = check_destination(root, "app.wasm", HOST).unwrap();
+        assert!(publish(root, stage.path(), "app.wasm", HOST, initial, true).is_err());
+        for name in FILES {
+            assert!(!root.join(format!("{name}.br")).exists(), "{name}");
+        }
+    }
+
     #[test]
     fn a_generic_page_cannot_authorize_replacing_an_unrelated_module() {
         let dir = tempfile::tempdir().unwrap();
@@ -548,7 +661,7 @@ mod tests {
         assert!(check_destination(root, "app.wasm", HOST).is_err());
         fs::write(root.join("index.html"), PAGE).unwrap();
         let initial = check_destination(root, "app.wasm", HOST).unwrap();
-        assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
+        assert!(publish(root, stage.path(), "app.wasm", HOST, initial, false).is_err());
         assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");
         assert!(!root.join("perry-host.js").exists());
     }
@@ -565,12 +678,12 @@ mod tests {
             }
             let initial = check_destination(root, "app.wasm", HOST).unwrap();
             fs::create_dir(stage.path().join("index.html")).unwrap();
-            assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
+            assert!(publish(root, stage.path(), "app.wasm", HOST, initial, false).is_err());
             assert!(!root.join("app.wasm").exists());
             assert_eq!(root.join("perry-host.js").exists(), existing);
             fs::remove_dir(stage.path().join("index.html")).unwrap();
             let retry = check_destination(root, "app.wasm", HOST).unwrap();
-            publish(root, stage.path(), "app.wasm", HOST, retry).unwrap();
+            publish(root, stage.path(), "app.wasm", HOST, retry, false).unwrap();
             assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"compiled");
         }
     }
@@ -587,7 +700,7 @@ mod tests {
         fs::create_dir(stage.path().join("index.html")).unwrap();
         let initial = check_destination(root, "app.wasm", HOST).unwrap();
         let dom = with_dom(HOST);
-        assert!(publish(root, stage.path(), "app.wasm", &dom, initial).is_err());
+        assert!(publish(root, stage.path(), "app.wasm", &dom, initial, false).is_err());
         assert_eq!(
             fs::read_to_string(root.join("perry-host.js")).unwrap(),
             HOST
@@ -673,11 +786,11 @@ mod tests {
         let reservation = publication_lock(root).unwrap();
         fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
         let initial = check_destination(root, "app.wasm", HOST).unwrap();
-        assert!(publish(root, stage.path(), "app.wasm", HOST, initial).is_err());
+        assert!(publish(root, stage.path(), "app.wasm", HOST, initial, false).is_err());
         assert!(!root.join("perry-host.js").exists());
         drop(reservation);
         let retry = check_destination(root, "app.wasm", HOST).unwrap();
-        publish(root, stage.path(), "app.wasm", HOST, retry).unwrap();
+        publish(root, stage.path(), "app.wasm", HOST, retry, false).unwrap();
     }
 
     #[test]
@@ -800,7 +913,7 @@ mod tests {
                 let initial = check_destination(root, "app.wasm", HOST).unwrap();
                 fs::write(root.join(name), "edited").unwrap();
                 fs::write(stage.path().join("app.wasm"), b"compiled").unwrap();
-                assert!(publish(root, stage.path(), "app.wasm", selected, initial).is_err());
+                assert!(publish(root, stage.path(), "app.wasm", selected, initial, false).is_err());
                 assert_eq!(fs::read(root.join(name)).unwrap(), b"edited");
                 if name != "app.wasm" {
                     assert_eq!(fs::read(root.join("app.wasm")).unwrap(), b"previous");

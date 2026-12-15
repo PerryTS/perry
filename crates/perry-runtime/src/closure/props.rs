@@ -365,12 +365,7 @@ unsafe fn bag_born<const ROOM: u32>(ptr: usize, entries: &[(&str, f64)], attrs: 
             } else {
                 let closure = ptr as *const ClosureHeader;
                 let value = if index == 0 {
-                    crate::object::bound_native_callable_value_arity(
-                        crate::value::js_nanbox_pointer(ptr as i64),
-                    )
-                    .or_else(|| super::bound_function_length(ptr))
-                    .or_else(|| super::closure_length(closure))
-                    .unwrap_or(0) as f64
+                    intrinsic_length(ptr) as f64
                 } else if (*closure).code() == super::BOUND_FUNCTION_FUNC_PTR {
                     // The bag records it: computed, not defined (a define
                     // would birth a bag inside this birth).
@@ -419,6 +414,66 @@ unsafe fn bag_born<const ROOM: u32>(ptr: usize, entries: &[(&str, f64)], attrs: 
     };
     install_bag(ptr, bag);
     true
+}
+
+/// The value a function's intrinsic `length` has while no bag holds it: a
+/// bound native export's declared arity, a bound function's computed length,
+/// else its body's (`closure_length`). The bag birth materializes exactly this.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+pub(crate) unsafe fn intrinsic_length(ptr: usize) -> u32 {
+    crate::object::bound_native_callable_value_arity(crate::value::js_nanbox_pointer(ptr as i64))
+        .or_else(|| super::bound_function_length(ptr))
+        .or_else(|| super::closure_length(ptr as *const ClosureHeader))
+        .unwrap_or(0)
+}
+
+/// R1 NATIVE-NAME-IN-INFO: does the bag-less closure at `ptr` already answer
+/// `name` (and, given, `length`) as intrinsic own keys from its body's static
+/// info, with the intrinsic attributes (`{ writable: false, enumerable: false,
+/// configurable: true }`) a define of them would record? Then that define
+/// changes nothing observable, and the function stays bag-less on its family
+/// word, as a compiled body's does; a later own-property definition births
+/// the bag holding these same values first ([`bag_born`]). The name must be
+/// the info's own static text (`FN_HAS_NAME`), which every name reader
+/// prefers; a body shared under several names states none, so its functions
+/// keep a per-object bag.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+pub(crate) unsafe fn info_states_intrinsics(ptr: usize, name: &[u8], length: Option<u32>) -> bool {
+    on_bagless_family(ptr)
+        && crate::builtins::function_name_image_bytes((*(ptr as *const ClosureHeader)).info)
+            == Some(name)
+        && length.is_none_or(|length| intrinsic_length_is(ptr, length))
+}
+
+/// Is the closure at `ptr` a bag-less function still on the non-constructing
+/// family word (nothing added, deleted or linked), whose record lists exactly
+/// `length` and `name`? A bag a define births holds no `prototype` either, so
+/// the own keys agree whether or not it is born. Bound and class functions
+/// answer from their own objects and are never such a function.
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+pub(crate) unsafe fn on_bagless_family(ptr: usize) -> bool {
+    let closure = ptr as *const ClosureHeader;
+    bag_of(ptr).is_null()
+        && !has_state(ptr)
+        && (*closure).shape_id == super::shape::function_non_constructor_shape()
+        && (*closure).code() != super::BOUND_FUNCTION_FUNC_PTR
+        && !super::shape::is_class_info((*closure).info)
+}
+
+/// Do both `length` readers of the bag-less closure at `ptr` (reflection's
+/// [`intrinsic_length`] and the family probe's `closure_length`) answer `length`?
+///
+/// # Safety
+/// `ptr` is a proven, live closure cell.
+pub(crate) unsafe fn intrinsic_length_is(ptr: usize, length: u32) -> bool {
+    intrinsic_length(ptr) == length
+        && super::closure_length(ptr as *const ClosureHeader) == Some(length)
 }
 
 /// A function bag's birth allocation, with `ROOM` inline slots past its keys.

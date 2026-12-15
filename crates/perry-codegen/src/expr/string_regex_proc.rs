@@ -399,9 +399,18 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let handle = blk.call(I64, "js_string_from_char_code_array", &[(DOUBLE, &v)]);
             Ok(nanbox_string_inline(blk, &handle))
         }
-        Expr::ProcessStdin => Ok(ctx.block().call(DOUBLE, "js_process_stdin", &[])),
-        Expr::ProcessStdout => Ok(ctx.block().call(DOUBLE, "js_process_stdout", &[])),
-        Expr::ProcessStderr => Ok(ctx.block().call(DOUBLE, "js_process_stderr", &[])),
+        Expr::ProcessStdin => {
+            crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdin")?;
+            Ok(ctx.block().call(DOUBLE, "js_process_stdin", &[]))
+        }
+        Expr::ProcessStdout => {
+            crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdout")?;
+            Ok(ctx.block().call(DOUBLE, "js_process_stdout", &[]))
+        }
+        Expr::ProcessStderr => {
+            crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stderr")?;
+            Ok(ctx.block().call(DOUBLE, "js_process_stderr", &[]))
+        }
         Expr::MathAsinh(o) => {
             let v = lower_math_operand(ctx, o)?;
             Ok(ctx.block().call(DOUBLE, "js_math_asinh", &[(DOUBLE, &v)]))

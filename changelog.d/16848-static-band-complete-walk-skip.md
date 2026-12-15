@@ -1,0 +1,1 @@
+- A complete static layout band skips the startup layout walk, and band pages are no longer rewritten with equal bytes: Freehand-tui --version -11.7k instructions, Private_Dirty -20 kB. (#16848).

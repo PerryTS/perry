@@ -115,6 +115,19 @@ fn refresh_param(
     let own = header_word(ctx.block(), &resolved.raw);
     let frozen = ctx.block().and(I64, &own, &(1u64 << 16).to_string());
     let writable = ctx.block().icmp_eq(I64, &frozen, "0");
+    // A DataView proof admits only a view that links its owner directly (no
+    // bag): its accessors then skip the per-access bag test.
+    let writable = if crate::lower_call::dataview_intrinsic::is_data_view_proof(&access.brands) {
+        let link_addr = ctx
+            .block()
+            .add(I64, &resolved.raw, &crate::runtime_abi::BYTES_LINK.to_string());
+        let link_ptr = ctx.block().inttoptr(I64, &link_addr);
+        let link = ctx.block().load(I64, &link_ptr);
+        let unbagged = ctx.block().icmp_eq(I64, &link, &resolved.owner);
+        ctx.block().and(I1, &writable, &unbagged)
+    } else {
+        writable
+    };
     let owner_bits = ctx
         .block()
         .or(I64, &resolved.owner, crate::nanbox::POINTER_TAG_I64);

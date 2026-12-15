@@ -31,6 +31,12 @@ pub enum LockHolder {
     StringIterator,
     /// `%RegExpStringIteratorPrototype%`.
     RegExpStringIterator,
+    /// A namespace holder (`Math`, `JSON`, `Reflect`, `Atomics`, `Intl`, a
+    /// constructor's statics) or the realm global, when INTERPRETED code
+    /// writes it (R-INTERP-NS, owner 2026-12-13): its image members are
+    /// final for that code, which may still add members. Compiled code
+    /// writes these holders freely (owner ruling 2026-11-03).
+    Namespace,
 }
 
 impl LockHolder {

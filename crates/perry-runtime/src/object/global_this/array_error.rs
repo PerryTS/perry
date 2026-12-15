@@ -362,23 +362,31 @@ pub(crate) extern "C" fn object_prototype_property_is_enumerable_thunk(
 // access (`Object.prototype.__defineGetter__.call(o, k, fn)`, `typeof`) works,
 // not just the direct `o.__defineGetter__(...)` native-dispatch path.
 pub(crate) extern "C" fn object_prototype_define_getter_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     key: f64,
     getter: f64,
 ) -> f64 {
     let this_value = f64::from_bits(this.bits());
-    super::super::js_object_define_getter(this_value, key, getter)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, this_value),
+        || super::super::js_object_define_getter(this_value, key, getter),
+    )
 }
 
 pub(crate) extern "C" fn object_prototype_define_setter_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     key: f64,
     setter: f64,
 ) -> f64 {
     let this_value = f64::from_bits(this.bits());
-    super::super::js_object_define_setter(this_value, key, setter)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, this_value),
+        || super::super::js_object_define_setter(this_value, key, setter),
+    )
 }
 
 pub(crate) extern "C" fn object_prototype_lookup_getter_thunk(

@@ -600,7 +600,12 @@ impl CanonicalTable {
 
     /// Another arrival reached `id`: its lineage is not unique to one object.
     fn note_reached(&mut self, id: u32) {
-        self.nodes[id as usize].run = 0;
+        // STATICRO1 band guard: an adopted band's node rows are image pages;
+        // a node already off a unique lineage is left unwritten.
+        let node = &mut self.nodes[id as usize];
+        if node.run != 0 {
+            node.run = 0;
+        }
     }
 
     /// Settle the nodes whose arrays did not survive a collection, without
@@ -748,10 +753,15 @@ impl CanonicalTable {
                     node.parent = NO_NODE;
                     node.next = NO_NODE;
                 } else if node.addr != 0 {
-                    node.next = NO_NODE;
+                    // STATICRO1 band guard: relink writes a `next` only when
+                    // it changes, so an unchanged chain leaves the adopted
+                    // band's node pages unwritten.
+                    if node.next != NO_NODE {
+                        node.next = NO_NODE;
+                    }
                     if tail == NO_NODE {
                         *head = cur;
-                    } else {
+                    } else if self.nodes[tail as usize].next != cur {
                         self.nodes[tail as usize].next = cur;
                     }
                     tail = cur;
@@ -836,6 +846,7 @@ static CANON_IN_PLACE_APPENDS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// reports at process exit — so the panic was reachable, and was OBSERVED on
 /// the first measured run before this was written. A table that is gone holds
 /// no canonical arrays, so `None` is not a lost answer; it is the right one.
+#[inline(always)]
 fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
 }
@@ -909,6 +920,7 @@ pub(crate) fn reserve_nodes(nodes: usize) {
 
 /// [`try_with_table`] for a caller that must produce a value. `default` is
 /// what a torn-down table means for that caller, stated at the call site.
+#[inline(always)]
 fn with_table_or<R>(default: R, f: impl FnOnce(&mut CanonicalTable) -> R) -> R {
     try_with_table(f).unwrap_or(default)
 }
@@ -1103,14 +1115,7 @@ unsafe fn non_string_slot_hash(v: JSValue) -> u64 {
     v.bits() ^ 0x9E37_79B9_7F4A_7C15
 }
 
-#[inline]
-fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
-    if entry == 0 {
-        hash
-    } else {
-        (hash ^ entry.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29)
-    }
-}
+use perry_abi::facts::{edge_entry, edge_hash_with_entry};
 
 /// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
 /// hands a caller a list the table holds (`probe`, `probe_born_layout`,

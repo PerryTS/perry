@@ -46,6 +46,30 @@ fn a_fixed_state_generator_contributes_its_iterator_result_layout() {
     assert_eq!(colours.colored("done").map(|(_, slot)| slot), Some(1));
 }
 
+/// SEEDCOLOUR1: a `--native-dynamic-layouts` image (`colour` false) shares
+/// the application's agent and its one colouring: it colours no key, though
+/// the same program colours its reads when it owns its layouts.
+#[test]
+fn an_image_without_its_own_layouts_colours_no_key() {
+    let mut hir = HirModule::new("worker_image");
+    for key in ["hasOwnProperty", "apply", "bind", "call"] {
+        hir.init.push(Stmt::Expr(Expr::PropertyGet {
+            byte_end: 0,
+            byte_offset: 0,
+            object: Box::new(Expr::LocalGet(1)),
+            property: key.to_string(),
+        }));
+    }
+    let owner = compute([("worker.js", &hir)], false, &BTreeMap::new());
+    assert!(
+        owner.colored("apply").is_some(),
+        "the fixture must colour its reads when the image owns its layouts"
+    );
+    let worker = compute_image([("worker.js", &hir)], false, false, &BTreeMap::new());
+    assert!(worker.colored.is_empty(), "{:?}", worker.colored);
+    assert_eq!(worker.mask_words, 0);
+}
+
 #[test]
 fn own_member_reads_vote_at_their_declared_storage_slots() {
     let mut hir = HirModule::new("realm_members");

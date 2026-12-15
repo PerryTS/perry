@@ -10,6 +10,7 @@ pub(super) fn write_object(
     program_layout_ordinals: &std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
+    desc_rows: &[perry_codegen::layout_ordinals::DescBandRow],
     target: &Option<String>,
     verbose: u8,
 ) -> Result<Option<PathBuf>> {
@@ -43,6 +44,7 @@ pub(super) fn write_object(
                 args.unloadable_image,
             ),
             &program_layouts,
+            desc_rows,
             seed_image(args, program_layout_ordinals.dynamic_layouts, target),
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
@@ -149,6 +151,10 @@ pub(super) fn write_atom_image(
                 bound: census.atoms_beyond(&keys),
                 entry_bytes,
                 entry_align,
+                named: census.named.clone(),
+                // R-ATOM-PLACED: only an executable's link is the whole link
+                // the driver saw (a staticlib's host links objects of its own).
+                complete: args.output_type == "executable" && census.places_every_atom(&keys),
             },
         );
     let bytes = perry_codegen::stubs::generate_atom_image_object(
@@ -177,6 +183,16 @@ struct AtomCensus {
     /// SEEDEXT1: each distinct atom table entry layout (size, alignment) a
     /// runtime archive exports (`perry_abi::ATOM_ENTRY_LAYOUT_SYMBOL`).
     entry_layouts: std::collections::BTreeSet<(u32, u32)>,
+    /// R-ATOM-PLACED: the spellings of the string records named
+    /// `perry_atom_<hex of the spelling>`: the image names each by that
+    /// symbol, so the row is the record the link keeps for the spelling.
+    named: std::collections::BTreeSet<Vec<u8>>,
+    /// The spellings of codegen's colour records (`perry_colour_atom_<hex>`):
+    /// the table holds a colour record's string only as a key's entry.
+    coloured: std::collections::BTreeSet<Vec<u8>>,
+    /// String records the image cannot name: without a symbol, or named
+    /// otherwise. With one, birth still walks the atoms section.
+    unnamed_strings: usize,
 }
 
 impl AtomCensus {
@@ -185,6 +201,8 @@ impl AtomCensus {
     fn add_object<'d, R: object::ReadRef<'d>>(&mut self, file: &object::File<'d, R>) {
         use object::{Object, ObjectSection, ObjectSymbol, SymbolKind};
         let mut records = std::collections::HashMap::new();
+        let mut relocated: std::collections::HashMap<_, std::collections::HashSet<u64>> =
+            std::collections::HashMap::new();
         for section in file.sections().filter(|s| {
             matches!(
                 s.name(),
@@ -195,10 +213,19 @@ impl AtomCensus {
                 section.index(),
                 (section.size() / perry_abi::STATIC_ATOM_RECORD_BYTES, 0u64),
             );
+            // The string words a relocation fills (an object's addresses are
+            // relocations; its bytes hold zero).
+            relocated.insert(
+                section.index(),
+                section.relocations().map(|(at, _)| at).collect(),
+            );
         }
         if records.is_empty() {
             return;
         }
+        // R-ATOM-PLACED: the record offsets of each section a symbol names.
+        let mut named_at: std::collections::HashMap<_, std::collections::HashSet<u64>> =
+            std::collections::HashMap::new();
         for symbol in file.symbols() {
             let Some(index) = symbol.section_index() else {
                 continue;
@@ -213,25 +240,74 @@ impl AtomCensus {
                 continue;
             }
             *named += 1;
-            let bare = name
-                .strip_prefix('_')
-                .filter(|n| n.starts_with("perry_atom_"))
-                .unwrap_or(name);
+            let section = file.section_by_index(index).ok();
+            let offset = section
+                .as_ref()
+                .map_or(0, |s| symbol.address().wrapping_sub(s.address()));
+            named_at.entry(index).or_default().insert(offset);
+            let is_string = section
+                .as_ref()
+                .is_some_and(|s| record_is_string(s, &relocated[&index], offset));
+            let bare = name.strip_prefix('_').unwrap_or(name);
+            let bare = if bare.starts_with("perry_atom_") || bare.starts_with("perry_colour_atom_")
+            {
+                bare
+            } else {
+                name
+            };
             match bare.strip_prefix("perry_atom_").and_then(hex_spelling) {
-                Some(spelling) if spelling.len() > 1 => {
-                    self.spellings.insert(spelling);
+                Some(spelling) => {
+                    if is_string {
+                        self.named.insert(spelling.clone());
+                    }
+                    if spelling.len() > 1 {
+                        self.spellings.insert(spelling);
+                    }
                 }
-                Some(_) => {}
                 None => {
+                    match bare.strip_prefix("perry_colour_atom_").and_then(hex_spelling) {
+                        Some(spelling) if is_string => {
+                            self.coloured.insert(spelling);
+                        }
+                        _ if is_string => self.unnamed_strings += 1,
+                        _ => {}
+                    }
                     let mut marked = vec![1u8];
                     marked.extend_from_slice(bare.as_bytes());
                     self.spellings.insert(marked);
                 }
             }
         }
-        for (records, named) in records.values() {
-            self.unnamed += records.saturating_sub(*named) as usize;
+        for (&index, (count, named)) in &records {
+            self.unnamed += count.saturating_sub(*named) as usize;
+            if count > named {
+                let Ok(section) = file.section_by_index(index) else {
+                    self.unnamed_strings += 1;
+                    continue;
+                };
+                let at = named_at.get(&index);
+                let relocated = &relocated[&index];
+                self.unnamed_strings += (0..*count)
+                    .map(|i| i * perry_abi::STATIC_ATOM_RECORD_BYTES)
+                    .filter(|offset| !at.is_some_and(|at| at.contains(offset)))
+                    .filter(|&offset| record_is_string(&section, relocated, offset))
+                    .count();
+            }
         }
+    }
+
+    /// R-ATOM-PLACED: the image's rows are every atom birth tables beyond
+    /// the one-character strings and the entries of `keys`: every string
+    /// record is named by its spelling, and every colour record's spelling
+    /// is an entry's (the table's atom of it is the key's image string).
+    fn places_every_atom(&self, keys: &std::collections::BTreeSet<(bool, Vec<u8>)>) -> bool {
+        let entries: std::collections::HashSet<&[u8]> =
+            keys.iter().map(|(_, bytes)| bytes.as_slice()).collect();
+        self.unnamed_strings == 0
+            && self
+                .coloured
+                .iter()
+                .all(|bytes| bytes.len() <= 1 || entries.contains(bytes.as_slice()))
     }
 
     /// Every member of the runtime `archives`; a member that two archives
@@ -325,6 +401,31 @@ fn entry_layout_in<'d>(
     (size != 0 && align.is_power_of_two()).then_some((size, align))
 }
 
+/// Whether the atom record at `offset` of `section` is a string atom (its
+/// `kind` byte, after the hash and the string address, is
+/// `ATOM_KIND_STRING`) naming a string: its string word is filled by a
+/// relocation (in `relocated`) or holds an address. A string-kind record
+/// whose word is null names no string (the section's sentinel record):
+/// birth tables no atom for it. A record the section's bytes do not hold
+/// counts as a string (the image cannot vouch for it).
+fn record_is_string<'d, 'f, R: object::ReadRef<'d>>(
+    section: &object::Section<'d, 'f, R>,
+    relocated: &std::collections::HashSet<u64>,
+    offset: u64,
+) -> bool {
+    use object::ObjectSection;
+    const STRING_AT: u64 = 8;
+    const KIND_AT: u64 = 16;
+    let Ok(Some(record)) = section.data_range(section.address() + offset, KIND_AT + 1) else {
+        return true;
+    };
+    record[KIND_AT as usize] == perry_abi::ATOM_KIND_STRING
+        && (relocated.contains(&(offset + STRING_AT))
+            || record[STRING_AT as usize..KIND_AT as usize]
+                .iter()
+                .any(|&b| b != 0))
+}
+
 /// The bytes a `perry_atom_<hex>` name spells, if the rest is hex pairs.
 fn hex_spelling(hex: &str) -> Option<Vec<u8>> {
     if hex.is_empty() || hex.len() % 2 != 0 {
@@ -372,6 +473,74 @@ mod atom_census_tests {
         .into_iter()
         .collect();
         assert_eq!(census.atoms_beyond(&keys), 2 + 2);
+    }
+
+    /// An object holding `records` (LLVM global definitions) in an ELF
+    /// `perry_atoms` section, read by the census.
+    fn census_of(records: &[&str]) -> AtomCensus {
+        let mut ll = String::from(
+            "@text = private constant [4 x i8] c\"abc\\00\", align 8\n",
+        );
+        for record in records {
+            ll.push_str(record);
+            ll.push_str(", section \"perry_atoms\", align 8\n");
+        }
+        // Kept like the runtime's `#[used]` records: an unreferenced private
+        // or internal global is otherwise dropped before the object is written.
+        let used: Vec<String> = records
+            .iter()
+            .map(|r| format!("ptr {}", r.split(' ').next().unwrap()))
+            .collect();
+        ll.push_str(&format!(
+            "@llvm.used = appending global [{} x ptr] [{}], section \"llvm.metadata\"\n",
+            used.len(),
+            used.join(", ")
+        ));
+        let bytes =
+            perry_codegen::linker::compile_ll_to_object(&ll, Some("x86_64-unknown-linux-gnu"))
+                .expect("records compile");
+        let file = object::File::parse(&*bytes).expect("an object");
+        let mut census = AtomCensus::default();
+        census.add_object(&file);
+        census
+    }
+
+    const STRING: &str = "{ i64, ptr, i8, [3 x i8], i32 } { i64 1, ptr @text, i8 0, [3 x i8] zeroinitializer, i32 0 }";
+    const NULL_STRING: &str = "{ i64, ptr, i8, [3 x i8], i32 } { i64 0, ptr null, i8 0, [3 x i8] zeroinitializer, i32 0 }";
+    const WELL_KNOWN: &str = "{ i64, ptr, i8, [3 x i8], i32 } { i64 1, ptr null, i8 1, [3 x i8] zeroinitializer, i32 1 }";
+
+    /// R-ATOM-PLACED: a string record named by its spelling is a row the
+    /// image names; a string record without a name the image could refer to
+    /// keeps the atoms section walk (not complete); a symbol record never
+    /// counts. A colour record's spelling must be an entry's.
+    #[test]
+    fn the_image_places_every_atom_only_when_every_string_record_is_named() {
+        let keys: std::collections::BTreeSet<(bool, Vec<u8>)> =
+            [(false, b"name".to_vec())].into_iter().collect();
+        let named = format!("@perry_atom_637764 = global {STRING}");
+        let census = census_of(&[&named, &format!("@wk = private global {WELL_KNOWN}")]);
+        assert!(census.named.contains(&b"cwd".to_vec()));
+        assert_eq!(census.unnamed_strings, 0);
+        assert!(census.places_every_atom(&keys));
+
+        let census = census_of(&[&named, &format!("@sentinel = private global {NULL_STRING}")]);
+        assert_eq!(census.unnamed_strings, 0, "a string-kind record naming no string");
+        assert!(census.places_every_atom(&keys));
+
+        let census = census_of(&[&named, &format!("@anon = private global {STRING}")]);
+        assert_eq!(census.unnamed_strings, 1, "an unnamed string record");
+        assert!(!census.places_every_atom(&keys));
+
+        let census = census_of(&[&named, &format!("@other = internal global {STRING}")]);
+        assert_eq!(census.unnamed_strings, 1, "a string record named otherwise");
+        assert!(!census.places_every_atom(&keys));
+
+        let coloured = format!("@perry_colour_atom_6e616d65 = global {STRING}");
+        let census = census_of(&[&named, &coloured]);
+        assert!(census.places_every_atom(&keys), "a key's colour record");
+        let stray = format!("@perry_colour_atom_6f74686572 = global {STRING}");
+        let census = census_of(&[&named, &stray]);
+        assert!(!census.places_every_atom(&keys), "a colour record of no key");
     }
 
     /// SEEDEXT1: the slot array is laid out only for the one entry layout

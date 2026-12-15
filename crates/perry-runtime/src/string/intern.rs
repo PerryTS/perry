@@ -81,7 +81,7 @@ struct ProbeView {
 }
 
 /// Where an [`AtomTable`]'s slots live. `Image`: the program's driver-laid
-/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV3::slots`),
+/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV4::slots`),
 /// claimed by the first agent at birth (`intern_birth.rs`); `Heap`: a
 /// Rust-heap buffer. Both are the same weak table: inserts write a slot in
 /// place, the full's metadata rewrite and prune visit every slot of either,
@@ -124,6 +124,12 @@ impl Drop for AtomTable {
     fn drop(&mut self) {
         crate::object::shapes::retract_agent_atoms(self.probe_addr());
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: how many probing seeds (`seed_if_absent`) this thread ran.
+    pub(super) static SEED_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl AtomTable {
@@ -293,6 +299,8 @@ impl AtomTable {
     /// Reuse the miss's vacant slot instead of repeating the hash probe.
     /// Growth invalidates that slot and uses the ordinary insertion path.
     unsafe fn seed_if_absent(&mut self, bytes: &[u8], hash: u64, atom: *const StringHeader) {
+        #[cfg(test)]
+        SEED_PROBES.with(|probes| probes.set(probes.get() + 1));
         let Err(vacant) = self.probe_from(atom as usize, bytes, hash) else {
             return;
         };
@@ -1206,7 +1214,9 @@ pub(crate) unsafe fn atom_colour(key: *const StringHeader) -> Option<(u32, u32)>
 
 /// Give this agent's atom of `bytes` colour `(bit, slot)`; returns that atom.
 /// A colour that does not fit (`bit >= 127`, `slot >= 256`) stays unset, so
-/// those keys never enter a mask.
+/// those keys never enter a mask. One caller: the per-atom loop of
+/// `layout_probe::seed_colours`.
+#[inline]
 pub(crate) unsafe fn set_atom_colour(
     bytes: &[u8],
     hash: u64,

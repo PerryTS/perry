@@ -380,9 +380,31 @@ impl EdgeIndex {
         }
     }
 
-    /// Keep the buckets `keep` accepts (it may rewrite their head); the
-    /// survivors are re-placed in the same storage.
+    /// Keep the buckets `keep` accepts (it may rewrite their head), in slot
+    /// order. A kept bucket keeps its slot and its head is written only when
+    /// it changes; when a bucket was dropped the survivors are re-placed in
+    /// the same storage (an open-addressed probe chain cannot keep a hole).
+    /// STATICRO1 band guard: a collection that drops nothing leaves an
+    /// adopted band's edge table bytes as they were.
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&(u32, u64), &mut u32) -> bool) {
+        let mut dropped = false;
+        for i in 0..self.slots.len() {
+            let slot = self.slots[i];
+            if slot.head == NO_NODE {
+                continue;
+            }
+            let mut head = slot.head;
+            if !keep(&(slot.parent, slot.edge_hash), &mut head) {
+                head = NO_NODE;
+                dropped = true;
+            }
+            if head != slot.head {
+                self.slots[i].head = head;
+            }
+        }
+        if !dropped {
+            return;
+        }
         let live: Vec<PerryBandEdgeV1> = self
             .slots
             .iter()
@@ -391,12 +413,10 @@ impl EdgeIndex {
             .collect();
         self.slots.fill(PerryBandEdgeV1::EMPTY);
         self.len = 0;
-        for mut slot in live {
-            if keep(&(slot.parent, slot.edge_hash), &mut slot.head) {
-                let i = self.vacant_for((slot.parent, slot.edge_hash));
-                self.slots[i] = slot;
-                self.len += 1;
-            }
+        for slot in live {
+            let i = self.vacant_for((slot.parent, slot.edge_hash));
+            self.slots[i] = slot;
+            self.len += 1;
         }
     }
 
@@ -457,7 +477,7 @@ impl CanonicalTable {
             return false;
         }
         let n = band.node_count as usize;
-        if n != rows + 1
+        if n != rows + 1 + band.desc_nodes as usize
             || n >= NODE_ID_LIMIT as usize
             || band.nodes.is_null()
             || band.edges.is_null()
@@ -668,3 +688,7 @@ pub(crate) fn edge_index_stats() -> (usize, usize, usize) {
 pub(crate) fn node_addrs() -> Vec<usize> {
     with_table_or(Vec::new(), |t| t.nodes.iter().map(|n| n.addr).collect())
 }
+
+#[cfg(all(test, unix))]
+#[path = "band_guard_tests.rs"]
+mod band_guard_tests;

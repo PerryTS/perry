@@ -56,9 +56,35 @@ pub(super) fn validate_explicit_target(target: Option<&str>) -> Result<()> {
     )
 }
 
+/// `--brotli` writes `.br` copies of a web-runtime page and nothing else.
+pub(super) fn validate_brotli(brotli: bool, target: Option<&str>) -> Result<()> {
+    match target {
+        _ if !brotli => Ok(()),
+        Some(WEB_RUNTIME) => Ok(()),
+        other => bail!(
+            "--brotli only applies to --target {WEB_RUNTIME}, but --target is '{}'. \
+             Drop --brotli, or build a web-runtime page.",
+            other.unwrap_or("the host default")
+        ),
+    }
+}
+
 #[cfg(test)]
 mod explicit_target_validation_tests {
-    use super::{validate_explicit_target, BACKEND_TARGET_NAME_GROUPS};
+    use super::{validate_brotli, validate_explicit_target, BACKEND_TARGET_NAME_GROUPS};
+
+    #[test]
+    fn brotli_is_only_accepted_for_a_web_runtime_page() {
+        assert!(validate_brotli(false, Some("linux")).is_ok());
+        assert!(validate_brotli(true, Some("web-runtime")).is_ok());
+        for target in [Some("web"), Some("linux"), None] {
+            let err = validate_brotli(true, target).unwrap_err().to_string();
+            assert!(
+                err.contains("--brotli") && err.contains("web-runtime"),
+                "{err}"
+            );
+        }
+    }
 
     // Issue #13717: an unrecognized explicit --target used to fall through to
     // the host triple (e.g. Mach-O arm64 objects for linux-x86_64 misspellings

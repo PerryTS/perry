@@ -326,7 +326,7 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
-/// The exported name of the program's [`PerryAtomImageV3`]: the runtime
+/// The exported name of the program's [`PerryAtomImageV4`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 
@@ -360,8 +360,19 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// ([`ATOM_ENTRY_LAYOUT_SYMBOL`]), the driver sizes the array by it and
 /// records it here (`slot_bytes`, `slot_align`), and birth claims the array
 /// only when that is its own entry's layout.
+///
+/// R-ATOM-PLACED (V4): the driver also places the runtime's own atoms, the
+/// atom spellings the `perry_atoms` records of the link's objects and runtime
+/// archives define beyond the one-character strings and the entries. Each is
+/// a row of `runtime_atoms`: the address of its record (`perry_atom_<hex of
+/// the spelling>`, the definition the linker keeps for that name), whose hash
+/// and image string birth tables; its slot follows the entries' in `slot_of`.
+/// `runtime_complete` says those rows are every string atom record of the
+/// link (the driver saw the whole link and named every record), so birth
+/// walks no atoms section; otherwise birth seeds the section's records after
+/// the rows as before.
 #[repr(C)]
-pub struct PerryAtomImageV3 {
+pub struct PerryAtomImageV4 {
     pub count: u32,
     pub key_records: u32,
     pub verify: u32,
@@ -369,11 +380,26 @@ pub struct PerryAtomImageV3 {
     /// The size and alignment of one row of `slots` (0 when `slots` is null).
     pub slot_bytes: u32,
     pub slot_align: u32,
+    /// Rows of `runtime_atoms`.
+    pub runtime_count: u32,
+    /// 1 when `runtime_atoms` covers every string atom record the link holds.
+    pub runtime_complete: u32,
     pub slots: *mut u8,
-    /// `128 + count` slot indices when `slots` is non-null.
+    /// `128 + count + runtime_count` slot indices when `slots` is non-null.
     pub slot_of: *const u32,
+    /// `runtime_count` addresses of atom records (the runtime's `StaticAtom`).
+    pub runtime_atoms: *const *const u8,
     pub entries: [PerryAtomImageEntryV1; 0],
 }
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<PerryAtomImageV4>() == 56);
+
+/// The null words of a `perry_keys` section beside its key records: the
+/// runtime's one sentinel record (it keeps the section in every link). A
+/// section of `key_records + KEY_SECTION_NULL_WORDS` words holds exactly the
+/// records the driver counted: every one it saw is kept (`used`), and the
+/// sentinel is always there.
+pub const KEY_SECTION_NULL_WORDS: usize = 1;
 
 /// The bytes of one `perry_atoms` record (the runtime's `StaticAtom`, codegen's
 /// `ATOM_TY`) on a 64-bit target: a `perry_atoms` section of a link input
@@ -383,7 +409,7 @@ pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
 /// The exported name of the runtime's atom table entry layout: two `u32`,
 /// the entry's size and alignment (perry-runtime `string/atom_entry.rs`). The
 /// driver reads it from the runtime archive the program links and lays
-/// [`PerryAtomImageV3::slots`] out in it.
+/// [`PerryAtomImageV4::slots`] out in it.
 pub const ATOM_ENTRY_LAYOUT_SYMBOL: &str = "perry_atom_entry_layout";
 
 /// The atom table's first slot for `hash` under `mask` (capacity - 1).
@@ -435,9 +461,9 @@ pub struct PerryAtomImageEntryV1 {
 }
 
 // Immutable program data every agent reads.
-unsafe impl Send for PerryAtomImageV3 {}
-unsafe impl Sync for PerryAtomImageV3 {}
-impl PerryAtomImageV3 {
+unsafe impl Send for PerryAtomImageV4 {}
+unsafe impl Sync for PerryAtomImageV4 {}
+impl PerryAtomImageV4 {
     /// The image of a program without one: no entries, nothing covered.
     pub const EMPTY: Self = Self {
         count: 0,
@@ -446,8 +472,11 @@ impl PerryAtomImageV3 {
         slot_count: 0,
         slot_bytes: 0,
         slot_align: 0,
+        runtime_count: 0,
+        runtime_complete: 0,
         slots: core::ptr::null_mut(),
         slot_of: core::ptr::null(),
+        runtime_atoms: core::ptr::null(),
         entries: [],
     };
 
@@ -455,6 +484,15 @@ impl PerryAtomImageV3 {
     /// `self` is an atom image: `count` entries follow the header.
     pub unsafe fn entries(&self) -> &[PerryAtomImageEntryV1] {
         unsafe { core::slice::from_raw_parts(self.entries.as_ptr(), self.count as usize) }
+    }
+
+    /// # Safety
+    /// `self` is an atom image: `runtime_atoms` holds `runtime_count` rows.
+    pub unsafe fn runtime_atoms(&self) -> &[*const u8] {
+        if self.runtime_atoms.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.runtime_atoms, self.runtime_count as usize) }
     }
 }
 
@@ -524,7 +562,21 @@ pub struct PerrySeedImageV1 {
     /// root publishes it in every agent, so a keys global of no keys holds
     /// it from the link on.
     pub empty_list: *const u8,
+    /// R-STATIC-BAND S3 (R-FAMILY-CELLS): the user addresses of the function
+    /// family records' two info key lists as immutable attributed image
+    /// cells, [`FUNCTION_FAMILY_KEYS`] without and with `prototype`, or null.
+    /// Every agent links them into its trie instead of building them.
+    pub family_lists: [*const u8; 2],
 }
+
+/// R-STATIC-BAND S3: the function family records' info keys in list order,
+/// with their attribute entries: `length` and `name` non-writable and
+/// non-enumerable, a constructing family's `prototype` non-enumerable and
+/// non-configurable. A family list is the first two keys, a constructing
+/// family's all three. The runtime's family keys and the driver's family
+/// cells both read this one table.
+pub const FUNCTION_FAMILY_KEYS: [(&str, u8); 3] =
+    [("length", 0x03), ("name", 0x03), ("prototype", 0x06)];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -577,6 +629,7 @@ impl PerrySeedImageV1 {
         seeds: core::ptr::null(),
         nodes: core::ptr::null(),
         empty_list: core::ptr::null(),
+        family_lists: [core::ptr::null(); 2],
     };
 
     /// # Safety
@@ -602,7 +655,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 2;
+pub const STATIC_BAND_ABI: u64 = 4;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -673,6 +726,72 @@ pub struct PerryStaticBandV1 {
     /// Occupied exact-facts slots (one bucket per distinct key).
     pub facts_len: u32,
     pub facts: *mut PerryBandFactsV1,
+    /// R-STATIC-BAND S3 (R-DESC-ROW): node rows past the seed image's, at
+    /// the end of `nodes` (`node_count` = image nodes + 1 + `desc_nodes`):
+    /// the key lists of the startup descriptors that are band rows. Their
+    /// `addr` is 0 in the data; adoption fills it from the rows' descriptors
+    /// (each node with the image list of the first row through it).
+    pub desc_nodes: u32,
+    /// Descriptor rows at `desc_rows`.
+    pub desc_row_count: u32,
+    pub desc_rows: *const PerryBandDescRowV1,
+    /// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): nonzero when every descriptor
+    /// the startup walk acts on is a descriptor row: each other descriptor
+    /// of the walked section is one the walk leaves unchanged (an uncarried
+    /// word, a module namespace, a runtime layout, a static identity its seed
+    /// publishes). The primary agent that installed every row then skips the
+    /// walk as a whole.
+    pub complete: u32,
+    pub _pad: u32,
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
+/// is compile-time known: its key list is the band node `node`, and the
+/// band nodes `first_new..end_new` are the ones its list added past the
+/// nodes before it (their `addr` is the descriptor's image list). The
+/// descriptor's identity is its section position (run time: one subtract).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryBandDescRowV1 {
+    /// The descriptor (`PerryLayoutDesc`); null when its object is not linked
+    /// (an `extern_weak` reference): the band is then refused.
+    pub desc: *const u8,
+    pub node: u32,
+    pub first_new: u32,
+    pub end_new: u32,
+    pub _pad: u32,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 20);
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): the prototype a startup descriptor whose
+/// identity is its section position links to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionProtoLink {
+    /// `%Object.prototype%`.
+    Default,
+    /// Its class family's class prototype.
+    Class,
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): the one rule for which startup descriptor
+/// installs at its section-position identity, read from its
+/// `PerryLayoutDesc.proto` tag (3 or 0: `%Object.prototype%`, 1: null,
+/// otherwise a prototype family) and whether it is a class family. `None`:
+/// a null link or a prototype family (those draw or allocate their id).
+/// The runtime's walk and band rows install by it; the driver emits a band
+/// row only for a descriptor it accepts.
+pub const fn section_proto_link(tag: usize, class_family: bool) -> Option<SectionProtoLink> {
+    match tag {
+        3 => Some(SectionProtoLink::Default),
+        1 => None,
+        _ if class_family => Some(SectionProtoLink::Class),
+        0 => Some(SectionProtoLink::Default),
+        _ => None,
+    }
 }
 
 // The band is claimed by one agent, once (an atomic swap); every other agent
@@ -695,7 +814,21 @@ impl PerryStaticBandV1 {
         facts_cap: 0,
         facts_len: 0,
         facts: core::ptr::null_mut(),
+        desc_nodes: 0,
+        desc_row_count: 0,
+        desc_rows: core::ptr::null(),
+        complete: 0,
+        _pad: 0,
     };
+
+    /// # Safety
+    /// `self` is a static band: `desc_row_count` rows at `desc_rows`.
+    pub unsafe fn desc_rows(&self) -> &[PerryBandDescRowV1] {
+        if self.desc_rows.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.desc_rows, self.desc_row_count as usize) }
+    }
 }
 
 /// R-STATIC-BAND S1: one canonical trie node row, as the runtime stores it

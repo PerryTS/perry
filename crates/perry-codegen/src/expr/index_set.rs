@@ -608,6 +608,19 @@ fn lower_unguarded(
             // Step 4b / #10741: a planned-bare element store inside a loop
             // region (a dense raw-f64 array, the index and value proven).
 
+            if let Some(result) = super::typed_array_rmw::try_lower_kind(
+                ctx,
+                object,
+                index,
+                value,
+                *element_offset,
+                assignment_strict,
+            )? {
+                if value_discarded {
+                    return Ok(double_literal(0.0));
+                }
+                return Ok(result);
+            }
             if let Some(result) = super::typed_array_rmw::try_lower_guarded_uint32_add(
                 ctx,
                 object,

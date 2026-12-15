@@ -173,6 +173,21 @@ pub(crate) fn js_jsvalue_to_string_impl(
                     crate::symbol::js_symbol_to_string(value) as *mut crate::string::StringHeader
                 };
             }
+            // ToPrimitive(value, string) step 1.b: `[Symbol.toPrimitive]("string")`
+            // first, for a function as for any other object (a function
+            // runs its `toString`/`valueOf` below only when it has none).
+            // A changed result means the user-defined method produced a
+            // string-hint primitive — recurse so strings pass through as-is
+            // and numbers get js_number_to_string. Skipped on the explicit
+            // `x.toString()` path (#6373): a `.toString()` call resolves
+            // `Object.prototype.toString` / an own `toString`, never
+            // `[Symbol.toPrimitive]`.
+            if !skip_to_primitive {
+                let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
+                if primitive.to_bits() != value.to_bits() {
+                    return js_jsvalue_to_string_impl(primitive, reject_symbol);
+                }
+            }
             // #4101: a function/closure stringifies to its source text via
             // Function.prototype.toString — covers `String(fn)` and
             // `` `${fn}` `` rather than "[object Object]".
@@ -199,20 +214,6 @@ pub(crate) fn js_jsvalue_to_string_impl(
                 }
                 let s = crate::node_vm::function_source_for_closure(ptr as usize);
                 return crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
-            }
-            // Consult `[Symbol.toPrimitive]("string")` if the object has a
-            // custom toPrimitive method registered in the symbol side-table.
-            // A changed result means the user-defined method produced a
-            // string-hint primitive — recurse so strings pass through as-is
-            // and numbers get js_number_to_string. Skipped on the explicit
-            // `x.toString()` path (#6373): a `.toString()` call resolves
-            // `Object.prototype.toString` / an own `toString`, never
-            // `[Symbol.toPrimitive]`.
-            if !skip_to_primitive {
-                let primitive = unsafe { crate::symbol::js_to_primitive(value, 2) };
-                if primitive.to_bits() != value.to_bits() {
-                    return js_jsvalue_to_string_impl(primitive, reject_symbol);
-                }
             }
             // A per-evaluation class object is a function: without a
             // `toString` of the program's its text is the class source, as for

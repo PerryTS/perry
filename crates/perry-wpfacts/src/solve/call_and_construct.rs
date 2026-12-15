@@ -74,16 +74,20 @@ impl Model {
         }
         // MATHB1B: the generic-arm call of a namespace pair does not bind
         // the original member: the pair's intrinsic arm is that call
-        // (`Gen::namespace_pair`).
+        // (`Gen::namespace_pair`). Interpreted code replaces no namespace
+        // member (R-INTERP-NS, owner 2026-12-13; the runtime refuses it); a
+        // host object's (`console`, CWN Q2; the stdio streams) it may patch.
         if let Some((ns, key)) = self.ns_pair_of(call) {
             if let TokKind::BuiltinFn(Native::Member { identity, .. }) = self.toks[t as usize] {
                 if identity.rsplit_once('.').is_some_and(|(n, k)| {
                     crate::builtins::ns_by_name(n) == Some(ns) && k == self.atoms[key as usize]
                 }) {
-                    if self.interp_reachable() {
-                        crate::builtins::interp_replaced_pair_call(self, call);
-                    } else if self.interp_linked {
-                        self.ns_pair_replay.push(call);
+                    if crate::derive::callee::interp_patchable_host(ns, &self.atoms[key as usize]) {
+                        if self.interp_reachable() {
+                            crate::builtins::interp_replaced_pair_call(self, call);
+                        } else if self.interp_linked {
+                            self.ns_pair_replay.push(call);
+                        }
                     }
                     return;
                 }
@@ -637,7 +641,16 @@ impl Model {
             let p = self.funcs[f].params[i];
             match caps[i] {
                 Some(env) => self.edge(env, p),
-                None => self.add_prim(p, prim::UNDEF),
+                None => {
+                    self.add_prim(p, prim::UNDEF);
+                    // R-UNSTATED: a call a builtin model makes itself
+                    // (`chain_root`) states no runtime arity: a parameter
+                    // past its arguments holds what the runtime may pass.
+                    if self.chain_root.contains_key(&call) {
+                        self.add_top(p, |_| "parameter past a model-made call".into());
+                        self.add_prim(p, prim::ALL);
+                    }
+                }
             }
         }
         let nspread = self.calls[c].spread.len();

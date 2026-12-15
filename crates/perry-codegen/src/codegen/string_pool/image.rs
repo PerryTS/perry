@@ -100,7 +100,7 @@ pub(super) fn emit(llmod: &mut LlModule, entry: &StringEntry) -> String {
 
 /// The longest spelling the runtime keeps in its atom table
 /// (perry-runtime `string::INTERN_MAX_BYTE_LEN`).
-const KEY_MAX_BYTE_LEN: usize = 64;
+pub(crate) const KEY_MAX_BYTE_LEN: usize = 64;
 /// perry-runtime `string::STRING_FLAG_HAS_LONE_SURROGATES`.
 const HAS_LONE_SURROGATES: u32 = 1;
 

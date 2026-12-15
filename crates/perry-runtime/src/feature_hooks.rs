@@ -189,6 +189,7 @@ pub extern "C" fn js_runtime_install_compiled() {
     js_runtime_install_date();
     js_runtime_install_perf_hooks();
     js_runtime_install_os();
+    js_runtime_install_process_stdio();
     crate::wasi_hook_slots::install();
     js_runtime_install_messaging();
     js_runtime_install_event_target();
@@ -294,7 +295,7 @@ pub(crate) static NODE_TEST_ROOT_SCANNER: Hook<crate::gc::MutableRootScanner> = 
 pub extern "C" fn js_runtime_install_node_api_host() {
     js_runtime_install_bigint();
     js_runtime_install_turnloop();
-    js_runtime_install_os();
+    js_runtime_install_process_stdio();
     perry_install_once!({
         crate::node_api_host::install();
     });
@@ -640,6 +641,14 @@ pub extern "C" fn js_runtime_install_perf_hooks() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_runtime_install_os() {
     crate::os_hook_slots::install();
+}
+
+/// K-B1 R-STDIO-VALUE-REACH: the stdio stream objects, for a program that
+/// can hold one as a value (`os_hook_slots::install_stdio`).
+#[unsafe(no_mangle)]
+pub extern "C" fn js_runtime_install_process_stdio() {
+    js_runtime_install_os();
+    crate::os_hook_slots::install_stdio();
 }
 
 #[unsafe(no_mangle)]

@@ -98,6 +98,7 @@ pub fn run_with_parse_cache(
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
+    explicit_target::validate_brotli(args.brotli, args.target.as_deref())?;
     if args.target.as_deref() == Some(explicit_target::WEB_RUNTIME) {
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
@@ -777,6 +778,7 @@ fn compile_target(
         program_layout_ordinals,
         class_final_shapes,
         program_class_shape_ids,
+        desc_rows,
     } = static_shapes::assign(
         &ctx,
         &module_pool,
@@ -1003,6 +1005,7 @@ fn compile_target(
         program_layout_ordinals,
         program_layouts,
         program_static_seeds,
+        desc_rows,
         project_root,
         reach_report,
         cteval,

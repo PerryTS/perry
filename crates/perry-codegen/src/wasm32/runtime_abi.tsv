@@ -3042,7 +3042,6 @@ js_path_format	ptr	f64
 js_path_is_absolute	i32s	ptr
 js_path_join_values	ptr	ptr,i32u
 js_path_matches_glob	i32s	ptr,ptr
-js_path_matches_glob_value	i32s	f64,f64
 js_path_normalize	ptr	ptr
 js_path_parse	ptr	ptr
 js_path_relative	ptr	ptr,ptr
@@ -3061,7 +3060,6 @@ js_path_win32_format	ptr	f64
 js_path_win32_is_absolute	i32s	ptr
 js_path_win32_join_values	ptr	ptr,i32u
 js_path_win32_matches_glob	i32s	ptr,ptr
-js_path_win32_matches_glob_value	i32s	f64,f64
 js_path_win32_normalize	ptr	ptr
 js_path_win32_parse	ptr	ptr
 js_path_win32_relative	ptr	ptr,ptr
@@ -3423,6 +3421,7 @@ js_process_stdout_on_discard	f64	ptr,i64
 js_process_stdout_rows	f64	
 js_process_stdout_write_call	f64	f64,ptr,usize,ptr
 js_process_stdout_write_callee	f64	
+js_process_stdout_write_unborn	f64	ptr,usize
 js_process_stop_profiler_idle_notifier	f64	
 js_process_thread_cpu_usage	f64	f64
 js_process_tick_callback	f64	
@@ -3834,6 +3833,7 @@ js_runtime_install_node_api_host	void
 js_runtime_install_os	void	
 js_runtime_install_perf_hooks	void	
 js_runtime_install_proc_ipc	void	
+js_runtime_install_process_stdio	void	
 js_runtime_install_promise_api	void	
 js_runtime_install_proxy	void	
 js_runtime_install_regex_engine	void	
@@ -5539,13 +5539,13 @@ perry_ios_get_connected_scene	i64
 perry_is_running_microtasks_v1	bool	
 perry_key_content_hash	i64	ptr
 perry_layout_index_probe	i32s	ptr,ptr
-perry_life_birth	void	i64,i64,i64
-perry_life_catch	void	i64
+perry_life_birth	void	i64,i64,i64,usize
+perry_life_catch	void	i64,usize
 perry_life_depth	i64	
-perry_life_enter	void	i64
-perry_life_iter	void	i64
-perry_life_loop	void	i64
-perry_life_return	void	
+perry_life_enter	void	i64,usize
+perry_life_iter	void	i64,usize
+perry_life_loop	void	i64,usize
+perry_life_return	void	usize
 perry_life_turn	void	
 perry_macos_bundle_chdir	void	
 perry_media_create_player	i64	i64

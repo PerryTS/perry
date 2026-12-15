@@ -20,7 +20,7 @@ export const program = name => fileURLToPath(new URL("programs/" + name, import.
 export const example = name => join(repo, "docs/examples/ui", name);
 
 // The compiler runs from a temp directory, where relative overrides would miss.
-const compiler = resolve(process.env.PERRY_BIN || join(repo, "target/release/perry"));
+export const compiler = resolve(process.env.PERRY_BIN || join(repo, "target/release/perry"));
 if (process.env.PERRY_RUNTIME_DIR) {
     process.env.PERRY_RUNTIME_DIR = resolve(process.env.PERRY_RUNTIME_DIR);
 }

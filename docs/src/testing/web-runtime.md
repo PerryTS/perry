@@ -69,7 +69,7 @@ fetch nothing but its own bundle.
 
 | File | What it covers |
 | --- | --- |
-| `bundle.test.mjs` | emitted files, recompile, Node and Wasmtime hosts, event loop handoff, timers and exit status |
+| `bundle.test.mjs` | emitted files, the `--brotli` copies, recompile, Node and Wasmtime hosts, event loop handoff, timers and exit status |
 | `dom-seam.test.mjs` | the DOM imports with a hand-written guest; needs no compiler |
 | `page.test.mjs` | what the page provides: `fetch`, time zone and locale, devtools output, `localStorage`, `perry/system` |
 | `counter.test.mjs`, `layout.test.mjs`, `styles.test.mjs` | guest callbacks, stacks and spacers, computed styles of documented examples |

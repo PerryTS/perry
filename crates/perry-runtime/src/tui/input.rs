@@ -145,6 +145,11 @@ mod termios_impl {
 // Public entry points
 // ---------------------------------------------------------------------------
 
+/// Queues bytes as if the reader thread had read them.
+pub(super) fn push_pending(bytes: &[u8]) {
+    PENDING_BYTES.lock().unwrap().extend_from_slice(bytes);
+}
+
 /// Enable raw mode + spawn the reader thread (idempotent). Called from
 /// the render-loop entry.
 #[cfg(unix)]

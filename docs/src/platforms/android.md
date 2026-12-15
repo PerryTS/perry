@@ -96,6 +96,35 @@ For full control, provide custom drawable and theme XML files:
 
 See [Project Configuration](../getting-started/project-config.md#splash) for the full config reference.
 
+## Manifest Features from Native Libraries
+
+A package with a `perry.nativeLibrary` block can ask for `<uses-feature>` lines in the app's
+`AndroidManifest.xml`, under `targets.android.uses_features`. For example, a GPU engine that
+needs Vulkan 1.1 declares:
+
+```json
+"perry": {
+  "nativeLibrary": {
+    "targets": {
+      "android": {
+        "uses_features": [
+          { "name": "android.hardware.vulkan.version", "version": "0x00401000", "required": true },
+          { "name": "android.hardware.vulkan.level", "version": "0", "required": true }
+        ]
+      }
+    }
+  }
+}
+```
+
+`perry run android` adds each line before `<application>`. The store then does not offer the
+app to devices without the feature.
+
+- `version` is optional, and `required` defaults to `true`.
+- A name the manifest already declares is left alone, so the app's own line wins.
+- An entry whose name is not letters, digits, `.` and `_`, or whose version is not decimal digits
+  or `0x` hex, is skipped with a warning.
+
 ## Differences from Desktop
 
 - **Touch-only**: No hover events, no right-click context menus

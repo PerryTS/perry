@@ -55,6 +55,10 @@ deletes from `start` to the end.
 
 ## The page on `--target web-runtime`
 
+`--brotli` writes a Brotli copy beside each file of the page; see
+[precompressed output](../cli/flags.md#precompressed-output) for its cost and the
+headers a static host must send.
+
 In a browser, `perry-host.js` answers from the page:
 
 - `fetch` is the page's `fetch`, so CORS, cookies, TLS and forbidden headers are
