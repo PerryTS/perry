@@ -13448,9 +13448,7 @@ object	node:vm.default	constants	node:vm.constants
 object	node:wasi	default	node:wasi.default
 object	node:worker_threads	default	node:worker_threads.default
 object	node:worker_threads	locks	node:worker_threads.locks
-object	node:worker_threads	resourceLimits	node:worker_threads.resourceLimits
 object	node:worker_threads.default	locks	node:worker_threads.locks
-object	node:worker_threads.default	resourceLimits	node:worker_threads.default.resourceLimits
 object	node:zlib	codes	node:zlib.codes
 object	node:zlib	constants	node:zlib.constants
 object	node:zlib	default	node:zlib.default
