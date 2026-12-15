@@ -95,6 +95,19 @@ fn refresh_param(
     let done = ctx.new_block("bytes.hoist.done");
     let miss_l = ctx.block_label(miss);
     let done_l = ctx.block_label(done);
+    let data_view = crate::lower_call::dataview_intrinsic::is_data_view_proof(&access.brands);
+    // A DataView proof also holds only while `%DataView.prototype%` carries
+    // no shadow bit. Only the runtime sets it (`object::shadow`; compiled
+    // code writes layout words only on births and literal-family states), so
+    // a clean proof stays pristine until a call dirties it: the accessors
+    // test the prototype once per refresh, not once per access.
+    let pristine = data_view.then(|| {
+        let word = crate::expr::agent_ptr::emit_intrinsic_shadow_word(
+            ctx,
+            crate::runtime_abi::INTRINSIC_DATA_VIEW_PROTO,
+        );
+        crate::proto_constants::emit_word_unshadowed(ctx.block(), &word)
+    });
     ctx.block().store(DOUBLE, boxed, &access.receiver_root_slot);
     let resolved = resolve(ctx, boxed, &access.brands, &miss_l);
     // Writes need no per-store frozen test while the proof is clean: freezing
@@ -103,8 +116,9 @@ fn refresh_param(
     let frozen = ctx.block().and(I64, &own, &(1u64 << 16).to_string());
     let writable = ctx.block().icmp_eq(I64, &frozen, "0");
     // A DataView proof admits only a view that links its owner directly (no
-    // bag): its accessors then skip the per-access bag test.
-    let writable = if crate::lower_call::dataview_intrinsic::is_data_view_proof(&access.brands) {
+    // bag) under a pristine prototype: its accessors then skip both
+    // per-access tests.
+    let writable = if let Some(pristine) = pristine {
         let link_addr = ctx.block().add(
             I64,
             &resolved.raw,
@@ -113,6 +127,7 @@ fn refresh_param(
         let link_ptr = ctx.block().inttoptr(I64, &link_addr);
         let link = ctx.block().load(I64, &link_ptr);
         let unbagged = ctx.block().icmp_eq(I64, &link, &resolved.owner);
+        let unbagged = ctx.block().and(I1, &unbagged, &pristine);
         ctx.block().and(I1, &writable, &unbagged)
     } else {
         writable

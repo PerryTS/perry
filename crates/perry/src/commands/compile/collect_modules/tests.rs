@@ -1357,6 +1357,7 @@ fn generated_native_namespaces_compile_without_package_opt_ins() {
         let entry = dir.path().join("main.ts");
         let cache = dir.path().join("node_modules/.cache/perry");
         std::fs::create_dir_all(&cache).unwrap();
+        let cache = cache.canonicalize().unwrap();
         std::fs::write(&entry, source).unwrap();
         let ctx = collect_with_package_policy(&cache, &entry, &[], &[]).unwrap();
         assert!(ctx.js_runtime_importers.is_empty(), "{:?}", ctx.js_runtime_importers);

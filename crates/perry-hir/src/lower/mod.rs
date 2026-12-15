@@ -177,7 +177,7 @@ pub mod class_tdz;
 mod lower_module_fn;
 mod module_assigned_bindings;
 mod module_strict;
-mod module_tdz;
+pub mod module_tdz;
 pub use lower_module_fn::{
     lower_module, lower_module_full, lower_module_full_with_browser_context,
     lower_module_full_with_platform_globals, lower_module_with_class_id,

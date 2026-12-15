@@ -3,12 +3,12 @@
 //! proxies, cookies, decompression and CORS.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use perry_runtime::web_host::{self, put, take, take_string};
 use turnloop_http::client::RedirectMode;
 
-use super::{ClientError, Outcome, RequestSpec, ResponseOut, Sink};
+use super::{port_policy, tlc, ClientError, Declined, Outcome, RequestSpec, ResponseOut, Sink};
 
 struct Request {
     sink: Sink,
@@ -18,6 +18,19 @@ struct Request {
 thread_local! {
     static REQUESTS: RefCell<HashMap<u32, Request>> = RefCell::new(HashMap::new());
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Refuse an http(s) request Node refuses to build. A relative URL and every other
+/// scheme are the host's to resolve.
+pub(super) fn check(spec: &RequestSpec) -> Result<(), Declined> {
+    match url::Url::parse(&spec.url) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => {
+            tlc::Request::new(&spec.url, &spec.method)
+                .and_then(|request| port_policy::check(&request.url))
+                .map_err(Declined::Unsupported)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Hand `spec` to the page. `false`: there is no page to take it.
@@ -104,12 +117,42 @@ fn deliver(event: &[u8]) {
             }
         }
         2 => (sink.on_done)(sink.ctx, Outcome::Ok(Box::new(empty_response()))),
-        _ => {
-            let message = String::from_utf8_lossy(data).into_owned();
-            let error = ClientError::new("ERR_WEB_FETCH", message);
-            (sink.on_done)(sink.ctx, Outcome::Err(error));
-        }
+        _ => (sink.on_done)(sink.ctx, Outcome::Err(failure(data))),
     }
+}
+
+/// A leading byte says whether the host saw a Node `cause`; then the system
+/// error's code and syscall, empty where the host names none, then the message.
+/// Node's own causes that carry no code (a refused redirect) keep an empty code;
+/// a browser, which never names one, gets `ERR_WEB_FETCH`.
+fn failure(data: &[u8]) -> ClientError {
+    let (&node_cause, mut data) = data.split_first().unwrap_or((&0, data));
+    let code = take_string(&mut data).filter(|code| !code.is_empty());
+    let syscall = take_string(&mut data).filter(|syscall| !syscall.is_empty());
+    let absent = if node_cause == 0 { "ERR_WEB_FETCH" } else { "" };
+    let mut error = ClientError::new(
+        code.map_or(absent, |code| intern(&code)),
+        String::from_utf8_lossy(data),
+    );
+    error.syscall = syscall.map(|syscall| intern(&syscall));
+    error
+}
+
+/// A name the host reported, kept as the `&'static str` an error carries. The
+/// host's codes are a small fixed set, so each is leaked once.
+fn intern(name: &str) -> &'static str {
+    thread_local! {
+        static NAMES: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
+    }
+    NAMES.with(|names| {
+        let mut names = names.borrow_mut();
+        if let Some(known) = names.get(name) {
+            return *known;
+        }
+        let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
+        names.insert(leaked);
+        leaked
+    })
 }
 
 fn empty_response() -> ResponseOut {

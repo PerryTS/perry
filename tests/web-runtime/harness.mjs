@@ -75,14 +75,16 @@ export function eachEngine(body) {
                 for (const server of servers) server.close();
             });
 
-            /** A page in a fresh context that fails the test on any uncaught page error. */
-            async function newPage(t, options) {
+            /** A page in a fresh context that fails the test on any uncaught page error not matching `tolerate`. */
+            async function newPage(t, options, tolerate) {
                 const context = await browser.newContext({ serviceWorkers: "block", ...options });
                 contexts.push(context);
                 const page = await context.newPage();
                 page.setDefaultTimeout(10000);
                 const errors = [];
-                page.on("pageerror", error => errors.push(error.message));
+                page.on("pageerror", error => {
+                    if (!tolerate?.test(error.message)) errors.push(error.message);
+                });
                 // What the program wrote to devtools, as a terminal would show it.
                 const lines = [];
                 page.on("console", message => {
@@ -97,11 +99,11 @@ export function eachEngine(body) {
             }
 
             /** Serves `dir` and returns `{ page, requested }` before or after navigating. */
-            async function open(t, dir, { csp, init, context, routes = {} } = {}) {
+            async function open(t, dir, { csp, init, context, tolerate, routes = {} } = {}) {
                 const server = await serve(dir, csp);
                 servers.push(server);
                 const origin = "http://127.0.0.1:" + server.address().port;
-                const page = await newPage(t, context);
+                const page = await newPage(t, context, tolerate);
                 const requested = [];
                 // Nothing but the bundle itself may be fetched.
                 await page.route("**/*", route => {

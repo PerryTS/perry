@@ -98,8 +98,11 @@ pub(crate) fn poll_stdin() {
 /// `node:dgram` socket (`dgram_reactor::interest`), the preview 1 signal stream
 /// and fd 0 while the program reads stdin. Preview 1 polls with
 /// `poll_oneoff`, preview 2 with libc `poll()` over the sockets' pollables.
-/// Returns false, having slept nothing, when there is nothing to wait on or the
-/// poll failed; the caller then uses its ordinary timed sleep.
+/// With no descriptor the poll carries only its clock. That wait, unlike a
+/// plain sleep, subscribes with nonzero precision, which is how the host knows
+/// the event loop (and not `Bun.sleepSync`) may be woken by a response. Returns
+/// false, having slept nothing, when the poll failed; the caller then uses its
+/// ordinary timed sleep.
 pub(crate) fn park(budget: Duration) -> bool {
     let stdin = crate::os::wasi_stdin_wanted();
     let mut fds = Vec::new();
@@ -128,9 +131,6 @@ pub(crate) fn park(budget: Duration) -> bool {
     if stdin {
         fds.push(STDIN_FD);
         kinds.push(READ);
-    }
-    if fds.is_empty() {
-        return false;
     }
     let mut ready = vec![0u8; fds.len()];
     let timeout = budget.as_nanos().min(u64::MAX as u128) as u64;
