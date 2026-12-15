@@ -50,7 +50,7 @@ use perry_hir::Expr;
 
 use crate::expr::{
     emit_root_nanbox_store_on_block, lower_js_args_array, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_to_i64, FnCtx,
+    nanbox_string_result, unbox_to_i64, FnCtx,
 };
 use crate::nanbox::{double_literal, TAG_UNDEFINED};
 use crate::rooting;
@@ -262,7 +262,7 @@ pub(crate) fn lower_array_method(
                     "js_array_join_value",
                     &[(I64, &recv_handle), (DOUBLE, &sep_box)],
                 );
-                Ok(nanbox_string_inline(blk, &result_handle))
+                Ok(nanbox_string_result(blk, &result_handle))
             }
             "some" | "every" => {
                 // An explicit `thisArg` (2nd argument) must bind the callback's

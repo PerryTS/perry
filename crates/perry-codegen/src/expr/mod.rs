@@ -223,7 +223,7 @@ pub(crate) use logical_collections::{
 };
 pub(crate) use nanbox_inline::{
     i32_bool_to_nanbox, i32_to_nanbox, nanbox_bigint_inline, nanbox_pointer_inline,
-    nanbox_pointer_inline_pub, nanbox_string_inline,
+    nanbox_pointer_inline_pub, nanbox_string_inline, nanbox_string_result,
 };
 pub(crate) use native_record::{array_kind_fact, effect_fact, raw_f64_layout_fact};
 pub(crate) use object_literal::lower_object_literal;

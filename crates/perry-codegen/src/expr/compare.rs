@@ -277,7 +277,17 @@ pub(crate) fn lower_string_literal_strict_eq_with_others(
     let n = bytes.len();
 
     let bits = ctx.block().bitcast_double_to_i64(val);
-    let lit_bits = ctx.block().bitcast_double_to_i64(lit_box);
+    // The identity and atom tests below are against the pooled heap string
+    // (the property atom of this spelling). A short ASCII literal's value is
+    // its inline string, which the SSO arm tests, so take the pool handle.
+    let lit_box = if sso_immediate(&bytes).is_some() && lit.is_ascii() {
+        let idx = ctx.strings.intern(lit);
+        let handle_global = format!("@{}", ctx.strings.entry(idx).handle_global);
+        ctx.block().load(crate::types::DOUBLE, &handle_global)
+    } else {
+        lit_box.to_string()
+    };
+    let lit_bits = ctx.block().bitcast_double_to_i64(&lit_box);
 
     // Blocks, in the order control flows through them. Only the ones this
     // literal's length needs are created — an empty block would have no
@@ -1327,7 +1337,33 @@ fn lower_string_strict_eq_inline(
         .block()
         .icmp_eq(I64, &r_tag, crate::nanbox::SHORT_STRING_TAG_TOP16_I64);
     let both_sso = ctx.block().and(I1, &l_sso, &r_sso);
-    ctx.block().cond_br(&both_sso, &false_l, &boxed_l);
+    let mixed_idx = ctx.new_block("streq.mixed");
+    let mixed_len_idx = ctx.new_block("streq.mixed.len");
+    let mixed_l = ctx.block_label(mixed_idx);
+    let mixed_len_l = ctx.block_label(mixed_len_idx);
+    ctx.block().cond_br(&both_sso, &false_l, &mixed_l);
+
+    // An inline string against a heap string: an inline string holds at most
+    // five bytes, so a longer heap string is a different string. Shorter heap
+    // strings (and every non-string) keep the content call.
+    ctx.current_block = mixed_idx;
+    let sso_heap = ctx.block().and(I1, &l_sso, &r_heap);
+    let heap_sso = ctx.block().and(I1, &l_heap, &r_sso);
+    let mixed = ctx.block().or(I1, &sso_heap, &heap_sso);
+    let heap_bits = ctx.block().select(I1, &l_heap, I64, &l_bits, &r_bits);
+    let heap_ptr = ctx.block().and(I64, &heap_bits, POINTER_MASK_I64);
+    let heap_valid = ctx.block().icmp_ugt(I64, &heap_ptr, "4095");
+    let mixed_valid = ctx.block().and(I1, &mixed, &heap_valid);
+    ctx.block().cond_br(&mixed_valid, &mixed_len_l, &boxed_l);
+
+    ctx.current_block = mixed_len_idx;
+    let hp = ctx.block().inttoptr(I64, &heap_ptr);
+    let hlenp = ctx
+        .block()
+        .gep_inbounds(I8, &hp, &[(I64, STRING_HEADER_BYTE_LEN_OFFSET)]);
+    let hlen = ctx.block().load(I32, &hlenp);
+    let longer = ctx.block().icmp_ugt(I32, &hlen, "5");
+    ctx.block().cond_br(&longer, &false_l, &boxed_l);
 
     ctx.current_block = boxed_idx;
     let boxed_res = if legacy_unified {
