@@ -445,8 +445,8 @@ pub(crate) fn typed_array_set_element(cell: TypedArrayCell, index: i64, value: f
 enum SetSource {
     /// Numeric source already read into f64 element values (Buffer).
     Buffered(Vec<f64>),
-    /// Primitive string source: one single-character string per element.
-    Chars(Vec<char>),
+    /// Primitive string source: one single-unit string per element.
+    CodeUnits(Vec<u16>),
     /// Another typed array: coercion-free, copied by [`copy_typed_array`].
     TypedArray(*const TypedArrayHeader),
     /// Plain JS `Array` source — read+coerce each slot lazily.
@@ -478,19 +478,11 @@ unsafe fn classify_set_source(source_value: f64, dst_kind: u8) -> Option<SetSour
     // single-char strings (length 3, "5"/"6"/"7"), each coerced per kind —
     // `ta.set("567")` writes 5, 6, 7 (test262 set/array-arg-primitive-toobject).
     if v.is_any_string() {
-        let mut scratch = [0u8; crate::value::SHORT_STRING_MAX_LEN];
-        if let Some((data, len)) = crate::string::str_bytes_from_jsvalue(source_value, &mut scratch)
-        {
-            if data.is_null() || len == 0 {
-                return Some(SetSource::Empty);
-            }
-            let bytes = std::slice::from_raw_parts(data, len as usize);
-            let Ok(s) = std::str::from_utf8(bytes) else {
-                return Some(SetSource::Empty);
-            };
-            return Some(SetSource::Chars(s.chars().collect()));
-        }
-        return Some(SetSource::Empty);
+        let units = crate::string::with_string_value_bytes(
+            source_value,
+            crate::punycode::decode_wtf8_to_utf16_units,
+        );
+        return Some(SetSource::CodeUnits(units.unwrap_or_default()));
     }
     let bits = source_value.to_bits();
     let top16 = bits >> 48;
@@ -741,7 +733,7 @@ pub extern "C" fn js_typed_array_set_from(
         let target_len = crate::typedarray::element_length(ta) as f64;
         let src_len = match &source {
             SetSource::Buffered(v) => v.len(),
-            SetSource::Chars(v) => v.len(),
+            SetSource::CodeUnits(v) => v.len(),
             SetSource::TypedArray(src) => crate::typedarray::element_length(*src) as usize,
             SetSource::Array(_, n) | SetSource::ArrayLike(_, n) => *n,
             SetSource::Empty => 0,
@@ -772,11 +764,9 @@ pub extern "C" fn js_typed_array_set_from(
             // per element so a throwing element coercion leaves earlier elements
             // written ("values are set until exception").
             SetSource::TypedArray(src) => copy_typed_array(ta, base, src, src_len),
-            SetSource::Chars(chars) => {
-                for (k, ch) in chars.into_iter().enumerate() {
-                    let mut buf = [0u8; 4];
-                    let cs = ch.encode_utf8(&mut buf);
-                    let hdr = crate::string::js_string_from_bytes(cs.as_ptr(), cs.len() as u32);
+            SetSource::CodeUnits(units) => {
+                for (k, unit) in units.into_iter().enumerate() {
+                    let hdr = crate::string::string_from_code_unit(unit);
                     convert_and_store(base + k, crate::value::js_nanbox_string(hdr as i64));
                 }
             }
