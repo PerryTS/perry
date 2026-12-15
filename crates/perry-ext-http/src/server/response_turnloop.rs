@@ -151,6 +151,20 @@ pub(crate) fn alloc_http1_server_response_for_turnloop(
 fn birth_on_route(socket: f64, route: Option<ResponseRoute>, req: f64) -> f64 {
     let scope = perry_ffi::TransientRootScope::enter();
     let socket = scope.root_nanbox(socket);
+    if let Some((crate::server::turnloop_route::ResponseConnection::Socket { .. }, seq)) = route {
+        let req = scope.root_nanbox(req);
+        let handle = crate::server::response_lean::birth(socket.get(), seq, req.get());
+        if handle != 0 {
+            return crate::server::request::handle_to_pointer_f64(handle);
+        }
+        return birth_native(socket.get(), route, req.get());
+    }
+    birth_native(socket.get(), route, req)
+}
+
+fn birth_native(socket: f64, route: Option<ResponseRoute>, req: f64) -> f64 {
+    let scope = perry_ffi::TransientRootScope::enter();
+    let socket = scope.root_nanbox(socket);
     // The request is the response's own `req` field (node's), read back by
     // [`req_handle_of`]: an object address the collector moves is never
     // kept in the native state.
@@ -313,6 +327,9 @@ fn taken_over_response(server_handle: i64, req: f64, response: f64) -> f64 {
 /// True when a response's connection died under it (client disconnect /
 /// server close): the connection handle is gone.
 pub(crate) fn stream_receiver_gone(handle: i64) -> bool {
+    if let Some(gone) = crate::server::response_lean::receiver_gone(handle) {
+        return gone;
+    }
     let Some(sr) = response_state(handle) else {
         return false;
     };

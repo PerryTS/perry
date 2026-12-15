@@ -416,7 +416,12 @@ fn native_receiver(receiver: f64) -> Option<f64> {
     }
     let obj = crate::object::field_get_set::runtime_read_site::object_receiver(receiver)?;
     // SAFETY: a live ordinary object.
-    unsafe { crate::native_payload::payload_cell_of_object(obj) }.map(|_| receiver)
+    let attached = unsafe { crate::native_payload::payload_cell_of_object(obj) }.is_some();
+    (attached
+        || js_node_http_response_lean_state(receiver).to_bits() != crate::value::TAG_UNDEFINED
+        || crate::node_stream::js_node_http_request_lean_flags(receiver).to_bits()
+            != crate::value::TAG_UNDEFINED)
+        .then_some(receiver)
 }
 
 /// An ordinary receiver layout carrying the response payload's native type
@@ -439,11 +444,121 @@ pub extern "C" fn js_node_http_response_layout_receiver(receiver: f64) -> i32 {
             return 0;
         }
         let Some(cell) = crate::native_payload::payload_cell_of_object(obj) else {
-            return 0;
+            return js_node_http_response_lean_state(receiver)
+                .to_bits()
+                .ne(&crate::value::TAG_UNDEFINED) as i32;
         };
         ((*cell).type_id as u32 == crate::codegen_abi::native_class_ids::HTTP_SERVER_RESPONSE)
             as i32
     }
+}
+
+/// The private state of a response that has no native payload (its object is
+/// its only state), else `undefined`.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_node_http_response_lean_state(response: f64) -> f64 {
+    crate::object::field_get_set::runtime_read_site::object_receiver(response)
+        .filter(|obj| unsafe { crate::native_payload::payload_cell_of_object(*obj) }.is_none())
+        .and_then(|obj| crate::node_stream::response_own_state(obj))
+        .filter(|state| *state != crate::value::TAG_HOLE)
+        .map_or_else(undefined, f64::from_bits)
+}
+
+/// The fields the head is built from, in `out`: `_header`, `statusCode`,
+/// `statusMessage`, `sendDate`, `strictContentLength`, `finished`,
+/// `_maxRequestsPerSocket`, `req` (an absent key is `undefined`, and so is an
+/// accessor: nothing runs). Whether the response is on its exact layout.
+///
+/// # Safety
+/// `response` is a live value and `out` has room for eight words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_response_head_fields(response: f64, out: *mut u64) -> bool {
+    use crate::object::runtime_layouts::response_slot as s;
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(response)
+    else {
+        return false;
+    };
+    let on_layout = (*obj).parent_class_id == layouts::SERVER_RESPONSE::WORD;
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    for (i, (slot, name)) in [
+        (s::HEADER, "_header"),
+        (s::STATUS_CODE, "statusCode"),
+        (s::STATUS_MESSAGE, "statusMessage"),
+        (s::SEND_DATE, "sendDate"),
+        (s::STRICT_CONTENT_LENGTH, "strictContentLength"),
+        (s::FINISHED, "finished"),
+        (s::MAX_REQUESTS_PER_SOCKET, "_maxRequestsPerSocket"),
+        (s::REQ, "req"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bits = if on_layout {
+            *fields.add(slot as usize)
+        } else {
+            crate::object::js_object_record_get_by_bytes(obj, name.as_ptr(), name.len()).bits()
+        };
+        *out.add(i) = if bits == crate::value::TAG_HOLE {
+            crate::value::TAG_UNDEFINED
+        } else {
+            bits
+        };
+    }
+    on_layout
+}
+
+/// The own enumerable string-keyed data properties of a plain object, as
+/// `(key, value)` words in `out`, in enumeration order; `-1` for any object
+/// this cannot prove plain (attributes, accessors, overflow storage, an
+/// array-index key) or with more than `cap` keys. Runs no code, allocates
+/// nothing.
+///
+/// # Safety
+/// `value` is a live value and `out` has room for `2 * cap` words.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_node_http_plain_fields(value: f64, out: *mut u64, cap: u32) -> i32 {
+    let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(value) else {
+        return -1;
+    };
+    if crate::object::object_has_descriptors(obj as usize) {
+        return -1;
+    }
+    if !crate::object::shapes::shape_object_kind_for_word(LayoutWord((*obj).parent_class_id))
+        .is_some_and(|kind| kind.is_ordinary_layout())
+    {
+        return -1;
+    }
+    let Some(shape) = crate::object::shapes::object_shape_descriptor(obj) else {
+        return -1;
+    };
+    let keys = shape.keys as usize as *const crate::array::ArrayHeader;
+    let count = shape.logical_key_count;
+    if count == 0 {
+        return 0;
+    }
+    if keys.is_null()
+        || !crate::value::addr_class::is_above_handle_band(keys as usize)
+        || count > cap
+        || count > crate::object::object_inline_capacity(obj)
+        || !crate::object::key_attrs::keys_plain_slots(keys, count)
+        || !crate::object::key_attrs::keys_attrs(keys).is_null()
+    {
+        return -1;
+    }
+    let (names, len) = crate::object::keys_array_dense_slots_resolved(keys);
+    if (count as usize) > len {
+        return -1;
+    }
+    let fields = (obj as *const u8).add(std::mem::size_of::<ObjectHeader>()) as *const u64;
+    for i in 0..count as usize {
+        let (key, value) = ((*names.add(i)).to_bits(), *fields.add(i));
+        if value == crate::value::TAG_HOLE || !JSValue::from_bits(key).is_any_string() {
+            return -1;
+        }
+        *out.add(2 * i) = key;
+        *out.add(2 * i + 1) = value;
+    }
+    count as i32
 }
 
 unsafe fn captured_name(closure: *const ClosureHeader) -> (*const u8, usize) {

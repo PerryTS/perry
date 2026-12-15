@@ -17,6 +17,10 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<IncomingMe
     &VTABLE,
 );
 unsafe extern "C" {
+    fn js_gc_enter_unsafe_zone();
+    fn js_gc_exit_unsafe_zone();
+    fn js_node_http_request_lean_flags(request: f64) -> f64;
+    fn js_node_http_request_set_lean_flags(request: f64, flags: f64);
     fn js_node_http_incoming_message_create(proto: f64) -> f64;
     fn js_node_http_incoming_message_set_complete(this: f64);
     fn js_node_http_incoming_message_set_dumped(this: f64);
@@ -52,12 +56,108 @@ pub(crate) fn value(handle: i64) -> f64 {
 /// Is `handle` a heap request carrying its payload (open or closed).
 pub(crate) fn is_request(handle: i64) -> bool {
     (handle as usize) >= perry_ffi::RECEIVER_HANDLE_FLOOR
-        && payload::has_attached(value(handle), &VTABLE)
+        && (lean_flags(handle).is_some() || payload::has_attached(value(handle), &VTABLE))
+}
+/// What the connection decoded of a request, before it becomes an object.
+pub(crate) struct ParsedRequest {
+    pub(crate) method: String,
+    pub(crate) url: String,
+    pub(crate) raw_headers: Vec<(String, String)>,
+    pub(crate) body: Vec<u8>,
+    pub(crate) version: u8,
+}
+/// The body was delivered.
+const DELIVERED: u32 = 1;
+/// The exchange is over.
+const CLOSED: u32 = 2;
+/// The flags of a request whose object is its only state; `None` when it has
+/// a native one.
+fn lean_flags(handle: i64) -> Option<u32> {
+    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
+        return None;
+    }
+    let flags =
+        JsValue::from_bits(unsafe { js_node_http_request_lean_flags(value(handle)) }.to_bits());
+    (!flags.is_undefined()).then(|| flags.to_number() as u32)
+}
+pub(crate) fn is_lean(handle: i64) -> bool {
+    lean_flags(handle).is_some()
+}
+/// Set `flag`; whether it was clear. `None` when the request has a native
+/// state.
+fn latch(handle: i64, flag: u32) -> Option<bool> {
+    let flags = lean_flags(handle)?;
+    if flags & flag == 0 {
+        let word = JsValue::from_number(f64::from(flags | flag)).bits();
+        unsafe { js_node_http_request_set_lean_flags(value(handle), f64::from_bits(word)) };
+    }
+    Some(flags & flag == 0)
+}
+pub(crate) fn latch_closed(handle: i64) -> Option<bool> {
+    latch(handle, CLOSED)
+}
+/// Run `work` with collections held off: [`state`] reads as a plain accessor,
+/// so its callers hold unrooted addresses while the attach allocates.
+pub(super) fn holding_collection(work: impl FnOnce()) {
+    struct Held;
+    impl Drop for Held {
+        fn drop(&mut self) {
+            unsafe { js_gc_exit_unsafe_zone() };
+        }
+    }
+    unsafe { js_gc_enter_unsafe_zone() };
+    let _held = Held;
+    work();
+}
+/// Give the request the native state the general path works on.
+#[cold]
+fn materialize(handle: i64, flags: u32) {
+    let mut im = native_message(ParsedRequest {
+        method: String::new(),
+        url: String::new(),
+        raw_headers: Vec::new(),
+        body: Vec::new(),
+        version: 1,
+    });
+    im.data_emitted = flags & DELIVERED != 0;
+    im.close_emitted = flags & CLOSED != 0;
+    im.retired = im.close_emitted;
+    holding_collection(|| {
+        let socket = perry_ext_net::native_transport::own_get(value(handle), "socket");
+        if let Some(peer) = perry_ext_net::native_transport::endpoint(socket, true) {
+            (im.remote_address, im.remote_port) = (peer.address, peer.port);
+        }
+        let bytes = retained_bytes(&im);
+        let _ = unsafe { payload::attach(value(handle), &FAMILY, im, bytes) };
+    });
+}
+fn native_message(parsed: ParsedRequest) -> IncomingMessage {
+    let mut im = IncomingMessage::new(
+        parsed.method,
+        parsed.url,
+        Default::default(),
+        parsed.raw_headers,
+        parsed.body,
+        String::new(),
+        0,
+    );
+    im.http_version = version_text(parsed.version).to_string();
+    im
+}
+fn version_text(version: u8) -> &'static str {
+    if version == 0 {
+        "1.0"
+    } else {
+        "1.1"
+    }
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut IncomingMessage> {
     unsafe {
         if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
             return None;
+        }
+        if let Some(flags) = lean_flags(handle) {
+            materialize(handle, flags);
         }
         payload::get_attached(value(handle), &VTABLE)
     }
@@ -75,9 +175,10 @@ fn string_value(text: &str) -> f64 {
 /// parser's fields are [[Set]]s. Returns the object word. Allocates and runs
 /// program code: the caller holds no borrow and roots what it keeps.
 pub(crate) unsafe fn alloc_parsed_request(
-    mut im: IncomingMessage,
+    mut parsed: ParsedRequest,
     socket: f64,
     class: Option<f64>,
+    peer: impl FnOnce() -> (String, u16),
 ) -> f64 {
     unsafe {
         let roots = TransientRootScope::enter();
@@ -85,11 +186,11 @@ pub(crate) unsafe fn alloc_parsed_request(
         let class = class.map(|v| roots.root_nanbox(v));
         let mut raw = roots.root_nanbox(f64::from_bits(
             JsValue::from_object_ptr(
-                perry_ffi::js_array_alloc((im.raw_headers.len() * 2) as u32).cast::<u8>(),
+                perry_ffi::js_array_alloc((parsed.raw_headers.len() * 2) as u32).cast::<u8>(),
             )
             .bits(),
         ));
-        for (name, v) in &im.raw_headers {
+        for (name, v) in &parsed.raw_headers {
             for text in [name, v] {
                 let s = roots.root_nanbox(string_value(text));
                 let arr = perry_ffi::js_array_push(
@@ -101,19 +202,40 @@ pub(crate) unsafe fn alloc_parsed_request(
                 ));
             }
         }
-        let (major, minor) = match im.http_version.split_once('.') {
-            Some((a, b)) => (a.parse().unwrap_or(1.0), b.parse().unwrap_or(1.0)),
-            None => (1.0, 1.0),
-        };
-        let version = roots.root_nanbox(string_value(&im.http_version));
-        let url = roots.root_nanbox(string_value(&im.url));
-        let method = roots.root_nanbox(string_value(&im.method));
-        // The object's own fields hold the head from here on; a copy in the
-        // payload would stay allocated until a full collection sweeps its cell.
-        im.raw_headers = Vec::new();
-        im.headers = Default::default();
-        im.url = String::new();
-        im.method = String::new();
+        let (major, minor) = (1.0, f64::from(parsed.version.min(1)));
+        let version = roots.root_nanbox(string_value(version_text(parsed.version)));
+        let url = roots.root_nanbox(string_value(&parsed.url));
+        let method = roots.root_nanbox(string_value(&parsed.method));
+        // The object's own fields hold the head from here on.
+        parsed.raw_headers = Vec::new();
+        parsed.url = String::new();
+        parsed.method = String::new();
+        if class.is_none() && parsed.body.is_empty() {
+            let owner = roots.root_nanbox(js_node_http_incoming_message_create(f64::from_bits(
+                TAG_UNDEFINED,
+            )));
+            js_node_http_incoming_message_birth(
+                owner.get(),
+                socket.get(),
+                raw.get(),
+                major,
+                minor,
+                version.get(),
+                url.get(),
+                method.get(),
+            );
+            let handle = (owner.get().to_bits() & PTR_MASK) as i64;
+            js_node_http_request_set_lean_flags(
+                owner.get(),
+                f64::from_bits(JsValue::from_number(0.0).bits()),
+            );
+            if !is_lean(handle) {
+                materialize(handle, 0);
+            }
+            return owner.get();
+        }
+        let mut im = native_message(parsed);
+        (im.remote_address, im.remote_port) = peer();
         if let Some(class) = class {
             let args = [socket.get()];
             let custom = roots.root_nanbox(js_new_function_construct(
@@ -221,7 +343,12 @@ pub(crate) fn deliver_body(handle: i64) {
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
     // Once per request (`data_emitted` latches the delivery).
-    let body = match unsafe { state(handle) } {
+    let latched = latch(handle, DELIVERED);
+    if latched == Some(false) {
+        return;
+    }
+    let body = match latched.map_or_else(|| unsafe { state(handle) }, |_| None) {
+        None if latched.is_some() => Vec::new(),
         Some(im) if !im.data_emitted => {
             im.data_emitted = true;
             std::mem::take(&mut im.body_bytes)

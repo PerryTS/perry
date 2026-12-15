@@ -25,6 +25,8 @@ pub(crate) enum ResponseConnection {
         incarnation: perry_ffi::turnloop_net::HandleSnapshot,
     },
     H2Session(i64),
+    /// The connection was gone when the route was read from its socket.
+    Closed,
 }
 impl ResponseConnection {
     /// `socket` is the response's socket, read at the call.
@@ -34,12 +36,14 @@ impl ResponseConnection {
                 owner: RootedSocket::with_snapshot(socket, incarnation),
             },
             Self::H2Session(session) => RootedConnection::H2Session(session),
+            Self::Closed => RootedConnection::Closed,
         }
     }
 }
 pub(crate) enum RootedConnection {
     Socket { owner: RootedSocket },
     H2Session(i64),
+    Closed,
 }
 impl RootedConnection {
     fn socket(&self) -> Option<&RootedSocket> {

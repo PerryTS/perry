@@ -27,6 +27,7 @@ use turnloop_http::http1;
 use super::wire::{self, Framing};
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
 use crate::server::request::{alloc_incoming_message, incoming_socket_assign, IncomingMessage};
+use crate::server::request_payload::ParsedRequest;
 use crate::server::response::{
     alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
 };
@@ -513,7 +514,7 @@ enum Step {
     /// `100 Continue` before it sends the body.
     /// The exchange, its request's native half (born as an object outside
     /// the connection borrow), and whether to send `100 Continue`.
-    Dispatch(HttpPendingRequest, Box<IncomingMessage>, bool),
+    Dispatch(HttpPendingRequest, ParsedRequest, bool),
     /// A head with `Expect: 100-continue` was decoded: answer
     /// `100 Continue` now, then keep decoding (the body follows it).
     Continue,
@@ -705,9 +706,13 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
                 };
                 let req = roots.root_nanbox(unsafe {
                     crate::server::request_payload::alloc_parsed_request(
-                        *message,
+                        message,
                         id.value(),
                         request_class,
+                        || {
+                            with_conn(id, |c| (c.peer_address.clone(), c.peer_port))
+                                .unwrap_or_default()
+                        },
                     )
                 });
                 let response = match server {
@@ -828,25 +833,14 @@ fn building_from(head: http1::Head) -> Building {
 
 /// Turn a fully decoded request into the `(req, res)` handle pair the pump
 /// dispatches.
-fn finish_request(
-    c: &mut Conn,
-    building: Building,
-) -> (HttpPendingRequest, Box<IncomingMessage>, bool) {
-    let mut im = IncomingMessage::new(
-        building.method.clone(),
-        building.url,
-        HashMap::new(),
-        building.raw_headers,
-        building.body,
-        c.peer_address.clone(),
-        c.peer_port,
-    );
-    im.http_version = if building.version == 0 {
-        "1.0".to_string()
-    } else {
-        "1.1".to_string()
+fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, ParsedRequest, bool) {
+    let parsed = ParsedRequest {
+        method: building.method.clone(),
+        url: building.url,
+        raw_headers: building.raw_headers,
+        body: building.body,
+        version: building.version,
     };
-
     let is_check_continue = building.expects_continue
         && with_base_server(c.server.address(), |server| {
             server
@@ -890,7 +884,7 @@ fn finish_request(
             h2_stream_headers: Vec::new(),
             is_check_continue,
         },
-        Box::new(im),
+        parsed,
         send_continue,
     )
 }
@@ -1042,6 +1036,59 @@ pub(crate) fn send_response_notified(
     let armed = write_raw_notified(conn_id, &out, notify);
     complete_response(conn_id, seq, framing);
     armed
+}
+
+/// Commit the head of request `seq`'s response as `len` sized bytes on a
+/// connection that stays open, and answer the `keepAliveTimeout` it
+/// advertises. `None`, having changed nothing, for any other exchange.
+pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> Option<f64> {
+    with_conn(conn_id, |c| {
+        let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
+        if !listening || !owns(c, seq) {
+            return None;
+        }
+        let timeout = c.keep_alive_timeout_ms;
+        let active = c.active.as_mut()?;
+        if active.version != 1
+            || active.head_sent
+            || active.method == "HEAD"
+            || active
+                .connection
+                .as_deref()
+                .is_some_and(|v| !v.eq_ignore_ascii_case("keep-alive"))
+        {
+            return None;
+        }
+        active.keep_alive = true;
+        active.framing = Framing::Sized(len);
+        Some(timeout)
+    })
+    .flatten()
+}
+
+/// The sized length [`commit_sized_head`] committed for request `seq`, while
+/// its response is still owed.
+pub(crate) fn committed_length(conn_id: &RootedSocket, seq: u64) -> Option<u64> {
+    with_conn(conn_id, |c| match c.active.as_ref() {
+        Some(a) if a.seq == seq && !a.head_sent && !c.destroyed => match a.framing {
+            Framing::Sized(len) => Some(len),
+            _ => None,
+        },
+        _ => None,
+    })
+    .flatten()
+}
+
+/// Send the whole message [`commit_sized_head`] committed.
+pub(crate) fn send_committed(
+    conn_id: &RootedSocket,
+    seq: u64,
+    bytes: &[u8],
+    len: u64,
+    notify: &mut dyn FnMut() -> f64,
+) {
+    write_raw_notified(conn_id, bytes, Some(notify));
+    complete_response(conn_id, seq, Framing::Sized(len));
 }
 
 /// Write an interim (1xx) response on the connection answering `seq`.

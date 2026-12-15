@@ -129,6 +129,7 @@ pub(crate) mod response_slot {
     pub(crate) const STATUS_MESSAGE: u32 = 33;
     pub(crate) const STATUS_CODE: u32 = 34;
     pub(crate) const PAYLOAD: u32 = 35;
+    pub(crate) const STATE: u32 = 36;
 }
 
 /// The payload slot's entry (`native_payload::PAYLOAD_ENTRY`), optional:
@@ -147,6 +148,7 @@ const PAYLOAD_SLOT: u8 = crate::object::key_attrs::PRIVATE_FIELD_ENTRY | OPT;
 // before the constructor runs, so no later fill finds a present key after it.
 runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO_FAMILY, [
     NP_SYMBOL_NATIVE_PAYLOAD @ response_slot::PAYLOAD => PAYLOAD_SLOT,
+    NP_SYMBOL_HTTP_RESPONSE_STATE: (fresh(Array.prototype)) @ response_slot::STATE => PRIVATE_CHILD,
     NP_ATOM_U_EVENTS: (fresh(%Layout:STREAM_EVENTS_OUTGOING%)) @ emitter_slot::EVENTS,
     NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
     NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,

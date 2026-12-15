@@ -34,12 +34,41 @@ fn value(handle: i64) -> f64 {
 /// `ServerResponse.call(this, req)` / `super(req)`.
 pub(crate) fn is_response(handle: i64) -> bool {
     (handle as usize) >= perry_ffi::RECEIVER_HANDLE_FLOOR
-        && payload::has_attached(value(handle), &VTABLE)
+        && (super::response_lean::is_lean(handle) || payload::has_attached(value(handle), &VTABLE))
+}
+/// Attach a native state to a response born without one.
+pub(crate) fn attach_state(handle: i64, state: ResponseState) -> bool {
+    let bytes = retained_bytes(&state);
+    unsafe { payload::attach(value(handle), &FAMILY, state, bytes) }
+}
+/// A response born on its layout with `state` as its private state and no
+/// native payload: its object is its only state. 0 when the prototype was
+/// written, so the birth left the layout.
+pub(crate) unsafe fn alloc_lean(state: &[u64], req: f64) -> i64 {
+    unsafe {
+        let scope = TransientRootScope::enter();
+        let req = scope.root_nanbox(req);
+        let state = js_array_from_jsvalue(state.as_ptr(), state.len() as u32);
+        let state = scope.root_nanbox(f64::from_bits(
+            JsValue::from_object_ptr(state.cast::<u8>()).bits(),
+        ));
+        let proto = payload::prototype(&FAMILY, "http");
+        let owner = scope.root_nanbox(js_node_http_server_response_create(proto));
+        js_node_http_response_state_set(owner.get(), state.get());
+        if !super::response_lean::is_lean((owner.get().to_bits() & PTR_MASK) as i64) {
+            return 0;
+        }
+        js_node_http_server_response_init(owner.get(), req.get());
+        (owner.get().to_bits() & PTR_MASK) as i64
+    }
 }
 pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut ResponseState> {
     unsafe {
         if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
             return None;
+        }
+        if super::response_lean::is_lean(handle) {
+            super::response_lean::materialize(handle);
         }
         payload::get_attached(value(handle), &VTABLE)
     }
@@ -136,6 +165,9 @@ pub(crate) enum Key {
     WritableFinished,
     /// Lowercase header directory retained when the native payload closes.
     HeaderNames,
+    /// The connection's ordinal of the request this answers, while the
+    /// response has no native state.
+    Seq,
 }
 pub(crate) fn js_state(handle: i64) -> f64 {
     let roots = TransientRootScope::enter();
@@ -144,7 +176,7 @@ pub(crate) fn js_state(handle: i64) -> f64 {
     if old.to_bits() != TAG_UNDEFINED {
         return old;
     }
-    let empty = [TAG_UNDEFINED; Key::HeaderNames as usize + 1];
+    let empty = [TAG_UNDEFINED; Key::Seq as usize + 1];
     let state = unsafe { js_array_from_jsvalue(empty.as_ptr(), empty.len() as u32) };
     let state = roots.root_nanbox(f64::from_bits(
         JsValue::from_object_ptr(state.cast::<u8>()).bits(),
@@ -158,7 +190,7 @@ pub(crate) fn js_state(handle: i64) -> f64 {
     state.get()
 }
 /// Header values occupy the variable tail after the fixed private fields.
-pub(crate) const HEADER_VALUES_START: u32 = Key::HeaderNames as u32 + 1;
+pub(crate) const HEADER_VALUES_START: u32 = Key::Seq as u32 + 1;
 pub(crate) fn existing_state(handle: i64) -> f64 {
     unsafe { js_node_http_response_state_get(value(handle)) }
 }
@@ -249,13 +281,18 @@ pub(crate) fn callbacks(handle: i64, key: Key, take: bool) -> Vec<i64> {
 /// them on the object); the object and its fields survive explicit release,
 /// sweep is the backstop.
 pub(crate) fn close(handle: i64) {
+    if super::response_lean::is_lean(handle) {
+        return;
+    }
     let roots = TransientRootScope::enter();
     let owner = roots.root_nanbox(value(handle));
     super::response::header_values::close_headers((owner.get().to_bits() & PTR_MASK) as i64);
     unsafe { payload::close_attached(owner.get(), &VTABLE) };
 }
 fn closed(handle: i64) -> bool {
-    is_response(handle) && unsafe { state(handle) }.is_none()
+    !super::response_lean::is_lean(handle)
+        && is_response(handle)
+        && unsafe { state(handle) }.is_none()
 }
 
 // ---------------------------------------------------------------------------

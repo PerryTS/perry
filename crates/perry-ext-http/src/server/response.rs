@@ -791,6 +791,9 @@ pub unsafe extern "C" fn js_node_http_res_write_head(
     arg2: i64,
     arg3: i64,
 ) -> i64 {
+    if super::response_lean::write_head(handle, status, arg2, arg3) {
+        return handle;
+    }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     let arg2 = response_scope.root_nanbox(f64::from_bits(arg2 as u64));
@@ -1445,6 +1448,10 @@ pub(crate) fn take_drain_listeners_if_ready(handle: i64) -> Vec<i64> {
 /// response then emits it through its own `emit`; a legacy one fires its
 /// listener table.
 pub(crate) fn drain_ready(handle: i64) -> bool {
+    if super::response_lean::is_lean(handle) {
+        // It has streamed nothing.
+        return false;
+    }
     let response_scope = perry_ffi::TransientRootScope::enter();
     let response_root = response_scope.root_addr(handle);
     let socket = response_socket(response_root.get());
