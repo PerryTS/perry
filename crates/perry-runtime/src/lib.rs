@@ -24,6 +24,7 @@
 // intrinsics `llvm.addressofreturnaddress` / `llvm.sponentry`; there is no
 // stable spelling, and inline asm cannot name the CFA on every target.
 #![feature(link_llvm_intrinsics)]
+#![feature(cfg_sanitize, sanitize)]
 #![allow(internal_features)]
 #![allow(incomplete_features)]
 // WASI (#11377): `std::os::wasi::fs::symlink_path` for `fs.symlink`.
@@ -48,7 +49,9 @@ include!(concat!(env!("OUT_DIR"), "/realm-metadata.rs"));
 #[cfg(all(
     target_pointer_width = "64",
     feature = "alloc-mimalloc",
-    not(feature = "alloc-census")
+    not(feature = "alloc-census"),
+    // AddressSanitizer only sees blocks of the system allocator.
+    not(sanitize = "address")
 ))]
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;

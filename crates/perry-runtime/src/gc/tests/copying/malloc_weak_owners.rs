@@ -206,7 +206,12 @@ fn a_malloc_sweeping_fallback_minor_drops_the_weakmap_entry_of_its_dead_malloc_k
     let map_now = (js_shadow_slot_get(0) & POINTER_MASK) as *const crate::ObjectHeader;
     let storage = unsafe { crate::weakref::storage::owned_storage(map_now) };
     assert!(
-        unsafe { (*storage).find(ptr_bits(dead as usize)) }.is_none(),
+        // Compared as bits: `find` would read the freed key's header.
+        unsafe {
+            let entries = (*storage).entries();
+            (0..(*storage).len as usize)
+                .all(|slot| (*entries.add(slot)).key != ptr_bits(dead as usize))
+        },
         "the fallback minor that frees a malloc key must drop its WeakMap entry"
     );
     assert_eq!(
