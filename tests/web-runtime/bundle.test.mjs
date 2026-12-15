@@ -1,10 +1,13 @@
 // The generated bundle of a console program, under the browser, Node and Wasmtime.
 // Needs `wasmtime` on PATH, or WASMTIME.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { copyFileSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createServer as createNet } from "node:net";
 import { join } from "node:path";
 import { describe, test } from "node:test";
+import { promisify } from "node:util";
 import { brotliDecompressSync } from "node:zlib";
 import { compile, compiler, eachEngine, program, until, workspace } from "./harness.mjs";
 
@@ -33,6 +36,62 @@ describe("console bundle", () => {
         writeFileSync(page, "unrelated page");
         assert.throws(() => compile(root, program("console.ts"), { out: "unrelated" }), /index\.html/);
         assert.equal(readFileSync(page, "utf8"), "unrelated page");
+    });
+
+    test("fetch under Node answers as Node does, over a pipe that is not a terminal", async t => {
+        const served = createServer((_, response) => response.end("over node"));
+        const oversized = createNet(socket => {
+            socket.on("error", () => {});
+            socket.end(`HTTP/1.1 200 OK\r\nX: ${"a".repeat(20000)}\r\n\r\n`);
+        });
+        const closed = createServer();
+        const redirecting = createServer((_, response) => response.writeHead(302, { location: "/again" }).end());
+        const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        await Promise.all([served, oversized, closed, redirecting].map(listen));
+        const url = server => `http://127.0.0.1:${server.address().port}/`;
+        const urls = [url(served), url(closed), url(oversized), url(redirecting)];
+        await new Promise(resolve => closed.close(resolve));
+        t.after(() => { served.close(); oversized.close(); redirecting.close(); });
+        const host = join(compile(root, program("node-fetch.ts")), "perry-host.js");
+        const exec = promisify(execFile);
+        const ours = (await exec(process.execPath, [host, ...urls], { timeout: 30000 })).stdout;
+        const node = (await exec(process.execPath, [program("node-fetch.ts"), ...urls], { timeout: 30000 })).stdout;
+        assert.equal(ours, node);
+        assert.match(ours, /closed .*ECONNREFUSED connect\n/);
+        assert.match(ours, /oversized .*UND_ERR_HEADERS_OVERFLOW/);
+        assert.match(ours, /redirect error TypeError fetch failed unexpected redirect undefined undefined\n/);
+        assert.match(ours, /redirect limit TypeError fetch failed redirect count exceeded undefined undefined\n/);
+    });
+
+    test("a program exit ends a response that is still streaming", async t => {
+        const server = createServer((_, response) => { response.write("first"); });
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        t.after(() => { server.closeAllConnections(); server.close(); });
+        const host = join(compile(root, program("stream-exit.ts")), "perry-host.js");
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const result = await promisify(execFile)(process.execPath, [host, url], { timeout: 15000 })
+            .catch(error => error);
+        assert.deepEqual([result.code, result.killed, result.stdout], [7, false, "head\n"]);
+    });
+
+    test("an answer that arrives during a synchronous sleep does not cut it short", async t => {
+        const server = createServer((_, response) => setTimeout(() => response.end("late"), 50));
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        t.after(() => server.close());
+        const host = join(compile(root, program("sleep-fetch.ts")), "perry-host.js");
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const { stdout } = await promisify(execFile)(process.execPath, [host, url], { timeout: 30000 });
+        assert.equal(stdout, "true\n200\n");
+    });
+
+    test("a response cuts the event loop's park short", async t => {
+        const server = createServer((_, response) => response.end("fast"));
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        t.after(() => server.close());
+        const host = join(compile(root, program("park-fetch.ts")), "perry-host.js");
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const { stdout } = await promisify(execFile)(process.execPath, [host, url], { timeout: 30000 });
+        assert.equal(stdout, "200 true\n");
     });
 
     test("a host-driven event loop takes over, and stops on release", () => {

@@ -797,8 +797,11 @@ fn prepare(spec: &RequestSpec) -> Result<Prepared, Declined> {
 /// is refused.
 pub(crate) fn submit(spec: RequestSpec, sink: Sink) -> Result<(), Declined> {
     #[cfg(target_os = "wasi")]
-    if web::submit(&spec, sink) {
-        return Ok(());
+    {
+        web::check(&spec)?;
+        if web::submit(&spec, sink) {
+            return Ok(());
+        }
     }
     let direct = tl::available();
     if !direct && !posted::available() {

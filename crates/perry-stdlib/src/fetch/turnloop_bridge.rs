@@ -324,6 +324,7 @@ fn failure_for(error: ClientError) -> FetchFailure {
         ("UND_ERR_REDIRECT", "redirect count exceeded") => {
             FetchFailure::refused("redirect count exceeded", None)
         }
+        ("", _) => FetchFailure::refused(&error.message, None),
         _ => FetchFailure::from_client(error.code, error.message, error.syscall),
     }
 }
