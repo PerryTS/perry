@@ -37,6 +37,7 @@ const fn fake(textfield: TextfieldSync, defer_foreach: Option<fn() -> bool>) -> 
         closure_ptr: nanboxed_closure_ptr,
         child_handle: nanboxed_child_handle,
         defer_foreach,
+        observe_textfield: None,
         textfield,
     }
 }
@@ -207,6 +208,11 @@ fn suppressed_textfield_is_not_written_back() {
     setup(&SUPPRESSING);
     let s = state_create(0.0);
     let binding = bind_textfield(s, 50);
+    assert_eq!(
+        take_log(),
+        ["field 50 0"],
+        "a bound field shows the state's value"
+    );
     assert!(textfield_binding(50).is_some_and(|b| Rc::ptr_eq(&b, &binding)));
     binding.suppress.set(true);
     state_set(s, 1.0);
@@ -215,6 +221,20 @@ fn suppressed_textfield_is_not_written_back() {
     state_set(s, 2.0);
     assert_eq!(take_log(), ["field 50 2"]);
     assert!(!binding.suppress.get());
+}
+
+/// An observer that writes back turns a numeric state into text if it sees the first value.
+#[test]
+fn a_textfield_is_observed_after_it_shows_the_state() {
+    static OBSERVING: NativeOps = NativeOps {
+        observe_textfield: Some(|_, field| log(format!("observe {}", field.textfield_handle))),
+        ..PLAIN
+    };
+    setup(&OBSERVING);
+    let s = state_create(42.0);
+    bind_textfield(s, 50);
+    assert_eq!(take_log(), ["field 50 42", "observe 50"]);
+    assert_eq!(state_get(s), 42.0);
 }
 
 #[test]

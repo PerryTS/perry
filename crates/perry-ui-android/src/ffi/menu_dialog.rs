@@ -3,7 +3,7 @@
 //! creation (new). Originally `lib.rs` lines 565-790 (Phase A.5 through
 //! the "Widget Creation (new)" section).
 
-use crate::{app, file_dialog, menu, state, widgets};
+use crate::{app, file_dialog, menu, widgets};
 
 // =============================================================================
 // Phase A.5: Context Menus, File Dialog & Window Sizing
@@ -151,20 +151,6 @@ pub extern "C" fn perry_ui_app_on_terminate(callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, interval_ms: f64, callback: f64) {
     app::set_timer(interval_ms, callback);
-}
-
-// =============================================================================
-// State Bindings (new)
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_state_on_change(state_handle: i64, callback: f64) {
-    state::on_change(state_handle, callback);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_state_bind_textfield(state_handle: i64, textfield_handle: i64) {
-    state::bind_textfield(state_handle, textfield_handle);
 }
 
 // =============================================================================

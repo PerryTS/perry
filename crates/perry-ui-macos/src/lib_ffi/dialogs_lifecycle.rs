@@ -19,16 +19,6 @@ pub extern "C" fn perry_ui_save_file_dialog(
 }
 
 // =============================================================================
-// State TextField Binding (two-way)
-// =============================================================================
-
-/// Bind a TextField to a state cell (two-way binding).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_state_bind_textfield(state_handle: i64, textfield_handle: i64) {
-    state::bind_textfield(state_handle, textfield_handle);
-}
-
-// =============================================================================
 // Alert Dialog
 // =============================================================================
 

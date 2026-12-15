@@ -67,7 +67,7 @@ fn register_geisterhand() {
         fn perry_geisterhand_register_apply_style(f: extern "C" fn(i64, u32, f64, f64, f64, f64));
     }
     unsafe {
-        perry_geisterhand_register_state_set(crate::exports::perry_ui_state_set);
+        perry_geisterhand_register_state_set(crate::state::perry_ui_state_set);
         perry_geisterhand_register_screenshot_capture(
             widgets::screenshot::perry_ui_screenshot_capture,
         );
