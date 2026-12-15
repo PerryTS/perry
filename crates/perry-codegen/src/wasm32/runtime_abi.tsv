@@ -5936,7 +5936,9 @@ perry_web_ffi_call	i64	i32s
 perry_web_ffi_closure	i64	i32s
 perry_web_ffi_count	i32u	i64
 perry_web_ffi_element	i64	i64,i32u
-perry_web_ffi_install	void	
+perry_web_ffi_page_id	i32u	i64
+perry_web_ffi_page_new	i64	
+perry_web_ffi_page_object	i64	i32u
 perry_web_ffi_release	i32s	i32s
 perry_web_ffi_reserve	ptr	usize
 perry_web_ffi_status	i32s	

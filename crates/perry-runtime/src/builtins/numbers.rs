@@ -701,8 +701,9 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
     // positive-qNaN band `0x7FF9..=0x7FFF`), and it is the exact complement of
     // the arms it skips: undefined/null/bool are `0x7FFC`, short string
     // `0x7FF9`, bigint `0x7FFA`, pointer `0x7FFD`, int32 `0x7FFE`, string
-    // `0x7FFF`, a JS handle `0x7FFB`. Every other bit pattern — a hole and a
-    // TDZ sentinel, neither of which the ladder matches either — reaches the same `js_number_to_string` tail with or without this hoist,
+    // `0x7FFF`. Every other bit pattern — including a JS handle (`0x7FFB`), a
+    // hole and a TDZ sentinel, none of which the ladder matches either —
+    // reaches the same `js_number_to_string` tail with or without this hoist,
     // so the reorder is answer-for-answer identical on every input.
     if jsval.is_number() {
         return crate::string::js_number_to_string(value);
@@ -736,8 +737,8 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
             let str_ptr = crate::bigint_hooks::js_bigint_to_string(ptr);
             return str_ptr as *mut StringHeader;
         }
-    } else if jsval.is_reference() || crate::value::is_js_handle(value) {
-        // An object reference (heap object, native handle or page object, #12540).
+    } else if jsval.is_reference() {
+        // An object reference (heap object or native handle, #12540).
         // Delegate to js_jsvalue_to_string which handles arrays via join(",") and objects.
         return crate::value::js_jsvalue_to_string(value);
     } else {
@@ -755,7 +756,7 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_template_string_coerce(value: f64) -> *mut StringHeader {
     let jsval = JSValue::from_bits(value.to_bits());
-    if jsval.is_reference() || crate::value::is_js_handle(value) {
+    if jsval.is_reference() {
         return crate::value::to_string::js_jsvalue_to_string_impl(value, true);
     }
     js_string_coerce(value)

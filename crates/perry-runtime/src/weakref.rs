@@ -614,6 +614,13 @@ pub extern "C" fn js_weakref_deref(weakref: f64) -> f64 {
     }
 }
 
+/// Whether the collector cleared `weakref`, without keeping its target alive.
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+pub(crate) fn weakref_is_cleared(weakref: f64) -> bool {
+    let ptr = js_nanbox_get_pointer(weakref) as *mut ObjectHeader;
+    js_object_get_field(ptr, WEAKREF_TARGET_FIELD as u32).is_undefined()
+}
+
 /// Allocate a `FinalizationRegistry` wrapper. The first field stores the cleanup
 /// callback, the second field stores finalization record objects.
 #[unsafe(no_mangle)]
