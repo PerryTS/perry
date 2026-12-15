@@ -10,6 +10,7 @@ const exited = page => page.locator("html[data-exit-code]").getAttribute("data-e
 describe("fetch", () => {
     const root = workspace();
     const local = compile(root, program("page-fetch.ts"));
+    const park = compile(root, program("page-park.ts"));
     const docs = compile(root, join(repo, "docs/examples/getting-started/async_fetch.ts"));
 
     eachEngine(({ open }) => {
@@ -31,6 +32,13 @@ describe("fetch", () => {
                 "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed ERR_WEB_FETCH\ninline\nbad port undefined\nERR_WEB_FETCH\n");
             assert.deepEqual(sent, ["POST", "yes", "ping"]);
             assert.equal(await exited(page), "0");
+        });
+
+        test("a response cuts the event loop's park short", async t => {
+            const { page } = await open(t, park, { routes: {
+                "**/data.json": route => route.fulfill({ contentType: "application/json", body: "{}" }),
+            } });
+            await until(page.printed, "200 true\n");
         });
 
         test("runs the documented async_fetch example", async t => {

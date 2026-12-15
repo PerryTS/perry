@@ -81,6 +81,16 @@ describe("console bundle", () => {
         assert.equal(stdout, "true\n200\n");
     });
 
+    test("a response cuts the event loop's park short", async t => {
+        const server = createServer((_, response) => response.end("fast"));
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        t.after(() => server.close());
+        const host = join(compile(root, program("park-fetch.ts")), "perry-host.js");
+        const url = `http://127.0.0.1:${server.address().port}/`;
+        const { stdout } = await promisify(execFile)(process.execPath, [host, url], { timeout: 30000 });
+        assert.equal(stdout, "200 true\n");
+    });
+
     test("a host-driven event loop takes over, and stops on release", () => {
         const host = join(compile(root, program("turns.ts")), "perry-host.js");
         const args = ["--require", program("handoff.cjs"), host];
