@@ -831,6 +831,122 @@ fn emit_store(
     ctx.current_block = done;
 }
 
+/// R-TA-KIND-UPDATE: the kind an element update `x[k]++` / `x[k]--` at
+/// `element_offset` lowers with here, and whether the facts prove it. The
+/// sources are the read/store ones: a facts-proven site or field
+/// (`selected_kind`, `binding_store_kind`: R-TA-SITE / R-TA-KIND), else a
+/// binding whose declaration names the kind (`ta_element_read`), admitted
+/// by the owner brand test at each update. The BigInt kinds and Float16
+/// have no inline arm and keep the generic update.
+pub(crate) fn update_kind(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> Option<(u8, bool)> {
+    if !key_is_element_candidate(ctx, index) {
+        return None;
+    }
+    let (kind, proven) = selected_kind(ctx, object, element_offset)
+        .or_else(|| binding_store_kind(ctx, object, element_offset))
+        .or_else(|| {
+            super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false))
+        })?;
+    (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
+}
+
+/// The admitted arm of R-TA-KIND-UPDATE: steps 1 to 3 of the module docs
+/// (the owner tests only when `proven` is false; the bounds test always),
+/// then ONE load of the element at the kind's width and ONE store of the
+/// stepped element. Branches to `miss` otherwise and leaves the current block
+/// on the admitted path. Returns `(old, new)` as Numbers: `old` is the
+/// element read, `new` is `old + 1` / `old - 1` (`Number::add` /
+/// `Number::subtract`), the expression's value; the element stored is the
+/// kind's conversion of `new`:
+///
+/// - an integer kind steps its lane with a wrapping add: `old` is an integer
+///   in the kind's range, so `old +- 1` is exact and ToIntN / ToUintN of it
+///   is the lane plus or minus one modulo 2^N;
+/// - Uint8Clamped saturates (ToUint8Clamp of `old +- 1`, an integer in
+///   [-1, 256]): 255 stays 255 on `++`, 0 stays 0 on `--`;
+/// - Float32 stores `fptrunc(new)` (the IEEE single rounding), Float64 stores
+///   `new`. `old` is the canonical read (`emit_element`), so a NaN element
+///   steps to the canonical NaN.
+///
+/// Elements are raw bytes: no barrier.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_update_arm(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    key: &str,
+    kind: u8,
+    integer_index: bool,
+    proven: bool,
+    decrement: bool,
+    miss: &str,
+) -> (String, String) {
+    debug_assert!(!is_bigint(kind) && kind != KIND_FLOAT16);
+    let store = ctx.new_block("tael.upd.store");
+    let store_l = ctx.block_label(store);
+    let biased = emit_owner_proof(ctx, boxed, kind, miss, proven);
+    let (index, ok) = emit_index(ctx, &biased, key, integer_index);
+    ctx.block().cond_br(&ok, &store_l, miss);
+    ctx.current_block = store;
+    emit_contract_witness(ctx, boxed, kind, &index);
+    let ptr = emit_element_address(ctx, &biased, &index, kind);
+    let step = |blk: &mut crate::block::LlBlock, old: &str| {
+        if decrement {
+            blk.fsub(old, "1.0")
+        } else {
+            blk.fadd(old, "1.0")
+        }
+    };
+    match kind {
+        6 | 7 => {
+            let old = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
+            let blk = ctx.block();
+            let new = step(blk, &old);
+            if kind == 6 {
+                let narrowed = blk.fptrunc(DOUBLE, &new, F32);
+                blk.store(F32, &narrowed, &ptr);
+            } else {
+                blk.store(DOUBLE, &new, &ptr);
+            }
+            (old, new)
+        }
+        _ => {
+            let ty = match width_shift(kind) {
+                0 => I8,
+                1 => I16,
+                _ => I32,
+            };
+            let blk = ctx.block();
+            let lane = blk.load(ty, &ptr);
+            let old = if matches!(kind, 0 | 2 | 4) {
+                blk.sitofp(ty, &lane, DOUBLE)
+            } else {
+                blk.uitofp(ty, &lane, DOUBLE)
+            };
+            let stepped = if decrement {
+                blk.sub(ty, &lane, "1")
+            } else {
+                blk.add(ty, &lane, "1")
+            };
+            let stored = if kind == KIND_UINT8_CLAMPED {
+                // The saturating end: 0xff on `++`, 0 on `--`.
+                let end = if decrement { "0" } else { "-1" };
+                let at_end = blk.icmp_eq(ty, &lane, end);
+                blk.select(I1, &at_end, ty, &lane, &stepped)
+            } else {
+                stepped
+            };
+            blk.store(ty, &stored, &ptr);
+            let new = step(blk, &old);
+            (old, new)
+        }
+    }
+}
+
 /// R-TA-I32-LEAF: an element read that is an operand of a bitwise operator
 /// (`| & ^ << >> >>>`, `~`), at a site whose receiver kind this lowering
 /// selects (`selected_kind`: a facts-proven or binding kind) and is an integer
