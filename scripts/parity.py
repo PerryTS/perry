@@ -310,7 +310,8 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
                  compile_cmd: list[str], work: Path) -> tuple[list[str] | None, str, str]:
     """Compile into `work`; the program command on success, else None and the verdict."""
     root, mode, name = ctx["root"], ctx["mode"], re.sub(r"\.(m|c)?ts$", "", path.name)
-    env = {**os.environ, **hdr["env"]}
+    # `work` is new for every case, so a cached link has no output to match.
+    env = {**os.environ, "PERRY_NO_LINK_CACHE": "1", **hdr["env"]}
     env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
     if name.startswith("test_parity_") or cid.startswith("node-suite/"):
         env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
