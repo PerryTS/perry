@@ -10,6 +10,8 @@
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod app;
 #[cfg(not(target_os = "watchos"))]
+pub mod assets;
+#[cfg(not(target_os = "watchos"))]
 mod callbacks;
 pub mod crash_log;
 pub mod device;

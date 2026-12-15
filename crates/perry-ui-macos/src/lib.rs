@@ -40,7 +40,7 @@ mod lib_ffi {
     pub mod core_widgets;
     pub mod dialogs_lifecycle;
     pub mod interactivity;
-    pub mod style_and_canvas;
+    pub mod style;
     pub mod system;
     pub mod system_aux;
     pub mod window_misc;
@@ -56,7 +56,7 @@ pub use lib_ffi::advanced_widgets::*;
 pub use lib_ffi::core_widgets::*;
 pub use lib_ffi::dialogs_lifecycle::*;
 pub use lib_ffi::interactivity::*;
-pub use lib_ffi::style_and_canvas::*;
+pub use lib_ffi::style::*;
 pub use lib_ffi::system::*;
 pub use lib_ffi::system_aux::*;
 pub use lib_ffi::window_misc::*;

@@ -5,7 +5,6 @@
 
 mod app;
 mod bindings;
-mod canvas;
 mod containers;
 mod content;
 mod dialogs;
@@ -26,7 +25,6 @@ mod windows;
 
 pub use app::*;
 pub use bindings::*;
-pub use canvas::*;
 pub use containers::*;
 pub use content::*;
 pub use dialogs::*;

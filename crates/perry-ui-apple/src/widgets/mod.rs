@@ -3,9 +3,11 @@
 //! They keep no registry: a handle belongs to the backend's own, which also
 //! ends the life of its view.
 
+pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
 pub mod chart;
 mod exports;
+pub mod graphics;
 pub mod map_view;
 #[cfg(not(target_os = "tvos"))]
 pub mod pdf_view;

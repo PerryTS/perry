@@ -90,7 +90,7 @@ The stateful API (`setFillColor`, `setStrokeColor`, `setLineWidth`,
 `fill` and `stroke`) follows HTML canvas: fill and stroke start black with a
 line width of 1, `arc` takes radians and runs clockwise, and `fill` uses the
 nonzero rule. watchOS ignores the whole API. Windows draws opaque, because GDI
-has no alpha; macOS and Windows flatten arcs to short line segments.
+has no alpha; Windows flattens arcs to short line segments.
 `setFont` and `fillText` draw text natively on
 macOS, iOS, tvOS, visionOS, Android, Linux and Windows, in the current fill
 color with `y` on the alphabetic baseline; watchOS ignores them. Windows draws
