@@ -94,9 +94,15 @@ struct Seed {
     packed: &'static [u8],
 }
 
+/// The `{value, done}` image list cell (its user address).
+pub(in crate::gc) fn value_done_list() -> u64 {
+    let _list = hold_list();
+    image_list([0, 1]) as u64
+}
+
 /// Install the `{value, done}` seed on the image list under fixture content
 /// `content`, for an image object to carry: its layout word.
-pub(super) fn install_value_done_seed(content: u32) -> LayoutWord {
+pub(in crate::gc) fn install_value_done_seed(content: u32) -> LayoutWord {
     let _list = hold_list();
     let list = image_list([0, 1]);
     let mut seed = Seed::new(content, b"value\0done\0");

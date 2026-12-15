@@ -1157,6 +1157,15 @@ fn shade_weak_hit(addr: usize) {
 
 #[cfg(test)]
 thread_local! {
+    /// Test-only sabotage: [`canonical_address_is_recycled`] skips its image
+    /// answer, so a host collection retires the image lists' nodes
+    /// (`gc/external_weak_tests.rs` twin).
+    pub(crate) static IMAGE_LIST_RECYCLED_SABOTAGE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// Test-only sabotage: [`weak_hit`] hands its list out without the read
     /// barrier (`gc/tests/weak_canonical_keys_read_barrier.rs` twin).
     pub(crate) static SKIP_WEAK_HIT_SHADE: std::cell::Cell<bool> =
@@ -2107,6 +2116,17 @@ pub(crate) fn prune_dead_canonical_keys(is_dead_owner: &dyn Fn(usize) -> bool) {
 /// the arena recycles addresses, and a recycled tenant answers "alive" to
 /// `is_dead_owner`. Twin of `shape_keys_address_is_recycled`.
 fn canonical_address_is_recycled(addr: usize) -> bool {
+    // An image list (a seed's cell, the program's empty list) is immortal
+    // data: never recycled. Asked first, by range: under a host collection
+    // the header probe below refuses every address the host does not own,
+    // which an image cell never is.
+    #[cfg(test)]
+    let image_answer = !IMAGE_LIST_RECYCLED_SABOTAGE.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let image_answer = true;
+    if image_answer && crate::gc::image_cells::is_image_cell(addr) {
+        return false;
+    }
     // SAFETY: a read-only tracked-header probe, which tolerates an address
     // that is no longer a tracked cell.
     unsafe {

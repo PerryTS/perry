@@ -223,6 +223,40 @@ fn host_key() -> *mut ObjectHeader {
     object
 }
 
+/// SEEDRELOAD1: an image key list cell is never host memory, so the host
+/// answers Unknown for it at post-trace. A host full trace keeps its trie
+/// node: a by-names walk of its keys after the collection still reaches the
+/// cell (no heap list for the sequence), and the seed relinks on it (the next
+/// document's seed run; a refused relink aborts startup).
+fn image_seed_list_through_a_host_full_trace(content: u32) {
+    install(3);
+    let list = crate::gc::tests::image_seeds::value_done_list();
+    crate::gc::tests::image_seeds::install_value_done_seed(content);
+    host_epoch(|| {});
+    let walked =
+        unsafe { crate::object::static_shapes::canonical_keys_for_names(&[b"value", b"done"]) }
+            .arr() as u64;
+    assert_eq!(
+        walked, list,
+        "a host collection retired the image list's trie node: a by-names walk minted a heap list"
+    );
+    crate::gc::tests::image_seeds::install_value_done_seed(content + 1);
+}
+
+#[test]
+fn a_host_full_trace_keeps_an_image_seed_list_canonical() {
+    image_seed_list_through_a_host_full_trace(0x3c1);
+}
+
+/// Sabotage twin: without the image answer the host collection retires the
+/// cell's node and the walk mints a second list.
+#[test]
+#[should_panic(expected = "a host collection retired the image list")]
+fn sabotaged_recycled_image_list_is_retired_by_a_host_full_trace() {
+    crate::object::canonical_keys::IMAGE_LIST_RECYCLED_SABOTAGE.with(|s| s.set(true));
+    image_seed_list_through_a_host_full_trace(0x3c3);
+}
+
 /// The weak pass sees every live entry as a conditional pair (an immortal
 /// symbol key as a permanent one), unlinks exactly the dead key after the
 /// fixed point, and keeps the others by their stable hash.
