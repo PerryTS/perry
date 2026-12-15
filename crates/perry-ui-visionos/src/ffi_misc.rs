@@ -49,15 +49,20 @@ pub extern "C" fn perry_ui_bottom_nav_set_unselected_tint_color(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
+pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(handle: i64, callback: f64) {
+    widgets::scrollview::set_refresh_control(handle, callback);
+}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
+pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
+    widgets::scrollview::end_refreshing(handle);
+}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
-    _handle: i64,
-    _callback: f64,
-    _threshold_items: i64,
+    handle: i64,
+    callback: f64,
+    threshold_items: i64,
 ) {
+    widgets::lazyvstack::set_scroll_end_callback(handle, callback, threshold_items);
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_scroll_end_callback(

@@ -21,6 +21,8 @@ pub mod form;
 #[path = "../../../perry-ui-ios/src/widgets/hstack.rs"]
 pub mod hstack;
 pub mod image;
+#[path = "../../../perry-ui-ios/src/widgets/lazyvstack.rs"]
+pub mod lazyvstack;
 #[path = "../../../perry-ui-ios/src/widgets/map_view.rs"]
 pub mod map_view;
 pub mod navstack;

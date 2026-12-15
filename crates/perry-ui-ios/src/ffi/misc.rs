@@ -36,36 +36,41 @@ pub extern "C" fn perry_ui_window_on_focus_lost(_window: i64, _callback: f64) {}
 // =============================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_create(_count: i64, _render: f64) -> i64 {
-    0 // stub
+pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
+    widgets::lazyvstack::create(count as i64, render)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_update(_handle: i64, _count: i64) {}
+pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
+    widgets::lazyvstack::update_count(handle, count);
+}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_row_height(_handle: i64, _height: f64) {}
+pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
+    widgets::lazyvstack::set_row_height(handle, height);
+}
 
 // =============================================================================
 // Issue #553 — BottomNavigation, ImageGallery, scroll-end + pull-to-refresh.
-// LazyVStack itself is still a stub on iOS (UITableView wiring is a follow-up
-// in its own issue), so its pull-to-refresh + scroll-end FFIs are no-ops
-// here too. The ScrollView scroll-end callback IS implemented below — that's
-// the version production apps actually reach for today.
 // =============================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
+pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(handle: i64, callback: f64) {
+    widgets::scrollview::set_refresh_control(handle, callback);
+}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
+pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
+    widgets::scrollview::end_refreshing(handle);
+}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_set_scroll_end_callback(
-    _handle: i64,
-    _callback: f64,
-    _threshold_items: i64,
+    handle: i64,
+    callback: f64,
+    threshold_items: i64,
 ) {
+    widgets::lazyvstack::set_scroll_end_callback(handle, callback, threshold_items);
 }
 
 #[unsafe(no_mangle)]
