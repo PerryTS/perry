@@ -65,16 +65,24 @@ fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[St
     let body_label = ctx.block_label(body_idx);
     let exit_label = ctx.block_label(exit_idx);
 
+    // R-POLL-AT-CALL: one poll in a latch block every iteration passes
+    // (`continue` included); when it fires it leaves the loop through the
+    // re-entry block in front of the condition.
+    let reenter_idx = ctx.new_block("while.reenter");
+    let latch_idx = ctx.new_block("while.latch");
+    let reenter_label = ctx.block_label(reenter_idx);
+    let continue_label = ctx.block_label(latch_idx);
+    ctx.block().br(&reenter_label);
+    ctx.current_block = reenter_idx;
     ctx.block().br(&cond_label);
 
     ctx.current_block = cond_idx;
     let i1 = lower_test(ctx, condition)?;
-    let condition_polled = emit_gc_loop_safepoint(ctx, &[], &[condition]);
     ctx.block().cond_br(&i1, &body_label, &exit_label);
 
-    // For while-loops, continue jumps back to the cond block.
+    // `continue` jumps to the latch, which holds the iteration's poll.
     ctx.loop_targets
-        .push((cond_label.clone(), exit_label.clone(), ctx.try_depth));
+        .push((continue_label.clone(), exit_label.clone(), ctx.try_depth));
     let loop_proof_scope_id = ctx.next_loop_proof_scope_id();
 
     // Consume pending label (from enclosing Stmt::Labeled).
@@ -83,7 +91,7 @@ fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[St
     for lbl in &consumed_labels {
         ctx.label_targets.insert(
             lbl.clone(),
-            (cond_label.clone(), exit_label.clone(), ctx.try_depth),
+            (continue_label.clone(), exit_label.clone(), ctx.try_depth),
         );
     }
     if let Some(lbl) = consumed_labels.last() {
@@ -107,7 +115,11 @@ fn lower_while_impl(ctx: &mut FnCtx<'_>, condition: &perry_hir::Expr, body: &[St
         ctx.block().asm_sideeffect_barrier();
     }
     if !ctx.block().is_terminated() {
-        emit_gc_loop_body_end_safepoint(ctx, body, condition_polled);
+        ctx.block().br(&continue_label);
+    }
+    ctx.current_block = latch_idx;
+    super::safepoint::emit_gc_loop_latch_safepoint(ctx, body, &[condition], &reenter_label);
+    if !ctx.block().is_terminated() {
         let latch_tag = crate::inst::LoopTag::for_loop(
             consumed_labels
                 .last()

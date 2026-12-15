@@ -1291,6 +1291,7 @@ pub(super) fn compile_module_entry(
             held_lens: Vec::new(),
             loop_polls: Default::default(),
             poll_stride_counter_slot: None,
+            poll_reenter: None,
             nopoll_clone_depth: 0,
             nopoll_typed: Default::default(),
             ta_int_cmp_off: false,
