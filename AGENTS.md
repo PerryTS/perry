@@ -38,7 +38,7 @@ A comment earns its lines only by saying what the code cannot: the invariant, th
 ```bash
 cargo build --profile perry-dev -p perry -p perry-runtime-static -p perry-stdlib-static
 scripts/gc_call_effects/sidecars.sh target/perry-dev   # perry refuses to link without them
-RUST_TEST_THREADS=1 cargo test --profile perry-dev -p perry-runtime   # CI runs it with --release
+cargo test --profile perry-dev -p perry-runtime   # CI runs it with --release
 export PERRY_BIN=target/perry-dev/perry   # parity.py defaults to target/release/perry
 python3 scripts/parity.py run --suite all --filter test_gap_ --mode fast   # the PR gap lane
 cargo run --profile perry-dev -- file.ts --trace hir --focus fnName   # one function's HIR
@@ -49,7 +49,7 @@ cargo run --profile perry-dev -- file.ts --trace llvm                 # IR in .p
 - Some rebuilds are wider than the edit, by design: editing `perry-stdlib` or a `perry-ext-*` crate also rebuilds `perry-runtime`, and editing `perry-runtime` also rebuilds `perry-codegen`, `perry-wpfacts` and `perry`, because the realm generator, run by the build scripts of `perry-runtime` and `perry-realm-table` (which `perry-codegen` and `perry-wpfacts` depend on), reads the sources of every crate linked with the runtime.
 - A worktree nested inside another checkout also loads that checkout's `.cargo/config.toml`, and Cargo concatenates arrays across the two: `cargo build-perry` then fails with `unexpected argument 'build' found`, and `rustflags` carries the outer copy too. Pass the alias's `-p` list by hand there.
 - `perry-runtime` and `perry-stdlib` are rlib-only. The `.a` archives that `perry compile` links come only from the `*-static` wrapper crates.
-- `perry-runtime` tests share process-global state. Run them single-threaded; a fixture-precondition failure under parallel threads is interference, not a regression.
+- Each test runs in its own process (`panic-abort-tests` in `.cargo/config.toml`), so `perry-runtime` tests run on the default thread count.
 - `crates/*/tests/*.rs` suites run on a PR only when the diff names them. Put acceptance coverage in unit tests.
 - `./scripts/test_affected_crates.sh --base origin/main` mirrors CI's scope: per-crate Cargo commands from committed, staged and unstaged paths (`--dry-run` prints them). Stage new files first, because untracked paths are ignored. It skips `crates/*/tests/`, and `cargo test --workspace` is not a substitute — per-crate feature sets stay isolated.
 - `scripts/run_lint_gates.sh` runs every gate the CI `lint` job runs, plus the `warnings` and `check` arms the compile tier derives, in one command. Pick this over the gates that merely look topically relevant to your diff: a gate you did not run is indistinguishable from a gate that passed. `--list` prints the set; `BASE_SHA=origin/main` arms the merge-base comparisons, and `SKIP_COMPILE_GATES=1` says so in its summary while iterating. It needs PyYAML, which only `.github/workflows/test.yml` pins.

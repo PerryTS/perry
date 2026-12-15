@@ -1671,13 +1671,9 @@ jobs:
             exit 0
           fi
 
-          # #1444: perry-runtime's tests share process-global state — the
-          # per-thread arena/GC, the timer queues, and the `NOTIFIED` flag are
-          # process singletons. Running them across the default test-harness
-          # thread pool lets one test's `js_notify_main_thread` / timer
-          # scheduling perturb another's wait budget (the event_pump timing
-          # flakes) and races the GC/threading tests into intermittent SIGSEGV.
-          # Run perry-runtime single-threaded so the tests can't interfere.
+          # perry-runtime runs on libtest's default thread count:
+          # `panic-abort-tests` (.cargo/config.toml) gives every test its own
+          # process, so no test sees another's process-global state.
 
           if [ "${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope }}" != "pr" ]; then
             # ---- Full workspace run: main sweep / release / nightly ----
@@ -1685,16 +1681,19 @@ jobs:
             # suites. Perry's large integration inventory is the slow lane:
             # changed suites run in e2e-scoped on PRs, and the complete set
             # runs in cargo-test-perry on the full tier.
+            #
+            # One red package must not hide the packages after it: each failure
+            # is recorded and the job fails once every package has run.
+            failed=()
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
               # Match the PR lane: Blaze cannot unwind through the naked ABI
               # trampoline. Keep the full unit/integration/doc test inventory.
-              MBX_BLAZE=0 RUST_TEST_THREADS=1 python3 scripts/runtime_test_batches.py
+              MBX_BLAZE=0 python3 scripts/runtime_test_batches.py || failed+=("perry-runtime (dev)")
               # The batches above are the dev profile. Release builds drop the
               # debug-only GC instruments and change inlining, so a unit test
               # can pass in dev and fail in release (59 did, unseen for weeks).
-              # Default thread count on purpose: a test that needs exclusive
-              # process state must serialize itself (`test_isolation`).
-              MBX_BLAZE=0 cargo test --locked --release -p perry-runtime --lib
+              MBX_BLAZE=0 cargo test --locked --release -p perry-runtime --lib \
+                || failed+=("perry-runtime (release)")
             fi
             # `cargo test` only builds lib/bin/test targets — NOT the `staticlib`
             # crate-type — so libperry_runtime.a / libperry_stdlib.a are never
@@ -1738,15 +1737,19 @@ jobs:
                 # Keep Perry's bin/unit tests in the full workspace lane. Its
                 # large integration inventory runs separately on the full tier.
                 echo "::group::cargo test --bins -p perry"
-                cargo test --bins -p perry
+                cargo test --no-fail-fast --bins -p perry || failed+=("$package")
               else
                 echo "::group::cargo test -p $package"
-                cargo test -p "$package"
+                cargo test --no-fail-fast -p "$package" || failed+=("$package")
               fi
               echo "::endgroup::"
               cargo clean -p "$package" || true
               find target/debug/deps -maxdepth 1 -type f -perm -111 ! -name '*.so' -delete 2>/dev/null || true
             done
+            if [ "${#failed[@]}" -gt 0 ]; then
+              echo "::error::cargo test failed for: ${failed[*]}"
+              exit 1
+            fi
           else
             # ---- FAST per-PR run (<10 min target) ----
             # Unit / lib / bin tests for the affected crates only. The slow
@@ -1768,19 +1771,20 @@ jobs:
             # `fetch`) whose extern symbols (`js_fetch_with_options`) live in a
             # separate crate the other test binaries don't link → `undefined
             # reference` at link. Per-package builds keep each crate's
-            # perry-runtime feature set isolated. CARGO_BUILD_JOBS=1 also bounds
-            # the heavy per-binary runtime link so the runner doesn't OOM.
+            # perry-runtime feature set isolated. After perry-runtime, whose
+            # single test binary builds on every core as in the full run above,
+            # CARGO_BUILD_JOBS=1 bounds the heavy per-binary runtime link so the
+            # runner doesn't OOM.
             # `--with-tests` drops crates whose `src/` has no unit tests (their
             # lib test binary would link the runtime for zero tests).
-            export CARGO_BUILD_JOBS=1
-            # perry-runtime first, single-threaded (process-global state); it is
-            # a lib-only crate, so filter to --lib. Blaze currently crashes
-            # while running low-level unwind tests through Perry's naked ABI
-            # trampoline. Keep mbx and the pinned nightly, but use Cargo for
+            # perry-runtime first; it is a lib-only crate, so filter to --lib.
+            # Blaze currently crashes while running low-level unwind tests through
+            # Perry's naked ABI trampoline. Keep mbx and the pinned nightly, but use Cargo for
             # this full runtime harness until Blaze can execute those frames.
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
-              MBX_BLAZE=0 RUST_TEST_THREADS=1 python3 scripts/runtime_test_batches.py --lib
+              MBX_BLAZE=0 python3 scripts/runtime_test_batches.py --lib
             fi
+            export CARGO_BUILD_JOBS=1
             rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
               | python3 scripts/ci_test_scope.py --with-tests || true)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
