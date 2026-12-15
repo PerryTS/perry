@@ -25,15 +25,10 @@ pub(super) fn link_empty_stubs(
         // entry main and any consumer module call each non-entry init
         // in order, so the symbols need to exist or the linker fails.
         //
-        // #837 fix: the old format was `_perry_init_<sanitized>`, which
-        // was the naming convention before the codegen switched to
-        // `<prefix>__init` for module initializers (see
-        // crates/perry-codegen/src/codegen.rs:4668). The stub symbols
-        // never matched the consumer-side declarations, so any program
-        // with a failed-but-stubbable module dep — for example uuid's
-        // sha1.js, which v5.js imports and the codegen can't yet lower
-        // because of Uint8Array.of with 20 args — failed at link with
-        // `Undefined symbols: _<prefix>__init`. Tracking the codegen
+        // #837: the stub names must follow the codegen's module-initializer naming,
+        // `<prefix>__init`. A stub with any other name matches no consumer-side
+        // declaration, and a program with a failed-but-stubbable module dep fails
+        // at link with `Undefined symbols: _<prefix>__init`. Tracking the codegen
         // naming closes the link without papering over the underlying
         // module-failure: the binary still links, the stubbed module
         // body is inert, and any actual call into the missing exports
