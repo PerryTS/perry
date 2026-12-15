@@ -131,6 +131,8 @@ pub(crate) mod rest_fields;
 pub(crate) mod snap_argv_site;
 pub(crate) mod snap_compare_site;
 pub(crate) mod snap_env_site;
+#[cfg(test)]
+mod taidx1_tests;
 /// A worker program's literal-descriptor IR, for the dialect reader's round trip.
 #[cfg(test)]
 pub(crate) fn literal_descriptor_worker_ir() -> String {
@@ -260,15 +262,15 @@ pub(crate) use write_barrier::{
     emit_array_numeric_write_note_on_block, emit_gated_root_nanbox_store,
     emit_jsvalue_slot_store_on_block, emit_jsvalue_slot_store_pointer_tested,
     emit_jsvalue_slot_store_pointer_tested_known, emit_jsvalue_slot_store_scalar_aware_on_block,
-    emit_jsvalue_slot_store_value_tested, StoredValue,
-    emit_jsvalue_slot_store_with_value_bits_on_block, emit_layout_note_slot_on_block,
-    emit_may_carry_heap_pointer_check, emit_root_nanbox_store_for_expr,
-    emit_root_nanbox_store_on_block, emit_scalar_aware_store_gated_on_pointerness,
-    emit_write_barrier, emit_write_barrier_birth_slots_generation_tested,
-    emit_write_barrier_slot_generation_tested, emit_write_barrier_slot_on_block,
-    emit_write_barrier_slot_value_and_generation_tested, lower_array_super_init,
-    lower_event_emitter_async_resource_subclass_init, lower_event_emitter_subclass_init,
-    lower_node_stream_super_init, lower_stream_super_init, SlotStore, EVENT_EMITTER_INIT_KEYS,
+    emit_jsvalue_slot_store_value_tested, emit_jsvalue_slot_store_with_value_bits_on_block,
+    emit_layout_note_slot_on_block, emit_may_carry_heap_pointer_check,
+    emit_root_nanbox_store_for_expr, emit_root_nanbox_store_on_block,
+    emit_scalar_aware_store_gated_on_pointerness, emit_write_barrier,
+    emit_write_barrier_birth_slots_generation_tested, emit_write_barrier_slot_generation_tested,
+    emit_write_barrier_slot_on_block, emit_write_barrier_slot_value_and_generation_tested,
+    lower_array_super_init, lower_event_emitter_async_resource_subclass_init,
+    lower_event_emitter_subclass_init, lower_node_stream_super_init, lower_stream_super_init,
+    SlotStore, StoredValue, EVENT_EMITTER_INIT_KEYS,
 };
 
 // Issue #1098 phase 3: the `FnCtx` definition stays in this trunk, but its
@@ -284,11 +286,11 @@ mod array_push_own_tests;
 #[cfg(test)]
 mod array_push_receiver_tests;
 #[cfg(test)]
+mod barrier1_tests;
+#[cfg(test)]
 mod barrier_stem_census_tests;
 #[cfg(test)]
 mod bounded_array_hole_tests;
-#[cfg(test)]
-mod barrier1_tests;
 #[cfg(test)]
 mod class_evaluation_owner_tests;
 #[cfg(test)]
@@ -327,6 +329,8 @@ mod region_loop_tests;
 mod repsel_gates;
 mod scalar_slot_root;
 pub(crate) mod shadow_inline;
+#[cfg(test)]
+mod oob_nan_tests;
 #[cfg(test)]
 mod typed_element_tests;
 #[cfg(all(test, feature = "target-wasi"))]
@@ -494,6 +498,8 @@ pub(crate) struct FnCtx<'a> {
     pub program_may_register_loader_hooks: bool,
     /// See `CompileOptions::performance_now_is_clock`.
     pub performance_now_is_clock: bool,
+    /// See `CompileOptions::process_stdio_unlinked`.
+    pub process_stdio_unlinked: bool,
     pub program_has_thread_agents: bool,
     /// Function being built (blocks, params, registers).
     pub func: &'a mut LlFunction,
@@ -3492,6 +3498,7 @@ pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
 mod ptr_numarray_access;
+pub(crate) mod oob_nan;
 pub(crate) mod ta_element_read;
 mod ta_param_f64_read;
 mod toint32;
@@ -4150,6 +4157,16 @@ fn numeric_binary_has_native_form(
     if crate::type_analysis::numeric_proof_is_declared_only(ctx, left)
         || crate::type_analysis::numeric_proof_is_declared_only(ctx, right)
     {
+        return false;
+    }
+    // R-OOB-NAN: a byte read not proven in bounds is a Number or `undefined`,
+    // so its JS value is no f64 (`2 + u8[7]` printed `undefined`).
+    // `binary::lower` reads it in number context: NaN out of bounds.
+    let unbounded_byte = |e: &Expr| {
+        matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
+            && !ta_element_read::byte_read_is_in_bounds(ctx, e)
+    };
+    if unbounded_byte(left) || unbounded_byte(right) {
         return false;
     }
 
@@ -4813,6 +4830,7 @@ pub(crate) fn lower_expr_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
 fn lower_expr_value_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<LoweredValue>> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     match expr {
         Expr::Bool(value) => {
             let lowered = LoweredValue::i1(if *value { "true" } else { "false" });

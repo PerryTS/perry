@@ -191,14 +191,19 @@ pub(crate) fn constructor_adder_declared(
     receiver_addr: usize,
     adder: &[u8],
 ) -> bool {
+    use crate::object::builtin_proto::{prototype_unwritten, BuiltinProto};
     use crate::object::runtime_layouts as rl;
     use crate::object::BuiltinConstructorIdentity as I;
-    let atoms = match family {
-        I::Map => rl::MAP_PROTOTYPE::ATOMS,
-        I::Set => rl::SET_PROTOTYPE::ATOMS,
+    let (atoms, proto_family) = match family {
+        I::Map => (rl::MAP_PROTOTYPE::ATOMS, BuiltinProto::Map),
+        I::Set => (rl::SET_PROTOTYPE::ATOMS, BuiltinProto::Set),
         _ => return false,
     };
-    crate::array::intrinsic_prototype_addr_if_bound(family) == 0
+    // Unborn: its declaration. Born (on its declared layout, CHAINIMG) and
+    // unwritten since the realm sealed it (its own shadow bit, one load): it
+    // still holds the declared builtins, `adder` an own data method.
+    (crate::array::intrinsic_prototype_addr_if_bound(family) == 0
+        || prototype_unwritten(proto_family))
         && crate::object::prototype_chain::object_static_prototype(receiver_addr).is_none()
         && rl::declared_key(atoms, adder) == rl::DeclaredKey::Method
 }

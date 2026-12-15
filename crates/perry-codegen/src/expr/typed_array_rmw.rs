@@ -1,5 +1,11 @@
 //! Guarded direct read-modify-write for a numeric typed-array element.
 //!
+//! R-TA-KIND-RMW (`try_lower_kind`) comes first: a receiver whose element
+//! kind is selected takes the kind-specialised arm shared with `x[k]++`
+//! (`typed_element::emit_rmw_load` / `rmw_compute` / `emit_rmw_store`) for
+//! every Number operator. The Uint32 `+` arm below remains for the receivers
+//! that selection does not serve (tracked views).
+//!
 //! Compound computed assignments are deliberately lowered through immutable
 //! base/key temporaries by the HIR (`hoist_compound_member_assign`).  That
 //! preserves JavaScript's once-only reference evaluation, but it also hides a
@@ -23,7 +29,9 @@
 //! and abrupt completion are never repeated.
 
 use anyhow::Result;
-use perry_hir::{BinaryOp, Expr};
+use perry_hir::{BinaryOp, Expr, UnaryOp};
+
+use crate::rooting;
 
 use crate::native_value::{
     BoundsState, BufferAccessMode, BufferElem, ExpectedNativeRep, LoweredValue,
@@ -239,6 +247,254 @@ fn emit_generic_set(
     );
     rooted_group.release(ctx);
     Ok(rooted_result)
+}
+
+/// R-TA-KIND-RMW: `base[key] = base[key] op rhs` (and `base[key] op= rhs`,
+/// which `hoist_compound_member_assign` brings to this shape) on a receiver
+/// whose element kind is selected (`typed_element::update_kind`: a site or
+/// field the whole-program facts prove, or a binding whose declaration names
+/// the kind, admitted by the owner brand test). It is the update arm of
+/// `x[k]++` with a right operand: one bounds test, ONE load of the element at
+/// the kind's width, the operator on the lane or the Number, ONE store.
+///
+/// The shape: `base` and `key` are the same local (or `key` the same integer
+/// literal) on both sides. Whether those locals are mutable does not matter:
+/// nothing runs between the target's evaluation and the right side's read of
+/// `base[key]`, so the read names the target's element, and the store uses
+/// the values rooted before `rhs` runs (an `rhs` that reassigns `key` still
+/// writes the old element, as `PutValue` on the evaluated reference does).
+///
+/// `rhs` must be a proven Number (a canonical double or a facts-proven
+/// Number); anything else keeps the paths below. Evaluation order is the
+/// language's: target, read, `rhs`, operator, store.
+///
+/// Exits:
+/// - the owner proof or the bounds test fails before the read (out of range,
+///   a non-integral or non-Number key, a view, a detached owner, another
+///   kind, a lying annotation): the original right side is lowered unchanged
+///   (its read is then the only read) and the complete `[[Set]]` runs on the
+///   rooted target;
+/// - `rhs` can run code or collect (anything but literals, proven-Number
+///   locals and arithmetic of those): the owner proof and the bounds test run
+///   again on the re-read receiver before the store, and a failure completes
+///   the `[[Set]]` with the computed value, without repeating the read or
+///   `rhs`;
+/// - the new Number has no inline conversion to the element (|v| >= 2^63, NaN
+///   or an infinity for a truncating kind): the same `[[Set]]`.
+pub(super) fn try_lower_kind(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    value: &Expr,
+    element_offset: u32,
+    assignment_strict: bool,
+) -> Result<Option<String>> {
+    if !enabled() || ctx.disable_buffer_fast_path {
+        return Ok(None);
+    }
+    let Expr::Binary {
+        op, left, right, ..
+    } = value
+    else {
+        return Ok(None);
+    };
+    let op = *op;
+    if !super::typed_element::rmw_op_admitted(op) {
+        return Ok(None);
+    }
+    let (read_object, read_index, read_offset) = match left.as_ref() {
+        Expr::IndexGet {
+            object,
+            index,
+            element_offset,
+            ..
+        } => (object.as_ref(), index.as_ref(), *element_offset),
+        Expr::RegionOut { object, index } => (object.as_ref(), index.as_ref(), 0),
+        _ => return Ok(None),
+    };
+    if !same_reference_operand(object, read_object) || !same_reference_operand(index, read_index)
+    {
+        return Ok(None);
+    }
+    if !matches!(object, Expr::LocalGet(_)) {
+        return Ok(None);
+    }
+    let Some((kind, proven)) =
+        super::typed_element::update_kind(ctx, object, index, element_offset).or_else(|| {
+            (read_offset != 0)
+                .then(|| super::typed_element::update_kind(ctx, object, index, read_offset))
+                .flatten()
+        })
+    else {
+        return Ok(None);
+    };
+    let rhs_expr = right.as_ref();
+    if !rhs_is_number(ctx, rhs_expr) {
+        return Ok(None);
+    }
+    let rhs_const = int32_literal(rhs_expr);
+    let rhs_pure = rhs_is_pure_number(ctx, rhs_expr);
+    let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let strict_i32 = if assignment_strict { "1" } else { "0" };
+
+    rooting::with_rooted_group(ctx, 2, |ctx, group| {
+        let obj = group.lower(ctx, object, true)?;
+        let idx = group.lower(ctx, index, true)?;
+        if ctx.block().is_terminated() {
+            return Ok(Some(crate::nanbox::double_literal(0.0)));
+        }
+        let full_idx = ctx.new_block("tael.rmw.exit");
+        let set_idx = ctx.new_block("tael.rmw.set_exit");
+        let merge_idx = ctx.new_block("tael.rmw.merge");
+        let full_l = ctx.block_label(full_idx);
+        let set_l = ctx.block_label(set_idx);
+        let merge_l = ctx.block_label(merge_idx);
+
+        let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+        let elem = super::typed_element::emit_rmw_load(
+            ctx,
+            &obj_box,
+            &idx_box,
+            kind,
+            integer_index,
+            proven,
+            &full_l,
+            "tael.rmw.load",
+        );
+        let rhs = match rhs_const {
+            Some(v) => super::typed_element::RmwRhs::Int(v),
+            None => super::typed_element::RmwRhs::Number(
+                lower_expr_native(ctx, rhs_expr, ExpectedNativeRep::F64)?.value,
+            ),
+        };
+        let new = super::typed_element::rmw_compute(ctx, &elem, kind, op, &rhs);
+        let ptr = if rhs_pure {
+            elem.ptr.clone()
+        } else {
+            let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+            super::typed_element::emit_rmw_address(
+                ctx,
+                &obj_box,
+                &idx_box,
+                kind,
+                integer_index,
+                proven,
+                &set_l,
+                "tael.rmw.revalidated",
+            )
+        };
+        super::typed_element::emit_rmw_store(ctx, &ptr, kind, &new, &set_l);
+        let fast_pred = ctx.block().label.clone();
+        ctx.block().br(&merge_l);
+
+        // After the read: only the [[Set]] remains, with the computed Number.
+        ctx.current_block = set_idx;
+        // (No predecessor when `rhs` is pure and the store is an exact lane.)
+        let set_pred = {
+            let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+            ctx.block().call(
+                DOUBLE,
+                "js_dyn_index_set_strict",
+                &[
+                    (DOUBLE, &obj_box),
+                    (DOUBLE, &idx_box),
+                    (DOUBLE, &new.new),
+                    (I32, strict_i32),
+                ],
+            );
+            let label = ctx.block().label.clone();
+            ctx.block().br(&merge_l);
+            label
+        };
+
+        // Before the read: the original right side, then the [[Set]].
+        ctx.current_block = full_idx;
+        let generic = lower_expr(ctx, value)?;
+        let generic_root = group.adopt(ctx, value, &generic, true);
+        let (obj_box, idx_box) = (group.reread(ctx, obj)?, group.reread(ctx, idx)?);
+        let generic = group.reread(ctx, generic_root)?;
+        ctx.block().call(
+            DOUBLE,
+            "js_dyn_index_set_strict",
+            &[
+                (DOUBLE, &obj_box),
+                (DOUBLE, &idx_box),
+                (DOUBLE, &generic),
+                (I32, strict_i32),
+            ],
+        );
+        let generic = group.reread(ctx, generic_root)?;
+        let full_pred = ctx.block().label.clone();
+        ctx.block().br(&merge_l);
+
+        ctx.current_block = merge_idx;
+        Ok(Some(ctx.block().phi(
+            DOUBLE,
+            &[
+                (new.new.as_str(), fast_pred.as_str()),
+                (new.new.as_str(), set_pred.as_str()),
+                (generic.as_str(), full_pred.as_str()),
+            ],
+        )))
+    })
+}
+
+/// The same reference operand on both sides: one local, or one integer
+/// literal key.
+fn same_reference_operand(a: &Expr, b: &Expr) -> bool {
+    match (a, b) {
+        (Expr::LocalGet(x), Expr::LocalGet(y)) => x == y,
+        (Expr::Integer(x), Expr::Integer(y)) => x == y,
+        _ => false,
+    }
+}
+
+/// A proven Number: a canonical double by representation, or a Number by the
+/// whole-program facts. Declared types are not enough (`+` concatenates a
+/// string a lying annotation let through).
+fn rhs_is_number(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    crate::type_analysis::expr_produces_canonical_raw_f64(ctx, e)
+        || super::facts_canonical::of(ctx, e) == Some(super::facts_canonical::Num::Number)
+}
+
+/// An int32 literal (not `-0`).
+fn int32_literal(e: &Expr) -> Option<i32> {
+    match e {
+        Expr::Integer(v) => i32::try_from(*v).ok(),
+        Expr::Number(v)
+            if v.fract() == 0.0
+                && *v >= i32::MIN as f64
+                && *v <= i32::MAX as f64
+                && !(*v == 0.0 && v.is_sign_negative()) =>
+        {
+            Some(*v as i32)
+        }
+        _ => None,
+    }
+}
+
+/// `rhs` runs no code and cannot collect: literals, proven-Number locals and
+/// the Number operators over those. Then nothing can detach, shrink or move
+/// the storage between the load and the store.
+fn rhs_is_pure_number(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Integer(_) | Expr::Number(_) => true,
+        Expr::LocalGet(_) => rhs_is_number(ctx, e),
+        Expr::Unary { op, operand } => {
+            matches!(
+                op,
+                UnaryOp::Neg | UnaryOp::Pos | UnaryOp::BitNot
+            ) && rhs_is_pure_number(ctx, operand)
+        }
+        Expr::Binary {
+            op, left, right, ..
+        } => {
+            !matches!(op, BinaryOp::Pow)
+                && rhs_is_pure_number(ctx, left)
+                && rhs_is_pure_number(ctx, right)
+        }
+        _ => false,
+    }
 }
 
 /// Try the guarded Uint32Array `base[key] += numeric_rhs` lowering.

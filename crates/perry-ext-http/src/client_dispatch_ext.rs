@@ -176,7 +176,7 @@ fn is_incoming_message_property(name: &str) -> bool {
 }
 
 #[inline]
-unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
+pub(crate) unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     unsafe {
         if ptr.is_null() || len == 0 {
             ""

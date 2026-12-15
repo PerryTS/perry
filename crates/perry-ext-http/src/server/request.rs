@@ -24,6 +24,7 @@ use perry_ffi::{
     alloc_buffer, alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
 
+use crate::response_headers::is_single_value_header;
 use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
@@ -300,34 +301,6 @@ pub extern "C" fn js_node_http_im_headers_json(handle: i64) -> *mut StringHeader
         .map(|im| combined_headers_json(&im.raw_headers, Some(&im.headers)))
         .unwrap_or_else(|| "{}".to_string());
     alloc_string(&s).as_raw()
-}
-
-/// Single-value request headers: per Node's `_http_incoming.js`
-/// `matchKnownFields`, duplicates of these are discarded (first wins)
-/// rather than joined with `, `. `set-cookie` is excluded — it always
-/// accumulates into an array.
-fn is_single_value_header(name: &str) -> bool {
-    matches!(
-        name,
-        "age"
-            | "authorization"
-            | "content-length"
-            | "content-type"
-            | "etag"
-            | "expires"
-            | "from"
-            | "host"
-            | "if-modified-since"
-            | "if-unmodified-since"
-            | "last-modified"
-            | "location"
-            | "max-forwards"
-            | "proxy-authorization"
-            | "referer"
-            | "retry-after"
-            | "server"
-            | "user-agent"
-    )
 }
 
 /// Build the combined `req.headers` JSON object from the raw `(name, value)`

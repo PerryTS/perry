@@ -548,7 +548,6 @@ unsafe fn note_marked_object_shape_stamping(
 #[inline]
 pub(crate) unsafe fn note_marked_object_shape_stamped(obj: usize) {
     crate::object::layout_probe::chain_glue::on_mutation(obj);
-    crate::dyn_eval_hooks::note_proto_write();
     crate::object::builtin_proto::note_write(
         obj as *const crate::object::ObjectHeader,
         crate::object::builtin_proto::Mutation::Publication,
@@ -567,7 +566,6 @@ pub(crate) unsafe fn note_marked_object_shape_stamped(obj: usize) {
 pub(crate) unsafe fn note_object_own_keys_changed(obj: usize) {
     if any_prototype_marked() && object_is_marked_prototype(obj) {
         crate::object::layout_probe::chain_glue::on_mutation(obj);
-        crate::dyn_eval_hooks::note_proto_write();
         crate::object::builtin_proto::note_write(
             obj as *const crate::object::ObjectHeader,
             crate::object::builtin_proto::Mutation::Publication,

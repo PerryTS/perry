@@ -27,7 +27,7 @@ pub(crate) enum ForHeadBinding {
     },
     /// `for (x …)` / `for ((x) …)` where `x` resolves to an existing
     /// binding — plain assignment each iteration (the binding leaks).
-    AssignLocal { id: LocalId },
+    AssignLocal { name: String, id: LocalId },
     /// `for (x.y …)` / `for (x[k] …)` — member store each iteration.
     AssignMember { member: ast::MemberExpr },
     /// `for ([a, b] …)` with pre-existing targets — destructuring
@@ -80,16 +80,16 @@ pub(crate) fn predefine_for_head(
                 let name = ident.id.sym.to_string();
                 let id = ctx
                     .lookup_local(&name)
-                    .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name));
-                Ok(ForHeadBinding::AssignLocal { id })
+                    .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name.clone()));
+                Ok(ForHeadBinding::AssignLocal { name, id })
             }
             ast::Pat::Expr(expr) => match unwrap_parens_expr(expr) {
                 ast::Expr::Ident(ident) => {
                     let name = ident.sym.to_string();
                     let id = ctx
                         .lookup_local(&name)
-                        .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name));
-                    Ok(ForHeadBinding::AssignLocal { id })
+                        .unwrap_or_else(|| ctx.define_sloppy_implicit_global(name.clone()));
+                    Ok(ForHeadBinding::AssignLocal { name, id })
                 }
                 ast::Expr::Member(member) => Ok(ForHeadBinding::AssignMember {
                     member: member.clone(),
@@ -153,7 +153,13 @@ pub(crate) fn for_head_binding_stmts(
             )?;
             Ok(out)
         }
-        ForHeadBinding::AssignLocal { id } => {
+        ForHeadBinding::AssignLocal { name, id } => {
+            if ctx.is_local_immutable(*id) {
+                return Ok(vec![Stmt::Expr(Expr::Sequence(vec![
+                    source,
+                    super::expr_assign::throw_type_error_const_assignment(name, 0),
+                ]))]);
+            }
             Ok(vec![Stmt::Expr(Expr::LocalSet(*id, Box::new(source)))])
         }
         ForHeadBinding::AssignMember { member } => {

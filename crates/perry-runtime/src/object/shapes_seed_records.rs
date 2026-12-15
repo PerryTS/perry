@@ -16,7 +16,8 @@ use crate::codegen_abi::{PerrySeedImageEntryV2, PerryStaticSeedV1};
 pub(crate) enum SeedRecordSabotage {
     /// The born record is not entered in the exact-facts index.
     SkipFactsIndex,
-    /// The row's colour masks are kept whole, unseeded bits included.
+    /// The row's colour masks are kept whole, bits no key of the list holds
+    /// in this agent included.
     UnmaskedColours,
     /// The record is indexed under another facts key than its own.
     WrongFactsKey,
@@ -74,9 +75,6 @@ pub(crate) unsafe fn birth_seed_records(
     };
     use crate::object::canonical_keys as ck;
     debug_assert!(crate::gc::gc_is_suppressed());
-    // The colour bits this agent gave the image atoms themselves: a row's
-    // bit for a key whose agent atom is a run-time one is not this agent's.
-    let seeded = crate::object::layout_probe::seeded_colours();
     let templates = ShapeRecord::plain_seed_list_templates();
     #[cfg(debug_assertions)]
     let slow_template = ShapeRecord::plain_seed_template();
@@ -89,14 +87,15 @@ pub(crate) unsafe fn birth_seed_records(
     let mut expected_facts: Vec<(u64, IdList)> = Vec::new();
     let mut expected_families: Vec<(u32, IdList)> = Vec::new();
     for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
-        if entry.flags & SEED_RECORD_IMAGED == 0 {
+        // R-STATIC-BAND S2: a ConstFn row is born after every plain one
+        // (`birth_constfn_rows`).
+        if entry.flags & SEED_RECORD_IMAGED == 0 || seed.constfn_count != 0 {
             continue;
         }
         let n = seed.key_count;
         if n == 0
             || seed.list.is_null()
             || seed.request.is_null()
-            || seed.constfn_count != 0
             || entry.flags & SEED_KEYS_PLAIN == 0
             || entry.node == SEED_IMAGE_NO_NODE
         {
@@ -130,12 +129,19 @@ pub(crate) unsafe fn birth_seed_records(
         #[cfg(debug_assertions)]
         debug_assert_row_keys_are_image_strings(seed.list, n);
         let node = keys.node();
+        // A row bit stays only for a key of the list that is the bit's agent
+        // atom at its colour slot, the per-key rule the mint applies: the
+        // driver's row names the program's colouring, and a key whose
+        // coloured atom lost the link (a runtime-named spelling) or whose bit
+        // another image's colouring holds is no colour of this record.
+        let held =
+            crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
         let unmasked = sabotaged(SeedRecordSabotage::UnmaskedColours);
         let mask = |m: [u64; 2]| {
             if unmasked {
                 m
             } else {
-                [m[0] & seeded[0], m[1] & seeded[1]]
+                [m[0] & held[0], m[1] & held[1]]
             }
         };
         let record = templates[usize::from(n <= seed.live)].with_plain_row(
@@ -223,7 +229,218 @@ pub(crate) unsafe fn birth_seed_records(
             ck::broken_seed_image("the adopted band's facts or families differ");
         }
     }
+    count + birth_constfn_rows(seeds, entries, born, &templates)
+}
+
+/// R-STATIC-BAND S2: birth the record of every imaged ConstFn row, after the
+/// plain rows (the order `install_seed` published them in, so every family
+/// and bucket keeps its order). The row carries the colour masks; the record
+/// is the PLAIN template with the seed's body list as its special facts
+/// (`with_special_facts`: the SPECIAL lanes, the extension holding the
+/// bodies). Its facts key folds the bodies' metadata identities, which only
+/// the runtime knows (registration order), so birth folds it here and
+/// indexes the record (the band holds no bucket or family word of a ConstFn
+/// row, adopted or not). A row `final_layout_constfn` would refuse, or one
+/// birth cannot take, is left to `install_seed`, which publishes it as
+/// before. Returns the number born.
+///
+/// # Safety
+/// As [`birth_seed_records`].
+unsafe fn birth_constfn_rows(
+    seeds: &[PerryStaticSeedV1],
+    entries: &[PerrySeedImageEntryV2],
+    born: &mut [u64],
+    templates: &[ShapeRecord; 2],
+) -> u32 {
+    use crate::codegen_abi::{
+        LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED,
+    };
+    use crate::object::canonical_keys as ck;
+    use crate::object::field_rep;
+    let table = &crate::state::state().shapes;
+    let verify = ck::seed_image_verifies();
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let mut count = 0;
+    for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
+        if entry.flags & SEED_RECORD_IMAGED == 0 || seed.constfn_count == 0 {
+            continue;
+        }
+        let n = seed.key_count;
+        if n == 0
+            || seed.list.is_null()
+            || seed.request.is_null()
+            || entry.flags & SEED_KEYS_PLAIN == 0
+            || entry.node == SEED_IMAGE_NO_NODE
+            || entry.facts != 0
+        {
+            ck::broken_seed_image("an imaged ConstFn record is not a plain list seed");
+        }
+        let id = ShapeId(
+            std::sync::atomic::AtomicU32::from_ptr(
+                std::ptr::addr_of!((*seed.request).shape_id).cast_mut(),
+            )
+            .load(std::sync::atomic::Ordering::Acquire),
+        );
+        let word = LayoutWord((*seed.request).layout_word);
+        if !is_static_shape_id(id) || word.kind() != LAYOUT_KIND_PLAIN {
+            ck::broken_seed_image(
+                "an imaged ConstFn record is outside the static band or not PLAIN",
+            );
+        }
+        // `final_layout_constfn`'s admission: permanent-image bodies, sorted,
+        // the rep's lanes below the key count, a valid SPECIAL lane set.
+        let Some(infos) = crate::object::static_shapes::parse_constfn_static_entries(
+            seed.constfn,
+            seed.constfn_count,
+        ) else {
+            continue;
+        };
+        let live = seed.live.max(n);
+        let lanes = if n >= field_rep::REP_SLOTS {
+            u64::MAX
+        } else {
+            field_rep::lanes_below(n)
+        };
+        let valid = seed.rep & !lanes == 0
+            && shapes_store::constfn_mask(&infos, live).is_some_and(|mask| {
+                field_rep::is_valid_with_special(seed.rep, mask)
+                    && mask & !field_rep::special_lane_slots(seed.rep) == 0
+            });
+        if !valid {
+            continue;
+        }
+        let list = seed.list as u64;
+        let keys =
+            ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, true);
+        if keys.view().arr() as usize != seed.list as usize {
+            continue;
+        }
+        #[cfg(debug_assertions)]
+        debug_assert_row_keys_are_image_strings(seed.list, n);
+        let node = keys.node();
+        // As a plain row: a bit stays only for a key the list holds as the
+        // bit's agent atom at its colour slot.
+        let held =
+            crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
+        let mask = |m: [u64; 2]| [m[0] & held[0], m[1] & held[1]];
+        let record = templates[usize::from(n <= live)]
+            .with_plain_row(
+                list,
+                n,
+                live,
+                seed.rep,
+                node,
+                id,
+                word,
+                mask(entry.colour_mask),
+                mask(entry.colour_store_mask),
+            )
+            .with_special_facts(seed.rep, &infos, &[]);
+        #[cfg(debug_assertions)]
+        if let Some(what) = constfn_record_differs(&record, &infos) {
+            panic!("the ConstFn row differs from the derived one: {what}");
+        }
+        let facts = record.facts_key_with_keys(list);
+        if table.slab_mut().birth_static(id, word, record).is_err() {
+            record.release_extras();
+            continue;
+        }
+        {
+            let mut inner = table.inner.borrow_mut();
+            if !sabotaged(SeedRecordSabotage::SkipFactsIndex) {
+                inner.facts_push_front_fresh(facts, word);
+            }
+            inner.family_append_fresh(node, list, word);
+        }
+        if verify {
+            if let Some(what) = born_constfn_record_differs(seed, word, &infos) {
+                eprintln!(
+                    "Perry internal error: a born ConstFn seed record differs from the computed one: {what} (word {:#x})",
+                    word.0
+                );
+                ck::broken_seed_image("a born ConstFn seed record differs");
+            }
+        }
+        born[i / 64] |= 1 << (i % 64);
+        count += 1;
+    }
     count
+}
+
+/// `record` against the record `final_layout_constfn` publishes for the
+/// same facts (`write_record`'s derivations over the fresh record with the
+/// same body list); the extensions compare by their body lists. `None`:
+/// equal.
+///
+/// # Safety
+/// `record`'s keys are a live image list.
+unsafe fn constfn_record_differs(
+    record: &ShapeRecord,
+    infos: &[shapes_store::ConstFnSlotInfo],
+) -> Option<&'static str> {
+    let mut fresh = ShapeRecord::new(
+        record.keys,
+        record.logical_key_count,
+        record.live_inline_slot_count,
+        0,
+        ShapeObjectKind::Ordinary,
+        0,
+    )
+    .with_proto_id(PROTO_ID_DEFAULT)
+    .with_summary(0)
+    .with_special_facts(record.rep, infos, &[])
+    .with_keys_node(record.keys_node());
+    fresh.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+    let table = &crate::state::state().shapes;
+    let computed = table
+        .slab_mut()
+        .written(record.shape_id.0, record.layout_word, fresh);
+    let same = computed.same_but_extension(record);
+    if !same {
+        eprintln!("born     {record:?}\ncomputed {computed:?}");
+    }
+    computed.release_extras();
+    (!same).then_some("record fields or body list")
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: a born ConstFn record against the computed
+/// one, and its presence under its facts key and in its list's family.
+///
+/// # Safety
+/// As [`birth_constfn_rows`], for a row it just born.
+pub(crate) unsafe fn born_constfn_record_differs(
+    seed: &PerryStaticSeedV1,
+    word: LayoutWord,
+    infos: &[shapes_store::ConstFnSlotInfo],
+) -> Option<&'static str> {
+    let Some(born) = ShapeSlab::agent_record_for_word_present(word) else {
+        return Some("no record under the word");
+    };
+    let born = *born;
+    if born.keys != seed.list as u64 {
+        return Some("keys");
+    }
+    if let Some(what) = constfn_record_differs(&born, infos) {
+        return Some(what);
+    }
+    let facts = born.facts_key_with_keys(born.keys);
+    let table = &crate::state::state().shapes;
+    let inner = table.inner.borrow();
+    if !inner
+        .by_facts
+        .get(&facts)
+        .is_some_and(|ids| ids.as_slice().contains(&word))
+    {
+        return Some("exact-facts index");
+    }
+    drop(inner);
+    if crate::object::canonical_keys::with_list_shapes(born.keys_node(), |l| {
+        l.family.as_slice().contains(&word)
+    }) != Some(true)
+    {
+        return Some("family");
+    }
+    None
 }
 
 /// `PERRY_SEED_IMAGE_VERIFY` after an adoption: every born record against
@@ -240,7 +457,7 @@ unsafe fn adopted_band_index_differs(
     use crate::codegen_abi::SEED_RECORD_IMAGED;
     use crate::object::canonical_keys as ck;
     for (seed, entry) in seeds.iter().zip(entries) {
-        if entry.flags & SEED_RECORD_IMAGED == 0 {
+        if entry.flags & SEED_RECORD_IMAGED == 0 || seed.constfn_count != 0 {
             continue;
         }
         let word = LayoutWord((*seed.request).layout_word);

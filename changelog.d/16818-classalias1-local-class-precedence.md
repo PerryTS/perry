@@ -1,0 +1,1 @@
+- A local class named like an imported class (or like an imported class's parent) keeps its own constructor, layout and signatures (#16818).

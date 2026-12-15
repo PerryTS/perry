@@ -268,9 +268,36 @@ impl Model {
         // Per receiver: `o` may also hold what a read of `globalThis`
         // yields after such a define (`globalThis` is configurable).
         let mut glob = None;
+        let syms = match sym && !self.symdef_off {
+            true => self.known_syms(d.key),
+            false => None,
+        };
         for t in self.nodes[d.o as usize].pts.to_sorted() {
             match crate::builtins::global_object(self, t) && (ok || (!sym && exact.is_some())) {
                 true => glob = Some(t),
+                // Rule R-SYM-DEFINE: a key whose Symbols each have a known
+                // identity (`known_syms`, rule SYM-ID) beside finitely many
+                // String spellings defines each by name on an ordinary
+                // receiver of the program (`exact_key_define_holder`) and on
+                // a function of the program, as a store under that key does
+                // (SYM-ID, `Cons::StoreIndexed`). ToPropertyKey keeps a
+                // Symbol (ECMA-262 7.1.19), a Symbol is never a String key,
+                // and a function's [[DefineOwnProperty]] is the ordinary one
+                // (10.2, 10.1.6.3): the define creates or replaces that one
+                // own property and writes no other key. (zod `$constructor`:
+                // `Object.defineProperty(_, Symbol.hasInstance, ..)` on a
+                // returned function took the any-key path, so a for-in over
+                // `_.prototype` copied every value of `_`.)
+                false if syms.is_some() && self.sym_define_holder(t) => {
+                    for &a in syms.as_ref().unwrap() {
+                        self.ordinary_define_part(d, t, Key::Named(a));
+                    }
+                    if d.desc == NO_NODE {
+                        for &a in split.as_ref().unwrap() {
+                            self.ordinary_define_part(d, t, Key::Named(a));
+                        }
+                    }
+                }
                 false if sym && self.ordinary_symbol_holder(t) => {
                     let shape = self.any_symbol_shape();
                     self.install_symbol_accessors(d, t);
@@ -399,6 +426,14 @@ impl Model {
     /// OrdinaryFunctionCreate) whose [[DefineOwnProperty]] is the ordinary
     /// one (10.2: only [[Call]] and [[Construct]] are its own), as rule
     /// CLASS-SHAPE splits it for a shaped key.
+    /// Rule R-SYM-DEFINE: the receivers on which a define under Symbols of
+    /// known identity defines each by name: the DEFKEY-PROTO receivers and
+    /// a function of the program (an ordinary function object, 10.2).
+    fn sym_define_holder(&self, t: Tok) -> bool {
+        self.exact_key_define_holder(t)
+            || (!self.unit_mode && matches!(self.toks[t as usize], TokKind::Func(..)))
+    }
+
     fn exact_key_define_holder(&self, t: Tok) -> bool {
         self.ordinary_symbol_holder(t)
             || (!self.unit_mode

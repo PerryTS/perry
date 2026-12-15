@@ -127,7 +127,7 @@ pub(crate) use shapes_prototype::{
 };
 pub(crate) use shapes_seed_records::birth_seed_records;
 #[cfg(test)]
-pub(crate) use shapes_seed_records::born_seed_record_differs;
+pub(crate) use shapes_seed_records::{born_constfn_record_differs, born_seed_record_differs};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]
@@ -1295,6 +1295,14 @@ impl ShapeTableInner {
     }
 }
 
+/// The agent's native records indexed by exact facts: each intrinsic function
+/// row keyless (table creation) and keyed (`key_function_families`, before
+/// any seed), and the native birth layouts. Records sharing facts share a
+/// bucket, so this bounds the buckets they take; the table is created at
+/// this size and these records never rehash it.
+const NATIVE_FACTS_RECORDS: usize = 2 * crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize
+    + shapes_branded_birth::NATIVE_BIRTH_RECORDS;
+
 pub(crate) struct ShapeTable {
     /// The by-id store, outside the `RefCell` on purpose: `shape_descriptor_for_word`
     /// is on the hot property path (profiling a dynamic-property loop put it
@@ -1316,14 +1324,22 @@ impl ShapeTable {
         (&raw mut (*slot).slab).write(std::cell::UnsafeCell::new(ShapeSlab::new_agent()));
         (&raw mut (*slot).inner).write(RefCell::new(ShapeTableInner {
             owned_indices: crate::fast_hash::new_ptr_hash_map(),
-            by_facts: shapes_facts_index::FactsIndex::new(),
+            by_facts: shapes_facts_index::FactsIndex::with_capacity(NATIVE_FACTS_RECORDS),
             owned_families: crate::fast_hash::new_ptr_hash_map(),
             keyless_family: IdList::default(),
             young_keys: crate::gc::young_log::YoungLog::new(),
         }));
         let table = &*slot;
+        #[cfg(debug_assertions)]
+        let created = table.inner.borrow().by_facts.capacity();
         table.seed_function_shapes();
         table.seed_native_birth_layouts();
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            table.inner.borrow().by_facts.capacity(),
+            created,
+            "the native records rehashed the exact-facts index"
+        );
     }
 
     #[cold]
@@ -7093,6 +7109,7 @@ mod integrity;
 pub(crate) use integrity::{transition_object_integrity, INTEGRITY_FLAGS};
 
 /// Resolve an unchanged global identity. Absent IDs never address the Region.
+#[inline]
 pub(crate) fn record_by_identity(identity: ShapeId) -> Option<ShapeRecordRef> {
     std::ptr::NonNull::new(ShapeSlab::agent_record_present(identity)?).map(ShapeRecordRef)
 }
@@ -7100,6 +7117,7 @@ pub(crate) fn record_by_identity(identity: ShapeId) -> Option<ShapeRecordRef> {
 pub(crate) fn handle_by_identity(identity: ShapeId) -> Option<LayoutWord> {
     record_by_identity(identity).map(|r| unsafe { (*r.0.as_ptr()).layout_word })
 }
+#[inline]
 pub(crate) fn shape_descriptor_by_id(identity: ShapeId) -> Option<ShapeDescriptor> {
     let r = record_by_identity(identity)?;
     Some(unsafe { (*r.0.as_ptr()).lift(r.0.as_ptr()) })

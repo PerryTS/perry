@@ -1,4 +1,5 @@
 //! Higher-order array methods.
+use super::search::array_element_get_value;
 use super::*;
 use crate::closure::ClosureHeader;
 
@@ -25,16 +26,6 @@ fn undefined_value() -> f64 {
 unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
     let element = *elements_ptr.add(index);
     (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
-}
-
-#[inline(always)]
-unsafe fn array_element_get_value(elements_ptr: *const f64, index: usize) -> f64 {
-    let element = *elements_ptr.add(index);
-    if element.to_bits() == crate::value::TAG_HOLE {
-        undefined_value()
-    } else {
-        element
-    }
 }
 
 /// Root the receiver for a user-callback loop and re-derive the (possibly
@@ -1094,6 +1085,16 @@ pub extern "C" fn js_array_map_end(result: i64) -> f64 {
         crate::array::ek_birth_prefix(arr, written as u32);
         crate::value::js_nanbox_pointer(result)
     }
+}
+
+/// The answer of an inline `reduce` without an initial value, whose accumulator
+/// is still a hole if it met no element.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_reduce_end(accumulator: f64) -> f64 {
+    if accumulator.to_bits() == crate::value::TAG_HOLE {
+        throw_reduce_of_empty();
+    }
+    accumulator
 }
 
 /// every - returns true if all elements match callback(element) => true

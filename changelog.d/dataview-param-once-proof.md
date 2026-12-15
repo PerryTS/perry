@@ -1,0 +1,1 @@
+A DataView parameter that is never reassigned is now checked once per function entry, the way Uint8Array parameters are, instead of at every access. oxipng Anime runs 2.17 % fewer instructions (38.397 G to 37.564 G, 8/8 outputs identical); `perry_js_text` grows 2.15 % and `.text` is unchanged.

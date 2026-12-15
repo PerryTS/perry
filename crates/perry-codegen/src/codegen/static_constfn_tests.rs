@@ -659,10 +659,11 @@ fn general_class_records_follow_registration_and_finalize_the_completed_result()
         );
     }
     // Class facts are minted by the cached defining object after registration,
-    // while startup seed sidecars remain reserved for literal prototypes.
+    // while startup seed sidecars carry literal prototypes and, as list-only
+    // rows (R-CLASS-KEY-CELL), class contents' key lists.
     assert!(super::super::static_shape_ids::take_module_static_seeds()
         .iter()
-        .all(|(_, shape)| shape.proto == BirthProto::Literal));
+        .all(|(_, shape)| matches!(shape.proto, BirthProto::Literal | BirthProto::Class(_))));
     let warm = String::from_utf8(crate::compile_module(&m, options.clone()).unwrap()).unwrap();
     assert_eq!(ir, warm);
     options.output_type = "dylib".into();

@@ -13,7 +13,7 @@ use swc_ecma_ast as ast;
 
 use crate::destructuring::lower_destructuring_assignment;
 use crate::ir::{BinaryOp, Expr, LogicalOp, Stmt};
-use crate::lower_patterns::lower_assign_target_to_expr;
+use crate::lower_patterns::{expr_ident_name, lower_assign_target_to_expr};
 
 use super::{
     lower_expr, lower_expr_assignment, strict_global_assign_existing_or_throw,
@@ -136,18 +136,6 @@ fn simple_ident_target_name(target: &ast::AssignTarget) -> Option<&str> {
         ast::AssignTarget::Simple(ast::SimpleAssignTarget::TsSatisfies(ts_sat)) => {
             expr_ident_name(ts_sat.expr.as_ref())
         }
-        _ => None,
-    }
-}
-
-fn expr_ident_name(expr: &ast::Expr) -> Option<&str> {
-    match expr {
-        ast::Expr::Ident(ident) => Some(ident.sym.as_ref()),
-        ast::Expr::Paren(paren) => expr_ident_name(paren.expr.as_ref()),
-        ast::Expr::TsAs(ts_as) => expr_ident_name(ts_as.expr.as_ref()),
-        ast::Expr::TsNonNull(ts_nn) => expr_ident_name(ts_nn.expr.as_ref()),
-        ast::Expr::TsTypeAssertion(ts_ta) => expr_ident_name(ts_ta.expr.as_ref()),
-        ast::Expr::TsSatisfies(ts_sat) => expr_ident_name(ts_sat.expr.as_ref()),
         _ => None,
     }
 }

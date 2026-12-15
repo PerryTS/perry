@@ -1,0 +1,1 @@
+Tests: the codegen test for `h ^ s.charCodeAt(i)` checks the admitted clone of the versioned loop (inline i32 xor, no helper call) and allows the BigInt-aware helper only behind the guarded i32 form of the other clone; parity case for a store under index 2**32-1 on an Array (a named key, `length` unchanged).

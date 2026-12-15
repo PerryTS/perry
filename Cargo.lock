@@ -5024,6 +5024,7 @@ dependencies = [
  "fslock",
  "libc",
  "log",
+ "memchr",
  "mimalloc",
  "notify",
  "object 0.41.0",

@@ -381,6 +381,11 @@ pub extern "C" fn js_module_resolve_lookup_paths(request: f64, parent: f64) -> f
     module_cjs_string_array(paths)
 }
 
+// node:module._resolveFilename: a string request only (no ToString); it
+// reads the parent's `filename`, `path` and `paths` ([[Get]], which runs a
+// getter there; `paths` elements of an Array only, no getter), stores
+// nothing, calls nothing, and returns a string or throws MODULE_NOT_FOUND.
+crate::realm_decl! { "node:module._resolveFilename", effects = { reads(field(arg(1), filename)); reads(field(arg(1), path)); reads(field(arg(1), paths)); throws(fresh(Error.prototype)); stores(fresh); returns(prim(str)) } }
 /// `Module._resolveFilename(request, parent, isMain, options)` — deterministic
 /// builtin and local-file resolver subset.
 #[unsafe(no_mangle)]
@@ -502,6 +507,9 @@ pub extern "C" fn js_module_instance_load(this: crate::closure::JsThis, filename
     module_undefined()
 }
 
+// node:module.isBuiltin: the key bytes of a string argument (no ToString of
+// any other value), tested against the builtin inventory.
+crate::realm_decl! { "node:module.isBuiltin", effects = { returns(prim(bool)) } }
 /// Module.isBuiltin(id) -> boolean
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_is_builtin(id: f64) -> f64 {

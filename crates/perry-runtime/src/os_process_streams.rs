@@ -292,10 +292,13 @@ extern "C" fn process_stdin_ref_stub(
 thread_local! {
     static STDIN_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
     static STDOUT_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
-    /// Test seam: runs at the start of the stdout birth.
-    #[cfg(test)]
-    pub(crate) static BIRTH_TEST_HOOK: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
     static STDERR_STREAM_SINGLETON: RefCell<usize> = const { RefCell::new(0) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: runs at the start of the stdout birth.
+    pub(crate) static BIRTH_TEST_HOOK: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
 }
 
 crate::perry_thread_local! {

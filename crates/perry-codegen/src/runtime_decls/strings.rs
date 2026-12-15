@@ -171,6 +171,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     // errors with `error: use of undefined value '@llvm.bswap.i16'`.
     module.declare_function("llvm.bswap.i16", I16, &[I16]);
     module.declare_function("llvm.bswap.i32", I32, &[I32]);
+    module.declare_function("llvm.ctlz.i32", I32, &[I32, crate::types::I1]);
     module.declare_function("llvm.bswap.i64", I64, &[I64]);
     // ARMv8.3 FEAT_JSCVT: spec-exact single-instruction ECMAScript ToInt32,
     // emitted by `LlBlock::toint32_wrap_branchless` on apple-arm64 targets
@@ -780,13 +781,15 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     }
     if crate::verify_facts::life_measure_on() {
         // LIFE I1: the lifetime measurement's hooks.
-        module.declare_function("perry_life_birth", crate::types::VOID, &[I64, I64, I64]);
-        module.declare_function("perry_life_catch", crate::types::VOID, &[I64]);
+        // Their last argument is the calling body's frame address.
+        module.declare_function("llvm.frameaddress.p0", PTR, &[I32]);
+        module.declare_function("perry_life_birth", crate::types::VOID, &[I64, I64, I64, PTR]);
+        module.declare_function("perry_life_catch", crate::types::VOID, &[I64, PTR]);
         module.declare_function("perry_life_depth", I64, &[]);
-        module.declare_function("perry_life_enter", crate::types::VOID, &[I64]);
-        module.declare_function("perry_life_iter", crate::types::VOID, &[I64]);
-        module.declare_function("perry_life_loop", crate::types::VOID, &[I64]);
-        module.declare_function("perry_life_return", crate::types::VOID, &[]);
+        module.declare_function("perry_life_enter", crate::types::VOID, &[I64, PTR]);
+        module.declare_function("perry_life_iter", crate::types::VOID, &[I64, PTR]);
+        module.declare_function("perry_life_loop", crate::types::VOID, &[I64, PTR]);
+        module.declare_function("perry_life_return", crate::types::VOID, &[PTR]);
         module.declare_function("perry_life_turn", crate::types::VOID, &[]);
     }
     if crate::verify_facts::enabled() {
@@ -1344,7 +1347,7 @@ pub fn declare_phase_b_strings(module: &mut LlModule) {
     module.declare_function(
         "js_object_layout_for_class_keys_static",
         I32,
-        &[I64, I32, I32, I32, PTR, I64],
+        &[I64, I32, I32, I32, PTR, I64, I32],
     );
     module.declare_function(
         "js_object_final_layout_for_class_keys_static_constfn",

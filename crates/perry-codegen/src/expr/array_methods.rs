@@ -318,9 +318,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 ))
             })
         }
+        // Math.clz32 (ECMA-262 21.3.2.11): ToUint32 of the Number, then
+        // the count of leading zero bits; `llvm.ctlz.i32` with a defined
+        // zero input gives 32 for 0. ToUint32 and ToInt32 share the low 32
+        // bits, so the exact inline ToInt32 (`toint32_wrap`: NaN, +-Infinity,
+        // fractions and magnitudes past 2^32 included) feeds it for any
+        // Number; a non-Number operand is coerced once first.
         Expr::MathClz32(o) => {
             let v = lower_math_operand(ctx, o)?;
-            Ok(ctx.block().call(DOUBLE, "js_math_clz32", &[(DOUBLE, &v)]))
+            let bits = ctx.toint32_wrap(&v);
+            let n = ctx.block().call(
+                crate::types::I32,
+                "llvm.ctlz.i32",
+                &[(crate::types::I32, &bits), (crate::types::I1, "false")],
+            );
+            Ok(ctx.block().sitofp(crate::types::I32, &n, DOUBLE))
         }
         Expr::FsReadFileSync(p) => {
             // Phase H fs: call js_fs_read_file_sync which returns a

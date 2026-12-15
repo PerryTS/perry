@@ -138,13 +138,26 @@ impl Model {
             // Its Strings likewise: that node's constants cover them
             // (`Node::strs` only grows). A seed without an original node (a
             // birth field's) is any string.
-            let strs = match self.cur_src {
-                src if src != NO_NODE => self.nodes[src as usize].strs,
-                _ => crate::model::STRS_TOP,
+            let (strs, syms) = match self.cur_src {
+                src if src != NO_NODE => {
+                    let n = &self.nodes[src as usize];
+                    (n.strs, n.syms)
+                }
+                _ => (crate::model::STRS_TOP, crate::model::STRS_TOP),
             };
             let pm = self.prov_mode;
             self.prov_mode = crate::provenance::PM_SEED;
-            self.add_s(base[slot as usize], toks, prim, strs);
+            // Rule R-SYM-DEFINE (seeds): its Symbols likewise keep the
+            // identities that node holds (rule SYM-ID, `Node::syms`, a union
+            // that only grows): `Symbol.hasInstance` in a summarized body is
+            // the one well-known Symbol in every run, not a Symbol of
+            // unknown identity (which sent zod's `defineProperty(_,
+            // Symbol.hasInstance, ..)` in each `$constructor` run down the
+            // any-key path).
+            match self.symdef_off {
+                true => self.add_s(base[slot as usize], toks, prim, strs),
+                false => self.add_sy(base[slot as usize], toks, prim, strs, syms),
+            }
             self.prov_mode = pm;
             self.cur_range = saved_range;
             if refuted {
@@ -247,6 +260,28 @@ impl Model {
             if Some(t) == tt && !self.rest_param_tmpls.contains(&tm) {
                 let own = self.site_tok(tm, ctx);
                 self.add_tok(base[slot as usize], own);
+            }
+        }
+        // Rule R-OBS-SUPERSET: every shared (observation) node observes
+        // every instance's copy of it. Facts are read off the shared body
+        // (`BindingNodes::of`, site facts, DEADARM arm liveness, never-run
+        // verdicts), so each shared node must hold a superset of what any
+        // run holds there. The shared body runs read rules only
+        // (`sum_skip`): every other rule with an output (a call's result, a
+        // birth, `in`, `instanceof`, a Proxy or getter read, a for-in body,
+        // ...) computes its value in the runs alone, and without this edge
+        // the shared node keeps its entry value (an arm tested on it stays
+        // closed, a local updated in that arm keeps the range it entered
+        // with). The edge runs from an instance node to an obs node, never
+        // back, so no effect runs twice and nothing leaves the observation
+        // layer; where the shared node already held a superset it adds
+        // nothing. It subsumes the result edge (below) and R-OBS-BIRTH.
+        if !self.obsall_off {
+            for (&own, &o) in base.iter().zip(s.orig.iter()) {
+                if o == NO_NODE || o == own || !self.nodes[o as usize].obs {
+                    continue;
+                }
+                self.edge(own, o);
             }
         }
         for &(a, b) in &s.edges {

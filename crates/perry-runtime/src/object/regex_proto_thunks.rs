@@ -406,14 +406,14 @@ pub(crate) fn install_regex_proto_methods(proto_obj: *mut ObjectHeader) {
     ipm(
         proto_obj,
         "exec",
-        crate::fn_info!(#[realm(RegExp.prototype.exec)] export crate::object::regex_proto_thunks::regex_proto_exec_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+        crate::fn_info!(#[realm(RegExp.prototype.exec)] export crate::object::regex_proto_thunks::regex_proto_exec_thunk, 1; with_name("exec"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
         1,
     );
     #[cfg(feature = "regex-engine")]
     ipm(
         proto_obj,
         "test",
-        crate::fn_info!(#[realm(RegExp.prototype.test)] export crate::object::regex_proto_thunks::regex_proto_test_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+        crate::fn_info!(#[realm(RegExp.prototype.test)] export crate::object::regex_proto_thunks::regex_proto_test_thunk, 1; with_name("test"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
         1,
     );
     // Annex B `compile` re-initializes the receiver in place. It needs a real
@@ -423,13 +423,13 @@ pub(crate) fn install_regex_proto_methods(proto_obj: *mut ObjectHeader) {
     ipm(
         proto_obj,
         "compile",
-        crate::fn_info!(#[realm(RegExp.prototype.compile)] export crate::object::regex_proto_thunks::regex_proto_compile_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(RegExp.prototype.compile)] export crate::object::regex_proto_thunks::regex_proto_compile_thunk, 2; with_name("compile"), with_declared(2), with_flags(crate::closure::FN_BUILTIN)),
         2,
     );
     ipm(
         proto_obj,
         "toString",
-        crate::fn_info!(#[realm(RegExp.prototype.toString)] export crate::object::regex_proto_thunks::regex_proto_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+        crate::fn_info!(#[realm(RegExp.prototype.toString)] export crate::object::regex_proto_thunks::regex_proto_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
         0,
     );
     #[cfg(feature = "regex-engine")]
@@ -448,31 +448,31 @@ fn install_regex_symbol_methods(proto: *mut crate::object::ObjectHeader) {
         (
             "match",
             "[Symbol.match]",
-            crate::fn_info!(#[realm("RegExp.prototype[\"@@match\"]")] export crate::regex::perex_match_search::match_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+            crate::fn_info!(#[realm("RegExp.prototype[\"@@match\"]")] export crate::regex::perex_match_search::match_thunk, 1; with_name("[Symbol.match]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
             1,
         ),
         (
             "search",
             "[Symbol.search]",
-            crate::fn_info!(#[realm("RegExp.prototype[\"@@search\"]")] export crate::regex::perex_match_search::search_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+            crate::fn_info!(#[realm("RegExp.prototype[\"@@search\"]")] export crate::regex::perex_match_search::search_thunk, 1; with_name("[Symbol.search]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
             1,
         ),
         (
             "matchAll",
             "[Symbol.matchAll]",
-            crate::fn_info!(#[realm("RegExp.prototype[\"@@matchAll\"]")] export crate::regex::match_all::regexp_thunk, 1; with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+            crate::fn_info!(#[realm("RegExp.prototype[\"@@matchAll\"]")] export crate::regex::match_all::regexp_thunk, 1; with_name("[Symbol.matchAll]"), with_declared(1), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
             1,
         ),
         (
             "split",
             "[Symbol.split]",
-            crate::fn_info!(#[realm("RegExp.prototype[\"@@split\"]")] export crate::regex::perex_split::regexp_thunk, 2; with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+            crate::fn_info!(#[realm("RegExp.prototype[\"@@split\"]")] export crate::regex::perex_split::regexp_thunk, 2; with_name("[Symbol.split]"), with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
             2,
         ),
         (
             "replace",
             "[Symbol.replace]",
-            crate::fn_info!(#[realm("RegExp.prototype[\"@@replace\"]")] export crate::regex::perex_replace::regexp_thunk, 2; with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
+            crate::fn_info!(#[realm("RegExp.prototype[\"@@replace\"]")] export crate::regex::perex_replace::regexp_thunk, 2; with_name("[Symbol.replace]"), with_declared(2), with_flags(crate::closure::FN_NON_CONSTRUCTOR | crate::closure::FN_BUILTIN | crate::codegen_abi::FN_PERMANENT_IMAGE)),
             2,
         ),
     ]

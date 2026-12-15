@@ -39,6 +39,35 @@ pub(crate) fn links_perf_hooks(ctx: &CompilationContext) -> bool {
         || ctx.native_module_imports.contains("perf_hooks")
 }
 
+/// K-B1 R-STDIO-VALUE-REACH: the stdio stream objects (`process.stdout`,
+/// `process.stderr`, `process.stdin`) are linked, through the
+/// `process-stdio` install, only when the program can hold one as a value:
+/// a module's shape says so (`perry_hir::stdio_reach`), the program
+/// resolves builtins at run time (dynamic code, `getBuiltinModule`), the
+/// global object escapes, a native addon reaches the world, or it imports a
+/// module that hands out stdio streams. Otherwise the streams are never
+/// born, and `process.stdout.write(...)` is the builtin write on fd 1
+/// (`CompileOptions::process_stdio_unlinked`).
+pub(crate) fn links_process_stdio(ctx: &CompilationContext) -> bool {
+    ctx.reaches_process_stdio
+        || super::resolves_builtins_at_run_time(ctx)
+        || ctx.global_object_escapes
+        || ctx.native_addons_reach(NodeApiReach::World)
+        || ctx.native_module_imports.iter().any(|m| {
+            matches!(
+                m.strip_prefix("node:").unwrap_or(m),
+                "tty"
+                    | "readline"
+                    | "readline/promises"
+                    | "repl"
+                    | "child_process"
+                    | "node-pty"
+                    | "@lydell/node-pty"
+                    | "bun-pty"
+            )
+        })
+}
+
 fn needs_http2_constants(ctx: &CompilationContext) -> bool {
     ctx.native_module_imports.contains("http2") || reaches_at_run_time(ctx, DynamicGroup::Http2)
 }
@@ -476,6 +505,7 @@ pub(crate) fn auto_optimized_cross_features(
         cross_features.push("perry-runtime/perf-hooks".to_string());
     }
     if ctx.uses_os
+        || links_process_stdio(ctx)
         || super::resolves_builtins_at_run_time(ctx)
         || ipc_channel_possible(ctx)
         || addon_world
@@ -494,6 +524,9 @@ pub(crate) fn auto_optimized_cross_features(
         })
     {
         cross_features.push("perry-runtime/os".to_string());
+    }
+    if links_process_stdio(ctx) {
+        cross_features.push("perry-runtime/process-stdio".to_string());
     }
     if ctx.uses_messaging
         || super::resolves_builtins_at_run_time(ctx)

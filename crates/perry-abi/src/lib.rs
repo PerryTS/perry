@@ -432,6 +432,10 @@ pub const GC_TYPE_BUFFER_UINT8ARRAY: u8 = 0x40;
 /// type byte carries `BYTES_TYPE_VIEW` too). Emitted DataView accessors
 /// (`lower_call/dataview_intrinsic.rs`) admit exactly this brand.
 pub const GC_TYPE_BUFFER_DATA_VIEW: u8 = 0x4d;
+/// `gc::GC_TYPE_BUFFER_ARRAY_BUFFER`: an `ArrayBuffer` owner. An emitted
+/// DataView `buffer` read answers a view's owner of exactly this type
+/// (`property_get/data_view_named.rs`).
+pub const GC_TYPE_BUFFER_ARRAY_BUFFER: u8 = 0x4e;
 /// Header-less symbols must be screened before trusting a buffer layout.
 pub const SYMBOL_HEADER_MAGIC: u32 = 0x5359_4D42;
 /// `SymbolHeader.registered` bits. `SYMBOL_GLOBAL_REGISTRY`: born by

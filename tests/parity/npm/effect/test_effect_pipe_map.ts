@@ -1,3 +1,4 @@
+// parity-skip: imports 'effect', which is not a root dependency: Node fails to load it (ERR_MODULE_NOT_FOUND) and Perry refuses to compile it
 // Effect.pipe(Effect.map(fn)) chain composition through the V8 boundary.
 //
 // Pre-fix (PR #992 ships `Effect.succeed(42)` but stops there):

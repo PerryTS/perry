@@ -1,5 +1,5 @@
 use super::*;
-use crate::lower_decl::body_stmt::detect::{
+use crate::lower::stmt_loops::for_await_targets::{
     is_web_readable_stream_expr, web_readable_stream_values_receiver,
 };
 

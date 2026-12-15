@@ -212,7 +212,7 @@ struct W<'a> {
 /// `return` in it: a return would leave the method, not the constructor,
 /// past its later stores), whose name is no accessor or field of the class
 /// (a field is an own key, an accessor wins the name) and is declared once.
-fn own_callees(c: &Class) -> BTreeMap<String, &perry_hir::Function> {
+pub(crate) fn own_callees(c: &Class) -> BTreeMap<String, &perry_hir::Function> {
     let mut out = BTreeMap::new();
     let mut dup = BTreeSet::new();
     for m in &c.methods {
@@ -225,8 +225,8 @@ fn own_callees(c: &Class) -> BTreeMap<String, &perry_hir::Function> {
             && !f.is_async
             && !f.is_generator
             && !has_return(&f.body)
-            && !c.getters.iter().any(|(k, _)| k == name)
-            && !c.setters.iter().any(|(k, _)| k == name)
+            && !c.proto_getters().any(|(k, _)| k == name)
+            && !c.proto_setters().any(|(k, _)| k == name)
             && !c.fields.iter().any(|x| &x.name == name)
     });
     out
@@ -304,24 +304,27 @@ pub fn analyze_in_present_m(
     rule_m: bool,
     pairs: bool,
 ) -> CtorPhase {
-    analyze_in_present_ms(c, shapes, present, rule_m, &BTreeMap::new(), pairs)
-}
-
-/// [`analyze_in_present_m`] with rule S's setters (`setters`: the one
-/// setter each key resolves to through the class's chain; empty: rule S off).
-pub fn analyze_in_present_ms(
-    c: &Class,
-    shapes: &BTreeMap<String, Vec<String>>,
-    present: &BTreeSet<String>,
-    rule_m: bool,
-    setters: &BTreeMap<String, &perry_hir::Function>,
-    pairs: bool,
-) -> CtorPhase {
     let callees = if rule_m {
         own_callees(c)
     } else {
         BTreeMap::new()
     };
+    analyze_in_present_ms(c, shapes, present, &callees, &BTreeMap::new(), pairs)
+}
+
+/// [`analyze_in_present_m`] with rule M's callees given (`callees`: the
+/// method each name resolves to through the class's chain, RULEM1
+/// `Gen::chain_callees`; empty: rule M off) and rule S's setters
+/// (`setters`: the one setter each key resolves to through the class's
+/// chain; empty: rule S off).
+pub fn analyze_in_present_ms(
+    c: &Class,
+    shapes: &BTreeMap<String, Vec<String>>,
+    present: &BTreeSet<String>,
+    callees: &BTreeMap<String, &perry_hir::Function>,
+    setters: &BTreeMap<String, &perry_hir::Function>,
+    pairs: bool,
+) -> CtorPhase {
     let fields: Vec<(&Option<Expr>, Option<&str>)> = c
         .fields
         .iter()
@@ -361,7 +364,7 @@ pub fn analyze_in_present_ms(
         order.clone(),
         true,
         present,
-        &callees,
+        callees,
         false,
         ss,
         pairs,
@@ -391,7 +394,7 @@ pub fn analyze_in_present_ms(
         .map(|&(init, named)| (init, named.filter(|_| init.is_some())))
         .collect();
     ph.stored = analyze_body_i(
-        shapes, &valued, methods, params, body, order, true, present, &callees, false, ss, pairs,
+        shapes, &valued, methods, params, body, order, true, present, callees, false, ss, pairs,
     )
     .definite;
     ph.stored.retain(|k| !ph.out_of_order.contains(k));

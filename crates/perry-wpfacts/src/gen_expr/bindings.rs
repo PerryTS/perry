@@ -100,15 +100,20 @@ impl<'a> Gen<'a> {
                     .globals
                     .iter()
                     .any(|g| g.id == *id);
-                if *id == 0 && !has_real {
+                // Rule R-DEAD-REGION (C): a global name read in an `if`
+                // arm (the rest after an exiting `if`) holds its values only
+                // once the arm can run (`live_gate`), as a local read does.
+                let n = if *id == 0 && !has_real {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::Other));
                     self.tok_node(t)
                 } else {
                     self.global(mi, *id)
-                }
+                };
+                self.live_gate(fx, n)
             }
             Expr::GlobalSet(id, v) => {
                 let vn = self.expr(fx, v);
+                let vn = self.live_gate(fx, vn);
                 let g = self.global(mi, *id);
                 self.m.edge(vn, g);
                 vn

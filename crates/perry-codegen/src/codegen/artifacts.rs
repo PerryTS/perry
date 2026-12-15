@@ -1097,6 +1097,12 @@ pub(super) fn emit_module_artifacts(
         module_prefix,
         agent_strings_tls,
         permanent_image,
+        crate::CompileOptions::seed_image_emitted(
+            output_type,
+            permanent_image,
+            crate::layout_ordinals::current_plan().dynamic_layouts,
+            target_triple,
+        ),
         class_keys_init_data,
         class_header_image_inits,
         &cross_module.class_birth_reps,

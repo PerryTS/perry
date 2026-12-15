@@ -107,6 +107,7 @@ fslock = "0.2"
 # for the keygen seed.
 ed25519-dalek = { version = "3.0", features = ["rand_core"], optional = true }
 sha2 = "0.11"
+memchr.workspace = true
 # The `.gc-effects` sidecar format (no analyzer), read before codegen.
 perry-gc-effects.workspace = true
 perry-hex.workspace = true

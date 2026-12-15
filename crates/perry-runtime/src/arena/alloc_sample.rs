@@ -26,7 +26,16 @@
 //!   weighting exact: capping at `offset + interval` on every resync (the
 //!   first cut) let a loop that interleaves runtime and inline allocations
 //!   push the cap ahead forever — 29 samples for 29 MB of inline objects.
+//!   The birth that crossed the cap is charged by the slow entry itself
+//!   ([`inline_slow_alloc`]): it is the sample. Without that charge the burst
+//!   stayed below the bytes left, the cap fell below one object, and every
+//!   later inline birth took the slow entry uncharged (no inline samples at
+//!   all until a runtime allocation drained the countdown).
 //!   Inert when off — the cap is the real block size.
+//! * the cap composes with R-ASSIST-QUANTUM's (`inline::allocation_limit`
+//!   takes the min of both): while the sampler caps, the quantum's point is
+//!   kept across the sampler's refreshes ([`quantum_point`]) and a trip is
+//!   the quantum's only past that point ([`quantum_trip_limit`]).
 //!
 //! Report: `[alloc-site] …` lines after each copying minor and at process
 //! exit — totals, bytes by object type, and the top sites as an
@@ -71,6 +80,18 @@ struct Table {
 crate::perry_thread_local! {
     static UNTIL: Cell<usize> = const { Cell::new(0) };
     static TABLE: RefCell<Table> = RefCell::new(Table::default());
+    /// While the sampler caps the inline limit: the R-ASSIST-QUANTUM point
+    /// last composed, `(block data, offset)` (`(0, 0)`: none).
+    static QUANTUM_POINT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+}
+
+#[cfg(test)]
+crate::perry_thread_local! {
+    /// This thread's interval, overriding the process one (0: not set).
+    static TEST_INTERVAL: Cell<usize> = const { Cell::new(0) };
+    /// Negative controls: 1 = no limit lowering, 2 = the slow entry does not
+    /// charge the birth that crossed the cap.
+    static TEST_SABOTAGE: Cell<u8> = const { Cell::new(0) };
 }
 
 /// Read `PERRY_ALLOC_SITE_SAMPLE` once (from `gc_init`). A bare `1` or an
@@ -80,7 +101,31 @@ crate::perry_thread_local! {
 #[cfg(perry_gc_instruments)]
 #[inline(always)]
 fn current_interval() -> usize {
+    #[cfg(test)]
+    {
+        let t = TEST_INTERVAL.with(Cell::get);
+        if t != 0 {
+            return t;
+        }
+    }
     INTERVAL.load(Ordering::Relaxed)
+}
+
+/// The sampler caps the inline limit (on, and not LIFE I2 A).
+#[inline(always)]
+fn caps() -> bool {
+    if current_interval() == 0 {
+        return false;
+    }
+    #[cfg(perry_gc_instruments)]
+    if super::alloc_life::on() {
+        return false;
+    }
+    #[cfg(test)]
+    if TEST_SABOTAGE.with(Cell::get) == 1 {
+        return false;
+    }
+    true
 }
 
 #[cfg(not(perry_gc_instruments))]
@@ -220,17 +265,59 @@ fn note_inline_slow(block_offset: usize, inline_offset: usize, interval: usize) 
 /// when a sample is due. Identity when off.
 #[inline(always)]
 pub(crate) fn inline_limit(offset: usize, block_size: usize) -> usize {
-    let interval = current_interval();
-    if interval == 0 {
-        return block_size;
-    }
     // LIFE I2 A draws per object at the walk, in any order: no cap needed.
-    #[cfg(perry_gc_instruments)]
-    if super::alloc_life::on() {
+    if !caps() {
         return block_size;
     }
     let left = UNTIL.with(Cell::get).max(1);
     block_size.min(offset.saturating_add(left))
+}
+
+/// R-ASSIST-QUANTUM's point for the inline limit of block `data` at
+/// `offset`: `offset + q`. While the sampler caps, a refresh that is not the
+/// quantum's own trip (the sampler's) keeps the point composed before, so
+/// sample trips never push the quantum ahead.
+#[inline(always)]
+pub(crate) fn quantum_point(data: usize, offset: usize, q: usize) -> usize {
+    let fresh = offset.saturating_add(q);
+    if !caps() {
+        return fresh;
+    }
+    QUANTUM_POINT.with(|c| match c.get() {
+        (d, p) if d == data && p > offset => p,
+        _ => {
+            c.set((data, fresh));
+            fresh
+        }
+    })
+}
+
+/// No quantum in force: no point is kept.
+#[inline(always)]
+pub(crate) fn no_quantum() {
+    if caps() {
+        QUANTUM_POINT.with(|c| c.set((0, 0)));
+    }
+}
+
+/// The limit a slow entry's trip is judged against for R-ASSIST-QUANTUM
+/// (`allocators::quantum_tripped`): the inline limit, or while the sampler
+/// caps the quantum's own point (none: `usize::MAX`, never a trip).
+#[inline(always)]
+pub(crate) fn quantum_trip_limit(data: usize, limit: usize) -> usize {
+    if !caps() {
+        return limit;
+    }
+    QUANTUM_POINT.with(|c| match c.get() {
+        (d, p) if d == data && p != 0 => p,
+        _ => usize::MAX,
+    })
+}
+
+/// The quantum tripped: the refresh after its assist starts a new point.
+#[inline(always)]
+pub(crate) fn quantum_trip_taken() {
+    no_quantum();
 }
 
 fn sample(total: usize, obj_type: u8, inline_trip: bool) {
@@ -277,11 +364,42 @@ pub(crate) fn placed(header: *mut u8, total: usize, obj_type: u8) {
 
 /// LIFE I2 A: the compiled inline path's slow call handed out `size` bytes
 /// at `raw` (its caller writes the header); charged to the countdown here.
+/// The sampler: the birth itself is charged here (the burst before it was
+/// charged at the write-back); when it crosses the sample point it is the
+/// sample, and the resync after it sets the next point.
 #[cfg(perry_gc_instruments)]
 pub(crate) fn inline_slow_alloc(raw: *mut u8, size: usize) {
     if super::alloc_life::on() {
         super::alloc_life::slow_alloc(raw as usize, size);
+        return;
     }
+    let interval = current_interval();
+    #[cfg(test)]
+    if TEST_SABOTAGE.with(Cell::get) == 2 {
+        return;
+    }
+    if interval != 0 && countdown(size, interval) {
+        sample(size, crate::gc::GC_TYPE_OBJECT, true);
+    }
+}
+
+/// Tests: this thread's interval (0: the process one) and negative control.
+#[cfg(test)]
+pub(crate) fn set_test_interval(interval: usize, sabotage: u8) {
+    TEST_INTERVAL.with(|c| c.set(interval));
+    TEST_SABOTAGE.with(|c| c.set(sabotage));
+    UNTIL.with(|c| c.set(0));
+    QUANTUM_POINT.with(|c| c.set((0, 0)));
+    TABLE.with(|t| *t.borrow_mut() = Table::default());
+}
+
+/// Tests: this thread's (samples, inline trips, sampled bytes).
+#[cfg(test)]
+pub(crate) fn test_counts() -> (u64, u64, u64) {
+    TABLE.with(|t| {
+        let t = t.borrow();
+        (t.samples, t.inline_trips, t.sampled_bytes)
+    })
 }
 
 /// Print the cumulative histogram. `label` names the occasion.

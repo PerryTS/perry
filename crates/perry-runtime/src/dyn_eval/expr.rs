@@ -375,12 +375,9 @@ fn eval_unary(ctx: &Ctx, u: &ast::UnaryExpr, env_idx: usize) -> f64 {
         Delete => match u.arg.as_ref() {
             ast::Expr::Member(m) => {
                 let (obj_idx, key_idx) = eval_member_parts(ctx, m, env_idx);
-                let deleted = crate::object::js_object_delete_dynamic_value(
-                    root_get(obj_idx),
-                    root_get(key_idx),
-                );
+                let deleted = bridge::delete_index(root_get(obj_idx), root_get(key_idx));
                 roots_truncate(obj_idx);
-                bridge::boolean(deleted != 0)
+                bridge::boolean(deleted)
             }
             _ => {
                 let _ = eval_expr(ctx, &u.arg, env_idx);
@@ -697,6 +694,16 @@ fn call_with_args(callee: f64, this: f64, args: &[f64]) -> f64 {
     bridge::call_function(callee, this, args)
 }
 
+/// R-INTERP-NS: a method call on a function or a protected holder
+/// (`Object.defineProperty(..)`, `Reflect.set(..)`, `Math.__defineGetter__(..)`)
+/// reads its callee first and calls it as a value, so the callee word names
+/// the built-in the interpreter calls (`bridge::call_function`).
+fn resolves_callee_first(base: f64) -> bool {
+    crate::object::value_is_callable(base)
+        // SAFETY: a live operand.
+        || unsafe { crate::object::builtin_proto::interp_protected_holder(base) } != 0
+}
+
 fn is_string_codegen_callee(ctx: &Ctx, callee: f64) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let callee = scope.root_nanbox_f64(callee);
@@ -811,12 +818,13 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                             }
                         ));
                     }
-                    let callee_idx = (!ctx.strings_allowed
+                    let callee_idx = ((!ctx.strings_allowed
                         && (crate::object::js_value_is_heap_object(root_get(obj_idx))
                             || crate::object::class_value::class_ref_word(
                                 root_get(obj_idx).to_bits(),
                             )
                             .is_some()))
+                        || resolves_callee_first(root_get(obj_idx)))
                     .then(|| root_push(bridge::get_member(root_get(obj_idx), &name)));
                     let codegen_blocked = !ctx.strings_allowed
                         && ((name == "constructor"
@@ -857,15 +865,17 @@ fn eval_call(ctx: &Ctx, c: &ast::CallExpr, env_idx: usize) -> f64 {
                 ast::MemberProp::Computed(comp) => {
                     let key = eval_expr(ctx, &comp.expr, env_idx);
                     let key_idx = root_push(key);
-                    let callee_idx = (!ctx.strings_allowed
+                    let callee_idx = ((!ctx.strings_allowed
                         && (crate::object::js_value_is_heap_object(root_get(obj_idx))
                             || crate::object::class_value::class_ref_word(
                                 root_get(obj_idx).to_bits(),
                             )
                             .is_some()))
+                        || resolves_callee_first(root_get(obj_idx)))
                     .then(|| root_push(bridge::get_index(root_get(obj_idx), root_get(key_idx))));
-                    let codegen_blocked =
-                        callee_idx.is_some_and(|idx| is_string_codegen_callee(ctx, root_get(idx)));
+                    let codegen_blocked = !ctx.strings_allowed
+                        && callee_idx
+                            .is_some_and(|idx| is_string_codegen_callee(ctx, root_get(idx)));
                     let method = bridge::read_string(root_get(key_idx)).unwrap_or_default();
                     let wasm_codegen_blocked = !ctx.wasm_allowed
                         && matches!(

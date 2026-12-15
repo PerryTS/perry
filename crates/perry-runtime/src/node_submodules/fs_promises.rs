@@ -568,7 +568,7 @@ fn boxed_str(bytes: &[u8]) -> f64 {
     f64::from_bits(JSValue::string_ptr(ptr).bits())
 }
 
-fn string_header_to_string(ptr: *const StringHeader) -> String {
+pub(crate) fn string_header_to_string(ptr: *const StringHeader) -> String {
     if ptr.is_null() {
         return String::new();
     }

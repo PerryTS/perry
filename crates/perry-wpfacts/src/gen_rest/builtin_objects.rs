@@ -199,7 +199,10 @@ impl<'a> Gen<'a> {
                     Some(kp) => self.define_keyed(fx, on, kp, dn, r, accessor, own),
                     None => {
                         let hidden = !accessor && self.non_enumerable_literal(mi, d);
-                        self.define_property(fx, on, key, dn, r, accessor, own, Some(kn), hidden);
+                        // A Symbol key (`Symbol.x`, `Symbol.for("s")`):
+                        // never the String "__proto__" (R-SYM-DEFINE).
+                        let sym = k.known_symbol().is_some();
+                        self.define_property(fx, on, key, dn, r, accessor, own, Some((kn, sym)), hidden);
                     }
                 }
                 on
@@ -441,7 +444,21 @@ impl<'a> Gen<'a> {
                     None => self.load(v, Key::any()),
                 };
                 let holder = v;
-                let ret = self.call_value(rv, ThisArg::Node(holder), vec![s, vals], vec![]);
+                // The third argument (json/reviver.rs `create_reviver_context`,
+                // JSON.parse source text access): a fresh ordinary object per
+                // call, owning `source` (the primitive's source text) when the
+                // value is a primitive, no own key otherwise.
+                let ctx = self.tmp("reviver-context");
+                for (what, source) in [("JsonReviverContext", false), ("JsonReviverSourceContext", true)] {
+                    let t = crate::builtins::anon_tmpl(&mut self.m, what);
+                    if source {
+                        let a = self.m.atom("source");
+                        let f = self.m.field(t, a);
+                        self.m.add_prim(f, prim::STR);
+                    }
+                    self.m.add_tok(ctx, t);
+                }
+                let ret = self.call_value(rv, ThisArg::Node(holder), vec![s, vals, ctx], vec![]);
                 // Stored under its key (`json_reviver_calls`).
                 self.json_reviver_calls(v, ret, born);
                 // The reviver's results replace values in the parsed tree.

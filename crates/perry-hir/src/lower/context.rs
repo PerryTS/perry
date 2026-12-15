@@ -227,7 +227,13 @@ impl LoweringContext {
         // class MessageChannel {} }`) is scope-local too: registered under its
         // plain name, it captured every `new MessageChannel()` of the module,
         // the global ones outside its scope included.
+        // A class that shadows an import binding (`import { Y } from "./d";
+        // function g() { class Y {} }`) is the same case: the imported class
+        // is known to codegen by its binding name, so a scoped class kept
+        // under that plain name took the import's constructor, fields and
+        // methods (and the import took the scoped class's layout).
         if self.lookup_class(name).is_none()
+            && self.lookup_imported_func(name).is_none()
             && !super::expr_new_builtins::is_reified_global_builtin_constructor(name)
         {
             return None;

@@ -475,7 +475,7 @@ fn kotlin_type_for_field(field_type: &WidgetFieldType) -> String {
     }
 }
 
-fn kotlin_default_value(field_type: &WidgetFieldType) -> String {
+pub(crate) fn kotlin_default_value(field_type: &WidgetFieldType) -> String {
     match field_type {
         WidgetFieldType::String => "\"\"".to_string(),
         WidgetFieldType::Number => "0.0".to_string(),

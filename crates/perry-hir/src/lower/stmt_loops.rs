@@ -20,7 +20,7 @@ use crate::ir::*;
 
 mod async_iterator_close;
 pub(crate) use async_iterator_close::emit_driver as async_iterator_close_driver;
-mod for_await_targets;
+pub(crate) mod for_await_targets;
 use for_await_targets::{
     is_filehandle_readlines_for_await_target, is_fs_dir_for_await_target,
     is_fs_promises_glob_for_await_target, is_node_readable_for_await_target,
@@ -934,7 +934,8 @@ pub(super) fn lower_stmt_for_of_inner(
         } else {
             Expr::LocalGet(result_id)
         };
-        let guard_binding = binding_pat.is_some_and(|p| !matches!(p, ast::Pat::Ident(_)));
+        // Only a fresh identifier binding cannot throw; an assignment head can.
+        let guard_binding = binding_pat.is_none_or(|p| !matches!(p, ast::Pat::Ident(_)));
         let value_id = ctx.fresh_local();
         ctx.locals
             .push((format!("__gen_value_{value_id}"), value_id, Type::Any));
@@ -985,16 +986,22 @@ pub(super) fn lower_stmt_for_of_inner(
                 )?;
             }
             None => {
-                let id = ctx.define_local("__gen_item".to_string(), Type::Any);
+                let item_id = ctx.define_local("__gen_item".to_string(), Type::Any);
                 body_stmts.push(Stmt::Let {
                     lexical: false,
                     byte_offset: for_of_stmt.span.lo.0,
-                    id,
+                    id: item_id,
                     name: "__gen_item".to_string(),
                     ty: Type::Any,
                     mutable: false,
                     init: Some(value_expr),
                 });
+                let binding = crate::lower::predefine_for_head(ctx, &for_of_stmt.left, Type::Any)?;
+                body_stmts.extend(crate::lower::for_await_head_binding_stmts(
+                    ctx,
+                    &binding,
+                    Expr::LocalGet(item_id),
+                )?);
             }
         }
         // Lower user body statements. Snapshot module.init and drain body stmts.

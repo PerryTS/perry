@@ -71,3 +71,54 @@ const late: any = [1, 2];
 console.log(late.reduce((s: number, x: number) => s + x, install(late)));
 const lateTyped = [1, 2];
 console.log(lateTyped.reduce((s, x) => s + x, install(lateTyped)));
+
+// Function expressions: their own `this`, `new.target` and name.
+console.log([1, 2].map(function (x) { return this === undefined ? x : -x; }));
+console.log([3, 4].map(function fact(n: number): number { return n <= 1 ? 1 : n * fact(n - 1); }));
+console.log([1, 2].map(function (x) { return x + arguments.length; }));
+console.log([1, 2].map(function (this: any, x) { return this.base + x; }, { base: 10 }));
+function Ctor() {
+    [1].forEach(function () { console.log(new.target === undefined); });
+}
+new (Ctor as any)();
+let seen = 0;
+[1, 2].forEach(function (x, i, all) { seen += x * i + all.length; });
+console.log(seen, [1, 2].some(function (x) { return x > 1; }), [1, 2].every(function (x) { return x > 1; }));
+console.log([1, 2, 3].reduce(function (acc, x) { return acc + x; }, 10));
+
+// `reduce` without an initial value starts from the first present element.
+console.log([5].reduce((a, x) => a + x), [1, 2, 3].reduce((a, x, i) => a * 10 + x + i));
+console.log([, , 4, , 5].reduce((a, x) => a! + x!), ["a", "b"].reduce(function (a, x) { return a + x; }));
+console.log([undefined, 1].reduce((a: any, x: any) => String(a) + x));
+for (const empty of [[], new Array(3)]) {
+    try {
+        (empty as number[]).reduce((a, x) => a + x);
+    } catch (e: any) {
+        console.log(e.constructor.name, e.message);
+    }
+}
+
+// Receivers the call site does not admit take the checked seedless entry.
+const bytes: any = new Uint8Array([200, 100, 1]);
+console.log(bytes.reduce((a: number, x: number) => a + x));
+const subSeedless: any = Tagged.from([1, 2, 3]);
+console.log(subSeedless.reduce((a: number, x: number, i: number) => a * 10 + x + i));
+const proxied: any = new Proxy([4, 5, 6], {});
+console.log(proxied.reduce((a: number, x: number) => a * 10 + x));
+// A re-parented array reads its own `reduce`. (Replacing the built-in
+// `Array.prototype.reduce` is rejected in a compiled program.)
+const reparented: any = Object.setPrototypeOf([1, 2], Object.create(Array.prototype, {
+    reduce: { value: (callback: any) => "own " + callback(1, 2) },
+}));
+console.log(reparented.reduce((a: number, x: number) => a + x));
+
+// The bound is the length at entry, and removed elements are not visited.
+const cut = [1, 2, 3, 4];
+const visited: number[] = [];
+console.log(cut.reduce((a, x) => (visited.push(x), (cut.length = 2), a + x)), visited.join(), cut.length);
+const emptied: number[] = [7, 8, 9];
+console.log(emptied.reduce((a, x) => (emptied.splice(0), a + x)), emptied.length);
+const deleted = [1, 2, 3, 4];
+delete (deleted as any)[0];
+delete (deleted as any)[1];
+console.log(deleted.reduce((a, x, i) => a * 10 + x + i));

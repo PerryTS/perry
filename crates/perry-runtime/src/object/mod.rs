@@ -93,7 +93,7 @@ mod arguments_forward_tests;
 #[cfg(test)]
 mod arguments_latch_tests;
 mod array_object_ops;
-mod assert;
+pub(crate) mod assert;
 mod bigint_dispatch;
 mod buffer_dispatch;
 mod class_accessor_guard;
@@ -985,9 +985,14 @@ fn shape_cache_insert(
         unsafe {
             let gc_header = (keys_array as *const u8).sub(crate::gc::GC_HEADER_SIZE)
                 as *mut crate::gc::GcHeader;
-            #[cfg(perry_gc_instruments)]
-            crate::arena::alloc_life::shape_shared(gc_header);
-            (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+            // Store only a clear bit: an image key list carries the flag from
+            // the image (KEY_LIST_FLAGS), and an image header is never written
+            // at run time (workers read it concurrently).
+            if (*gc_header).gc_flags & crate::gc::GC_FLAG_SHAPE_SHARED == 0 {
+                #[cfg(perry_gc_instruments)]
+                crate::arena::alloc_life::shape_shared(gc_header);
+                (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+            }
         }
     }
     // #6804: bind the runtime ShapeId once at insert (one probe per shape
@@ -1581,9 +1586,13 @@ unsafe fn transition_cache_stamp_shape_shared(next_keys: usize) -> bool {
     if crate::gc_type_is_not_array!((*gc_header).obj_type) {
         return false;
     }
-    #[cfg(perry_gc_instruments)]
-    crate::arena::alloc_life::shape_shared(gc_header);
-    (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+    // Store only a clear bit: an image key list already carries it, and an
+    // image header is never written at run time.
+    if (*gc_header).gc_flags & crate::gc::GC_FLAG_SHAPE_SHARED == 0 {
+        #[cfg(perry_gc_instruments)]
+        crate::arena::alloc_life::shape_shared(gc_header);
+        (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+    }
     true
 }
 

@@ -101,6 +101,16 @@ pub(crate) fn set_function_name_bytes(function: f64, name: &[u8]) {
     if !value.is_pointer() {
         return;
     }
+    // R1: a body whose static info names it so needs no `name` bag.
+    let closure = value.as_pointer::<crate::closure::ClosureHeader>() as usize;
+    if closure != 0
+        && unsafe {
+            crate::closure::is_closure_ptr(closure)
+                && crate::closure::props::info_states_intrinsics(closure, name, None)
+        }
+    {
+        return;
+    }
     let scope = crate::gc::RuntimeHandleScope::new();
     let function = scope
         .root_raw_mut_ptr(value.as_pointer::<crate::closure::ClosureHeader>()

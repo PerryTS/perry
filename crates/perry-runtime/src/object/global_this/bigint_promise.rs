@@ -33,11 +33,15 @@ pub(crate) extern "C" fn object_entries_thunk(
 }
 
 pub(crate) extern "C" fn object_freeze_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    super::super::js_object_freeze(value)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    let holder = crate::object::builtin_proto::interp_target(closure, value);
+    // SAFETY: `holder` names a live operand's holder or is 0.
+    unsafe { crate::object::builtin_proto::interp_refuse_integrity(holder) };
+    crate::dyn_eval_hooks::interp_write_scope(holder, || super::super::js_object_freeze(value))
 }
 
 pub(crate) extern "C" fn object_create_thunk(
@@ -54,11 +58,15 @@ pub(crate) extern "C" fn object_create_thunk(
 }
 
 pub(crate) extern "C" fn object_seal_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     value: f64,
 ) -> f64 {
-    super::super::js_object_seal(value)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    let holder = crate::object::builtin_proto::interp_target(closure, value);
+    // SAFETY: `holder` names a live operand's holder or is 0.
+    unsafe { crate::object::builtin_proto::interp_refuse_integrity(holder) };
+    crate::dyn_eval_hooks::interp_write_scope(holder, || super::super::js_object_seal(value))
 }
 
 pub(crate) extern "C" fn object_is_sealed_thunk(
@@ -103,12 +111,16 @@ pub(crate) extern "C" fn object_is_thunk(
 }
 
 pub(crate) extern "C" fn object_set_prototype_of_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     obj: f64,
     proto: f64,
 ) -> f64 {
-    super::super::js_object_set_prototype_of(obj, proto)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, obj),
+        || super::super::js_object_set_prototype_of(obj, proto),
+    )
 }
 
 pub(crate) extern "C" fn object_get_own_property_symbols_thunk(
@@ -129,12 +141,16 @@ pub(crate) extern "C" fn object_get_own_property_descriptors_thunk(
 }
 
 pub(crate) extern "C" fn object_define_properties_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     target: f64,
     descriptors: f64,
 ) -> f64 {
-    super::super::js_object_define_properties(target, descriptors)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, target),
+        || super::super::js_object_define_properties(target, descriptors),
+    )
 }
 
 pub(crate) extern "C" fn object_group_by_thunk(
@@ -191,13 +207,17 @@ pub(crate) extern "C" fn object_get_own_property_descriptor_thunk(
 }
 
 pub(crate) extern "C" fn object_define_property_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     obj: f64,
     key: f64,
     descriptor: f64,
 ) -> f64 {
-    super::super::js_object_define_property(obj, key, descriptor)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, obj),
+        || super::super::js_object_define_property(obj, key, descriptor),
+    )
 }
 
 pub(crate) extern "C" fn object_from_entries_thunk(
@@ -213,11 +233,13 @@ pub(crate) extern "C" fn object_from_entries_thunk(
 /// can collect, so the arguments are rooted before the first of them and each
 /// source is read from its handle when its turn comes.
 pub(crate) unsafe extern "C" fn object_assign_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     args: *const f64,
     len: usize,
 ) -> f64 {
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    let interp = crate::dyn_eval_hooks::take_interp_callee(closure);
     let args = unsafe { super::array_error::native_args(args, len) };
     let scope = crate::gc::RuntimeHandleScope::new();
     let roots = scope.root_nanbox_f64_slice(args);
@@ -229,9 +251,16 @@ pub(crate) unsafe extern "C" fn object_assign_thunk(
     let validated =
         scope.root_nanbox_f64(unsafe { super::super::js_object_assign_validate_target(target) });
     for source in roots.iter().skip(1) {
-        unsafe {
-            super::super::js_object_assign_one(validated.get_nanbox_f64(), source.get_nanbox_f64())
+        let holder = if interp {
+            unsafe {
+                crate::object::builtin_proto::interp_protected_holder(validated.get_nanbox_f64())
+            }
+        } else {
+            0
         };
+        crate::dyn_eval_hooks::interp_write_scope(holder, || unsafe {
+            super::super::js_object_assign_one(validated.get_nanbox_f64(), source.get_nanbox_f64())
+        });
     }
     validated.get_nanbox_f64()
 }
@@ -542,14 +571,18 @@ pub(crate) extern "C" fn reflect_get_thunk(
 }
 
 pub(crate) extern "C" fn reflect_set_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     target: f64,
     key: f64,
     value: f64,
     receiver: f64,
 ) -> f64 {
-    crate::proxy::js_reflect_set(target, key, value, receiver)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, target),
+        || crate::proxy::js_reflect_set(target, key, value, receiver),
+    )
 }
 
 pub(crate) extern "C" fn reflect_has_thunk(
@@ -562,22 +595,30 @@ pub(crate) extern "C" fn reflect_has_thunk(
 }
 
 pub(crate) extern "C" fn reflect_delete_property_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     target: f64,
     key: f64,
 ) -> f64 {
-    crate::proxy::js_reflect_delete(target, key)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, target),
+        || crate::proxy::js_reflect_delete(target, key),
+    )
 }
 
 pub(crate) extern "C" fn reflect_define_property_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     target: f64,
     key: f64,
     descriptor: f64,
 ) -> f64 {
-    crate::proxy::js_reflect_define_property(target, key, descriptor)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, target),
+        || crate::proxy::js_reflect_define_property(target, key, descriptor),
+    )
 }
 
 pub(crate) extern "C" fn reflect_get_own_property_descriptor_thunk(
@@ -598,12 +639,16 @@ pub(crate) extern "C" fn reflect_get_prototype_of_thunk(
 }
 
 pub(crate) extern "C" fn reflect_set_prototype_of_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     _this: crate::closure::JsThis,
     target: f64,
     proto: f64,
 ) -> f64 {
-    crate::proxy::js_reflect_set_prototype_of(target, proto)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, target),
+        || crate::proxy::js_reflect_set_prototype_of(target, proto),
+    )
 }
 
 pub(crate) extern "C" fn reflect_is_extensible_thunk(

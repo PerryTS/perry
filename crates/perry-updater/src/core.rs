@@ -45,7 +45,7 @@ fn verify_ed25519(payload: &[u8], sig_bytes: &[u8], pk_bytes: &[u8]) -> bool {
 /// `i64` over the FFI). The pointer comes from
 /// `js_get_string_pointer_unified` on the codegen side, so SSO is already
 /// materialized to a heap StringHeader by the time we read it here.
-unsafe fn extract_str(ptr_val: i64) -> Option<String> {
+pub(crate) unsafe fn extract_str(ptr_val: i64) -> Option<String> {
     unsafe {
         if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
             return None;
@@ -58,7 +58,7 @@ unsafe fn extract_str(ptr_val: i64) -> Option<String> {
     }
 }
 
-fn alloc_string(s: &str) -> *mut StringHeader {
+pub(crate) fn alloc_string(s: &str) -> *mut StringHeader {
     js_string_from_bytes(s.as_ptr(), s.len() as u32)
 }
 

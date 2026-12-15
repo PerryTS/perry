@@ -1434,6 +1434,7 @@ pub(super) fn compile_function(
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         performance_now_is_clock: cross_module.performance_now_is_clock,
+        process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1954,6 +1955,7 @@ pub(super) fn compile_function(
                 continue;
             }
             let object = perry_hir::Expr::LocalGet(param.id);
+            crate::lower_call::dataview_intrinsic::install_param_proof(&mut ctx, &f.body, param.id);
             if crate::expr::u8_buffer_read::loop_param_is_accessed(&f.body, param.id) {
                 if let Some(kind) = crate::expr::ta_element_read::receiver_kind(&ctx, &object) {
                     if let Some(slot) = ctx.locals.get(&param.id).cloned() {

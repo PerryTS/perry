@@ -67,17 +67,51 @@ fn temp_root_depth() -> usize {
     }
 }
 
+/// GCCOUNT1: the per-collection counts the `[gc-log]` line carries, filled by
+/// whichever collector ran and printed once. Fields a collection kind has no
+/// meaning for stay 0. Bytes come from structure (to-space and promotion
+/// counters the copy already keeps, the sweep's live-byte walk, block
+/// offsets); object counts are a cursor the drain already advances or one add
+/// where the sweep already reclaims.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct CollectionCounts {
+    /// Copying minor: objects/bytes moved to the survivor space and promoted.
+    pub(super) copied_objects: u64,
+    pub(super) copied_bytes: u64,
+    pub(super) promoted_objects: u64,
+    pub(super) promoted_bytes: u64,
+    /// Copying minor: remembered slots visited.
+    pub(super) rem_slots: u64,
+    /// Budgeted/full cycle: objects the mark drained, and live arena bytes
+    /// the sweep found after it.
+    pub(super) marked_objects: u64,
+    pub(super) marked_bytes: u64,
+    /// Sweep: objects reclaimed one by one, and the bytes of wholly dead
+    /// blocks reclaimed without visiting their objects.
+    pub(super) dead_objects: u64,
+    pub(super) dead_block_bytes: u64,
+}
+
+/// Eden plus the active survivor space plus young large storage, in use now.
+fn young_bytes_in_use() -> usize {
+    crate::arena::copying_from_space_in_use_bytes()
+        .saturating_add(crate::arena::young_large_in_use_bytes())
+}
+
 pub(super) fn log_collection(
     full: bool,
     trigger: super::policy::GcTriggerKind,
     freed_bytes: u64,
     elapsed_us: u64,
+    counts: &CollectionCounts,
 ) {
     if !gc_log_enabled() {
         return;
     }
     #[cfg(test)]
     GC_LOG_TEST_LINES.with(|c| c.set(c.get() + 1));
+    #[cfg(test)]
+    GC_LOG_TEST_COUNTS.with(|c| c.set(Some((*counts, young_bytes_in_use() as u64))));
     let why = OLD_RECLAIM_WHY.with(|c| c.replace(""));
     // Only a full's line takes the note: a minor's line between the note and
     // the full's done line must leave it there.
@@ -94,7 +128,7 @@ pub(super) fn log_collection(
         String::new()
     };
     eprintln!(
-        "[gc-log] kind={} trigger={:?} why={} pause_us={} freed={} old={} ext={} handles={} temps={}{}{}",
+        "[gc-log] kind={} trigger={:?} why={} pause_us={} freed={} old={} ext={} handles={} temps={}{} copied={}/{} promoted={}/{} rem_slots={} young={} marked={}/{} dead={} dead_blk_bytes={}{}",
         if full { "full" } else { "minor" },
         trigger,
         if full && !why.is_empty() { why } else { "-" },
@@ -105,6 +139,16 @@ pub(super) fn log_collection(
         super::runtime_handle_stack_len(),
         temp_root_depth(),
         assists,
+        counts.copied_objects,
+        counts.copied_bytes,
+        counts.promoted_objects,
+        counts.promoted_bytes,
+        counts.rem_slots,
+        young_bytes_in_use(),
+        counts.marked_objects,
+        counts.marked_bytes,
+        counts.dead_objects,
+        counts.dead_block_bytes,
         memory_suffix(),
     );
 }
@@ -136,6 +180,15 @@ thread_local! {
     /// collection lines `log_collection` reached on this thread.
     static GC_LOG_TEST_FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static GC_LOG_TEST_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The counts (and young bytes in use) of the last line `log_collection` built.
+    static GC_LOG_TEST_COUNTS: std::cell::Cell<Option<(CollectionCounts, u64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test-only: the counts of the last collection line on this thread.
+#[cfg(test)]
+pub(super) fn test_last_counts() -> Option<(CollectionCounts, u64)> {
+    GC_LOG_TEST_COUNTS.with(std::cell::Cell::get)
 }
 
 /// Test-only RAII: force `gc_log_enabled()` ON for this thread.

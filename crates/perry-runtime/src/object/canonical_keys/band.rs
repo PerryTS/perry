@@ -457,7 +457,7 @@ impl CanonicalTable {
             return false;
         }
         let n = band.node_count as usize;
-        if n != rows + 1
+        if n != rows + 1 + band.desc_nodes as usize
             || n >= NODE_ID_LIMIT as usize
             || band.nodes.is_null()
             || band.edges.is_null()

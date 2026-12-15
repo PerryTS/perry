@@ -24,11 +24,6 @@ pub(crate) use read_cold::{cteval_read_runs_no_code, perry_array_read_cold_share
 
 const MAX_DENSE_ARRAY_GROW_LENGTH: u32 = 1_000_000;
 
-#[inline]
-pub(crate) fn invalidate_array_index_fast_path() {
-    PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.fetch_or(super::INDEX_INVALIDATED, Ordering::Relaxed);
-}
-
 #[cfg(test)]
 thread_local! {
     static STRICT_DENSE_POINTER_OVERWRITE_HITS: std::cell::Cell<u64> = const {
@@ -67,24 +62,6 @@ pub(crate) use super::strict_dense_test_helpers::{
 
 pub(crate) fn object_prototype_has_index_flag() -> bool {
     OBJECT_PROTO_HAS_INDEX.load(Ordering::Relaxed)
-}
-
-/// Record (if `arr` is `Array.prototype`) that the prototype now carries an
-/// indexed property, so subsequent out-of-bounds reads consult it. Called from
-/// the array element-write paths; cheap (two relaxed atomic loads + compare).
-#[inline]
-pub(crate) fn note_array_index_write(arr: usize) {
-    if arr != 0
-        && arr == array_prototype_addr_if_resolved()
-        && !ARRAY_PROTO_HAS_INDEX.load(Ordering::Relaxed)
-    {
-        // DEC 250 (i): the program never adds an index to %Array.prototype%.
-        crate::object::builtin_proto::refuse_index_add(
-            crate::object::builtin_proto::BuiltinProto::Array,
-        );
-        ARRAY_PROTO_HAS_INDEX.store(true, Ordering::Relaxed);
-        invalidate_array_index_fast_path();
-    }
 }
 
 /// Whether iterating `arr` with the raw dense-store loop would diverge from the

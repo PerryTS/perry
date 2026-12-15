@@ -836,6 +836,7 @@ static CANON_IN_PLACE_APPENDS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// reports at process exit — so the panic was reachable, and was OBSERVED on
 /// the first measured run before this was written. A table that is gone holds
 /// no canonical arrays, so `None` is not a lost answer; it is the right one.
+#[inline(always)]
 fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
 }
@@ -909,6 +910,7 @@ pub(crate) fn reserve_nodes(nodes: usize) {
 
 /// [`try_with_table`] for a caller that must produce a value. `default` is
 /// what a torn-down table means for that caller, stated at the call site.
+#[inline(always)]
 fn with_table_or<R>(default: R, f: impl FnOnce(&mut CanonicalTable) -> R) -> R {
     try_with_table(f).unwrap_or(default)
 }
@@ -1103,14 +1105,7 @@ unsafe fn non_string_slot_hash(v: JSValue) -> u64 {
     v.bits() ^ 0x9E37_79B9_7F4A_7C15
 }
 
-#[inline]
-fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
-    if entry == 0 {
-        hash
-    } else {
-        (hash ^ entry.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29)
-    }
-}
+use perry_abi::facts::{edge_entry, edge_hash_with_entry};
 
 /// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
 /// hands a caller a list the table holds (`probe`, `probe_born_layout`,
@@ -1938,6 +1933,19 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
         root.published.then_some(root.addr)
     }) {
         return weak_hit(addr, 0, ROOT_NODE);
+    }
+    // R-CLASS-KEY-CELL B1: a program whose seed image names its empty list
+    // cell publishes that cell on the root, in every agent, so a keys global
+    // of no keys holds the canonical list from the link on. An image cell is
+    // never collected, so the root owns no backing for it.
+    if let Some(cell) = crate::object::static_shapes::program_empty_list() {
+        debug_assert!(crate::gc::image_cells::is_image_cell(cell as usize));
+        return with_table_or(CanonicalKeys::new(cell, 0, ROOT_NODE), |t| {
+            if !t.nodes[ROOT_NODE as usize].published {
+                t.publish(ROOT_NODE, cell as usize, true);
+            }
+            weak_hit(t.nodes[ROOT_NODE as usize].addr, 0, ROOT_NODE)
+        });
     }
     let fresh = crate::array::js_array_alloc_canonical_keys(0, true, false);
     stamp_shared(fresh);

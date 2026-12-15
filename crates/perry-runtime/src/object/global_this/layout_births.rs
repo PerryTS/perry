@@ -14,6 +14,22 @@ use super::*;
 /// its population defines its members (`decl_fill_of` is None off the layout).
 pub(super) fn declared_layout_prototype(name: &str) -> Option<*mut ObjectHeader> {
     use crate::object::runtime_layouts as rl;
+    if let Some(kind) = crate::byte_cell_support::kind_for_name(name) {
+        // A typed-array kind prototype: born on its declared layout, linked to
+        // `%TypedArray%.prototype` (built first, `birth_family`), which carries
+        // the serial the layout names; filled by the population (R-DECL-FILL).
+        let (_, desc) = rl::typed_array_kind_prototype_layout(kind)?;
+        let desc = desc?;
+        let parent = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(Ordering::Acquire);
+        // SAFETY: a registered runtime descriptor; the live intrinsic or null;
+        // the realm bootstrap suppresses collection.
+        return unsafe {
+            crate::object::layout_desc::alloc_layout_prototype_linked(
+                desc,
+                parent as *mut ObjectHeader,
+            )
+        };
+    }
     let defined = match name {
         "Map" => rl::MAP_PROTOTYPE::defined(),
         "Set" => rl::SET_PROTOTYPE::defined(),

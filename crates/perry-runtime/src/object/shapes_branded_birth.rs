@@ -30,13 +30,20 @@ pub(crate) const fn branded_birth_layout(class_id: u32) -> u32 {
     }
 }
 
+/// The classes with a declared native birth layout.
+const NATIVE_BIRTH_CLASSES: [u32; 2] = [
+    crate::weakref::CLASS_ID_WEAKMAP,
+    crate::weakref::CLASS_ID_WEAKSET,
+];
+
+/// Records [`ShapeTable::seed_native_birth_layouts`] indexes by exact facts:
+/// one per branded class and the empty ordinary layout.
+pub(super) const NATIVE_BIRTH_RECORDS: usize = NATIVE_BIRTH_CLASSES.len() + 1;
+
 impl ShapeTable {
     pub(super) fn seed_native_birth_layouts(&self) {
         let mut inner = self.inner.borrow_mut();
-        for class in [
-            crate::weakref::CLASS_ID_WEAKMAP,
-            crate::weakref::CLASS_ID_WEAKSET,
-        ] {
+        for class in NATIVE_BIRTH_CLASSES {
             let id = match class {
                 crate::weakref::CLASS_ID_WEAKMAP => WEAKMAP_BIRTH_LAYOUT,
                 _ => WEAKSET_BIRTH_LAYOUT,

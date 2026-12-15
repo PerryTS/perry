@@ -1,0 +1,1 @@
+- Path modules are found through one sorted per-program table registered by a single call, with no string hashing at startup (Freehand --version -5.3% instructions, TUI first frame -1.7%) (#16822).

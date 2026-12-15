@@ -207,6 +207,7 @@ pub unsafe extern "C" fn perry_typed_array_proto_get(
 /// unknown kind, a heap address or a native registry id. A raw word is boxed
 /// by the unknown-word constructor, which boxes the id band as `HANDLE_TAG`
 /// (never the heap-only `JSValue::pointer`), and only for a metadata name.
+#[inline]
 pub(crate) unsafe fn get(receiver: u64, key: *const crate::StringHeader) -> Option<f64> {
     let bytes =
         std::slice::from_raw_parts(crate::string::string_data(key), (*key).byte_len as usize);

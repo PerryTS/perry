@@ -34,6 +34,7 @@ pub(super) fn emit(
                 &format!("@{}", crate::layout_ordinals::request_symbol(identity)),
             ),
             (I64, "0"),
+            (I32, &(perry_abi::facts::NO_NODE as i32).to_string()),
         ],
     );
 }

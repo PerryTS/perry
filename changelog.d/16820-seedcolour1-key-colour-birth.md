@@ -1,0 +1,1 @@
+- A born static seed record keeps a colour bit only when the key in that slot is the bit's own atom, and an image compiled with --native-dynamic-layouts colours no key (fixes a startup abort when worker images are linked) (#16820).

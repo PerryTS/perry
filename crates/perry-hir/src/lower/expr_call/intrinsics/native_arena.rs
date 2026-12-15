@@ -4,7 +4,7 @@ use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
-use crate::lower_types::extract_ts_type_with_ctx;
+use crate::lower_types::{extract_ts_type_with_ctx, is_native_arena_constructor_ident};
 
 use super::super::super::{lower_expr, LoweringContext};
 
@@ -172,22 +172,6 @@ fn native_arena_public_kind_from_expr(ctx: &LoweringContext, expr: &ast::Expr) -
         }
         _ => None,
     }
-}
-
-fn native_arena_global_is_shadowed(ctx: &LoweringContext) -> bool {
-    ctx.lookup_local("NativeArena").is_some()
-        || ctx.lookup_func("NativeArena").is_some()
-        || ctx.lookup_imported_func("NativeArena").is_some()
-        || ctx.lookup_class("NativeArena").is_some()
-}
-
-fn is_native_arena_constructor_ident(ctx: &LoweringContext, ident: &ast::Ident) -> bool {
-    let name = ident.sym.as_ref();
-    (name == "NativeArena" && !native_arena_global_is_shadowed(ctx))
-        || matches!(
-            ctx.lookup_native_module(name),
-            Some(("perry/native", Some("NativeArena")))
-        )
 }
 
 fn native_memory_global_is_shadowed(ctx: &LoweringContext) -> bool {

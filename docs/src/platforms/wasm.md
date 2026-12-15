@@ -91,6 +91,22 @@ in memory, `fetch` rejects and `perry/system` sees no page. Under Node local tim
 follows Node's time zone, and `process.env` holds `TZ` only when the host set it;
 under Wasmtime local time is UTC.
 
+## Stack depth on `--target web-runtime`
+
+Recursion is bounded by the browser's engine stack, which a page cannot
+enlarge. Past it the program ends with `RangeError: Maximum call stack size
+exceeded` in the console. Unlike Node and native builds, **`try`/`catch` cannot
+catch it**: the engine does not let WebAssembly handle its own stack overflow.
+
+Depths reached before the error, with a minimal function; larger functions
+reach less:
+
+| Recursion through | Chromium | WebKit |
+|-------------------|----------|--------|
+| a direct call | 8600 | 5700 |
+| `every`, `some`, `forEach`, `map`, `reduce` with a function or arrow written at the call | 2800 – 4000 | 2600 – 2900 |
+| `map` or `reduce` with a named function, or another array method such as `filter` | 950 – 1050 | 850 – 1000 |
+
 ## Filesystem on `--target web-runtime`
 
 The experimental [`web-runtime`](../cli/flags.md#experimental-web-runtime) target

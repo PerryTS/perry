@@ -353,6 +353,7 @@ fn detect_optional_feature_usage_with_capabilities(
     // registered by the stdlib's init): without the stdlib its runtime object
     // has no transport, and `postMessage` delivered nothing.
     ctx.needs_stdlib |= globals_are_perrys && hir_debug.contains(r#""BroadcastChannel""#);
+    ctx.reaches_process_stdio |= perry_hir::stdio_reach::reaches_stdio_value(hir_module);
     ctx.uses_os |= global_object::may_escape(hir_module)
         || hir_debug
             .as_bytes()
