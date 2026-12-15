@@ -1,7 +1,9 @@
 //! Keyed `ForEach` on the web: the reconcile is perry-ui's, driven by the
 //! runtime's keyed registry. This file supplies the DOM operations it moves
 //! rows with and the web state registry its row states live in.
-use perry_runtime::ui_text_registry::{js_foreach_keyed_register, js_register_foreach_keyed_handler};
+use perry_runtime::ui_text_registry::{
+    js_foreach_keyed_register, js_register_foreach_keyed_handler,
+};
 use perry_runtime::web_dom::{insert_child, remove_child};
 use perry_runtime::web_state;
 use perry_ui::reactive::{
