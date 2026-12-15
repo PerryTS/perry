@@ -565,62 +565,61 @@ pub mod drift {
     use super::{Platform, Status, MATRIX};
     use std::collections::HashSet;
     use std::fs;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
-    /// Scan a platform crate's `src` tree and return every `perry_ui_*`
-    /// symbol it exports as a `pub extern "C" fn`.
-    ///
-    /// Historically the native backends kept all FFI entry points directly
-    /// in `lib.rs`, but the large-file split moved many `#[unsafe(no_mangle)]`
-    /// functions into topical `src/ffi*/` or `src/lib_ffi/` modules that are
-    /// re-exported or otherwise linker-visible from the crate. Start from the
-    /// supplied `lib.rs`, then scan sibling Rust source files recursively so
-    /// the drift check follows that split while preserving the old call site.
-    /// Handles both multi-line and single-line `#[unsafe(no_mangle)] pub extern "C"
-    /// fn ...` styles (watchOS uses single-line for compactness).
-    pub fn scan_exports(lib_rs: &Path) -> Vec<String> {
-        let mut out = Vec::new();
-        let needle = "pub extern \"C\" fn perry_ui_";
-
-        fn scan_file(path: &Path, needle: &str, out: &mut Vec<String>) {
-            let Ok(src) = fs::read_to_string(path) else {
-                return;
-            };
-            for line in src.lines() {
-                let mut start = 0;
-                while let Some(idx) = line[start..].find(needle) {
-                    let abs = start + idx + needle.len() - "perry_ui_".len();
-                    let rest = &line[abs..];
-                    let after_prefix = &rest["perry_ui_".len()..];
-                    let end = after_prefix
-                        .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                        .unwrap_or(after_prefix.len());
-                    out.push(format!("perry_ui_{}", &after_prefix[..end]));
-                    start = abs + "perry_ui_".len() + end;
-                }
-            }
-        }
-
-        fn scan_dir(dir: &Path, needle: &str, out: &mut Vec<String>) {
-            let Ok(entries) = fs::read_dir(dir) else {
-                return;
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    scan_dir(&path, needle, out);
-                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-                    scan_file(&path, needle, out);
-                }
-            }
-        }
-
-        let Some(src_dir) = lib_rs.parent() else {
-            return out;
+    /// The sources that build into a backend, relative to the workspace root.
+    /// `perry-ui-apple` reaches every Apple backend, except the modules its `lib.rs`
+    /// leaves out on that system.
+    pub fn backend_sources(plat: Platform, workspace_root: &Path) -> Vec<PathBuf> {
+        const UIKIT: [&str; 5] = ["app", "exports", "input", "state.rs", "uikit"];
+        let Some(lib_rs) = plat.lib_rs_path() else {
+            return Vec::new();
         };
-        scan_dir(src_dir, needle, &mut out);
-        out.sort();
-        out.dedup();
+        let mut sources = vec![workspace_root.join(lib_rs).with_file_name("")];
+        let left_out = |name: &str| match plat {
+            Platform::MacOS => UIKIT.contains(&name) || name == "unsupported",
+            Platform::WatchOS => UIKIT.contains(&name),
+            Platform::IOS => name == "unsupported",
+            Platform::TVOS | Platform::VisionOS => false,
+            _ => true,
+        };
+        let shared = fs::read_dir(workspace_root.join("crates/perry-ui-apple/src"));
+        for entry in shared.into_iter().flatten().flatten() {
+            if !entry.file_name().to_str().is_none_or(left_out) {
+                sources.push(entry.path());
+            }
+        }
+        sources
+    }
+
+    /// Every `perry_ui_*` function a backend exports as a `pub extern "C" fn`, whether
+    /// the definition takes one line or several.
+    fn scan_exports(sources: &[PathBuf]) -> HashSet<String> {
+        const NEEDLE: &str = "pub extern \"C\" fn perry_ui_";
+
+        fn scan(path: &Path, out: &mut HashSet<String>) {
+            if path.is_dir() {
+                for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+                    scan(&entry.path(), out);
+                }
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let source = fs::read_to_string(path).unwrap_or_default();
+                for (_, rest) in source
+                    .match_indices(NEEDLE)
+                    .map(|(i, _)| source.split_at(i))
+                {
+                    let name = rest[NEEDLE.len()..]
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .next();
+                    out.insert(format!("perry_ui_{}", name.unwrap_or_default()));
+                }
+            }
+        }
+
+        let mut out = HashSet::new();
+        for source in sources {
+            scan(source, &mut out);
+        }
         out
     }
 
@@ -645,10 +644,8 @@ pub mod drift {
     /// Run the drift check for a single platform. Returns `None` for Web
     /// (which has no `lib.rs`).
     pub fn check_platform(plat: Platform, workspace_root: &Path) -> Option<PlatformDrift> {
-        let rel = plat.lib_rs_path()?;
-        let path = workspace_root.join(rel);
-        let actual: Vec<String> = scan_exports(&path);
-        let actual_set: HashSet<&str> = actual.iter().map(|s| s.as_str()).collect();
+        plat.lib_rs_path()?;
+        let actual = scan_exports(&backend_sources(plat, workspace_root));
 
         let mut drift = PlatformDrift {
             platform: Some(plat),
@@ -656,7 +653,7 @@ pub mod drift {
         };
         for row in MATRIX {
             let s = row.status(plat);
-            let present = actual_set.contains(row.ffi);
+            let present = actual.contains(row.ffi);
             match (s, present) {
                 (Status::Wired | Status::Stub, false) => {
                     drift.wired_but_missing.push(row.ffi.to_string());

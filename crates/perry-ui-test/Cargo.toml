@@ -9,3 +9,4 @@ workspace = true
 
 [dev-dependencies]
 perry-dispatch.workspace = true
+perry-ui = { path = "../perry-ui" }
