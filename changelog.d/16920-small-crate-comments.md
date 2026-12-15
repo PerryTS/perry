@@ -1,1 +1,1 @@
-Comments in the small crates state the rule that holds now instead of narrating past changes, and `scripts/check_comment_ratio.py` no longer fails a diff that only shortens comments. No behavior change.
+Comments in the small crates state the rule that holds now instead of narrating past changes, and `scripts/check_comment_ratio.py` passes a diff that adds no code and removes more comment lines than it adds. No Rust code changes.

@@ -3,7 +3,7 @@
 //! P-384 (`secp384r1`) and P-521 (`secp521r1`).
 //!
 //! Both PKCS#8 and SEC1 (`-----BEGIN EC PRIVATE KEY-----`, what
-//! `openssl ecparam -genkey` writes) keys are accepted.
+//! `openssl ecparam -genkey -noout` writes) keys are accepted.
 //!
 //! Node hashes with the algorithm named at `createSign(alg)` time — the curve
 //! does not pick the digest — so signing works on a prehash of that digest.

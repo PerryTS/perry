@@ -39,6 +39,7 @@
 //! absence of a loop for the whole agent — a host where
 //! `Loop::new` failed — plus three request-shaped refusals the owner would make
 //! identically (`Declined`). Each
+//! rejects the caller's promise with Node's error for the same input
 //! (`fetch::transport_error::Rejection`).
 //!
 //! Every policy decision — redirects, the pool, the per-phase deadlines, the

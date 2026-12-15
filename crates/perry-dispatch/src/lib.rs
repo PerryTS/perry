@@ -1,8 +1,9 @@
 //! Shared dispatch tables for Perry's three codegen backends.
 //!
-//! The (TS-name → runtime-symbol) mapping lives here once, so the JS and WASM
-//! backends derive their dispatch from the same table the LLVM backend uses,
-//! and a drift test fails CI when an LLVM row lacks JS/WASM coverage.
+//! The (TS-name → runtime-symbol) mapping lives here, so the JS and WASM
+//! backends look up the table the LLVM backend uses for any method they do not
+//! hand-code. A test checks that both emitters call that lookup; it does not
+//! compare their hand-coded arms with the table.
 //!
 //! ## Tables exported
 //!

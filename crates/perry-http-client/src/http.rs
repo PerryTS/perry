@@ -625,7 +625,7 @@ fn drain_output(
     }
 }
 
-/// The response's effective `Content-Encoding`, innermost last.
+/// The response's effective `Content-Encoding`, outermost last.
 ///
 /// `Content-Encoding` is a **list** (`gzip, gzip` is legal), and it may appear
 /// on **several header lines**, which are equivalent to one comma-joined line.

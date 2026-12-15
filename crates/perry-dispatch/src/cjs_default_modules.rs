@@ -5,8 +5,9 @@
 //! whose method calls and property reads must reach the base module.
 //!
 //! Every consumer (the runtime's default-namespace tables, the method-call
-//! router, the HIR) derives from this table: adding a module here is the whole
-//! edit. A second hand-kept copy that drifts makes `require('<mod>').f(...)`
+//! router, the HIR) derives from this table: a module is added here and
+//! in the list `spelled_out_list_matches_the_shared_table` (perry-runtime's
+//! `native_module_dispatch.rs`) compares with it. A second hand-kept copy that drifts makes `require('<mod>').f(...)`
 //! dispatch under a name with no bucket and return `undefined` (#9485, #9500).
 //!
 //! Base names are the runtime's canonical spellings (`path.posix`, not

@@ -27,8 +27,8 @@ pub unsafe extern "C" fn js_argon2_hash(password_ptr: *const StringHeader) -> *m
         }
     };
 
-    // The derivation runs on turnloop's shared blocking pool, never on the
-    // thread that owns the JS heap, where it would stall the event loop. The JS
+    // The derivation runs on turnloop's shared blocking pool so it does
+    // not stall the event loop; only a job the pool refuses runs inline. The JS
     // string is built on the owning thread, where allocation is legal.
     pool_for_promise_deferred(
         promise as *mut u8,
