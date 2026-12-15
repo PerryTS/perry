@@ -1,0 +1,1 @@
+- The link stage emits the colour tables as read-only data and each agent copies them at seed instead of computing them: Freehand-tui --version -41.2k instructions (-3.5%). (#16875).
