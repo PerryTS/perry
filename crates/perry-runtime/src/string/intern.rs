@@ -81,7 +81,7 @@ struct ProbeView {
 }
 
 /// Where an [`AtomTable`]'s slots live. `Image`: the program's driver-laid
-/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV4::slots`),
+/// slot array (`perry_atom_slots`, writable data, `PerryAtomImageV5::slots`),
 /// claimed by the first agent at birth (`intern_birth.rs`); `Heap`: a
 /// Rust-heap buffer. Both are the same weak table: inserts write a slot in
 /// place, the full's metadata rewrite and prune visit every slot of either,
@@ -653,7 +653,7 @@ crate::perry_thread_local! {
 
 #[path = "intern_birth.rs"]
 mod birth;
-pub(crate) use birth::agent_atoms_born;
+pub(crate) use birth::{agent_atoms_born, program_colour_image};
 
 /// The atom for `bytes`, without allocating. `None` when no atom exists — or
 /// when the agent's table is already torn down.

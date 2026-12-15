@@ -326,7 +326,7 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
-/// The exported name of the program's [`PerryAtomImageV4`]: the runtime
+/// The exported name of the program's [`PerryAtomImageV5`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 
@@ -371,8 +371,13 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// link (the driver saw the whole link and named every record), so birth
 /// walks no atoms section; otherwise birth seeds the section's records after
 /// the rows as before.
+///
+/// R-COLOUR-CONST (V5): `colours`, when non-null, is the agent's colouring of
+/// the program's coloured keys as the driver decided it
+/// ([`PerryColourImageV1`]): every agent takes it as its own at seed instead
+/// of computing it from the atoms section. Null: the agent computes it.
 #[repr(C)]
-pub struct PerryAtomImageV4 {
+pub struct PerryAtomImageV5 {
     pub count: u32,
     pub key_records: u32,
     pub verify: u32,
@@ -389,10 +394,57 @@ pub struct PerryAtomImageV4 {
     pub slot_of: *const u32,
     /// `runtime_count` addresses of atom records (the runtime's `StaticAtom`).
     pub runtime_atoms: *const *const u8,
+    /// The driver's colouring, or null.
+    pub colours: *const PerryColourImageV1,
     pub entries: [PerryAtomImageEntryV1; 0],
 }
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<PerryAtomImageV4>() == 56);
+const _: () = assert!(core::mem::size_of::<PerryAtomImageV5>() == 64);
+
+/// R-COLOUR-CONST: the colouring every agent of a program holds once seeded
+/// (perry-runtime `object/layout_probe.rs`), by colour mask bit:
+/// - `atoms[bit]`: the user address of the bit's agent atom, the image string
+///   of the key's spelling (the string the atom image places for it), or null
+///   for a bit no key holds here;
+/// - `slots[bit]`: the colour slot plus one when that image string may not
+///   carry the colour in its flags (a definition of its symbol without the
+///   program's colour can win the link), 0 otherwise;
+/// - `by_hash`: those flagless bits (plus one, 0 empty) indexed by the key
+///   hash, as [`colour_index`] places them.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryColourImageV1 {
+    pub atoms: [*const u8; crate::facts::COLOUR_BITS as usize],
+    pub slots: [u32; crate::facts::COLOUR_BITS as usize],
+    pub by_hash: [u8; COLOUR_INDEX_SLOTS],
+}
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<PerryColourImageV1>() == 1784);
+// Immutable program data every agent reads.
+unsafe impl Send for PerryColourImageV1 {}
+unsafe impl Sync for PerryColourImageV1 {}
+
+/// The slots of [`PerryColourImageV1::by_hash`].
+pub const COLOUR_INDEX_SLOTS: usize = 256;
+
+/// Place the flagless colour bits `rows` (`(key hash, bit)`, in the order the
+/// seed inserts them) into a [`PerryColourImageV1::by_hash`] index: each at
+/// `hash & 255` or the first empty slot after it, holding `bit + 1`. The
+/// runtime's seed inserts by this rule; a full index takes no more.
+pub fn colour_index(rows: impl IntoIterator<Item = (u64, u32)>) -> [u8; COLOUR_INDEX_SLOTS] {
+    let mut index = [0u8; COLOUR_INDEX_SLOTS];
+    for (hash, bit) in rows {
+        let mut at = (hash as usize) & (COLOUR_INDEX_SLOTS - 1);
+        for _ in 0..COLOUR_INDEX_SLOTS {
+            if index[at] == 0 {
+                index[at] = bit as u8 + 1;
+                break;
+            }
+            at = (at + 1) & (COLOUR_INDEX_SLOTS - 1);
+        }
+    }
+    index
+}
 
 /// The null words of a `perry_keys` section beside its key records: the
 /// runtime's one sentinel record (it keeps the section in every link). A
@@ -409,7 +461,7 @@ pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
 /// The exported name of the runtime's atom table entry layout: two `u32`,
 /// the entry's size and alignment (perry-runtime `string/atom_entry.rs`). The
 /// driver reads it from the runtime archive the program links and lays
-/// [`PerryAtomImageV4::slots`] out in it.
+/// [`PerryAtomImageV5::slots`] out in it.
 pub const ATOM_ENTRY_LAYOUT_SYMBOL: &str = "perry_atom_entry_layout";
 
 /// The atom table's first slot for `hash` under `mask` (capacity - 1).
@@ -461,9 +513,9 @@ pub struct PerryAtomImageEntryV1 {
 }
 
 // Immutable program data every agent reads.
-unsafe impl Send for PerryAtomImageV4 {}
-unsafe impl Sync for PerryAtomImageV4 {}
-impl PerryAtomImageV4 {
+unsafe impl Send for PerryAtomImageV5 {}
+unsafe impl Sync for PerryAtomImageV5 {}
+impl PerryAtomImageV5 {
     /// The image of a program without one: no entries, nothing covered.
     pub const EMPTY: Self = Self {
         count: 0,
@@ -477,6 +529,7 @@ impl PerryAtomImageV4 {
         slots: core::ptr::null_mut(),
         slot_of: core::ptr::null(),
         runtime_atoms: core::ptr::null(),
+        colours: core::ptr::null(),
         entries: [],
     };
 

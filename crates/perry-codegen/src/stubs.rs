@@ -1234,6 +1234,10 @@ pub fn key_record_spelling(symbol: &str) -> Option<(bool, Vec<u8>)> {
 /// the runtime's own atoms and codegen's), and `complete`: the driver saw the
 /// whole link and every string atom record in it is one of those, so the
 /// image's rows are all the atoms birth tables.
+///
+/// R-COLOUR-CONST: `colours`, the program's coloured keys as the agent holds
+/// them (`None`: the driver did not see the whole link; the agent computes its
+/// colouring).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeAtoms {
     pub bound: usize,
@@ -1241,10 +1245,76 @@ pub struct RuntimeAtoms {
     pub entry_align: u32,
     pub named: std::collections::BTreeSet<Vec<u8>>,
     pub complete: bool,
+    pub colours: Option<Vec<ColourRow>>,
+}
+
+/// R-COLOUR-CONST: one coloured key of the program as the linked image holds
+/// it: its spelling (an entry's, or one byte), its colour `(bit, slot)`, and
+/// whether its image string may lack the colour in its flags (a definition of
+/// the string's symbol without it can win the link: the agent then holds the
+/// colour beside the atom, `perry_abi::PerryColourImageV1::slots`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ColourRow {
+    pub bit: u32,
+    pub slot: u32,
+    pub bytes: Vec<u8>,
+    pub flagless: bool,
+}
+
+/// R-COLOUR-CONST: `@perry_colour_image` (`perry_abi::PerryColourImageV1`) of
+/// `rows` in `llmod`: each row's atom is its spelling's image string, by the
+/// symbol the atom image's entry (or the runtime's one-character string)
+/// names, so the string the link keeps for the spelling is the agent's atom
+/// and the table's alike. `declared` holds the image symbols `llmod` already
+/// declares. Rows that do not fit a mask (`bit >= COLOUR_BITS`,
+/// `slot >= COLOUR_SLOTS`) colour nothing, as at the agent's seed.
+fn colour_image_global(
+    llmod: &mut LlModule,
+    rows: &[ColourRow],
+    declared: &mut std::collections::BTreeSet<String>,
+) -> String {
+    use perry_abi::facts::{COLOUR_BITS, COLOUR_SLOTS};
+    let mut rows: Vec<&ColourRow> = rows
+        .iter()
+        .filter(|row| row.bit < COLOUR_BITS && row.slot < COLOUR_SLOTS)
+        .collect();
+    // The seed's order: colour bit, slot, then hash.
+    rows.sort_by_key(|row| (row.bit, row.slot, crate::strings::fnv1a(&row.bytes)));
+    rows.dedup_by_key(|row| row.bit);
+    let mut atoms = vec!["ptr null".to_string(); COLOUR_BITS as usize];
+    let mut slots = vec![0u32; COLOUR_BITS as usize];
+    for row in &rows {
+        let image = crate::codegen::image_record_symbol_of(&row.bytes, false);
+        if declared.insert(image.clone()) {
+            llmod.add_raw_global(format!("@{image} = external global i8"));
+        }
+        atoms[row.bit as usize] = format!(
+            "ptr getelementptr (i8, ptr @{image}, i64 {})",
+            crate::target_layout::GC_HEADER_SIZE_BYTES
+        );
+        if row.flagless {
+            slots[row.bit as usize] = row.slot + 1;
+        }
+    }
+    let index = perry_abi::colour_index(
+        rows.iter()
+            .filter(|row| row.flagless)
+            .map(|row| (crate::strings::fnv1a(&row.bytes), row.bit)),
+    );
+    let bits = COLOUR_BITS as usize;
+    llmod.add_raw_global(format!(
+        "@perry_colour_image = internal constant {{ [{bits} x ptr], [{bits} x i32], [{} x i8] }} {{ [{bits} x ptr] [{}], [{bits} x i32] [{}], [{} x i8] [{}] }}, align 8",
+        index.len(),
+        atoms.join(", "),
+        slots.iter().map(|s| format!("i32 {s}")).collect::<Vec<_>>().join(", "),
+        index.len(),
+        index.iter().map(|b| format!("i8 {b}")).collect::<Vec<_>>().join(", "),
+    ));
+    "ptr @perry_colour_image".to_string()
 }
 
 /// R-SEED-IMAGE P2: `@perry_program_atom_image`, the program's key atoms as
-/// the agent's atom table takes them at birth (`perry_abi::PerryAtomImageV4`;
+/// the agent's atom table takes them at birth (`perry_abi::PerryAtomImageV5`;
 /// perry-runtime `string/intern_birth.rs` `seed_from_image`). `keys` is every
 /// key record the program's objects define. A one-byte spelling has no entry
 /// (the runtime's one-character string is its atom) but counts as covered.
@@ -1285,9 +1355,11 @@ pub fn atom_image_ll(
     };
     let mut entries = Vec::new();
     let mut hashes = Vec::new();
+    let mut declared = std::collections::BTreeSet::new();
     for (wtf8, bytes) in keys.iter().filter(|(_, bytes)| bytes.len() > 1) {
         let image = crate::codegen::image_record_symbol_of(bytes, *wtf8);
         llmod.add_raw_global(format!("@{image} = external global i8"));
+        declared.insert(image.clone());
         let hash = crate::strings::fnv1a(bytes);
         entries.push(row(hash, &image));
         hashes.push(hash);
@@ -1312,6 +1384,13 @@ pub fn atom_image_ll(
         runtime_complete = runtime.complete;
     }
     let r = runtime_rows.len();
+    let colours = match runtime_atoms
+        .as_ref()
+        .and_then(|runtime| runtime.colours.as_deref())
+    {
+        Some(rows) => colour_image_global(&mut llmod, rows, &mut declared),
+        None => "ptr null".to_string(),
+    };
     let (slot_count, slot_layout, slots) = match runtime_atoms {
         Some(RuntimeAtoms {
             bound,
@@ -1360,7 +1439,7 @@ pub fn atom_image_ll(
         "ptr @perry_atom_runtime_rows".to_string()
     };
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, [{n} x {{ i64, ptr }}] }} {{ i32 {n}, i32 {}, i32 {}, i32 {slot_count}, i32 {slot_bytes}, i32 {slot_align}, i32 {r}, i32 {}, {slots}, {rows}, [{n} x {{ i64, ptr }}] [{}] }}, align 8",
+        "@{} = constant {{ i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, ptr, [{n} x {{ i64, ptr }}] }} {{ i32 {n}, i32 {}, i32 {}, i32 {slot_count}, i32 {slot_bytes}, i32 {slot_align}, i32 {r}, i32 {}, {slots}, {rows}, {colours}, [{n} x {{ i64, ptr }}] [{}] }}, align 8",
         perry_abi::PROGRAM_ATOM_IMAGE_SYMBOL,
         keys.len(),
         u32::from(verify),
@@ -1429,7 +1508,7 @@ mod tests {
             crate::strings::fnv1a(b"name") as i64
         )));
         assert!(ll.contains(
-            "@perry_program_atom_image = constant { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, [2 x { i64, ptr }] } { i32 2, i32 3, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, ptr null, ptr null, ptr null,"
+            "@perry_program_atom_image = constant { i32, i32, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, ptr, [2 x { i64, ptr }] } { i32 2, i32 3, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, ptr null, ptr null, ptr null, ptr null,"
         ));
         assert!(!ll.contains("perry_atom_slots"));
         let verify = atom_image_ll(&keys, true, None, Some("x86_64-unknown-linux-gnu"));
@@ -1456,6 +1535,7 @@ mod tests {
                 entry_align: 8,
                 named: Default::default(),
                 complete: false,
+                colours: None,
             })
         };
         let ll = atom_image_ll(
@@ -1484,6 +1564,7 @@ mod tests {
                 entry_align: 8,
                 named: Default::default(),
                 complete: false,
+                colours: None,
             }),
             Some("x86_64-unknown-linux-gnu"),
         );
@@ -1549,6 +1630,7 @@ mod tests {
                 entry_align: 8,
                 named,
                 complete: true,
+                colours: None,
             }),
             Some("x86_64-unknown-linux-gnu"),
         );
@@ -1577,6 +1659,77 @@ mod tests {
         )));
         let none = atom_image_ll(&keys, false, None, Some("x86_64-unknown-linux-gnu"));
         assert!(!none.contains("perry_atom_runtime_rows"));
+    }
+
+    /// R-COLOUR-CONST: the colour image names each coloured key's image
+    /// string by the symbol its atom image entry (or the runtime's
+    /// one-character string) names, holds a flagless key's slot plus one and
+    /// indexes only flagless bits by hash, as the agent's seed does. A colour
+    /// that does not fit a mask colours nothing; without rows the image has
+    /// no colouring (the agent computes it).
+    #[test]
+    fn colour_image_names_the_entries_strings_and_indexes_flagless_bits() {
+        let keys: std::collections::BTreeSet<(bool, Vec<u8>)> =
+            [(false, b"length".to_vec()), (false, b"name".to_vec())]
+                .into_iter()
+                .collect();
+        let row = |bytes: &[u8], bit, slot, flagless| ColourRow {
+            bit,
+            slot,
+            bytes: bytes.to_vec(),
+            flagless,
+        };
+        let rows = vec![
+            row(b"name", 3, 1, true),
+            row(b"length", 0, 0, false),
+            row(b"x", 5, 2, true),
+            row(b"big", 127, 0, true),
+        ];
+        let image = |colours| {
+            atom_image_ll(
+                &keys,
+                false,
+                Some(RuntimeAtoms {
+                    bound: 0,
+                    entry_bytes: 16,
+                    entry_align: 8,
+                    named: Default::default(),
+                    complete: true,
+                    colours,
+                }),
+                Some("x86_64-unknown-linux-gnu"),
+            )
+        };
+        let ll = image(Some(rows));
+        assert_eq!(
+            ll.matches("@perry_image_literal_0_6e616d65 = external global i8")
+                .count(),
+            1,
+            "one declaration per image symbol"
+        );
+        assert!(ll.contains("@perry_image_literal_0_78 = external global i8"));
+        let mut atoms = vec!["ptr null".to_string(); 127];
+        atoms[0] = "ptr getelementptr (i8, ptr @perry_image_literal_0_6c656e677468, i64 8)".into();
+        atoms[3] = "ptr getelementptr (i8, ptr @perry_image_literal_0_6e616d65, i64 8)".into();
+        atoms[5] = "ptr getelementptr (i8, ptr @perry_image_literal_0_78, i64 8)".into();
+        let mut slots = vec!["i32 0".to_string(); 127];
+        slots[3] = "i32 2".into();
+        slots[5] = "i32 3".into();
+        let index = perry_abi::colour_index([
+            (crate::strings::fnv1a(b"name"), 3),
+            (crate::strings::fnv1a(b"x"), 5),
+        ]);
+        let index: Vec<String> = index.iter().map(|b| format!("i8 {b}")).collect();
+        assert!(ll.contains(&format!(
+            "@perry_colour_image = internal constant {{ [127 x ptr], [127 x i32], [256 x i8] }} {{ [127 x ptr] [{}], [127 x i32] [{}], [256 x i8] [{}] }}, align 8",
+            atoms.join(", "),
+            slots.join(", "),
+            index.join(", ")
+        )), "{ll}");
+        assert!(ll.contains("ptr @perry_atom_slot_of, ptr null, ptr @perry_colour_image,"));
+        let none = image(None);
+        assert!(!none.contains("perry_colour_image"));
+        assert!(none.contains("ptr @perry_atom_slot_of, ptr null, ptr null,"));
     }
 
     #[test]
