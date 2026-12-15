@@ -41,6 +41,7 @@ use crate::closure::{
     js_closure_alloc, js_closure_get_capture_f64, js_closure_set_capture_f64, ClosureHeader,
     JsFunctionInfo,
 };
+use crate::node_submodules::fs_promises::string_header_to_string;
 use crate::object::{
     js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name,
 };
@@ -100,17 +101,6 @@ fn promise_value(value: f64) -> f64 {
 fn promise_rejected(reason: f64) -> f64 {
     let promise = crate::promise::js_promise_rejected(reason);
     f64::from_bits(JSValue::pointer(promise as *const u8).bits())
-}
-
-fn string_header_to_string(ptr: *const StringHeader) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    unsafe {
-        let len = (*ptr).byte_len as usize;
-        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).into_owned()
-    }
 }
 
 fn value_to_string(value: f64) -> String {

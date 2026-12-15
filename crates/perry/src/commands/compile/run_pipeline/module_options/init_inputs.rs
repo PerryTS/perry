@@ -69,7 +69,7 @@ pub(super) fn collect(
     let deferred_module_prefixes = std::sync::Arc::clone(&program_deferred_module_prefixes);
     // Next.js wall 54 (part 2): `(absolute_path, prefix)` for every
     // `.next/server/**` runtime module so the entry's `main` can record
-    // its `__init` address by path (`js_register_path_init`). Only the
+    // its `__init` by path (a row of `js_register_path_module_table`). Only the
     // entry emits these; the runtime `require(absolutePath)` shim then
     // triggers the matching module's lazy init on first load.
     let nextjs_path_init_modules: Vec<(String, String)> = if is_entry {

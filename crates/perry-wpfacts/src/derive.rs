@@ -7,7 +7,7 @@
 //! finds), `absence` (what it cannot find) and `callee` (what a call runs).
 
 mod absence;
-mod callee;
+pub(crate) mod callee;
 mod closed_methods;
 pub(crate) mod dispatch;
 mod element;

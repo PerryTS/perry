@@ -533,6 +533,36 @@ pub(crate) fn with_operands_rooted<'f, R>(
     with_operands_rooted_across(ctx, exprs, &[], |_| Ok(()), |ctx, vals, ()| body(ctx, vals))
 }
 
+/// [`with_operands_rooted`] for operands the caller lowers in its own form:
+/// `lower` returns an operand's JS value, which the group protects exactly as
+/// it protects a `lower_expr` result, plus registers the caller keeps that
+/// hold no heap reference (numbers, bits). `body` gets the re-read values and
+/// those registers. R-OOB-NAN's element reads are the user: a number, the raw
+/// value for the consumer's generic arm, and the bit that selects that arm.
+pub(crate) fn with_operands_rooted_lowered<'f, X, R>(
+    ctx: &mut FnCtx<'f>,
+    exprs: &[&Expr],
+    mut lower: impl FnMut(&mut FnCtx<'f>, &Expr) -> Result<(String, X)>,
+    body: impl FnOnce(&mut FnCtx<'f>, &[String], Vec<X>) -> Result<R>,
+) -> Result<R> {
+    use temp_root::{any_may_trigger_gc, root_operands_begin};
+
+    let mut group = root_operands_begin(exprs.len());
+    let out = (|| {
+        let mut kept = Vec::with_capacity(exprs.len());
+        for (i, expr) in exprs.iter().enumerate() {
+            let (value, extra) = lower(ctx, expr)?;
+            let collects = any_may_trigger_gc(ctx, exprs[i + 1..].iter().copied());
+            group.push(ctx, expr, &value, collects);
+            kept.push(extra);
+        }
+        let values = group.reread(ctx, exprs)?;
+        body(ctx, &values, kept)
+    })();
+    group.release(ctx);
+    out
+}
+
 /// [`with_operands_rooted`], but with a caller-controlled lowering step wedged
 /// between the operand group and its re-read.
 ///

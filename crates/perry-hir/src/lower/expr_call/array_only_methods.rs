@@ -28,18 +28,12 @@ fn unwrap_transparent_expr(expr: &ast::Expr) -> &ast::Expr {
     }
 }
 
-/// #10796: is `ty` a `Named`/`Generic` (i.e. class-shaped, non-`Array`) type
-/// — looking *through* `Union`, at any nesting depth, the way `class_typed`
-/// below wants. Before this recursed, a receiver typed as a `Union`
-/// containing a class (`Foo | undefined`, cheerio's `Cheerio<AnyNode> |
-/// undefined`) fell through `class_typed`'s plain `matches!(t, Type::Named(_)
-/// | Type::Generic { .. })` and read as "not class-typed", so a method name
-/// shared with `Array.prototype` (`find`, `map`, `filter`, …) folded to the
-/// array fast path even for a genuine class instance. This is the same
-/// defect as `local_array_methods.rs`'s `is_user_class_instance` (#10796) —
-/// present here too because this file keeps its own, independent
-/// class-vs-array classification rather than sharing that one.
-fn is_named_or_generic_non_array(ty: &Type) -> bool {
+/// #10796: is `ty` a `Named`/`Generic` (i.e. class-shaped, non-`Array`) type,
+/// looking through `Union` at any nesting depth. A receiver typed
+/// `Foo | undefined` must read as class-typed, or a method name shared with
+/// `Array.prototype` (`find`, `map`, `filter`, ...) folds to the array fast
+/// path for a genuine class instance. Shared with `local_array_methods.rs`.
+pub(super) fn is_named_or_generic_non_array(ty: &Type) -> bool {
     match ty {
         Type::Named(_) | Type::Generic { .. } => !matches!(ty, Type::Array(_)),
         Type::Union(variants) => variants.iter().any(is_named_or_generic_non_array),

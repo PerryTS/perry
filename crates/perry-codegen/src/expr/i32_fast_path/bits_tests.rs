@@ -183,7 +183,7 @@ fn boundary_at_2_pow_53() {
 #[test]
 fn small_multiplier_stays_exact() {
     assert_eq!(bits(&mul(x(), Expr::Integer(31))), Some(37));
-    assert_eq!(bits(&add(mul(x(), Expr::Integer(31)), byte())), Some(38));
+    assert_eq!(bits(&add(mul(x(), Expr::Integer(31)), y())), Some(38));
 }
 
 /// `Math.imul` is *defined* as an exact low-32 multiply, so it is exempt from
@@ -226,11 +226,21 @@ fn shifted_operands_stay_exact() {
     assert_eq!(bits(&bin(BinaryOp::UShr, x(), y())), Some(32));
 }
 
-/// Byte loads are 8-bit leaves, so byte products stay far inside the ceiling.
+/// A byte load with no bounds proof is `undefined` out of range: NaN under
+/// `+ - *`, but 0 under a ToInt32 operator, which is what its i32 lowering
+/// reads. So it is an 8-bit leaf only as the direct operand of `& | ^ << >>
+/// >>>`, `~` or `Math.imul`; under arithmetic (or alone) it needs the region's
+/// bounds proof.
 #[test]
-fn byte_leaves_are_eight_bits() {
-    assert_eq!(bits(&byte()), Some(8));
-    assert_eq!(bits(&mul(byte(), byte())), Some(16));
+fn unproven_byte_reads_are_leaves_only_under_toint32() {
+    assert_eq!(bits(&byte()), None);
+    assert_eq!(bits(&mul(byte(), byte())), None);
+    assert_eq!(bits(&add(byte(), Expr::Integer(1))), None);
+    assert_eq!(bits(&bin(BinaryOp::BitOr, add(byte(), Expr::Integer(1)), Expr::Integer(0))), Some(32));
+    assert_eq!(bits(&and(byte(), Expr::Integer(0x0f))), Some(4));
+    assert_eq!(bits(&bin(BinaryOp::BitXor, byte(), x())), Some(32));
+    assert_eq!(bits(&add(and(byte(), Expr::Integer(0xff)), x())), Some(33));
+    assert_eq!(bits(&bitnot(byte())), Some(32));
 }
 
 /// Bitwise results are ToInt32-wrapped, so they reset the bound to 32 and a

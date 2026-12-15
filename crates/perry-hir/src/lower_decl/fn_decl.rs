@@ -9,7 +9,7 @@ use crate::lower_types::*;
 
 use super::*;
 
-fn function_has_use_strict(func: &ast::Function) -> bool {
+pub(super) fn function_has_use_strict(func: &ast::Function) -> bool {
     let Some(block) = func.body.as_ref() else {
         return false;
     };

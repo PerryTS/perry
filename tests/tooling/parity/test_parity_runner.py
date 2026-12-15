@@ -717,6 +717,11 @@ class Lanes(unittest.TestCase):
         stream = 'import { Readable } from "node:stream";'
         self.assertFalse(parity.runs_serially("node-suite/stream/a", stream, "fast"))
         self.assertFalse(parity.runs_serially("node-suite/console/a", stream, "fast"))
+        # Instrumentation modules bind no port either; async_hooks follows
+        # fs.watch, whose timeout a loaded machine trips, so it stays serial.
+        for module in ("perf_hooks", "diagnostics_channel", "v8", "trace_events"):
+            self.assertFalse(parity.runs_serially(f"node-suite/{module}/a", "", "fast"), module)
+        self.assertTrue(parity.runs_serially("node-suite/async_hooks/a", "", "fast"))
 
     def test_fast_mode_ext_routed_cases_run_serially(self):
         zlib = 'import zlib from "node:zlib";'

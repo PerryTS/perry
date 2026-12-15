@@ -1,0 +1,1 @@
+- A program that never holds process.stdout/stderr/stdin as a value no longer links the stdio stream objects: process.stdout.write is an fd write (-1.12 MB stripped on a write-only hello, -1.09 MB on DeltaBlue) (#16813).

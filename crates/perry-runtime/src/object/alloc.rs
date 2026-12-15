@@ -72,21 +72,66 @@ pub(crate) fn prune_dead_class_keys_entries(is_dead_owner: &dyn Fn(usize) -> boo
 /// This agent's memoized keys array for `class_id`. The address is current
 /// stable for the list lifetime (I3). A caller that allocates before its last
 /// use still roots it so a full trace retains the weakly held list.
+/// The memo holds only lists a run-time build wrote; a class whose keys
+/// global holds an image cell (R-CLASS-KEY-CELL) is answered by its record.
 pub(crate) fn registered_class_keys_array(
     class_id: u32,
 ) -> Option<(crate::object::ObjectKeys, u32)> {
-    let (addr, field_count, key_count, node) = crate::state::state()
+    let entry = crate::state::state()
         .object_hot
         .class_keys_by_id
         .borrow()
         .get(&class_id)
-        .copied()?;
-    if addr == 0 {
+        .copied();
+    match entry {
+        Some((addr, field_count, key_count, node)) if addr != 0 => Some((
+            crate::object::ObjectKeys::with_node(addr as *mut ArrayHeader, key_count, node),
+            field_count,
+        )),
+        _ => class_record_keys(class_id).map(|(keys, field_count, _)| (keys, field_count)),
+    }
+}
+
+/// R-CLASS-KEY-CELL: the instance key list `class_id`'s declaration (its
+/// static record) carries, with that keys global's field count and the birth
+/// rep: the seed unit's immutable image cell, the canonical list of its keys
+/// in every agent (seeds link first). `None` when the record names none.
+pub(crate) fn class_record_keys(class_id: u32) -> Option<(crate::object::ObjectKeys, u32, u64)> {
+    let decl = super::class_registry::declarations::class_declaration(class_id)?;
+    let cell = decl.instance_keys;
+    if cell.is_null() {
         return None;
     }
+    debug_assert!(
+        crate::value::addr_class::realm::is_image_object(cell as usize),
+        "a class record's instance key list is an image cell"
+    );
+    // SAFETY: an image cell has a GC header before its user address.
+    debug_assert!(
+        unsafe {
+            (*((cell as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader))
+                .gc_flags
+                & crate::gc::GC_FLAG_SHAPE_SHARED
+                != 0
+        },
+        "an image key list carries SHAPE_SHARED (KEY_LIST_FLAGS), so no insert writes its header"
+    );
+    // SAFETY: an immutable image array (codegen emits it full and nothing
+    // writes it: `canonical_keys` never appends in place to an image cell).
+    let count = unsafe { (*cell).length };
+    // The seed image's node for the cell: the node this agent's trie births
+    // it on when the trie was born from the image (`birth_seed_nodes`). A
+    // holder's node is trusted by the shape mint, so it is carried only when
+    // it publishes exactly this list (one node read); else none.
+    // SAFETY: an image constant beside the cell.
+    let node = match unsafe { decl.instance_node.as_ref() } {
+        Some(&node) if crate::object::canonical_keys::node_publishes(cell, count, node) => node,
+        _ => crate::object::canonical_keys::NO_NODE,
+    };
     Some((
-        crate::object::ObjectKeys::with_node(addr as *mut ArrayHeader, key_count, node),
-        field_count,
+        crate::object::ObjectKeys::with_node(cell, count, node),
+        decl.instance_field_count,
+        decl.instance_rep,
     ))
 }
 
@@ -836,8 +881,23 @@ pub extern "C" fn js_object_alloc_class_with_keys(
     // collect).
     let shape_id = super::alloc_plain::class_keys_cache_slot(class_id, field_count);
     let (cached, cached_runtime_id) = shape_cache_get_with_id(shape_id);
+    let record = if cached.is_null() {
+        class_record_keys(class_id).filter(|(_, fc, _)| *fc == field_count)
+    } else {
+        None
+    };
     let (keys_arr, runtime_shape_id) = if !cached.is_null() {
         (cached, cached_runtime_id)
+    } else if let Some((cell, _, rep)) = record {
+        // R-CLASS-KEY-CELL: the entry module init's build wrote before: the
+        // record's list (already canonical) with the class's birth rep.
+        let (_, keys) = shape_cache_insert(
+            shape_id,
+            crate::object::canonical_keys::LiveObject::none(),
+            cell,
+            rep,
+        );
+        (keys, shape_cache_get_with_id(shape_id).1)
     } else {
         // Legacy empty-shape callers pass a null pointer with length zero.
         // Rust slices still require a non-null pointer for an empty slice.

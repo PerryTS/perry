@@ -1371,13 +1371,9 @@ fn value_to_lossy_string(value: f64) -> String {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_throw_type_error_const_assignment(name: f64) -> f64 {
-    let name = value_to_lossy_string(name);
-    let msg = if name.is_empty() {
-        "Assignment to constant variable.".to_string()
-    } else {
-        format!("Assignment to constant variable '{}'.", name)
-    };
+pub extern "C" fn js_throw_type_error_const_assignment(_name: f64) -> f64 {
+    // V8's message omits the binding name.
+    let msg = "Assignment to constant variable.";
     let msg_str = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg_str))
 }

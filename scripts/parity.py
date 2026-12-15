@@ -83,7 +83,7 @@ WASM = re.compile(r"WebAssembly|\.wasm\b")
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
     "child_process", "worker_threads", "inspector", "inspector-promises",
-    "repl", "diagnostics_channel", "timers", "perf_hooks", "fetch", "v8", "trace_events",
+    "repl", "timers", "fetch",
 )
 SERIAL_IMPORT = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(%s)(/[\w/]+)?["']""" % "|".join(SERIAL_MODULES))

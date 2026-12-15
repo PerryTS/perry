@@ -100,6 +100,10 @@ then start the file writer.
 | Windows | WASAPI (shared mode) | None |
 | Web (`--target web-runtime`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
 
+In a browser without `MediaRecorder`, metering works but nothing is recorded:
+`audioStartRecording()` logs an error to the console and `audioStopRecording()`
+writes no file.
+
 On `--target web-runtime`, `audioStart()` waits for the permission answer and
 returns `0` if it is refused. The meters update while the program is idle, at the
 browser's sample rate, and recordings are captured with `MediaRecorder` and

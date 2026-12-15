@@ -157,13 +157,10 @@ fn registered_keys_are_verbatim_and_runtime_spellings_meet_them() {
         .join("link/registered.js")
         .to_string_lossy()
         .into_owned();
-    unsafe {
-        js_register_path_init(
-            through_link.as_ptr(),
-            through_link.len() as i64,
-            verbatim_key_test_init as *const () as usize as i64,
-        );
-    }
+    assert!(register_path_init_for_test(
+        &through_link,
+        verbatim_key_test_init as *const () as usize
+    ));
     let resolved = base
         .join("real/registered.js")
         .to_string_lossy()
@@ -199,30 +196,4 @@ fn registered_keys_are_verbatim_and_runtime_spellings_meet_them() {
         registry.register_final_exports(foreign.clone(), crate::value::TAG_UNDEFINED)
     }));
     assert_eq!(module_lookup_key(&foreign), foreign);
-}
-
-extern "C" fn lazy_path_init_test_init() {}
-
-const LAZY_KEY: &str = "/perry-lazy-path-init-test/on-demand.js";
-
-unsafe extern "C" fn lazy_path_init_test_registrar() {
-    js_register_path_init(
-        LAZY_KEY.as_ptr(),
-        LAZY_KEY.len() as i64,
-        lazy_path_init_test_init as *const () as usize as i64,
-    );
-}
-
-/// CJL: an on-demand CommonJS module's initializer is registered only when a
-/// runtime path lookup first needs one, not at startup.
-#[test]
-fn a_lazy_registrar_runs_at_the_first_path_lookup() {
-    let _lock = crate::gc::global_side_table_test_lock();
-    unsafe { js_register_path_inits_lazily(lazy_path_init_test_registrar) };
-    let registered =
-        || MODULE_PATH_REGISTRY.with(|registry| registry.contains_registered(LAZY_KEY));
-    assert!(!registered(), "registered before any lookup");
-    let _ = module_lookup_key(LAZY_KEY);
-    assert!(registered(), "the first lookup runs the registrar");
-    MODULE_PATH_REGISTRY.with(|registry| registry.remove_for_test(LAZY_KEY));
 }

@@ -211,12 +211,7 @@ impl CliProtocol for DockerProtocol {
     }
 
     fn stop_args(&self, id: &str, timeout: Option<u32>) -> Vec<String> {
-        let mut args = vec!["stop".into()];
-        if let Some(t) = timeout {
-            args.extend(["--time".into(), t.to_string()]);
-        }
-        args.push(id.into());
-        args
+        cli_stop_args(id, timeout)
     }
 
     fn remove_args(&self, id: &str, force: bool) -> Vec<String> {
@@ -261,18 +256,7 @@ impl CliProtocol for DockerProtocol {
         env: Option<&HashMap<String, String>>,
         workdir: Option<&str>,
     ) -> Vec<String> {
-        let mut args = vec!["exec".into()];
-        if let Some(w) = workdir {
-            args.extend(["--workdir".into(), w.into()]);
-        }
-        if let Some(e) = env {
-            for (k, v) in e {
-                args.extend(["-e".into(), format!("{k}={v}")]);
-            }
-        }
-        args.push(id.into());
-        args.extend(cmd.iter().cloned());
-        args
+        cli_exec_args(id, cmd, env, workdir)
     }
 
     fn pull_image_args(&self, reference: &str) -> Vec<String> {
@@ -346,12 +330,7 @@ impl CliProtocol for DockerProtocol {
     }
 
     fn build_args(&self, spec: &ComposeServiceBuild, image_name: &str) -> Vec<String> {
-        let mut args = vec!["build".into(), "-t".into(), image_name.to_string()];
-        if let Some(ref f) = spec.containerfile {
-            args.extend(["-f".into(), f.clone()]);
-        }
-        args.push(spec.context.as_deref().unwrap_or(".").to_string());
-        args
+        cli_build_args(spec, image_name)
     }
 
     fn security_args(&self, profile: &SecurityProfile) -> Vec<String> {

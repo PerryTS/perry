@@ -10,8 +10,10 @@ use super::consumers::{
 };
 use super::fs_promises::{promise_rejected, promise_value};
 use crate::closure::{js_closure_alloc, js_closure_get_capture_ptr, ClosureHeader};
+use crate::iter_result::iterator_result;
 use crate::object::{js_object_alloc, js_object_set_field_by_name, ObjectHeader};
 use crate::string::{js_string_from_bytes, StringHeader};
+use crate::value::bool_value;
 use crate::value::JSValue;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -614,23 +616,6 @@ fn not_readable_error_value() -> f64 {
     set_named_value(obj, b"code", 0.0);
     set_named_value(obj, b"stack", bytes_to_text_value(b""));
     object_value(obj)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
-}
-
-fn iterator_result(value: f64, done: bool) -> f64 {
-    unsafe {
-        crate::iter_result::make_iter_result(
-            crate::value::JSValue::from_bits(value.to_bits()),
-            done,
-        )
-    }
 }
 
 fn resolved_iterator_promise(value: f64, done: bool) -> f64 {

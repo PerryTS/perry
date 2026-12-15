@@ -1,0 +1,1 @@
+A summarized function no longer loses what only its calls compute: a loop over a Proxy (`s += bs[i].x`) and a branch inside a nested for-in printed 3 and 0 instead of 3.5 and 1; the shared body of a summarized function now observes every call's copy of each of its values (rule R-OBS-SUPERSET).

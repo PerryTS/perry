@@ -720,7 +720,7 @@ fn deep_equal_skip_prototype_bool(actual: f64, expected: f64) -> bool {
     ) != 0
 }
 
-fn heap_value_type(value: f64) -> Option<(*const u8, u8)> {
+pub(crate) fn heap_value_type(value: f64) -> Option<(*const u8, u8)> {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     if !jv.is_pointer() {
         return None;

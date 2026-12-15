@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::array::{js_array_get_f64, js_array_length};
 use crate::closure::{
     js_closure_alloc, js_closure_call1, js_closure_get_capture_ptr, js_closure_set_capture_ptr,
     ClosureHeader,
@@ -48,19 +47,6 @@ pub(crate) fn diagnostics_bounded_channel_is_instance_value(value: f64) -> bool 
             .values()
             .any(|channel| std::ptr::eq(channel.obj, ptr))
     })
-}
-
-fn unbox_arg_array(arr_value: f64) -> Vec<f64> {
-    let arr = js_nanbox_get_pointer(arr_value) as *const crate::array::ArrayHeader;
-    if arr.is_null() {
-        return Vec::new();
-    }
-    let len = js_array_length(arr);
-    let mut out = Vec::with_capacity(len as usize);
-    for i in 0..len {
-        out.push(js_array_get_f64(arr, i));
-    }
-    out
 }
 
 fn is_symbol_value(value: f64) -> bool {

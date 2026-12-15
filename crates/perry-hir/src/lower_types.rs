@@ -47,14 +47,14 @@ fn typed_array_name_for_name(name: &str) -> Option<&'static str> {
     }
 }
 
-fn native_arena_global_is_shadowed(ctx: &LoweringContext) -> bool {
+pub(crate) fn native_arena_global_is_shadowed(ctx: &LoweringContext) -> bool {
     ctx.lookup_local("NativeArena").is_some()
         || ctx.lookup_func("NativeArena").is_some()
         || ctx.lookup_imported_func("NativeArena").is_some()
         || ctx.lookup_class("NativeArena").is_some()
 }
 
-fn is_native_arena_constructor_ident(ctx: &LoweringContext, ident: &ast::Ident) -> bool {
+pub(crate) fn is_native_arena_constructor_ident(ctx: &LoweringContext, ident: &ast::Ident) -> bool {
     let name = ident.sym.as_ref();
     (name == "NativeArena" && !native_arena_global_is_shadowed(ctx))
         || matches!(

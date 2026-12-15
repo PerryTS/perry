@@ -41,6 +41,8 @@
 
 use std::collections::BTreeMap;
 
+use super::defs;
+
 /// What a bound entry alloca belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SlotKind {
@@ -53,17 +55,6 @@ pub enum SlotKind {
     TempRoot,
     /// Immutable copy of a registered class-keys global, bound for rewrites.
     ClassKeys,
-}
-
-/// `%reg` -> the text right of `=` on its defining line, within one function.
-fn defs(fn_ir: &str) -> BTreeMap<&str, &str> {
-    fn_ir
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('%'))
-        .filter_map(|line| line.split_once(" = "))
-        .map(|(reg, def)| (reg.trim(), def.trim()))
-        .collect()
 }
 
 /// The `ptr` operand of a `js_shadow_slot_bind` call line, if this is one.

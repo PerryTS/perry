@@ -1666,8 +1666,11 @@ impl<'a> Gen<'a> {
                 }
             }
             // A literal has no own `constructor`: it reads
-            // `Object.prototype`'s, which a store into ⊤ may replace.
-            if !c.is_literal_shape() {
+            // `Object.prototype`'s, which a store into ⊤ may replace. Nor
+            // has a declared-keys record (rule CJS-NULLPROTO-CTOR: the
+            // program's `require.cache` is a plain runtime allocation with
+            // exactly its declared keys).
+            if !c.is_literal_shape() && !c.is_declared_keys_record() {
                 let a = self.m.atom("constructor");
                 push_unique(&mut v, a);
             }
@@ -1780,8 +1783,9 @@ impl<'a> Gen<'a> {
         let cobj = self.m.tok(TokKind::ClassObj(tm));
         // An object literal's layout is no class: its `constructor` is
         // Object's, found up the chain; nothing reaches its class object
-        // (decision 17).
-        if !c.is_literal_shape() {
+        // (decision 17). Nor is a declared-keys record's (rule
+        // CJS-NULLPROTO-CTOR): nothing makes a class object of it.
+        if !c.is_literal_shape() && !c.is_declared_keys_record() {
             let pa = self.m.atom("prototype");
             let pf = self.m.field_r(cobj, pa);
             self.m.add_tok(pf, proto);

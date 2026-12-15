@@ -8,6 +8,7 @@ use super::*;
 
 use super::parse::{is_valid_absolute_url, parse_url, resolve_url};
 use crate::object::js_object_set_field_by_name;
+use crate::value::bool_value;
 
 #[derive(Clone)]
 struct UrlPatternParts {
@@ -56,14 +57,6 @@ impl UrlPatternParts {
 
 fn null() -> f64 {
     f64::from_bits(crate::value::TAG_NULL)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
 }
 
 fn normalize_protocol(value: &str) -> String {

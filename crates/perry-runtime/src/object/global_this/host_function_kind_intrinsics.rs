@@ -14,7 +14,7 @@
 //!
 //! Constructors are families 139..141. Calling one is string code generation,
 //! which a native AOT realm denies through the same policy as `Function`.
-use super::host_core_intrinsics::{completion, define_data, factory_function, protected};
+use super::host_core_intrinsics::{completion, define_data, factory_function, protected, text};
 use crate::{gc::RuntimeHandleScope, object::host_objects::HostObjectResult, value::JSValue};
 
 pub(crate) const ASYNC_FUNCTION_PROTOTYPE_FAMILY: u32 = 39;
@@ -38,13 +38,6 @@ pub(crate) fn realm_intrinsic(owner: usize, family: u32) -> Option<f64> {
 
 fn boxed(raw: usize) -> f64 {
     crate::value::js_nanbox_pointer(raw as i64)
-}
-
-fn text(value: &str) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        value.as_ptr(),
-        value.len() as u32,
-    ) as i64)
 }
 
 /// `[[DefineOwnProperty]]` of a well-known-symbol-keyed data property.

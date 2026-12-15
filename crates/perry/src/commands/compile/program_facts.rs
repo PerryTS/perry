@@ -754,6 +754,19 @@ fn elision_for(
         ..Default::default()
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        if perry_codegen::verify_facts::enabled() {
+            out.dead_sites = pf
+                .sites
+                .iter()
+                .filter(|s| {
+                    s.module as usize == module
+                        && !s.access.is_store()
+                        && s.byte_offset != 0
+                        && s.verdict == perry_wpfacts::Verdict::Dead
+                })
+                .map(|s| (s.byte_offset, s.key.clone()))
+                .collect();
+        }
         for s in pf
             .frame_closures
             .sites

@@ -15,9 +15,12 @@ use crate::type_analysis::{
 };
 use crate::types::{DOUBLE, F32, I1, I32, I64, PTR};
 
+use super::math_simple::{
+    can_lower_i32_for_collection_value, is_perry_f32_type, is_perry_u32_type, literal_f64,
+};
 use super::{
-    can_lower_expr_as_i32, i32_bool_to_nanbox, lower_array_literal, lower_expr, lower_expr_native,
-    nanbox_bigint_inline, nanbox_pointer_inline, record_collection_number_key_fallback,
+    i32_bool_to_nanbox, lower_array_literal, lower_expr, lower_expr_native, nanbox_bigint_inline,
+    nanbox_pointer_inline, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, record_collection_typed_value_fallback,
     record_collection_typed_value_selected, unbox_collection_receiver, unbox_to_i64, FnCtx,
@@ -328,31 +331,9 @@ fn is_static_i32_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
     matches!(set_static_type_args(ctx, set), Some([HirType::Int32]))
 }
 
-fn is_perry_u32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
-    match ty {
-        HirType::Named(name) if name == "PerryU32" => true,
-        HirType::Named(name) => ctx
-            .type_aliases
-            .get(name)
-            .is_some_and(|alias| is_perry_u32_type(ctx, alias)),
-        _ => false,
-    }
-}
-
 fn is_static_u32_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
     match set_static_type_args(ctx, set) {
         Some([value_ty]) => is_perry_u32_type(ctx, value_ty),
-        _ => false,
-    }
-}
-
-fn is_perry_f32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
-    match ty {
-        HirType::Named(name) if name == "PerryF32" => true,
-        HirType::Named(name) => ctx
-            .type_aliases
-            .get(name)
-            .is_some_and(|alias| is_perry_f32_type(ctx, alias)),
         _ => false,
     }
 }
@@ -366,21 +347,6 @@ fn is_static_f32_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
 
 fn is_static_boolean_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
     matches!(set_static_type_args(ctx, set), Some([HirType::Boolean]))
-}
-
-fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
-    can_lower_expr_as_i32(
-        value,
-        &ctx.i32_counter_slots,
-        ctx.flat_const_arrays,
-        &ctx.array_row_aliases,
-        ctx.integer_locals,
-        &ctx.const_number_locals,
-        ctx.clamp3_functions,
-        ctx.clamp_u8_functions,
-        ctx.integer_returning_functions,
-        ctx.i32_identity_functions,
-    )
 }
 
 fn can_lower_u32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
@@ -401,14 +367,6 @@ fn can_lower_u32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
         | Expr::BufferLength(_) => true,
         Expr::LocalGet(id) => ctx.unsigned_i32_locals.contains(id),
         _ => false,
-    }
-}
-
-fn literal_f64(expr: &Expr) -> Option<f64> {
-    match expr {
-        Expr::Integer(n) => Some(*n as f64),
-        Expr::Number(n) => Some(*n),
-        _ => None,
     }
 }
 

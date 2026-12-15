@@ -1,7 +1,7 @@
 //! Exact comparison across arbitrary-precision integers, Numbers and strings.
 use super::*;
 
-fn ordering(order: std::cmp::Ordering) -> i32 {
+pub(crate) fn ordering(order: std::cmp::Ordering) -> i32 {
     match order {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,

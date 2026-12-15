@@ -1,0 +1,1 @@
+A program store to `fetch`, `structuredClone`, `atob` or `btoa` on the global object (`globalThis.fetch = 0`, `btoa = f`, `Object.defineProperty(globalThis, ...)`) is now seen by a bare `typeof fetch` and by a bare `btoa(...)` / `atob(...)` / `structuredClone(...)` call, as for the timer functions; before, `typeof` still said "function" and the calls ran the built-in.

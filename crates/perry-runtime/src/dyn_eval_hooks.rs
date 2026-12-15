@@ -44,7 +44,12 @@ pub(crate) fn install() {
     DATA_URL_IMPORT.set(crate::module_require::dynamic_import_javascript_data_url);
 }
 
-pub(crate) use crate::interp_proto_guard::note_proto_write;
+pub(crate) use crate::interp_proto_guard::{
+    interp_write_scope, interp_writes, resume_write_target, suspend_write_target,
+    take_interp_callee,
+};
 
 #[cfg(feature = "dyn-eval")]
-pub(crate) use crate::interp_proto_guard::{interp_active_enter, interp_active_leave};
+pub(crate) use crate::interp_proto_guard::{
+    interp_words_clear, interp_words_restore, interp_words_take, with_interp_callee,
+};

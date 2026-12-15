@@ -15,8 +15,9 @@ use crate::array::ArrayHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::ObjectHeader;
 use crate::value::{
-    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG,
-    STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MASK, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    finite_nonnegative_i32_index, finite_nonnegative_u32_index, BIGINT_TAG, INTERNAL_WORD_TAG,
+    JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG, STRING_TAG, TAG_FALSE, TAG_HOLE,
+    TAG_MASK, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
 };
 
 const POLYMORPHIC_CAP: usize = 4;
@@ -1203,22 +1204,6 @@ fn is_plain_number_bits(bits: u64) -> bool {
 
 fn is_numeric_value_bits(bits: u64) -> bool {
     crate::array::value_bits_to_number(bits).is_some()
-}
-
-fn finite_nonnegative_u32_index(index: f64) -> Option<u32> {
-    if index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index < u32::MAX as f64 {
-        Some(index as u32)
-    } else {
-        None
-    }
-}
-
-fn finite_nonnegative_i32_index(index: f64) -> Option<i32> {
-    if index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index <= i32::MAX as f64 {
-        Some(index as i32)
-    } else {
-        None
-    }
 }
 
 /// INVARIANT (load-bearing): every array-like receiver reaching this must carry

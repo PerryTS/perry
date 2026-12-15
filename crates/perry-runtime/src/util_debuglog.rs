@@ -172,7 +172,10 @@ fn call_enabled_callback_once(scope: &crate::gc::RuntimeHandleScope, closure: *m
 
 fn write_stderr_line(line: &str) {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let stderr = crate::os_hook_slots::js_process_stderr();
+    // No `process-stdio` install: the program cannot hold `process.stderr`,
+    // so its `write` is the builtin: write fd 2 directly (below).
+    let stderr = crate::os_hook_slots::js_process_stderr_if_linked()
+        .unwrap_or(f64::from_bits(crate::value::TAG_UNDEFINED));
     let stderr_handle = scope.root_nanbox_f64(stderr);
     let line_value = boxed_string(line);
     let line_handle = scope.root_nanbox_f64(line_value);

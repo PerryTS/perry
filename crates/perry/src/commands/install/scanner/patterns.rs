@@ -109,7 +109,7 @@ pub fn check(pkg: &ScannedPackage) -> Vec<Finding> {
 /// declared entry points + `bin` scripts + every string leaf under
 /// `exports`. Resolves Node's extension-completion (`./lib/index` →
 /// `./lib/index.js`) and dedupes.
-fn collect_entry_files(pkg: &ScannedPackage) -> Vec<PathBuf> {
+pub(super) fn collect_entry_files(pkg: &ScannedPackage) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
 
     let main = pkg
