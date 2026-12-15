@@ -1,0 +1,1 @@
+- CTEVAL runs on Linux x86_64 glibc hosts only: the musl release ships no runner archives, and a musl `perry` compiles without CTEVAL silently (#16870).
