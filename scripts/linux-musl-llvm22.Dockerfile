@@ -95,18 +95,37 @@ RUN set -eu; \
 # `llvm22-gtest` (LLVM's CMake exports name its testing libraries) out of the
 # LLVM tree the final image copies.
 FROM musl-sysroot AS musl-lld
+# Built only for a WASI release (`--build-arg WITH_LLD=1`); an empty directory
+# otherwise, so a release that does not package WASI cannot fail here.
+ARG WITH_LLD=0
+# The lld source is pinned by commit. Alpine publishes LLVM patch releases at
+# any time and keeps only the newest, so the pin does not follow Alpine's patch
+# version: LLVM patch releases keep the API the static archives are built
+# against. A different minor series fails, since llvm-sys 221 would not build
+# against it either.
 ARG LLD_LLVM_TAG=llvmorg-22.1.8
 ARG LLD_LLVM_COMMIT=ca7933e47d3a3451d81e72ac174dcb5aa28b59d1
 RUN set -eu; \
+    mkdir -p /opt/perry-musl-lld; \
+    [ "$WITH_LLD" = 1 ] || { echo "static lld skipped: WITH_LLD=$WITH_LLD"; exit 0; }; \
     apk add --no-cache cmake samurai git llvm22-gtest; \
     version="$(/usr/lib/llvm22/bin/llvm-config --version)"; \
-    [ "llvmorg-$version" = "$LLD_LLVM_TAG" ] || { echo "Alpine LLVM is $version, not $LLD_LLVM_TAG: update LLD_LLVM_TAG and LLD_LLVM_COMMIT" >&2; exit 1; }; \
+    pinned="${LLD_LLVM_TAG#llvmorg-}"; \
+    [ "${version%.*}" = "${pinned%.*}" ] \
+      || { echo "Alpine LLVM is $version, the lld pin is $pinned: update LLD_LLVM_TAG and LLD_LLVM_COMMIT" >&2; exit 1; }; \
+    [ "$version" = "$pinned" ] || echo "lld source $pinned builds against Alpine LLVM $version"; \
     src=/tmp/lld-src; \
-    git clone --quiet --depth 1 --branch "$LLD_LLVM_TAG" --filter=blob:none --sparse \
-      https://github.com/llvm/llvm-project.git "$src"; \
+    attempt=1; \
+    until rm -rf "$src" \
+      && git clone --quiet --depth 1 --branch "$LLD_LLVM_TAG" --filter=blob:none --sparse \
+           https://github.com/llvm/llvm-project.git "$src" \
+      && git -C "$src" sparse-checkout set lld cmake libunwind/include third-party/siphash; do \
+      [ "$attempt" -lt 3 ] || { echo "lld source checkout failed after $attempt attempts" >&2; exit 1; }; \
+      echo "lld source checkout failed (attempt $attempt of 3); retrying from a clean directory" >&2; \
+      sleep $((attempt * 10)); attempt=$((attempt + 1)); \
+    done; \
     [ "$(git -C "$src" rev-parse HEAD)" = "$LLD_LLVM_COMMIT" ] \
       || { echo "$LLD_LLVM_TAG is not commit $LLD_LLVM_COMMIT" >&2; exit 1; }; \
-    git -C "$src" sparse-checkout set lld cmake libunwind/include third-party/siphash; \
     cmake -S "$src/lld" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
       -DLLVM_DIR=/usr/lib/llvm22/lib/cmake/llvm -DLLVM_INCLUDE_TESTS=OFF -DLLD_BUILD_TOOLS=OFF; \
     cmake --build "$src/build" --target lldWasm lldCommon; \

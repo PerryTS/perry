@@ -1177,6 +1177,7 @@ jobs:
           docker build \
             --build-arg "ALPINE_IMAGE=$MUSL_IMAGE" \
             --build-arg "GLIBC_IMAGE=$MUSL_GLIBC_IMAGE" \
+            --build-arg "WITH_LLD=${PERRY_RELEASE_WASI:-0}" \
             --tag perry-musl-llvm22 \
             --file scripts/linux-musl-llvm22.Dockerfile \
             .
