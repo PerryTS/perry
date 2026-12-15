@@ -66,7 +66,7 @@ mod session_knobs;
 mod static_shapes;
 use explicit_target::{
     validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_TARGET_NAMES,
+    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
 };
 
 /// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
@@ -111,7 +111,7 @@ pub fn run_with_parse_cache(
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
     explicit_target::validate_brotli(args.brotli, args.target.as_deref())?;
-    if args.target.as_deref() == Some(explicit_target::WEB_RUNTIME) {
+    if args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET) {
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
         #[cfg(not(feature = "target-wasi"))]
@@ -129,7 +129,7 @@ fn compile_target(
     web_ui: Option<&mut bool>,
 ) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
-    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_RUNTIME);
+    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
     if web_runtime {
         args.target = Some(super::wasi_flavour::Flavour::P1.target().into());
@@ -216,7 +216,7 @@ fn compile_target(
     if args
         .target
         .as_deref()
-        .is_some_and(|t| WEB_TARGET_NAMES.contains(&t))
+        .is_some_and(|t| WEB_LEGACY_TARGET_NAMES.contains(&t))
     {
         #[cfg(feature = "backend-wasm")]
         {

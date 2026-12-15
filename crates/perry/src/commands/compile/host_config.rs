@@ -111,7 +111,8 @@ fn should_report_wildcard_expansion(
     !auto_default || added > 0 || skipped_native > 0
 }
 
-/// Targets with no host to load a prebuilt Node-API sidecar.
+/// Targets with no host to load a prebuilt Node-API sidecar. The WASI targets
+/// are absent: they link an addon's declared wasm archives statically.
 pub(super) fn native_addons_unsupported(target: &str) -> bool {
     matches!(
         target,

@@ -28,7 +28,9 @@ pub(super) fn check_args(args: &super::RunArgs, target: Option<&str>) -> Result<
         return Ok(());
     }
     if args.remote {
-        anyhow::bail!("a web page builds locally only; drop --remote");
+        anyhow::bail!(
+            "a web page builds locally only; drop --remote (`perry publish web` is the remote route)"
+        );
     }
     if !args.program_args.is_empty() {
         anyhow::bail!("a web page has no command line; drop the arguments after `--`");
@@ -57,10 +59,11 @@ fn stop_on_interrupt() {
     extern "C" fn on_signal(_: libc::c_int) {
         STOP.store(true, Ordering::SeqCst);
     }
+    let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
     // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
     unsafe {
-        libc::signal(libc::SIGINT, on_signal as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, on_signal as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handler);
+        libc::signal(libc::SIGTERM, handler);
     }
 }
 
@@ -136,7 +139,7 @@ pub(super) fn serve(index: &Path, no_open: bool, format: OutputFormat) -> Result
             serde_json::json!({ "target": TARGET, "url": url, "directory": dir })
         ),
     }
-    let mut opener = open
+    let opener = open
         .then(|| open_browser(&url))
         .and_then(|started| match started {
             Ok(child) => Some(child),
@@ -202,7 +205,7 @@ mod tests {
         assert!(check_args(&remote, Some(TARGET))
             .unwrap_err()
             .to_string()
-            .contains("--remote"));
+            .contains("`perry publish web` is the remote route"));
         let with_args = super::super::RunArgs {
             program_args: vec!["--flag".into()],
             ..args()

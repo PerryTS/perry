@@ -1,5 +1,5 @@
 //! Package an ordinary Preview 1 executable, not the legacy web backend's ABI.
-use super::explicit_target::WEB_RUNTIME;
+use super::explicit_target::WEB_PAGE_TARGET;
 use super::{CompileArgs, CompileResult, OutputFormat, ParseCache};
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
@@ -557,7 +557,7 @@ pub(super) fn compile(
 
     let selected = if ui { &*dom_host } else { &host };
     publish(&dir, stage.path(), &wasm, selected, initial, brotli)?;
-    result.target = WEB_RUNTIME.into();
+    result.target = WEB_PAGE_TARGET.into();
     result.output_path = dir.join("index.html");
     match format {
         OutputFormat::Text => println!("Wrote web page: {}", result.output_path.display()),

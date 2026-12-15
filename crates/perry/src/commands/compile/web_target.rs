@@ -94,7 +94,7 @@ mod tests {
             WEB_LEGACY
         )));
         assert!(!super::super::build_cache::is_non_native_target(Some(
-            super::super::wasi_flavour::Flavour::P1.target()
+            "wasm32-wasip1"
         )));
     }
 }

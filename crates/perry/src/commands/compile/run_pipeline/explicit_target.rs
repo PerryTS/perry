@@ -7,8 +7,8 @@ use anyhow::{bail, Result};
 /// [`perry_codegen::resolve_target_triple`] alias table. Each literal appears
 /// exactly once, here; the dispatch and [`validate_explicit_target`] both read
 /// these lists so backend target coverage cannot drift (#13717).
-pub(super) const WEB_TARGET_NAMES: &[&str] = &[super::super::web_target::WEB_LEGACY];
-pub(super) const WEB_RUNTIME: &str = super::super::web_target::WEB;
+pub(super) const WEB_LEGACY_TARGET_NAMES: &[&str] = &[super::super::web_target::WEB_LEGACY];
+pub(super) const WEB_PAGE_TARGET: &str = super::super::web_target::WEB;
 pub(super) const IOS_WIDGET_TARGET_NAMES: &[&str] = &["ios-widget", "ios-widget-simulator"];
 pub(super) const WATCHOS_WIDGET_TARGET_NAMES: &[&str] =
     &["watchos-widget", "watchos-widget-simulator"];
@@ -16,8 +16,8 @@ pub(super) const ANDROID_WIDGET_TARGET_NAMES: &[&str] = &["android-widget"];
 pub(super) const WEAROS_TILE_TARGET_NAMES: &[&str] = &["wearos-tile"];
 
 const BACKEND_TARGET_NAME_GROUPS: &[&[&str]] = &[
-    WEB_TARGET_NAMES,
-    &[WEB_RUNTIME],
+    WEB_LEGACY_TARGET_NAMES,
+    &[WEB_PAGE_TARGET],
     IOS_WIDGET_TARGET_NAMES,
     WATCHOS_WIDGET_TARGET_NAMES,
     ANDROID_WIDGET_TARGET_NAMES,
@@ -60,9 +60,9 @@ pub(super) fn validate_explicit_target(target: Option<&str>) -> Result<()> {
 pub(super) fn validate_brotli(brotli: bool, target: Option<&str>) -> Result<()> {
     match target {
         _ if !brotli => Ok(()),
-        Some(WEB_RUNTIME) => Ok(()),
+        Some(WEB_PAGE_TARGET) => Ok(()),
         other => bail!(
-            "--brotli only applies to --target {WEB_RUNTIME}, but --target is '{}'. \
+            "--brotli only applies to --target {WEB_PAGE_TARGET}, but --target is '{}'. \
              Drop --brotli, or build a web page.",
             other.unwrap_or("the host default")
         ),
@@ -152,7 +152,7 @@ mod explicit_target_validation_tests {
 
     #[test]
     fn web_never_dispatches_to_the_previous_backend() {
-        assert_eq!(super::WEB_TARGET_NAMES, ["web-legacy"]);
+        assert_eq!(super::WEB_LEGACY_TARGET_NAMES, ["web-legacy"]);
         let needs = super::super::WEB_NEEDS_WASI;
         assert!(needs.contains("target-wasi") && needs.contains("npm install -g @perryts/perry"));
         assert!(needs.contains("cargo build --release -p perry --features target-wasi"));
