@@ -331,11 +331,9 @@ pub struct Gen<'a> {
     /// (`arrayRecordPayload(.., p = ..)`), whose protocol arm never sees a
     /// held Array (`Cons::RecordEntry`).
     pub(crate) record_locals: crate::pts::FxHashSet<(u32, u32)>,
-    /// The (module, local) of every iterator record's source, guarded or
-    /// not (`arrayRecordPayload(s, p = (mode ? GetIterator(s) : s), ..)`):
-    /// its GetIterator is the record's payload, which holds `s` in the
-    /// returned iterator's place (`Cons::IterNext` steps it).
-    pub(crate) record_sources: crate::pts::FxHashSet<(u32, u32)>,
+    /// Rule RP2 through a mode local: an immutable local holding
+    /// `arrayRecordNeedsIterator(s = s)` -> `s` (`narrow_guard_skip`).
+    pub(crate) needs_iter_locals: crate::pts::FxHashMap<(u32, u32), u32>,
     /// The (module, local, value node, `Fx::guard`) of the last local
     /// write walked (`narrow::Gen::narrow_assigned`).
     pub(crate) last_local_set: Option<(u32, u32, NodeId, Option<(NodeId, u8)>)>,
@@ -974,7 +972,7 @@ impl<'a> Gen<'a> {
             binding_writes: FxHashMap::default(),
             for_binding: None,
             record_locals: Default::default(),
-            record_sources: Default::default(),
+            needs_iter_locals: Default::default(),
             last_local_set: None,
             stmt_seq: None,
             stmt_seq_kept: 0,

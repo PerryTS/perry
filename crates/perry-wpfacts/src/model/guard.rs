@@ -77,6 +77,12 @@ pub const TYPEOF_OBJ: u8 = 29;
 pub const NOT_TYPEOF_OBJ: u8 = 30;
 pub const TYPEOF_FN: u8 = 31;
 pub const NOT_TYPEOF_FN: u8 = 32;
+/// R-ITER-SELF (`Cons::IterSelf`): an `@@iterator` read with which the
+/// runtime's GetIterator returns the value itself (`undefined`) or throws
+/// (any other primitive, a non-function object): every primitive, and any
+/// object but a program function, a native function or a bound function
+/// (a class ref is called through no closure pointer: it is kept too).
+pub const ITER_SELF: u8 = 33;
 
 /// The primitive kinds (`prim` bits) a test admits.
 pub fn prims(test: u8) -> u16 {
@@ -119,6 +125,7 @@ pub fn prims(test: u8) -> u16 {
         NOT_TYPEOF_OBJ => p::ALL & !p::NULL,
         TYPEOF_FN => 0,
         NOT_TYPEOF_FN => p::ALL,
+        ITER_SELF => p::ALL,
         // `0`, `""`, `false`, `0n`, `null`, `undefined`.
         _ => p::NUM | p::STR | p::FALSE | p::BIGINT | p::NULL | p::UNDEF,
     }

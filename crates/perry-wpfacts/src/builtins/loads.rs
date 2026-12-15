@@ -1780,6 +1780,23 @@ fn namespace_any_read(m: &mut Model, t: Tok, key: Key) -> Option<NodeId> {
 
 /// `tok_load`'s rule for one destination.
 fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
+    // R-TA-VIEW (`Model::ta_buffer_seen`): a read that may name the buffer
+    // or the offset of a view observes its memory.
+    if let TokKind::Obj(tm, _) = m.toks[t as usize] {
+        if matches!(
+            m.tmpls[tm as usize].kind,
+            TmplKind::BObj {
+                what: "TypedArray" | "Buffer" | "DataView",
+                ..
+            }
+        ) && !m.ta_buffer_seen.contains(&tm)
+            && ["buffer", "byteOffset", "parent", "offset"]
+                .iter()
+                .any(|n| m.key_may_name_str(key, n))
+        {
+            m.ta_buffer_seen.insert(tm);
+        }
+    }
     // An internal slot (`effects::internal_atom`) is no property of a realm
     // object: no declaration has it, so its realm read is nothing; the slot is
     // an own field, read by `load_from` (as `family_load`).

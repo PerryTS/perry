@@ -125,6 +125,7 @@ fn classify(m: &Model, n: NodeId, c: &Cons) -> Use {
         | Cons::NotNullish { dst }
         | Cons::FieldTruthy { dst, .. }
         | Cons::Fulfil { dst }
+        | Cons::IterSelf { dst }
         | Cons::Falsy { dst }
         | Cons::NotBuffer { dst, .. }
         | Cons::CallableValues { dst }

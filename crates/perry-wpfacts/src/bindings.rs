@@ -819,6 +819,10 @@ pub struct ModuleBindings {
     /// `element_offset`, the one owner kind every receiver value has at
     /// every copy. Sorted.
     pub ta_elements: Vec<(u32, u8)>,
+    /// R-TA-VIEW: the `ta_elements` sites whose receiver may be a
+    /// `subarray` view of an owner of the site's kind (codegen's
+    /// owner-or-view address arm). Sorted.
+    pub ta_view_elements: Vec<u32>,
     pub primitive_reads: Vec<(u32, String)>,
     pub primitive_elements: Vec<u32>,
     /// Index stores by `element_offset` whose key the facts took to be at

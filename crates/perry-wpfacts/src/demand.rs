@@ -138,6 +138,7 @@ pub(crate) fn solve(m: &mut Model) {
                     Cons::NotNullish { dst }
                     | Cons::FieldTruthy { dst, .. }
                     | Cons::Fulfil { dst }
+                    | Cons::IterSelf { dst }
                     | Cons::DeclaredArm { dst, .. }
                     | Cons::Defined { dst }
                     | Cons::NotBuffer { dst, .. }

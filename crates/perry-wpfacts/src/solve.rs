@@ -555,6 +555,7 @@ impl Model {
                 | Cons::NotNullish { .. }
                 | Cons::FieldTruthy { .. }
                 | Cons::Fulfil { .. }
+                | Cons::IterSelf { .. }
                 | Cons::Falsy { .. }
                 | Cons::NotBuffer { .. }
                 | Cons::CallableValues { .. }

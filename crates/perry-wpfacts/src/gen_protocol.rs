@@ -219,11 +219,15 @@ impl<'a> Gen<'a> {
         let r1 = self.mcall(it, Key::Named(na), vec![], vec![]);
         // The step of `v` itself: the runtime's (`js_get_iterator` returns a
         // value it finds no iterator for unchanged), a protocol call as in
-        // `builtins::iterate`.
-        let (sc, r2) = self.new_call(ThisArg::Node(v), vec![], vec![]);
+        // `builtins::iterate`. R-ITER-SELF: only the values whose
+        // `@@iterator` read may find no function take it (`Cons::IterSelf`);
+        // a value whose read surely holds a method is iterated through it.
+        let own = self.tmp("iterated-self");
+        self.m.cons(v, Cons::IterSelf { dst: own });
+        let (sc, r2) = self.new_call(ThisArg::Node(own), vec![], vec![]);
         self.m.protocol_calls.insert(sc);
         self.m.cons(
-            v,
+            own,
             Cons::MCall {
                 key: Key::Named(na),
                 call: sc,
@@ -251,9 +255,9 @@ impl<'a> Gen<'a> {
         self.step_done(r2);
         if close {
             // The iterator is what `v[Symbol.iterator]()` returned, or `v`
-            // itself (a value the runtime finds no iterator for).
+            // itself (a value the runtime finds no iterator for: `own`).
             let ra = Key::Named(self.m.atom("return"));
-            for recv in [it, v] {
+            for recv in [it, own] {
                 let (rc, _) = self.new_call(ThisArg::Node(recv), vec![], vec![]);
                 self.m.protocol_calls.insert(rc);
                 self.m.cons(recv, Cons::MCall { key: ra, call: rc });

@@ -3338,6 +3338,16 @@ pub struct Model {
     pub ta_min_len: FxHashMap<TmplId, u32>,
     pub ta_exact_len: FxHashMap<TmplId, u32>,
     pub ta_birth_input: FxHashMap<TmplId, NodeId>,
+    /// R-TA-VIEW: the views a typed array's method makes over the memory of
+    /// its receiver, by the view's template: whether the view keeps the
+    /// receiver's kind (`subarray`, 23.2.3.29, default species), and the
+    /// receiver tokens it was made from (`typed_array_methods`).
+    pub ta_views: FxHashMap<TmplId, (bool, Vec<Tok>)>,
+    /// R-TA-VIEW: templates of typed arrays, Buffers and DataViews a read
+    /// that may name `buffer`, `byteOffset`, `parent` or `offset` reached
+    /// (`builtins::loads::tok_read`): their buffer is observed, so another
+    /// view, a transfer or a detach may reach it.
+    pub ta_buffer_seen: crate::pts::FxHashSet<TmplId>,
     /// Rule TA-LEN (`Model::ta_fixed_len`): the length a typed-array
     /// template is born with (-1 when its births disagree) and the Array
     /// literal nodes it was constructed from, whose iteration must stay the

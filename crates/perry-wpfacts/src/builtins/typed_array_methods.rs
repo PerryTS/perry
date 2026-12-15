@@ -100,6 +100,7 @@ pub(super) fn buffer_view(m: &mut Model, t: Tok, call: CallId) {
     let recv = m.node_l("buffer-receiver");
     m.add_tok(recv, t);
     let view = site_view(m, call, "Buffer");
+    note_view(m, view, false, t);
     let fa = m.field_any(view);
     m.add_prim(fa, prim::NUM);
     ret_tok(m, call, view);
@@ -132,6 +133,19 @@ fn same_memory(m: &mut Model, call: CallId, recv: NodeId) -> Tok {
         },
     );
     typed_result(m, call, out)
+}
+
+/// R-TA-VIEW (`Model::ta_views`): `view` was made over the memory of
+/// receiver token `src`; `keeps_kind` for a `subarray` view.
+pub(super) fn note_view(m: &mut Model, view: Tok, keeps_kind: bool, src: Tok) {
+    let TokKind::Obj(tm, _) = m.toks[view as usize] else {
+        return;
+    };
+    let e = m.ta_views.entry(tm).or_insert((keeps_kind, Vec::new()));
+    e.0 &= keeps_kind;
+    if !e.1.contains(&src) {
+        e.1.push(src);
+    }
 }
 
 fn typed_result(m: &mut Model, call: CallId, out: Tok) -> Tok {
@@ -184,6 +198,7 @@ pub(super) fn method(m: &mut Model, t: Tok, name: &str, call: CallId) -> bool {
                 }
                 _ => {
                     let out = same_memory(m, call, recv);
+                    note_view(m, out, true, t);
                     m.cons(recv, Cons::ShareBuffer { ta: out });
                     // Internal [[ViewedArrayBuffer]], offset and length:
                     // represented by the same shared owner token.
