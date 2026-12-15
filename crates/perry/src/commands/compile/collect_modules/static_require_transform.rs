@@ -1363,7 +1363,7 @@ export default createParser();
             None,
             true,
         );
-        let target = dom.join("lib").join("index.js");
+        let target = dom.join("lib").join("index.js").canonicalize().unwrap();
         assert!(
             got.contains(&format!(
                 "import {{ __perry_cjs_record as __perry_cjs_rec_1 }} from {:?};",
