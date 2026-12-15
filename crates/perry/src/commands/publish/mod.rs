@@ -45,7 +45,7 @@ pub(crate) use tarball::create_project_tarball_with_filters;
 use config_types::{resolve_build_march, PerryToml};
 use credentials::{
     auto_export_p12_from_keychain, prompt_target, resolve_credential, resolve_path_credential,
-    validate_credentials_for_distribute,
+    scope_apple_credentials, validate_credentials_for_distribute,
 };
 use preflight::{ios_preflight_validation, macos_preflight_validation, run_security_audit_step};
 use resolve::{resolve_bundle_id, resolve_entry};
@@ -105,7 +105,7 @@ pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u
 }
 
 #[allow(unused_assignments)] // see the `done` declaration below
-fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Result<()> {
+fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> Result<()> {
     let project_dir = args.project.canonicalize().unwrap_or(args.project.clone());
 
     // Load .env file from project directory (if present) so users can set
@@ -212,6 +212,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
     let is_watchos = target_name == "watchos";
     let is_android = target_name == "android";
     let is_linux = target_name == "linux";
+    let uses_apple = scope_apple_credentials(&mut args, &target_name);
 
     // --- Resolve Linux libc (#4826) ---
     // `--libc` CLI flag wins over the `[linux] libc` perry.toml setting.
@@ -617,7 +618,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
     };
 
     // Apple credentials (for macOS and iOS)
-    let apple_team_id = if !is_android {
+    let apple_team_id = if uses_apple {
         resolve_credential(
             args.apple_team_id.as_deref(),
             "PERRY_APPLE_TEAM_ID",
@@ -632,7 +633,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         args.apple_team_id.clone()
     };
 
-    let apple_identity_base = if !is_android {
+    let apple_identity_base = if uses_apple {
         resolve_credential(
             args.apple_identity.as_deref(),
             "PERRY_APPLE_IDENTITY",
@@ -645,7 +646,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         args.apple_identity.clone()
     };
     // For macOS, prefer a target-specific signing_identity from perry.toml [macos]
-    let apple_identity = if !is_ios && !is_android && !is_linux {
+    let apple_identity = if uses_apple && !is_ios && !is_linux {
         macos_signing_identity
             .clone()
             .or_else(|| apple_identity_base.clone())
@@ -653,7 +654,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         apple_identity_base.clone()
     };
 
-    let apple_p8_key_path = if !is_android {
+    let apple_p8_key_path = if uses_apple {
         resolve_path_credential(
             args.apple_p8_key.as_deref(),
             "PERRY_APPLE_P8_KEY",
@@ -671,7 +672,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
 
     // .p12 certificate for code signing (path saved, password never saved)
     // Priority: CLI → env → perry.toml → ~/.perry/config.toml → auto-export from Keychain → skip
-    let (apple_certificate_path, auto_exported_p12) = if !is_android && !is_linux {
+    let (apple_certificate_path, auto_exported_p12) = if uses_apple && !is_linux {
         // Check explicit path first (CLI flag, env var, perry.toml, or saved config)
         let explicit_path = resolve_path_credential(
             args.certificate.as_deref(),
@@ -717,7 +718,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         None
     };
 
-    let apple_key_id = if !is_android {
+    let apple_key_id = if uses_apple {
         resolve_credential(
             args.apple_key_id.as_deref(),
             "PERRY_APPLE_KEY_ID",
@@ -732,7 +733,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
         args.apple_key_id.clone()
     };
 
-    let apple_issuer_id = if !is_android {
+    let apple_issuer_id = if uses_apple {
         resolve_credential(
             args.apple_issuer_id.as_deref(),
             "PERRY_APPLE_ISSUER_ID",
@@ -1187,7 +1188,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
     if server_url != "https://hub.perryts.com" {
         saved.server = Some(server_url.clone());
     }
-    if !is_android {
+    if uses_apple {
         let apple = saved.apple.get_or_insert_with(AppleSavedConfig::default);
         if apple_team_id.is_some() {
             apple.team_id = apple_team_id.clone();

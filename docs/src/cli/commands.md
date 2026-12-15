@@ -353,7 +353,7 @@ Android-specific flags:
 
 On first use, `publish` auto-registers a free license key.
 
-`perry publish web` sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
+`perry publish web` never reads, prompts for, uploads or saves Apple credentials, and ignores the `--apple-*`, `--certificate` and `--provisioning-profile` flags. It sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
 
 ## setup
 
