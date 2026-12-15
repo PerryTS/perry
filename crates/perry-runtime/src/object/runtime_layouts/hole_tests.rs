@@ -105,7 +105,7 @@ runtime_layout!(
 )]
 static mut CLASS_HOLEY: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
-    shape_id: 0,
+    shape_id: std::sync::atomic::AtomicU32::new(0),
     gc_plan: 0,
     family: 0x41574203,
     variant: 0,
@@ -162,7 +162,7 @@ runtime_layout!(
 )]
 static mut LITERAL_FAMILY: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
-    shape_id: 0,
+    shape_id: std::sync::atomic::AtomicU32::new(0),
     gc_plan: 0,
     family: 0x7f000016,
     variant: 0,
@@ -907,7 +907,7 @@ mod first_birth {
     )]
     static mut LITERAL: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         family: 0x7f000015,
         variant: 0,
@@ -935,10 +935,7 @@ mod first_birth {
         let desc = std::ptr::addr_of!(LITERAL);
         unsafe {
             assert_eq!(
-                std::sync::atomic::AtomicU32::from_ptr(
-                    std::ptr::addr_of!((*desc).shape_id).cast_mut(),
-                )
-                .load(std::sync::atomic::Ordering::Acquire),
+                (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
                 0,
                 "ordinary startup must not publish an unused literal identity"
             );
@@ -953,7 +950,7 @@ mod first_birth {
             assert_eq!(crate::object::layout_desc::load_layout_id(desc), id);
             assert_ne!(
                 id,
-                (*desc).shape_id,
+                (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
                 "DPA row and ShapeId identity stay separate"
             );
             obj.with_mut_ptr(|p: *mut ObjectHeader| {

@@ -4125,6 +4125,31 @@
    ],
    "verdict": "no_heap_address",
    "why": "A zero usize placed in the perry_keys link section so the section exists even without literals; only its own address is taken (addr_of!) to anchor the section bounds, and its value is never written. Never a JsValue or arena address."
+  },
+  {
+   "file": "crates/perry-runtime/src/fs/stats.rs",
+   "names": [
+    "STATS_DATE_DECLARATION"
+   ],
+   "verdict": "no_heap_address",
+   "why": "An immutable native class declaration: its pointers name static member rows and native code, and the instance layout is null. The scan follows that pointer type to PerryLayoutDesc, whose atomic shape_id is a u32 identity, not an address."
+  },
+  {
+   "file": "crates/perry-runtime/src/util_mime.rs",
+   "names": [
+    "MIME_TYPE_DECLARATION",
+    "MIME_PARAMS_DECLARATION"
+   ],
+   "verdict": "no_heap_address",
+   "why": "An immutable native class declaration: its pointers name static member rows and native code, and the instance layout is null. The scan follows that pointer type to PerryLayoutDesc, whose atomic shape_id is a u32 identity, not an address."
+  },
+  {
+   "file": "crates/perry-runtime/src/object/native_module.rs",
+   "names": [
+    "NM_EE_OPS_IMPL"
+   ],
+   "verdict": "no_heap_address",
+   "why": "An immutable table of three native functions. The scan follows a function's return type to PerryLayoutDesc, whose atomic shape_id is a u32 identity, not an address."
   }
  ]
 }
