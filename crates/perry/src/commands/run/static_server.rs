@@ -178,7 +178,7 @@ pub(super) fn resolve(root: &Path, target: &str) -> Result<PathBuf, u16> {
         match part {
             "" | "." => {}
             ".." => return Err(403),
-            part if part.contains(['\\', ':']) => return Err(403),
+            part if cfg!(windows) && part.contains(['\\', ':']) => return Err(403),
             part => file.push(part),
         }
     }

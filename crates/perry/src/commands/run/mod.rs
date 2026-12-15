@@ -145,9 +145,7 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     let (target, device_udid) = resolve_target(platform, &args)?;
 
     let web_runtime = target.as_deref() == Some(web_runtime::TARGET);
-    if web_runtime {
-        web_runtime::check_args(&args)?;
-    }
+    web_runtime::check_args(&args, web_runtime)?;
 
     // 3. Decide local vs remote compilation
     let needs_cross = matches!(

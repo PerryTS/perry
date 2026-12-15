@@ -353,7 +353,7 @@ Android-specific flags:
 
 On first use, `publish` auto-registers a free license key.
 
-`perry publish web-runtime` is refused before anything is uploaded: the build hub has no web-runtime target yet. Build the page with `perry compile --target web-runtime -o dist/` and host the directory.
+`perry publish web-runtime` is refused before anything is uploaded: the build hub has no web-runtime target yet. Build the page with `perry compile main.ts --target web-runtime -o dist/` and host the directory.
 
 ## setup
 

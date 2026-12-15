@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
-import { after, describe, test } from "node:test";
+import { after, before, describe, test } from "node:test";
 import { compiler, eachEngine, program, until, workspace } from "./harness.mjs";
 
 /** Starts `perry run web-runtime` on a copy of `source`; resolves with the child and its serving record. */
@@ -19,7 +19,8 @@ async function run(root, source, flags = []) {
     const record = await new Promise((resolve, reject) => {
         child.stdout.on("data", chunk => {
             text += chunk;
-            const line = text.split("\n").find(line => line.startsWith("{") && line.includes('"url"'));
+            // The last element is a line still being written.
+            const line = text.split("\n").slice(0, -1).find(line => line.startsWith("{") && line.includes('"url"'));
             if (line) resolve(JSON.parse(line));
         });
         exited.then(() => reject(new Error(`perry run exited before serving: ${errors || text}`)));
@@ -40,10 +41,10 @@ const send = (url, { method = "GET", path = "/", host } = {}) => new Promise((re
 describe("perry run web-runtime", () => {
     const root = workspace();
     let served;
+    before(async () => { served = await run(root, "run-page.ts"); });
     after(() => { if (served?.child.exitCode === null) served.child.kill("SIGKILL"); });
     eachEngine(({ newPage }) => {
         test("serves the page it compiled, and a browser runs it", async t => {
-            served ??= await run(root, "run-page.ts");
             assert.match(served.record.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
             const page = await newPage(t);
             await page.goto(served.record.url);
@@ -67,6 +68,13 @@ describe("perry run web-runtime", () => {
         }
         assert.equal((await send(url, { host: "evil.example" })).status, 403);
         assert.ok(existsSync(directory));
+    });
+
+    test("an interrupt sent as soon as the record appears still removes the directory", { skip: process.platform === "win32" }, async () => {
+        const { child, exited, record } = await run(root, "run-page.ts");
+        child.kill("SIGINT");
+        assert.deepEqual(await exited, { code: 0, signal: null });
+        assert.equal(existsSync(record.directory), false);
     });
 
     test("stops on interrupt and removes its directory", { skip: process.platform === "win32" }, async () => {

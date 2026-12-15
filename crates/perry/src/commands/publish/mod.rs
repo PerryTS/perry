@@ -52,12 +52,18 @@ use resolve::{resolve_bundle_id, resolve_entry};
 pub(crate) use server_api::auto_register_license;
 use server_api::{BuildManifest, BuildResponse, CredentialsPayload, ServerMessage};
 
-const WEB_RUNTIME_UNSUPPORTED: &str = "`perry publish web-runtime` is not available: the build hub has no web-runtime target yet. Build the page with `perry compile --target web-runtime -o dist/` and host the directory yourself.";
+const WEB_RUNTIME_UNSUPPORTED: &str = "`perry publish web-runtime` is not available: the build hub has no web-runtime target yet. Build the page with `perry compile main.ts --target web-runtime -o dist/` and host the directory yourself.";
 
-pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u8) -> Result<()> {
+/// Checked before consent, credentials or any upload.
+fn refuse_web_runtime(args: &PublishArgs) -> Result<()> {
     if matches!(args.platform, Some(Platform::WebRuntime)) {
         bail!(WEB_RUNTIME_UNSUPPORTED);
     }
+    Ok(())
+}
+
+pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u8) -> Result<()> {
+    refuse_web_runtime(&args)?;
     if !check_beta_consent("publish") {
         bail!("Aborted.");
     }

@@ -2,7 +2,7 @@
 
 use anyhow::{anyhow, Context, Result};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -12,8 +12,14 @@ use crate::OutputFormat;
 /// The `--target` name `perry run web-runtime` compiles for.
 pub(super) const TARGET: &str = "web-runtime";
 
-/// A page is built locally and has no command line to receive arguments.
-pub(super) fn check_args(args: &super::RunArgs) -> Result<()> {
+/// Flags only a page understands, and the ones it cannot honour.
+pub(super) fn check_args(args: &super::RunArgs, web_runtime: bool) -> Result<()> {
+    if !web_runtime {
+        if args.no_open {
+            anyhow::bail!("--no-open only applies to `perry run web-runtime`");
+        }
+        return Ok(());
+    }
     if args.remote {
         anyhow::bail!("web-runtime builds locally only; drop --remote");
     }
@@ -56,7 +62,7 @@ fn stop_on_interrupt() {
 #[cfg(not(unix))]
 fn stop_on_interrupt() {}
 
-fn open_browser(url: &str) -> Result<()> {
+fn open_browser(url: &str) -> Result<Child> {
     let mut command = if cfg!(target_os = "macos") {
         Command::new("open")
     } else if cfg!(target_os = "windows") {
@@ -66,14 +72,10 @@ fn open_browser(url: &str) -> Result<()> {
     } else {
         Command::new("xdg-open")
     };
-    let status = command
+    command
         .arg(url)
-        .status()
-        .map_err(|e| anyhow!("Failed to open browser: {e}"))?;
-    if !status.success() {
-        anyhow::bail!("The browser opener exited with {status}");
-    }
-    Ok(())
+        .spawn()
+        .map_err(|e| anyhow!("Failed to open browser: {e}"))
 }
 
 /// Serve the directory holding `index` until interrupted.
@@ -83,6 +85,7 @@ pub(super) fn serve(index: &Path, no_open: bool, format: OutputFormat) -> Result
         .ok_or_else(|| anyhow!("web-runtime output {} has no directory", index.display()))?;
     let server = StaticServer::start(dir).context("start the local web server")?;
     let url = server.url();
+    stop_on_interrupt();
     let open = should_open(no_open, format, |name| std::env::var(name).ok());
     match format {
         OutputFormat::Text => {
@@ -95,13 +98,31 @@ pub(super) fn serve(index: &Path, no_open: bool, format: OutputFormat) -> Result
             serde_json::json!({ "target": TARGET, "url": url, "directory": dir })
         ),
     }
-    stop_on_interrupt();
-    if open {
-        if let Err(error) = open_browser(&url) {
-            eprintln!("{error}; open {url} yourself.");
-        }
-    }
+    let mut opener = open
+        .then(|| open_browser(&url))
+        .and_then(|started| match started {
+            Ok(child) => Some(child),
+            Err(error) => {
+                eprintln!("{error}; open {url} yourself.");
+                None
+            }
+        });
     while !STOP.load(Ordering::SeqCst) {
+        // An opener that stays in the foreground must not hold up Ctrl-C.
+        if let Some(child) = opener.as_mut() {
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) if status.success() => opener = None,
+                Ok(Some(status)) => {
+                    eprintln!("The browser opener exited with {status}; open {url} yourself.");
+                    opener = None;
+                }
+                Err(error) => {
+                    eprintln!("The browser opener failed: {error}; open {url} yourself.");
+                    opener = None;
+                }
+            }
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
@@ -148,12 +169,12 @@ mod tests {
 
     #[test]
     fn a_page_takes_no_remote_build_and_no_program_arguments() {
-        assert!(check_args(&args()).is_ok());
+        assert!(check_args(&args(), true).is_ok());
         let remote = super::super::RunArgs {
             remote: true,
             ..args()
         };
-        assert!(check_args(&remote)
+        assert!(check_args(&remote, true)
             .unwrap_err()
             .to_string()
             .contains("--remote"));
@@ -161,10 +182,24 @@ mod tests {
             program_args: vec!["--flag".into()],
             ..args()
         };
-        assert!(check_args(&with_args)
+        assert!(check_args(&with_args, true)
             .unwrap_err()
             .to_string()
             .contains("no command line"));
+    }
+
+    #[test]
+    fn no_open_belongs_to_web_runtime_alone() {
+        let quiet = super::super::RunArgs {
+            no_open: true,
+            ..args()
+        };
+        assert!(check_args(&quiet, true).is_ok());
+        assert!(check_args(&quiet, false)
+            .unwrap_err()
+            .to_string()
+            .contains("--no-open only applies"));
+        assert!(check_args(&args(), false).is_ok());
     }
 
     #[test]

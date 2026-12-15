@@ -209,7 +209,7 @@ is refused, and so is a symlink that leads out), and checks that the `Host` head
 names the loopback address and port. `.wasm` is served as `application/wasm`, so the
 page compiles its module while it downloads. A program that fetches a relative URL
 gets the files of the page directory, as on a static host; to ship other assets, build
-with `perry compile --target web-runtime -o dist/` and host `dist/` yourself.
+with `perry compile main.ts --target web-runtime -o dist/` and host `dist/` yourself.
 
 A browser is opened unless `--no-open` is given, `--format json` is used, `CI` is set,
 or a Linux session has neither `DISPLAY` nor `WAYLAND_DISPLAY`. With `--format json`

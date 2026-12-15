@@ -47,11 +47,16 @@ fn no_path_leaves_the_root() {
         "/%2E%2E%2Fsecret.txt",
         "/sub/..%2f..%2fsecret.txt",
         "/sub/%2e%2e/%2e%2e/secret.txt",
+    ] {
+        assert_eq!(resolve(&root, target), Err(403), "{target}");
+    }
+    let host_specific = if cfg!(windows) { 403 } else { 404 };
+    for target in [
         "/..\\secret.txt",
         "/%5c..%5csecret.txt",
         "/C:/Windows/win.ini",
     ] {
-        assert_eq!(resolve(&root, target), Err(403), "{target}");
+        assert_eq!(resolve(&root, target), Err(host_specific), "{target}");
     }
     for target in ["//secret.txt", "///etc/passwd", "/%2fetc/passwd"] {
         assert_eq!(resolve(&root, target), Err(404), "{target}");
@@ -67,6 +72,24 @@ fn no_path_leaves_the_root() {
     ] {
         assert_eq!(resolve(&root, target), Err(400), "{target}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_name_may_hold_a_colon_or_backslash_off_windows() {
+    let (_outer, root) = site();
+    fs::write(root.join("demo:one.wasm"), "m").unwrap();
+    fs::write(root.join("a\\b.js"), "j").unwrap();
+    assert_eq!(
+        resolve(&root, "/demo:one.wasm"),
+        Ok(root.join("demo:one.wasm"))
+    );
+    assert_eq!(
+        resolve(&root, "/demo%3Aone.wasm"),
+        Ok(root.join("demo:one.wasm"))
+    );
+    assert_eq!(resolve(&root, "/a%5Cb.js"), Ok(root.join("a\\b.js")));
+    assert_eq!(resolve(&root, "/..%5Csecret.txt"), Err(404));
 }
 
 #[cfg(unix)]
