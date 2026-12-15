@@ -72,6 +72,16 @@ fn any_pointer_store_takes_the_claim_away() {
         "Reflect.set(A, 0, {});",
         "const o: any = {}; A[0] = o; A[0] = null;",
         "declare function external(x: unknown): void;\nexternal(A);",
+        // Aliases of A: a parameter, an object field, a closure, a call
+        // receiver, a string key, a for-in key, `arguments`.
+        "function f(x: any[]) { x[1] = {}; }\nf(A);",
+        "const o = { a: A };\no.a[1] = {};",
+        "const g = () => { A[1] = { k: 1 }; };\ng();",
+        "Array.prototype.push.call(A, {});",
+        "A[\"1\"] = {};",
+        "for (const k in A) { A[k as any] = {}; }",
+        "function h(a: any[]) { (arguments as any)[0][1] = {}; }\nh(A);",
+        "const B = A;\nB.unshift({});",
     ] {
         let src = format!("{base}{store}");
         assert_ne!(np(&src), Some(true), "{src}");
