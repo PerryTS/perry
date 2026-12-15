@@ -4,8 +4,6 @@
 
 pub mod adaptive_layout;
 pub mod app;
-pub mod audio;
-pub mod audio_playback;
 pub mod background;
 pub mod camera;
 pub mod clipboard;
@@ -19,7 +17,6 @@ pub mod geolocation;
 pub mod image_picker;
 pub mod keyboard;
 pub mod location;
-pub mod media_playback;
 pub mod menu;
 pub mod network;
 pub mod notifications;

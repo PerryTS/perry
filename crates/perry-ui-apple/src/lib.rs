@@ -1,0 +1,13 @@
+//! Native code shared by every Apple UI backend.
+//!
+//! A module belongs here when the framework it drives exists on more than one
+//! Apple OS. The `perry_*` symbols it exports reach the program through the
+//! staticlib of whichever `perry-ui-<os>` backend links this crate, so a
+//! backend must not define them again. Differences between systems stay inside
+//! the function that needs them, behind `cfg(target_os)`.
+#![cfg(target_vendor = "apple")]
+
+pub mod device;
+mod ffi;
+mod log;
+pub mod media;

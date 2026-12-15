@@ -15,9 +15,15 @@
 //!   `AVPlayerItemDidPlayToEndTimeNotification`. A 10 Hz `NSTimer` drives
 //!   both the state-change callback (on transition) and the time-update
 //!   callback (every tick while playing/loading).
-//! - Now Playing metadata uses `MPNowPlayingInfoCenter`. Lock-screen / Touch
-//!   Bar / Siri Remote play/pause/skip routes through `MPRemoteCommandCenter`.
+//! - Now Playing metadata uses the Swift `MediaSession` bridge where it exists
+//!   (`now_playing.rs`), and otherwise `MPNowPlayingInfoCenter` with
+//!   `MPRemoteCommandCenter` for the lock-screen, Touch Bar and Siri Remote
+//!   controls.
+//! - On watchOS, audio continues while the screen sleeps only when Info.plist
+//!   declares the `audio` mode under `WKBackgroundModes`, which
+//!   `[watchos] background_audio = true` in `perry.toml` does.
 
+use super::now_playing;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
@@ -25,43 +31,16 @@ use std::cell::RefCell;
 use std::ffi::CString;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::ffi::{
+    class_addMethod, js_nanbox_get_pointer, js_promise_run_microtasks, js_run_stdlib_pump,
+    objc_allocateClassPair, objc_getClass, objc_registerClassPair, runtime_string,
+    sel_registerName,
+};
+
 unsafe extern "C" {
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
-    // Signature matches the rest of perry-ui-macos (see audio.rs:133,
-    // lib.rs:113/118/1662). Runtime returns `*mut StringHeader` which is
-    // i64-sized on Apple platforms.
-    fn js_string_from_bytes(data: *const u8, len: i32) -> i64;
     fn js_string_new_sso(data: *const u8, len: u32) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-
-    // ObjC runtime FFI — signatures match the existing ones in app.rs:738+
-    // (single-source canonicalisation isn't worth chasing for a 6-decl
-    // overlap that the linker resolves to the same symbols regardless).
-    fn objc_allocateClassPair(
-        superclass: *const std::ffi::c_void,
-        name: *const i8,
-        extra: usize,
-    ) -> *mut std::ffi::c_void;
-    fn objc_registerClassPair(cls: *mut std::ffi::c_void);
-    fn sel_registerName(name: *const i8) -> *mut std::ffi::c_void;
-    fn objc_getClass(name: *const i8) -> *const std::ffi::c_void;
-
-    // class_addMethod takes a function pointer of arbitrary shape — every
-    // ObjC method has a different signature (this+_cmd plus N args). app.rs
-    // declares it strictly typed for its specific 2-arg method; we declare
-    // a raw `*const c_void` variant under a different Rust name so the two
-    // cohabit without a "previously declared with different signature"
-    // error. Same C symbol, different Rust binding.
-    #[link_name = "class_addMethod"]
-    fn class_add_method_raw(
-        cls: *mut std::ffi::c_void,
-        sel: *const std::ffi::c_void,
-        imp: *const std::ffi::c_void,
-        types: *const i8,
-    ) -> bool;
 }
 
 // ---------------------------------------------------------------------------
@@ -69,7 +48,7 @@ unsafe extern "C" {
 // ---------------------------------------------------------------------------
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum MediaState {
+pub(super) enum MediaState {
     Idle,
     Loading,
     Ready,
@@ -120,7 +99,7 @@ thread_local! {
     static END_OBSERVER_REGISTERED: RefCell<bool> = const { RefCell::new(false) };
 }
 
-pub(crate) fn scan_media_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     PLAYERS.with(|players| {
         for player in players.borrow_mut().iter_mut().flatten() {
             if let Some(callback) = player.on_state_change.as_mut() {
@@ -147,10 +126,9 @@ fn nsstring(s: &str) -> Retained<objc2_foundation::NSString> {
 // Public FFI — called from `crates/perry-ui-macos/src/lib.rs` thunks
 // ---------------------------------------------------------------------------
 
-/// iOS / tvOS / visionOS require an active AVAudioSession with category
-/// Playback before AVPlayer will produce sound (otherwise the audio engine
-/// silently routes to nothing). Idempotent — only activates once per
-/// process. macOS doesn't need this at all (no AVAudioSession on macOS).
+/// Everywhere but macOS, which has no AVAudioSession, AVPlayer stays silent
+/// until a session with category Playback is active. Activates once per process.
+#[cfg(not(target_os = "macos"))]
 unsafe fn ensure_audio_session_active() {
     static mut DONE: bool = false;
     if DONE {
@@ -179,6 +157,7 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
     }
 
     unsafe {
+        #[cfg(not(target_os = "macos"))]
         ensure_audio_session_active();
 
         // NSURL.URLWithString: — accepts http(s), file://, etc.
@@ -377,7 +356,7 @@ pub fn get_state(handle: f64) -> i64 {
             .unwrap_or(MediaState::Idle)
     });
     let s = state.as_str();
-    unsafe { js_string_from_bytes(s.as_ptr(), s.len() as i32) }
+    runtime_string(s)
 }
 
 pub fn is_playing(handle: f64) -> f64 {
@@ -436,13 +415,39 @@ pub fn set_now_playing(
     let artist = unsafe { str_from_header(artist_ptr) };
     let album = unsafe { str_from_header(album_ptr) };
     let artwork = unsafe { str_from_header(artwork_ptr) };
-    // The handle is currently advisory — MPNowPlayingInfoCenter is a
-    // process-wide singleton, so the most recent setNowPlaying wins.
-    // Holding the handle in the API keeps room for multi-player apps to
-    // associate metadata with a specific player when we add a remote-
-    // command dispatch table keyed by handle.
-    let _ = handle;
 
+    if let Some(index) = handle_to_index(handle) {
+        let snapshot = PLAYERS.with(|players| {
+            players.borrow().get(index).and_then(|slot| {
+                slot.as_ref().map(|entry| {
+                    (
+                        entry.state,
+                        unsafe { current_time_seconds(&entry.player) },
+                        entry.duration_seconds,
+                    )
+                })
+            })
+        });
+        if let Some((state, elapsed_time, duration)) = snapshot {
+            if now_playing::publish(
+                handle as i64,
+                &title,
+                &artist,
+                &album,
+                &artwork,
+                state,
+                elapsed_time,
+                duration,
+            ) {
+                // Apple explicitly forbids mixing NowPlaying with the legacy
+                // MediaPlayer now-playing APIs in one local session.
+                return;
+            }
+        }
+    }
+
+    // MPNowPlayingInfoCenter is process-wide, so the most recent call wins
+    // here; the bridge above is handle-scoped.
     unsafe {
         let center_cls = match AnyClass::get(c"MPNowPlayingInfoCenter") {
             Some(c) => c,
@@ -514,6 +519,7 @@ pub fn destroy(handle: f64) {
             }
         }
     });
+    now_playing::remove((idx + 1) as i64);
 }
 
 // ---------------------------------------------------------------------------
@@ -531,7 +537,7 @@ fn handle_to_index(handle: f64) -> Option<usize> {
 
 fn empty_state_string() -> i64 {
     let s = "idle";
-    unsafe { js_string_from_bytes(s.as_ptr(), s.len() as i32) }
+    runtime_string(s)
 }
 
 unsafe fn current_time_seconds(player: &AnyObject) -> f64 {
@@ -598,42 +604,35 @@ unsafe impl objc2::Encode for CMTime {
     );
 }
 
+#[cfg(target_os = "macos")]
+const IMAGE_CLASS: &std::ffi::CStr = c"NSImage";
+#[cfg(not(target_os = "macos"))]
+const IMAGE_CLASS: &std::ffi::CStr = c"UIImage";
+
+/// Load a local path or an http(s) URL. A URL is downloaded synchronously:
+/// the now-playing dictionary is read as soon as it is set.
 unsafe fn load_artwork(path_or_url: &str) -> Option<Retained<AnyObject>> {
-    // iOS / tvOS / visionOS use UIImage (not NSImage). UIImage has no
-    // direct URL initializer like AppKit's NSImage, so remote URLs go
-    // through NSData(contentsOf:) first. The NSData call is synchronous
-    // and deprecated for main-thread use, but it's a one-off artwork load
-    // and matches MPNowPlayingInfoCenter's expectations (the metadata
-    // dict is consumed synchronously when set).
-    let image_cls = AnyClass::get(c"UIImage")?;
-    if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
-        let nsurl_cls = AnyClass::get(c"NSURL")?;
-        let url_ns = nsstring(path_or_url);
-        let url: *mut AnyObject = msg_send![nsurl_cls, URLWithString: &*url_ns];
+    let image_cls = AnyClass::get(IMAGE_CLASS)?;
+    let image: *mut AnyObject = if path_or_url.starts_with("http://")
+        || path_or_url.starts_with("https://")
+    {
+        let url: *mut AnyObject =
+            msg_send![AnyClass::get(c"NSURL")?, URLWithString: &*nsstring(path_or_url)];
         if url.is_null() {
             return None;
         }
-        let nsdata_cls = AnyClass::get(c"NSData")?;
-        let data: *mut AnyObject = msg_send![nsdata_cls, dataWithContentsOfURL: url];
+        let data: *mut AnyObject = msg_send![AnyClass::get(c"NSData")?, dataWithContentsOfURL: url];
         if data.is_null() {
             return None;
         }
-        let img: *mut AnyObject = msg_send![image_cls, imageWithData: data];
-        if img.is_null() {
-            None
-        } else {
-            Retained::retain(img)
-        }
+        let image: *mut AnyObject = msg_send![image_cls, alloc];
+        msg_send![image, initWithData: data]
     } else {
-        let stripped = path_or_url.strip_prefix("file://").unwrap_or(path_or_url);
-        let path_ns = nsstring(stripped);
-        let img: *mut AnyObject = msg_send![image_cls, imageWithContentsOfFile: &*path_ns];
-        if img.is_null() {
-            None
-        } else {
-            Retained::retain(img)
-        }
-    }
+        let path = path_or_url.strip_prefix("file://").unwrap_or(path_or_url);
+        let image: *mut AnyObject = msg_send![image_cls, alloc];
+        msg_send![image, initWithContentsOfFile: &*nsstring(path)]
+    };
+    Retained::from_raw(image)
 }
 
 unsafe fn make_artwork(image: &AnyObject) -> Option<Retained<AnyObject>> {
@@ -665,7 +664,7 @@ unsafe extern "C" fn poll_tick(
 ) {
     PLAYERS.with(|p| {
         let mut players = p.borrow_mut();
-        for slot in players.iter_mut() {
+        for (index, slot) in players.iter_mut().enumerate() {
             let entry = match slot {
                 Some(e) => e,
                 None => continue,
@@ -699,6 +698,8 @@ unsafe extern "C" fn poll_tick(
             };
             let cur = current_time_seconds(&entry.player);
             let dur = entry.duration_seconds;
+
+            now_playing::update((index + 1) as i64, new_state, cur, dur);
 
             if let Some(cb) = on_state {
                 fire_state_callback(cb, new_state);
@@ -810,7 +811,7 @@ fn register_poll_class() {
                 return;
             }
             let sel = sel_registerName(c"pollTick:".as_ptr());
-            class_add_method_raw(
+            class_addMethod(
                 cls,
                 sel,
                 poll_tick as *const std::ffi::c_void,
@@ -888,7 +889,7 @@ fn ensure_end_observer_class() {
                 return;
             }
             let sel = sel_registerName(c"didPlayToEnd:".as_ptr());
-            class_add_method_raw(
+            class_addMethod(
                 cls,
                 sel,
                 handle_did_play_to_end as *const std::ffi::c_void,
@@ -1018,7 +1019,7 @@ fn register_remote_commands(_handle: f64) {
                 let cs = CString::new(*name).unwrap();
                 let sel = sel_registerName(cs.as_ptr());
                 // Type encoding: q@:@ — i64 ret, self, _cmd, NSObject (event)
-                class_add_method_raw(cls, sel, *imp, c"q@:@".as_ptr());
+                class_addMethod(cls, sel, *imp, c"q@:@".as_ptr());
             }
             objc_registerClassPair(cls);
 

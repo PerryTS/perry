@@ -54,6 +54,7 @@ members = [
     "crates/perry-ui-ios",
     "crates/perry-ui-visionos",
     "crates/perry-ui-android",
+    "crates/perry-ui-apple",
     "crates/perry-audio-miniaudio",
     "crates/perry-ui-gtk4",
     "crates/perry-ui-windows",
@@ -662,6 +663,7 @@ perry-ext-zlib = { path = "crates/perry-ext-zlib" }
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
+perry-ui-apple = { path = "crates/perry-ui-apple" }
 perry-ui-model = { path = "crates/perry-ui-model" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }

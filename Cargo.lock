@@ -5817,6 +5817,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "perry-ui-apple"
+version = "0.5.1663"
+dependencies = [
+ "block2",
+ "libc",
+ "objc2",
+ "objc2-foundation",
+ "perry-ffi",
+ "perry-ui",
+]
+
+[[package]]
 name = "perry-ui-geisterhand"
 version = "0.5.1663"
 dependencies = [
@@ -5864,6 +5876,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5880,6 +5893,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5907,6 +5921,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5923,6 +5938,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5936,6 +5952,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
