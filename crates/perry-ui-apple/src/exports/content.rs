@@ -34,32 +34,6 @@ pub extern "C" fn perry_ui_image_set_tint(handle: i64, r: f64, g: f64, b: f64, a
     widgets::image::set_tint(handle, r, g, b, a);
 }
 
-// Issue #517 — MapView (iOS) — real impl via MKMapView.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_create(w: f64, h: f64) -> i64 {
-    widgets::map_view::create(w, h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_set_region(h: i64, lat: f64, lon: f64, ls: f64, os: f64) {
-    widgets::map_view::set_region(h, lat, lon, ls, os)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_add_pin(h: i64, lat: f64, lon: f64, t: i64) {
-    widgets::map_view::add_pin(h, lat, lon, t as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_clear_pins(h: i64) {
-    widgets::map_view::clear_pins(h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_set_map_type(h: i64, s: i64) {
-    widgets::map_view::set_map_type(h, s)
-}
-
 /// Load an image asset for Canvas.drawImage. Native backends expose the FFI
 /// symbol now; platform decoding/drawing support can fill this handle in.
 #[unsafe(no_mangle)]

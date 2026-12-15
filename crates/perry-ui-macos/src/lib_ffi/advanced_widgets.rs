@@ -200,75 +200,6 @@ pub extern "C" fn perry_ui_rich_text_toggle_underline(handle: i64) {
     widgets::rich_text::toggle_underline(handle);
 }
 
-// ---- PdfView (issue #516) ----
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_create(width: f64, height: f64) -> i64 {
-    widgets::pdf_view::create(width, height)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_load_file(handle: i64, path_ptr: i64) -> i64 {
-    if widgets::pdf_view::load_file(handle, path_ptr as *const u8) {
-        1
-    } else {
-        0
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_get_page_count(handle: i64) -> i64 {
-    widgets::pdf_view::get_page_count(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_go_to_page(handle: i64, page_index: i64) {
-    widgets::pdf_view::go_to_page(handle, page_index);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_get_current_page(handle: i64) -> i64 {
-    widgets::pdf_view::get_current_page(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_set_scale(handle: i64, scale: f64) {
-    widgets::pdf_view::set_scale(handle, scale);
-}
-
-// ---- MapView (issue #517) ----
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_create(width: f64, height: f64) -> i64 {
-    widgets::map_view::create(width, height)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_set_region(
-    handle: i64,
-    lat: f64,
-    lon: f64,
-    lat_span: f64,
-    lon_span: f64,
-) {
-    widgets::map_view::set_region(handle, lat, lon, lat_span, lon_span);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_add_pin(handle: i64, lat: f64, lon: f64, title_ptr: i64) {
-    widgets::map_view::add_pin(handle, lat, lon, title_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_clear_pins(handle: i64) {
-    widgets::map_view::clear_pins(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_map_view_set_map_type(handle: i64, style: i64) {
-    widgets::map_view::set_map_type(handle, style);
-}
-
 // ---- Command palette (issue #477) ----
 
 #[unsafe(no_mangle)]
@@ -304,34 +235,6 @@ pub extern "C" fn perry_ui_command_palette_show() {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_command_palette_hide() {
     widgets::command_palette::hide();
-}
-
-// ---- Chart (issue #474) ----
-
-/// Create a Chart widget. `kind` is 0=line, 1=bar, 2=pie.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_create(kind: i64, width: f64, height: f64) -> i64 {
-    widgets::chart::create(kind, width, height)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_add_data_point(handle: i64, label_ptr: i64, value: f64) {
-    widgets::chart::add_data_point(handle, label_ptr as *const u8, value);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_clear_data(handle: i64) {
-    widgets::chart::clear_data(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_set_title(handle: i64, title_ptr: i64) {
-    widgets::chart::set_title(handle, title_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_reload(handle: i64) {
-    widgets::chart::reload(handle);
 }
 
 // ---- Calendar (issue #481) ----

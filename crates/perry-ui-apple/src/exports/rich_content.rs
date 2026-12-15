@@ -97,67 +97,6 @@ pub extern "C" fn perry_ui_rich_text_toggle_underline(h: i64) {
     widgets::rich_text::toggle_underline(h)
 }
 
-// Issue #516 — PdfView (iOS) — real impl via PDFView.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_create(w: f64, h: f64) -> i64 {
-    widgets::pdf_view::create(w, h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_load_file(h: i64, p: i64) -> i64 {
-    if widgets::pdf_view::load_file(h, p as *const u8) {
-        1
-    } else {
-        0
-    }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_get_page_count(h: i64) -> i64 {
-    widgets::pdf_view::get_page_count(h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_go_to_page(h: i64, i: i64) {
-    widgets::pdf_view::go_to_page(h, i)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_get_current_page(h: i64) -> i64 {
-    widgets::pdf_view::get_current_page(h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_pdf_view_set_scale(h: i64, s: f64) {
-    widgets::pdf_view::set_scale(h, s)
-}
-
-// Issue #474 — Chart (iOS) — UIView subclass + CoreGraphics drawRect:.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_create(kind: i64, w: f64, h: f64) -> i64 {
-    widgets::chart::create(kind, w, h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_add_data_point(h: i64, l: i64, v: f64) {
-    widgets::chart::add_data_point(h, l as *const u8, v)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_clear_data(h: i64) {
-    widgets::chart::clear_data(h)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_set_title(h: i64, t: i64) {
-    widgets::chart::set_title(h, t as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_chart_reload(h: i64) {
-    widgets::chart::reload(h)
-}
-
 /// TreeView (issue #480). iOS — `UITableView` over a depth-flattened
 /// tree with per-row indentation and a chevron disclosure button.
 #[unsafe(no_mangle)]

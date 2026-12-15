@@ -6,7 +6,6 @@ pub mod bottom_nav;
 pub mod button;
 pub mod calendar;
 pub mod canvas;
-pub mod chart;
 pub mod combobox;
 pub mod command_palette;
 pub mod date_picker;
@@ -19,13 +18,11 @@ pub mod image;
 pub mod image_gallery;
 pub mod keyboard;
 pub mod lazyvstack;
-pub mod map_view;
 mod max_width;
 pub use max_width::set_max_width;
 pub mod accessibility;
 pub mod navstack;
 pub(crate) mod padding;
-pub mod pdf_view;
 pub mod picker;
 pub mod progressview;
 pub mod qrcode;
@@ -47,13 +44,14 @@ pub mod toggle;
 pub mod toolbar;
 pub mod tree_view;
 pub mod vstack;
-pub mod webview;
 pub mod zstack;
 
 #[cfg(test)]
 mod lifetime_tests;
 #[cfg(test)]
 mod stack_tests;
+#[cfg(test)]
+mod webview_tests;
 
 use crate::srgb;
 use objc2::rc::Retained;
@@ -79,6 +77,7 @@ thread_local! {
 }
 
 /// Store an NSView and return its handle (1-based i64).
+#[unsafe(export_name = "perry_ui_macos_register_widget")]
 pub fn register_widget(view: Retained<NSView>) -> i64 {
     let handle = WIDGETS.with(|w| w.borrow_mut().insert(view.clone()));
     perry_ui::reactive::owner::on_cleanup(move || release_widget(handle));
@@ -258,6 +257,7 @@ pub fn register_external_nsview(nsview_ptr: i64) -> i64 {
 }
 
 /// Retrieve the NSView for a given handle.
+#[unsafe(export_name = "perry_ui_macos_get_widget")]
 pub fn get_widget(handle: i64) -> Option<Retained<NSView>> {
     get_layout_widget(handle).map(max_width::content)
 }

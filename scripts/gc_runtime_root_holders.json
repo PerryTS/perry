@@ -1555,12 +1555,6 @@
       "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-apple/src/uikit/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/image_gallery.rs",
       "name": "DELEGATE_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -1703,12 +1697,6 @@
       "name": "IMAGE_CACHE",
       "verdict": "not_a_gc_pointer",
       "why": "Image cache maps Rust source strings to numeric native image handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/widgets/chart.rs",
-      "name": "CHARTS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Chart entries contain a chart kind, Rust labels/title, native handles, and numeric data points. The f64 values are plotted numbers, not JavaScript roots."
     },
     {
       "file": "crates/perry-ui-macos/src/widgets/image_gallery.rs",
