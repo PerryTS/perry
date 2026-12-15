@@ -1,0 +1,1 @@
+`perry/ui` on iOS, tvOS and visionOS runs one copy of the UIKit widgets. tvOS and visionOS gain the fixes only iOS had: pages pinned in `NavStack`, multi-line buttons, alert styles, the `SplitView` width cap and horizontal `scrollTo`.

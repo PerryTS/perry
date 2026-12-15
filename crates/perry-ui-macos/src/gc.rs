@@ -6,6 +6,7 @@ static GC_REGISTERED: Once = Once::new();
 
 pub(crate) fn ensure_registered() {
     perry_ui::ensure_gc_scanner_registered();
+    perry_ui_apple::ensure_gc_scanner_registered();
     GC_REGISTERED.call_once(|| {
         gc_register_mutable_root_scanner_named("perry-ui-macos", scan_roots);
     });
@@ -13,7 +14,6 @@ pub(crate) fn ensure_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::app::scan_macos_app_gc_roots(visitor);
-    perry_ui_apple::media::scan_gc_roots(visitor);
     crate::background::scan_macos_background_gc_roots(visitor);
     crate::deeplinks::scan_macos_deeplinks_gc_roots(visitor);
     crate::drag_drop::scan_macos_drag_drop_gc_roots(visitor);

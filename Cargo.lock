@@ -5824,7 +5824,9 @@ dependencies = [
  "block2",
  "libc",
  "objc2",
+ "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-ui-kit",
  "perry-ffi",
  "perry-ui",
 ]
