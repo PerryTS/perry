@@ -15,6 +15,7 @@ import android.location.LocationManager
 import android.media.ImageReader
 import android.net.Uri
 import android.view.PixelCopy
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -382,6 +383,39 @@ object PerryBridge {
         val et = view as? EditText ?: return
         et.typeface = android.graphics.Typeface.DEFAULT
         et.transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+    }
+
+    // --- Accessibility (TalkBack) ---
+
+    @JvmStatic
+    fun setAccessibility(view: View, property: String, text: String) {
+        when (property) {
+            "label" -> {
+                // An unnamed image is out of the tree; a name puts it in.
+                if (view.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO) {
+                    view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                }
+                view.contentDescription = text
+            }
+            "role" -> PerryAccessibility.of(view).className = PerryAccessibility.classOf(text) ?: return
+            // The view's own property also tells TalkBack that the value changed.
+            "value" -> if (Build.VERSION.SDK_INT >= 30) view.stateDescription = text
+                else PerryAccessibility.of(view).value = text
+            "hint" -> PerryAccessibility.of(view).hint = text
+            "identifier" -> PerryAccessibility.of(view).identifier = text
+            // With its descendants, and from TalkBack only. AUTO would leave a text out of
+            // the tree: a TextView is created as YES.
+            "hidden" -> view.importantForAccessibility = when {
+                text == "1" -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                view is ViewGroup -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+        }
+    }
+
+    @JvmStatic
+    fun accessibilityAnnounce(text: String) {
+        activity.window.decorView.announceForAccessibility(text)
     }
 
     // --- Symbol icons (ImageSymbol) ---
