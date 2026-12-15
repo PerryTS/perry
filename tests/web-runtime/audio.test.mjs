@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { compile, eachEngine, program, repo, until, workspace } from "./harness.mjs";
 
+// Some engines, such as WebKit on Linux, have no MediaRecorder: nothing is recorded there.
+const records = page => page.evaluate(() => !!globalThis.MediaRecorder);
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 
 // Two seconds of a 440 Hz mono tone.
@@ -226,24 +228,35 @@ describe("audio", () => {
             await until(async () => (await button(page, "meter").click(), lines(page)().at(-1)), "meter true true true");
             await press(page, "record", "recording");
             await page.waitForTimeout(500);
-            await press(page, "save", "saved RIFF 1 16 true");
+            await press(page, "save", await records(page) ? "saved RIFF 1 16 true" : "saved none");
             await press(page, "stop", "stopped 0 0");
             assert.deepEqual(await page.evaluate(() => globalThis.tracks.map(track => track.readyState)), ["ended"]);
+        });
+
+        test("records nothing without MediaRecorder, and says why", async t => {
+            const { page } = await open(t, capture, { init: fakeMicrophone });
+            await page.evaluate(() => { delete globalThis.MediaRecorder; });
+            await press(page, "start", "start 1 1");
+            await press(page, "record", "recording");
+            await said(page, "web-runtime: recording: MediaRecorder is unavailable");
+            await press(page, "save", "saved none");
+            await press(page, "stop", "stopped 0 0");
         });
 
         test("stopRecording returns with nothing started or no file name", async t => {
             const { page } = await open(t, stopping, { init: fakeMicrophone });
             await page.evaluate(() => {
+                if (!globalThis.MediaRecorder) return;
                 const start = MediaRecorder.prototype.start;
                 MediaRecorder.prototype.start = function () { (globalThis.recorder = this); start.call(this); };
             });
             await press(page, "unstarted", "unstarted false");
             await press(page, "unnamed", "unnamed false");
-            assert.equal(await page.evaluate(() => globalThis.recorder.state), "inactive");
+            if (await records(page)) assert.equal(await page.evaluate(() => globalThis.recorder.state), "inactive");
         });
 
         for (const [failure, init] of [
-            ["the recorder refuses to stop", () => { MediaRecorder.prototype.stop = () => { throw new Error("refused"); }; }],
+            ["the recorder refuses to stop", () => { if (globalThis.MediaRecorder) MediaRecorder.prototype.stop = () => { throw new Error("refused"); }; }],
             ["the take cannot be decoded", () => { AudioContext.prototype.decodeAudioData = () => Promise.reject(new Error("bad")); }],
         ]) {
             test(`stopRecording returns when ${failure}`, async t => {
@@ -257,6 +270,7 @@ describe("audio", () => {
             const { page } = await open(t, stopping, { init: fakeMicrophone });
             await press(page, "record", "recording");
             await page.waitForTimeout(500);
+            if (!await records(page)) return press(page, "save", "saved false");
             await press(page, "save", "saved true");
             // No new name was set, so the second take has nowhere to go.
             await press(page, "again", "recording");
