@@ -7,6 +7,8 @@ import {
     widgetAnimateOpacity, widgetAnimatePosition, widgetSetHeight,
     textSetNumberOfLines, textSetTextAlignment, textSetLetterSpacing,
     buttonSetTitle, buttonSetTextColor, setText, showToast,
+    widgetSetAccessibilityRole, widgetSetAccessibilityValue, widgetSetAccessibilityHint,
+    widgetSetAccessibilityHidden, widgetSetAccessibilityIdentifier, accessibilityAnnounce,
 } from "perry/ui";
 
 const rows = State<string[]>(["a"]);
@@ -42,7 +44,12 @@ const styled = Text("styled", "styled-id");
 textSetNumberOfLines(styled, 2);
 textSetTextAlignment(styled, 2);
 textSetLetterSpacing(styled, 3);
+widgetSetAccessibilityRole(styled, "link");
+widgetSetAccessibilityValue(styled, "3 of 5");
+widgetSetAccessibilityHint(styled, "Opens the page");
+widgetSetAccessibilityIdentifier(styled, "go-label");
 const moved = Text("moved");
+widgetSetAccessibilityHidden(moved, 1);
 const renamed = Button("before", () => {});
 buttonSetTitle(renamed, "after");
 buttonSetTextColor(renamed, 1, 0, 0, 1);
@@ -71,6 +78,7 @@ App({
             scrollviewSetOffset(scroll, 40, 0);
             setText("styled-id", "offset " + scrollviewGetOffset(scroll));
             showToast("toasted");
+            accessibilityAnnounce("spoken");
         }),
     ]),
 });

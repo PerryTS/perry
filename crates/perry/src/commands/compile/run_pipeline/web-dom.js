@@ -46,6 +46,26 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     drain();
   }
 
+  // A screen reader speaks text added to a live region it already knows, so the
+  // first message waits for it to notice the region.
+  let announcer;
+  function announce(message) {
+    const wait = announcer ? 0 : 100;
+    if (!announcer) {
+      announcer = document.createElement("div");
+      announcer.setAttribute("aria-live", "polite");
+      announcer.style.cssText =
+        "position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;";
+      document.body.appendChild(announcer);
+    }
+    const line = document.createElement("div");
+    line.textContent = message;
+    setTimeout(() => {
+      announcer.appendChild(line);
+      setTimeout(() => line.remove(), 5000);
+    }, wait);
+  }
+
   // perry_dom_listen's kinds: the DOM event, the widget an error names, the payload.
   const listenerKinds = [
     ["click", "Button", () => []],
@@ -630,6 +650,9 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     },
     perry_dom_toast(text, length) {
       showToast(readSlice(text, length));
+    },
+    perry_dom_announce(text, length) {
+      announce(readSlice(text, length));
     },
     perry_dom_on(node, event, listener) {
       const element = node ? uiGet(node) : document;

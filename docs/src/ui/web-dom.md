@@ -80,7 +80,8 @@ It also builds the layout, widget-tree, style, animation and navigation calls:
   `stackSetDistribution`, the `scrollview` offset and scroll calls, and
   `ForEach` over a `State`.
 - The `textSet*`, `textfieldSet*` and `buttonSet*` setters,
-  `widgetSetControlSize`, `widgetSetAccessibilityLabel`,
+  `widgetSetControlSize`, `widgetSetAccessibilityLabel` and the other
+  `widgetSetAccessibility*` setters (ARIA attributes), `accessibilityAnnounce`,
   `Text(content, id)` with `setText`, and `showToast`.
 - `widgetAnimateOpacity`, `widgetAnimatePosition`, `NavStack`, `navstackPush`
   and `navstackPop`.
