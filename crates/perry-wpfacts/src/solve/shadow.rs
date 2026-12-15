@@ -257,10 +257,10 @@ impl Model {
     /// (`surely_own_data`): filed for `flush_own_stopped`.
     pub(super) fn note_own_stopped(&mut self, origin: Tok, t: Tok, a: Atom, act: ChainAct) {
         self.file_shadow_index(t, a);
-        let v = self.own_stopped.entry(t).or_default();
-        if !v.seen.contains(&(origin, a, act)) {
-            v.push((origin, a, act));
-        }
+        self.own_stopped
+            .entry(t)
+            .or_default()
+            .push((origin, a, act));
     }
 
     /// The lookups on `t` answered by an own key that is no longer surely an
@@ -270,7 +270,7 @@ impl Model {
             return;
         };
         let mut kept = Vec::new();
-        for (origin, a, act) in reads.list {
+        for (origin, a, act) in reads.into_list() {
             if self.surely_own_data(t, a) {
                 kept.push((origin, a, act));
                 continue;
@@ -293,10 +293,10 @@ impl Model {
     /// (`shadows`): resumed by `flush_shadowed` once the key no longer
     /// shadows them.
     pub(crate) fn note_shadowed(&mut self, t: Tok, a: Atom, act: ChainAct, own_members: bool) {
-        let v = self.shadowed.entry(t).or_default();
-        if !v.contains(&(a, act, own_members)) {
-            v.push((a, act, own_members));
-        }
+        self.shadowed
+            .entry(t)
+            .or_default()
+            .push((a, act, own_members));
         self.file_shadow_index(t, a);
     }
 
@@ -351,7 +351,7 @@ impl Model {
     #[cfg(debug_assertions)]
     pub(crate) fn assert_shadowed_complete(&self) {
         for (&t, reads) in &self.shadowed {
-            for &(a, ..) in reads {
+            for &(a, ..) in reads.list() {
                 assert!(
                     self.shadows(t, a),
                     "wpfacts: lookup of {} on {} skipped the builtin members, \
@@ -419,7 +419,7 @@ impl Model {
                 continue;
             };
             let mut kept = Vec::new();
-            for (a, act, own_members) in reads {
+            for (a, act, own_members) in reads.into_list() {
                 if self.shadows(t, a) {
                     kept.push((a, act, own_members));
                     continue;
@@ -427,7 +427,7 @@ impl Model {
                 self.builtin_members(t, Key::Named(a), act, own_members);
             }
             if !kept.is_empty() {
-                self.shadowed.insert(t, kept);
+                self.shadowed.insert(t, kept.into_iter().collect());
             }
         }
     }
