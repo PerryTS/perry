@@ -122,6 +122,16 @@ fn accepted_sites_carry_the_owner_kind() {
     ] {
         assert_eq!(kind(&pf, text), Some(k), "{text}: {}", line(&pf, text));
     }
+    // R-TA-VIEW: `sbase.subarray(2)` and `dvo.subarray(2)` are views of
+    // closed owners (no buffer read, no transfer): their sites are proven
+    // as views, the declared `Uint8Array` binding's too.
+    for (text, l) in [
+        ("sv[0]", "kind=7 view"),
+        ("dv[0] = 1", "kind=1 view"),
+        ("dv[1]", "kind=1 view"),
+    ] {
+        assert_eq!(line(&pf, text), l, "{text}");
+    }
 }
 
 #[test]
@@ -129,7 +139,6 @@ fn refused_sites_name_why() {
     let pf = solve(None);
     for (text, why) in [
         ("mx[0]", "refused=receiver:mixed-kinds"),
-        ("sv[0]", "refused=receiver:not-"),
         ("vb[0]", "refused=receiver:not-owner"),
         ("rb![0]", "refused=receiver:not-owner"),
         ("shb![0]", "refused=receiver:not-owner"),
@@ -137,8 +146,6 @@ fn refused_sites_name_why() {
         ("mz![0]", "refused=receiver:primitive"),
         ("tp[0]", "refused=receiver:"),
         ("bi[0]", "refused=receiver:bigint"),
-        ("dv[0] = 1", "refused=receiver:not-"),
-        ("dv[1]", "refused=receiver:not-"),
     ] {
         assert_eq!(kind(&pf, text), None, "{text}: {}", line(&pf, text));
         assert!(

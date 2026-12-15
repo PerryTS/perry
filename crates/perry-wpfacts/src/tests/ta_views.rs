@@ -83,9 +83,18 @@ class Steps {
     };
   }
 }
-for (const x of new Steps()) {
+// The births sit in functions: the for-of guard's array-arm copy of a loop
+// body never runs for these sources, and a birth there has an empty input.
+function fill(x: any) {
   const b = new Uint8Array(x);
   b[0] = 2;
+}
+function fill2(y: any) {
+  const c = new Uint8Array(y);
+  c[0] = 3;
+}
+for (const x of new Steps()) {
+  fill(x);
 }
 const bare: any = {
   next() {
@@ -95,8 +104,7 @@ const bare: any = {
 bare[Symbol.iterator] = undefined;
 function walk(o: any) {
   for (const y of o) {
-    const c = new Uint8Array(y);
-    c[0] = 3;
+    fill2(y);
   }
 }
 if (N < 0) walk(bare);

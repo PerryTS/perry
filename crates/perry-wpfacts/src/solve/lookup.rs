@@ -172,7 +172,15 @@ impl Model {
             if self.iterates_internal(t) {
                 let all = self.all_fields(t);
                 self.edge(all, dst);
-                self.add_prim(dst, prim::UNDEF);
+                // A builtin iterator yields its `#elems`, the values its
+                // `next` gives on a step that is not done
+                // (`builtins::iterator_method`); the done step's `undefined`
+                // is no iterated value (ECMA-262 7.4.8 IteratorStepValue).
+                // A for-of record's payload holds the iterator GetIterator
+                // returned (R-ITER-SELF): its loop value never takes it.
+                if !self.sync_builtin_iterator(t) {
+                    self.add_prim(dst, prim::UNDEF);
+                }
                 return;
             }
             let ek = self.elem_key();
@@ -872,6 +880,16 @@ impl Model {
     /// A builtin object whose iteration is not Array iteration: every
     /// builtin object template but the arrays the runtime makes
     /// (`builtins::iterates_indices`).
+    /// A builtin sync iterator (`members::Family::Iterator`, but not the
+    /// async-from-sync wrapper, whose `next` settles a promise).
+    fn sync_builtin_iterator(&self, t: Tok) -> bool {
+        use builtins::members::{bobj_family, Family, ASYNC_FROM_SYNC_ITERATOR};
+        matches!(self.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(self.tmpls[tm as usize].kind,
+                TmplKind::BObj { what, .. }
+                    if what != ASYNC_FROM_SYNC_ITERATOR && bobj_family(what) == Family::Iterator))
+    }
+
     fn iterates_internal(&self, t: Tok) -> bool {
         matches!(self.toks[t as usize], TokKind::Obj(tm, _)
             if matches!(self.tmpls[tm as usize].kind,
