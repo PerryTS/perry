@@ -1,7 +1,7 @@
 // Imported callbacks carry registry IDs. Queue them until the guest has
 // unwound, including when a timer or another callback suspends in JSPI.
 const events = [], terminators = [];
-let timer, busy = false, disposed = false, ready = false, hidden = false;
+let timer, busy = false, disposed = false, ready = false, hidden = false, woken = false;
 let finish, fail;
 let invoke, invokeControl, invokeText, turn;
 const encoder = new TextEncoder();
@@ -44,6 +44,7 @@ const env = createWebDomImports({
     reserveInput(length) { return getGuest().perry_web_input_reserve(length); },
     onTerminate(id) { terminators.push(id); },
     onRun() { getGuest().js_set_event_loop_host_driven(1); },
+    suspending: typeof host === "object" ? host?.suspending : undefined,
 });
 
 // Audio and media events arrive as text on one listener, possibly before `start`.
@@ -89,6 +90,7 @@ async function pump() {
     const guest = getGuest();
     if (!guest.js_event_loop_host_driven()) return stop();
     busy = true;
+    woken = false;
     let delay = -1;
     const deadline = performance.now() + 8;
     try {
@@ -123,7 +125,7 @@ async function pump() {
     } finally {
         busy = false;
         if (disposed || !guest.js_event_loop_host_driven()) stop();
-        else if (events.length || page?.queued()) resume.port2.postMessage(null);
+        else if (events.length || page?.queued() || woken) resume.port2.postMessage(null);
         else if (delay >= 0) schedule(delay);
     }
 }
@@ -145,5 +147,10 @@ function start() {
         schedule(0);
     });
 }
+// A call from the page into a program function asks for a turn, also mid-pump.
+function wake() {
+    woken = true;
+    schedule(0);
+}
 addEventListener("pagehide", stop);
-return { env, start, stop };
+return { env, start, stop, wake };

@@ -25,7 +25,7 @@ const HOST: &str = concat!(
 
 fn with_dom(host: &str) -> String {
     let mut page = host.to_owned();
-    page.push_str("\nfunction createPerryDomSession(getGuest, page) {\n");
+    page.push_str("\nfunction createPerryDomSession(getGuest, page, host) {\n");
     page.push_str(include_str!("ui_dom.js"));
     page.push_str(include_str!("web-dom.js"));
     page.push_str(include_str!("dom-session.js"));
