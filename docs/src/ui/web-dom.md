@@ -15,8 +15,8 @@ Rebuilding the same entry point in the same directory can add or remove UI.
 The compiler switches between its two generated hosts, but refuses to replace
 a modified host. Use an empty directory if the filesystem lacks atomic exchange.
 
-The legacy HTML backend and web-runtime use the same DOM functions for
-App, VStack, HStack, Spacer, Divider and Text. web-runtime builds its other
+The legacy HTML backend and the web target use the same DOM functions for
+App, VStack, HStack, Spacer, Divider and Text. The web target builds its other
 widgets in Rust from [DOM primitives](#dom-primitives). For a horizontal counter,
 import `HStack` and `Spacer` from `perry/ui` and replace the example's body:
 
@@ -44,7 +44,7 @@ with the same command and a fresh output directory. The adapter supports:
 - `widgetSetMaxWidth`, which centers the widget and includes padding in its
   width limit. See `docs/examples/ui/layout/max-width.ts`.
 
-web-runtime also builds these, following the [shared semantics](semantics.md):
+The web target also builds these, following the [shared semantics](semantics.md):
 
 - `SecureField` and `TextArea`, which report their whole text like `TextField`
   and accept `stateBindTextfield`.
@@ -141,7 +141,7 @@ matching slot in `wasm_runtime.js` before minification. Keep the two sets of
 markers in the same order. The legacy `__perryUiDispatch` table and
 `callWasmClosure` still handle legacy values.
 
-For web-runtime, load `UI_DOM_JS` and `web-dom.js` in the same browser scope.
+For the web target, load `UI_DOM_JS` and `web-dom.js` in the same browser scope.
 `createWebDomImports({ getMemory, resolveCallback, onRun })` returns the DOM
 functions for the Wasm `env` namespace, not a complete import object.
 
@@ -164,7 +164,7 @@ separately. Rust owns State and sends updated text through
 
 ## DOM primitives
 
-web-runtime writes its Rust widgets to the DOM through these imports. The calls
+The web target writes its Rust widgets to the DOM through these imports. The calls
 listed below the table, and `perry_dom_get_property`, `perry_dom_load_image` and
 `perry_dom_camera_sample`, return a value:
 
