@@ -40,7 +40,10 @@ describe("console bundle", () => {
 
     test("fetch under Node answers as Node does, over a pipe that is not a terminal", async t => {
         const served = createServer((_, response) => response.end("over node"));
-        const oversized = createNet(socket => socket.end(`HTTP/1.1 200 OK\r\nX: ${"a".repeat(20000)}\r\n\r\n`));
+        const oversized = createNet(socket => {
+            socket.on("error", () => {});
+            socket.end(`HTTP/1.1 200 OK\r\nX: ${"a".repeat(20000)}\r\n\r\n`);
+        });
         const closed = createServer();
         const listen = server => new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
         await Promise.all([served, oversized, closed].map(listen));
