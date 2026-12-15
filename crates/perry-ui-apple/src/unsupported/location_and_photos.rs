@@ -1,14 +1,11 @@
-//! Geolocation + image picker stubs (issue #552).
-//!
-//! This platform does not implement the new geolocation/image-picker FFI
-//! surface. The error-callback variants invoke the user's `onError` /
-//! permission-status callback with `"unsupported-platform"`; the image
-//! picker callback receives an empty array.
+//! Geolocation and the image picker (issue #552): the error and permission
+//! callbacks get `"unsupported-platform"`, and the picker returns an empty array.
+
+use crate::ffi::js_string_from_bytes;
 
 unsafe extern "C" {
     fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     fn js_nanbox_string(ptr: i64) -> f64;
     fn js_array_alloc(capacity: u32) -> *mut core::ffi::c_void;
     fn js_nanbox_pointer(ptr: i64) -> f64;

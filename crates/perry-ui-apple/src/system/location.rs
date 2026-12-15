@@ -1,3 +1,9 @@
+//! `perry/system` `getLocation`: one `CLLocationManager` fix per request.
+
+use crate::ffi::{
+    class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
+    sel_registerName,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, Encode, Encoding, RefEncode};
@@ -8,24 +14,6 @@ unsafe extern "C" {
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
-}
-
-// Raw ObjC runtime FFI for dynamic class registration
-unsafe extern "C" {
-    fn objc_allocateClassPair(
-        superclass: *const std::ffi::c_void,
-        name: *const i8,
-        extra_bytes: usize,
-    ) -> *mut std::ffi::c_void;
-    fn objc_registerClassPair(cls: *mut std::ffi::c_void);
-    fn class_addMethod(
-        cls: *mut std::ffi::c_void,
-        sel: *const std::ffi::c_void,
-        imp: *const std::ffi::c_void,
-        types: *const i8,
-    ) -> bool;
-    fn sel_registerName(name: *const i8) -> *const std::ffi::c_void;
-    fn objc_getClass(name: *const i8) -> *const std::ffi::c_void;
 }
 
 thread_local! {

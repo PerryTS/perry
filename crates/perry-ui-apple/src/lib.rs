@@ -11,9 +11,14 @@ pub mod crash_log;
 pub mod device;
 mod ffi;
 mod gc;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod input;
 pub mod log;
 pub mod media;
+pub mod system;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod uikit;
+#[cfg(any(target_os = "tvos", target_os = "visionos", target_os = "watchos"))]
+mod unsupported;
 
 pub use gc::ensure_gc_scanner_registered;

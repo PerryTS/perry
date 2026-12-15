@@ -1,4 +1,4 @@
-//! Screenshot capture for iOS (behind geisterhand feature).
+//! PNG capture of the key window.
 
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -8,12 +8,6 @@ use objc2_core_foundation::{CGRect, CGSize};
 pub extern "C" fn perry_ui_screenshot_capture(out_len: *mut usize) -> *mut u8 {
     unsafe {
         *out_len = 0;
-    }
-
-    // Check that we have a window registered
-    let has_window = crate::app::APPS.with(|a| !a.borrow().is_empty());
-    if !has_window {
-        return std::ptr::null_mut();
     }
 
     unsafe {

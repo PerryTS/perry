@@ -158,19 +158,7 @@ pub extern "C" fn perry_system_preferences_get(key_ptr: i64) -> f64 {
 /// Set border color on a widget via its CALayer.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    if let Some(view) = widgets::get_widget(handle) {
-        unsafe {
-            let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let cg_color = widgets::create_cg_color(r, g, b, a);
-                let _: () = objc2::msg_send![layer, setBorderColor: cg_color];
-                unsafe extern "C" {
-                    fn CGColorRelease(color: *mut std::ffi::c_void);
-                }
-                CGColorRelease(cg_color);
-            }
-        }
-    }
+    widgets::set_border_color(handle, r, g, b, a);
 }
 
 /// Set drop shadow on any widget via its CALayer (issue #185 Phase B).
@@ -214,14 +202,7 @@ pub extern "C" fn perry_ui_widget_set_shadow(
 /// Set border width on a widget via its CALayer.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_border_width(handle: i64, width: f64) {
-    if let Some(view) = widgets::get_widget(handle) {
-        unsafe {
-            let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![&*view, layer];
-            if !layer.is_null() {
-                let _: () = objc2::msg_send![layer, setBorderWidth: width];
-            }
-        }
-    }
+    widgets::set_border_width(handle, width);
 }
 
 /// Set edge insets (padding) on widgets with native content-inset support.
@@ -233,19 +214,13 @@ pub extern "C" fn perry_ui_widget_set_edge_insets(
     bottom: f64,
     right: f64,
 ) {
-    if let Some(view) = widgets::get_widget(handle) {
-        widgets::padding::set_edge_insets(&view, top, left, bottom, right);
-    }
+    widgets::set_edge_insets(handle, top, left, bottom, right);
 }
 
 /// Set view opacity (alpha) in [0.0, 1.0].
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_opacity(handle: i64, alpha: f64) {
-    if let Some(view) = widgets::get_widget(handle) {
-        unsafe {
-            let _: () = objc2::msg_send![&*view, setAlpha: alpha];
-        }
-    }
+    widgets::set_opacity(handle, alpha);
 }
 
 /// Set the font family on a Text widget.

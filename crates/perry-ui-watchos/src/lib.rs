@@ -8,7 +8,6 @@
 
 pub mod app;
 pub mod background;
-pub mod drag_drop;
 mod gc;
 pub mod haptics;
 pub mod notifications;
@@ -1715,10 +1714,6 @@ pub extern "C" fn __wrapper_hone_ws_message_count(_h: f64) -> f64 {
 pub extern "C" fn hone_ws_close(_h: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_close(_h: f64) {}
-
-pub mod deeplinks_stub;
-pub mod issue_552_stub;
-pub mod network_stub;
 
 // =============================================================================
 // Issue #553 — BottomNavigation, pull-to-refresh on LazyVStack, onScrollEnd,

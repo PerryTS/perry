@@ -1,4 +1,4 @@
-//! UIKit drag & drop (issue #4773) — iOS / iPadOS backend.
+//! UIKit drag & drop (issue #4773) for iOS and visionOS.
 //!
 //! Widget-level drag/drop setters that attach behavior to an existing widget
 //! handle. Unlike AppKit, UIKit lets any `UIView` host drag/drop via
@@ -20,6 +20,7 @@
 //! NOTE: compile-checked for `aarch64-apple-ios` but not behaviorally verified
 //! (drag gestures require a device/simulator session).
 
+use crate::ffi::js_string_from_bytes;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{class, define_class, msg_send, AnyThread};
@@ -35,7 +36,6 @@ unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_pointer(ptr: i64) -> f64;
     fn js_nanbox_string(ptr: i64) -> f64;
-    fn js_string_from_bytes(ptr: *const u8, len: i64) -> *const u8;
     fn js_object_alloc(class_id: u32, field_count: u32) -> *mut c_void;
     fn js_object_set_field_by_name(obj: *mut c_void, key: *const c_void, value: f64);
     fn js_array_alloc(capacity: u32) -> *mut c_void;
@@ -67,12 +67,12 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 
 unsafe fn nanbox_str(s: &str) -> f64 {
     let bytes = s.as_bytes();
-    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
+    let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
     js_nanbox_string(ptr as i64)
 }
 
 fn js_key(name: &[u8]) -> *const c_void {
-    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as i64) as *const c_void }
+    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as u32) as *const c_void }
 }
 
 unsafe fn call_provider(cb: f64) -> Option<String> {
@@ -337,7 +337,7 @@ thread_local! {
 }
 
 fn view_ptr(handle: i64) -> Option<*mut AnyObject> {
-    let view = crate::widgets::get_widget(handle)?;
+    let view = crate::uikit::get_widget(handle)?;
     Some(Retained::as_ptr(&view) as *mut AnyObject)
 }
 

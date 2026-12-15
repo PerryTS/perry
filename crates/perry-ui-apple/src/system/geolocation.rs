@@ -1,6 +1,13 @@
-//! Geolocation API (issue #552) — CLLocationManager-backed iOS implementation.
-//! Mirrors crates/perry-ui-macos/src/geolocation.rs.
+//! Geolocation API (issue #552) on `CLLocationManager`.
+//!
+//! `location.rs` answers the older API with a `(lat, lon)` callback. This one has
+//! a success callback `(lat, lng, accuracy, timestamp)` and an error callback.
 
+use crate::ffi::js_string_from_bytes;
+use crate::ffi::{
+    class_addMethod, objc_allocateClassPair, objc_getClass, objc_registerClassPair,
+    sel_registerName,
+};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, Encode, Encoding, RefEncode};
@@ -21,25 +28,7 @@ unsafe extern "C" {
         arg2: f64,
         arg3: f64,
     ) -> f64;
-    fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     fn js_nanbox_string(ptr: i64) -> f64;
-}
-
-unsafe extern "C" {
-    fn objc_allocateClassPair(
-        superclass: *const std::ffi::c_void,
-        name: *const i8,
-        extra_bytes: usize,
-    ) -> *mut std::ffi::c_void;
-    fn objc_registerClassPair(cls: *mut std::ffi::c_void);
-    fn class_addMethod(
-        cls: *mut std::ffi::c_void,
-        sel: *const std::ffi::c_void,
-        imp: *const std::ffi::c_void,
-        types: *const i8,
-    ) -> bool;
-    fn sel_registerName(name: *const i8) -> *const std::ffi::c_void;
-    fn objc_getClass(name: *const i8) -> *const std::ffi::c_void;
 }
 
 #[repr(C)]
@@ -69,6 +58,8 @@ struct WatchEntry {
     delegate: Retained<AnyObject>,
 }
 
+// `manager` and `delegate` are only kept alive until the answer arrives.
+#[allow(dead_code)]
 struct PermissionRequest {
     callback: f64,
     manager: Retained<AnyObject>,

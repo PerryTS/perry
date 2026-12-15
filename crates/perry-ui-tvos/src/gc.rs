@@ -14,8 +14,4 @@ pub(crate) fn ensure_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::app::scan_app_gc_roots(visitor);
-    crate::background::scan_background_gc_roots(visitor);
-    crate::location::scan_location_gc_roots(visitor);
-    crate::menu::scan_menu_gc_roots(visitor);
-    crate::pointer::scan_pointer_gc_roots(visitor);
 }

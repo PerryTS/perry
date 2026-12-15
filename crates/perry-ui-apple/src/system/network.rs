@@ -1,17 +1,12 @@
-//! Network reachability (issue #582) — `NWPathMonitor`-backed iOS implementation.
+//! Network reachability (issue #582) on `NWPathMonitor`.
 //!
-//! Mirrors `crates/perry-ui-macos/src/network.rs`. A single process-wide
-//! monitor runs on the main dispatch queue. `network_get_status` invokes the
-//! supplied callback synchronously with the most recently observed path, and
-//! `network_on_change` registers a listener that fires on every subsequent
-//! path update. Connection types map onto the WHATWG/Capacitor vocabulary:
-//! `"wifi" | "cellular" | "ethernet" | "none" | "unknown"`.
-//!
-//! NWPathMonitor delivers an initial path event ~immediately after `start`,
-//! so a `getStatus` call right after launch typically reports the live state
-//! within milliseconds. Callers that race ahead of that first event get
-//! `(false, "unknown")` until the monitor catches up.
+//! One process-wide monitor runs on the main dispatch queue. `get_status` calls
+//! back with the last path seen, and `on_change` listeners fire on every update.
+//! Connection types map onto `"wifi" | "cellular" | "ethernet" | "none" |
+//! "unknown"`. Until the monitor delivers its first path, right after `start`,
+//! the status is `(false, "unknown")`.
 
+use crate::ffi::js_string_from_bytes;
 use block2::RcBlock;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -23,7 +18,6 @@ unsafe extern "C" {
     fn js_promise_run_microtasks() -> i32;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
-    fn js_string_from_bytes(ptr: *const u8, len: u32) -> *mut u8;
     fn js_nanbox_string(ptr: i64) -> f64;
 }
 
@@ -59,7 +53,6 @@ const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 struct Status {
     connected: bool,
     kind: &'static str,
-    initialized: bool,
 }
 
 impl Status {
@@ -67,7 +60,6 @@ impl Status {
         Self {
             connected: false,
             kind: "unknown",
-            initialized: false,
         }
     }
 }
@@ -115,7 +107,6 @@ fn classify(path: *mut c_void) -> Status {
         return Status {
             connected: false,
             kind: "none",
-            initialized: true,
         };
     }
     let status_code = unsafe { nw_path_get_status(path) };
@@ -123,7 +114,6 @@ fn classify(path: *mut c_void) -> Status {
         return Status {
             connected: false,
             kind: "none",
-            initialized: true,
         };
     }
     let kind = if unsafe { nw_path_uses_interface_type(path, NW_INTERFACE_TYPE_WIFI) } {
@@ -138,7 +128,6 @@ fn classify(path: *mut c_void) -> Status {
     Status {
         connected: true,
         kind,
-        initialized: true,
     }
 }
 

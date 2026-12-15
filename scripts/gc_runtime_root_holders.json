@@ -1483,19 +1483,19 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-ios/src/background.rs",
+      "file": "crates/perry-ui-apple/src/system/background.rs",
       "name": "REGISTERED_BLOCKS",
       "verdict": "not_a_gc_pointer",
       "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
     },
     {
-      "file": "crates/perry-ui-ios/src/menu.rs",
+      "file": "crates/perry-ui-apple/src/input/menu.rs",
       "name": "MENUBARS",
       "verdict": "not_a_gc_pointer",
       "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
     },
     {
-      "file": "crates/perry-ui-ios/src/network.rs",
+      "file": "crates/perry-ui-apple/src/system/network.rs",
       "name": "MONITOR_BLOCK",
       "verdict": "not_a_gc_pointer",
       "why": "Retained Network.framework monitor block captures only native monitor state; JavaScript listeners are held in and rewritten through LISTENERS."
@@ -1513,13 +1513,13 @@
       "why": "The table owns OS-provided notification completion blocks with integer arguments, not JavaScript closures."
     },
     {
-      "file": "crates/perry-ui-ios/src/pointer.rs",
+      "file": "crates/perry-ui-apple/src/input/pointer.rs",
       "name": "INSTALLED",
       "verdict": "not_a_gc_pointer",
       "why": "Set of numeric widget handles whose native hook or behavior is installed; no JavaScript value is stored."
     },
     {
-      "file": "crates/perry-ui-ios/src/pointer.rs",
+      "file": "crates/perry-ui-apple/src/input/pointer.rs",
       "name": "RECOG_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
@@ -1661,12 +1661,6 @@
       "name": "REGISTERED_BLOCKS",
       "verdict": "not_a_gc_pointer",
       "why": "Retained Objective-C blocks capture stable Rust/native identifiers for OS delivery. JavaScript callbacks remain in the separately scanned HANDLERS table."
-    },
-    {
-      "file": "crates/perry-ui-macos/src/network.rs",
-      "name": "MONITOR_BLOCK",
-      "verdict": "not_a_gc_pointer",
-      "why": "Retained Network.framework monitor block captures only native monitor state; JavaScript listeners are held in and rewritten through LISTENERS."
     },
     {
       "file": "crates/perry-ui-macos/src/pointer.rs",
@@ -1829,12 +1823,6 @@
       "name": "PENDING_CONFIG",
       "verdict": "not_a_gc_pointer",
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/menu.rs",
-      "name": "MENUBARS",
-      "verdict": "not_a_gc_pointer",
-      "why": "Menu-bar entries contain native menu objects, Rust titles, and numeric menu handles. Item callbacks live in separately scanned storage."
     },
     {
       "file": "crates/perry-ui-tvos/src/state.rs",
