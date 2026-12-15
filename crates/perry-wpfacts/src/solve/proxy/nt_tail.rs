@@ -1068,6 +1068,14 @@ impl Model {
                     },
                 );
             }
+            // IterSelf (R-ITER-SELF): GetIterator of a Proxy reads
+            // `@@iterator` through its get trap; the Proxy is kept as its
+            // own iterator whatever the trap gives (no Proxy is excluded
+            // from the self-step).
+            Cons::IterSelf { dst } => {
+                let t = self.tok(TokKind::Proxy(p));
+                self.add_tok(dst, t);
+            }
             // ProtoKey: `E.prototype.key` with E the Proxy is
             // Get( Get( E, "prototype" ), key ): p.[[Get]]( "prototype", p )
             // (10.5.8), whose values the relay reads `key` on.

@@ -14,6 +14,14 @@
 //! the arm with no owner test; the bounds test always runs, and reads the
 //! cell's live length at each access (a detached owner has length 0).
 //!
+//! R-TA-VIEW: a site the facts list in `ta_view_elements` may also receive a
+//! `subarray` view of an owner of the site's kind (wpfacts: no member of the
+//! view's family has its buffer observed or reached unknown code, so its
+//! owner is never detached, transferred or resized). Its proven arm reads
+//! the cell's own length and selects the element base by representation:
+//! an owner's storage, or a view's owner's storage plus the view's fixed
+//! byte offset (`emit_cell_data_base`). No test sends a view elsewhere.
+//!
 //! Otherwise a receiver whose declared type is a typed array (a class-field
 //! read `o.f` with `f: Int32Array`) selects it. The declaration only selects
 //! it; the value's own header proves it, in O(1), at every access:
@@ -133,6 +141,17 @@ pub(crate) fn site_kind(ctx: &FnCtx<'_>, element_offset: u32) -> Option<u8> {
     (!is_bigint(kind)).then_some(kind)
 }
 
+/// R-TA-VIEW: the facts prove site `element_offset` (`site_kind`) and its
+/// receiver may be a view (wpfacts `ta_view_elements`). Only meaningful
+/// where `selected_kind` returned a proven kind: a listed site is always
+/// selected by its site fact.
+fn site_view(ctx: &FnCtx<'_>, element_offset: u32, proven: bool) -> bool {
+    proven
+        && element_offset != 0
+        && ctx.wpfacts.ta_view_elements.contains(&element_offset)
+        && site_kind(ctx, element_offset).is_some()
+}
+
 /// The kind selecting this lowering and whether the facts prove it (no owner
 /// tests). A fact selects first; a declaration keeps its owner tests unless
 /// the fact agrees.
@@ -218,39 +237,30 @@ pub(crate) struct HoistedOwner {
     pub ranged: Option<u32>,
 }
 
-/// Admit `boxed` as an owner of exactly `kind` (steps 1 and 2, emitted even
-/// for a proven kind: at entry the binding may not be read on this path) or
-/// branch to `miss`; then load its length and element base once.
+/// Admit `boxed` as a cell of exactly `kind` (emitted even for a proven
+/// kind: at entry the binding may not be read on this path) or branch to
+/// `miss`; then load its length and element base once. R-TA-VIEW: the
+/// header decides (`byte_cell::resolve`): an owner of the kind, or a
+/// non-tracking view of the kind whose owner is a plain, attached,
+/// non-resizable, non-shared owner (its owner's storage plus its offset);
+/// anything else runs the whole loop generic.
 pub(crate) fn emit_hoisted_owner(
     ctx: &mut FnCtx<'_>,
     boxed: &str,
     kind: u8,
     miss: &str,
 ) -> HoistedOwner {
-    let biased = emit_owner_proof(ctx, boxed, kind, miss, false);
-    let blk = ctx.block();
-    let len_ptr =
-        super::receiver_range::emit_field_ptr(blk, &biased, crate::runtime_abi::BYTES_LEN as i64);
-    let len = blk.load(I32, &len_ptr);
-    // The store word lies inside the allocation only when length >= 1; an
-    // empty owner fails every bounds test and never uses the base.
-    let some = ctx.new_block("tael.hoist.data");
-    let join = ctx.new_block("tael.hoist.join");
-    let some_l = ctx.block_label(some);
-    let join_l = ctx.block_label(join);
-    let from = ctx.block().label.clone();
-    let nonempty = ctx.block().icmp_ne(I32, &len, "0");
-    ctx.block().cond_br(&nonempty, &some_l, &join_l);
-    ctx.current_block = some;
-    let base = emit_data_base(ctx.block(), &biased);
-    let some_end = ctx.block().label.clone();
-    ctx.block().br(&join_l);
-    ctx.current_block = join;
-    let data = ctx.block().phi(I64, &[(&base, &some_end), ("0", &from)]);
+    let brand = [super::byte_cell::brand_for_kind(kind)];
+    let brands: &[u8] = if kind == KIND_UINT8 {
+        &super::u8_buffer_read::U8_BRANDS
+    } else {
+        &brand
+    };
+    let access = super::byte_cell::resolve(ctx, boxed, brands, miss);
     HoistedOwner {
         kind,
-        len,
-        data,
+        len: access.len,
+        data: access.data,
         ranged: None,
     }
 }
@@ -356,6 +366,7 @@ pub(crate) fn try_lower_read_want(
             integer_index,
             want,
             proven,
+            site_view(ctx, element_offset, proven),
             hoisted.as_ref(),
             in_range,
         );
@@ -411,6 +422,7 @@ pub(crate) fn try_lower_store(
                 integer_index,
                 strict,
                 proven,
+                site_view(ctx, element_offset, proven),
             );
             ctx.record_lowered_value(
                 "TypedArraySet",
@@ -603,6 +615,66 @@ fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
     blk.select(I1, &out_of_line, I64, &external, &base)
 }
 
+/// R-TA-VIEW: the element base of a proven cell that is an owner or a view
+/// (`site_view`), by its header: an owner's storage (`emit_data_base`), or
+/// for a view (`BYTES_TYPE_VIEW`) its owner's storage plus its fixed byte
+/// offset (`BYTES_AUX`; perry-runtime buffer/store.rs `data`). A view links
+/// its owner or its property bag, whose fixed first slot holds the owner
+/// boxed (`BYTES_VIEW_BAG_OWNER`); the hop is straight-line (as
+/// `byte_cell::resolve`). Needs length >= 1. No call, no safepoint: the
+/// address is used before anything can move the owner.
+fn emit_cell_data_base(ctx: &mut FnCtx<'_>, biased: &str) -> String {
+    use super::receiver_range::emit_field_ptr;
+    let owner = ctx.new_block("tael.cell.owner");
+    let view = ctx.new_block("tael.cell.view");
+    let join = ctx.new_block("tael.cell.data");
+    let owner_l = ctx.block_label(owner);
+    let view_l = ctx.block_label(view);
+    let join_l = ctx.block_label(join);
+    let blk = ctx.block();
+    let type_ptr = emit_field_ptr(blk, biased, -(crate::runtime_abi::GC_HEADER_SIZE as i64));
+    let type_byte = blk.load(I8, &type_ptr);
+    let bit = blk.and(
+        I8,
+        &type_byte,
+        &(crate::runtime_abi::BYTES_TYPE_VIEW as i8).to_string(),
+    );
+    let is_view = blk.icmp_ne(I8, &bit, "0");
+    blk.cond_br(&is_view, &view_l, &owner_l);
+    ctx.current_block = owner;
+    let own = emit_data_base(ctx.block(), biased);
+    let owner_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
+    ctx.current_block = view;
+    let blk = ctx.block();
+    let link_ptr = emit_field_ptr(blk, biased, crate::runtime_abi::BYTES_LINK as i64);
+    let link = blk.load(I64, &link_ptr);
+    let linked_word = super::byte_cell::header_word(blk, &link);
+    let linked_type = blk.and(I64, &linked_word, "255");
+    let bagged = crate::target_layout::emit_object_has_meta_word(blk, I64, &linked_type);
+    let bag_slot = blk.add(
+        I64,
+        &link,
+        &crate::runtime_abi::BYTES_VIEW_BAG_OWNER.to_string(),
+    );
+    let link_addr = blk.ptrtoint(&link_ptr, I64);
+    let owner_addr = blk.select(I1, &bagged, I64, &bag_slot, &link_addr);
+    let owner_ptr = blk.inttoptr(I64, &owner_addr);
+    let owner_bits = blk.load(I64, &owner_ptr);
+    let owner_raw = blk.and(I64, &owner_bits, crate::nanbox::POINTER_MASK_I64);
+    let owner_biased = blk.sub(I64, &owner_raw, super::receiver_range::HANDLE_FLOOR_LITERAL);
+    let base = emit_data_base(blk, &owner_biased);
+    let offset_ptr = emit_field_ptr(blk, biased, crate::runtime_abi::BYTES_AUX as i64);
+    let offset = blk.load(I32, &offset_ptr);
+    let offset = blk.zext(I32, &offset, I64);
+    let at = blk.add(I64, &base, &offset);
+    let view_end = ctx.block().label.clone();
+    ctx.block().br(&join_l);
+    ctx.current_block = join;
+    ctx.block()
+        .phi(I64, &[(&own, &owner_end), (&at, &view_end)])
+}
+
 fn emit_address_from(blk: &mut crate::block::LlBlock, data: &str, index: &str, kind: u8) -> String {
     let offset = blk.shl(I64, index, &width_shift(kind).to_string());
     let addr = blk.add(I64, data, &offset);
@@ -617,6 +689,7 @@ fn emit_read(
     integer_index: bool,
     want: Want,
     proven: bool,
+    view: bool,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
 ) -> NumberRead {
@@ -630,6 +703,7 @@ fn emit_read(
             kind,
             integer_index,
             proven,
+            view,
             hoisted,
             in_range,
             drop_bounds: false,
@@ -695,6 +769,8 @@ struct Admit<'h> {
     kind: u8,
     integer_index: bool,
     proven: bool,
+    /// R-TA-VIEW: a proven receiver may be a view (`site_view`).
+    view: bool,
     hoisted: Option<&'h HoistedOwner>,
     /// The copy's entry test proved the key in range (R-NOPOLL-RANGE).
     in_range: bool,
@@ -750,6 +826,10 @@ fn emit_admitted_address(
     ctx.current_block = load;
     emit_contract_witness(ctx, boxed, kind, &index);
     match (&biased, admit.hoisted) {
+        (Some(biased), _) if admit.view => {
+            let data = emit_cell_data_base(ctx, biased);
+            emit_address_from(ctx.block(), &data, &index, kind)
+        }
         (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
         (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
         (None, None) => unreachable!(),
@@ -790,6 +870,7 @@ fn emit_store(
     integer_index: bool,
     strict: bool,
     proven: bool,
+    view: bool,
 ) {
     let slow = ctx.new_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
@@ -808,7 +889,12 @@ fn emit_store(
         blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
-        let ptr = emit_element_address(ctx, &biased, &index, kind);
+        let ptr = if view {
+            let data = emit_cell_data_base(ctx, &biased);
+            emit_address_from(ctx.block(), &data, &index, kind)
+        } else {
+            emit_element_address(ctx, &biased, &index, kind)
+        };
         emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped);
         ctx.block().br(&done_l);
     } else {
@@ -852,6 +938,9 @@ pub(crate) fn update_kind(
     let (kind, proven) = selected_kind(ctx, object, element_offset)
         .or_else(|| binding_store_kind(ctx, object, element_offset))
         .or_else(|| super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false)))?;
+    // R-TA-VIEW: the update arm has no view address; a site a view may
+    // reach keeps the owner tests (a view takes the runtime exit).
+    let proven = proven && !site_view(ctx, element_offset, proven);
     (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
 }
 
@@ -1288,6 +1377,7 @@ pub(crate) fn try_lower_read_i32(
             kind,
             integer_index,
             proven,
+            view: site_view(ctx, element_offset, proven),
             hoisted: hoisted.as_ref(),
             in_range,
             drop_bounds: sabotaged("r1"),
@@ -1341,6 +1431,8 @@ enum IntOperand<'e> {
         index: &'e Expr,
         kind: u8,
         proven: bool,
+        /// R-TA-VIEW (`site_view`).
+        view: bool,
     },
     /// An integer Number: a literal, or a module `const` the facts prove one
     /// integer (`facts_const_number`), whose read is still lowered in order
@@ -1376,6 +1468,7 @@ fn int_operand<'e>(ctx: &FnCtx<'_>, e: &'e Expr) -> Option<IntOperand<'e>> {
                 index,
                 kind,
                 proven,
+                view: site_view(ctx, *element_offset, proven),
             })
         }
         Expr::Integer(n) if (*n as f64).abs() <= SAFE_INTEGER => {
@@ -1447,6 +1540,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                 index,
                 kind,
                 proven,
+                view,
             } => {
                 let integer_index =
                     super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
@@ -1457,6 +1551,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                     kind: *kind,
                     integer_index,
                     proven: *proven,
+                    view: *view,
                     hoisted: hoisted.as_ref(),
                     in_range,
                     drop_bounds: sabotaged("r2"),

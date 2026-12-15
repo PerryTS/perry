@@ -298,6 +298,13 @@ impl<'a> Gen<'a> {
                             .insert((fx.module, *id), (*k, object.as_ref().clone(), fx.f));
                     }
                 }
+                // Rule RP2 through a record's mode local (`perry-hir`
+                // `IteratorRecord`: `const use = arrayRecordNeedsIterator(s = s)`).
+                if let (false, Some(e)) = (*mutable, init) {
+                    if let Some(s) = super::narrow::needs_iterator_source(e) {
+                        self.needs_iter_locals.insert((fx.module, *id), s);
+                    }
+                }
                 if [
                     "__forof_lit_src_",
                     "__forof_lit_arr_",

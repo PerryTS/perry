@@ -631,6 +631,7 @@ impl Model {
                 | Cons::NotNullish { dst }
                 | Cons::FieldTruthy { dst, .. }
                 | Cons::Fulfil { dst }
+                | Cons::IterSelf { dst }
                 | Cons::Falsy { dst }
                 | Cons::NotBuffer { dst, .. }
                 | Cons::CallableValues { dst }

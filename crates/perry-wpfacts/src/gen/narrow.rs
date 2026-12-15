@@ -1170,6 +1170,50 @@ fn record_presence(needs: bool) -> Presence {
     }
 }
 
+/// The source of a record's mode local: `arrayRecordNeedsIterator(s = s)`
+/// (`perry-hir` `IteratorRecord::new`; a counted consumer adds a second,
+/// Boolean argument), the private source local `s`.
+pub(crate) fn needs_iterator_source(e: &Expr) -> Option<u32> {
+    let Expr::NativeMethodCall {
+        module,
+        method,
+        object: None,
+        args,
+        ..
+    } = e
+    else {
+        return None;
+    };
+    if module != "__perry_runtime" || method != "arrayRecordNeedsIterator" {
+        return None;
+    }
+    match args.first()? {
+        Expr::LocalSet(s, v) if matches!(v.as_ref(), Expr::LocalGet(x) if x == s) => Some(*s),
+        _ => None,
+    }
+}
+
+/// A test of a record's mode local `u`: `u == b`, `u != b` or a bare `u`,
+/// and the `arrayRecordNeedsIterator` answer it decides when it is
+/// `positive`ly true (false).
+fn needs_local_test(c: &Expr, positive: bool) -> Option<(u32, bool)> {
+    match c {
+        Expr::LocalGet(u) => Some((*u, positive)),
+        Expr::Compare {
+            op: op @ (CompareOp::Eq | CompareOp::Ne),
+            left,
+            right,
+            ..
+        } => match (left.as_ref(), right.as_ref()) {
+            (Expr::LocalGet(u), Expr::Bool(b)) => {
+                Some((*u, *b == ((*op == CompareOp::Eq) == positive)))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The source local of `arrayRecordNeedsIterator(t)`: the test of a guarded
 /// for-of (`perry-hir` `lower/for_of_guard.rs` `source_for_of`), whose
 /// IteratorRecord arm runs only when it is true.
@@ -1810,6 +1854,17 @@ impl<'a> Gen<'a> {
             0,
             &mut facts,
         );
+        // Rule RP2 / RP2-false through the record's mode local: `use == b`
+        // (or a bare `use`) decides `arrayRecordNeedsIterator(s)` of the
+        // source `s` it was computed from. Both locals are the record's
+        // own (`perry-hir` `IteratorRecord`): `use` is immutable and `s` is
+        // written only by the payload step after the record's last test of
+        // the entry, so the value tested is the value each arm reads.
+        if let Some((u, needs)) = needs_local_test(cond, positive) {
+            if let Some(&s) = self.needs_iter_locals.get(&(fx.module, u)) {
+                facts.push(Implied::Present(s, record_presence(needs)));
+            }
+        }
         // Rule ALIAS-GUARD (`guard_aliases`): a fact of `v` holds of `x`,
         // through a chain of such lets too.
         let mut k = 0;

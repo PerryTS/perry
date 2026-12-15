@@ -405,8 +405,16 @@ impl<'a> Gen<'a> {
                     }
                 }
                 let out = self.tmp("glue-pass");
-                for a in &args {
-                    self.m.edge(*a, out);
+                // `arrayRecordPayload(s, p = value, s = undefined)` is the
+                // payload's value (codegen `native_runtime_branch`): neither
+                // the released source nor the `undefined` written over it.
+                match (method, args.get(1)) {
+                    ("arrayRecordPayload", Some(&p)) => self.m.edge(p, out),
+                    _ => {
+                        for a in &args {
+                            self.m.edge(*a, out);
+                        }
+                    }
                 }
                 // The payload of a for-of record is iterated by the loop.
                 if method == "arrayRecordPayload" {

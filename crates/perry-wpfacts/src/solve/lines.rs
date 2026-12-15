@@ -109,6 +109,7 @@ impl Model {
                 format!("fieldtruthy {n} {} {test} {dst}", self.key_name(*key))
             }
             Cons::Fulfil { dst } => format!("fulfil {n} {dst}"),
+            Cons::IterSelf { dst } => format!("iterself {n} {dst}"),
             Cons::Falsy { dst } => format!("falsy {n} {dst}"),
             Cons::NotUndefined { dst } => format!("notundefined {n} {dst}"),
             Cons::NotNull { dst } => format!("notnull {n} {dst}"),

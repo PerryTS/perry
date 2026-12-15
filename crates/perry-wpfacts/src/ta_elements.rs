@@ -22,6 +22,29 @@
 //! runtime path, which converts it before the index check). The BigInt kinds
 //! are not published.
 //!
+//! R-TA-VIEW: a receiver token may also be a `subarray` view
+//! (`Model::ta_views`, 23.2.3.29 with the default species: a typed array of
+//! the receiver's kind over the receiver's buffer) of an owner of kind `K`
+//! or of such a view; the site then has kind `K` and is listed in
+//! `ta_view_elements` (codegen's owner-or-view address arm: the view's own
+//! fixed length, its owner's storage plus its fixed byte offset). A
+//! view's ROOTS are the templates whose buffer its tokens may share: an
+//! owner is its own root, a view has the roots of every token it was made
+//! from (a source that is no object, or a chain deeper than 8, has unknown
+//! roots). A root is EXPOSED when a token of a template with that root is
+//! observed by a read that may name its `buffer`, `byteOffset`, `parent` or
+//! `offset` (`Model::ta_buffer_seen`) or reached unknown code (escaped), or
+//! when the root is no typed-array owner (an ArrayBuffer the program
+//! holds). The fact holds only for a view none of whose roots is exposed
+//! (and with known roots), and only while no exposed template has unknown
+//! roots: without its ArrayBuffer nothing can transfer or detach the
+//! owner's buffer, wrap it in a DataView or another view, or resize it (an
+//! owner's buffer is fixed-length and not shared, so no view of it tracks
+//! a length). Two owners a view site may wrap stay apart: exposing one
+//! opens that view template, not the other owner's views. A view's elements are the owner's bytes: the model gives
+//! every typed-array token's elements the Numbers alone (`typed_result`),
+//! so a write through either reaches a cell of the same kind.
+//!
 //! `PERRY_FACTS_TA_ELEMENTS=0` exports nothing. The negative control
 //! `PERRY_FACTS_SABOTAGE=taelement` publishes every refused site (with the
 //! first typed-array kind its receiver holds, else Float64). The dump
@@ -59,8 +82,89 @@ fn owner_kind(m: &Model, tm: u32) -> Option<u8> {
     (numeric && !m.foreign.contains_key(&tm)).then_some(kind)
 }
 
-/// The kind every value of node `n` has, or why not.
-fn node_kind(m: &Model, n: NodeId) -> Result<u8, &'static str> {
+/// R-TA-VIEW: what the views of the program give the element sites.
+#[derive(Default)]
+struct Views {
+    /// The roots whose buffer may be observed.
+    exposed: std::collections::HashSet<u32>,
+    /// An exposed template has unknown roots: every view is open.
+    all_open: bool,
+}
+
+/// Add the roots of template `tm` to `out`; false when they are unknown.
+fn roots(m: &Model, tm: u32, depth: u32, out: &mut std::collections::HashSet<u32>) -> bool {
+    let Some((_, srcs)) = m.ta_views.get(&tm) else {
+        out.insert(tm);
+        return true;
+    };
+    if depth > 8 || srcs.is_empty() {
+        return false;
+    }
+    srcs.iter().all(|&t| match m.toks[t as usize] {
+        TokKind::Obj(stm, _) if t != TOP && !m.is_marker(t) => roots(m, stm, depth + 1, out),
+        _ => false,
+    })
+}
+
+impl Views {
+    fn new(m: &Model) -> Views {
+        let mut v = Views::default();
+        let mut seen: std::collections::HashSet<u32> = m.ta_buffer_seen.iter().copied().collect();
+        for t in 0..m.toks.len() as u32 {
+            if let TokKind::Obj(tm, _) = m.toks[t as usize] {
+                if m.is_escaped(t) && (m.ta_views.contains_key(&tm) || m.ta_elem.contains_key(&tm))
+                {
+                    seen.insert(tm);
+                }
+            }
+        }
+        for tm in seen {
+            if !roots(m, tm, 0, &mut v.exposed) {
+                v.all_open = true;
+            }
+        }
+        v
+    }
+
+    /// May the buffer under view template `tm` be observed?
+    fn open(&self, m: &Model, tm: u32) -> bool {
+        let mut rs = std::collections::HashSet::new();
+        self.all_open
+            || !roots(m, tm, 0, &mut rs)
+            || rs
+                .iter()
+                .any(|r| self.exposed.contains(r) || owner_kind(m, *r).is_none())
+    }
+
+    /// The kind of view template `tm`, or `None`. `depth` bounds the
+    /// recursion through views of views (a cycle is refused).
+    fn kind(&self, m: &Model, tm: u32, depth: u32) -> Option<u8> {
+        let (keeps, srcs) = m.ta_views.get(&tm)?;
+        if !keeps || depth > 8 || srcs.is_empty() {
+            return None;
+        }
+        let mut kind = None;
+        for &t in srcs {
+            let TokKind::Obj(stm, _) = m.toks[t as usize] else {
+                return None;
+            };
+            if t == TOP || m.is_marker(t) {
+                return None;
+            }
+            let k = owner_kind(m, stm).or_else(|| self.kind(m, stm, depth + 1))?;
+            match kind {
+                None => kind = Some(k),
+                Some(j) if j == k => {}
+                Some(_) => return None,
+            }
+        }
+        kind
+    }
+}
+
+/// The kind every value of node `n` has and whether a view is among them,
+/// or why not.
+fn node_kind(m: &Model, views: &Views, n: NodeId) -> Result<(u8, bool), &'static str> {
     let node = &m.nodes[n as usize];
     if node.prim != 0 {
         return Err("receiver:primitive");
@@ -72,6 +176,7 @@ fn node_kind(m: &Model, n: NodeId) -> Result<u8, &'static str> {
         return Err("receiver:top");
     }
     let mut kind = None;
+    let mut view = false;
     for t in node.pts.to_sorted() {
         let TokKind::Obj(tm, _) = m.toks[t as usize] else {
             return Err("receiver:not-typed-array");
@@ -79,12 +184,26 @@ fn node_kind(m: &Model, n: NodeId) -> Result<u8, &'static str> {
         if m.is_marker(t) {
             return Err("receiver:marker");
         }
-        let Some(k) = owner_kind(m, tm) else {
-            return Err(if m.ta_elem.contains_key(&tm) {
-                "receiver:not-owner"
-            } else {
-                "receiver:not-typed-array"
-            });
+        let k = match owner_kind(m, tm) {
+            Some(k) => k,
+            None if m.ta_views.contains_key(&tm) && views.open(m, tm) => {
+                return Err("receiver:view-open");
+            }
+            None => match views.kind(m, tm, 0) {
+                Some(k) => {
+                    view = true;
+                    k
+                }
+                None => {
+                    return Err(if m.ta_elem.contains_key(&tm) {
+                        "receiver:not-owner"
+                    } else if m.ta_views.contains_key(&tm) {
+                        "receiver:view-open"
+                    } else {
+                        "receiver:not-typed-array"
+                    });
+                }
+            },
         };
         if matches!(k, KIND_BIGINT64 | KIND_BIGUINT64) {
             return Err("receiver:bigint");
@@ -95,7 +214,7 @@ fn node_kind(m: &Model, n: NodeId) -> Result<u8, &'static str> {
             Some(_) => return Err("receiver:mixed-kinds"),
         }
     }
-    kind.ok_or("receiver:empty")
+    kind.map(|k| (k, view)).ok_or("receiver:empty")
 }
 
 /// A typed-array kind node `n` holds (the sabotage control only).
@@ -131,13 +250,15 @@ pub(crate) fn collect(
     }
     let with_copies =
         |n: NodeId| std::iter::once(n).chain(copies.get(&n).into_iter().flatten().copied());
-    // (module, offset) -> the kind, or the first reason a copy refuses it.
-    let mut sites: BTreeMap<(u32, u32), Result<u8, &'static str>> = BTreeMap::new();
+    let views = Views::new(m);
+    // (module, offset) -> the kind and whether a view reaches the site, or
+    // the first reason a copy refuses it.
+    let mut sites: BTreeMap<(u32, u32), Result<(u8, bool), &'static str>> = BTreeMap::new();
     let mut seen: BTreeMap<(u32, u32), u8> = BTreeMap::new();
     for e in g.element_sites.iter().filter(|e| e.byte_offset != 0) {
         let key = (e.module, e.byte_offset);
         for n in with_copies(e.recv) {
-            let here = node_kind(m, n);
+            let here = node_kind(m, &views, n);
             if sabotage {
                 if let Some(k) = any_kind(m, n) {
                     seen.entry(key).or_insert(k);
@@ -146,24 +267,31 @@ pub(crate) fn collect(
             let slot = sites.entry(key).or_insert(here);
             *slot = match (*slot, here) {
                 (Err(why), _) | (Ok(_), Err(why)) => Err(why),
-                (Ok(a), Ok(b)) if a == b => Ok(a),
+                (Ok((a, va)), Ok((b, vb))) if a == b => Ok((a, va || vb)),
                 (Ok(_), Ok(_)) => Err("receiver:mixed-kinds"),
             };
         }
     }
     for ((mi, offset), verdict) in sites {
         let verdict = match verdict {
-            Err(_) if sabotage => Ok(seen.get(&(mi, offset)).copied().unwrap_or(KIND_FLOAT64)),
+            Err(_) if sabotage => Ok((
+                seen.get(&(mi, offset)).copied().unwrap_or(KIND_FLOAT64),
+                false,
+            )),
             v => v,
         };
         if let Some(p) = probe.as_deref_mut() {
             p.push(match verdict {
-                Ok(k) => format!("# ta_element module={mi} offset={offset} kind={k}"),
+                Ok((k, false)) => format!("# ta_element module={mi} offset={offset} kind={k}"),
+                Ok((k, true)) => format!("# ta_element module={mi} offset={offset} kind={k} view"),
                 Err(why) => format!("# ta_element module={mi} offset={offset} refused={why}"),
             });
         }
-        if let (Ok(k), Some(mb)) = (verdict, bindings.get_mut(mi as usize)) {
+        if let (Ok((k, view)), Some(mb)) = (verdict, bindings.get_mut(mi as usize)) {
             mb.ta_elements.push((offset, k));
+            if view {
+                mb.ta_view_elements.push(offset);
+            }
         }
     }
 }

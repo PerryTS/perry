@@ -326,6 +326,11 @@ impl Model {
                                 t != c
                             } else if test == guard::NOT_CALLABLE {
                                 !crate::builtins::surely_callable(self, t)
+                            } else if test == guard::ITER_SELF {
+                                !matches!(
+                                    self.toks[t as usize],
+                                    TokKind::Func(..) | TokKind::BuiltinFn(_) | TokKind::Bound(_)
+                                )
                             } else if matches!(test, guard::TYPEOF_OBJ | guard::NOT_TYPEOF_FN) {
                                 // R-DEAD-REGION (A): any object but a sure
                                 // function may give "object". A Proxy's

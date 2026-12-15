@@ -178,6 +178,65 @@ impl Model {
                     }
                 }
             }
+            Cons::IterSelf { dst } => {
+                // R-ITER-SELF: a primitive keeps the step it had (a String
+                // has its own iterator; any other primitive throws).
+                if prim != 0 {
+                    let strs = self.nodes[n as usize].strs;
+                    let saved = self.cur_range.replace(self.rg(n));
+                    self.add_sy(dst, &[], prim, strs, self.nodes[n as usize].syms);
+                    self.cur_range = saved;
+                }
+                for &t in toks {
+                    // An array-like keeps its place: the runtime's array arm
+                    // iterates it (`js_get_iterator`), and the consumers
+                    // that hold it as their record's payload step it there.
+                    if t == TOP || self.is_marker(t) || self.is_array_like(t) {
+                        self.add_tok(dst, t);
+                        continue;
+                    }
+                    // The token's own `@@iterator` read: it is its own
+                    // iterator once that read may hold a value GetIterator
+                    // calls no closure for (`guard::ITER_SELF`).
+                    let ia = self.atom(crate::builtins::WK_ITERATOR);
+                    let one = self.node_l("iter-self-token");
+                    self.add_tok(one, t);
+                    let read = self.node_l("iter-self-method");
+                    self.cons(
+                        read,
+                        Cons::Guard {
+                            test: guard::ITER_SELF,
+                            from: one,
+                            dst,
+                        },
+                    );
+                    if crate::builtins::locked_chain_defines(self, t, ia) {
+                        // Its chain ends at a locked intrinsic `@@iterator`
+                        // (a native function): only its own values count.
+                        let chain = self.node_l("iter-self-chain");
+                        self.cons(chain, Cons::Defined { dst: read });
+                        self.cons(
+                            one,
+                            Cons::Load {
+                                key: Key::Named(ia),
+                                dst: chain,
+                                region: self.read_region(),
+                            },
+                        );
+                        let own = self.field_r(t, ia);
+                        self.edge(own, read);
+                    } else {
+                        self.cons(
+                            one,
+                            Cons::Load {
+                                key: Key::Named(ia),
+                                dst: read,
+                                region: self.read_region(),
+                            },
+                        );
+                    }
+                }
+            }
             Cons::Falsy { dst } => {
                 // ES ToBoolean: every object is truthy, so no object or
                 // function token is the result; ⊤ is, as its falsy
