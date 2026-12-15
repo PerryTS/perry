@@ -3,7 +3,7 @@
 From the repository root, build and serve the example:
 
 ```sh
-perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/
+perry compile docs/examples/ui/counter.ts --target web -o counter/
 python3 -m http.server 8000 --bind 127.0.0.1 --directory counter
 ```
 
@@ -86,14 +86,14 @@ It also builds the layout, widget-tree, style, animation and navigation calls:
 - `widgetAnimateOpacity`, `widgetAnimatePosition`, `NavStack`, `navstackPush`
   and `navstackPop`.
 
-As on `--target web`, the appearance colour setters, `buttonSetImage`,
+As on `--target web-legacy`, the appearance colour setters, `buttonSetImage`,
 `buttonSetImagePosition` and `stackSetDetachesHidden` do nothing. Unlike it,
 `ForEach` over a `State` renders its rows, and `SplitView`, `NavStack`,
 `ImageFile` and `widgetAddChildAt` work.
 
-`--target web` differs in three of them: its `ZStack` places the children side
+`--target web-legacy` differs in three of them: its `ZStack` places the children side
 by side, its gradient runs left to right only for a direction of exactly `1`,
-and its fixed height can shrink. web-runtime follows the shared semantics.
+and its fixed height can shrink. `--target web` follows the shared semantics.
 
 It also implements [events](events.md) and the clipboard:
 
@@ -111,7 +111,7 @@ It also implements [events](events.md) and the clipboard:
   event callbacks) returns `undefined`, as a native read without text does.
 
 It also implements menus, windows, [dialogs](dialogs.md), the app lifecycle
-and the router, with the shared semantics where `--target web` differs:
+and the router, with the shared semantics where `--target web-legacy` differs:
 
 - `menuCreate`, `menuAddItem`, `menuAddItemWithShortcut`, `menuAddSeparator`,
   `menuAddSubmenu`, `menuClear`, `menuBarCreate`, `menuBarAddMenu`,

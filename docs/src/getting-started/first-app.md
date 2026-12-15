@@ -52,7 +52,7 @@ perry app.ts -o app
 perry app.ts -o app --target ios-simulator
 
 # Web (compiles to WebAssembly + DOM bridge in a self-contained HTML file)
-perry app.ts -o app --target web   # alias: --target wasm
+perry app.ts -o dist --target web   # a page directory; serve it or `perry run web`
 open app.html
 
 # Other platforms

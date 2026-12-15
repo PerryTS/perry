@@ -16,7 +16,7 @@ sampling capabilities.
 > Linux, Media Foundation on Windows, `getUserMedia` on Web) is tracked as
 > a follow-up.
 >
-> **`--target web-runtime`** captures with `getUserMedia`, preferring the
+> **`--target web`** captures with `getUserMedia`, preferring the
 > rear camera. `cameraStart` makes the browser ask for permission, and the
 > page must be served over HTTPS or from localhost. `cameraSampleColor`
 > returns `-1` until a frame arrives, or if access is refused.

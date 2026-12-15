@@ -138,9 +138,9 @@ Use `--target` to cross-compile:
 | `wearos` | Wear OS App | ARM64 Wear OS application shared library |
 | `harmonyos` | HarmonyOS NEXT | ARM64 OHOS HAP/native library |
 | `harmonyos-simulator` | HarmonyOS Simulator | x86_64 OHOS simulator output |
-| `wasm` | WebAssembly | Self-contained HTML with WASM or raw `.wasm` binary |
-| `web` | Web | Outputs HTML file with JS |
-| `web-runtime` | Browser (experimental) | Runs a Preview 1 module with Perry's Rust runtime; see [web-runtime](#experimental-web-runtime) |
+| `web` | Browser | A page directory (`index.html`, `perry-host.js` and the module) that runs a Preview 1 module with Perry's Rust runtime; see [the web target](#the-web-target) |
+| `web-runtime`, `wasm` | Browser | Older names of `web`: still accepted, with a warning on stderr |
+| `web-legacy` | Browser (previous backend) | One HTML file with embedded WASM, or a raw `.wasm` with `-o x.wasm`. Prints a deprecation warning and goes away in the next release |
 | `windows` | Windows | Win32/GDI executable for the native Windows host architecture; x64 when cross-compiling from another OS |
 | `windows-x86_64` | Windows x64 | Explicit x64 MSVC target |
 | `windows-aarch64` | Windows ARM64 | Explicit ARM64 MSVC target (`windows-arm64` is accepted as an alias) |
@@ -151,15 +151,23 @@ Use `--target` to cross-compile:
 | `linux-musl` (`linux-x86_64-musl`) | Linux x64 (musl) | Fully static headless/server target |
 | `linux-aarch64-musl` | Linux arm64 (musl) | Fully static headless/server target |
 
-## Experimental web-runtime
+## The web target
 
 ```bash
-perry compile app.ts --target web-runtime -o dist/
+perry compile app.ts --target web -o dist/
 python3 -m http.server 8000 --directory dist --bind 127.0.0.1
 ```
 
-Open `http://127.0.0.1:8000/` in a browser with WebAssembly JavaScript Promise
-Integration (JSPI). Serve the files over HTTP rather than opening a file URL.
+Open `http://127.0.0.1:8000/` in Chrome or Edge 137, Firefox 153 or Safari 27 or
+later: the page needs WebAssembly JavaScript Promise Integration (JSPI). An older
+browser, Safari 26 and iOS 26 included, shows a message naming these versions and runs
+nothing. Serve the files over HTTP rather than opening a file URL.
+
+> **Breaking change.** `--target web` used to write one HTML file (`-o app` gave
+> `app.html`). It now writes the directory described here, so `-o` names a directory:
+> `-o app.html` and `-o app.wasm` are refused with a message that names the directory
+> form, and an existing file at the `-o` path is never replaced. `--minify` has no effect
+> on a page and says so. `--target web-legacy` keeps the old output for one more release.
 The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
 `app.wasm`; `--brotli` adds a [precompressed `.br` copy](#precompressed-output)
 of each. The module name follows the input filename. Use a separate directory per application:
@@ -177,10 +185,10 @@ This target needs a compiler built with `target-wasi` and the same runtime and
 linker as `--target wasip1`. The page displays standard output and errors as
 text. For a terminal check, run `node dist/perry-host.js` with Node 26.
 The host provides clocks, timers and randomness, not a filesystem or sockets.
-For a browser UI, try `perry compile docs/examples/ui/counter.ts --target web-runtime -o counter/`.
+For a browser UI, try `perry compile docs/examples/ui/counter.ts --target web -o counter/`.
 The [experimental DOM adapter](../ui/web-dom.md) supports the counter subset of
 `perry/ui`: App, VStack, Text, Button and reactive State. UI pages require a browser.
-Use `--target web` for the broader existing UI backend. Library output and
+`--target web-legacy` still has the broader previous UI backend. Library output and
 `--no-link` are not supported for pages.
 
 Programs that can queue work keep the normal WASI startup and exit sequence
@@ -192,15 +200,15 @@ is no longer in control when a wait ends, the pending wake does not run another 
 Programs proven synchronous omit these exports. Use a matching Preview 1
 runtime archive.
 
-### perry run web-runtime
+### perry run web
 
 ```bash
-perry run web-runtime app.ts          # compile, serve, open the browser
-perry run web-runtime app.ts --no-open
-perry --format json run web-runtime app.ts
+perry run web app.ts          # compile, serve, open the browser
+perry run web app.ts --no-open
+perry --format json run web app.ts
 ```
 
-`perry run web-runtime` compiles the page into a scratch directory, serves it on
+`perry run web` compiles the page into a scratch directory, serves it on
 `127.0.0.1` at a free port, prints the URL and runs until Ctrl-C, which stops the
 server and removes the directory (on Windows, Ctrl-C leaves the directory under the
 system temp directory). The server answers GET and HEAD only, serves files below
@@ -209,12 +217,12 @@ are refused, and so is a symlink that leads out), and checks that the `Host` hea
 names the loopback address and port. `.wasm` is served as `application/wasm`, so the
 page compiles its module while it downloads. A program that fetches a relative URL
 gets the files of the page directory, as on a static host; to ship other assets, build
-with `perry compile main.ts --target web-runtime -o dist/` and host `dist/` yourself.
+with `perry compile main.ts --target web -o dist/` and host `dist/` yourself.
 
 A browser is opened unless `--no-open` is given, `--format json` is used, `CI` is set,
 or a Linux session has neither `DISPLAY` nor `WAYLAND_DISPLAY`. With `--format json`
 the command prints the compile record, then one line
-`{"target":"web-runtime","url":"http://127.0.0.1:PORT/","directory":"..."}` and keeps
+`{"target":"web","url":"http://127.0.0.1:PORT/","directory":"..."}` and keeps
 serving; a script reads that line, drives the URL, then sends SIGINT. `--remote` is
 refused: the page is always built locally. Arguments after `--` are refused too: a page has no command line.
 
@@ -550,8 +558,8 @@ silently regressing to zero.
 
 | Flag | Description |
 |------|-------------|
-| `--minify` | Minify and obfuscate output (auto-enabled for `--target web`) |
-| `--brotli` | With `--target web-runtime`, also write a Brotli copy of each page file ([details](#precompressed-output)) |
+| `--minify` | Minify and obfuscate output (auto-enabled for `--target web-legacy`; no effect, with a warning, for `--target web`) |
+| `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](#precompressed-output)) |
 | `--march <CPU>` | CPU baseline for the generated machine code. Unset, every build targets its triple's fixed baseline, whatever machine builds it: `x86-64-v3` (AVX2) on x86-64 Linux, macOS and Windows, `apple-m1` on Apple silicon macOS, the architecture's LLVM baseline elsewhere (armv8-a on aarch64 Linux). Accepts an LLVM CPU name (`x86-64-v2`, `x86-64-v4`, `znver4`, `apple-m2`, …), `native` (opt in to the build machine's full instruction set; the binary then only runs on CPUs with every extension that machine has, e.g. AVX-512), or `generic` (the architecture's LLVM baseline, x86-64 v1 on x86-64). Also settable via `PERRY_TARGET_CPU` or perry.toml `[build] march`; `[build] native_tuning` `true`/`false` is shorthand for `native`/`generic`. Applies to app code; the runtime and stdlib archives are built at the target's default baseline. |
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |
 | `--no-auto-optimize` | Use the prebuilt full runtime/stdlib instead of rebuilding the smallest reachable feature set. |
@@ -690,8 +698,8 @@ perry app.ts -o app --target ios-simulator
 # visionOS app for simulator
 perry app.ts -o app --target visionos-simulator
 
-# Web app (WASM with DOM bridge — alias: --target wasm)
-perry app.ts -o app --target web
+# Web page (a directory; `web-runtime` and `wasm` are older names)
+perry app.ts -o dist --target web
 
 # Plugin shared library
 perry plugin.ts --output-type dylib -o plugin.dylib
@@ -708,11 +716,10 @@ perry compile app.ts -o app -vvv
 # Type-checked compilation
 perry app.ts -o app --type-check
 
-# Raw WASM binary (no HTML wrapper)
-perry app.ts -o app.wasm --target wasm
-
-# Minified web output (compresses embedded JS bridge)
-perry app.ts -o app --target web --minify
+# The previous browser backend, for one more release
+perry app.ts -o app.html --target web-legacy
+perry app.ts -o app.wasm --target web-legacy    # raw module, no bridge
+perry app.ts -o app.html --target web-legacy --minify
 ```
 
 ## Next Steps
