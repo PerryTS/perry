@@ -306,10 +306,9 @@ pub(crate) fn str_operand_handle_tag_dispatched(
 }
 
 /// `s += rhs` for a local selected from a declared string type. Runtime tags,
-/// not the annotation, choose the actual `+` operator (#7841). Canonical-Str
-/// locals originally introduced this inline dispatch; ordinary boxed locals
-/// now use it too so disabling representation selection cannot reintroduce a
-/// wrong answer.
+/// not the annotation, choose the actual `+` operator (#7841). Canonical-Str locals and
+/// ordinary boxed locals both use this inline dispatch, so disabling representation
+/// selection cannot introduce a wrong answer.
 ///
 /// - **both heap** (`STRING_TAG` on both sides): `and POINTER_MASK` →
 ///   `js_string_append(h, h)` → `or STRING_TAG` — the hot accumulator-loop

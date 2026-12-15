@@ -635,17 +635,6 @@ pub unsafe extern "C" fn js_webcrypto_export_key(format_bits: f64, key_bits: f64
     resolve_with_bytes(&key_bytes)
 }
 
-pub(super) fn b64u_uint(n: &RsaBigUint) -> String {
-    perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(n.to_bytes_be())
-}
-
-pub(super) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
-    let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(s.as_bytes())
-        .ok()?;
-    Some(RsaBigUint::from_bytes_be(&bytes))
-}
-
 pub(super) unsafe fn jwk_uint_field(obj_bits: u64, name: &[u8]) -> Option<RsaBigUint> {
     let value = object_field_string(obj_bits, name)?;
     b64u_decode_uint(&value)

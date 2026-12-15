@@ -687,13 +687,9 @@ fn rearm_after_idle_eden(discharge: Discharge) -> (Rearm, usize) {
 /// ★ #11736: the same heap re-arms the whole-arena trigger at the same point
 /// whichever collector discharges it.
 ///
-/// The non-moving reclaim releases an Eden block on its second idle
-/// collection. Before #11736 the moving minor's from-space reset zeroed that
-/// count and kept every block, so `arena_total_bytes()` — the re-arm basis —
-/// came out one block higher per idle block, and the trigger with it. On
-/// TypeScript that was 62 MB and +28 MB of peak RSS, decided by whether the
-/// arena sat exactly on the trigger (host poll, budgeted) or one block over
-/// (precise safepoint, moving).
+/// The non-moving reclaim releases an Eden block on its second idle collection. The moving
+/// minor must release it on the same count, or `arena_total_bytes()` (the re-arm basis)
+/// and the trigger come out higher by one block per idle block.
 ///
 /// Fails on the defect: the moving arm keeps the idle blocks the budgeted arm
 /// releases, so its total and its trigger are higher by those blocks.

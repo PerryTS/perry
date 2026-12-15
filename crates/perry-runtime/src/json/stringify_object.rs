@@ -17,9 +17,7 @@ use std::fmt::Write as FmtWrite;
 /// SerializeJSONProperty step 2 (`toJSON`) for a heap-valued object member,
 /// applied by the object walk BEFORE the member's key is written so a member
 /// whose `toJSON` returns `undefined` can be OMITTED per spec (test262
-/// JSON/stringify/value-tojson-arguments) instead of emitting `"k":null` — the
-/// key used to be written first, with `toJSON` running only in the value
-/// recursion below.
+/// JSON/stringify/value-tojson-arguments) instead of emitting `"k":null`.
 ///
 /// Returns `Some(result)` ONLY when a callable `toJSON` actually ran (the value
 /// is a plain object/array carrying one); `result` is what it returned. The
@@ -34,8 +32,8 @@ use std::fmt::Write as FmtWrite;
 /// the #6009 fast path (its own walk skips the `toJSON` probe when
 /// `class_id == 0`), so this adds no probe there.
 ///
-/// Guards, in an order safe for the `gc_obj_type` read below: handle ids and
-/// buffers/typed arrays carry no `GcHeader`; RegExp shares the
+/// Guards, in an order safe for the `gc_obj_type` read below: handle ids
+/// carry no `GcHeader`; buffers and typed arrays are not `ObjectHeader`s; RegExp shares the
 /// `GC_TYPE_OBJECT` tag but is not an `ObjectHeader`; a boxed primitive is a
 /// real object but must serialize as its primitive (see `stringify_value_depth`)
 /// so it is left to the normal dispatch. Date/Temporal cells carry their own
@@ -681,7 +679,9 @@ unsafe fn stringify_object_walk(
         // pointer-tagged values). Guarded by has_closure_field: if no field
         // is a closure/Symbol, the in-loop check is skipped entirely for
         // every field.
-        if has_closure_field && (is_closure_value(field_bits) || is_symbol_value(field_bits)) {
+        if has_closure_field && (is_closure_value(field_bits) || is_symbol_value(field_bits))
+            || page_handle::is_omitted(field_bits)
+        {
             continue;
         }
 
@@ -860,7 +860,11 @@ unsafe fn stringify_elements_backed_object(
             name.len() as i64,
         );
         let bits = value.to_bits();
-        if bits == TAG_UNDEFINED || is_closure_value(bits) || is_symbol_value(bits) {
+        if bits == TAG_UNDEFINED
+            || is_closure_value(bits)
+            || is_symbol_value(bits)
+            || page_handle::is_omitted(bits)
+        {
             continue;
         }
         let _value_h = iter_scope.root_nanbox_f64(value);

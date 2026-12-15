@@ -67,13 +67,10 @@ fn accumulator_rhs_is_numeric(
                 // Without this the read is not numeric, the accumulator never
                 // earns its number proof, and every `+` in the enclosing
                 // expression lowers to a tag-test diamond over
-                // `js_dynamic_string_or_number_add` — the same cost #9060 and
-                // #9091 removed for the bare-counter form.
-                // `_ if offset_reads_inlined` used to sit above the masked
-                // arm as its own guarded catch-all — which swallowed every
-                // non-offset index whenever the flag was set, so the masked
-                // test below it was unreachable. One combined catch-all keeps
-                // both reachable.
+                // `js_dynamic_string_or_number_add`.
+                // A separate `_ if offset_reads_inlined` arm above the masked arm would swallow every
+                // non-offset index whenever the flag is set, leaving the masked test below it
+                // unreachable; one combined catch-all keeps both reachable.
                 _ => {
                     (offset_reads_inlined
                         && crate::expr::packed_f64_loop_index_parts(index)

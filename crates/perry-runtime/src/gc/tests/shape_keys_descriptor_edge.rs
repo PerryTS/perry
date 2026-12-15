@@ -553,9 +553,9 @@ fn build_unrooted_keyless_semantic_shape(slot: u32) -> u32 {
     shape_id.0
 }
 
-/// #9726: keyless semantic generations used to be immortal because dead-key
-/// pruning asks about address zero, which is never a dead GC owner. A complete
-/// receiver census must retire that descriptor while preserving the inverse:
+/// #9726: dead-key pruning asks about address zero, which is never a dead GC owner, so a
+/// keyless semantic generation needs a complete receiver census to retire it. The census
+/// must retire that descriptor while preserving the inverse:
 /// the same kind of generation stays authoritative when its object is live.
 #[test]
 fn synchronous_full_trace_retires_only_uncarried_semantic_shapes() {

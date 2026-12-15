@@ -115,8 +115,8 @@ fn entry_field_value_spec_object_literal_becomes_object() {
 #[test]
 fn entry_field_value_spec_array_of_objects_does_not_collapse_to_string() {
     // Inline `[{ url: 'string', clicks: 'number' }]`. This is the
-    // exact shape that used to collapse to `String` in the old
-    // parser, breaking SwiftUI `ForEach` over the field.
+    // exact shape that must not collapse to `String`, which would break SwiftUI `ForEach`
+    // over the field.
     let inner = object_lit(vec![
         key_value("url", str_lit("string")),
         key_value("clicks", str_lit("number")),

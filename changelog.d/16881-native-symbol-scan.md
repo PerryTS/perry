@@ -1,0 +1,1 @@
+Every compile reads the runtime archives' symbol tables in process instead of running `nm` on them, and keeps only the names the program references. A one-line program compiles about 25% faster; output binaries are unchanged.

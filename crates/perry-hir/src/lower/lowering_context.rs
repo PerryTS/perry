@@ -316,6 +316,16 @@ pub struct LoweringContext {
     /// module/value resolution table — do not use it for anything requiring
     /// runtime-accurate native-module semantics.
     pub(crate) require_destructured_native_locals: HashMap<String, String>,
+    /// R-CLASS-REF-NEW: the import source of a compiled CommonJS module's
+    /// static edge record (`import { __perry_cjs_record as __perry_cjs_rec_N }
+    /// from S`, keyed by `__perry_cjs_rec_N`) and of a default import from a
+    /// JS module (keyed by its local): what the `require` syntax of a wrapped
+    /// module names. Lowering state only; no fact reads it.
+    pub(crate) cjs_import_sources: HashMap<String, String>,
+    /// R-CLASS-REF-NEW: a const bound from a static require edge: `const { K:
+    /// x } = __perry_require_static_N()` gives `x -> (S, Some(K))`, `const ns
+    /// = __perry_require_static_N()` gives `ns -> (S, None)`.
+    pub(crate) cjs_required_locals: HashMap<LocalId, (String, Option<String>)>,
     /// Built-in module aliases from require(): local_name -> module_name (e.g., "myFs" -> "fs")
     pub(crate) builtin_module_aliases: Vec<(String, String)>,
     /// Stack of type parameter scopes (for nested generics)
@@ -1115,13 +1125,11 @@ pub struct LoweringContext {
     /// `(per_evaluation_owner_local, captured_outer_ids)`,
     /// pushed by `lower_class_expr` (skipped at module top, where
     /// `filter_module_level_captures` already strips module-level ids). The
-    /// #6037/#6052 end-of-body capture-refresh machinery previously scanned
-    /// only `ast::Decl::Class` DECLARATION statements, so `var Comparator =
-    /// class _Comparator { … }` (semver's shape in every bundled class file)
-    /// never got refresh statements: a captured var assigned AFTER the class
-    /// (`var parseOptions = require_parse_options()` at file bottom) stayed
-    /// `undefined` in the snapshot forever, and dynamic construction of the
-    /// escaped class value threw "value is not a function" at pi-native init.
+    /// #6037/#6052 end-of-body capture-refresh machinery scans `ast::Decl::Class`
+    /// DECLARATION statements; this list adds capturing class expressions such as
+    /// `var Comparator = class _Comparator { … }` (semver's shape in every bundled class
+    /// file), so a captured var assigned AFTER the class
+    /// (`var parseOptions = require_parse_options()` at file bottom) gets a refresh.
     /// Both body twins (`lower_fn_body_block_stmt` and `lower_fn_expr`) mark
     /// this list's length at entry and drain their own suffix at body end;
     /// every other body-lowering path must truncate back to its entry mark so
@@ -1294,9 +1302,7 @@ pub struct LoweringContext {
     /// seen so `require_is_shadowed_by_local` does not treat the binding as
     /// shadowing the require intrinsic; the CJS wrap's synthetic
     /// `function require(...)` (a real function with a body) still shadows
-    /// via `lookup_func`. Module-wide and scope-blind like `proxy_locals` —
-    /// strictly narrower than the pre-#8343 behavior, which ignored ALL
-    /// local `require` bindings on this path.
+    /// via `lookup_func`. Module-wide and scope-blind like `proxy_locals`.
     pub(crate) require_local_is_create_require: bool,
     /// One module-owned loader shared by first-class import.meta.require reads.
     /// With the offset of the first read, which creates it.

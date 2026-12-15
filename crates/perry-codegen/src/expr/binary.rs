@@ -33,10 +33,7 @@ use super::{is_known_i32_range, lower_expr, FnCtx};
 /// All five dynamic-dispatch arms below are this one shape — the operand pair
 /// feeds a runtime helper that runs `ToPrimitive` / `ToNumeric` on both sides,
 /// so a pointer-bearing left operand has to survive the right operand's
-/// evaluation. Before #7615 slice 8 each spelled it out as
-/// `lower_operand_pair_rooted` + a `temp_root_release` on its own `return`
-/// path; that is five chances to place the release wrong, and #7462 is what
-/// one misplaced release costs.
+/// evaluation. One shared helper keeps one place for the release (#7462).
 fn lower_rooted_dynamic_binary(
     ctx: &mut FnCtx<'_>,
     helper: &str,
@@ -1154,12 +1151,24 @@ fn operand_needs_residual_coerce(ctx: &FnCtx<'_>, expr: &Expr, fallback_coerced:
 fn lower_operand_as_number(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let (raw, fallback_coerced) = lower_arithmetic_operand(ctx, expr)?;
     if operand_needs_residual_coerce(ctx, expr, fallback_coerced) {
-        Ok(ctx
-            .block()
-            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &raw)]))
+        Ok(emit_residual_coerce(ctx, &raw))
     } else {
         Ok(raw)
     }
+}
+
+/// R-COERCE-ARM: the residual ToNumber of an arithmetic operand. A plain
+/// double is its own ToNumber, so only a tagged value (an int32 box, a
+/// string, a boolean, an object with `valueOf`, ...) takes the
+/// `js_number_coerce` call, in a cold arm of its own. The call is a GC
+/// statepoint: on the merge of a conditional, or of a read's inline and slow
+/// arms, every iteration of a loop paid it plus the spills and reloads of
+/// every live GC value around it (`(len === 0 ? first :
+/// view.getUint32(..)) ^ view.getUint32(..)`). The test runs exactly where
+/// the call ran, after both operands are evaluated, so the order of
+/// `valueOf` calls is unchanged.
+fn emit_residual_coerce(ctx: &mut FnCtx<'_>, raw: &str) -> String {
+    super::dispatch::emit_math_to_number(ctx, raw)
 }
 
 /// Repsel Phase 4a.0: number-context lowering of a numeric-proven logical
@@ -1495,6 +1504,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 {
                     return Ok(value);
                 }
+                if let Some(v) = super::oob_nan::try_lower_add(ctx, left, right)? {
+                    return Ok(v); // R-OOB-NAN: element reads in number form, one fadd.
+                }
                 // Use the stricter `is_definitely_string_expr` check for
                 // the string-concat fast path. A union type `string|number`
                 // that happens to contain a number at runtime would get
@@ -1609,8 +1621,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let both_numeric = crate::type_analysis::is_numeric_expr(ctx, left)
                     && crate::type_analysis::is_numeric_expr(ctx, right);
                 // #8607: a generic registry lookup leaves the counter value
-                // typed as `Any`, so `(prev === null ? 0 : prev) + 1` used to
-                // call the full JS add dispatcher on every pipeline stage.
+                // typed as `Any`, so `(prev === null ? 0 : prev) + 1` needs this arm to avoid the full JS
+                // add dispatcher on every pipeline stage.
                 // Keep its dynamic semantics in a cold arm and let the common
                 // numeric value take the same guarded fadd used for violable
                 // declared-number reads.
@@ -1746,6 +1758,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                         // operands, so a pointer-bearing left operand must
                         // survive the right operand's evaluation.
                         let fname = bigint_dynamic_helper(*op);
+                        // R-OOB-NAN: element reads of `- * /` in number form.
+                        if let Some(v) = super::oob_nan::try_lower_arith(ctx, *op, fname, left, right)? {
+                            return Ok(v);
+                        }
                         // `-`, `*` and `/` take the same guarded diamond `+`
                         // got in #9159. The bail above is reached whenever an
                         // operand MIGHT be a BigInt, which for an unproven
@@ -1810,8 +1826,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 return Ok(blk.select(I1, &need_neg, DOUBLE, &neg_result, &result_f));
             }
 
-            let (l_raw, l_fallback_coerced) = lower_arithmetic_operand(ctx, left)?;
-            let (r_raw, r_fallback_coerced) = lower_arithmetic_operand(ctx, right)?;
+            let (l_raw, l_fallback_coerced) =
+                super::oob_nan::arith_operand(ctx, *op, left, lower_arithmetic_operand)?;
+            let (r_raw, r_fallback_coerced) =
+                super::oob_nan::arith_operand(ctx, *op, right, lower_arithmetic_operand)?;
             // Coerce non-numeric operands to numbers for arithmetic.
             // JS: `true + true = 2`, `null + 1 = 1`, etc. Without
             // this, fadd on NaN-tagged booleans propagates the NaN
@@ -1826,8 +1844,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 {
                     super::facts_number::arith_to_number(ctx, left, k, &l_raw)?
                 } else {
-                    ctx.block()
-                        .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &l_raw)])
+                    emit_residual_coerce(ctx, &l_raw)
                 }
             } else {
                 l_raw
@@ -1840,8 +1857,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 {
                     super::facts_number::arith_to_number(ctx, right, k, &r_raw)?
                 } else {
-                    ctx.block()
-                        .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &r_raw)])
+                    emit_residual_coerce(ctx, &r_raw)
                 }
             } else {
                 r_raw

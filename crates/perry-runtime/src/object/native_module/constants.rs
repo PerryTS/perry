@@ -477,9 +477,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "performance" => Some(crate::perf_hook_slots::performance_namespace()),
             "timeOrigin" => Some(crate::perf_clock::time_origin_ms()),
             "nodeTiming" => Some(crate::perf_hook_slots::js_perf_node_timing()),
-            // `constants` used to share the `perf_hooks` tag, which made
-            // `Object.keys(constants)` enumerate the MODULE's export list
-            // instead of the GC constants. It is its own namespace in Node.
+            // `constants` is its own namespace in Node: sharing the `perf_hooks` tag would make
+            // `Object.keys(constants)` enumerate the MODULE's export list instead of the GC constants.
             "constants" => Some(create_sub_namespace("perf_hooks.constants")),
             _ => None,
         },
@@ -626,6 +625,12 @@ pub(crate) unsafe fn selected_normalized_constant(
             // #2133: `fs.promises` — populated `fs_promises` singleton so
             // `const { open } = fs.promises` (and FileHandle dispatch) work.
             "promises" => Some(crate::node_submodules::commonjs_value("fs_promises")),
+            // Platform-gated, so absent from the static callable table; the
+            // bound callable dispatches through the `fs` bucket.
+            "lchmod" | "lchmodSync" if crate::fs::lchmod_is_callable_on_this_platform() => {
+                super::super::native_module_registry::js_nm_install_fs();
+                Some(bound_native_callable_export_value("fs", property))
+            }
             _ => fs_const(property).or_else(|| fs_const_tail(property)),
         },
         "fs.constants" => fs_const(property).or_else(|| fs_const_tail(property)),

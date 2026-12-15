@@ -1,19 +1,13 @@
-//! #6221 / #7238 — the ternary-recursion shape that the i64-specialization
-//! pass mis-lowered, kept as a permanent guard now that the pass is gone.
+//! #6221 / #7238: ternary-recursion shapes that must keep an exact double body.
 //!
-//! #6221: a self-recursive function whose recursive call sat inside a ternary
-//! was admitted by the gate (`i64s_expr` accepted `Expr::Conditional`) but the
-//! i64 body emitter had no `Conditional` arm and fell into its `_ => "0"`
-//! catch-all — an empty specialized body (`ret i64 0`) that shadowed the real
-//! function. A `Conditional` arm was added, and fractional `Number` literals
-//! were excluded from the gate because the emitter's `as i64` truncated them.
-//!
-//! #7238 removed the pass outright: the fractional-literal exclusion only
-//! covered literals *inside* the body, while every `number` **parameter** was
-//! `fptosi`'d on entry by the wrapper, and no intermediate was bounded at
-//! `2^53` where JS starts rounding and exact i64 arithmetic does not. Neither
-//! is statically provable for a self-recursive `number` signature. Both
-//! shapes below must therefore keep an exact double body.
+//! A self-recursive function whose recursive call sits inside a ternary must not get an
+//! empty specialized body (`ret i64 0`) that shadows the real function. More generally an
+//! i64 body for a `number` signature is unsound: a literal exclusion covers only
+//! literals *inside* the body, while every `number` **parameter** would be `fptosi`'d on
+//! entry by the wrapper, and no intermediate is bounded at `2^53` where JS starts
+//! rounding and exact i64 arithmetic does not. Neither is statically provable for a
+//! self-recursive `number` signature. Both shapes below must therefore keep an exact
+//! double body.
 
 use perry_codegen::{compile_module, AppMetadata, CompileOptions};
 use perry_hir::types::Type;
@@ -88,6 +82,7 @@ fn empty_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,

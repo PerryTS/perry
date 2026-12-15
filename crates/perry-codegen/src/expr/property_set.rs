@@ -402,19 +402,15 @@ fn lower_static_key_store(
 /// #9495: the typed-feedback `PropertySet` observation for a by-name store
 /// whose tail is `js_put_value_set`.
 ///
-/// The old strict tail folded the observation into a DISPATCHING wrapper
-/// (`js_typed_feedback_object_set_field_by_name_fast`), emitted in every build
-/// because it also chose between the shape-transition fast path and the
-/// by-name setter. The receiver-aware `[[Set]]` makes that choice inside
-/// `js_put_value_set`, so nothing is left for a wrapper to decide and the
+/// `js_put_value_set` makes the shape-transition versus by-name choice itself (the
+/// receiver-aware `[[Set]]`), so nothing is left for a wrapper to decide and the
 /// observation stands alone -- a pure-recording helper, compile-gated on
 /// `PERRY_TYPED_FEEDBACK` / `_TRACE` like every other one since #7480 step 4. A
 /// default build emits the bare `js_put_value_set` call and nothing else.
 ///
 /// The site is always REGISTERED (a no-op call-free counter bump in a default
 /// build) so that `ic_site_counter` -- and with it every later inline-cache
-/// global name in the function -- is numbered exactly as it was when the
-/// dispatching wrapper stood here.
+/// global name in the function -- is numbered whether or not the call is emitted.
 ///
 /// `key_raw` derives the bare `StringHeader*` the observer hashes, and is only
 /// run in an emitting build. It runs BEFORE the observe call and after nothing
@@ -541,8 +537,7 @@ pub(crate) fn class_key_attributed(ctx: &FnCtx<'_>, class: &str, property: &str)
 /// the surrounding `PutValueSet` lowering already uses for `o.x = v`.
 ///
 /// #9495: the generic by-name tail is that same receiver-aware `[[Set]]` in BOTH
-/// modes (`lower_put_value_property_set_by_name`). The strict tail used to be an
-/// own-property store that skipped the prototype walk; see the helper.
+/// modes (`lower_put_value_property_set_by_name`).
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Result<String> {
     // A compound's GetValue is its `UpdateGet` site while the store lowers
     // (`Expr::compound_get`); any other read stays the `Get` site.
@@ -576,6 +571,7 @@ fn lower_paired(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Re
 fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     match expr {
         Expr::PropertySet {
             object,
@@ -727,14 +723,10 @@ fn lower_store(ctx: &mut FnCtx<'_>, expr: &Expr, assignment_strict: bool) -> Res
                 && property == "length"
                 && crate::type_analysis::is_array_expr(ctx, object)
             {
-                // #7637: this arm had NO store-operand guard, while every other
-                // `PropertySet` arm in this file has had one since #7154. It is
-                // the same window: `arr.length = f()` lowers the receiver first
-                // (spec order), `f()` allocates and can drive an evacuating
-                // minor, and `js_array_set_length_strict` then truncates through
-                // a pre-move `ArrayHeader*` — the array the program keeps is
-                // left at its old length. The receiver's own slot is a root the
-                // collector rewrites; the register is not.
+                // #7637: `arr.length = f()` lowers the receiver first (spec order), and `f()` can drive
+                // an evacuating minor, so `js_array_set_length_strict` would truncate through a pre-move
+                // `ArrayHeader*`. The receiver's own slot is a root the collector rewrites; the register
+                // is not.
                 return rooting::with_operands_rooted(ctx, &[object, value], |ctx, vals| {
                     let (arr_box, val_double) = (&vals[0], &vals[1]);
                     // The arm was chosen from the receiver's ANNOTATION: a
@@ -1241,10 +1233,16 @@ fn emit_proven_class_field_store(
         // (b) otherwise the field's kind picks the value test in front of the
         //     barrier (`FieldProof::stored_value`: none for an object-only
         //     field, the primitive tag for object|boolean|null|undefined).
+        // (c) a value that is no heap pointer by construction still drops the
+        //     slot's old word: the SATB arm only (`StoredValue::NonPointer`).
         let value_non_pointer = expr_produces_non_pointer_bits_by_construction(ctx, value);
         let slot_pointer_free = wpf.is_some_and(|w| w.proof.slot_pointer_free());
-        let field_set_barrier_needed = !value_non_pointer && !slot_pointer_free;
-        let field_set_stored = wpf.map_or(super::StoredValue::Any, |w| w.proof.stored_value());
+        let field_set_barrier_needed = !slot_pointer_free;
+        let field_set_stored = if value_non_pointer {
+            super::StoredValue::NonPointer
+        } else {
+            wpf.map_or(super::StoredValue::Any, |w| w.proof.stored_value())
+        };
         // Case 2 (§3.7): the proven classes disagree on the slot, so the
         // receiver's class id selects it.
         let case2 = wpf.filter(|w| !w.proof.agrees());

@@ -1,7 +1,7 @@
 // demonstrates: Text widget styling with the real free-function API
 // docs: docs/src/ui/widgets.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, web, wasm
+// targets: ios-simulator, web
 
 import { App, VStack, Text, textSetFontSize, textSetFontWeight, textSetColor, textSetFontFamily } from "perry/ui"
 

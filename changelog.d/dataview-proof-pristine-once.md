@@ -1,0 +1,1 @@
+DataView accessors on a parameter that holds an entry proof test the %DataView.prototype% shadow bit once per proof refresh instead of at every access: only a runtime call can set the bit, and every call already dirties the proof.

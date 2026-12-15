@@ -138,10 +138,7 @@ pub(crate) unsafe fn build_dirent_object(name: &str, parent_path: &str, kind: Di
 /// Factored out because this file performs the decode in THREE places and
 /// every one of them has to be re-done *after* any allocation (#7274): the
 /// result is a bare address, so it says nothing once a collection has moved
-/// the object. Keeping one copy is what stops the three from drifting again —
-/// they already had, which is how `options_with_file_types` ended up
-/// dereferencing across `js_string_from_bytes` while its sibling
-/// `options_field_value` re-read through a handle.
+/// the object. Keeping one copy is what stops the three from drifting.
 ///
 /// # Not a root
 ///
@@ -150,10 +147,10 @@ pub(crate) unsafe fn build_dirent_object(name: &str, parent_path: &str, kind: Di
 /// live handle, never on a pre-allocation copy.
 ///
 /// #7259: a POINTER_TAG payload can be a registry handle id rather than a heap
-/// address, and `< 0x1000` sits an order of magnitude below `HANDLE_BAND_MAX` —
-/// fetch/zlib/proxy ids passed it and were dereferenced as an ObjectHeader (the
-/// Linux-only fault class of #1843/#4004/#6271). `is_handle_band` also subsumes
-/// the null check that used to follow.
+/// address, and `< 0x1000` sits an order of magnitude below `HANDLE_BAND_MAX`: a
+/// fetch/zlib/proxy id would pass it and be dereferenced as an ObjectHeader (the
+/// Linux-only fault class of #1843/#4004/#6271). `is_handle_band` also subsumes the null
+/// check.
 unsafe fn options_object_ptr(options_value: f64) -> Option<*const crate::object::ObjectHeader> {
     let bits = options_value.to_bits();
     let value = crate::value::JSValue::from_bits(bits);
@@ -176,16 +173,15 @@ unsafe fn options_object_ptr(options_value: f64) -> Option<*const crate::object:
 ///
 /// ★ #7274: `js_string_from_bytes` is a collection point, and under the C4b
 /// evacuation policy that collection MOVES. The object pointer therefore cannot
-/// be computed before it — this used to decode `obj_ptr` first, allocate the
-/// key, and then dereference the pre-collection address, reading swept
-/// from-space or an unrelated live object at the recycled address.
+/// be computed before it: a pre-collection address would read swept from-space or an
+/// unrelated live object at the recycled address.
 /// `{ withFileTypes: true }` is a fresh object literal at the call site, i.e.
 /// exactly the young object a minor triggered by the very next allocation is
 /// most likely to relocate.
 ///
 /// The allocation is hoisted above the decode and `options_value` is rooted, so
 /// the address is only ever produced from a slot the collector rewrote. This is
-/// the shape `options_field_value` (below) already used.
+/// the shape `options_field_value` (below) uses.
 pub(crate) unsafe fn options_with_file_types(options_value: f64) -> bool {
     let scope = crate::gc::RuntimeHandleScope::new();
     let options_handle = scope.root_nanbox_f64(options_value);

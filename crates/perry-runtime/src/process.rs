@@ -579,9 +579,8 @@ pub(crate) fn read_thread_cpu_micros() -> (f64, f64) {
 
 /// Get resident set size (RSS) in bytes using platform-specific APIs.
 ///
-/// 2026-07-09 audit: the mach `task_info` path is identical on every Apple
-/// OS, but was cfg-gated to macOS only — so RSS read 0 on iOS/tvOS/watchOS/
-/// visionOS and every RSS-pressure GC heuristic was silently dead exactly
+/// The mach `task_info` path is identical on every Apple OS, so it is not gated to macOS:
+/// a 0 RSS on iOS/tvOS/watchOS/visionOS would silence every RSS-pressure GC heuristic
 /// where memory is scarcest. Android reads the same procfs file as Linux.
 pub(crate) fn get_rss_bytes() -> u64 {
     #[cfg(any(

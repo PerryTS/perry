@@ -1,0 +1,1 @@
+Interpreted code (eval, `new Function`, vm) no longer replaces the members of a built-in namespace or the static members of a built-in constructor (R-INTERP-NS): the runtime refuses such a store, so whole-program facts about those members stay proven. Whole-program facts follow a run keyed by an object to the site of the run that birthed it (NESTED-SITE-RUN).

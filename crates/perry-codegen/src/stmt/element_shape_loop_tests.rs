@@ -93,6 +93,7 @@ fn ir_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -490,26 +491,12 @@ fn assert_fast_clone_is_entered(ir: &str) {
 /// given assertion is about: the negatives below (call-free, no element-read
 /// tier) are only true of the clone if the slice really is the whole clone.
 ///
-/// #7480 step 3 — ANTI-VACUITY. This used to slice from the first *substring*
-/// occurrence of `for.element_shape_fast.cond`, which is the
-/// `br label %for.element_shape_fast.cond.N` terminator of
-/// `element_shape.loop.fast.preheader`, three lines above the slow
-/// preheader's own branch. Every assertion made against the result is a
-/// NEGATIVE (`!fast_clone_has_a_call(&fast)`, `!fast.contains("js_array_get_f64")`,
-/// …), so that four-line stub satisfied all of them: the IR census that exists
-/// to prove the clone is really call-free had never been able to fail. The
-/// liveness assertion below is what makes it a gate — CLAUDE.md's "a gate must
-/// assert its subject was live".
-///
-/// #7480 step 4 — the OPPOSITE error, and the reason this now selects blocks by
-/// name instead of slicing a span. "Everything between the fast cond and the
-/// slow cond" is only the fast clone while nothing else is emitted in between.
-/// An `arr.length` bound makes the slow clone hoist its own length read, and
-/// those `plen.*` blocks land in the gap — so a call belonging to the SLOW
-/// clone was attributed to the fast one and the census failed on a fast clone
-/// that was, and still is, bare. A span that depends on what a neighbour emits
-/// can report either way; ownership is a property of the block, so ask the
-/// block.
+/// Ownership is a property of the block, so this selects blocks by name rather than
+/// slicing a span: "everything between the fast cond and the slow cond" also holds
+/// whatever a neighbour emits there (an `arr.length` bound makes the slow clone hoist
+/// `plen.*` blocks into the gap). Every assertion made against the result is a NEGATIVE,
+/// so a stub slice would satisfy all of them; the liveness assertion is what makes the IR
+/// census a gate.
 fn fast_clone_slice(ir: &str) -> String {
     let mut owned = String::new();
     let mut in_fast_block = false;
@@ -1504,7 +1491,7 @@ fn element_shape_versioned_loop_fires_for_the_7771_element_binding_shape() {
     // through the generic index-get, whose runtime call handles every shape
     // the guard declines (holes, forwarding stubs, descriptors, subclasses).
     assert!(
-        ir.contains("js_array_get_f64"),
+        ir.contains("call double @perry_array_read_cold_shared("),
         "the slow clone must keep the generic element fetch"
     );
 }

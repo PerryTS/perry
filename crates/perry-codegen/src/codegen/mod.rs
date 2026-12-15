@@ -203,7 +203,9 @@ pub(crate) fn string_pool_image_pointer(entry: &crate::strings::StringEntry) -> 
 }
 #[cfg(test)]
 pub(crate) use string_pool::class_keys_cell_in;
-pub(crate) use string_pool::{emit_image_record, image_record_symbol, image_record_symbol_of};
+pub(crate) use string_pool::{
+    emit_image_record, image_record_symbol, image_record_symbol_of, KEY_MAX_BYTE_LEN,
+};
 pub(crate) mod numeric_remainder;
 #[cfg(test)]
 mod testing_feature_gate_tests;
@@ -227,10 +229,11 @@ pub(crate) use helpers::{
 };
 pub use helpers::{resolve_target_triple, target_os_of, TARGET_NAMES};
 pub use opts::{
-    is_nextjs_runtime_module, namespace_member_class_key, namespace_member_func_key,
-    namespace_member_var_key, AppMetadata, CompileOptions, ExportReceiver,
-    ExportedObjectLiteralCapability, FpContractMode, ImportedClass, ImportedObjectLiteral,
-    ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind, ObjectLiteralMethodCandidate,
+    cjs_class_ref_key, cjs_class_ref_namespace, is_nextjs_runtime_module,
+    namespace_member_class_key, namespace_member_func_key, namespace_member_var_key, AppMetadata,
+    CompileOptions, ExportReceiver, ExportedObjectLiteralCapability, FpContractMode, ImportedClass,
+    ImportedObjectLiteral, ImportedObjectLiteralMethod, NamespaceEntry, NamespaceEntryKind,
+    ObjectLiteralMethodCandidate,
 };
 pub(crate) use opts::{CrossModuleCtx, ImportedCtor};
 pub(crate) use param_guard::scalar_descriptor_rep;
@@ -1150,9 +1153,19 @@ fn lower_module(
         class_init_chains: class_init_chains_map,
         class_header_images: class_header_images_map,
         class_birth_reps: class_birth_reps_map,
+        // Same binding rule as `class_table` / `class_ids` / the method
+        // registry: a local class owns its name, so an import carried under
+        // that name (a parent or field type pulled in by the driver's class
+        // closure, never a binding here) must not hand the local `new X()`
+        // its constructor; and the first import of a name wins (#665).
         imported_class_ctors: opts
             .imported_classes
             .iter()
+            .filter(|ic| {
+                let effective_name = ic.effective_name();
+                !hir.classes.iter().any(|c| c.name == effective_name)
+            })
+            .rev()
             .map(|ic| {
                 let effective_name = ic.effective_name();
                 let ctor_name = crate::symbol_names::constructor(&ic.source_prefix, &ic.name);
@@ -1438,6 +1451,7 @@ fn lower_module(
         program_has_tla: opts.program_has_tla,
         program_may_register_loader_hooks: opts.program_may_register_loader_hooks,
         performance_now_is_clock: opts.performance_now_is_clock,
+        process_stdio_unlinked: opts.process_stdio_unlinked,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,

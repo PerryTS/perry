@@ -1,8 +1,7 @@
-//! #6969 / #6970 / #6971 — the operand temporaries that #6951 did not reach.
-//!
-//! #6951 rooted variadic argument accumulators, concat operand pairs and
-//! literal element lists. Three sibling lowering paths kept their operands in
-//! bare LLVM SSA registers across a collection point:
+//! #6969 / #6970 / #6971 — operand temporaries beyond the ones #6951 roots (variadic
+//! argument accumulators, concat operand pairs, literal element lists). Three sibling
+//! lowering paths must not keep operands in bare LLVM SSA registers across a collection
+//! point:
 //!
 //! - **#6970** native collection-method arguments (`m.set(fresh(), churn())`) —
 //!   this one *aborted*, inside `js_map_set`, on a key whose header had been
@@ -21,26 +20,23 @@
 //!
 //! LOWERING (#7493). Two tests here assert on the SHADOW-STACK spelling of the
 //! `this`-slot root (`js_shadow_slot_bind`) and pin `NativeRootsPin::shadow()`;
-//! `a_collection_free_construction_emits_no_this_slot_root` needed the pin even
-//! though it was *passing*, because under the post-#7370 native-roots default
-//! its `!contains("@js_shadow_slot_bind")` is true of every program (hazard 4:
-//! the gate ran, its subject did not). Since #7876 every class-key cache also
-//! has one function-lifetime bind; that negative asserts there is exactly that
+//! `a_collection_free_construction_emits_no_this_slot_root` needs the pin too, because
+//! under the native-roots default its `!contains("@js_shadow_slot_bind")` is true of
+//! every program (hazard 4:
+//! the gate ran, its subject did not). Every class-key cache also has one
+//! function-lifetime bind (#7876); that negative asserts there is exactly that
 //! one bind on the legacy allocator. Inline births have no class-key cache,
 //! so their inert construction must have zero binds.
 //!
 //! The rest of this file is lowering-INDEPENDENT and deliberately unpinned.
 //!
-//! SPELLING (#7503). Until #7487 the temp-root contract was three runtime calls
-//! and this file asserted the calls. #7487 re-lowered temp roots onto pooled
-//! frame allocas — push became a store, get a load, truncate a slot clear — so
-//! `js_gc_temp_root_push` / `_get` / `_set` / `_truncate` now survive only on an
-//! FFI fallback arm that neither shipped lowering takes. Six positive
-//! assertions here failed, and — worse — every
-//! `!ir.contains("call i32 @js_gc_temp_root_push")` NEGATIVE held for every
-//! program in the language, rooted or not. The contract itself never changed.
+//! SPELLING (#7503). Temp roots are pooled frame allocas — push is a store, get a load,
+//! truncate a slot clear — so `js_gc_temp_root_push` / `_get` / `_set` / `_truncate`
+//! survive only on an FFI fallback arm that neither shipped lowering takes, and every
+//! `!ir.contains("call i32 @js_gc_temp_root_push")` NEGATIVE holds for every program in
+//! the language, rooted or not.
 //!
-//! Every rooting claim now goes through `perry_codegen::testing::temp_slots`,
+//! Every rooting claim goes through `perry_codegen::testing::temp_slots`,
 //! which names the VALUE — this producer's result went into a rooted slot, and
 //! this consuming call read it back OUT of that slot — and understands both
 //! lowerings' spelling of a slot. That is strictly stronger than the call-
@@ -48,7 +44,7 @@
 //! that SOME call existed SOMEWHERE in the module.
 //!
 //! The argument-accumulator half of this family lives in
-//! `perry_codegen::temp_root_coverage` since #6988 — in `src/`, so it runs in
+//! `perry_codegen::temp_root_coverage` (#6988), in `src/`, so it runs in
 //! the per-PR `cargo-test` gate rather than the nightly-only integration tier.
 
 use perry_codegen::testing::temp_slots::{
@@ -129,6 +125,7 @@ fn entry_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -330,17 +327,10 @@ fn map_set_with_a_non_allocating_value_emits_no_rooting_calls() {
 
 // ---------------------------------------------------------------- #6971 ----
 
-/// `s.concat(x)` used to thread a bare `StringHeader*` accumulator through an
-/// SSA register across every argument, written back into its own slot after
-/// each `js_string_concat` call because every call returns a NEW address.
-///
-/// #8450 replaced that iterative accumulator with a fused
-/// `js_string_concat_chain` call: the receiver and every argument are each
-/// rooted in their OWN slot (not one shared, repeatedly-written slot), then
-/// re-read into a scratch array right before the single chain call. This
-/// pins the #8450-shaped invariant directly with `assert_rooted_across`
-/// rather than counting stores into a shared accumulator that no longer
-/// exists.
+/// `s.concat(x)` lowers to a fused `js_string_concat_chain` call (#8450): the receiver
+/// and every argument are each rooted in their OWN slot, then re-read into a scratch
+/// array right before the single chain call. This pins that invariant directly with
+/// `assert_rooted_across`.
 #[test]
 fn concat_accumulator_is_rooted_and_written_back() {
     let ir = ir_for(
@@ -896,8 +886,8 @@ fn string_literal_concat_operand_is_re_derived_below_the_allocating_sibling() {
 }
 
 /// The gate. Nothing after the literal can collect, so nothing may move, so the
-/// register is still the value the call observes — and the IR must be exactly
-/// what it was before #6951 and before #7114: ONE load, no second one.
+/// register is still the value the call observes — and the IR must have ONE load, no
+/// second one.
 ///
 /// Without this half the "fix" could be an unconditional re-load, which would
 /// pay for the reported bug on every `"user_" + i` in the codebase.
@@ -1301,8 +1291,8 @@ fn the_new_instance_is_rooted_across_the_constructor_body() {
 }
 
 /// The gate: a class with no constructor, no fields and no heritage runs no
-/// user code between the allocation and the `new` value, so it must keep its
-/// pre-#7154 IR — no instance root, and no scope marker either.
+/// user code between the allocation and the `new` value, so it must emit no instance
+/// root, and no scope marker either.
 #[test]
 fn a_class_that_runs_no_user_code_emits_no_instance_root() {
     let ir = ir_for_new("new_inst_no_ctor.ts", vec![Expr::Number(1.0)]);
@@ -1655,8 +1645,7 @@ fn assert_assign_links_reread_and_republished(f: &str, links: usize) {
 /// The helper reads every own key of the source, so an accessor there runs
 /// arbitrary user code *inside* the helper — the route #7198 accepted, having
 /// declined "a helper's own allocation initiates a moving collection" on
-/// evidence. `Expr::Object` has rooted its accumulator since #6951; this arm
-/// never copied it.
+/// evidence. `Expr::Object` roots its accumulator (#6951), and this arm must too.
 ///
 /// The target here is a non-empty literal, so it takes the general lowering
 /// (`js_object_assign_validate_target`, then one link per source). An EMPTY
@@ -1704,8 +1693,8 @@ fn the_object_assign_accumulator_is_rooted_across_each_source() {
 ///   `s2` is lowered, re-read for every later link, and republished after
 ///   each link, exactly as the general lowering's accumulator.
 ///
-/// Negative controls: lower the target before `s1` (the pre-#14499 order)
-/// and the first source is no longer the fresh call's operand; drop the
+/// Negative controls: lower the target before `s1` and the first source is no longer the
+/// fresh call's operand; drop the
 /// `with_rooted_accumulator` wrapper and the links' accumulator stops being
 /// a slot load.
 #[test]
@@ -1805,9 +1794,8 @@ fn assert_first_source_reaches_the_fresh_link_without_a_safepoint(f: &str) {
 ///
 /// The dynamic-key write IC lowers `k → v → t`. That ordering is what keeps the
 /// TARGET safe — the pointer is materialized below everything that can collect
-/// — and the comment that used to sit there extended the claim to the key, on
-/// the grounds that "a moved key merely misses by stale bits (identity compare
-/// — false negatives only)". That is true of the three way-compares and false
+/// — but the same does not hold for the key: "a moved key merely misses by stale bits
+/// (identity compare — false negatives only)" is true of the three way-compares and false
 /// of everything below them: the miss falls through to `put.dynic.slow`, which
 /// hands the same register to `js_put_value_set_dyn_ic`, which DEREFERENCES it
 /// as a `StringHeader*`.

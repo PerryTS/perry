@@ -848,10 +848,9 @@ pub(crate) fn temporal_kind_prototype(kind: crate::temporal::TemporalKind) -> f6
     };
     // #7497 (same shape as the proven site in `js_get_global_this_builtin_value`):
     // this walk allocates a fresh key string before EACH of its three hops, and
-    // each receiver — `globalThis`, the `Temporal` namespace, the constructor —
-    // used to be a raw Rust local read BEFORE the allocation that precedes its
-    // own dereference. Root each hop and re-read its address across the key
-    // allocation.
+    // each receiver — `globalThis`, the `Temporal` namespace, the constructor — must not be
+    // a raw Rust local read BEFORE the allocation that precedes its own dereference. Root
+    // each hop and re-read its address across the key allocation.
     let scope = crate::gc::RuntimeHandleScope::new();
     // %Temporal% (the realm's original namespace), never the writable global
     // binding: node's `Temporal.X.prototype` here is the birth one.

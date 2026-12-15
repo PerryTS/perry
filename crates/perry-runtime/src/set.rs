@@ -470,7 +470,7 @@ unsafe fn strings_equal(a: *const StringHeader, b: *const StringHeader) -> bool 
 /// Extract a string pointer from a value that might be NaN-boxed with various tags.
 /// Does NOT handle SHORT_STRING_TAG (SSO) — those don't carry a heap pointer;
 /// use `string_view_from_bits` for representation-agnostic content access.
-fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
+pub(crate) fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
     let upper = bits >> 48;
     match upper {
         0x7FFF => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // STRING_TAG
@@ -1047,8 +1047,8 @@ fn set_receiver_identity(set: *const SetHeader) -> *const SetHeader {
 /// *declared* TypeScript type cannot be trusted as a layout fact, and what each
 /// arm means. Briefly: genuine `SetHeader` (`GC_TYPE_SET`) passes through, a
 /// `class X extends Set` instance is redirected onto its hidden backing, a
-/// plain object merely annotated `Set<T>` resolves to null, and anything with
-/// no readable `GcHeader` is left exactly as it was pre-#7570.
+/// plain object merely annotated `Set<T>` resolves to null, and so does
+/// anything with no readable `GcHeader`.
 #[inline(always)]
 fn clean_set_ptr(set: *const SetHeader) -> *const SetHeader {
     let set = set_receiver_identity(set);

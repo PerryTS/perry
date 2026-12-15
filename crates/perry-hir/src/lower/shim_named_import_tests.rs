@@ -106,6 +106,64 @@ fn every_perry_dispatch_row_is_a_manifest_member() {
     );
 }
 
+/// Codegen lowers some `perry/*` calls by hand (`module == "perry/ui" && method
+/// == "onFrame"`), ahead of any dispatch table. Those names must be manifest
+/// members too: the gate reads the manifest alone, so a hand-lowered name it
+/// lacks compiles to a deferred throw (onFrame, cancelFrame). The set is read
+/// from the codegen branch sources, not listed here. Names starting `__` are
+/// HIR-synthesized and never written by users.
+#[test]
+fn every_hand_lowered_perry_call_is_a_manifest_member() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../perry-codegen/src/lower_call/native");
+    let mut seen = 0usize;
+    let mut missing: Vec<String> = Vec::new();
+    for entry in std::fs::read_dir(&dir).expect("codegen native branch dir") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        for line in text.lines() {
+            let Some(at) = line.find("module == \"perry/") else { continue };
+            let rest = &line[at + "module == \"".len()..];
+            let module = &rest[..rest.find('"').unwrap()];
+            let mut tail = rest;
+            while let Some(m) = tail.find("method == \"") {
+                tail = &tail[m + "method == \"".len()..];
+                let method = &tail[..tail.find('"').unwrap()];
+                if method.starts_with("__") {
+                    continue;
+                }
+                seen += 1;
+                if perry_api_manifest::module_lacks_member(module, method) {
+                    missing.push(format!("{module}.{method}"));
+                }
+            }
+        }
+    }
+    assert!(seen > 10, "scan found only {seen} hand-lowered calls; did the branch files move?");
+    assert!(
+        missing.is_empty(),
+        "hand-lowered by codegen but missing from the API manifest: {missing:?}"
+    );
+}
+
+/// onFrame / cancelFrame are lowered by hand in codegen; the gate must not
+/// defer them to a runtime throw.
+#[test]
+fn perry_ui_on_frame_and_cancel_frame_are_not_unimplemented() {
+    let hir = lower(
+        "import { App, Text, onFrame, cancelFrame } from \"perry/ui\";\n\
+         function tick(): void { onFrame(tick); }\n\
+         const id = onFrame(tick); cancelFrame(id);\n\
+         App({ title: \"t\", width: 200, height: 100, body: Text(\"hi\") });",
+        true,
+    )
+    .expect("onFrame/cancelFrame must lower in strict mode");
+    assert!(!hir.contains("not implemented"), "{hir}");
+}
+
 #[test]
 fn perry_ui_text_styling_lowers_to_its_runtime_call() {
     let hir = lower(

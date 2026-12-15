@@ -1,4 +1,5 @@
 use super::*;
+use crate::bigint::compare::ordering;
 
 /// Strip POINTER_TAG NaN-box bits from a buffer-pointer-like u64. Returns
 /// the raw heap address as usize. Returns 0 if the input is below the heap.
@@ -533,14 +534,6 @@ pub extern "C" fn js_buffer_to_json(buf_ptr: f64) -> f64 {
     obj.with_mut_ptr::<crate::object::ObjectHeader, _>(|obj| {
         f64::from_bits(crate::JSValue::pointer(obj as *mut u8).bits())
     })
-}
-
-fn ordering(order: std::cmp::Ordering) -> i32 {
-    match order {
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
-    }
 }
 
 #[cfg(test)]

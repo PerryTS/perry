@@ -22,7 +22,9 @@
 //! bodies), the fold changes no inlining decision and only what codegen sees.
 //!
 //! Admission: a top-level `module.init` `let` that is immutable, whose
-//! initializer is a number, integer, string or boolean literal, and that no
+//! initializer is a number, integer, string, boolean, `null` or `undefined`
+//! literal (R-FOLD-NULL: `x === NO_TASK` over `const NO_TASK = null` then
+//! compares against the literal), and that no
 //! `LocalSet` / `Update` in the module writes (a `const` cannot be, but the
 //! scan is cheap and keeps the pass honest against synthesized bindings).
 //! Reads are folded in every function, method, accessor and constructor
@@ -193,7 +195,12 @@ fn known_string(expr: &Expr, known: &HashMap<LocalId, String>) -> Option<String>
 fn is_foldable_literal(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Integer(_) | Expr::Number(_) | Expr::String(_) | Expr::Bool(_)
+        Expr::Integer(_)
+            | Expr::Number(_)
+            | Expr::String(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::Undefined
     )
 }
 
@@ -240,89 +247,10 @@ fn collect_written_in_stmts(stmts: &[Stmt], written: &mut HashSet<LocalId>) {
 }
 
 fn walk_stmt_exprs(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
-    match stmt {
-        Stmt::Let { init: Some(e), .. }
-        | Stmt::Expr(e)
-        | Stmt::Throw(e)
-        | Stmt::Return(Some(e), _) => f(e),
-        Stmt::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            f(condition);
-            for s in then_branch {
-                walk_stmt_exprs(s, f);
-            }
-            if let Some(e) = else_branch {
-                for s in e {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-        }
-        Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            f(condition);
-            for s in body {
-                walk_stmt_exprs(s, f);
-            }
-        }
-        Stmt::For {
-            init,
-            condition,
-            update,
-            body,
-        } => {
-            if let Some(s) = init {
-                walk_stmt_exprs(s, f);
-            }
-            if let Some(e) = condition {
-                f(e);
-            }
-            if let Some(e) = update {
-                f(e);
-            }
-            for s in body {
-                walk_stmt_exprs(s, f);
-            }
-        }
-        Stmt::Switch {
-            discriminant,
-            cases,
-            ..
-        } => {
-            f(discriminant);
-            for case in cases {
-                if let Some(t) = &case.test {
-                    f(t);
-                }
-                for s in &case.body {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-        }
-        Stmt::Try {
-            body,
-            catch,
-            finally,
-            ..
-        } => {
-            for s in body {
-                walk_stmt_exprs(s, f);
-            }
-            if let Some(c) = catch {
-                for s in &c.body {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-            if let Some(fin) = finally {
-                for s in fin {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-        }
-        Stmt::Labeled { body, .. } => walk_stmt_exprs(body, f),
-        _ => {}
-    }
+    perry_hir::walker::stmt_any_expr(stmt, &mut |expr| {
+        f(expr);
+        false
+    });
 }
 
 fn fold_stmts(stmts: &mut Vec<Stmt>, consts: &HashMap<LocalId, Expr>) {
@@ -823,6 +751,34 @@ mod tests {
                 &m.functions[0].body[0],
                 Stmt::Return(Some(Expr::Compare { right, .. }), _)
                     if matches!(right.as_ref(), Expr::Integer(1023))
+            ),
+            "{:?}",
+            m.functions[0].body[0]
+        );
+    }
+
+    /// R-FOLD-NULL: `const NO_TASK = null` (Richards) and `const N =
+    /// undefined` fold like any other literal, each to its own value.
+    #[test]
+    fn a_null_or_undefined_module_binding_folds_to_that_literal() {
+        let mut m = module_with_const(false, Expr::Null);
+        run(&mut m);
+        assert!(
+            matches!(
+                &m.functions[0].body[0],
+                Stmt::Return(Some(Expr::Compare { right, .. }), _)
+                    if matches!(right.as_ref(), Expr::Null)
+            ),
+            "{:?}",
+            m.functions[0].body[0]
+        );
+        let mut m = module_with_const(false, Expr::Undefined);
+        run(&mut m);
+        assert!(
+            matches!(
+                &m.functions[0].body[0],
+                Stmt::Return(Some(Expr::Compare { right, .. }), _)
+                    if matches!(right.as_ref(), Expr::Undefined)
             ),
             "{:?}",
             m.functions[0].body[0]

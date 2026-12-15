@@ -76,6 +76,18 @@ enum Command {
         #[arg(long = "archive", required = true)]
         archives: Vec<PathBuf>,
     },
+    /// R-HELD (ii): every realm body that can run a dispatch helper
+    /// (`realm_decl! { dispatch = { .. } }`) declares a call of its keys.
+    Held {
+        #[arg(long)]
+        manifest: PathBuf,
+        /// `Realm.path`: read this declaration as stating no effects
+        /// (sabotage runs: the check must then fail for it).
+        #[arg(long = "undeclare")]
+        undeclared: Vec<String>,
+        #[arg(long = "archive", required = true)]
+        archives: Vec<PathBuf>,
+    },
     /// Check the effect declarations of realm natives (`realm-v1.json`)
     /// against the call graph; print the census of all realm natives.
     Effects {
@@ -220,6 +232,29 @@ fn run() -> Result<()> {
             if report.failures != 0 {
                 bail!(
                     "{} effect declaration(s) contradict the call graph",
+                    report.failures
+                );
+            }
+        }
+        Command::Held {
+            manifest,
+            undeclared,
+            archives,
+        } => {
+            let (g, res) = analyze(&archives, &rules, &root)?;
+            let report = perry_gc_effects::held::check(
+                &g,
+                &res.indirect_pred,
+                &res.effect_reach.js_cut,
+                &std::fs::read_to_string(&manifest)?,
+                &undeclared,
+            )?;
+            for line in &report.lines {
+                println!("{line}");
+            }
+            if report.failures != 0 {
+                bail!(
+                    "{} realm bod(ies) run held state's members without declaring the call",
                     report.failures
                 );
             }

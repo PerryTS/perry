@@ -318,7 +318,9 @@ pub struct PerryLayoutDesc {
     pub parent_class_id: u32,
     /// Immutable layout-owned method index, or null.
     pub methods: *const methods::PerryFamilyMethods,
-    pub shape_id: u32,
+    /// The id the first birth or registration publishes into the image. Atomic
+    /// because it is written while `&PerryLayoutDesc` borrows are live.
+    pub shape_id: std::sync::atomic::AtomicU32,
     /// The static GC scan plan ([`crate::codegen_abi::layout_gc_plan`]): bit 31
     /// set and the slots that may hold a heap pointer in bits 0..=30, or 0 for
     /// the generic walk. Immutable image data emitted by codegen; the
@@ -503,7 +505,7 @@ section_sentinel!(
     PerryLayoutDesc,
     PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         family: SENTINEL_FAMILY,
         variant: 0,
@@ -678,6 +680,7 @@ pub(crate) use registration::runtime_layout_installed;
 pub(crate) fn registration_installs() -> u32 {
     registration::RUNTIME_LAYOUT_INSTALLS.with(|n| n.get())
 }
+pub(crate) use registration::birth_band_desc_rows;
 pub(crate) use registration::layout_key_word;
 pub(crate) use registration::register_function_layout;
 pub(crate) use registration::register_namespace_layout;
@@ -686,6 +689,11 @@ pub(crate) use registration::register_one_bound;
 #[cfg(test)]
 pub(crate) use registration::register_static_layouts;
 pub(crate) use registration::register_static_layouts_in;
+pub(crate) use registration::verify_skipped_walk;
+#[cfg(test)]
+pub(crate) use registration::walk_leaves_row;
+#[cfg(test)]
+pub(crate) use registration::STARTUP_WALK_ROWS;
 
 /// Allocate an object of a registered layout: the header, `slot_count`
 /// slots holding the hole marker, and the layout word. The caller (a static
@@ -1079,6 +1087,42 @@ pub(crate) unsafe fn alloc_layout_prototype(
     obj
 }
 
+/// [`alloc_layout_prototype`] for a layout whose prototype is a runtime
+/// prototype family (`runtime_layouts::*_PROTO_FAMILY`): the newborn is linked
+/// to `proto`, the object carrying the family's serial, by its layout word
+/// alone, as a family birth is (`family_birth`), so it never relinks off its
+/// declared layout. None (the caller takes the generic birth) when the layout
+/// names no family or `proto` does not carry its serial.
+///
+/// # Safety
+/// `desc` is a registered runtime descriptor; `proto` is null or a live
+/// `ObjectHeader`. Collection is suppressed by the caller.
+pub(crate) unsafe fn alloc_layout_prototype_linked(
+    desc: *const PerryLayoutDesc,
+    proto: *mut ObjectHeader,
+) -> Option<*mut ObjectHeader> {
+    let d = &*desc;
+    if proto.is_null() || d.proto.addr() < LAYOUT_PROTO_TAG_END {
+        return None;
+    }
+    let serial = proto_family_serial_registered(d.proto);
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(proto));
+    if serial == 0 || meta.is_null() || (*meta).proto_serial != serial {
+        return None;
+    }
+    let bits = crate::value::js_nanbox_pointer(proto as i64).to_bits();
+    // The identity names one prototype for its whole life; refill only an
+    // emptied word, as `family_birth` does.
+    if super::shapes::identity_prototype_word(serial) != bits {
+        super::shapes::write_identity_word(serial, bits);
+    }
+    let obj = alloc_layout_prototype(desc, 0);
+    // The prototype edge lives outside the heap: a black newborn shades it
+    // during an incremental mark (`family_birth`).
+    crate::gc::runtime_shade_external_edge(bits);
+    Some(obj)
+}
+
 /// R-DECL-FILL: the runtime's population of a builtin prototype born on its
 /// declared layout ([`alloc_layout_prototype`]). The layout
 /// already holds every key and its attribute entry (the spec descriptor), so
@@ -1270,7 +1314,13 @@ pub(crate) unsafe fn prototype_image(
     {
         return None;
     }
-    if !bound.is_empty() && register_one_bound(d, (*d).shape_id, bound) != id {
+    if !bound.is_empty()
+        && register_one_bound(
+            d,
+            d.shape_id.load(std::sync::atomic::Ordering::Acquire),
+            bound,
+        ) != id
+    {
         return None;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1644,6 +1694,28 @@ pub(crate) fn word_is_class_family_layout(word: u32, class_id: u32) -> bool {
     };
     let desc = declaration.instance_layout;
     !desc.is_null() && family_for_word(word) == Some(desc)
+}
+
+/// Is `word` a fill-last sibling of class `class_id`'s own family layout? An
+/// out-of-order optional fill steps a family object to the family's key list
+/// with the filled key last, every key at its slot (`shapes::fill_last`), and
+/// later out-of-order fills step it on the same way. The sibling names no
+/// family descriptor (its positions are not the descriptor's), so the object
+/// is told by the edges: `word` is reached from the family's own word by
+/// fill-last steps.
+pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
+    let Some(declaration) = super::class_registry::declarations::class_declaration(class_id) else {
+        return false;
+    };
+    let desc = declaration.instance_layout;
+    if desc.is_null() {
+        return false;
+    }
+    let Some(own) = registered_layout_id(unsafe { load_layout_id(desc) }) else {
+        return false;
+    };
+    let word = layout_id_of_word(word);
+    own != word && super::shapes::fill_last_reaches(LayoutWord(own), LayoutWord(word))
 }
 
 /// Is `d` a layout of class family `class_id` or of a family descending
@@ -2174,8 +2246,8 @@ pub(crate) unsafe fn snap_image_replay_birth(
     id: u32,
     fam_serial: u64,
 ) -> Result<u32, String> {
-    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Acquire};
-    let cell = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    use std::sync::atomic::{AtomicU64, Ordering::Acquire};
+    let cell = &(*desc).shape_id;
     let layout = (*desc).layout_id;
     if !lazy && cell.load(Acquire) != 0 {
         return Err(format!(
@@ -2225,7 +2297,7 @@ pub(crate) unsafe fn snap_image_test_family_layout() -> *const PerryLayoutDesc {
     let mut fam = std::ptr::read((*orig).proto);
     fam.serial = 0;
     let mut d = std::ptr::read(orig);
-    d.shape_id = 0;
+    d.shape_id = std::sync::atomic::AtomicU32::new(0);
     d.proto = Box::leak(Box::new(fam));
     Box::leak(Box::new(d))
 }

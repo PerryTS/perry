@@ -19,19 +19,11 @@ use super::*;
 // Honest tags (#340/#341): a `Timeout` / `Immediate` handed to JS is an
 // ORDINARY object.
 //
-// `setTimeout` used to return its registry id NaN-boxed with `POINTER_TAG`,
-// so a timer was a small integer pretending to be a pointer. That id is not
-// even unambiguous: `primitive_methods.rs` had to document that "timer ids and
-// perry-ffi registry handles share the pointer-tagged small-integer band and
-// both count from 1", so a live HTTP/2 server handle 1 and a `setTimeout` id 1
-// were the same value and the method dispatch had to guess between them.
-//
-// The value JS receives is now a `GC_TYPE_OBJECT` with a family class id, a
+// The value JS receives is a `GC_TYPE_OBJECT` with a family class id, a
 // real ShapeId and a per-family prototype carrying `ref` / `unref` / `hasRef` /
 // `refresh` / `close`, `Symbol.dispose` and (Timeout only, matching node)
 // `Symbol.toPrimitive`. The registry id rides in `ObjectMeta.native_state`, so
-// the id stays the runtime's internal currency and only the JS-visible handle
-// changes. Seven dispatch arms keyed on `is_known_timer_id` go away with it.
+// the id stays the runtime's internal currency.
 //
 // State word: bit 0 present, bit 1 immediate, bits 8.. the timer id.
 // ===========================================================================
@@ -372,9 +364,11 @@ fn install_timer_symbol_method(
     if closure.is_null() {
         return;
     }
+    // Its family first: the naming below keeps a function that has no
+    // `prototype` bag-less when its info states name and length.
+    crate::object::native_module::set_builtin_closure_non_constructable(closure as usize);
     crate::object::native_module::set_bound_native_closure_name(closure, display_name);
     crate::object::native_module::set_builtin_closure_length(closure as usize, arity);
-    crate::object::native_module::set_builtin_closure_non_constructable(closure as usize);
     unsafe {
         crate::symbol::js_object_set_symbol_property(
             crate::value::js_nanbox_pointer(proto as i64),
@@ -429,19 +423,19 @@ fn build_timer_prototypes() {
         crate::object::install_proto_method(
             proto,
             "ref",
-            crate::fn_info!(timer_proto_ref_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(timer_proto_ref_thunk, 0; with_name("ref"), with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
             0,
         );
         crate::object::install_proto_method(
             proto,
             "unref",
-            crate::fn_info!(timer_proto_unref_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(timer_proto_unref_thunk, 0; with_name("unref"), with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
             0,
         );
         crate::object::install_proto_method(
             proto,
             "hasRef",
-            crate::fn_info!(timer_proto_has_ref_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+            crate::fn_info!(timer_proto_has_ref_thunk, 0; with_name("hasRef"), with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
             0,
         );
         // Measured against node 26.8.1: `Timeout.prototype` owns exactly
@@ -454,13 +448,13 @@ fn build_timer_prototypes() {
             crate::object::install_proto_method(
                 proto,
                 "refresh",
-                crate::fn_info!(timer_proto_refresh_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(timer_proto_refresh_thunk, 0; with_name("refresh"), with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
             crate::object::install_proto_method(
                 proto,
                 "close",
-                crate::fn_info!(timer_proto_close_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
+                crate::fn_info!(timer_proto_close_thunk, 0; with_name("close"), with_declared(0), with_flags(crate::closure::FN_BUILTIN)),
                 0,
             );
         }
@@ -469,7 +463,7 @@ fn build_timer_prototypes() {
             proto,
             "dispose",
             "[Symbol.dispose]",
-            crate::fn_info!(timer_proto_dispose_thunk, 0; with_declared(0)),
+            crate::fn_info!(timer_proto_dispose_thunk, 0; with_name("[Symbol.dispose]"), with_declared(0)),
             0,
         );
         if !is_immediate {
@@ -477,7 +471,7 @@ fn build_timer_prototypes() {
                 proto,
                 "toPrimitive",
                 "[Symbol.toPrimitive]",
-                crate::fn_info!(timer_proto_to_primitive_thunk, 1; with_declared(1)),
+                crate::fn_info!(timer_proto_to_primitive_thunk, 1; with_name("[Symbol.toPrimitive]"), with_declared(1)),
                 1,
             );
         }

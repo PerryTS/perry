@@ -1,7 +1,7 @@
 //! Realm-owned Error constructors over current Error cells and declaration facts.
 use super::host_core_intrinsics::{
     completion, define_data, factory_function, get_prototype_from_constructor,
-    intrinsic_default_prototype, protected,
+    intrinsic_default_prototype, protected, text,
 };
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
@@ -19,12 +19,6 @@ fn undefined() -> f64 {
 }
 fn boxed<T>(ptr: *const T) -> f64 {
     crate::value::js_nanbox_pointer(ptr as i64)
-}
-fn text(value: &str) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        value.as_ptr(),
-        value.len() as u32,
-    ) as i64)
 }
 fn fail(message: &[u8]) -> ! {
     crate::object::throw_object_type_error(message)

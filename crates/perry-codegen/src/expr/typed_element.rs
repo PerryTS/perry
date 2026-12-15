@@ -41,11 +41,12 @@
 //! against a Number tests the ordered case inline (`ucomisd`) and gives the
 //! unordered case (NaN, `undefined`, anything a lying annotation produced) to
 //! the runtime's relational helper. That is exact for every value.
+use super::ta_element_read::{NumberRead, Want};
 use super::FnCtx;
 use crate::types::{DOUBLE, F32, I1, I16, I32, I64, I8};
 use anyhow::Result;
 use perry_hir::types::Type as HirType;
-use perry_hir::{CompareOp, Expr};
+use perry_hir::{BinaryOp, CompareOp, Expr};
 
 /// `BYTES_OUT_OF_LINE` within the low byte of the header's `_reserved` flags.
 const OUT_OF_LINE_FLAG: i8 = crate::runtime_abi::BYTES_OUT_OF_LINE as u8 as i8;
@@ -306,6 +307,29 @@ pub(crate) fn try_lower_read(
     element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
+    let want = if number_context { Want::Number } else { Want::Value };
+    Ok(try_lower_read_want(ctx, object, index, element_offset, want)?.map(|read| read.num))
+}
+
+/// Can [`try_lower_read_want`] lower this read? (Pure; R-OOB-NAN.)
+pub(crate) fn read_applies(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> bool {
+    selected_kind(ctx, object, element_offset).is_some_and(|(kind, _)| !is_bigint(kind))
+        && key_is_element_candidate(ctx, index)
+}
+
+/// [`try_lower_read`] in any [`Want`] form.
+pub(crate) fn try_lower_read_want(
+    ctx: &mut FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+    want: Want,
+) -> Result<Option<NumberRead>> {
     let Some((kind, proven)) = selected_kind(ctx, object, element_offset) else {
         return Ok(None);
     };
@@ -321,7 +345,7 @@ pub(crate) fn try_lower_read(
             &values[1],
             kind,
             integer_index,
-            number_context,
+            want,
             proven,
             hoisted.as_ref(),
             in_range,
@@ -330,7 +354,7 @@ pub(crate) fn try_lower_read(
             "TypedArrayGet",
             None,
             "TypedArrayGet.declared_kind_inline",
-            &crate::native_value::LoweredValue::js_value(value.clone()),
+            &crate::native_value::LoweredValue::js_value(value.num.clone()),
             None,
             None,
             None,
@@ -582,11 +606,11 @@ fn emit_read(
     key: &str,
     kind: u8,
     integer_index: bool,
-    number_context: bool,
+    want: Want,
     proven: bool,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
-) -> String {
+) -> NumberRead {
     let slow = ctx.new_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
     let slow_l = ctx.block_label(slow);
@@ -618,20 +642,41 @@ fn emit_read(
         "js_dyn_index_get",
         &[(DOUBLE, boxed), (DOUBLE, key)],
     );
-    let fallback = if number_context {
-        ctx.block()
-            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)])
-    } else {
-        fallback
+    // The hot arm (when there is one) is the element itself: a Number.
+    let mut raws = incoming.clone();
+    let mut exotics: Vec<(String, String)> =
+        incoming.iter().map(|(_, l)| ("false".to_owned(), l.clone())).collect();
+    let fallback_raw = fallback.clone();
+    let (fallback, fallback_exotic) = match want {
+        Want::NumberRead => super::ta_element_read::cold_number_read(ctx, &fallback),
+        Want::Number => (
+            ctx.block()
+                .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &fallback)]),
+            "false".to_owned(),
+        ),
+        Want::Value => (fallback, "false".to_owned()),
     };
-    incoming.push((fallback, ctx.block().label.clone()));
+    let slow_end = ctx.block().label.clone();
+    incoming.push((fallback, slow_end.clone()));
+    raws.push((fallback_raw, slow_end.clone()));
+    exotics.push((fallback_exotic, slow_end));
     ctx.block().br(&done_l);
     ctx.current_block = done;
-    let incoming: Vec<(&str, &str)> = incoming
-        .iter()
-        .map(|(v, l)| (v.as_str(), l.as_str()))
-        .collect();
-    ctx.block().phi(DOUBLE, &incoming)
+    let phi = |ctx: &mut FnCtx<'_>, ty, arms: &[(String, String)]| {
+        let arms: Vec<(&str, &str)> = arms.iter().map(|(v, l)| (v.as_str(), l.as_str())).collect();
+        ctx.block().phi(ty, &arms)
+    };
+    let num = phi(ctx, DOUBLE, &incoming);
+    if want != Want::NumberRead {
+        return NumberRead {
+            raw: num.clone(),
+            num,
+            exotic: "false".to_owned(),
+        };
+    }
+    let raw = phi(ctx, DOUBLE, &raws);
+    let exotic = phi(ctx, I1, &exotics);
+    NumberRead { num, raw, exotic }
 }
 
 /// How one element read is admitted inline.
@@ -744,70 +789,16 @@ fn emit_store(
         let store_l = ctx.block_label(store);
         let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
         let (index, ok) = emit_index(ctx, &biased, key, integer_index);
-        let blk = ctx.block();
         // Only a plain double is stored inline: ToNumber of anything else may
         // run user code, which the runtime orders before the index check.
-        let bits = blk.bitcast_double_to_i64(value);
-        let integer_lane = !matches!(kind, 6 | 7 | KIND_UINT8_CLAMPED);
-        let number = if integer_lane {
-            // |v| < 2^63 (biased exponent below 1086): a finite Number whose
-            // ToInt32 is the low half of `fptosi i64`. NaN, infinities, huge
-            // values and every NaN-boxed value have a larger exponent field.
-            let doubled = blk.shl(I64, &bits, "1");
-            let exponent = blk.lshr(I64, &doubled, "53");
-            blk.icmp_ult(I64, &exponent, "1086")
-        } else {
-            crate::codegen::emit_plain_number_bits_test(blk, &bits)
-        };
+        let (number, clamped) = emit_number_lane_admit(ctx.block(), value, kind, true);
+        let blk = ctx.block();
         let ok = blk.and(I1, &ok, &number);
-        let mut clamped = None;
-        if kind == KIND_UINT8_CLAMPED {
-            // ToUint8Clamp (7.1.12) of a Number: NaN, -0 and anything not
-            // above +0 give 0, anything at or above 255 gives 255, the rest
-            // rounds half to even.
-            let above = blk.fcmp("ogt", value, "0.0");
-            let low = blk.select(I1, &above, DOUBLE, value, "0.0");
-            let below = blk.fcmp("olt", &low, "255.0");
-            let clamp = blk.select(I1, &below, DOUBLE, &low, "255.0");
-            let even = blk.call(DOUBLE, "llvm.roundeven.f64", &[(DOUBLE, &clamp)]);
-            clamped = Some(blk.fptosi(DOUBLE, &even, I32));
-        }
         blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
         let ptr = emit_element_address(ctx, &biased, &index, kind);
-        match kind {
-            6 => {
-                let blk = ctx.block();
-                let narrowed = blk.fptrunc(DOUBLE, value, F32);
-                blk.store(F32, &narrowed, &ptr);
-            }
-            7 => ctx.block().store(DOUBLE, value, &ptr),
-            _ => {
-                let int = match clamped {
-                    Some(int) => int,
-                    None => {
-                        // In range (checked above): truncation, then the low
-                        // 32 bits, is ToInt32.
-                        let blk = ctx.block();
-                        let wide = blk.fptosi(DOUBLE, value, I64);
-                        blk.trunc(I64, &wide, I32)
-                    }
-                };
-                let ty = match width_shift(kind) {
-                    0 => I8,
-                    1 => I16,
-                    _ => I32,
-                };
-                let blk = ctx.block();
-                let narrowed = if ty == I32 {
-                    int
-                } else {
-                    blk.trunc(I32, &int, ty)
-                };
-                blk.store(ty, &narrowed, &ptr);
-            }
-        }
+        emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped);
         ctx.block().br(&done_l);
     } else {
         ctx.block().br(&slow_l);
@@ -831,6 +822,410 @@ fn emit_store(
     ctx.current_block = done;
 }
 
+/// R-TA-KIND-UPDATE: the kind an element update `x[k]++` / `x[k]--` at
+/// `element_offset` lowers with here, and whether the facts prove it. The
+/// sources are the read/store ones: a facts-proven site or field
+/// (`selected_kind`, `binding_store_kind`: R-TA-SITE / R-TA-KIND), else a
+/// binding whose declaration names the kind (`ta_element_read`), admitted
+/// by the owner brand test at each update. The BigInt kinds and Float16
+/// have no inline arm and keep the generic update.
+pub(crate) fn update_kind(
+    ctx: &FnCtx<'_>,
+    object: &Expr,
+    index: &Expr,
+    element_offset: u32,
+) -> Option<(u8, bool)> {
+    if !key_is_element_candidate(ctx, index) {
+        return None;
+    }
+    let (kind, proven) = selected_kind(ctx, object, element_offset)
+        .or_else(|| binding_store_kind(ctx, object, element_offset))
+        .or_else(|| {
+            super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false))
+        })?;
+    (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
+}
+
+/// R-TA-KIND-RMW: the operator of an element read-modify-write the inline
+/// arm computes (`x[k] = x[k] op v`, `x[k] op= v`, and `x[k]++` / `x[k]--` as
+/// `+ 1` / `- 1`). Every one is a Number operation once both operands are
+/// Numbers; `**` is not here (a call).
+pub(crate) fn rmw_op_admitted(op: BinaryOp) -> bool {
+    !matches!(op, BinaryOp::Pow)
+}
+
+/// The right operand of an admitted read-modify-write, as a Number.
+pub(crate) enum RmwRhs {
+    /// An int32 constant (`x[k]++` steps by 1, `x[k] += 3`).
+    Int(i32),
+    /// Any Number (a canonical double, not a NaN-boxed value).
+    Number(String),
+}
+
+/// The element an admitted read-modify-write loaded (`emit_rmw_load`).
+pub(crate) struct RmwElem {
+    /// The element address; valid until anything that can collect runs.
+    pub(crate) ptr: String,
+    /// Integer kinds: the element's lane at its width (`I8`/`I16`/`I32`).
+    lane: Option<(crate::types::LlvmType, String)>,
+    /// The element as a Number.
+    pub(crate) old: String,
+}
+
+/// The new value of an admitted read-modify-write (`rmw_compute`).
+pub(crate) struct RmwNew {
+    /// `old op rhs` as a Number: the expression's value.
+    pub(crate) new: String,
+    /// The lane to store, when the integer lane computed it exactly; else the
+    /// store converts `new` (ToIntN / ToUint8Clamp / fptrunc).
+    lane: Option<String>,
+}
+
+fn lane_ty(kind: u8) -> crate::types::LlvmType {
+    match width_shift(kind) {
+        0 => I8,
+        1 => I16,
+        _ => I32,
+    }
+}
+
+fn is_signed_int_kind(kind: u8) -> bool {
+    matches!(kind, 0 | 2 | 4)
+}
+
+fn is_float_kind(kind: u8) -> bool {
+    matches!(kind, 6 | 7)
+}
+
+/// R-TA-KIND-RMW, step 1: steps 1 to 3 of the module docs (the owner tests
+/// only when `proven` is false; the bounds test always), then ONE load of
+/// the element at the kind's width. Branches to `miss` otherwise and leaves
+/// the current block on the admitted path (block `label`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_rmw_load(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    key: &str,
+    kind: u8,
+    integer_index: bool,
+    proven: bool,
+    miss: &str,
+    label: &str,
+) -> RmwElem {
+    debug_assert!(!is_bigint(kind) && kind != KIND_FLOAT16);
+    let ptr = emit_rmw_address(ctx, boxed, key, kind, integer_index, proven, miss, label);
+    if is_float_kind(kind) {
+        let old = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
+        return RmwElem { ptr, lane: None, old };
+    }
+    let ty = lane_ty(kind);
+    let blk = ctx.block();
+    let lane = blk.load(ty, &ptr);
+    let old = if is_signed_int_kind(kind) {
+        blk.sitofp(ty, &lane, DOUBLE)
+    } else {
+        blk.uitofp(ty, &lane, DOUBLE)
+    };
+    RmwElem {
+        ptr,
+        lane: Some((ty, lane)),
+        old,
+    }
+}
+
+/// The owner proof, the bounds test and the element address, branching to
+/// `miss` when any test fails. `emit_rmw_load` uses it before the right
+/// operand; a caller whose right operand can run code or collect calls it
+/// again on the reloaded receiver before the store (the operand may have
+/// detached, shrunk or moved the storage).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_rmw_address(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    key: &str,
+    kind: u8,
+    integer_index: bool,
+    proven: bool,
+    miss: &str,
+    label: &str,
+) -> String {
+    let hit = ctx.new_block(label);
+    let hit_l = ctx.block_label(hit);
+    let biased = emit_owner_proof(ctx, boxed, kind, miss, proven);
+    let (index, ok) = emit_index(ctx, &biased, key, integer_index);
+    ctx.block().cond_br(&ok, &hit_l, miss);
+    ctx.current_block = hit;
+    emit_contract_witness(ctx, boxed, kind, &index);
+    emit_element_address(ctx, &biased, &index, kind)
+}
+
+/// R-TA-KIND-RMW, step 2: `old op rhs` as a Number (the operators' own
+/// Number semantics), and the lane to store where the integer lane gives it
+/// exactly:
+///
+/// - `+` / `-` with an int32 constant: `old` is an integer in the kind's
+///   range, so the sum is exact in i64; ToIntN / ToUintN of it is its low
+///   bits, ToUint8Clamp of it saturates at 0 and 255;
+/// - the bitwise operators: ToInt32 of an integer element is its lane
+///   (sign- or zero-extended; a Uint32 lane's bits), the result is an int32
+///   (`>>>`: a uint32) whose low bits, or clamp, are the element;
+/// - everything else (a double right operand of `+ - * / %`, the float
+///   kinds) is the double operation; the store converts it.
+///
+/// Pure arithmetic: opens blocks only for an exact ToInt32 of a double.
+pub(crate) fn rmw_compute(
+    ctx: &mut FnCtx<'_>,
+    elem: &RmwElem,
+    kind: u8,
+    op: BinaryOp,
+    rhs: &RmwRhs,
+) -> RmwNew {
+    let bitwise = matches!(
+        op,
+        BinaryOp::BitAnd
+            | BinaryOp::BitOr
+            | BinaryOp::BitXor
+            | BinaryOp::Shl
+            | BinaryOp::Shr
+            | BinaryOp::UShr
+    );
+    if bitwise {
+        let l = match &elem.lane {
+            Some((ty, lane)) if *ty == I32 => lane.clone(),
+            Some((ty, lane)) if is_signed_int_kind(kind) => ctx.block().sext(*ty, lane, I32),
+            Some((ty, lane)) => ctx.block().zext(*ty, lane, I32),
+            None => ctx.toint32_wrap(&elem.old),
+        };
+        let r = match rhs {
+            RmwRhs::Int(v) => v.to_string(),
+            RmwRhs::Number(v) => ctx.toint32_wrap(v),
+        };
+        let blk = ctx.block();
+        let (int, unsigned) = match op {
+            BinaryOp::BitAnd => (blk.and(I32, &l, &r), false),
+            BinaryOp::BitOr => (blk.or(I32, &l, &r), false),
+            BinaryOp::BitXor => (blk.xor(I32, &l, &r), false),
+            _ => {
+                let shift = blk.and(I32, &r, "31");
+                match op {
+                    BinaryOp::Shl => (blk.shl(I32, &l, &shift), false),
+                    BinaryOp::Shr => (blk.ashr(I32, &l, &shift), false),
+                    _ => (blk.lshr(I32, &l, &shift), true),
+                }
+            }
+        };
+        let new = if unsigned {
+            blk.uitofp(I32, &int, DOUBLE)
+        } else {
+            blk.sitofp(I32, &int, DOUBLE)
+        };
+        let lane = elem.lane.as_ref().map(|(ty, _)| {
+            if kind == KIND_UINT8_CLAMPED {
+                let wide = if unsigned {
+                    blk.zext(I32, &int, I64)
+                } else {
+                    blk.sext(I32, &int, I64)
+                };
+                emit_clamp_i64(blk, &wide)
+            } else if *ty == I32 {
+                int.clone()
+            } else {
+                blk.trunc(I32, &int, *ty)
+            }
+        });
+        return RmwNew { new, lane };
+    }
+    if let (Some((ty, lane)), RmwRhs::Int(v), BinaryOp::Add | BinaryOp::Sub) =
+        (&elem.lane, rhs, op)
+    {
+        let blk = ctx.block();
+        let wide = if is_signed_int_kind(kind) {
+            blk.sext(*ty, lane, I64)
+        } else {
+            blk.zext(*ty, lane, I64)
+        };
+        let sum = if matches!(op, BinaryOp::Sub) {
+            blk.sub(I64, &wide, &v.to_string())
+        } else {
+            blk.add(I64, &wide, &v.to_string())
+        };
+        let new = blk.sitofp(I64, &sum, DOUBLE);
+        let stored = if kind == KIND_UINT8_CLAMPED {
+            emit_clamp_i64(blk, &sum)
+        } else {
+            blk.trunc(I64, &sum, *ty)
+        };
+        return RmwNew {
+            new,
+            lane: Some(stored),
+        };
+    }
+    let r = match rhs {
+        RmwRhs::Int(v) => crate::nanbox::double_literal(*v as f64),
+        RmwRhs::Number(v) => v.clone(),
+    };
+    let old = elem.old.clone();
+    let new = match op {
+        BinaryOp::Add => ctx.block().fadd(&old, &r),
+        BinaryOp::Sub => ctx.block().fsub(&old, &r),
+        BinaryOp::Mul => ctx.block().fmul(&old, &r),
+        BinaryOp::Div => ctx.block().fdiv(&old, &r),
+        BinaryOp::Mod => ctx.block().call_gc_leaf(
+            DOUBLE,
+            crate::codegen::numeric_remainder::CHECKED_NUMBER_REMAINDER,
+            &[(DOUBLE, &old), (DOUBLE, &r)],
+        ),
+        _ => unreachable!("rmw_op_admitted"),
+    };
+    RmwNew { new, lane: None }
+}
+
+/// An integer clamped to [0, 255], as the Uint8Clamped lane.
+fn emit_clamp_i64(blk: &mut crate::block::LlBlock, wide: &str) -> String {
+    let neg = blk.icmp_slt(I64, wide, "0");
+    let low = blk.select(I1, &neg, I64, "0", wide);
+    let high = blk.icmp_sgt(I64, &low, "255");
+    let clamped = blk.select(I1, &high, I64, "255", &low);
+    blk.trunc(I64, &clamped, I8)
+}
+
+/// R-TA-KIND-RMW, step 3: ONE store of the new element at `ptr`. A lane the
+/// integer lane computed is stored as is; a Number is converted by the kind
+/// (`emit_number_lane`), and a Number outside the inline conversion's range
+/// (|v| >= 2^63, NaN or an infinity for the truncating kinds) branches to
+/// `set_miss`, which completes the `[[Set]]` with `new`. Elements are raw
+/// bytes: no barrier.
+pub(crate) fn emit_rmw_store(
+    ctx: &mut FnCtx<'_>,
+    ptr: &str,
+    kind: u8,
+    value: &RmwNew,
+    set_miss: &str,
+) {
+    if let Some(lane) = &value.lane {
+        // GC_STORE_AUDIT(POINTER_FREE): typed-array element bytes.
+        ctx.block().store(lane_ty(kind), lane, ptr);
+        return;
+    }
+    let (ok, clamped) = emit_number_lane_admit(ctx.block(), &value.new, kind, false);
+    if ok == "true" {
+        emit_number_lane_store(ctx.block(), ptr, &value.new, kind, clamped);
+        return;
+    }
+    let store = ctx.new_block("tael.rmw.store");
+    let store_l = ctx.block_label(store);
+    ctx.block().cond_br(&ok, &store_l, set_miss);
+    ctx.current_block = store;
+    emit_number_lane_store(ctx.block(), ptr, &value.new, kind, clamped);
+}
+
+/// Whether the Number `value` converts inline to `kind`'s element, and the
+/// Uint8Clamped lane (ToUint8Clamp, 7.1.12) when that is the kind. `boxed`:
+/// `value` may be a NaN-boxed non-Number, which must fail (a float kind then
+/// tests for a plain double too).
+fn emit_number_lane_admit(
+    blk: &mut crate::block::LlBlock,
+    value: &str,
+    kind: u8,
+    boxed: bool,
+) -> (String, Option<String>) {
+    let bits = blk.bitcast_double_to_i64(value);
+    let integer_lane = !matches!(kind, 6 | 7 | KIND_UINT8_CLAMPED);
+    let ok = if integer_lane {
+        // |v| < 2^63 (biased exponent below 1086): a finite Number whose
+        // ToInt32 is the low half of `fptosi i64`. NaN, infinities, huge
+        // values and every NaN-boxed value have a larger exponent field.
+        let doubled = blk.shl(I64, &bits, "1");
+        let exponent = blk.lshr(I64, &doubled, "53");
+        blk.icmp_ult(I64, &exponent, "1086")
+    } else if boxed {
+        crate::codegen::emit_plain_number_bits_test(blk, &bits)
+    } else {
+        "true".to_string()
+    };
+    let mut clamped = None;
+    if kind == KIND_UINT8_CLAMPED {
+        // ToUint8Clamp of a Number: NaN, -0 and anything not above +0 give
+        // 0, anything at or above 255 gives 255, the rest rounds half to
+        // even.
+        let above = blk.fcmp("ogt", value, "0.0");
+        let low = blk.select(I1, &above, DOUBLE, value, "0.0");
+        let below = blk.fcmp("olt", &low, "255.0");
+        let clamp = blk.select(I1, &below, DOUBLE, &low, "255.0");
+        let even = blk.call(DOUBLE, "llvm.roundeven.f64", &[(DOUBLE, &clamp)]);
+        clamped = Some(blk.fptosi(DOUBLE, &even, I32));
+    }
+    (ok, clamped)
+}
+
+/// Store an admitted Number (`emit_number_lane_admit`) as `kind`'s element.
+fn emit_number_lane_store(
+    blk: &mut crate::block::LlBlock,
+    ptr: &str,
+    value: &str,
+    kind: u8,
+    clamped: Option<String>,
+) {
+    match kind {
+        6 => {
+            let narrowed = blk.fptrunc(DOUBLE, value, F32);
+            blk.store(F32, &narrowed, ptr);
+        }
+        7 => blk.store(DOUBLE, value, ptr),
+        _ => {
+            let int = match clamped {
+                Some(int) => int,
+                None => {
+                    // In range (checked): truncation, then the low 32 bits,
+                    // is ToInt32.
+                    let wide = blk.fptosi(DOUBLE, value, I64);
+                    blk.trunc(I64, &wide, I32)
+                }
+            };
+            let ty = lane_ty(kind);
+            let narrowed = if ty == I32 {
+                int
+            } else {
+                blk.trunc(I32, &int, ty)
+            };
+            blk.store(ty, &narrowed, ptr);
+        }
+    }
+}
+
+/// The admitted arm of R-TA-KIND-UPDATE (`x[k]++` / `x[k]--`): the
+/// read-modify-write arm with `+ 1` / `- 1` (`emit_rmw_load`, `rmw_compute`,
+/// `emit_rmw_store`). The step needs no right operand to run, so nothing can
+/// intervene between the load and the store, and an integer kind's store is
+/// always the exact lane (no miss after the load). Returns `(old, new)` as
+/// Numbers; the element stored is the kind's conversion of `new`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_update_arm(
+    ctx: &mut FnCtx<'_>,
+    boxed: &str,
+    key: &str,
+    kind: u8,
+    integer_index: bool,
+    proven: bool,
+    decrement: bool,
+    miss: &str,
+) -> (String, String) {
+    let elem = emit_rmw_load(
+        ctx,
+        boxed,
+        key,
+        kind,
+        integer_index,
+        proven,
+        miss,
+        "tael.upd.store",
+    );
+    let op = if decrement { BinaryOp::Sub } else { BinaryOp::Add };
+    let new = rmw_compute(ctx, &elem, kind, op, &RmwRhs::Int(1));
+    // Float kinds: fptrunc / the double itself, never a miss.
+    emit_rmw_store(ctx, &elem.ptr, kind, &new, miss);
+    (elem.old, new.new)
+}
 /// R-TA-I32-LEAF: an element read that is an operand of a bitwise operator
 /// (`| & ^ << >> >>>`, `~`), at a site whose receiver kind this lowering
 /// selects (`selected_kind`: a facts-proven or binding kind) and is an integer
@@ -1131,6 +1526,9 @@ pub(crate) fn try_lower_relational(
         CompareOp::Ge => ("oge", "js_rel_ge"),
         _ => return Ok(None),
     };
+    if let Some(bit) = super::oob_nan::try_lower_relational(ctx, pred, helper, left, right)? {
+        return Ok(Some(bit));
+    }
     let number = |ctx: &FnCtx<'_>, e: &Expr| {
         crate::type_analysis::is_numeric_expr(ctx, e)
             && !crate::type_analysis::expr_may_return_boxed_value_from_raw_f64_fallback(ctx, e)

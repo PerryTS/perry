@@ -2,8 +2,8 @@ pub(super) use std::collections::HashMap;
 pub(super) use std::sync::Mutex;
 
 pub(super) use crate::crypto::util::{
-    rsa_e, rsa_n, rsa_private_key_from_components, rsa_public_key, rsa_public_key_from_spki_der,
-    RSA_MAX_SIGNATURE_LEN,
+    b64u_decode_uint, b64u_uint, rsa_e, rsa_n, rsa_private_key_from_components, rsa_public_key,
+    rsa_public_key_from_spki_der, RSA_MAX_SIGNATURE_LEN,
 };
 pub(super) use aes::cipher::{
     Array, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit as AesBlockKeyInit,

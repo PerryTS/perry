@@ -55,22 +55,12 @@ pub extern "C" fn js_math_imul(a: f64, b: f64) -> f64 {
     js_math_to_int32(a).wrapping_mul(js_math_to_int32(b)) as f64
 }
 
-/// Math.pow(base, exponent) -> number
+/// Math.pow(base, exponent) -> number: the JavaScript cases (a NaN exponent,
+/// `|base| == 1` with an infinite exponent) and then the C library's `pow`,
+/// as Node: glibc's on Linux (perry-math's port), the platform's elsewhere.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_pow(base: f64, exp: f64) -> f64 {
-    // ECMAScript Math.pow deviates from IEEE-754 `pow` in two cases that Rust's
-    // `f64::powf` (libm pow) gets "wrong" for JS:
-    //  - a NaN exponent is always NaN (IEEE `pow(1, NaN)` = 1).
-    //  - |base| == 1 with a ±Infinity exponent is NaN (IEEE returns 1).
-    // A +0/-0 exponent still yields 1 (even for a NaN base), which `powf`
-    // already handles, so those fall through.
-    if exp.is_nan() {
-        return f64::NAN;
-    }
-    if exp.is_infinite() && base.abs() == 1.0 {
-        return f64::NAN;
-    }
-    base.powf(exp)
+    perry_math::js_pow(base, exp)
 }
 
 /// Floating-point modulo using the C library's fmod
@@ -83,67 +73,67 @@ pub extern "C" fn js_math_fmod(a: f64, b: f64) -> f64 {
 /// Math.log(x) -> number (natural logarithm)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_log(x: f64) -> f64 {
-    x.ln()
+    perry_math::log(x)
 }
 
 /// Math.log2(x) -> number (base-2 logarithm)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_log2(x: f64) -> f64 {
-    x.log2()
+    perry_math::log2(x)
 }
 
 /// Math.log10(x) -> number (base-10 logarithm)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_log10(x: f64) -> f64 {
-    x.log10()
+    perry_math::log10(x)
 }
 
 /// Math.sin(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_sin(x: f64) -> f64 {
-    x.sin()
+    perry_math::sin(x)
 }
 
 /// Math.cos(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_cos(x: f64) -> f64 {
-    x.cos()
+    perry_math::cos(x)
 }
 
 /// Math.tan(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_tan(x: f64) -> f64 {
-    x.tan()
+    perry_math::tan(x)
 }
 
 /// Math.asin(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_asin(x: f64) -> f64 {
-    x.asin()
+    perry_math::asin(x)
 }
 
 /// Math.acos(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_acos(x: f64) -> f64 {
-    x.acos()
+    perry_math::acos(x)
 }
 
 /// Math.atan(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_atan(x: f64) -> f64 {
-    x.atan()
+    perry_math::atan(x)
 }
 
 /// Math.atan2(y, x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_atan2(y: f64, x: f64) -> f64 {
-    y.atan2(x)
+    perry_math::atan2(y, x)
 }
 
 /// Math.cbrt(x) -> number — cube root
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_cbrt(x: f64) -> f64 {
-    x.cbrt()
+    perry_math::cbrt(x)
 }
 
 /// Math.fround(x) -> number — nearest 32-bit float
@@ -224,193 +214,84 @@ pub extern "C" fn js_math_clz32(x: f64) -> f64 {
     n.leading_zeros() as f64
 }
 
-/// Math.exp(x) -> number.
+/// Math.exp(x) -> number: V8's `base::ieee754::exp` (perry-math).
 ///
 /// ECMAScript leaves the result implementation-approximated, and the platform
 /// libms (glibc, Apple's libm) round differently from V8 in the last bit for
 /// some inputs: `Math.exp(-0.5 * 16 / (22 / 3) ** 2)` is `0.8617756314171563`
-/// in Node and `…564` from libm. Programs print, hash and generate code from
+/// in Node and `...564` from libm. Programs print, hash and generate code from
 /// these values (three.js bakes Gaussian blur weights into its WGSL), so
-/// Perry computes exp with V8's algorithm, `base::ieee754::exp`: fdlibm's
-/// `e_exp.c` as revised in FreeBSD msun, with V8's exact `exp(1) == E`.
-///
-/// V8 itself is not one function across architectures: clang builds it with
-/// `-ffp-contract=on`, so on aarch64 every `a * b + c` in that source is one
-/// fused multiply-add, while baseline x86-64 has no FMA and rounds twice. The
-/// two Nodes disagree in the last bit for about 1 in 4000 inputs. [`madd`]
-/// makes the same choice per target (Rust never contracts on its own), which
-/// matches Node bit for bit on both: 3,000,000 inputs over the whole domain
-/// (both reduction branches, tiny, subnormal and overflowing results) against
-/// Node 26 on arm64 macOS and on x86-64 Linux.
+/// Perry computes every `Math` function with V8's algorithm.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_exp(x: f64) -> f64 {
-    const HALF: [f64; 2] = [0.5, -0.5];
-    const O_THRESHOLD: f64 = 7.09782712893383973096e+02; // 0x40862E42 FEFA39EF
-    const U_THRESHOLD: f64 = -7.45133219101941108420e+02; // 0xC0874910 D52D3051
-    const LN2_HI: [f64; 2] = [6.93147180369123816490e-01, -6.93147180369123816490e-01];
-    const LN2_LO: [f64; 2] = [1.90821492927058770002e-10, -1.90821492927058770002e-10];
-    const INV_LN2: f64 = std::f64::consts::LOG2_E; // 0x3FF71547 652B82FE
-    const P1: f64 = 1.66666666666666019037e-01; // 0x3FC55555 5555553E
-    const P2: f64 = -2.77777777770155933842e-03; // 0xBF66C16C 16BEBD93
-    const P3: f64 = 6.61375632143793436117e-05; // 0x3F11566A AF25DE2C
-    const P4: f64 = -1.65339022054652515390e-06; // 0xBEBBBD41 C5D26BF1
-    const P5: f64 = 4.13813679705723846039e-08; // 0x3E663769 72BEA4D0
-    const E: f64 = std::f64::consts::E; // 0x4005BF0A 8B145769
-    const HUGE: f64 = 1.0e+300;
-    const TWOM1000: f64 = 9.33263618503218878990e-302; // 2**-1000
-    const TWO1023: f64 = 8.988465674311579539e307; // 2**1023
-
-    let bits = x.to_bits();
-    let mut hx = (bits >> 32) as u32;
-    let xsb = (hx >> 31) as usize;
-    hx &= 0x7fff_ffff;
-
-    // Non-finite and out-of-range arguments.
-    if hx >= 0x4086_2E42 {
-        // |x| >= 709.78...
-        if hx >= 0x7ff0_0000 {
-            if ((hx & 0x000f_ffff) | bits as u32) != 0 {
-                return x + x; // NaN
-            }
-            return if xsb == 0 { x } else { 0.0 }; // exp(+-inf) = {inf, 0}
-        }
-        if x > O_THRESHOLD {
-            return HUGE * HUGE; // overflow
-        }
-        if x < U_THRESHOLD {
-            return TWOM1000 * TWOM1000; // underflow
-        }
-    }
-
-    // Argument reduction: x = k*ln2 + r, |r| <= 0.5*ln2.
-    let mut x = x;
-    let (hi, lo, k): (f64, f64, i32);
-    if hx > 0x3FD6_2E42 {
-        // |x| > 0.5 ln2
-        if hx < 0x3FF0_A2B2 {
-            // and |x| < 1.5 ln2
-            if x == 1.0 {
-                return E; // V8: the reduction below gets exp(1)'s last bit wrong
-            }
-            hi = x - LN2_HI[xsb];
-            lo = LN2_LO[xsb];
-            k = 1 - xsb as i32 - xsb as i32;
-        } else {
-            k = madd(INV_LN2, x, HALF[xsb]) as i32;
-            let t = k as f64;
-            hi = madd(-t, LN2_HI[0], x); // t*ln2HI is exact here
-            lo = t * LN2_LO[0];
-        }
-        x = hi - lo;
-    } else if hx < 0x3E30_0000 {
-        // |x| < 2**-28
-        if HUGE + x > 1.0 {
-            return 1.0 + x; // inexact
-        }
-        hi = 0.0;
-        lo = 0.0;
-        k = 0;
-    } else {
-        hi = 0.0;
-        lo = 0.0;
-        k = 0;
-    }
-
-    // x is now in the primary range.
-    let t = x * x;
-    let twopk = if k >= -1021 {
-        f64::from_bits(((0x3FF0_0000 + (k << 20)) as u32 as u64) << 32)
-    } else {
-        f64::from_bits(((0x3FF0_0000 + ((k + 1000) << 20)) as u32 as u64) << 32)
-    };
-    // x - t*(P1 + t*(P2 + t*(P3 + t*(P4 + t*P5)))), contracted as clang does.
-    let c = madd(
-        -t,
-        madd(t, madd(t, madd(t, madd(t, P5, P4), P3), P2), P1),
-        x,
-    );
-    if k == 0 {
-        return 1.0 - ((x * c) / (c - 2.0) - x);
-    }
-    let y = 1.0 - ((lo - (x * c) / (2.0 - c)) - hi);
-    if k >= -1021 {
-        if k == 1024 {
-            return y * 2.0 * TWO1023;
-        }
-        y * twopk
-    } else {
-        y * twopk * TWOM1000
-    }
-}
-
-/// `a * b + c` the way clang compiles it in V8 (`-ffp-contract=on`): one fused
-/// multiply-add on aarch64, a multiply and an add on targets without a
-/// baseline FMA. See [`js_math_exp`].
-#[inline(always)]
-fn madd(a: f64, b: f64, c: f64) -> f64 {
-    #[cfg(target_arch = "aarch64")]
-    {
-        a.mul_add(b, c)
-    }
-    #[cfg(not(target_arch = "aarch64"))]
-    {
-        a * b + c
-    }
+    perry_math::exp(x)
 }
 
 /// Math.expm1(x) -> number — exp(x) - 1 with high precision near 0
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_expm1(x: f64) -> f64 {
-    x.exp_m1()
+    perry_math::expm1(x)
 }
 
 /// Math.log1p(x) -> number — log(1 + x) with high precision near 0
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_log1p(x: f64) -> f64 {
-    x.ln_1p()
+    perry_math::log1p(x)
 }
 
 /// Math.sinh(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_sinh(x: f64) -> f64 {
-    x.sinh()
+    perry_math::sinh(x)
 }
 
 /// Math.cosh(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_cosh(x: f64) -> f64 {
-    x.cosh()
+    perry_math::cosh(x)
 }
 
 /// Math.tanh(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_tanh(x: f64) -> f64 {
-    x.tanh()
+    perry_math::tanh(x)
 }
 
 /// Math.asinh(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_asinh(x: f64) -> f64 {
-    x.asinh()
+    perry_math::asinh(x)
 }
 
 /// Math.acosh(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_acosh(x: f64) -> f64 {
-    x.acosh()
+    perry_math::acosh(x)
 }
 
 /// Math.atanh(x) -> number
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_atanh(x: f64) -> f64 {
-    x.atanh()
+    perry_math::atanh(x)
 }
 
-/// Math.hypot(a, b) -> number — sqrt(a² + b²), numerically stable.
-/// Multi-arg forms are chained in the codegen: hypot(a, b, c) ≡ hypot(hypot(a, b), c).
+/// Math.hypot(a, b) -> number, V8's algorithm (perry-math).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_math_hypot(a: f64, b: f64) -> f64 {
-    a.hypot(b)
+    perry_math::hypot2(a, b)
+}
+
+/// `Math.hypot(a1..an)` over `n` numbers at `args` (ToNumber already done by
+/// the caller). Three arguments and more than three use V8's own algorithms,
+/// which are not pairwise `hypot`.
+///
+/// # Safety
+/// `args` must point at `n` readable `f64`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_math_hypot_n(args: *const f64, n: u32) -> f64 {
+    // SAFETY: the caller passes `n` readable doubles.
+    let values = unsafe { std::slice::from_raw_parts(args, n as usize) };
+    perry_math::hypot_n(values)
 }
 
 /// Math.random() -> number (0 <= x < 1)

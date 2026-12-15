@@ -1,19 +1,9 @@
 //! DECISIONS 210 (MBW, 2026-10-26): a constructor function another unit
-//! constructs. Found by CJL as "a value written into a module binding from
-//! a function unit is constructed by another unit without facts": the
-//! function local to `make`, published through the binding `rec` that
-//! `make` writes, constructed in another module, had `raw` of no kind per
-//! unit (a number whole program). The channel that lost it: the reader's
-//! `new` of the stand-in made an instance of the stand-in's own `new <f>`
-//! template and sank it as the receiver; the instance's escape escaped its
-//! constructor (the `.constructor` rule), the census reported the function
-//! broken, the owner kept a template nobody constructed. The fix is the
-//! class mechanism for constructor functions: a `new` of another unit's
-//! contract function constructs its owner's `new <f>` layout; the
+//! constructs, by the class mechanism for constructor functions: a `new` of
+//! another unit's contract function constructs its owner's `new <f>` layout; the
 //! constructing unit publishes what it passes (`ctor_runs_out`), the owner
 //! constructs with the union and publishes the layout; a broken function
 //! is constructed by unknown code (unknown arguments, escaped instance).
-//! Witnesses on qb9: /root/CJL/tmp/rep2 (ESM) and /root/CJL/tmp/rep (CJS).
 
 use super::*;
 use perry_hir::Module;

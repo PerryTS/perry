@@ -1,0 +1,1 @@
+`widgetSetAccessibilityRole`, `Value`, `Hint`, `Hidden`, `Identifier` and `accessibilityAnnounce` now work on iOS (VoiceOver) and Android (TalkBack). On Android, `widgetSetAccessibilityLabel` also names an `ImageSymbol` or an image without `alt`.

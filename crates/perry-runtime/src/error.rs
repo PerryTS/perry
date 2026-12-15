@@ -5,9 +5,8 @@
 pub use crate::exception::CoreError;
 use crate::string::{js_string_from_bytes, StringHeader};
 
-/// `ErrorHeader`'s own leading discriminator. #8113 removed the punned
-/// `ObjectHeader::object_type` word, so this is no longer an ObjectHeader tag —
-/// it is only `ErrorHeader`'s first field, and NOTHING may read it off an
+/// `ErrorHeader`'s own leading discriminator. It is not an `ObjectHeader` tag (#8113), only
+/// `ErrorHeader`'s first field, and NOTHING may read it off an
 /// untyped pointer. Use [`ptr_is_native_error`] to ask the question.
 pub const OBJECT_TYPE_ERROR: u32 = 2;
 
@@ -100,7 +99,7 @@ pub struct ErrorHeader {
     pub message: *mut StringHeader,
     /// Error name (e.g., "Error", "TypeError")
     pub name: *mut StringHeader,
-    /// Stack trace (simplified - just a string for now)
+    /// Stack trace (simplified: just a string)
     pub stack: *mut StringHeader,
     /// Cause (raw f64 NaN-boxed value, undefined if not set)
     pub cause: f64,
@@ -564,12 +563,6 @@ impl CoreError {
     #[inline]
     pub fn syntax_error(message: *mut StringHeader) -> Self {
         Self::of(js_syntaxerror_new(message))
-    }
-
-    /// `EvalError(message)`.
-    #[inline]
-    pub fn eval_error(message: *mut StringHeader) -> Self {
-        Self::of(js_evalerror_new(message))
     }
 
     /// `URIError(message)`.
@@ -1076,10 +1069,9 @@ pub extern "C" fn js_error_new_kind_with_options_from_value(
 ///
 /// `errors`, `message` and `options` all arrive as raw NaN-boxed values. The
 /// iterable must not be pre-coerced to an array pointer — Sets / strings /
-/// generators must reach `materialize_iterable` intact. `message` used to be a
-/// codegen-masked `*StringHeader`, which turned an inline SSO message
-/// (`new AggregateError(e, String(n))`) into a garbage address (#11519); it is
-/// now coerced here like every other Error constructor's message.
+/// generators must reach `materialize_iterable` intact. `message` is coerced here like
+/// every other Error constructor's message: an inline SSO message
+/// (`new AggregateError(e, String(n))`) is not a `*StringHeader` (#11519).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_aggregateerror_new_full(
     errors: f64,
@@ -1371,13 +1363,9 @@ fn value_to_lossy_string(value: f64) -> String {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn js_throw_type_error_const_assignment(name: f64) -> f64 {
-    let name = value_to_lossy_string(name);
-    let msg = if name.is_empty() {
-        "Assignment to constant variable.".to_string()
-    } else {
-        format!("Assignment to constant variable '{}'.", name)
-    };
+pub extern "C" fn js_throw_type_error_const_assignment(_name: f64) -> f64 {
+    // V8's message omits the binding name.
+    let msg = "Assignment to constant variable.";
     let msg_str = js_string_from_bytes(msg.as_ptr(), msg.len() as u32);
     crate::exception::throw_core(crate::error::CoreError::type_error(msg_str))
 }
@@ -1664,9 +1652,8 @@ unsafe fn read_string_header_owned(ptr: *const StringHeader) -> String {
 
 /// `Error.prototype.toString()` — ECMAScript §20.5.3.4. Returns `name` when
 /// `message` is empty, `message` when `name` is empty, otherwise
-/// `"{name}: {message}"`. Previously errors fell back to `Object.prototype`'s
-/// `"[object Object]"` for both explicit `e.toString()` and string coercion
-/// (`String(e)`, template literals), diverging from Node byte-for-byte (#2135).
+/// `"{name}: {message}"`. This applies to both explicit `e.toString()` and string coercion
+/// (`String(e)`, template literals), matching Node byte-for-byte (#2135).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_error_to_string(error: *mut ErrorHeader) -> *mut StringHeader {
     unsafe {
@@ -1919,10 +1906,8 @@ const _: extern "C-unwind" fn() -> f64 = js_throw_not_a_constructor;
 /// objects must throw a TypeError under strict mode (per spec). TS files
 /// are strict-by-default, so Perry treats every property write as if
 /// "use strict" were in effect. The runtime call sites in
-/// `js_object_set_field_by_name` (and the index-set helpers) used to
-/// silently `return;` when the freeze/seal/writable check tripped —
-/// matching non-strict-mode JS behavior — but that left
-/// `try { obj.x = 1 } catch { ... }` never firing, breaking
+/// `js_object_set_field_by_name` (and the index-set helpers) call this when the
+/// freeze/seal/writable check trips, so `try { obj.x = 1 } catch { ... }` fires for
 /// `Object.freeze` / `Object.seal` / `Object.preventExtensions` /
 /// `Object.defineProperty(..., writable:false)` round-trips.
 ///

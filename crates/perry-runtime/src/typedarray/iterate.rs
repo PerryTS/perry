@@ -17,17 +17,15 @@ use crate::closure::ClosureHeader;
 ///
 /// A loop here runs user code once per element, and a user callback can
 /// collect. Three values cross those calls: the receiver, the callback closure
-/// and — for `map` — the freshly created result. Each used to live in a bare
-/// Rust local, on the argument that `typed_array_alloc` places TypedArrays in
-/// the old arena as TENURED and so they do not MOVE. That argument is about
-/// relocation only. A full mark-sweep still RECLAIMS an old-arena object that
-/// nothing marks, and a closure both moves and dies: `map`'s result has no
-/// referent at all until it is returned, and on the reflective entry
-/// (`Uint8Array.prototype.map.call(u, cb)`) the callback is reachable only
-/// through the thunk's argument array on the native stack. A full collection
-/// during a callback freed `map`'s result and the caller received a swept cell
-/// (`test_gap_gc_uint8_buffer_callback_rooting`: `protoMap 1`, on every arm
-/// that runs the non-generational full collector).
+/// and — for `map` — the freshly created result. None may live in a bare Rust local.
+/// `typed_array_alloc` places TypedArrays in the old arena as TENURED, so they do not MOVE,
+/// but a full mark-sweep still RECLAIMS an old-arena object that nothing marks, and a
+/// closure both moves and dies: `map`'s result has no referent at all until it is returned,
+/// and on the reflective entry (`Uint8Array.prototype.map.call(u, cb)`) the callback is
+/// reachable only through the thunk's argument array on the native stack. A full collection
+/// during a callback would free `map`'s result and the caller would receive a swept cell
+/// (`test_gap_gc_uint8_buffer_callback_rooting`: `protoMap 1`, on every arm that runs the
+/// non-generational full collector).
 ///
 /// So the receiver is rooted here for liveness (its raw address stays valid:
 /// it does not move), the callback is rooted AND re-read before every call
@@ -243,12 +241,20 @@ pub(crate) fn typed_array_filter_this(
         // 23.2.3.10: the callback runs for every element FIRST (collecting the
         // kept values), THEN A = TypedArraySpeciesCreate(O, « captured »). The
         // @@species getter is therefore observed after all callbacks.
-        let mut kept: Vec<f64> = Vec::new();
+        // A kept BigInt waits as its raw lane: the callback can collect, and a
+        // Rust buffer of boxed values is no root.
+        let is_bigint = bigint::is_bigint_kind(kind);
+        let mut kept: Vec<u64> = Vec::new();
         for i in 0..len {
             let v = load_at(ta, i);
+            let bits = if is_bigint {
+                bigint::bigint_slot_bits(v)
+            } else {
+                v.to_bits()
+            };
             let r = calls.call3(&cb_site, v, i);
             if crate::value::js_is_truthy(r) != 0 {
-                kept.push(v);
+                kept.push(bits);
             }
         }
         let choice = species::species_constructor(ta as usize, kind);
@@ -256,7 +262,13 @@ pub(crate) fn typed_array_filter_this(
         let Some(result_addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {
             return species::result_as_ptr(result);
         };
-        for (i, v) in kept.into_iter().enumerate() {
+        calls.keep(result);
+        for (i, bits) in kept.into_iter().enumerate() {
+            let v = if is_bigint {
+                bigint::box_lane(kind, bits)
+            } else {
+                f64::from_bits(bits)
+            };
             crate::typedarray_props::species_result_store(result_addr, i, v);
         }
         species::result_as_ptr(result)
@@ -400,11 +412,13 @@ pub(crate) fn typed_array_find_this(
         // fixed closure (see closure/dispatch/direct.rs), and this loop calls
         // exactly one.
         let cb_site = crate::closure::DirectCall3::resolve(callback);
+        // A BigInt element is a fresh heap value the callback can move.
+        let found = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
         for i in 0..len {
-            let v = load_at(ta, i);
-            let r = calls.call3(&cb_site, v, i);
+            found.set_nanbox_f64(load_at(ta, i));
+            let r = calls.call3(&cb_site, found.get_nanbox_f64(), i);
             if crate::value::js_is_truthy(r) != 0 {
-                return v;
+                return found.get_nanbox_f64();
             }
         }
         f64::from_bits(crate::value::TAG_UNDEFINED)
@@ -493,9 +507,7 @@ pub extern "C" fn js_typed_array_reduce(
         // that is routinely a NURSERY object — a string/object/array seed, or
         // a fresh one returned by every callback — and a bare Rust local
         // holding a NaN-boxed pre-move address is a copy the collector cannot
-        // see. `js_array_reduce` (array/iter_methods.rs) has rooted its
-        // accumulator since the 2026-07-02 audit; the TypedArray siblings and
-        // the Buffer-receiver dispatcher never did.
+        // see.
         let acc = scope.root_nanbox_f64(accumulator);
         for i in start_idx..len {
             let v = load_at(ta, i);
@@ -547,9 +559,7 @@ pub extern "C" fn js_typed_array_reduce_right(
         // that is routinely a NURSERY object — a string/object/array seed, or
         // a fresh one returned by every callback — and a bare Rust local
         // holding a NaN-boxed pre-move address is a copy the collector cannot
-        // see. `js_array_reduce` (array/iter_methods.rs) has rooted its
-        // accumulator since the 2026-07-02 audit; the TypedArray siblings and
-        // the Buffer-receiver dispatcher never did.
+        // see.
         let acc = scope.root_nanbox_f64(accumulator);
         if start_idx > 0 {
             for i in (0..start_idx).rev() {

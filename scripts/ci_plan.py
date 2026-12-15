@@ -81,9 +81,12 @@ JOBS: dict[str, tuple[str, ...]] = {
     "cargo_test_perry": ("full",),
     "gap_suite": ("pr", "sweep", "full"),
     "wasi_execution": ("pr", "sweep", "full"),
-    # tests/web-runtime/ in real browsers, on wasi-execution-p1's build. It is not
-    # in the gate's needs, so it reports without blocking.
+    # tests/web-runtime/ in real browsers, on wasi-execution-p1's build. The gate
+    # requires it whenever the plan selects it.
     "web_runtime_browser": ("pr", "sweep", "full"),
+    # Every docs example whose banner lists `web`, compiled with the same kit
+    # (tests/web-doc-examples/). Required by the gate whenever the plan selects it.
+    "web_doc_examples": ("pr", "sweep", "full"),
     # The GC call-effects sidecars of freshly built runtime archives, the
     # analyzer's rule checks and the pinned facts (scripts/gc_call_effects):
     # Linux reuses gap-suite-build's archives; macOS aarch64 and Windows
@@ -204,6 +207,7 @@ CORE_OVERRIDES = (
     ".github/actions/**",
     "docs/api/**",  # generated API docs are checked for drift by `check`
     "docs/src/api/**",
+    "docs/examples/**",  # programs the web-doc-examples job and doc-tests compile
     "AGENTS.md",  # lint's doc-claim audits read it
 )
 
@@ -265,9 +269,8 @@ def _workspace_closure(roots: tuple[str, ...]) -> list[str]:
     return sorted(seen)
 
 
-# What the UIKit backends compile from: their workspace dependency closure
-# (tvOS, visionOS and watchOS also take sources from perry-ui-ios through
-# `#[path]`), the toolchain, and the job's own definition.
+# What the UIKit backends compile from: their workspace dependency closure, the
+# toolchain, and the job's own definition.
 APPLE_UI_GLOBS = tuple(f"{c}/**" for c in _workspace_closure(UIKIT_CRATES)) + (
     "Cargo.lock",
     "Cargo.toml",
@@ -480,6 +483,10 @@ def _self_test() -> int:
     check("core PR: gc-stress on", core["jobs"]["gc_stress"])
     check("core PR: WASI execution on without extended label", core["jobs"]["wasi_execution"])
     check("docs-only PR: WASI execution off", not docs["jobs"]["wasi_execution"])
+    check("core PR: web-runtime-browser on", core["jobs"]["web_runtime_browser"])
+    check("docs-only PR: web-runtime-browser off", not docs["jobs"]["web_runtime_browser"])
+    check("core PR: web-doc-examples on", core["jobs"]["web_doc_examples"])
+    check("docs-only PR: web-doc-examples off", not docs["jobs"]["web_doc_examples"])
     check("core PR: gc-stress is one PR-subset shard", core["gc_stress"] == {"mode": "pr", "total": 1, "shards": [1]})
     check("core PR: e2e-scoped on", core["jobs"]["e2e_scoped"])
     check("core PR: parity-scoped on", core["jobs"]["parity_scoped"])
@@ -499,7 +506,7 @@ def _self_test() -> int:
     check("UIKit closure follows path deps", {"crates/perry-runtime", "crates/perry-ffi", "crates/perry-abi"} <= set(closure))
     check("UIKit closure skips unrelated crates", "crates/perry-codegen" not in closure and "crates/perry-ui-macos" not in closure)
     check("closure follows paths outside crates/", any(c.startswith("third_party/") for c in _workspace_closure(("perry-wasm-host-native",))))
-    uikit = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-ios/src/geisterhand_style.rs"])
+    uikit = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-apple/src/uikit/geisterhand_style.rs"])
     check("UIKit PR: apple-ui-check on", uikit["jobs"]["apple_ui_check"])
     check("UIKit PR: rest of the PR tier on", uikit["jobs"]["gap_suite"])
     for path in ("Cargo.lock", "Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml", ".github/workflows/test.yml"):
@@ -530,6 +537,11 @@ def _self_test() -> int:
     check("a .ts test file is core", is_core("tests/fixtures/programs/test_gap_x.ts"))
     check("scripts are core", is_core("scripts/parity.py"))
     check("generated api docs are core", is_core("docs/api/perry.d.ts"))
+    check("a docs example is core", is_core("docs/examples/ui/counter.ts"))
+    example = plan("pull_request", "refs/pull/1/merge", changed=["docs/examples/ui/counter.ts"])
+    check("a docs example alone is not docs-only", not example["scope"]["docs_only"])
+    check("a docs example alone: web-doc-examples on", example["jobs"]["web_doc_examples"])
+    check("a docs example alone: WASI execution on", example["jobs"]["wasi_execution"])
 
     # 3. Sweep and full.
     sweep = plan("push", "refs/heads/main")
@@ -561,6 +573,8 @@ def _self_test() -> int:
     check("parity links gap-suite-build's artifact", set(JOBS["parity"]) <= set(JOBS["gap_suite"]))
     check("gc-call-effects runs with the gap-suite builds it downloads", JOBS["gc_call_effects"] == JOBS["gap_suite"])
     check("gc-stress links the gap-suite builds", JOBS["gc_stress"] == JOBS["gap_suite"])
+    check("web-runtime-browser runs wherever wasi-execution-p1 builds its kit", JOBS["web_runtime_browser"] == JOBS["wasi_execution"])
+    check("web-doc-examples runs wherever wasi-execution-p1 builds its kit", JOBS["web_doc_examples"] == JOBS["wasi_execution"])
     check("test262 links gap-suite-build's artifact", set(JOBS["test262"]) <= set(JOBS["gap_suite"]))
     check("full: parity sharded", full["parity"]["shards"] == list(range(1, PARITY_SHARDS + 1)))
     check("full: full GC matrix has four shards", full["gc_stress"] == {"mode": "all", "total": 4, "shards": [1, 2, 3, 4]})

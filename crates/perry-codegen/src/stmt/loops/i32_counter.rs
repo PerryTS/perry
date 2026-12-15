@@ -44,6 +44,13 @@ pub(super) fn lower(
         let slot = emit_exact_int32_entry(ctx, id, &guard.flag_slot)?;
         carried.push((id, slot));
     }
+    let carried_ids: Vec<u32> = carried.iter().map(|(id, _)| *id).collect();
+    for (id, steps) in stepped_int32_locals(ctx, counter_id, condition, update, body, &carried_ids)
+    {
+        let slot = emit_exact_int32_entry(ctx, id, &guard.flag_slot)?;
+        emit_step_headroom(ctx, &guard, &slot, steps);
+        carried.push((id, slot));
+    }
     let fast_idx = ctx.new_block("for.iv.fast.preheader");
     let slow_idx = ctx.new_block("for.iv.slow.preheader");
     let merge_idx = ctx.new_block("for.iv.merge");
@@ -303,22 +310,7 @@ fn carried_int32_locals(
     for e in condition.into_iter().chain(update) {
         deep(e, &mut note);
     }
-    let plain = |id: u32| {
-        id != counter_id
-            && !stepped.contains(&id)
-            && ctx.locals.contains_key(&id)
-            && !ctx.local_slot_reps.contains_key(&id)
-            && !ctx.i32_counter_slots.contains_key(&id)
-            && !ctx.boxed_vars.contains(&id)
-            && !ctx.module_globals.contains_key(&id)
-            && !ctx.closure_captures.contains_key(&id)
-            && !ctx.repsel_closure_ref_locals.contains(&id)
-            && !ctx.array_row_aliases.contains_key(&id)
-            && !ctx.unsigned_i32_locals.contains(&id)
-            && !ctx.elided_arguments.contains_key(&id)
-            && crate::scope_env::access::slot(ctx, id).is_none()
-            && !crate::codegen::facts_int32_locals::checked(ctx, id)
-    };
+    let plain = |id: u32| !stepped.contains(&id) && plain_carried_slot(ctx, counter_id, id);
     let mut set: Vec<u32> = writes.keys().copied().filter(|id| plain(*id)).collect();
     loop {
         let slots: HashMap<u32, String> = set
@@ -336,6 +328,179 @@ fn carried_int32_locals(
             return set;
         }
     }
+}
+
+/// A local of the copy that can live in a scoped i32 slot: one plain double
+/// slot and no representation outside (see [`carried_int32_locals`]).
+fn plain_carried_slot(ctx: &FnCtx<'_>, counter_id: u32, id: u32) -> bool {
+    id != counter_id
+        && ctx.locals.contains_key(&id)
+        && !ctx.local_slot_reps.contains_key(&id)
+        && !ctx.i32_counter_slots.contains_key(&id)
+        && !ctx.boxed_vars.contains(&id)
+        && !ctx.module_globals.contains_key(&id)
+        && !ctx.closure_captures.contains_key(&id)
+        && !ctx.repsel_closure_ref_locals.contains(&id)
+        && !ctx.array_row_aliases.contains_key(&id)
+        && !ctx.unsigned_i32_locals.contains(&id)
+        && !ctx.elided_arguments.contains_key(&id)
+        && crate::scope_env::access::slot(ctx, id).is_none()
+        && !crate::codegen::facts_int32_locals::checked(ctx, id)
+}
+
+/// Stepped int32 locals (R-STEP-CARRIED): a local the copy writes ONLY by
+/// `++`, at a fixed number `k` of places that each run at most once per
+/// iteration (none inside a nested loop, none in the loop's own condition or
+/// update), with `k` returned. Over the copy's at most `n - start`
+/// iterations it grows by at most `k * (n - start)`, so an entry value
+/// `p0` with `p0 + k * max(0, n - start) <= INT32_MAX`
+/// ([`emit_step_headroom`]) keeps every `++` an exact int32: the i32 slot
+/// never wraps. Any other entry takes the slow copy, the ordinary lowering.
+fn stepped_int32_locals(
+    ctx: &FnCtx<'_>,
+    counter_id: u32,
+    condition: Option<&perry_hir::Expr>,
+    update: Option<&perry_hir::Expr>,
+    body: &[Stmt],
+    carried: &[u32],
+) -> Vec<(u32, u32)> {
+    use perry_hir::{Expr, UpdateOp};
+    let mut ids = std::collections::BTreeSet::new();
+    perry_hir::tdz_check::for_each_stmts_expr_shallow(body, &mut |e| {
+        if let Expr::Update {
+            id,
+            op: UpdateOp::Increment,
+            ..
+        } = e
+        {
+            ids.insert(*id);
+        }
+    });
+    ids.into_iter()
+        .filter(|id| !carried.contains(id) && plain_carried_slot(ctx, counter_id, *id))
+        .filter(|id| {
+            !condition.is_some_and(|e| expr_mutates_local(e, *id))
+                && !update.is_some_and(|e| expr_mutates_local(e, *id))
+        })
+        .filter_map(|id| {
+            let steps = step_count(body, id)?;
+            // Bounded so the headroom product stays far inside i64.
+            (1..=1024).contains(&steps).then_some((id, steps))
+        })
+        .collect()
+}
+
+/// The number of `++id` / `id++` sites in `stmts` that run at most once per
+/// pass, or `None` when `stmts` writes `id` any other way or inside a loop.
+fn step_count(stmts: &[Stmt], id: u32) -> Option<u32> {
+    use perry_hir::{Expr, UpdateOp};
+    fn in_expr(e: &Expr, id: u32, n: &mut u32, bad: &mut bool) {
+        match e {
+            Expr::Update { id: target, op, .. } if *target == id => match op {
+                UpdateOp::Increment => *n += 1,
+                UpdateOp::Decrement => *bad = true,
+            },
+            Expr::LocalSet(target, _) if *target == id => *bad = true,
+            // A closure runs an unknown number of times. The slot test
+            // already refuses a closure-referenced local; this keeps the
+            // count exact on its own.
+            Expr::Closure { .. } => *bad |= expr_mutates_local(e, id),
+            _ => perry_hir::walker::walk_expr_children(e, &mut |c| in_expr(c, id, n, bad)),
+        }
+    }
+    let mut n = 0u32;
+    let mut bad = false;
+    for stmt in stmts {
+        match stmt {
+            Stmt::While { .. } | Stmt::DoWhile { .. } | Stmt::For { .. } => {
+                if stmts_mutate_local(std::slice::from_ref(stmt), id) {
+                    return None;
+                }
+            }
+            Stmt::Labeled { body, .. } => n += step_count(std::slice::from_ref(&**body), id)?,
+            Stmt::Let { init, .. } => {
+                if let Some(e) = init {
+                    in_expr(e, id, &mut n, &mut bad);
+                }
+            }
+            Stmt::Expr(e) | Stmt::Return(Some(e), _) | Stmt::Throw(e) => {
+                in_expr(e, id, &mut n, &mut bad)
+            }
+            Stmt::If {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                in_expr(condition, id, &mut n, &mut bad);
+                n += step_count(then_branch, id)?;
+                if let Some(branch) = else_branch {
+                    n += step_count(branch, id)?;
+                }
+            }
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                n += step_count(body, id)?;
+                if let Some(clause) = catch {
+                    n += step_count(&clause.body, id)?;
+                }
+                if let Some(body) = finally {
+                    n += step_count(body, id)?;
+                }
+            }
+            Stmt::Switch {
+                discriminant,
+                cases,
+                ..
+            } => {
+                in_expr(discriminant, id, &mut n, &mut bad);
+                for case in cases {
+                    if let Some(test) = &case.test {
+                        in_expr(test, id, &mut n, &mut bad);
+                    }
+                    n += step_count(&case.body, id)?;
+                }
+            }
+            Stmt::Return(None, _)
+            | Stmt::Break
+            | Stmt::Continue
+            | Stmt::LabeledBreak(_)
+            | Stmt::LabeledContinue(_)
+            | Stmt::PreallocateBoxes(_)
+            | Stmt::PreallocateTdzBoxes(_)
+            | Stmt::ReleaseBoxes(_) => {}
+        }
+        if bad {
+            return None;
+        }
+    }
+    Some(n)
+}
+
+/// The entry headroom test of a stepped local (R-STEP-CARRIED): with the
+/// copy's bound `n` and counter start `s` (both int32 when the flag holds),
+/// `p0 + k * max(0, n - s) <= INT32_MAX`, computed in i64 (each term is
+/// below 2^33, `k <= 1024`: no overflow). ANDed into the entry flag.
+fn emit_step_headroom(ctx: &mut FnCtx<'_>, guard: &DynamicI32Bound, slot: &str, steps: u32) {
+    let blk = ctx.block();
+    let n = blk.load(I32, &guard.bound_i32_slot);
+    let s = blk.load(I32, &guard.counter_i32_slot);
+    let p0 = blk.load(I32, slot);
+    let n = blk.sext(I32, &n, I64);
+    let s = blk.sext(I32, &s, I64);
+    let p0 = blk.sext(I32, &p0, I64);
+    let span = blk.sub(I64, &n, &s);
+    let ahead = blk.icmp_sgt(I64, &span, "0");
+    let span = blk.select(I1, &ahead, I64, &span, "0");
+    let grow = blk.mul(I64, &span, &steps.to_string());
+    let last = blk.add(I64, &p0, &grow);
+    let fits = blk.icmp_sle(I64, &last, &i32::MAX.to_string());
+    let flag = blk.load(I1, &guard.flag_slot);
+    let flag = blk.and(I1, &flag, &fits);
+    blk.store(I1, &flag, &guard.flag_slot);
 }
 
 /// The loop-entry representation test of one carried local (DESIGN-FLOOR

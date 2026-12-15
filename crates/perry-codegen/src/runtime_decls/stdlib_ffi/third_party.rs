@@ -111,10 +111,9 @@ pub(crate) fn declare_third_party(module: &mut LlModule) {
     module.declare_function("js_sharp_to_format", I64, &[I64, I64]);
 
     // ========== cron / scheduler ==========
-    // The `cron` native binding was removed (real npm `cron` source now
-    // compiles via `perry.compilePackages`); only the two unconditional
-    // event-loop liveness symbols remain (see perry-stdlib/src/lib.rs and
-    // perry-runtime/src/stdlib_stubs.rs — always a 0-returning stub now).
+    // Real npm `cron` source compiles via `perry.compilePackages`; only the two unconditional
+    // event-loop liveness symbols are declared here (see perry-stdlib/src/lib.rs and
+    // perry-runtime/src/stdlib_stubs.rs: always a 0-returning stub).
     module.declare_function("js_cron_timer_has_pending", I32, &[]);
     module.declare_function("js_cron_timer_tick", I32, &[]);
 

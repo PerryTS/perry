@@ -27,3 +27,5 @@ extern crate perry_runtime;
 extern crate perry_stdlib;
 #[cfg(target_os = "wasi")]
 mod wasi_ffi;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
+mod web_keyed;

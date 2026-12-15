@@ -329,9 +329,10 @@ pub extern "C" fn js_promise_resolved_then(
     // `constructor` or `then` getter), and a copying minor there moves them:
     // each path reads them back from these handles after its last such call.
     let scope = crate::gc::RuntimeHandleScope::new();
-    let value_h = scope.root_nanbox_f64(value);
     let fulfilled_h = scope.root_nanbox_f64(boxed_closure_or_undef(on_fulfilled));
     let rejected_h = scope.root_nanbox_f64(boxed_closure_or_undef(on_rejected));
+    let value = adapt_foreign_promise_value(value);
+    let value_h = scope.root_nanbox_f64(value);
 
     // The primitive fast path below bypasses `js_promise_new`/`then`, so it
     // would never fire `v8.promiseHooks` (#3139). When hooks are active, route
@@ -1217,12 +1218,11 @@ fn call_async_step_body(
 /// #5941: a thunk-resumed step that exits through its internal catch arm
 /// (a `throw` after the await, or an awaited rejection with no matching
 /// catch route) returns a FRESH rejected promise
-/// (`return Promise.reject(e)` in the step body's catch) — historically
-/// DISCARDED by the thunks, so the machine's real result promise (the
-/// captured per-activation `trap_next`, #5485) stayed Pending and every
-/// awaiter of the async fn hung instead of observing the throw. On the
+/// (`return Promise.reject(e)` in the step body's catch). Dropping it leaves the machine's
+/// real result promise (the captured per-activation `trap_next`, #5485) Pending, so every
+/// awaiter of the async fn hangs instead of observing the throw. On the
 /// first_call path the wrapper returns the rejected promise to the caller
-/// directly, so only the resumed path leaked. Forward the rejection into
+/// directly, so only the resumed path needs it. Forward the rejection into
 /// the activation's result. The normal resume paths return `trap_next`
 /// itself (chain/done reuse) and are skipped by the identity check;
 /// `js_async_step_done`'s non-reuse arm returning a user

@@ -13,15 +13,13 @@
 //!   fn` — and it can happen in *another* function, in a constructor, or in a
 //!   field initializer, i.e. nowhere near the `new`.
 //!
-//! Before #5466 codegen escaped every receiver that reached a method call, so
-//! neither could bite: the perry-transform exact-receiver inliner was the only
-//! layer that folded `obj.m()` into a field read, and it invalidates its facts
-//! on exactly those mutations. #5466 taught codegen's escape check to keep a
-//! summarized receiver scalar-replaced, but the summary only inspects the class
-//! *declaration* — so a post-construction shadow was invisible and `obj.m()`
-//! folded to the field value (#5872: `ownMethodWrite()` returned 14, not 99).
+//! Codegen's escape check keeps a summarized receiver scalar-replaced, but the summary only
+//! inspects the class *declaration*, so a post-construction shadow is invisible and `obj.m()`
+//! would fold to the field value (#5872: `ownMethodWrite()` would return 14, not 99). The
+//! perry-transform exact-receiver inliner, the other layer that folds `obj.m()` into a
+//! field read, invalidates its facts on exactly those mutations.
 //!
-//! Two fact sets restore the missing half:
+//! Two fact sets supply the missing half:
 //!
 //! * [`ModuleDispatchFacts`] — module-scoped: which classes' prototypes are
 //!   named anywhere in the module. Naming is normally enough, because a named
@@ -1134,7 +1132,7 @@ mod tests {
         )
     }
 
-    /// `(obj as any).<key> = () => 99` — lowers to `PutValueSet` since #4126.
+    /// `(obj as any).<key> = () => 99` — lowers to `PutValueSet` (#4126).
     fn own_write_stmt(key: &str) -> Stmt {
         Stmt::Expr(Expr::PutValueSet {
             target: Box::new(Expr::LocalGet(RECEIVER)),

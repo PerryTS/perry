@@ -380,8 +380,8 @@ pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64
         Ok(udp) => udp,
         Err(err) => {
             return Err(bind_error_value(
-                &format!("bind {} {address}:{port}", io_error_code(&err)),
-                io_error_code(&err),
+                &format!("bind {} {address}:{port}", bind_error_code(&err)),
+                bind_error_code(&err),
                 &address,
                 port,
             ));
@@ -402,6 +402,18 @@ pub(crate) fn real_bind(socket: f64, port: u16, address: &str) -> Result<(), f64
     set_hidden_value(socket, KEY_PORT, actual_port as f64);
     set_hidden_value(socket, KEY_BOUND, bool_value(true));
     Ok(())
+}
+
+/// `wasm32-wasip1` has no UDP: std's `bind` fails as `Unsupported`, which has no
+/// errno. The page also has no address to bind, so it reports the code a
+/// `listen` there reports (`perry_wasi_net.c`) and Node's own for a bind that
+/// no local address satisfies.
+fn bind_error_code(err: &std::io::Error) -> &'static str {
+    #[cfg(all(target_os = "wasi", target_env = "p1"))]
+    if err.kind() == std::io::ErrorKind::Unsupported {
+        return "EADDRNOTAVAIL";
+    }
+    io_error_code(err)
 }
 
 fn bind_error_value(message: &str, code: &'static str, address: &str, port: u16) -> f64 {
@@ -499,8 +511,8 @@ fn configure_reuse_addr(socket: &Socket) -> std::io::Result<()> {
     }
 }
 
-/// Real `send()`: transmit over the OS socket. Errors go to the callback when
-/// one is supplied, otherwise to an `'error'` event (Node semantics).
+/// Real `send()`: transmit over the OS socket. A send failure goes to the
+/// callback when one is supplied and is dropped otherwise (Node semantics).
 pub(crate) fn real_send_bytes(
     socket: f64,
     args: &[f64],
@@ -508,19 +520,28 @@ pub(crate) fn real_send_bytes(
     port: u16,
     address: String,
 ) -> f64 {
+    // A failed implicit bind or address lookup is `'error'`-worthy without a
+    // callback; a failure of the send itself is not (lib/dgram.js `doSend`).
+    let early = |err, bind| match callback_from_args(args) {
+        Some(_) => finish_send(socket, args, Err(err)),
+        None => {
+            emit_error_deferred(socket, err, bind);
+            undefined_value()
+        }
+    };
     if let Some(err) = ensure_bound_real(socket) {
-        return finish_send(socket, args, Err(err));
+        return early(err, true);
     }
     let dest = match resolve_send_addr(&address, port) {
         Ok(dest) => dest,
-        Err(err) => return finish_send(socket, args, Err(err)),
+        Err(err) => return early(err, false),
     };
     // P2: on the turnloop path the datagram is queued on the loop and the
     // callback fires from its completion. That is not an optimisation — the
     // descriptor the driver adopted is non-blocking, and the retained
     // duplicate shares that open file description, so a `send_to` here would
-    // fail with `EWOULDBLOCK` the moment the socket buffer filled instead of
-    // blocking as it used to (`dgram_reactor`'s module note).
+    // fail with `EWOULDBLOCK` the moment the socket buffer filled (`dgram_reactor`'s module
+    // note).
     let mut bytes = bytes;
     if let Some(id) = reactor_id(socket) {
         let callback_bits = callback_from_args(args).map(f64::to_bits).unwrap_or(0);
@@ -557,9 +578,8 @@ pub(crate) fn real_send_bytes(
 /// Report the outcome of a datagram the driver carried.
 ///
 /// The two reporting shapes are Node's and are unchanged from the synchronous
-/// path: a supplied callback receives `(err, bytes)` and *suppresses* the
-/// error event; without one, a failure becomes an `'error'` event on the
-/// socket. Only the moment the outcome is known moved.
+/// path: a supplied callback receives `(err, bytes)`; without one a failed
+/// send is dropped, as in Node. Only the moment the outcome is known moved.
 pub(crate) fn complete_send(
     socket: f64,
     callback_bits: u64,
@@ -587,7 +607,6 @@ fn try_complete_send(
     let context_roots = context
         .as_ref()
         .map(|snapshot| crate::async_context::root_snapshot(&scope, snapshot));
-    let failed = outcome.is_err();
     let (error, bytes) = match outcome {
         Ok(size) => (null_value(), size as f64),
         Err(error) => (
@@ -597,12 +616,6 @@ fn try_complete_send(
     };
     let error = scope.root_nanbox_f64(error);
     if callback_bits == 0 {
-        if failed {
-            crate::exception::catch_thrown(|| {
-                emit_event(socket.get_nanbox_f64(), "error", &[error.get_nanbox_f64()]);
-                undefined_value()
-            })?;
-        }
         return Ok(());
     }
     if let Some(snapshot) = context.as_mut() {
@@ -656,9 +669,7 @@ pub(crate) fn finish_send(socket: f64, args: &[f64], outcome: Result<usize, f64>
         (Err(error), Some(callback)) => {
             defer_send_callback(callback, socket, error, undefined_value());
         }
-        (Err(error), None) => {
-            emit_event(socket, "error", &[error]);
-        }
+        (Err(_), None) => {}
     }
     undefined_value()
 }
@@ -687,6 +698,38 @@ fn defer_send_callback(callback: f64, socket: f64, error: f64, bytes: f64) {
     crate::closure::js_closure_set_capture_f64(closure, 1, socket.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 2, error.get_nanbox_f64());
     crate::closure::js_closure_set_capture_f64(closure, 3, bytes);
+    crate::builtins::js_queue_microtask(closure as i64);
+}
+
+extern "C" fn deferred_error(
+    closure: *const crate::closure::ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let socket = crate::closure::js_closure_get_capture_f64(closure, 0);
+    let error = crate::closure::js_closure_get_capture_f64(closure, 1);
+    // A bind that failed on a socket closed meanwhile is dropped, as in Node.
+    let bind = crate::closure::js_closure_get_capture_f64(closure, 2) != 0.0;
+    if bind && is_truthy_hidden(socket, KEY_CLOSED) {
+        return undefined_value();
+    }
+    if !emit_event(socket, "error", &[error]) {
+        crate::exception::throw_program_value(error);
+    }
+    undefined_value()
+}
+
+/// Node reports a failed bind or lookup from a later tick, so a listener attached
+/// right after the call (`events.once(socket, "error")`) still sees it, and an
+/// `'error'` nobody listens for is thrown as an uncaught exception.
+pub(crate) fn emit_error_deferred(socket: f64, error: f64, bind: bool) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let socket = scope.root_nanbox_f64(socket);
+    let error = scope.root_nanbox_f64(error);
+    let closure =
+        crate::closure::js_closure_alloc(crate::fn_info!(deferred_error, 0; with_declared(0)), 3);
+    crate::closure::js_closure_set_capture_f64(closure, 0, socket.get_nanbox_f64());
+    crate::closure::js_closure_set_capture_f64(closure, 1, error.get_nanbox_f64());
+    crate::closure::js_closure_set_capture_f64(closure, 2, f64::from(bind as u8));
     crate::builtins::js_queue_microtask(closure as i64);
 }
 

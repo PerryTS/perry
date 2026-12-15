@@ -1,13 +1,5 @@
+use crate::value::value_addr;
 use crate::JSValue;
-
-fn value_addr(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
-}
 
 fn invalid_key(value: f64) -> ! {
     let message = format!(
@@ -43,10 +35,9 @@ fn conversion_failed(detail: &str) -> ! {
 /// hook — the same bridge `keyObject.toCryptoKey()` uses in the other
 /// direction (`native_call_method/string_methods.rs`).
 ///
-/// Pre-#6302 this function demanded `kind == 1 && is_registered_buffer(addr)`
-/// and sent everything else to `invalid_key`, so a public/private CryptoKey —
-/// or a secret CryptoKey whose backing buffer was not in *this* thread's buffer
-/// registry — never produced a KeyObject at all.
+/// A public/private CryptoKey of a type that bridge models (not Ed448/X448), and a
+/// secret CryptoKey whose backing buffer is not in this thread's buffer registry, also
+/// convert (#6302).
 pub(super) unsafe fn key_object_from(value: f64) -> f64 {
     let addr = value_addr(value);
     let Some((_algo, _hash, kind, _extractable, _usages, _bit_length)) =

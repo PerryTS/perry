@@ -281,7 +281,7 @@ fn validate_codec_options(opts: f64, min_window_bits: i32, warn_dictionary: bool
     dict.get_nanbox_f64()
 }
 
-/// Zstd one-shot calls previously ignored other codec options. Read only the
+/// Zstd one-shot calls ignore other codec options. Read only the
 /// dictionary here; do not impose DEFLATE ranges or extra property reads.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_zlib_zstd_dictionary(opts: f64) -> f64 {

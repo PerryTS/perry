@@ -1,4 +1,4 @@
-// Shared by the web-runtime browser tests: compile a program with `--target web-runtime`,
+// Shared by the web-runtime browser tests: compile a program with `--target web`,
 // serve the output on an ephemeral port and drive it with playwright-core.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,7 +20,7 @@ export const program = name => fileURLToPath(new URL("programs/" + name, import.
 export const example = name => join(repo, "docs/examples/ui", name);
 
 // The compiler runs from a temp directory, where relative overrides would miss.
-const compiler = resolve(process.env.PERRY_BIN || join(repo, "target/release/perry"));
+export const compiler = resolve(process.env.PERRY_BIN || join(repo, "target/release/perry"));
 if (process.env.PERRY_RUNTIME_DIR) {
     process.env.PERRY_RUNTIME_DIR = resolve(process.env.PERRY_RUNTIME_DIR);
 }
@@ -36,7 +36,7 @@ export function workspace() {
 export function compile(root, source, { out = basename(source, ".ts"), args = ["--no-cache"], env } = {}) {
     const file = basename(source);
     copyFileSync(source, join(root, file));
-    execFileSync(compiler, ["compile", file, "--target", "web-runtime", "-o", out, ...args], {
+    execFileSync(compiler, ["compile", file, "--target", "web", "-o", out, ...args], {
         cwd: root, timeout: 120000, stdio: ["ignore", "ignore", "pipe"], encoding: "utf8",
         env: { ...process.env, ...env },
     });
@@ -75,14 +75,16 @@ export function eachEngine(body) {
                 for (const server of servers) server.close();
             });
 
-            /** A page in a fresh context that fails the test on any uncaught page error. */
-            async function newPage(t, options) {
+            /** A page in a fresh context that fails the test on any uncaught page error not matching `tolerate`. */
+            async function newPage(t, options, tolerate) {
                 const context = await browser.newContext({ serviceWorkers: "block", ...options });
                 contexts.push(context);
                 const page = await context.newPage();
                 page.setDefaultTimeout(10000);
                 const errors = [];
-                page.on("pageerror", error => errors.push(error.message));
+                page.on("pageerror", error => {
+                    if (!tolerate?.test(error.message)) errors.push(error.message);
+                });
                 // What the program wrote to devtools, as a terminal would show it.
                 const lines = [];
                 page.on("console", message => {
@@ -97,11 +99,11 @@ export function eachEngine(body) {
             }
 
             /** Serves `dir` and returns `{ page, requested }` before or after navigating. */
-            async function open(t, dir, { csp, init, context, routes = {} } = {}) {
+            async function open(t, dir, { csp, init, context, tolerate, routes = {} } = {}) {
                 const server = await serve(dir, csp);
                 servers.push(server);
                 const origin = "http://127.0.0.1:" + server.address().port;
-                const page = await newPage(t, context);
+                const page = await newPage(t, context, tolerate);
                 const requested = [];
                 // Nothing but the bundle itself may be fetched.
                 await page.route("**/*", route => {

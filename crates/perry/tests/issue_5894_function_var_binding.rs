@@ -3,8 +3,8 @@
 //! A top-level FunctionDeclaration and a same-named `var` declaration share a
 //! single binding. The function value is installed during declaration
 //! instantiation; a bare `var f;` is inert, while `var f = value` overwrites it
-//! only when execution reaches the initializer. Perry used to pre-register the
-//! `var` as a separate undefined local, shadowing the function even before the
+//! only when execution reaches the initializer. Perry must not pre-register the
+//! `var` as a separate undefined local, which would shadow the function even before the
 //! declaration's source position.
 
 use std::path::PathBuf;

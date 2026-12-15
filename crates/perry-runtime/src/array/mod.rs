@@ -97,7 +97,7 @@ mod sort_numeric;
 pub use sort_numeric::{js_array_sort_key_order, js_array_sort_numeric_order};
 #[cfg(test)]
 mod sparse_reader_tests;
-mod species;
+pub(crate) mod species;
 #[cfg(test)]
 mod species_tests;
 mod splice_slice;
@@ -243,6 +243,7 @@ pub use self::immutable::{
     js_array_to_sorted_default, js_array_to_sorted_with_comparator, js_array_to_spliced,
     js_array_with, js_arraylike_copy_within,
 };
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
 pub(crate) use self::indexing::cteval_read_runs_no_code;
 pub(crate) use self::indexing::{
     array_custom_prototype, array_has_own_index, array_holes_are_absent, array_iteration_is_exotic,

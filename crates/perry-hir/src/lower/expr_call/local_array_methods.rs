@@ -6,6 +6,7 @@ use crate::types::Type;
 use anyhow::Result;
 use swc_ecma_ast as ast;
 
+use super::array_only_methods::is_named_or_generic_non_array;
 use super::url_search_params::build_url_search_params_method_call;
 use super::{
     is_array_generic_base, is_qualified_type_name, is_typed_array_type,
@@ -150,23 +151,6 @@ fn type_is_class_instance(
     }
 }
 
-/// #10796: is `ty` a `Named`/`Generic` (i.e. class-shaped, non-`Array`) type
-/// — looking *through* `Union`, at any nesting depth. A narrower, `ctx`-free
-/// sibling of `type_is_class_instance` above: this one doesn't consult the
-/// class registry, it just asks "does this look like a class rather than an
-/// array", which is what the per-method-name match below (inside the array
-/// block) wants as its own belt-and-suspenders check. Duplicated in
-/// `array_only_methods.rs` as `is_named_or_generic_non_array` — both are
-/// six lines and `ctx`-free, so a shared home would cost more in
-/// cross-module plumbing than it saves.
-fn is_named_or_generic_non_array(ty: &Type) -> bool {
-    match ty {
-        Type::Named(_) | Type::Generic { .. } => !matches!(ty, Type::Array(_)),
-        Type::Union(variants) => variants.iter().any(is_named_or_generic_non_array),
-        _ => false,
-    }
-}
-
 pub(super) fn try_local_array_methods(
     ctx: &mut LoweringContext,
     call: &ast::CallExpr,
@@ -262,15 +246,10 @@ pub(super) fn try_local_array_methods(
                 let builtin_generic_bases = ["Map", "Set", "WeakMap", "WeakSet", "Promise"];
                 // #10796: `type_is_class_instance` carries the `Named`/
                 // `Generic` checks (plus a `Union` arm, recursed so nested
-                // unions are covered too — see its doc comment) that used to
-                // live inline here as a `match type_info { ... _ => false }`.
-                // A bare `match` on `type_info: Option<&Type>` only ever saw
-                // `Named`/`Generic` directly; a receiver typed as a `Union`
-                // containing a class (`Foo | undefined`, cheerio's
-                // `Cheerio<AnyNode> | undefined`) fell to `_ => false` and
-                // was treated as "not a class instance", letting a method
-                // name shared with `Array.prototype` (`find`, `map`, …) fold
-                // to the array fast path on a real class instance.
+                // unions are covered too — see its doc comment). A receiver typed as a `Union`
+                // containing a class (`Foo | undefined`, cheerio's `Cheerio<AnyNode> | undefined`) is a
+                // class instance; treating it as one stops a method name shared with `Array.prototype`
+                // (`find`, `map`, …) from folding to the array fast path on a real class instance.
                 let is_user_class_instance = type_info
                     .map(|ty| type_is_class_instance(ty, ctx, &builtin_generic_bases))
                     .unwrap_or(false);
@@ -1089,10 +1068,9 @@ pub(super) fn try_local_array_methods(
                                 // Fall through if neither Set nor Map
                             }
                             // #853: the `"entries" | "keys" | "values"` arm earlier
-                            // in this match (around line 4323) already dispatches
-                            // Map/Set/Array iterator methods for every receiver type.
-                            // The Map-only duplicate arms that used to live here were
-                            // dead under that arm's coverage — removed.
+                            // in this match already dispatches Map/Set/Array iterator methods
+                            // for every receiver type.
+                            //
                             // Set methods
                             "add" => {
                                 // Check if this is a Set type before treating as Set.add()
@@ -1173,9 +1151,8 @@ pub(super) fn try_local_array_methods(
                     let _object_expr = lower_expr(ctx, &obj_member.obj)?;
 
                     if method_name == "push" && !args.is_empty() {
-                        // For now, fall through to generic Call handling
-                        // We'll compile this in codegen using inline property access
                         // property-based push: object.{property}.push()
+                        // Falls through to generic Call handling.
                     }
                 }
             }
@@ -1282,8 +1259,6 @@ mod tests {
     #[test]
     fn union_with_named_class_member_is_class_instance() {
         // `Foo | undefined` — e.g. `function make(): Foo | undefined`.
-        // Before #10796's fix, `Type::Union` fell through the match's
-        // `_ => false` arm and this returned `false`.
         let ctx = test_ctx_with_class("Foo");
         let ty = Type::Union(vec![Type::Named("Foo".to_string()), Type::Void]);
         assert!(type_is_class_instance(&ty, &ctx, NO_BUILTIN_GENERIC_BASES));

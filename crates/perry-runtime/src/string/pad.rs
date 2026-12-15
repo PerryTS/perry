@@ -44,9 +44,8 @@ static KEEP_PAD_FILL: extern "C" fn(f64) -> *mut StringHeader = js_string_pad_fi
 /// receiver unchanged, while `"x".padStart(Infinity, "0")` throws. See
 /// `js_string_pad_start` / `_pad_end` for the deferred-throw call order.
 ///
-/// The NaN/negative → 0 branch also preserves the pre-#2786 protection
-/// against the codegen `fptosi(NaN)`-then-`u32`-cast path that produced
-/// `0xFFFFFFFF` from a literal `-1` / `NaN`.
+/// The NaN/negative → 0 branch also guards against the codegen `fptosi(NaN)`-then-`u32`
+/// cast path, which produced `0xFFFFFFFF` from a literal `-1` / `NaN` (#2786).
 fn to_length(target_length: f64) -> usize {
     if target_length.is_nan() || target_length <= 0.0 {
         0
@@ -401,8 +400,6 @@ pub extern "C" fn js_string_repeat(s: *const StringHeader, count_value: f64) -> 
     //     coercion. `string_as_str` materializes a `&str` at the *pre-move*
     //     address; rooting rewrites slots, never an already-live borrow, so no
     //     root can repair one (`HeapKeyBytes`, `object/field_get_set.rs`).
-    //     Pre-fix, an evacuating minor inside `valueOf` left `str_data`
-    //     pointing at retired from-space and `repeat` copied garbage.
     //   * `s` itself is a raw pointer in a native Rust frame, which the
     //     collector does not scan by default — so deferring the borrow is not
     //     enough on its own. Park it in a transient root and take the

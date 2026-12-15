@@ -251,13 +251,7 @@ pub(super) fn root_scanner_registry_counts() -> (usize, usize, usize, usize) {
     (rust_roots, mutable_roots, ffi_roots, ffi_mutable_roots)
 }
 
-// `ConservativeScanAutoGuard` used to live here. It opted a thread out of the
-// test build's `Full` conservative-scan default, back to production's `Auto`.
-// The test build now defaults to `Auto` for every thread
-// (`gc::roots::conservative_stack_scan_mode`), so the guard set the value it
-// was already going to get — it could no longer fail, and per CLAUDE.md's
-// kill-policy a mode that cannot be exercised is deleted rather than left for a
-// future bisect to trust. Tests needing the scan *provably* off should pin
+// Tests needing the conservative scan *provably* off should pin
 // `ConservativeScanDisabledGuard`, which asserts the stronger property.
 
 /// Put the runtime-handle mutable-root scanner back into this thread's
@@ -681,24 +675,16 @@ pub(super) fn assert_copied_minor_trace(
     assert_eq!(trace.copying_nursery.malloc_sweep_due, malloc_sweep_due);
 }
 
-// `EnvVarGuard` used to live here. It took `std::env::set_var` under a mutex,
-// which serialized the twelve tests that SET a `PERRY_GC_*` knob against each
-// other and did nothing whatsoever for the ~2 200 that READ one — the process
-// environment is shared by every libtest thread, and the damage window is
-// "between this test's set and another test's read".
+// Tests never set a `PERRY_GC_*` knob through the process environment: it is shared by
+// every libtest thread, so a set in one test races every other test's read
+// (`PERRY_GC_FORCE_EVACUATE=1` turns in-place promotion off under
+// `gc::tests::promote_in_place`'s policy cases, #7946).
 //
-// It was a live source of red builds (#7946), not a theoretical hazard:
-// `PERRY_GC_FORCE_EVACUATE=1` is an input to `should_promote_young_in_place()`,
-// so holding it for one test's duration silently turned in-place promotion off
-// underneath `gc::tests::promote_in_place`'s policy cases — 5 failed runs in
-// 100 across three of them.
-//
-// Knobs a test needs to move now have a PER-THREAD override next to the reader
-// that consults them, the same shape `barrier_arming`'s `TEST_ARMED_OVERRIDE`,
-// `oldgen_defrag`'s `OLD_DEFRAG_TEST_OVERRIDE` and `roots`'s
-// `CONSERVATIVE_STACK_SCAN_OVERRIDE` already used. A knob whose *parse* or
-// *precedence* is the subject gets a pure function taking the value, the way
-// `parse_promote_in_place` does — never the live process environment.
+// Knobs a test needs to move have a PER-THREAD override next to the reader that consults
+// them, the shape `barrier_arming`'s `TEST_ARMED_OVERRIDE`, `oldgen_defrag`'s
+// `OLD_DEFRAG_TEST_OVERRIDE` and `roots`'s `CONSERVATIVE_STACK_SCAN_OVERRIDE` use. A knob
+// whose *parse* or *precedence* is the subject gets a pure function taking the value, the
+// way `parse_promote_in_place` does.
 pub(super) use crate::gc::knob_overrides::{ForcedEvacuationTestGuard, VerifyEvacuationTestGuard};
 
 static GENERATED_BARRIER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

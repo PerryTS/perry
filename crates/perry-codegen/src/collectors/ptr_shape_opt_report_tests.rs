@@ -799,18 +799,17 @@ fn a_region_lowered_twice_still_collapses_and_says_how_much() {
 //
 // `RETURN` is set once, at `Stmt::Return(Some(e))`, and `scan_expr` propagates
 // `ctx` unchanged through its fallback arm — only `New`, `Call` arguments and
-// `Array` override it. So every allocation nested inside a returned expression
-// inherited the `return` label and, in a region flagged as a return-shape
-// producer, `Tier::Served` with it.
+// `Array` override it. So every allocation nested inside a returned expression inherits
+// the `return` label and, in a region flagged as a return-shape producer, `Tier::Served`
+// with it.
 //
-// The return-shape fact originally covered only the function's direct RETURN
-// VALUE. #7170 R2 additionally consumes fresh, agreeing conditional and
-// logical result allocations. It still says nothing about a conditional's
-// condition, a consumed short-circuit operand, an `await` or a member base
+// The return-shape fact covers the function's direct RETURN VALUE, plus (#7170 R2) fresh,
+// agreeing conditional and logical result allocations. It still says nothing about a
+// conditional's condition, a consumed short-circuit operand, an `await` or a member base
 // that happens to sit inside the returned expression.
 //
-// R0 separated the syntactic bucket from the servedness bit precisely so R2
-// could make that distinction. These tests force the producer flag on so the
+// The classifier keeps the syntactic bucket separate from the servedness bit so it can make
+// that distinction. These tests force the producer flag on so the
 // classifier is tested on its own terms rather than passing only because a
 // different producer-side guard happens to reject the region.
 

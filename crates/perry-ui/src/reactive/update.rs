@@ -1,8 +1,8 @@
 //! `state_set` propagation, `forEach` rendering and `onChange` dispatch.
 
 use super::{
-    add_binding, ops, owner, state_value, with_core, Bindings, DeferredRebuild, ForEachBinding,
-    NativeOps, Rows,
+    add_binding, ops, owner, persist, state_value, with_core, Bindings, DeferredRebuild,
+    ForEachBinding, NativeOps, Rows,
 };
 use crate::binding::{is_truthy, label_text};
 
@@ -18,12 +18,10 @@ unsafe extern "C" {
 /// closure that registers bindings or re-enters `state_set` does not panic.
 pub fn state_set(handle: i64, value: f64) {
     with_core(|core| {
-        if let Some(slot) = usize::try_from(handle - 1)
-            .ok()
-            .and_then(|idx| core.states.get_mut(idx))
-        {
+        if let Some(slot) = super::handle::index(handle).and_then(|idx| core.states.get_mut(idx)) {
             *slot = value;
         }
+        persist::on_change(&core.states);
     });
     let ops = ops();
     let formatted = label_text(value);

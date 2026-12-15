@@ -110,10 +110,8 @@ fn injected_line_drains_via_test_helper() {
 /// Every `process.stdin.on("end", …)` listener must fire, not just the
 /// last one registered.
 ///
-/// These used to share the single-slot readline `CLOSE_CALLBACK`, so each
-/// registration clobbered the previous one. Claude Code registers three
-/// `stdin.on("end")` handlers; the one that resolved its read-stdin promise
-/// was silently dropped, the promise never settled, and the process exited
+/// Claude Code registers three `stdin.on("end")` handlers; if the one that
+/// resolves its read-stdin promise is dropped, the process exits
 /// 0 having printed nothing.
 #[test]
 fn every_stdin_end_listener_fires() {
@@ -299,7 +297,7 @@ fn stdin_pause_resume_gates_data_dispatch() {
 fn stdin_data_listener_flows_without_raw_mode() {
     // #5227: a 'data' listener attached in cooked (non-raw) mode must
     // switch stdin into flowing mode and keep the loop alive so the
-    // reader can deliver chunks — previously only raw mode did.
+    // reader can deliver chunks, as raw mode does.
     let _g = reset();
     READER_STARTED.store(true, Ordering::Release);
     assert!(!RAW_MODE.load(Ordering::Acquire));

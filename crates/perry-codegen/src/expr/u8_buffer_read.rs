@@ -493,31 +493,38 @@ pub(crate) fn byte_view_param_is_used(body: &[perry_hir::Stmt], id: u32) -> bool
 }
 
 pub(crate) fn loop_param_is_accessed(body: &[perry_hir::Stmt], id: u32) -> bool {
-    fn reads(expr: &Expr, id: u32) -> bool {
-        if matches!(expr, Expr::Closure { .. }) {
-            return false;
-        }
-        if matches!(expr,
+    loop_matches(body, &|expr| {
+        matches!(expr,
             Expr::IndexGet { object, .. } | Expr::RegionOut { object, .. } | Expr::IndexSet { object, .. }
                 | Expr::Uint8ArrayGet { array: object, .. } | Expr::Uint8ArraySet { array: object, .. }
                 | Expr::BufferIndexGet { buffer: object, .. } | Expr::BufferIndexSet { buffer: object, .. }
                 if matches!(object.as_ref(), Expr::LocalGet(receiver) if *receiver == id))
-        {
+    })
+}
+
+/// A loop of `body` (not inside a nested closure) holds an expression `hit`
+/// accepts.
+pub(crate) fn loop_matches(body: &[perry_hir::Stmt], hit: &dyn Fn(&Expr) -> bool) -> bool {
+    fn reads(expr: &Expr, hit: &dyn Fn(&Expr) -> bool) -> bool {
+        if matches!(expr, Expr::Closure { .. }) {
+            return false;
+        }
+        if hit(expr) {
             return true;
         }
         let mut found = false;
-        perry_hir::walker::walk_expr_children(expr, &mut |child| found |= reads(child, id));
+        perry_hir::walker::walk_expr_children(expr, &mut |child| found |= reads(child, hit));
         found
     }
-    fn loop_reads(stmt: &perry_hir::Stmt, id: u32) -> bool {
+    fn loop_reads(stmt: &perry_hir::Stmt, hit: &dyn Fn(&Expr) -> bool) -> bool {
         use perry_hir::Stmt;
         let any_read = |body: &[Stmt]| {
             body.iter()
-                .any(|stmt| perry_hir::walker::stmt_any_expr(stmt, &mut |expr| reads(expr, id)))
+                .any(|stmt| perry_hir::walker::stmt_any_expr(stmt, &mut |expr| reads(expr, hit)))
         };
         match stmt {
             Stmt::While { condition, body } | Stmt::DoWhile { condition, body } => {
-                reads(condition, id) || any_read(body)
+                reads(condition, hit) || any_read(body)
             }
             Stmt::For {
                 condition,
@@ -525,8 +532,8 @@ pub(crate) fn loop_param_is_accessed(body: &[perry_hir::Stmt], id: u32) -> bool 
                 body,
                 ..
             } => {
-                condition.as_ref().is_some_and(|expr| reads(expr, id))
-                    || update.as_ref().is_some_and(|expr| reads(expr, id))
+                condition.as_ref().is_some_and(|expr| reads(expr, hit))
+                    || update.as_ref().is_some_and(|expr| reads(expr, hit))
                     || any_read(body)
             }
             Stmt::If {
@@ -534,10 +541,10 @@ pub(crate) fn loop_param_is_accessed(body: &[perry_hir::Stmt], id: u32) -> bool 
                 else_branch,
                 ..
             } => {
-                then_branch.iter().any(|stmt| loop_reads(stmt, id))
+                then_branch.iter().any(|stmt| loop_reads(stmt, hit))
                     || else_branch
                         .as_ref()
-                        .is_some_and(|branch| branch.iter().any(|stmt| loop_reads(stmt, id)))
+                        .is_some_and(|branch| branch.iter().any(|stmt| loop_reads(stmt, hit)))
             }
             Stmt::Try {
                 body,
@@ -545,22 +552,22 @@ pub(crate) fn loop_param_is_accessed(body: &[perry_hir::Stmt], id: u32) -> bool 
                 finally,
                 ..
             } => {
-                body.iter().any(|stmt| loop_reads(stmt, id))
+                body.iter().any(|stmt| loop_reads(stmt, hit))
                     || catch
                         .as_ref()
-                        .is_some_and(|clause| clause.body.iter().any(|stmt| loop_reads(stmt, id)))
+                        .is_some_and(|clause| clause.body.iter().any(|stmt| loop_reads(stmt, hit)))
                     || finally
                         .as_ref()
-                        .is_some_and(|body| body.iter().any(|stmt| loop_reads(stmt, id)))
+                        .is_some_and(|body| body.iter().any(|stmt| loop_reads(stmt, hit)))
             }
             Stmt::Switch { cases, .. } => cases
                 .iter()
-                .any(|case| case.body.iter().any(|stmt| loop_reads(stmt, id))),
-            Stmt::Labeled { body, .. } => loop_reads(body, id),
+                .any(|case| case.body.iter().any(|stmt| loop_reads(stmt, hit))),
+            Stmt::Labeled { body, .. } => loop_reads(body, hit),
             _ => false,
         }
     }
-    body.iter().any(|stmt| loop_reads(stmt, id))
+    body.iter().any(|stmt| loop_reads(stmt, hit))
 }
 
 pub(crate) fn materialize_byte_view_param(ctx: &mut FnCtx<'_>, id: u32, boxed: &str) {

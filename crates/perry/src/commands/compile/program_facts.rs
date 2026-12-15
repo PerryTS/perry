@@ -754,6 +754,19 @@ fn elision_for(
         ..Default::default()
     };
     if let Some(module) = pf.module_paths.iter().position(|p| p == path) {
+        if perry_codegen::verify_facts::enabled() {
+            out.dead_sites = pf
+                .sites
+                .iter()
+                .filter(|s| {
+                    s.module as usize == module
+                        && !s.access.is_store()
+                        && s.byte_offset != 0
+                        && s.verdict == perry_wpfacts::Verdict::Dead
+                })
+                .map(|s| (s.byte_offset, s.key.clone()))
+                .collect();
+        }
         for s in pf
             .frame_closures
             .sites
@@ -981,6 +994,7 @@ fn elision_for(
             })
             .collect()
     };
+    out.new_classes.extend(mb.new_classes.iter().copied());
     for (offset, iv) in &mb.call_arg_ranges {
         out.call_arg_ranges.insert(*offset, iv.clone());
     }
@@ -1390,6 +1404,19 @@ fn elision_for(
     // parameter no binding fact covers, so every prefix-stable class's
     // layout facts are visible, not only those of classes some binding holds.
     for (&cid, &t) in &stable {
+        // LAYOUT2: the parent chain every template of the class has (a
+        // family's direct access checks its family chain against it).
+        let mut ancestors = t.ancestors.clone();
+        if pf
+            .templates
+            .iter()
+            .any(|o| o.class_id == Some(cid) && o.ancestors != t.ancestors)
+        {
+            ancestors.push(u32::MAX);
+        }
+        if !ancestors.is_empty() {
+            out.class_ancestors.insert(cid, ancestors);
+        }
         let fields = t
             .fields
             .iter()

@@ -2,8 +2,8 @@
 //!
 //! `GC_FLAG_FORWARDED` means "the first payload word is where this object moved
 //! to". The two forwarding walkers (`CopyingNurseryCollector::rewrite_raw_addr`
-//! and `gc::rewrite::try_rewrite_raw_addr`) used to trust that byte for any
-//! address in a known heap region, and to trust whatever word it found.
+//! and `gc::rewrite::try_rewrite_raw_addr`) must not trust that byte for any
+//! address in a known heap region, nor whatever word it holds.
 //!
 //! For a slot the collector already proved is a live reference, both are safe.
 //! For a **metadata key** — `RuntimeRootVisitor::visit_metadata_*`, rewritten
@@ -73,9 +73,9 @@ fn a_real_forwarding_pointer_is_still_followed() {
 #[cfg(target_pointer_width = "64")]
 /// SABOTAGE: the forwarding word is a NaN-boxed value, not an address.
 ///
-/// Before #8174 the walk returned it and the caller masked it to 48 bits. Now
-/// the whole rewrite is refused, so the slot keeps the only value that is not a
-/// lie about where the object is.
+/// The whole rewrite is refused, so the slot keeps the only value that is not a
+/// lie about where the object is. Returning the word would let the caller mask it
+/// to 48 bits.
 #[test]
 fn a_nan_boxed_forwarding_target_is_refused() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -83,8 +83,8 @@ fn a_nan_boxed_forwarding_target_is_refused() {
     let valid_ptrs = build_valid_pointer_set();
     let hdr = unsafe { header_from_user_ptr(nursery_user) as *mut GcHeader };
 
-    // PREMISE: 48-bit masking would have produced a plausible heap address, so
-    // the old code's silent acceptance was not obviously wrong at the call site.
+    // PREMISE: 48-bit masking produces a plausible heap address, so silent acceptance
+    // is not obviously wrong at the call site.
     let masked = (NAN_BOXED_NON_ADDRESS & crate::value::POINTER_MASK) as usize;
     assert!(
         crate::value::addr_class::is_plausible_heap_addr(masked) || masked < 0x0001_0000_0000_0000,
@@ -120,8 +120,8 @@ fn a_nan_boxed_forwarding_target_is_refused() {
 /// This is #8040 one step earlier than the case above — the walk should never
 /// have reached the forwarding word at all. The planted bytes are the ones the
 /// #8168 investigation observed (`gc_flags = 0x86`, `obj_type = 127`), and the
-/// forwarding word planted behind them names a genuinely live object, which is
-/// what made the old behaviour corrupt rather than merely useless.
+/// forwarding word planted behind them names a genuinely live object, so following
+/// it is corrupting rather than merely useless.
 #[test]
 fn recycled_bytes_are_not_read_as_a_forwarding_stub() {
     let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
@@ -138,8 +138,8 @@ fn recycled_bytes_are_not_read_as_a_forwarding_stub() {
         *(stale_key as *mut u64) = owner as u64;
     }
 
-    // PREMISE, in two parts, both of which the pre-#8174 gate consulted and
-    // nothing else: the address is in a known heap region, and the byte at the
+    // PREMISE, in two parts, both of which a weaker gate would consult and nothing
+    // else: the address is in a known heap region, and the byte at the
     // `gc_flags` offset carries `GC_FLAG_FORWARDED`. A walk gated only on those
     // two follows this.
     assert_ne!(

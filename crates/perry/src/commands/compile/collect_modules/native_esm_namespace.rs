@@ -32,10 +32,12 @@ pub(super) fn materialize(cache_dir: &Path, specifier: &str) -> Result<PathBuf> 
         // directory sits under node_modules; it must never enter runtime JS.
         .join(format!("native-esm-{filename}.ts"));
     let source = source(module);
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(source.as_str()) {
-        std::fs::create_dir_all(path.parent().unwrap())
+    if std::fs::read(&path).ok().as_deref() != Some(source.as_bytes()) {
+        // Concurrent compiles share this directory: tolerate an existing one
+        // and rename a complete file into place.
+        crate::commands::compile::cache_files::create_dir_all(path.parent().unwrap())
             .with_context(|| format!("create native namespace directory for {}", path.display()))?;
-        std::fs::write(&path, source)
+        crate::commands::compile::cache_files::write_if_changed(&path, source)
             .with_context(|| format!("write native namespace {}", path.display()))?;
     }
     Ok(path)

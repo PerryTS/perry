@@ -1,18 +1,15 @@
 //! Native-method-call dispatcher: `lower_native_method_call`.
 //!
-//! Tier 2.2 follow-up (v0.5.340). The 805-LOC dispatcher routes
-//! `obj.method(args)` calls against native modules (mysql2, pg, redis,
+//! The dispatcher routes `obj.method(args)` calls against native modules (mysql2, pg, redis,
 //! mongo, ws, fastify, fetch, perry/ui, perry/system, perry/i18n,
 //! perry/plugin, AbortController, …) to their runtime FFI symbols. It
 //! also handles a handful of receiver-less perry/ui forms (`Text(...)`,
-//! `Button(...)`) that previously routed here before the v0.5.10
-//! perry-ui table extraction.
+//! `Button(...)`).
 //!
 //! 14 helper cross-references reach back into the parent module via
 //! `super::` (perry_*_table_lookup family, native_module_lookup,
 //! lower_perry_ui_table_call, lower_fetch_native_method,
 //! lower_abort_controller_call, lower_notification_schedule, …).
-//! All were bumped from private `fn` to `pub(super) fn` in this PR.
 //!
 //! Split into siblings:
 //! - `box_style.rs` — `apply_box_style` + `emit_dim_setter` (perry/tui
@@ -540,12 +537,10 @@ pub(crate) fn lower_native_method_call(
     }
 
     // `X509Certificate` instances are compact native handles.  Their method
-    // calls normally miss the static native table and used to fall through to
-    // `js_native_call_method_nullsafe`.  That entry point also serves native
-    // *property reads*, so its zero-argument path asks the handle-property
-    // dispatcher first.  For `cert.toLegacyObject()` this returned the bound
-    // method closure instead of invoking it; valid-host identity checks then
-    // appeared to pass only because a closure is not a certificate object.
+    // calls normally miss the static native table. `js_native_call_method_nullsafe`
+    // also serves native *property reads*, so its zero-argument path asks the
+    // handle-property dispatcher first. For `cert.toLegacyObject()` that returns the bound
+    // method closure instead of invoking it.
     //
     // Bare method-value reads (`const f = cert.toLegacyObject`) remain ordinary
     // `PropertyGet`s in HIR (`is_native_dispatch_member` deliberately excludes

@@ -4,6 +4,7 @@
 //! The entries array is separately allocated and can be reallocated
 //! without changing the MapHeader address between GC moves.
 
+use crate::set::extract_string_ptr_from_value;
 use crate::string::StringHeader;
 use std::alloc::Layout;
 use std::hash::{Hash, Hasher};
@@ -902,12 +903,10 @@ fn map_receiver_identity(map: *const MapHeader) -> *const MapHeader {
 ///   redirected onto that backing (#7570);
 /// * a plain object that was merely *annotated* `Map<K, V>` — resolved to
 ///   null, so every entry point degrades through its existing null branch
-///   instead of reading `ObjectHeader.keys_array` as `entries` (#8113 moved
-///   which word lands there; the hazard is unchanged).
+///   instead of reading `ObjectHeader.keys_array` as `entries`.
 ///
-/// Anything with no readable `GcHeader` (handle-band ids, tag remnants,
-/// non-pointer garbage) is passed through unchanged: that is exactly the
-/// pre-#7570 behaviour, and narrowing it is a separate, riskier change.
+/// Anything else, a word with no readable `GcHeader` (handle-band ids, tag
+/// remnants, non-pointer garbage) included, resolves to null.
 #[inline(always)]
 fn clean_map_ptr(map: *const MapHeader) -> *const MapHeader {
     let map = map_receiver_identity(map);
@@ -1084,19 +1083,6 @@ fn normalize_number_key_from_boxed(key: f64) -> Option<f64> {
     }
 }
 
-/// Extract a string pointer from a value that might be NaN-boxed with various tags.
-/// Returns the raw pointer if the value looks like it contains a string pointer, or null otherwise.
-/// Does NOT handle SHORT_STRING_TAG (SSO) — those don't carry a heap pointer;
-/// use `string_view_from_bits` for representation-agnostic content access.
-fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
-    let upper = bits >> 48;
-    match upper {
-        0x7FFF => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // STRING_TAG
-        0x7FFD => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // POINTER_TAG (string stored as generic pointer)
-        _ => std::ptr::null(),
-    }
-}
-
 /// Return a `(ptr, byte_len)` view for any string-like JSValue.
 /// Heap pointers point into the `StringHeader`'s inline data; SSO values
 /// decode into `scratch`. Returns `None` for non-string values.
@@ -1182,8 +1168,7 @@ fn jsvalue_eq(a: f64, b: f64) -> bool {
     }
 
     // BigInts compare by mathematical value (SameValueZero, 23.1.3.9): two
-    // distinct `1n` allocations are the SAME Map key. Pre-#6084 this fell
-    // through to `false` (identity), so `m.set(1n); m.get(1n)` missed.
+    // distinct `1n` allocations are the SAME Map key, so `m.set(1n); m.get(1n)` must hit.
     let a_big = bigint_ptr_from_bits(a_bits);
     let b_big = bigint_ptr_from_bits(b_bits);
     if !a_big.is_null() || !b_big.is_null() {
@@ -1227,9 +1212,8 @@ pub extern "C" fn js_map_alloc(capacity: u32) -> *mut MapHeader {
     // RULE 3 (`object/shape_rule3.rs`): `capacity` occupies payload `+4`, the
     // word the emitted property-read path compares against a cached ShapeId.
     // Refused before the entry buffer is sized; the bound is 2^31-1 ENTRIES,
-    // which is a 32 GiB entries block (two `f64` per entry), so no reachable
-    // program loses a Map it could previously build. V8's own ceiling for the
-    // same operation is 2^24 entries and raises the same `RangeError`.
+    // which is a 32 GiB entries block (two `f64` per entry). V8's own ceiling for
+    // the same operation is 2^24 entries and raises the same `RangeError`.
     let cap = crate::object::shape_rule3::checked_plus_four_word(
         if capacity == 0 { 4 } else { capacity },
         b"Map maximum size exceeded",
@@ -1374,9 +1358,8 @@ pub(crate) unsafe fn map_entry_value_raw(map: *const MapHeader, idx: u32) -> f64
 
 /// Squeeze the tombstones out: shift live pairs down (insertion order is
 /// preserved — only holes are removed), then rebuild the three side indexes
-/// from the dense buffer. One overlap-safe pass plus one dirty-span barrier,
-/// exactly the cost ONE ordered delete used to pay — but amortized over the
-/// deletes that created the holes.
+/// from the dense buffer. One overlap-safe pass over the whole buffer plus one
+/// dirty-span barrier, however many holes there are.
 unsafe fn compact_map_entries(map: *mut MapHeader) {
     let used = (*map).used as usize;
     let entries = entries_ptr_mut(map);

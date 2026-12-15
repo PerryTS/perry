@@ -65,6 +65,7 @@ perry-http-client.workspace = true
 url.workspace = true
 dirs.workspace = true
 flate2.workspace = true
+brotli = { version = "9.1.1", optional = true }
 tar.workspace = true
 perry-base64.workspace = true
 # Our release ZIPs, IPAs and generated HAPs use Stored/Deflate. Enable
@@ -106,6 +107,7 @@ fslock = "0.2"
 # for the keygen seed.
 ed25519-dalek = { version = "3.0", features = ["rand_core"], optional = true }
 sha2 = "0.11"
+memchr.workspace = true
 # The `.gc-effects` sidecar format (no analyzer), read before codegen.
 perry-gc-effects.workspace = true
 perry-hex.workspace = true
@@ -177,7 +179,7 @@ native-cli = []
 # for why this is load-bearing rather than an optimization.
 llvm-inprocess = ["perry-codegen/llvm-inprocess"]
 # Standalone WASI target (#11375). Off by default; see perry-codegen's manifest.
-target-wasi = ["perry-codegen/target-wasi", "dep:wasi-preview1-component-adapter-provider"]
+target-wasi = ["perry-codegen/target-wasi", "dep:wasi-preview1-component-adapter-provider", "dep:brotli"]
 
 # Codegen backends for non-native targets. Each enables one backend crate;
 # `all-codegen-backends` (in full-cli) turns them all on so the default build is

@@ -1,11 +1,8 @@
 //! Regression test: `App({...})` launcher-style window config keys.
 //!
-//! `frameless`, `level`, `transparent`, `vibrancy`, and `activationPolicy`
-//! were wired under the Cranelift backend (v0.4.11) but silently dropped in
-//! the Phase K Cranelift→LLVM cutover — the appshell branch only forwarded
-//! title/width/height/body/icon/windowState and lowered everything else for
-//! side effects only (2026-07-16 docs audit finding). These tests pin the
-//! restored wiring at the IR level: each present key must emit a call to its
+//! `frameless`, `level`, `transparent`, `vibrancy`, and `activationPolicy` must reach the
+//! window, not be lowered for side effects only. These tests pin the wiring at the IR
+//! level: each present key must emit a call to its
 //! `perry_ui_app_set_*` FFI setter, and omitted keys must emit nothing.
 
 use perry_codegen::{compile_module, AppMetadata, CompileOptions};
@@ -81,6 +78,7 @@ fn empty_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,

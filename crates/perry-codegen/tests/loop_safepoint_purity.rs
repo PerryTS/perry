@@ -108,6 +108,7 @@ fn entry_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -538,4 +539,47 @@ fn a_surviving_poll_is_guarded_by_the_arming_word() {
         "the call must sit behind the branch, not after the load in the same \
          block — otherwise the load is decoration:\n{ir}"
     );
+}
+
+/// R-POLL-AT-CALL: a loop that keeps its poll polls ONCE per iteration, at the
+/// latch after the condition, body and update, and a fired poll leaves through
+/// the `.reenter` block in front of the condition (so the poll is outside the
+/// innermost loop LLVM sees).
+#[test]
+fn a_kept_poll_is_one_latch_poll_that_reenters_the_loop() {
+    let ir = ir_for(
+        "loop_poll_latch.ts",
+        counted_loop(
+            numeric(N, "n", 1000.0),
+            numeric(SUM, "sum", 0.0),
+            vec![Stmt::Expr(Expr::Call {
+                byte_end: 0,
+                callee: Box::new(Expr::LocalGet(SUM)),
+                args: vec![Expr::Number(1.0)],
+                type_args: Vec::new(),
+                byte_offset: 0,
+                callee_text: None,
+            })],
+        ),
+    );
+    // The counted loop is lowered as two clones (i32 fast, f64 slow): each
+    // clone has exactly one poll and one re-entry block.
+    let reenters: Vec<&str> = ir
+        .lines()
+        .filter_map(|l| l.strip_suffix(':').filter(|b| b.contains(".reenter")))
+        .collect();
+    assert!(!reenters.is_empty(), "no .reenter block:\n{ir}");
+    assert_eq!(
+        ir.matches(POLL).count(),
+        reenters.len(),
+        "one poll per loop clone:\n{ir}"
+    );
+    for (at, _) in ir.match_indices(POLL) {
+        let rest = &ir[at..];
+        let br = rest[rest.find("br ").unwrap()..].lines().next().unwrap();
+        assert!(
+            reenters.iter().any(|r| br == format!("br label %{r}")),
+            "a fired poll must branch to its loop's .reenter block, got {br}:\n{ir}"
+        );
+    }
 }

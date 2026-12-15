@@ -7,7 +7,7 @@ pub use crate::bigint_coerce::to_bigint as js_to_bigint;
 
 mod arith;
 mod bitwise;
-mod compare;
+pub(crate) mod compare;
 mod convert;
 #[cfg(test)]
 mod small_value_tests;
@@ -235,11 +235,6 @@ pub fn clean_bigint_ptr(p: *const BigIntHeader) -> *const BigIntHeader {
     } else {
         p
     }
-}
-
-#[inline(always)]
-pub fn clean_bigint_ptr_mut(p: *mut BigIntHeader) -> *mut BigIntHeader {
-    clean_bigint_ptr(p as *const BigIntHeader) as *mut BigIntHeader
 }
 
 #[cold]

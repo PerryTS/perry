@@ -1,12 +1,9 @@
 //! Birth cost: a complete constructor-free construction is born as its image.
 //!
 //! A construction whose constructor is a complete run of `this.f = p` stores
-//! (`ctor_prologue_stores`; every closed object literal is one) used to pay
-//! for each slot three or four times: the nursery arm called the shared
-//! helper `perry_birth_class`, whose two loops fill every slot with its
-//! default, an I32 lane was then given its word of 0, and the prologue stores
-//! overwrote every slot with its value. Here the nursery arm writes the
-//! header image and the final word of every slot, once, with no call. The
+//! (`ctor_prologue_stores`; every closed object literal is one) skips the shared helper
+//! `perry_birth_class`, whose two loops fill every slot with its default: the nursery arm
+//! writes the header image and the final word of every slot, once, with no call. The
 //! shared helper stays the only other birth: the allocating arm and a
 //! construction whose values fail the number test take it (one call site),
 //! and then run the constructor as before.

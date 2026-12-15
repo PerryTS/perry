@@ -190,9 +190,7 @@ mod tests;
 pub(super) const BUNFS_ROOT_PREFIX: &str = "/$bunfs/root/";
 
 /// Check if a file path is inside a package that has perry.nativeLibrary in
-/// its package.json. (A hard-coded list of in-tree extension packages —
-/// `ethers`, `ws`, `undici` last — used to short-circuit this; those native
-/// bindings were removed and the packages compile from source.)
+/// its package.json.
 pub(super) fn is_in_perry_native_package(path: &Path) -> bool {
     let mut current = path.parent();
     while let Some(dir) = current {
@@ -1054,8 +1052,7 @@ pub(super) fn resolve_import_with_bunfs(
             // For other node_modules packages, classify by file
             // extension. `.ts` / `.tsx` sources are compiled natively.
             // `.js` / `.mjs` / `.cjs` and other shapes stay Interpreted;
-            // since runtime-JS (V8) support was removed, reaching one of
-            // these is a hard error surfaced by the V8-free gate after
+            // reaching one of these is a hard error surfaced by the V8-free gate after
             // module collection.
             let canonical = entry.canonicalize().ok()?;
             let kind = if is_ts_file(&canonical) {

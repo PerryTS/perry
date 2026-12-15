@@ -1,14 +1,12 @@
-//! NOTE (#7088): the hot shadow-slot stores are now emitted **inline** against
-//! the `ShadowStackState` pointer `js_shadow_frame_enter` returns, not as
-//! `js_shadow_slot_bind` / `js_shadow_slot_set` calls. Each inline site still
-//! emits one of those calls on its null-state fallback arm, at exactly the
-//! position the old unconditional call occupied — LLVM folds the arm away
-//! because the push's return is `nonnull`. The searches below therefore still
-//! locate the right program point, and the *ordering* properties they assert
-//! (bind before clear, clear before the next allocation, slot indices not
-//! shifted by a numeric local) are unchanged. What they no longer prove is
-//! that a call is what executes; `expr::shadow_inline`'s unit tests cover the
-//! emitted shape.
+//! NOTE (#7088): the hot shadow-slot stores are emitted **inline** against the
+//! `ShadowStackState` pointer `js_shadow_frame_enter` returns, not as
+//! `js_shadow_slot_bind` / `js_shadow_slot_set` calls. Each inline site emits one of
+//! those calls on its null-state fallback arm, where an unconditional call would sit;
+//! LLVM folds the arm away because the push's return is `nonnull`. The searches below
+//! therefore locate the right program point, and the *ordering* properties they assert
+//! (bind before clear, clear before the next allocation, slot indices not shifted by a
+//! numeric local) hold. They do not prove that a call is what executes;
+//! `expr::shadow_inline`'s unit tests cover the emitted shape.
 //!
 //! LOWERING (#7493): **every** test in this file asserts on the SHADOW-STACK
 //! lowering and pins it with `NativeRootsPin::shadow()`. That is not a style
@@ -19,12 +17,10 @@
 //! frame, no slot index and no bind. The two are different lowerings of the
 //! same root-set analysis (#7340), so there is nothing here to translate.
 //!
-//! Since #7370 native roots are the DEFAULT on this target, so these pins are
-//! load-bearing: without them the file was 0/12 red on `main`. But note what
-//! that means for coverage — this suite now tests a lowering that no longer
-//! ships on aarch64/x86_64. The equivalent native-roots assertions are tracked
-//! in #7502; where a mechanic has no native-side counterpart today, that issue
-//! names it.
+//! Native roots are the DEFAULT on this target (#7370), so these pins are load-bearing:
+//! this suite tests a lowering that does not ship on aarch64/x86_64. The equivalent
+//! native-roots assertions are tracked in #7502; where a mechanic has no native-side
+//! counterpart, that issue names it.
 
 use perry_codegen::testing::root_slots;
 use perry_codegen::testing::NativeRootsPin;
@@ -101,6 +97,7 @@ fn empty_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -877,11 +874,9 @@ fn function_shadow_slots_clear_dead_values_and_skip_numeric_roots() {
 }
 
 /// #7154 regression: every emitted shadow-slot index must be inside the
-/// pushed frame. Duplicate `var` declarations used to burn a slot index per
-/// `Stmt::Let` while the frame was sized by map *cardinality*, so trailing
-/// locals landed at indices `>= slot_count` — the runtime bounds check then
-/// dropped their root stores SILENTLY and the moving minor never rewrote
-/// them (the "value is not a function" mutator reinjection).
+/// pushed frame. A duplicate `var` declaration must not burn a slot index while the
+/// frame is sized by map *cardinality*: trailing locals would land at indices
+/// `>= slot_count` and the runtime would drop their root stores SILENTLY.
 ///
 /// The inline #7088 store keeps a `js_shadow_slot_bind` call on its
 /// null-state fallback arm at the same index, so scanning the bind calls
@@ -1092,34 +1087,13 @@ fn immutable_index_alias_binds_once_and_uses_final_remark() {
 /// capable local, every reserved slot is either bound or cleared, and NONE of
 /// them comes from #7487's temp-root pool.
 ///
-/// # What this test used to say, and why it was wrong twice over (#7504)
+/// `kernel` is lowered as a real heap array (`js_inline_arena_*`), so `krow = kernel[0]`
+/// holds a heap pointer and `k = krow[1]` is an `Any` codegen cannot prove numeric.
+/// Leaving either unrooted is #6968 exactly, so the test does not require that only the
+/// flat-const table root reserves a slot. The temp pool contributes zero binds and zero
+/// reservations here (#7504), so the three reserved slots are entirely the locals'.
 ///
-/// It was `flat_const_row_aliases_do_not_reserve_shadow_slots`, and it asserted
-/// `js_shadow_frame_enter(i32 1)` — "only the flat-const table root should
-/// reserve a shadow slot". Two separate defects:
-///
-/// 1. **The count is a module-level total, and #7487 gave temporaries a claim
-///    on it.** That is #7504's subject, and it is the half this test can settle:
-///    measured here, the temp pool contributes **zero** binds and zero
-///    reservations, so the three reserved slots are entirely the locals'. The
-///    two causes the issue asked to separate are separated, and only one of them
-///    is present.
-/// 2. **The property itself is not the contract, and satisfying it would be a
-///    GC bug.** `kernel` is lowered as a real heap array (`js_inline_arena_*`),
-///    so `krow = kernel[0]` holds a heap pointer and `k = krow[1]` is an `Any`
-///    codegen cannot prove numeric. Leaving either unrooted is #6968 exactly.
-///    The assertion presumed a flat-const lowering that emits the rows as
-///    static data; this fixture does not receive one. That gap is real and
-///    worth its own issue, but it is an OPTIMIZATION gap, not a hygiene
-///    regression, and asserting it here made a rooting suite red for a
-///    performance reason.
-///
-/// The second assertion had also gone quietly toothless: it forbade
-/// `js_shadow_slot_set(i32 1`, while #7013 moved the per-slot traffic to
-/// `js_shadow_slot_bind`. The row aliases were touching slot 1 the whole time,
-/// through a spelling the negative did not name.
-///
-/// What is asserted now is the hygiene property this suite exists for: no slot
+/// What is asserted is the hygiene property this suite exists for: no slot
 /// is reserved and then left untouched. A reserved-but-never-bound slot is the
 /// #7184 shape — the collector scans a frame entry that no store ever reached.
 #[test]

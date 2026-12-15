@@ -381,6 +381,11 @@ pub extern "C" fn js_module_resolve_lookup_paths(request: f64, parent: f64) -> f
     module_cjs_string_array(paths)
 }
 
+// node:module._resolveFilename: a string request only (no ToString); it
+// reads the parent's `filename`, `path` and `paths` ([[Get]], which runs a
+// getter there; `paths` elements of an Array only, no getter), stores
+// nothing, calls nothing, and returns a string or throws MODULE_NOT_FOUND.
+crate::realm_decl! { "node:module._resolveFilename", effects = { reads(field(arg(1), filename)); reads(field(arg(1), path)); reads(field(arg(1), paths)); throws(fresh(Error.prototype)); stores(fresh); returns(prim(str)) } }
 /// `Module._resolveFilename(request, parent, isMain, options)` — deterministic
 /// builtin and local-file resolver subset.
 #[unsafe(no_mangle)]
@@ -502,6 +507,9 @@ pub extern "C" fn js_module_instance_load(this: crate::closure::JsThis, filename
     module_undefined()
 }
 
+// node:module.isBuiltin: the key bytes of a string argument (no ToString of
+// any other value), tested against the builtin inventory.
+crate::realm_decl! { "node:module.isBuiltin", effects = { returns(prim(bool)) } }
 /// Module.isBuiltin(id) -> boolean
 #[unsafe(no_mangle)]
 pub extern "C" fn js_module_is_builtin(id: f64) -> f64 {
@@ -893,11 +901,8 @@ extern "C" fn module_hooks_deregister(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let id = js_closure_get_capture_f64(closure, 0) as u64;
-    // 2026-07-09 GC audit wave 2: deregister used to only flip `active`,
-    // leaving the resolve/load closures strongly rooted by
-    // `scan_process_module_loader_roots_mut` forever. Every consumer
-    // filters on `active`, so removing the entry is observably identical —
-    // and actually releases the hook closures.
+    // Deregistering removes the entry, which releases the resolve/load closures that
+    // `scan_process_module_loader_roots_mut` roots for as long as it exists.
     MODULE_LOADER_HOOKS.with(|hooks| {
         hooks.borrow_mut().retain(|entry| entry.id != id);
     });

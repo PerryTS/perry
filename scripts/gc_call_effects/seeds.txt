@@ -32,6 +32,7 @@ collector contains gc::roots::stack_maps::visit_stack_map_root_slots -- reads (a
 collector contains gc::roots::mark_mutable_root_slots -- the mutable-root marking walk (frames, shadow stack, registered scanners) of every precise collection
 collector regex ^<*perry_runtime::gc::cycle::registered_root_scan:: -- a budgeted cycle's RootScan subphase, reachable from a mutator assist (RFC arm A-assist)
 collector regex ^perry_runtime::gc::(mod::)?gc_try_emergency_reclaim -- emergency full collection when a block reservation fails (RFC arm A-emerg)
+collector regex ^perry_runtime::gc::policy::safepoint::(set_safepoint_pending|arm_precise_safepoint)$|^perry_runtime::gc::allocation_pacing::(arm_young_after_large_birth|burst_boundary)$|^perry_ffi_gc_request_handle_collection$ -- arms the loop poll (makes a collection pending on this thread): a Leaf call must never do that, since a loop whose calls are all Leaf polls once before it and not per iteration (codegen bounded_poll rule A). Seeded at the writer and at every caller outside a collection, so inlining cannot erase the edge
 poll exact js_gc_collect -- explicit gc(): a declared poll (RFC D1), never cut
 poll exact js_gc_memory_pressure -- memory-pressure collection: a declared poll (RFC D1)
 poll regex ^perry_runtime::gc::idle_reclaim::(?![A-Z][A-Z0-9_]*::) -- idle reclaim / compaction: a declared poll (RFC D1)

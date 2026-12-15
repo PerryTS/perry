@@ -248,8 +248,7 @@ console.log(px, p.sum(n), calls, p.sum("4"));
 
 /// `this.a` in an object literal's method, after a by-name overwrite of the
 /// receiver, is a stateless layout read: no class guard runs for any of the
-/// 3000 reads. (The site's MRU word, `generic_mru_hit`, was deleted with the
-/// read caches in db6b253e9, so it is no longer counted.)
+/// 3000 reads. (There is no MRU word, `generic_mru_hit`, to count.)
 #[test]
 fn a_this_read_in_a_literal_method_runs_no_class_guard() {
     let (stdout, count) = run_census(

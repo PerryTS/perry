@@ -10,7 +10,7 @@ pub fn launch(
     format: OutputFormat,
 ) -> Result<()> {
     match result.target.as_str() {
-        "web" => launch_web(&result.output_path, format),
+        "web-legacy" => launch_web(&result.output_path, format),
         "ios-simulator" => {
             let udid =
                 device_udid.ok_or_else(|| anyhow!("No simulator UDID — use --simulator <UDID>"))?;

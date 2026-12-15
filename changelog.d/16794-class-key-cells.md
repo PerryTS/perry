@@ -1,0 +1,1 @@
+- Class key lists and the empty key list are build-time image cells: module init builds no class keys arrays and registers 45 fewer GC roots (Freehand --version -9.9%) (#16794).

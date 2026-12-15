@@ -139,7 +139,7 @@ fn the_global_object_handed_puts_no_builtin_in_reach_of_a_top_store() {
 /// (`interpreted_code_runs` sets `global_in_top`), but interpreted code is
 /// never a reason to weaken a fact (owner rule 2026-11-29): a built-in
 /// object it hands the program is no target of the program's store into ⊤.
-/// Each source alone. (Was: every built-in object in reach, no arm proven.)
+/// Each source alone.
 /// A direct eval is the control: it runs in the module's scope (ECMA-262
 /// 19.2.1.1 PerformEval, the caller's environment; `js_eval_in_scope`), so
 /// it reaches `o` and `v` themselves and keeps their fields open, with or
@@ -171,9 +171,7 @@ fn dynamic_code_puts_no_builtin_in_reach_of_a_top_store() {
 /// 2026-11-29): with no store into ⊤, `console.warn(o)` calls the host's
 /// `warn`, which hands `o` to no one. The call lowers onto the global
 /// sentinel; its member is `console`'s, not the global object's key `warn`
-/// that interpreted code may write (`PROGRAM_GLOBAL_KEY`). (Was: `o`
-/// escaped as an argument of `Other.warn`, which unknown code may have
-/// replaced.)
+/// that interpreted code may write (`PROGRAM_GLOBAL_KEY`).
 #[test]
 fn interpreted_code_replaces_no_console_member() {
     let pre = PRE.replace("arr[kk] = 1;", "");
@@ -203,7 +201,7 @@ fn a_linked_interpreter_without_dynamic_code_hands_nothing() {
 /// unknown code it is still no reason to open a built-in object: P-N1
 /// (owner 2026-11-23, a value the analysis does not model is never the global
 /// object or a built-in) and the 2026-11-29 rule, so the store into ⊤ writes
-/// none (was: handed, every built-in object in reach).
+/// none.
 #[test]
 fn the_folded_global_object_is_handed_only_when_given() {
     check(None, "Function('return this')();", "", true);

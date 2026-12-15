@@ -108,6 +108,7 @@ fn ir_opts(is_entry: bool) -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -987,8 +988,8 @@ fn erased_boolean_return_annotation_does_not_license_a_native_result() {
 
 /// Regression: a method with NO eligible typed clone routes to its clone.
 ///
-/// This half was already true before #7128 and is kept as the control — if it
-/// ever goes red, the routing site itself (not the arm ordering) has broken.
+/// This half is the control: if it ever goes red, the routing site itself (not the arm
+/// ordering) has broken.
 #[test]
 fn untyped_method_routes_to_proven_this_clone() {
     let ir = emit(&guarded_site_module(), false);
@@ -1619,7 +1620,7 @@ fn block_calling<'a>(
 fn tower_case_routes_to_proven_this_clone() {
     let ir = emit_static(&tower_site_module(), false);
     // Anti-vacuity: this must really be the class-id tower, not one of the two
-    // guard-dominated sites that already routed before this change.
+    // guard-dominated sites.
     assert!(
         ir.contains("idispatch.case"),
         "the fixture no longer lowers through the class-id dispatch tower, so \

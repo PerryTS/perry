@@ -694,6 +694,7 @@ pub(super) fn compile_method(
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         performance_now_is_clock: cross_module.performance_now_is_clock,
+        process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -892,6 +893,7 @@ pub(super) fn compile_method(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
         ta_int_cmp_off: false,
@@ -2028,6 +2030,6 @@ mod tests {
             ir.contains("@issue_9890_rodata = private constant i64 9890"),
             "{ir}"
         );
-        assert!(ir.contains("declare double @js_issue_9890(i64)"), "{ir}");
+        assert!(llmod.is_declared("js_issue_9890"));
     }
 }

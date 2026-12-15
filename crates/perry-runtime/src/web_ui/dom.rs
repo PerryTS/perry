@@ -4,11 +4,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 #[cfg(test)]
 use super::tests::sink::{
-    perry_dom_animate, perry_dom_clear, perry_dom_create, perry_dom_get_property, perry_dom_insert,
-    perry_dom_listen, perry_dom_move, perry_dom_pop_page, perry_dom_push_page, perry_dom_remove,
-    perry_dom_restack, perry_dom_scroll_into_view, perry_dom_set_attribute, perry_dom_set_property,
-    perry_dom_set_style, perry_dom_set_text, perry_dom_toast, perry_ui_hstack_create,
-    perry_ui_vstack_create, perry_ui_widget_add_child,
+    perry_dom_animate, perry_dom_announce, perry_dom_clear, perry_dom_create,
+    perry_dom_get_property, perry_dom_insert, perry_dom_listen, perry_dom_move, perry_dom_pop_page,
+    perry_dom_push_page, perry_dom_remove, perry_dom_restack, perry_dom_set_attribute,
+    perry_dom_set_property, perry_dom_set_style, perry_dom_set_text, perry_dom_toast,
+    perry_ui_hstack_create, perry_ui_vstack_create, perry_ui_widget_add_child,
 };
 
 // Each `(ptr, len)` is a UTF-8 slice.
@@ -51,8 +51,8 @@ unsafe extern "C" {
         to_len: usize,
         seconds: f64,
     );
-    fn perry_dom_scroll_into_view(node: i32);
     fn perry_dom_toast(text: *const u8, text_len: usize);
+    fn perry_dom_announce(text: *const u8, text_len: usize);
     // The host's stacks and `widgetAddChild`, which compiled programs import too.
     fn perry_ui_vstack_create(spacing: f64) -> i64;
     fn perry_ui_hstack_create(spacing: f64) -> i64;
@@ -189,9 +189,8 @@ impl Host for Dom {
         }
     }
 
-    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], horizontal: bool) {
-        let side = if horizontal { "right" } else { "bottom" };
-        let gradient = format!("linear-gradient(to {side},{},{})", rgba(from), rgba(to));
+    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], direction: &str) {
+        let gradient = format!("linear-gradient({direction},{},{})", rgba(from), rgba(to));
         // Not the `background` shorthand, which would drop the background colour.
         Self::set_style(node, "background-image", &gradient);
     }
@@ -309,11 +308,11 @@ impl Host for Dom {
         }
     }
 
-    fn scroll_into_view(node: i64) {
-        unsafe { perry_dom_scroll_into_view(node as i32) }
-    }
-
     fn toast(message: &[u8]) {
         unsafe { perry_dom_toast(message.as_ptr(), message.len()) }
+    }
+
+    fn announce(message: &[u8]) {
+        unsafe { perry_dom_announce(message.as_ptr(), message.len()) }
     }
 }

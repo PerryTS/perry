@@ -843,10 +843,7 @@ pub extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
                     // the runtime arena is thread-local, so allocating it here
                     // on the blocking-pool thread would dangle once this thread
                     // idles (#1824). `resolve_with` defers construction to the
-                    // resolution pump on the main thread. Previously this
-                    // base64-encoded the bytes into a string, which silently
-                    // corrupted binary output for the common
-                    // `.toBuffer().then(b => res.end(b))` pattern.
+                    // resolution pump on the main thread.
                     promise.resolve_with(move || {
                         let buf = alloc_buffer(&bytes);
                         JsValue::from_object_ptr(buf)

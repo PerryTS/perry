@@ -42,26 +42,55 @@ pub(crate) enum Control {
     },
 }
 
+/// Every binding carries the UI owner current when it was made (0 = none) and an id that grows
+/// with each new binding, so a notification pass can name the entries it will visit and look each
+/// up again after earlier ones ran: a discarded owner's entries are gone, the rest keep their place.
 #[derive(Default)]
 struct State {
     value: f64,
-    listeners: Vec<Callback>,
+    listeners: Vec<Listener>,
     labels: Vec<Rc<Label>>,
     visibility: Vec<Visibility>,
     rows: Vec<Rows>,
     widgets: Vec<Bound>,
 }
 
-/// A widget that follows a state's later writes, as `(handle, writer)`.
-type Bound = (i64, fn(i64, f64));
+struct Listener {
+    id: u64,
+    owner: u64,
+    slot: Callback,
+}
+
+/// A widget that follows a state's later writes.
+#[derive(Clone, Copy)]
+struct Bound {
+    id: u64,
+    owner: u64,
+    widget: i64,
+    emit: fn(i64, f64),
+}
+
+fn find<T>(entries: &[T], id: u64, id_of: impl Fn(&T) -> u64) -> Option<&T> {
+    let at = entries.partition_point(|entry| id_of(entry) < id);
+    entries.get(at).filter(|entry| id_of(entry) == id)
+}
+
+fn current_owner() -> u64 {
+    crate::ui_text_registry::js_ui_owner_current()
+}
+
+/// The owner current now holds a binding on `handle`.
+fn note_binding(handle: i64) {
+    crate::web_ui::owners::note_binding(current_owner(), handle);
+}
 
 #[derive(Default)]
 struct Registry {
     last_id: i32,
+    state_count: i64,
+    last_binding: u64,
     states: BTreeMap<i64, State>,
     controls: BTreeMap<i32, (Control, Callback)>,
-    // Each lazy list's row renderer, by container.
-    lists: BTreeMap<i64, Callback>,
     callbacks: Vec<Callback>,
     // Filled by the host, which invokes the text event before any other guest call.
     input: Vec<u8>,
@@ -80,9 +109,26 @@ fn with_registry_mut<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
 }
 
 impl Registry {
+    fn binding_id(&mut self) -> u64 {
+        self.last_binding += 1;
+        self.last_binding
+    }
+
     fn issue(&mut self) -> Option<i32> {
         self.last_id = self.last_id.checked_add(1)?;
         Some(self.last_id)
+    }
+
+    /// A handle in the states' band; past it a state takes an ordinary id, which works
+    /// wherever the compiler binds the receiver.
+    fn issue_state(&mut self) -> Option<i64> {
+        use value::addr_class::{UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START};
+        let handle = UI_STATE_ID_BAND_START as i64 + self.state_count;
+        if handle >= UI_STATE_ID_BAND_END as i64 {
+            return self.issue().map(i64::from);
+        }
+        self.state_count += 1;
+        Some(handle)
     }
 
     // Distinct subscriptions can share a closure, but its slot is rewritten once.
@@ -106,6 +152,7 @@ impl Registry {
 
 fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
     with_registry_mut(|ui| {
+        ui.prune();
         for state in ui.states.values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.value);
         }
@@ -122,9 +169,14 @@ fn register() {
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_create(initial: f64) -> i64 {
     register();
+    crate::object::ui_state_handle::js_ui_state_handles_install(
+        perry_ui_state_get,
+        perry_ui_state_set,
+    );
     with_registry_mut(|ui| {
-        let Some(id) = ui.issue() else { return 0 };
-        let handle = i64::from(id);
+        let Some(handle) = ui.issue_state() else {
+            return 0;
+        };
         ui.states.insert(
             handle,
             State {
@@ -151,37 +203,40 @@ pub extern "C" fn perry_ui_state_set(handle: i64, value: f64) {
         let state = ui.states.get_mut(&handle)?;
         state.value = value;
         Some((
-            state.labels.len(),
-            state.widgets.len(),
-            state.visibility.len(),
-            state.rows.len(),
-            state.listeners.len(),
+            state.labels.iter().map(|b| b.id).collect::<Vec<_>>(),
+            state.widgets.iter().map(|b| b.id).collect::<Vec<_>>(),
+            state.visibility.iter().map(|b| b.id).collect::<Vec<_>>(),
+            state.rows.iter().map(|b| b.id).collect::<Vec<_>>(),
+            state.listeners.iter().map(|b| b.id).collect::<Vec<_>>(),
         ))
     }) else {
         return;
     };
 
-    // Snapshot lengths, not movable words. A nested set can replace the argument,
-    // a collection can move the next listener, and disposal cancels the rest.
+    // The entries to visit are named up front and looked up again before each call. A nested set
+    // can replace the argument, a collection can move the next listener, and an earlier entry can
+    // dispose a later one's owner or release the state: a discarded entry is not called and a
+    // live one is not skipped.
     let scope = gc::RuntimeHandleScope::new();
     let argument = scope.root_nanbox_f64(value);
-    for index in 0..labels {
-        render(handle, index);
+    for id in labels {
+        render(handle, id);
     }
-    for index in 0..widgets {
-        render_widget(handle, index);
+    for id in widgets {
+        render_widget(handle, id);
     }
-    for index in 0..visibility {
-        render_visibility(handle, index);
+    for id in visibility {
+        render_visibility(handle, id);
     }
-    for index in 0..rows {
-        render_rows(handle, index);
+    for id in rows {
+        render_rows(handle, id);
     }
-    for index in 0..listeners {
-        let Some(callback) =
-            with_registry(|ui| Some(ui.states.get(&handle)?.listeners.get(index)?.get()))
-        else {
-            return;
+    for id in listeners {
+        let Some(callback) = with_registry(|ui| {
+            let state = ui.states.get(&handle)?;
+            Some(find(&state.listeners, id, |l| l.id)?.slot.get())
+        }) else {
+            continue;
         };
         invoke(callback, Some(argument.get_nanbox_f64()));
     }
@@ -214,7 +269,17 @@ pub extern "C" fn perry_ui_state_on_change(handle: i64, callback: f64) {
     with_registry_mut(|ui| {
         if ui.states.contains_key(&handle) && is_callback(callback) {
             let slot = ui.retain(callback);
-            ui.states.get_mut(&handle).unwrap().listeners.push(slot);
+            let id = ui.binding_id();
+            ui.states
+                .get_mut(&handle)
+                .unwrap()
+                .listeners
+                .push(Listener {
+                    id,
+                    owner: current_owner(),
+                    slot,
+                });
+            note_binding(handle);
         }
     });
 }
@@ -226,6 +291,23 @@ pub extern "C" fn perry_web_state_release(handle: i64) -> i32 {
         ui.prune();
         i32::from(removed)
     })
+}
+
+/// Drops the bindings made under `owner` from `states`, the ones it bound. A pass already
+/// notifying looks its entries up again, so it neither calls a dropped one nor skips a kept one.
+pub fn dispose_owner(owner: u64, states: &[i64]) {
+    with_registry_mut(|ui| {
+        for handle in states {
+            let Some(state) = ui.states.get_mut(handle) else {
+                continue;
+            };
+            state.listeners.retain(|b| b.owner != owner);
+            state.labels.retain(|b| b.owner != owner);
+            state.visibility.retain(|b| b.owner != owner);
+            state.rows.retain(|b| b.owner != owner);
+            state.widgets.retain(|b| b.owner != owner);
+        }
+    });
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
@@ -401,9 +483,11 @@ pub extern "C" fn perry_web_text_invoke(id: i32) -> i32 {
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_web_dispose() {
+    crate::web_ffi::dispose();
     with_registry_mut(|ui| {
         *ui = Registry {
             last_id: ui.last_id,
+            last_binding: ui.last_binding,
             ..Registry::default()
         };
     });
@@ -414,6 +498,8 @@ type RenderRows = extern "C" fn(i64, f64, f64);
 
 #[derive(Clone)]
 struct Rows {
+    id: u64,
+    owner: u64,
     container: i64,
     render: Callback,
     emit: RenderRows,
@@ -430,38 +516,28 @@ pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRo
             return None;
         }
         let render = ui.retain(render);
+        let id = ui.binding_id();
         let rows = &mut ui.states.get_mut(&handle)?.rows;
         rows.push(Rows {
+            id,
+            owner: current_owner(),
             container,
             render,
             emit,
         });
-        Some(rows.len() - 1)
+        note_binding(handle);
+        Some(id)
     });
-    if let Some(index) = index {
-        render_rows(handle, index);
+    if let Some(id) = index {
+        render_rows(handle, id);
     }
 }
 
 /// Keeps a list's row renderer alive for a later `lazyvstackUpdate`.
-pub(crate) fn retain_rows(container: i64, render: f64) {
-    if is_callback(render) {
-        register();
-        with_registry_mut(|ui| {
-            let slot = ui.retain(render);
-            ui.lists.insert(container, slot);
-        });
-    }
-}
-
-pub(crate) fn rows(container: i64) -> Option<f64> {
-    with_registry(|ui| Some(ui.lists.get(&container)?.get()))
-}
-
-fn render_rows(handle: i64, index: usize) {
+fn render_rows(handle: i64, id: u64) {
     let Some((rows, render, current)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;
-        let rows = state.rows.get(index)?;
+        let rows = find(&state.rows, id, |r| r.id)?;
         Some((rows.clone(), rows.render.get(), state.value))
     }) else {
         return;
@@ -472,24 +548,33 @@ fn render_rows(handle: i64, index: usize) {
 /// Binding moves nothing: the widget takes each value written from now on.
 pub(crate) fn bind_widget(handle: i64, widget: i64, emit: fn(i64, f64)) {
     with_registry_mut(|ui| {
+        let id = ui.binding_id();
         if let Some(state) = ui.states.get_mut(&handle) {
-            state.widgets.push((widget, emit));
+            state.widgets.push(Bound {
+                id,
+                owner: current_owner(),
+                widget,
+                emit,
+            });
+            note_binding(handle);
         }
     });
 }
 
-fn render_widget(handle: i64, index: usize) {
-    let Some(((widget, emit), current)) = with_registry(|ui| {
+fn render_widget(handle: i64, id: u64) {
+    let Some((bound, current)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;
-        Some((*state.widgets.get(index)?, state.value))
+        Some((*find(&state.widgets, id, |b| b.id)?, state.value))
     }) else {
         return;
     };
-    emit(widget, current);
+    (bound.emit)(bound.widget, current);
 }
 
 #[derive(Clone, Copy)]
 struct Visibility {
+    id: u64,
+    owner: u64,
     widget: i64,
     inverse: bool,
     emit: fn(i64, i64),
@@ -509,32 +594,40 @@ pub(crate) use tests::set_hidden;
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
 pub extern "C" fn perry_ui_state_bind_visibility(handle: i64, show: i64, hide: i64) {
-    let Some(indices) = with_registry_mut(|ui| {
-        let bindings = &mut ui.states.get_mut(&handle)?.visibility;
-        let start = bindings.len();
+    let Some(ids) = with_registry_mut(|ui| {
+        if !ui.states.contains_key(&handle) {
+            return None;
+        }
+        let owner = current_owner();
+        let mut ids = Vec::new();
         for (widget, inverse) in [(show, false), (hide, true)] {
             if widget > 0 {
-                bindings.push(Visibility {
+                let id = ui.binding_id();
+                ui.states.get_mut(&handle)?.visibility.push(Visibility {
+                    id,
+                    owner,
                     widget,
                     inverse,
                     emit: set_hidden,
                 });
+                ids.push(id);
+                note_binding(handle);
             }
         }
-        Some(start..bindings.len())
+        Some(ids)
     }) else {
         return;
     };
-    for index in indices {
-        render_visibility(handle, index);
+    for id in ids {
+        render_visibility(handle, id);
     }
 }
 
-fn render_visibility(handle: i64, index: usize) {
+fn render_visibility(handle: i64, id: u64) {
     // The first widget's sink can synchronously replace or release the state.
     let Some((binding, current)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;
-        Some((*state.visibility.get(index)?, state.value))
+        Some((*find(&state.visibility, id, |b| b.id)?, state.value))
     }) else {
         return;
     };
@@ -543,6 +636,8 @@ fn render_visibility(handle: i64, index: usize) {
 }
 
 struct Label {
+    id: u64,
+    owner: u64,
     widget: i64,
     prefix: string::OwnedStringBytes,
     suffix: string::OwnedStringBytes,
@@ -595,6 +690,8 @@ pub extern "C" fn perry_ui_state_bind_text_numeric(
     bind(
         handle,
         Label {
+            id: 0,
+            owner: 0,
             widget: text,
             prefix: affix(prefix),
             suffix: affix(suffix),
@@ -609,6 +706,8 @@ pub extern "C" fn perry_ui_state_bind_textfield(handle: i64, widget: i64) {
     bind(
         handle,
         Label {
+            id: 0,
+            owner: 0,
             widget,
             prefix: affix(0),
             suffix: affix(0),
@@ -618,22 +717,27 @@ pub extern "C" fn perry_ui_state_bind_textfield(handle: i64, widget: i64) {
     );
 }
 
-fn bind(handle: i64, label: Label) {
-    let index = with_registry_mut(|ui| {
-        let state = ui.states.get_mut(&handle)?;
-        let index = state.labels.len();
-        state.labels.push(Rc::new(label));
-        Some(index)
+fn bind(handle: i64, mut label: Label) {
+    let id = with_registry_mut(|ui| {
+        if !ui.states.contains_key(&handle) {
+            return None;
+        }
+        label.id = ui.binding_id();
+        label.owner = current_owner();
+        note_binding(handle);
+        let id = label.id;
+        ui.states.get_mut(&handle)?.labels.push(Rc::new(label));
+        Some(id)
     });
-    if let Some(index) = index {
-        render(handle, index);
+    if let Some(id) = id {
+        render(handle, id);
     }
 }
 
-fn render(handle: i64, index: usize) {
+fn render(handle: i64, id: u64) {
     let Some((label, value)) = with_registry(|ui| {
         let state = ui.states.get(&handle)?;
-        Some((state.labels.get(index)?.clone(), state.value))
+        Some((find(&state.labels, id, |l| l.id)?.clone(), state.value))
     }) else {
         return;
     };

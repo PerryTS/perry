@@ -362,7 +362,9 @@ impl RegCounter {
 // The operations over the byte-owner slots live with the state they touch, so
 // the block emitter never borrows a field of another module's type.
 impl RegCounter {
-    /// Record a byte-owner root slot retained across a call edge.
+    /// Record the owner root of a raw data address that later code reads
+    /// without revalidating: every call that may collect then keeps it live. A
+    /// hoisted proof needs none, since those same calls dirty it.
     pub(crate) fn retain_byte_owner_root_slot(&self, slot: &str) {
         let mut slots = self.byte_owner_root_slots.borrow_mut();
         if !slots.iter().any(|existing| existing == slot) {

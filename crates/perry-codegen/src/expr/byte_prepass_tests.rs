@@ -540,3 +540,6 @@ fn lazy_shared_and_reassigned_negative_controls_turn_red() {
         );
     }
 }
+
+#[path = "byte_proof_call_edge_tests.rs"]
+mod call_edge;

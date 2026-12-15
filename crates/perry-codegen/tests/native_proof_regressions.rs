@@ -167,6 +167,7 @@ fn empty_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -280,12 +281,9 @@ fn module_with_classes_and_params(
 
 /// #9459: the same module, with `probe` (and module init) STRICT.
 ///
-/// `module_with_classes_and_params` hard-codes `is_strict: false`, which used to
-/// be invisible: `Expr::PropertySet` carried no strictness and every store took
-/// one lowering. It now takes the assignment's own `Throw` flag from
-/// `FnCtx::is_strict_fn`, so a test whose subject is the STRICT store lane has
-/// to say so — the same expectation move #9458 made across the codegen test
-/// files when `Module::init_is_strict` was introduced.
+/// `module_with_classes_and_params` hard-codes `is_strict: false`. `Expr::PropertySet`
+/// takes the assignment's own `Throw` flag from `FnCtx::is_strict_fn`, so a test whose
+/// subject is the STRICT store lane has to say so.
 fn strict_module_with_classes_and_params(
     name: &str,
     classes: Vec<Class>,
@@ -1007,10 +1005,9 @@ fn for_loop(counter_id: u32, bound: Expr, body: Vec<Stmt>) -> Stmt {
     for_loop_with_start_and_update(counter_id, int(0), bound, Some(increment(counter_id)), body)
 }
 
-// `assert_buffer_store_uses_dynamic_fallback` lives in `native_proof_support`
-// since #7505 — it used to prove "no native buffer GEP" with a MODULE-WIDE
-// `!ir.contains("getelementptr inbounds i8")`, which any unrelated `inbounds
-// i8` in the module satisfied.
+// `assert_buffer_store_uses_dynamic_fallback` lives in `native_proof_support` (#7505): a
+// MODULE-WIDE `!ir.contains("getelementptr inbounds i8")` would be satisfied by any
+// unrelated `inbounds i8` in the module.
 use native_proof_support::assert_buffer_store_uses_dynamic_fallback;
 
 fn truthiness_probe(condition: Expr) -> Stmt {
@@ -1066,9 +1063,17 @@ fn local_type_hints_never_answer_truthiness() {
     ];
     let ir = compile_ir("local_binding_truthiness_7846.ts", body);
 
+    // The first binding is never written after its String initializer, so its
+    // value is proven a String and its length answers, whatever its
+    // declaration says. Nothing proves the other two: the total predicate.
+    assert_eq!(
+        ir.matches("\nstrtruthy.merge.").count(),
+        1,
+        "only the unwritten String initializer is a proof:\n{ir}"
+    );
     assert_eq!(
         ir.matches("call i32 @js_is_truthy(").count(),
-        3,
+        2,
         "declared and initializer-refined local types may select only the total runtime truthiness predicate:\n{ir}"
     );
 }
@@ -1539,15 +1544,12 @@ fn through_stack_check(fn_ir: &str, label: &str) -> String {
     out.into_iter().next().unwrap()
 }
 
-/// Int32 lane (`emit_typed_i32_plain_guard_and_raw`, P3 since #14353 /
-/// 09454cd509): a Number is a plain double, so the value admits when it
-/// round-trips the SATURATING conversion exactly (`%raw = fptosi.sat(%v)`,
-/// `sitofp %raw == %v`; every NaN-boxed tag converts to 0 and compares
+/// Int32 lane (`emit_typed_i32_plain_guard_and_raw`, P3, #14353): a Number is a plain
+/// double, so the value admits when it round-trips the SATURATING conversion exactly (`%raw =
+/// fptosi.sat(%v)`, `sitofp %raw == %v`; every NaN-boxed tag converts to 0 and compares
 /// unequal) and its bits are not `-0`'s. Followed through the data flow: the
 /// round trip compares the converted value with the SAME `%v`, and the `-0`
 /// test reads `%v`'s bits, and the two are `and`ed into one predicate.
-/// Replaced the INT32-tag identity test plus range bounds, and before that
-/// `call i32 @js_typed_i32_arg_guard`.
 fn guards_i32_arg(ir: impl AsRef<str>) -> bool {
     let ir = ir.as_ref();
     let defs = ssa_defs(ir);
@@ -1801,14 +1803,12 @@ fn defined_function_ir_section<'a>(ir: &'a str, symbol: &str) -> &'a str {
     &rest[..end]
 }
 
-/// What `!ir.contains("$generic")` used to mean.
+/// The negative that `!ir.contains("$generic")` cannot state: "this function was not split
+/// onto a raw ABI".
 ///
-/// Before #8094 the `$generic` suffix had exactly one producer — the typed-ABI
-/// trampoline — so its absence was a sound way to say "this function was not
-/// split onto a raw ABI". #8094 added a second, unrelated producer: a
-/// guard-eligible function keeps its public name for a routing trampoline and
-/// moves its body to `$generic`. So the bare suffix no longer discriminates,
-/// and this restores the negative it stood for: every split present must be
+/// The `$generic` suffix has two producers: the typed-ABI trampoline, and a guard-eligible
+/// function that keeps its public name for a routing trampoline and moves its body to
+/// `$generic` (#8094). So the bare suffix does not discriminate: every split present must be
 /// the guarded route, i.e. have a `$spec_*` sibling that its public entry
 /// reaches only after a runtime argument guard.
 fn assert_only_guarded_generic_splits(ir: &str, case: &str) {
@@ -2985,18 +2985,12 @@ fn named_import_native_fn_routes_to_runtime_dispatch() {
         Stmt::Return(Some(int(0)), 0),
     ];
     let ir = compile_ir("named_import_native_fn_dispatch.ts", body);
-    // The value-form call must reach the runtime by-name dispatcher (the same
-    // path the member form `fs.realpathSync(...)` uses), not the dead-end
-    // TAG_UNDEFINED sentinel.
+    // The call must reach the module's export, not the dead-end TAG_UNDEFINED
+    // sentinel. The symbol spells `fs` and `realpathSync` in hex.
+    let callee = "call double @js_native_export_6673_7265616c7061746853796e63(";
     assert!(
-        ir.contains("@js_native_call_method"),
-        "named-import native fn must route through js_native_call_method:\n{ir}"
-    );
-    // It must also install the fs dispatch bucket via the module-namespace
-    // receiver synthesis so the method actually resolves at runtime.
-    assert!(
-        ir.contains("@js_nm_install_fs") || ir.contains("@js_create_native_module_namespace"),
-        "fs module namespace receiver must be synthesized:\n{ir}"
+        ir.contains(callee) && ir.contains("call double @js_closure_call1("),
+        "named-import native fn must call its export:\n{ir}"
     );
 }
 
@@ -3174,11 +3168,11 @@ fn packed_f64_loop_store_update_versions_with_side_exit() {
     );
     // The fast clone's store is the inline range store: a nanbox tag check on
     // the RHS value plus a raw `store double` — NO per-store runtime call. The
-    // per-iteration `js_typed_feedback_numeric_array_index_set_guard` (and the
-    // `js_array_numeric_value_to_raw_f64` canonicalization call) it used to
-    // keep made the "fast" clone slower than the plain per-store diamond
-    // (9.1 vs 3.3 ns/store); every check the guard performed is proven by the
-    // loop-entry guard + the loop bound (`i < arr.length`, offset-0 index).
+    // per-iteration `js_typed_feedback_numeric_array_index_set_guard` and the
+    // `js_array_numeric_value_to_raw_f64` canonicalization call would make the "fast" clone
+    // slower than the plain per-store diamond (9.1 vs 3.3 ns/store); every check the guard
+    // performs is proven by the loop-entry guard + the loop bound (`i < arr.length`,
+    // offset-0 index).
     let fast_start = ir
         .find("for.packed_f64_fast")
         .expect("expected packed-f64 fast clone");
@@ -3406,8 +3400,7 @@ fn compound_assign_alias_body_reaches_the_range_tier() {
         .expect("expected a range slow clone");
     let fast_clone = &ir[fast_start..fast_end];
     // The point of the whole exercise: the fast clone's read and write are the
-    // inline packed pair, not the generic OBJECT property path the compound
-    // spelling used to fall to.
+    // inline packed pair, not the generic OBJECT property path of the compound spelling.
     for forbidden in [
         "js_object_get_index_polymorphic",
         "js_object_set_index_polymorphic",
@@ -8017,11 +8010,8 @@ fn boxed_local_slot_uses_i64_js_value_bits_until_helper_edges() {
     // bits before it reaches the helper; a value already in i64 form — a raw
     // pointer/handle, or a constant that lowering folds straight to bits (e.g.
     // the `undefined` slot default `0x7FFC000000000001`) — needs no bitcast.
-    // Either way, no `double`-typed operand may reach a bits helper. (The
-    // explicit `bitcast double ... to i64` this previously required is elided
-    // when the source is already bits — main's constant/pointer lowering now
-    // emits the slot default directly as i64, so we assert the invariant
-    // instead of one particular instruction sequence.)
+    // Either way, no `double`-typed operand may reach a bits helper: the invariant is
+    // asserted, not one particular instruction sequence.
     let box_bits_payloads_are_i64 = ir
         .lines()
         .filter(|line| line.contains("@js_box_set_bits(") || line.contains("@js_box_alloc_bits("))
@@ -8202,7 +8192,7 @@ fn boxed_jsvalue_storage_uses_bits_helpers_for_strings_objects_and_tags() {
                 Expr::String("captured".to_string()),
                 Expr::String("replacement".to_string()),
             ),
-            "js_string_from_bytes",
+            r#"c"captured\00""#,
         ),
         (
             "short_string_candidate",
@@ -8498,14 +8488,11 @@ fn compiler_private_async_iter_result_f64_slot_uses_typed_handoff() {
         "numeric async iter-result payload should use the raw f64 setter:\n{ir}"
     );
     // The CONSUMER reads through the representation-agnostic getter, NOT the
-    // raw `js_iter_result_get_value_f64`. The typed getter was previously
-    // applied speculatively (via `lower_expr_value`) to every
-    // `IterResultGetValue`, but that getter coerces a non-raw-f64 slot with
-    // `js_number_coerce` — so any `await`/`for await` of a non-numeric value
-    // (object/string/array, or the promise threaded by `AsyncStepChain`) was
-    // turned into a number. The generic getter still reads the raw-f64 slot
-    // correctly (the value is unchanged), so the numeric payload stays exact
-    // while non-numeric awaits are no longer corrupted.
+    // raw `js_iter_result_get_value_f64`: that getter coerces a non-raw-f64 slot with
+    // `js_number_coerce`, so any `await`/`for await` of a non-numeric value (object/string/
+    // array, or the promise threaded by `AsyncStepChain`) would be turned into a number. The
+    // generic getter still reads the raw-f64 slot correctly (the value is unchanged), so the
+    // numeric payload stays exact while non-numeric awaits are not corrupted.
     assert!(
         ir.contains("call double @js_iter_result_get_value("),
         "async iter-result consumer should use the representation-agnostic getter:\n{ir}"
@@ -12274,12 +12261,10 @@ fn typed_f64_public_trampoline_dispatches_before_generic_body() {
     );
 }
 
-/// #7238: the whole-function i64 specializer used to claim this shape (`a + b`
-/// over two `number` params) and, in claiming it, suppress both the ordinary
-/// f64 body and every typed-ABI clone. It was removed because neither half of
-/// its contract — integral arguments, `|intermediate| <= 2^53` — is statically
-/// provable for a `number` signature. The coverage it displaced is what must
-/// now be present.
+/// #7238: an i64 specializer must not claim this shape (`a + b` over two `number` params):
+/// neither half of its contract, integral arguments and `|intermediate| <= 2^53`, is
+/// statically provable for a `number` signature. The ordinary f64 body and the typed-ABI
+/// clones must be present.
 #[test]
 fn number_add_function_takes_the_typed_f64_clone_not_an_i64_body() {
     let ir =
@@ -14036,11 +14021,9 @@ fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
         !typed_call_reachable_without(&caller_ir, &typed_call_text, &["class_field_inline."]),
         "receiver clone must run only after the raw-f64 field guards:\n{caller_ir}"
     );
-    // #7506: this used to assert the guard-failure edge calls `$generic` BY
-    // NAME, and it drifted — the edge now calls `$pshape`, a Ptr<Shape> clone.
-    // That is a refinement, not a miscompile, but only for a reason a
-    // symbol-presence check cannot express, so the assertion is re-pointed at
-    // the PROPERTY the composition has to preserve (the #7492 shape).
+    // The guard-failure edge calls `$pshape`, a Ptr<Shape> clone. That is a refinement, not a
+    // miscompile, but only for a reason a symbol-presence check cannot express, so this
+    // asserts the PROPERTY the composition has to preserve (the #7492 shape).
     //
     // The three outcomes must stay three:
     //
@@ -14128,8 +14111,8 @@ fn typed_f64_receiver_method_clone_raw_loads_after_composed_guards() {
         );
         // Annotation-only operands still must not reach raw multiplication on
         // the strength of the annotation. They may reach it after a runtime
-        // tag test, which is the same standard `+` has held since #9159 and
-        // which `*` now shares: the diamond's cold arm keeps `js_dynamic_mul`.
+        // tag test, the same standard `+` and `*` share (#9159): the diamond's cold arm keeps
+        // `js_dynamic_mul`.
         assert!(
             !pshape_ir.contains(" fmul ") || pshape_ir.contains("guarded_arith.numeric"),
             "annotation-only operands must not reach UNGUARDED raw f64 multiplication in `$pshape`:\n{pshape_ir}"
@@ -16317,12 +16300,13 @@ fn put_value_set_index_keeps_the_numeric_array_fast_path() {
          no longer sees the PutValueSet key (#6299):\n{ir}"
     );
     assert!(
-        ir.contains("@js_typed_feedback_numeric_array_index_get_guard"),
+        ir.contains("arr.guard.deref")
+            && !ir.contains("call double @js_array_get_index_or_string("),
         "`arr[i]` read through PutValueSet's value subtree must keep the guarded \
          numeric fast path, not fall back to js_array_get_index_or_string (#6299):\n{ir}"
     );
     assert!(
-        ir.contains("@js_typed_feedback_numeric_array_index_set_guard"),
+        ir.contains("call i32 @js_typed_feedback_numeric_array_index_set_guard("),
         "`arr[i] = ...` through PutValueSet must keep the guarded numeric store \
          fast path (#6299):\n{ir}"
     );
@@ -16550,9 +16534,8 @@ fn mutable_string_key_rejects_static_write_pic() {
     );
 }
 
-/// An RHS that allocates (a collection point) used to disqualify the static
-/// PIC: the receiver sat in an unrooted register across it. The static-key
-/// store IC roots the receiver across the RHS and reads its ShapeId after it,
+/// An RHS that allocates (a collection point) does not disqualify the static PIC. The
+/// static-key store IC roots the receiver across the RHS and reads its ShapeId after it,
 /// so an allocating RHS keeps the one inline path.
 #[test]
 fn static_put_value_keeps_the_inline_store_when_rhs_can_allocate() {
@@ -17249,10 +17232,9 @@ mod math_mul_fastpath;
 
 // `sum = sum + arr[i] + arr[j]` in a nested counted loop (suite
 // `10_nested_loops`): the inner clone reads `arr` at its own counter AND at the
-// outer loop's. The foreign read used to fall to the typed-feedback tier — a
-// registered guard CALL plus a boxed fallback per element — while the sibling
-// read beside it was a raw slot load. It now takes the same raw load behind one
-// inline bounds check, exiting to the clone's existing side exit when it fails.
+// outer loop's. The foreign read takes the same raw load as the sibling read beside it,
+// behind one inline bounds check, exiting to the clone's existing side exit when it fails
+// (not the typed-feedback tier's guard CALL plus boxed fallback per element).
 #[test]
 fn packed_clone_reads_a_foreign_counter_without_the_feedback_call() {
     let add = |left: Expr, right: Expr| Expr::Binary {

@@ -1,4 +1,5 @@
 //! Higher-order array methods.
+use super::search::array_element_get_value;
 use super::*;
 use crate::closure::ClosureHeader;
 
@@ -25,16 +26,6 @@ fn undefined_value() -> f64 {
 unsafe fn present_array_element(elements_ptr: *const f64, index: usize) -> Option<f64> {
     let element = *elements_ptr.add(index);
     (element.to_bits() != crate::value::TAG_HOLE).then_some(element)
-}
-
-#[inline(always)]
-unsafe fn array_element_get_value(elements_ptr: *const f64, index: usize) -> f64 {
-    let element = *elements_ptr.add(index);
-    if element.to_bits() == crate::value::TAG_HOLE {
-        undefined_value()
-    } else {
-        element
-    }
 }
 
 /// Root the receiver for a user-callback loop and re-derive the (possibly
@@ -156,15 +147,11 @@ mod rooted_iter_array_tests {
 /// `Set`/`Map` arrives there. Run the collection's own `forEach` and report
 /// `true`; a genuine array-like receiver reports `false` and falls through.
 ///
-/// This MUST run before `normalize_array_receiver`. #8041 made `clean_arr_ptr`
-/// — which `normalize_array_receiver` funnels into — reject every *tracked
-/// non-array*, where it previously rejected only `GC_TYPE_OBJECT` /
-/// `GC_TYPE_CLOSURE`. That is correct for the array layout question, but it
-/// nulls a `GC_TYPE_SET` / `GC_TYPE_MAP` receiver, and #5989's reroute sat
-/// AFTER the normalize call, behind `if arr.is_null() { return; }`. The reroute
-/// therefore became unreachable and every fused `set.forEach(cb)` /
-/// `map.forEach(cb)` silently iterated nothing. Same ordering fix #8060 applied
-/// to the indexed read and #8090/#8119 applied to the typed-array question.
+/// This MUST run before `normalize_array_receiver`: `clean_arr_ptr`, which it funnels into,
+/// rejects every *tracked non-array*. That is correct for the array layout question, but
+/// it nulls a `GC_TYPE_SET` / `GC_TYPE_MAP` receiver, so a reroute placed after the
+/// normalize call, behind `if arr.is_null() { return; }`, never runs and every fused
+/// `set.forEach(cb)` / `map.forEach(cb)` would iterate nothing.
 ///
 /// Tag-gated exactly as `js_array_get_f64` is (#7765): every registered
 /// `Map`/`Set` IS its `arena_alloc_gc(_, _, GC_TYPE_MAP|GC_TYPE_SET)` header,
@@ -348,10 +335,7 @@ pub extern "C" fn js_array_map(
         // scan (copied-minor eligibility requires no conservative stack scan).
         // Closures are non-movable, so an unrooted one is swept in place mid-
         // loop → the next dispatch calls freed memory ("object is not a
-        // function" / wild-pointer crash). It used to be masked by
-        // the non-copying fallback minor, which DOES run the
-        // conservative scan; that knob was deleted in #7611, so there is no
-        // longer a configuration in which this rooting is optional. See gh #6206.
+        // function" / wild-pointer crash). No configuration makes this rooting optional (gh #6206).
         let cb_handle = scope.root_raw_const_ptr(callback);
 
         // ECMA-262 §23.1.3.20 step 5: ArraySpeciesCreate(O, len) runs BEFORE
@@ -1094,6 +1078,16 @@ pub extern "C" fn js_array_map_end(result: i64) -> f64 {
         crate::array::ek_birth_prefix(arr, written as u32);
         crate::value::js_nanbox_pointer(result)
     }
+}
+
+/// The answer of an inline `reduce` without an initial value, whose accumulator
+/// is still a hole if it met no element.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_array_reduce_end(accumulator: f64) -> f64 {
+    if accumulator.to_bits() == crate::value::TAG_HOLE {
+        throw_reduce_of_empty();
+    }
+    accumulator
 }
 
 /// every - returns true if all elements match callback(element) => true

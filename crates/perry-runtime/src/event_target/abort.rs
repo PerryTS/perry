@@ -355,9 +355,8 @@ extern "C" fn abort_signal_timeout_fire(
 /// `TimeoutError` and fires its listeners. The timer is `unref`'d so a pending
 /// timeout signal does not by itself keep the event loop alive (Node behavior);
 /// it still fires while any other ref'd work (e.g. an in-flight `fetch`) keeps
-/// the loop running. Previously this returned a never-aborting stub, so
-/// `fetch(url, { signal: AbortSignal.timeout(ms) })` could hang forever on a
-/// slow/held response instead of timing out.
+/// the loop running, so `fetch(url, { signal: AbortSignal.timeout(ms) })` times out on a
+/// slow/held response instead of hanging forever.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_abort_signal_timeout(ms: f64) -> *mut ObjectHeader {
     let _gc = crate::gc::GcSuppressScope::new();

@@ -25,30 +25,27 @@
 //! the same root set as `ptr addrspace(1)` allocas that LLVM's RS4GC pass
 //! relocates; there is no bind call to count.
 //!
-//! That distinction was not cosmetic for the two `numeric_only_*_emits_no_rooting`
-//! tests. They assert no rooting is emitted, and under the post-#7370 default
-//! the bind count is zero for EVERY program, rooted or not — so they were
-//! passing vacuously, which is CLAUDE.md hazard 4 ("the gate runs but its
-//! subject never did"). Pinning them made them assert their subject again.
+//! The pin matters for the two `numeric_only_*_emits_no_rooting` tests: they assert no
+//! rooting is emitted, and under the native-roots default the bind count is zero for
+//! EVERY program, rooted or not, so unpinned they would pass vacuously.
 //!
-//! ATTRIBUTION (#7504): pinning then exposed a second defect one layer down.
-//! The measurement was a WHOLE-MODULE counter — `ir.matches("call void
-//! @js_shadow_slot_bind(").count()` — and since #7487 a pooled temp root emits
-//! the identical call. Every fixture in this file ends in
-//! `console.log(o.a, o.b)`, whose argument accumulator contributes three binds
-//! naming an alloca that has nothing to do with any scalar-replaced field. So
-//! `== 0` was a claim about the accumulator and `== 1` a coincidence.
+//! ATTRIBUTION (#7504): a WHOLE-MODULE counter (`ir.matches("call void
+//! @js_shadow_slot_bind(").count()`) would also count a pooled temp root's identical call
+//! (#7487). Every fixture in this file ends in `console.log(o.a, o.b)`, whose argument
+//! accumulator contributes three binds naming an alloca that has nothing to do with any
+//! scalar-replaced field, so `== 0` would be a claim about the accumulator and `== 1` a
+//! coincidence.
 //!
-//! Every count here now goes through `perry_codegen::testing::root_slots`,
-//! which keys each bind and each root-shading barrier by the entry alloca it
-//! names and refuses to classify an unfamiliar one. Where a fixture's temp-root
-//! traffic is non-zero the tests SAY so, because that is what proves the reader
-//! was looking at a module in which binds exist at all.
+//! Every count here goes through `perry_codegen::testing::root_slots`, which keys each
+//! bind and each root-shading barrier by the entry alloca it names and refuses to
+//! classify an unfamiliar one. Where a fixture's temp-root traffic is non-zero the tests
+//! SAY so, because that is what proves the reader was looking at a module in which binds
+//! exist at all.
 //!
 //! The native-roots side of this contract — that a scalar-replaced field
 //! holding a heap value becomes a relocatable `addrspace(1)` slot, and a
 //! numeric one does not — is covered by
-//! `perry_codegen::native_root_coverage::mechanics` since #7653.
+//! `perry_codegen::native_root_coverage::mechanics` (#7653).
 
 use perry_codegen::testing::root_slots::{
     frame_slot_count, temp_root_slot_binds, value_slot_barriers, value_slot_binds,
@@ -127,6 +124,7 @@ fn entry_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -357,11 +355,9 @@ fn numeric_only_scalar_replaced_object_emits_no_rooting() {
     );
     // Non-vacuity, in the same test: this module DOES bind, for the
     // `rooting_anchor` argument accumulator (the literal's own `console.log`
-    // passes two proven Numbers and binds nothing since P3). Before #7504
-    // accumulator binds were counted as the literal's, which is what made
-    // `== 0` fail; before #7493 the count was zero for every program under the
-    // native default, which is what made it pass for nothing. Assert the
-    // witness so neither can recur silently.
+    // passes two proven Numbers and binds nothing). Counting accumulator binds as the
+    // literal's would make `== 0` fail, and a zero count under the native default would make
+    // it pass for nothing. Assert the witness so neither can happen silently.
     assert!(
         temp_root_slot_binds(main) > 0,
         "the rooting anchor's `console.log` must still bind its pooled argument \
@@ -533,14 +529,12 @@ fn later_store_into_a_scalar_replaced_field_is_bound() {
 /// Two heap stores into the SAME scalar-replaced field must emit exactly one
 /// bind — hoisted to function entry — not one per store.
 ///
-/// Teeth: pre-hoist this IR carried one bind per store site (2), so the
-/// equality fails on the old compiler. It also fails if a future change drops
+/// Teeth: one bind per store site (2) fails the equality, and so does a change that drops
 /// the bind altogether (0), which would un-root the alloca and reopen #6968.
 ///
-/// The count is per-SLOT since #7504. The whole-module version of this
-/// assertion read 4 on today's compiler — one for the field, three for the
-/// `console.log` accumulator's pooled temp root — so `== 1` had stopped being a
-/// statement about the field at all.
+/// The count is per-SLOT. A whole-module count reads 4 (one for the field, three for the
+/// `console.log` accumulator's pooled temp root), so `== 1` would not be a statement about
+/// the field at all.
 #[test]
 fn repeated_stores_into_one_scalar_slot_bind_once() {
     let _pin = NativeRootsPin::shadow();

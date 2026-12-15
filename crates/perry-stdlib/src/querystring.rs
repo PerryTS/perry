@@ -226,16 +226,9 @@ pub unsafe extern "C" fn js_querystring_unescape_buffer(
 /// Runtime bridge for captured native-module callables such as
 /// `const f = querystring.unescapeBuffer; f(...)`.
 ///
-/// #7720 follow-up: this used to implement ONLY `unescapeBuffer` while the
-/// runtime arm that calls it advertised the whole set
-/// (`nm_dispatch_querystring` matches `"unescapeBuffer" | "unescape" |
-/// "escape" | "stringify" | "encode" | "parse" | "decode"`). Every other name
-/// fell to `_ => undefined`, so EVERY dynamic form silently produced
-/// `undefined` — `const d: any = qs; d.escape("a b")`, `const e = qs.escape;
-/// e("a b")`, and (once spread calls started routing here) `qs.escape(...args)`.
-/// The `js_querystring_*` FFI entry points all existed already; only this
-/// bridge was missing, which is why the statically-dispatched
-/// `qs.escape("a b")` was always correct and every indirection was not.
+/// It must cover the whole set the runtime arm that calls it advertises
+/// (`nm_dispatch_querystring`): a name missing here makes every dynamic form
+/// (`const e = qs.escape; e("a b")`, `qs.escape(...args)`) return `undefined`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_querystring_native_dispatch(
     method: *const u8,

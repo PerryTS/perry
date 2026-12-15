@@ -58,7 +58,7 @@ called **before** `audioStartRecording`.
 Begin writing captured microphone audio to the file set by
 `audioSetOutputFilename`. The output is a WAV file (16-bit PCM, mono) at the
 [capture sample rate](#platform-implementations) of the host. The destination is
-read when the recording stops: without one, nothing is written. On `--target web-runtime`, a second start during
+read when the recording stops: without one, nothing is written. On `--target web`, a second start during
 a recording keeps the current take, earlier audio included; native hosts restart
 it.
 
@@ -98,9 +98,13 @@ then start the file writer.
 | Android | AudioRecord (JNI) | RECORD_AUDIO permission |
 | Linux | PulseAudio (libpulse-simple) | None (system-level) |
 | Windows | WASAPI (shared mode) | None |
-| Web (`--target web-runtime`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
+| Web (`--target web`) | `getUserMedia`, Web Audio and `MediaRecorder` | Browser permission prompt |
 
-On `--target web-runtime`, `audioStart()` waits for the permission answer and
+In a browser without `MediaRecorder`, metering works but nothing is recorded:
+`audioStartRecording()` logs an error to the console and `audioStopRecording()`
+writes no file.
+
+On `--target web`, `audioStart()` waits for the permission answer and
 returns `0` if it is refused. The meters update while the program is idle, at the
 browser's sample rate, and recordings are captured with `MediaRecorder` and
 written as 16-bit mono WAV to the program's (in-browser) filesystem.

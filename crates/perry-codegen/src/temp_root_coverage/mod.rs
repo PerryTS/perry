@@ -1,32 +1,21 @@
 //! The #6951 temp-root emission contract, in the per-PR `cargo-test` gate
 //! (#6988), asserted in a form both lowerings satisfy (#7503).
 //!
-//! # Why it moved here
+//! # Why it lives here
 //!
-//! This contract used to live only in `tests/temp_root_argument_temporaries.rs`.
-//! Integration suites under `crates/*/tests/*.rs` run nightly/at-tag, not
-//! per-PR (#5960), so the assertions pinning the rooting emission contract were
-//! CI-invisible on exactly the PRs most likely to break them — and the failure
-//! mode is silent: a lowering that goes back to threading a value through an
-//! SSA register produces correct output under the default configuration,
-//! because the conservative native-stack scan pins it by accident, and diverges
-//! only under `PERRY_CONSERVATIVE_STACK_SCAN=off` or an evacuating minor.
-//!
-//! #6983 declined the move because the assertions needed ~90 lines of
-//! `entry_opts()` / `module_with_init()` harness and doing that for three tests
-//! was not worth it. Doing it once for the family is, and #7653's
-//! `native_root_coverage` had meanwhile established the shape: an in-crate
+//! Integration suites under `crates/*/tests/*.rs` run nightly/at-tag, not per-PR (#5960),
+//! so assertions there are CI-invisible on exactly the PRs most likely to break them, and
+//! the failure mode is silent: a lowering that threads a value through an SSA register
+//! produces correct output under the default configuration, because the conservative
+//! native-stack scan pins it by accident, and diverges only under
+//! `PERRY_CONSERVATIVE_STACK_SCAN=off` or an evacuating minor. This is an in-crate
 //! `#[cfg(test)]` module that compiles hand-built HIR with `emit_ir_only`.
 //!
-//! # What is asserted, and why not the old spelling
+//! # What is asserted
 //!
-//! Until #7487 the contract was three runtime calls and these tests asserted
-//! the calls: `ir.contains("call i32 @js_gc_temp_root_push")`. #7487 re-lowered
-//! temps onto pooled frame allocas, so those calls survive only on an FFI
-//! fallback arm neither shipped lowering takes. Ten assertions in this family
-//! failed and eight `!ir.contains(…)` negatives became true of every program in
-//! the language — the contract had no working coverage in either direction
-//! (#7503).
+//! Not the runtime calls (`ir.contains("call i32 @js_gc_temp_root_push")`): temps live on
+//! pooled frame allocas (#7487), so those calls survive only on an FFI fallback arm
+//! neither shipped lowering takes, and a negative on them is true of every program (#7503).
 //!
 //! Every assertion here goes through [`crate::testing::temp_slots`], which
 //! names the VALUE: this producer's result went into a rooted slot, and this
@@ -121,6 +110,7 @@ pub(crate) fn entry_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -333,13 +323,9 @@ fn console_argument_accumulator_is_rooted_re_read_and_written_back() {
 /// The gate: rooting is emitted only when something that follows can collect.
 ///
 /// An array literal of plain literals has no allocation between its elements'
-/// evaluation and the array's construction, so it must emit exactly the IR it
-/// emitted before #6951 — no slot traffic, no cost.
+/// evaluation and the array's construction, so it emits no slot traffic and no cost.
 ///
-/// This is one of the eight negatives that #7503 found VACUOUS: it asserted
-/// `!ir.contains("call i32 @js_gc_temp_root_push")`, which since #7487 holds
-/// for every program in the language. Its non-vacuity is now proved by its own
-/// twin below, which must go the other way.
+/// Its non-vacuity is proved by its own twin below, which must go the other way.
 #[test]
 fn a_non_allocating_element_list_pays_for_no_temp_root() {
     under_both_lowerings(|lowering| {

@@ -135,6 +135,19 @@ pub fn namespace_member_var_key(namespace: &str, member: &str) -> String {
     format!("\0perry_namespace_var\0{namespace}\0{member}")
 }
 
+/// R-CLASS-REF-NEW: the namespace that holds the class a compiled CommonJS
+/// module exports under a key, as `require(source)` in the importing module
+/// names it ([`cjs_class_ref_key`]). Never a lexical binding: the class is
+/// reached only by the guarded `new` / `extends` that names it.
+pub fn cjs_class_ref_namespace(source: &str) -> String {
+    format!("\0perry_cjs_require\0{source}")
+}
+
+/// The class-table key of `require(source).key` ([`cjs_class_ref_namespace`]).
+pub fn cjs_class_ref_key(source: &str, key: &str) -> String {
+    namespace_member_class_key(&cjs_class_ref_namespace(source), key)
+}
+
 /// Internal key for a class-valued namespace member in the otherwise flat
 /// class-id table. Namespace aliases are local to a module, and the leading
 /// NUL keeps these synthetic entries disjoint from source-level class names.
@@ -536,15 +549,14 @@ pub struct CompileOptions {
     /// Next.js wall 54 (part 2): `(absolute_source_path, sanitized_prefix)` for
     /// every module a runtime `require(absolutePath)` may load: the
     /// `.next/server/**` modules ([`is_nextjs_runtime_module`]) and the
-    /// `perry.compilePackages` modules. The entry's `main` or
-    /// `perry_module_init` emits a `js_register_path_init` for each so such a
-    /// require can lazily trigger the module's init. Only populated for the
-    /// entry module; empty otherwise.
+    /// `perry.compilePackages` modules. Each is a row of the program's module
+    /// table, which the entry's `main` or `perry_module_init` hands to the
+    /// runtime in one `js_register_path_module_table` call, so such a require
+    /// can lazily trigger the module's init. Only populated for the entry
+    /// module; empty otherwise.
     pub nextjs_path_init_modules: Vec<(String, String)>,
     /// The same pairs for the on-demand CommonJS modules of a program that is
-    /// not closed (design CJS_LINK §2.2): registered by one generated
-    /// function the runtime runs at its first path lookup
-    /// (`js_register_path_inits_lazily`), not one by one at startup.
+    /// not closed (design CJS_LINK §2.2): rows of the same module table.
     pub lazy_path_init_modules: Vec<(String, String)>,
 
     /// Issue #753: sanitized prefixes of modules whose init must NOT
@@ -582,6 +594,12 @@ pub struct CompileOptions {
     /// the object's members, so each such call is the clock
     /// (`js_performance_now`). False keeps the property read.
     pub performance_now_is_clock: bool,
+    /// K-B1 R-STDIO-VALUE-REACH: the `process-stdio` install is not linked
+    /// (`optimized_libs::links_process_stdio`): no stdio stream is ever born,
+    /// so `process.stdout.write(...)` is the builtin write on fd 1
+    /// (`js_process_stdout_write_unborn`), and a stdio stream lowered as a
+    /// value is a compiler bug (the reach scan missed it): compile error.
+    pub process_stdio_unlinked: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
 
@@ -670,6 +688,27 @@ impl CompileOptions {
     /// (the driver's static seed unit) that holds no `CompileOptions`.
     pub fn image_is_permanent(output_type: &str, unloadable_image: bool) -> bool {
         output_type != "dylib" && !unloadable_image
+    }
+
+    /// R-SEED-IMAGE P3: the seed unit carries the program seed image
+    /// (`perry_abi::PerrySeedImageV1`) exactly for a native executable or
+    /// staticlib with a permanent image and static layouts: a dylib's weak
+    /// image symbol could resolve to another image's in its host, a wasm
+    /// runtime keeps the computed link, and a dynamic-layout image has no
+    /// seed unit. `target` is the target triple or the driver's `--target`
+    /// (empty for the host). Module codegen reads it too: a keys global of no
+    /// keys holds the image's empty list cell only where the image names it.
+    pub fn seed_image_emitted(
+        output_type: &str,
+        permanent_image: bool,
+        dynamic_layouts: bool,
+        target: &str,
+    ) -> bool {
+        let wasm = target.starts_with("wasm") || target.contains("wasi");
+        !wasm
+            && !dynamic_layouts
+            && matches!(output_type, "executable" | "staticlib")
+            && permanent_image
     }
 }
 
@@ -1490,8 +1529,8 @@ pub(crate) struct CrossModuleCtx<'a> {
     pub dynamic_import_path_to_prefix: std::collections::HashMap<String, String>,
     /// Next.js wall 54 (part 2): `(absolute_source_path, sanitized_prefix)` for
     /// every Deferred `.next/server/**` module — see [`CompileOptions`]. The
-    /// entry's executable or dylib initializer emits one
-    /// `js_register_path_init` per entry.
+    /// entry's executable or dylib initializer emits one module-table row per
+    /// entry (`js_register_path_module_table`).
     pub nextjs_path_init_modules: Vec<(String, String)>,
     /// See [`CompileOptions::lazy_path_init_modules`].
     pub lazy_path_init_modules: Vec<(String, String)>,
@@ -1516,6 +1555,12 @@ pub(crate) struct CrossModuleCtx<'a> {
     /// module has no run-time builtin fallback in its no-match arm.
     pub program_may_register_loader_hooks: bool,
     pub performance_now_is_clock: bool,
+    /// K-B1 R-STDIO-VALUE-REACH: the `process-stdio` install is not linked
+    /// (`optimized_libs::links_process_stdio`): no stdio stream is ever born,
+    /// so `process.stdout.write(...)` is the builtin write on fd 1
+    /// (`js_process_stdout_write_unborn`), and a stdio stream lowered as a
+    /// value is a compiler bug (the reach scan missed it): compile error.
+    pub process_stdio_unlinked: bool,
     /// A synchronous require cannot evaluate this module's async graph.
     pub module_graph_has_tla: bool,
     /// Issue #842: true iff this module is the target of at least one

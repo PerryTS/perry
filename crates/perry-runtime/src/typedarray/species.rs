@@ -16,6 +16,7 @@
 use super::{
     bigint, jsvalue_to_f64, load_at, name_for_kind, store_at, typed_array_alloc, TypedArrayHeader,
 };
+use crate::array::species::{get_species, is_constructor};
 use crate::value::{JSValue, TAG_UNDEFINED};
 
 /// The resolved species for a `TypedArraySpeciesCreate`: either the default
@@ -229,31 +230,11 @@ pub(crate) fn intrinsic_constructor(kind: u8) -> f64 {
     crate::object::builtin_constructor_value(name_for_kind(kind))
 }
 
-/// `Get(C, @@species)` — runs any species getter, propagating exceptions.
-unsafe fn get_species(c: f64) -> f64 {
-    let sp = crate::symbol::well_known_symbol("species");
-    if sp.is_null() {
-        return f64::from_bits(TAG_UNDEFINED);
-    }
-    let sym_f64 = f64::from_bits(JSValue::pointer(sp as *const u8).bits());
-    crate::symbol::js_object_get_symbol_property(c, sym_f64)
-}
-
 /// `Type(value) is Object` — a heap pointer that is not a Symbol (Symbols are
 /// pointer-tagged but are primitives). Strings/Numbers/BigInts/booleans/`null`/
 /// `undefined` are not pointer-tagged, so they read as non-objects.
 fn is_object_value(value: f64) -> bool {
     crate::builtins::arithmetic::js_value_is_object(value)
-}
-
-/// `IsConstructor(value)` — a user `class` ref, or a callable that is not a
-/// non-constructable built-in. Mirrors `array::from_concat::is_constructor_value`.
-fn is_constructor(value: f64) -> bool {
-    if crate::object::class_ref_id(value).is_some() {
-        return true;
-    }
-    crate::collection_iter::is_callable(value)
-        && !crate::object::builtin_closure_is_non_constructable_value(value)
 }
 
 /// `TypedArrayCreate(constructor, argumentList)` (23.2.4.2): `Construct` then
@@ -320,6 +301,10 @@ pub(crate) unsafe fn copy_range_into(
     let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {
         return;
     };
+    // Each BigInt element read allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(result);
+    scope.root_raw_const_ptr(src);
     for i in 0..count {
         let v = load_at(src, from + i);
         crate::typedarray_props::species_result_store(addr, i, v);

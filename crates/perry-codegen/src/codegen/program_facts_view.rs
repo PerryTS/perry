@@ -386,6 +386,10 @@ pub struct ElisionFacts {
     /// Local id → the class id of the one class object it holds, when it
     /// holds nothing else (FVA 3.4): `x.k(...)` is `C.k(...)`.
     pub local_classes: std::collections::BTreeMap<u32, u32>,
+    /// R-NEW-CLASS: `new f(..)` byte offset -> the class id of the one class
+    /// object its callee holds at every copy, nothing else (wpfacts
+    /// `ModuleBindings::new_classes`): the construct is that class's.
+    pub new_classes: std::collections::BTreeMap<u32, u32>,
     pub indexed_owners: std::collections::BTreeMap<u32, FactsIndexedOwner>,
     pub number_inputs: std::collections::BTreeSet<u32>,
     /// Locals that hold only Numbers and `undefined` (at least a Number):
@@ -584,6 +588,12 @@ pub struct ElisionFacts {
     /// `[0, length)` of the Array read; `true` when the slot is a present
     /// element too (`index_get::proven_array::RepRead::kept`).
     pub inbounds_reads: std::collections::BTreeMap<u32, bool>,
+    /// The read and call sites the solve judges dead (wpfacts
+    /// `Verdict::Dead`: no value reaches the receiver, so the site never
+    /// runs), as (SWC 1-based start, key). Only `PERRY_VERIFY_FACTS=1` reads
+    /// it: each such site reports and exits when reached
+    /// (`verify_facts::dead_site`).
+    pub dead_sites: std::collections::BTreeSet<(u32, String)>,
     /// I32 at rest, PR B (wpfacts `ModuleBindings::rest_reads` /
     /// `rest_writes` / `rest_births`; `expr::rest_elems`): element reads and
     /// stores (by `element_offset`) whose every receiver is an at-rest
@@ -636,6 +646,14 @@ pub struct ElisionFacts {
     pub class_statics: std::collections::BTreeMap<u32, Vec<String>>,
     /// Class id → layout facts (prefix-stable classes only).
     pub classes: std::collections::BTreeMap<u32, FactsClass>,
+    /// Class id → the class ids of its parent chain as the facts see it
+    /// (wpfacts `TemplateFacts::ancestors`, the leaf's parent first), for a
+    /// prefix-stable class with a class parent; no entry: no class parent.
+    /// When the class's templates disagree the chain ends in `u32::MAX`,
+    /// which no family chain holds. A family class's direct field access
+    /// (D-CG1) requires its family parent chain to be this chain
+    /// (`wpfacts_access::family_slot`).
+    pub class_ancestors: std::collections::BTreeMap<u32, Vec<u32>>,
     /// Contract build: every elided site asserts its facts at run time.
     pub contracts: bool,
     /// MATHC1 (`PatchedBuiltins::namespace_pairs_by_verdict`): each
@@ -779,6 +797,7 @@ impl ElisionFacts {
             && self.this_of.is_empty()
             && self.local_bodies.is_empty()
             && self.local_classes.is_empty()
+            && self.new_classes.is_empty()
             && self.class_statics.is_empty()
             && self.native_member_calls.is_empty()
             && self.has_own_calls.is_empty()

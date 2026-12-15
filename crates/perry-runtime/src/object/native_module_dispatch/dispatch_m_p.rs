@@ -448,6 +448,11 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         }
         crate::path::throw_invalid_path_arg_type()
     };
+    let matches_glob = |f: fn(*const crate::StringHeader, *const crate::StringHeader) -> i32| {
+        crate::validators::validate_string(arg(0), "path");
+        crate::validators::validate_string(arg(1), "pattern");
+        bool_to_f64(crate::path::value_args::with_two_headers(arg(0), arg(1), f))
+    };
     let optional_path_str_ptr = |n: usize| -> *const crate::StringHeader {
         if n >= args_len {
             return std::ptr::null();
@@ -496,10 +501,7 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         }
         ("path", "toNamespacedPath") => crate::path::js_path_to_namespaced_path_value(arg(0)),
         ("path", "_makeLong") => crate::path::js_path_to_namespaced_path_value(arg(0)),
-        ("path", "matchesGlob") => bool_to_f64(crate::path::js_path_matches_glob(
-            require_path_str_ptr(0),
-            require_path_str_ptr(1),
-        )),
+        ("path", "matchesGlob") => matches_glob(|a, b| crate::path::js_path_matches_glob(a, b)),
         ("path", "parse") => f64::from_bits(
             JSValue::pointer(crate::path::js_path_parse(require_path_str_ptr(0)) as *const u8)
                 .bits(),
@@ -539,10 +541,9 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         ("path.win32", "isAbsolute") => bool_to_f64(crate::path::js_path_win32_is_absolute(
             require_path_str_ptr(0),
         )),
-        ("path.win32", "matchesGlob") => bool_to_f64(crate::path::js_path_win32_matches_glob(
-            require_path_str_ptr(0),
-            require_path_str_ptr(1),
-        )),
+        ("path.win32", "matchesGlob") => {
+            matches_glob(|a, b| crate::path::js_path_win32_matches_glob(a, b))
+        }
         ("path.win32", "parse") => {
             ptr_to_f64(crate::path::js_path_win32_parse(require_path_str_ptr(0)) as *const u8)
         }
@@ -570,10 +571,9 @@ pub(crate) unsafe fn nm_dispatch_path(ctx: &NmCtx, module_name: &str, method_nam
         ("path.posix", "isAbsolute") => bool_to_f64(crate::path::js_path_posix_is_absolute(
             require_path_str_ptr(0),
         )),
-        ("path.posix", "matchesGlob") => bool_to_f64(crate::path::js_path_posix_matches_glob(
-            require_path_str_ptr(0),
-            require_path_str_ptr(1),
-        )),
+        ("path.posix", "matchesGlob") => {
+            matches_glob(|a, b| crate::path::js_path_posix_matches_glob(a, b))
+        }
         ("path.posix", "parse") => {
             ptr_to_f64(crate::path::js_path_posix_parse(require_path_str_ptr(0)) as *const u8)
         }

@@ -81,7 +81,7 @@ run-time strings from annotations or mutable bindings. ASCII group validation
 returns before membership; ordinary character ranges, whitespace classes and
 case-fold tables do not access the property database.
 
-For `--target web-runtime` only, the DOM adapter can be a closed UI producer.
+For `--target web` only, the DOM adapter can be a closed UI producer.
 The driver remembers the explicit target before rewriting it to Preview 1.
 Before handing HIR to the object jobs, it checks that the entry is the entire
 program, with only static named imports of audited `perry/ui` operations.

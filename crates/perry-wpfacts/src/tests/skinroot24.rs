@@ -74,8 +74,8 @@ fn accessor_descriptor_get_called() {
     assert!(mono(&v), "the getter is the program's: {v:?}");
 }
 
-/// Unknown code holds the realm (a declared function's call). Re-baselined
-/// under R-GLOBAL step 3 (owner 2026-11-18; closed world 2026-11-14): that
+/// Unknown code holds the realm (a declared function's call). Under R-GLOBAL
+/// step 3 (owner 2026-11-18; closed world 2026-11-14): that
 /// code is the runtime's natives, which replace no member of an intrinsic
 /// namespace, so `console.log(o)` stays the realm's and `o` stays proven.
 #[test]

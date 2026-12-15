@@ -166,11 +166,6 @@ pub unsafe extern "C" fn perry_update_notify_startup(ptr: *const u8, len: i32) {
     }
 }
 
-/// The embedded settings, if this binary has any and they parsed.
-pub fn embedded_config() -> Option<&'static EmbeddedUpdateConfig> {
-    CONFIG.get().and_then(|c| c.as_ref())
-}
-
 /// Why a check is not going to happen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkipReason {

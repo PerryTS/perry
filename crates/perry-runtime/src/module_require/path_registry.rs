@@ -45,16 +45,175 @@ struct PathModuleEntry {
     /// it. Never a property of any object.
     factory: Option<u64>,
     /// The address of the generated guard global of a guarded module init
-    /// (`js_run_module_init_guarded`); 0 for every other record. The key
-    /// carries the guard's record number, never its address.
+    /// (`js_run_module_init_guarded`); 0 for every other record. The record
+    /// is found by the guard's record number, never by its address.
     guard: usize,
+}
+
+impl PathModuleEntry {
+    fn registered(init_addr: Option<usize>, guard: usize) -> Self {
+        Self {
+            init_addr,
+            exports: None,
+            status: PathModuleStatus::Registered,
+            active_claim: None,
+            factory: None,
+            guard,
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    fn status_code(&self) -> u8 {
+        match self.status {
+            PathModuleStatus::Registered => 0,
+            PathModuleStatus::Initializing(_) => 1,
+            PathModuleStatus::Initialized => 2,
+            PathModuleStatus::Failed(_) => 3,
+        }
+    }
+}
+
+/// One row of a program's module table (`js_register_path_module_table`): a
+/// module a runtime `require(path)` can load, by its baked path, and its
+/// generated `__init`. Codegen emits the table as a constant
+/// `[N x { ptr, i64, ptr }]`, rows sorted by path bytes, one row per path.
+#[repr(C)]
+pub struct PathModuleRow {
+    path: *const u8,
+    len: i64,
+    init: usize,
+}
+
+// SAFETY: rows are constant data of a loaded program image; nothing writes
+// them, so any thread running that image may read them.
+unsafe impl Sync for PathModuleRow {}
+
+impl PathModuleRow {
+    #[cfg(test)]
+    pub(super) const fn new(path: &'static str, init: usize) -> Self {
+        Self {
+            path: path.as_ptr(),
+            len: path.len() as i64,
+            init,
+        }
+    }
+
+    fn path(&self) -> &'static [u8] {
+        // SAFETY: codegen emits `path`/`len` as a constant byte string of the
+        // program image, which outlives every heap running it.
+        unsafe { std::slice::from_raw_parts(self.path, self.len as usize) }
+    }
+}
+
+/// A table row or record number that has no record on this heap yet.
+const NO_RECORD: u32 = u32::MAX;
+
+/// A program's module table as one heap uses it.
+struct PathModuleTable {
+    rows: &'static [PathModuleRow],
+    /// Row -> this heap's record of it; empty until the table's first record.
+    records: Vec<u32>,
+}
+
+impl PathModuleTable {
+    /// The row a run-time path names. A row baked under the install-root mark
+    /// (`--source-root-target @entry`; such rows sort last) is named by the
+    /// path with the install root spelled out.
+    fn find(&self, key: &str) -> Option<usize> {
+        let search = |probe: &[u8]| self.rows.binary_search_by(|row| row.path().cmp(probe)).ok();
+        if let Some(row) = search(key.as_bytes()) {
+            return Some(row);
+        }
+        let mark = crate::install_root::INSTALL_ROOT_MARK;
+        if !self
+            .rows
+            .last()
+            .is_some_and(|row| row.path().starts_with(mark.as_bytes()))
+        {
+            return None;
+        }
+        let root = crate::install_root::install_root(self.rows.as_ptr().cast());
+        let rest = key.strip_prefix(root)?;
+        let mut probe = String::with_capacity(mark.len() + rest.len());
+        probe.push_str(mark);
+        probe.push_str(rest);
+        search(probe.as_bytes())
+    }
+
+    /// The run-time path of `row` (the inverse of [`Self::find`]).
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
+    ))]
+    fn key(&self, row: usize) -> String {
+        crate::install_root::resolve_bytes(self.rows[row].path(), self.rows.as_ptr().cast())
+            .into_owned()
+    }
+
+    fn record(&self, row: usize) -> Option<u32> {
+        self.records
+            .get(row)
+            .copied()
+            .filter(|&record| record != NO_RECORD)
+    }
+}
+
+/// How a caller names a module record.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ModuleRef<'a> {
+    /// By run-time path: a table row, or a path no table holds.
+    Path(&'a str),
+    /// A guarded module evaluation (`js_run_module_init_guarded`): its record
+    /// number, its evaluation body and its guard global.
+    Guarded {
+        number: u32,
+        init_addr: usize,
+        guard: usize,
+    },
+}
+
+impl<'a> From<&'a str> for ModuleRef<'a> {
+    fn from(key: &'a str) -> Self {
+        ModuleRef::Path(key)
+    }
+}
+
+impl<'a> From<&'a String> for ModuleRef<'a> {
+    fn from(key: &'a String) -> Self {
+        ModuleRef::Path(key)
+    }
+}
+
+/// Which records [`PathModuleState::locate`] may make.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Create {
+    /// Find only.
+    No,
+    /// Make the record of a module the program knows: a table row (its
+    /// initializer is in the row) or a guarded evaluation.
+    Known,
+    /// Also make a record for a path no table holds (a CommonJS wrapper
+    /// publishing its exports).
+    Any,
 }
 
 #[derive(Default)]
 struct PathModuleState {
+    /// Every module record of this heap. A record keeps its index while it
+    /// lives; a forgotten record is reset and its index reused (`free`).
+    records: Vec<PathModuleEntry>,
+    free: Vec<u32>,
+    /// The program module tables this heap runs (one per program image).
+    tables: Vec<PathModuleTable>,
+    /// Guarded evaluation record number -> record.
+    guarded: Vec<u32>,
+    /// Records of paths no table holds, by path: CommonJS wrappers outside
+    /// the tables publishing their exports, initializers registered at run
+    /// time. Only a lookup by path consults it.
     // AHashState: one per-process seed. A std RandomState's keys advance per
     // construction, so its probe order depended on how many maps came before.
-    entries: std::collections::HashMap<String, PathModuleEntry, crate::fast_hash::AHashState>,
+    named: std::collections::HashMap<String, u32, crate::fast_hash::AHashState>,
     /// Logical (not mutex) ownership of the lazy loader. While one thread is
     /// running generated init code, only that thread may claim another path.
     /// This composes concurrency with A -> B -> A cycles without ever holding
@@ -66,11 +225,11 @@ struct PathModuleState {
     /// cold claim.
     initializing_owner: Option<std::thread::ThreadId>,
     initializing_count: usize,
-    /// Eager CJS wrappers that have published partial exports, in nesting
-    /// order. The native module-init exception boundary fails only the current
-    /// wrapper, so an inner error that user code catches does not poison its
-    /// caller.
-    eager_initializers: Vec<(std::thread::ThreadId, String, Option<u64>)>,
+    /// Eager CJS wrappers (by record) that have published partial exports, in
+    /// nesting order. The native module-init exception boundary fails only the
+    /// current wrapper, so an inner error that user code catches does not
+    /// poison its caller.
+    eager_initializers: Vec<(std::thread::ThreadId, u32, Option<u64>)>,
     module_boundaries: Vec<(std::thread::ThreadId, u64)>,
     next_module_boundary: u64,
 }
@@ -100,12 +259,12 @@ impl PathModuleState {
         }
     }
 
-    fn finish_eager(&mut self, owner: std::thread::ThreadId, key: &str) {
+    fn finish_eager(&mut self, owner: std::thread::ThreadId, record: u32) {
         let index = self
             .eager_initializers
             .iter()
-            .rposition(|(candidate_owner, candidate_key, _)| {
-                *candidate_owner == owner && candidate_key == key
+            .rposition(|(candidate_owner, candidate, _)| {
+                *candidate_owner == owner && *candidate == record
             })
             .expect("completed eager path module was missing from the init stack");
         debug_assert_eq!(index + 1, self.eager_initializers.len());
@@ -117,6 +276,106 @@ impl PathModuleState {
             .iter()
             .rfind(|(candidate_owner, _)| *candidate_owner == owner)
             .map(|(_, boundary)| *boundary)
+    }
+
+    fn new_record(&mut self, entry: PathModuleEntry) -> u32 {
+        if let Some(record) = self.free.pop() {
+            self.records[record as usize] = entry;
+            return record;
+        }
+        self.records.push(entry);
+        (self.records.len() - 1) as u32
+    }
+
+    /// Drop a record's state (its exports and factory stop being roots) and
+    /// reuse its index. The caller has already unlinked it.
+    fn release(&mut self, record: u32) {
+        self.records[record as usize] = PathModuleEntry::registered(None, 0);
+        self.free.push(record);
+    }
+
+    fn find_row(&self, key: &str) -> Option<(usize, usize)> {
+        self.tables
+            .iter()
+            .enumerate()
+            .find_map(|(table, t)| t.find(key).map(|row| (table, row)))
+    }
+
+    /// The record `module` names, making it as `create` allows.
+    fn locate(&mut self, module: ModuleRef<'_>, create: Create) -> Option<u32> {
+        match module {
+            ModuleRef::Guarded {
+                number,
+                init_addr,
+                guard,
+            } => {
+                let number = number as usize;
+                if let Some(&record) = self.guarded.get(number) {
+                    if record != NO_RECORD {
+                        return Some(record);
+                    }
+                }
+                if create == Create::No {
+                    return None;
+                }
+                if self.guarded.len() <= number {
+                    self.guarded.resize(number + 1, NO_RECORD);
+                }
+                let record = self.new_record(PathModuleEntry::registered(Some(init_addr), guard));
+                self.guarded[number] = record;
+                Some(record)
+            }
+            ModuleRef::Path(key) => {
+                if let Some((table, row)) = self.find_row(key) {
+                    if let Some(record) = self.tables[table].record(row) {
+                        return Some(record);
+                    }
+                    if create == Create::No {
+                        return None;
+                    }
+                    let init = self.tables[table].rows[row].init;
+                    let record = self.new_record(PathModuleEntry::registered(Some(init), 0));
+                    let table = &mut self.tables[table];
+                    if table.records.is_empty() {
+                        table.records = vec![NO_RECORD; table.rows.len()];
+                    }
+                    table.records[row] = record;
+                    return Some(record);
+                }
+                if let Some(&record) = self.named.get(key) {
+                    return Some(record);
+                }
+                if create != Create::Any {
+                    return None;
+                }
+                let record = self.new_record(PathModuleEntry::registered(None, 0));
+                self.named.insert(key.to_owned(), record);
+                Some(record)
+            }
+        }
+    }
+
+    /// Unlink and release the record `module` names, if any.
+    #[cfg(test)]
+    fn remove(&mut self, module: ModuleRef<'_>) {
+        let record = match module {
+            ModuleRef::Guarded { number, .. } => self
+                .guarded
+                .get_mut(number as usize)
+                .map(|slot| std::mem::replace(slot, NO_RECORD))
+                .filter(|&record| record != NO_RECORD),
+            ModuleRef::Path(key) => match self.find_row(key) {
+                Some((table, row)) => self.tables[table]
+                    .records
+                    .get_mut(row)
+                    .map(|slot| std::mem::replace(slot, NO_RECORD))
+                    .filter(|&record| record != NO_RECORD),
+                None => self.named.remove(key),
+            },
+        };
+        if let Some(record) = record {
+            self.release(record);
+        }
     }
 }
 
@@ -146,55 +405,60 @@ impl PathModuleRegistry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Register one canonical path -> initializer mapping. The same mapping is
-    /// idempotent. A second address for the same canonical file is rejected so
-    /// an alias can never create a second logical module initialization.
-    pub(super) fn register_init(&self, key: String, init_addr: usize) -> bool {
-        // The address is a property of the PROGRAM, not of any heap: codegen
-        // emits one `<prefix>__init` per canonical path and registers it once,
-        // on whichever thread runs module init first. Every later heap needs
-        // that same address to be able to initialize the module for itself, so
-        // it lives in a process-global map. It is a code pointer, never a JS
-        // value, so no collector has any interest in it.
-        if !register_init_addr(&key, init_addr) {
-            return false;
-        }
+    /// Make a program's module table this heap's. No record is made: a row
+    /// gets one when it is first required or publishes its exports. The same
+    /// table twice (a worker adopting its spawner's) is one table.
+    pub(super) fn register_table(&self, rows: &'static [PathModuleRow]) {
         let mut state = self.lock();
-        let entry = state.entries.entry(key).or_insert_with(|| PathModuleEntry {
-            init_addr: None,
-            exports: None,
-            status: PathModuleStatus::Registered,
-            active_claim: None,
-            guard: 0,
-            factory: None,
+        if state.tables.iter().any(|t| std::ptr::eq(t.rows, rows)) {
+            return;
+        }
+        state.tables.push(PathModuleTable {
+            rows,
+            records: Vec::new(),
         });
-        entry.init_addr = Some(init_addr);
+    }
+
+    /// Register one canonical path -> initializer mapping at run time (a path
+    /// no table holds). The same mapping is idempotent. A second address for
+    /// the same canonical file is rejected so an alias can never create a
+    /// second logical module initialization.
+    pub(super) fn register_init(&self, key: String, init_addr: usize) -> bool {
+        let mut state = self.lock();
+        if let Some((table, row)) = state.find_row(&key) {
+            return state.tables[table].rows[row].init == init_addr;
+        }
+        if let Some(&record) = state.named.get(&key) {
+            let entry = &mut state.records[record as usize];
+            return match entry.init_addr {
+                Some(existing) => existing == init_addr,
+                None => {
+                    entry.init_addr = Some(init_addr);
+                    true
+                }
+            };
+        }
+        let record = state.new_record(PathModuleEntry::registered(Some(init_addr), 0));
+        state.named.insert(key, record);
         true
     }
 
-    /// Adopt the program-wide initializer for `key` into THIS heap's table.
-    /// A heap that has never required the path has no entry for it, but the
-    /// initializer exists process-wide; without this a second heap silently
-    /// resolves the module to an empty `module.exports`.
-    fn adopt_registered_init(&self, state: &mut PathModuleState, key: &str) -> bool {
-        if state.entries.contains_key(key) {
-            return true;
+    /// The initializers a thread running this image needs: the program
+    /// tables and the run-time registered paths.
+    fn init_image(&self) -> PathInitImage {
+        let state = self.lock();
+        PathInitImage {
+            tables: state.tables.iter().map(|t| t.rows).collect(),
+            named: state
+                .named
+                .iter()
+                .filter_map(|(key, &record)| {
+                    state.records[record as usize]
+                        .init_addr
+                        .map(|init| (key.clone(), init))
+                })
+                .collect(),
         }
-        let Some(init_addr) = lookup_init_addr(key) else {
-            return false;
-        };
-        state.entries.insert(
-            key.to_string(),
-            PathModuleEntry {
-                init_addr: Some(init_addr),
-                exports: None,
-                status: PathModuleStatus::Registered,
-                active_claim: None,
-                guard: 0,
-                factory: None,
-            },
-        );
-        true
     }
 
     /// Publish the CommonJS module record before the wrapper body. The exports
@@ -204,62 +468,50 @@ impl PathModuleRegistry {
     /// The wrapper factory is retained for a reload.
     pub(super) fn register_partial(&self, key: String, exports: u64, factory: Option<u64>) -> bool {
         let current = std::thread::current().id();
-        let stored = {
-            let mut state = self.lock();
-            if state.loader_owner.is_some_and(|owner| owner != current)
-                || state
-                    .initializing_owner
-                    .is_some_and(|owner| owner != current)
+        let mut state = self.lock();
+        if state.loader_owner.is_some_and(|owner| owner != current)
+            || state
+                .initializing_owner
+                .is_some_and(|owner| owner != current)
+        {
+            // Generated code on a second thread must not create a foreign
+            // `Initializing` entry while the logical loader is owned. If
+            // it did, the owner could wait for this entry while this
+            // thread waits for the owner's module. The FFI caller turns
+            // this rejection into a JS exception.
+            return false;
+        }
+        let Some(record) = state.locate(ModuleRef::Path(&key), Create::Any) else {
+            return false;
+        };
+        let (began, eager) = {
+            let entry = &mut state.records[record as usize];
+            if matches!(entry.status, PathModuleStatus::Failed(_))
+                || matches!(entry.status, PathModuleStatus::Initializing(owner) if owner != current)
             {
-                // Generated code on a second thread must not create a foreign
-                // `Initializing` entry while the logical loader is owned. If
-                // it did, the owner could wait for this entry while this
-                // thread waits for the owner's module. The FFI caller turns
-                // this rejection into a JS exception.
                 return false;
             }
-            let key_for_stack = key.clone();
-            let (began, eager) = {
-                let entry = state.entries.entry(key).or_insert_with(|| PathModuleEntry {
-                    init_addr: None,
-                    exports: None,
-                    status: PathModuleStatus::Registered,
-                    active_claim: None,
-                    guard: 0,
-                    factory: None,
-                });
-                if matches!(entry.status, PathModuleStatus::Failed(_))
-                    || matches!(entry.status, PathModuleStatus::Initializing(owner) if owner != current)
-                {
-                    return false;
-                }
-                entry.exports = Some(exports);
-                if factory.is_some() {
-                    entry.factory = factory;
-                }
-                if entry.status == PathModuleStatus::Registered {
-                    entry.status = PathModuleStatus::Initializing(current);
-                    (true, entry.active_claim.is_none())
-                } else {
-                    (false, false)
-                }
-            };
-            if began {
-                if !state.begin_initializing(current) {
-                    return false;
-                }
-                if eager {
-                    let boundary = state.current_module_boundary(current);
-                    state
-                        .eager_initializers
-                        .push((current, key_for_stack, boundary));
-                }
-                true
+            entry.exports = Some(exports);
+            if factory.is_some() {
+                entry.factory = factory;
+            }
+            if entry.status == PathModuleStatus::Registered {
+                entry.status = PathModuleStatus::Initializing(current);
+                (true, entry.active_claim.is_none())
             } else {
-                true
+                (false, false)
             }
         };
-        stored
+        if began {
+            if !state.begin_initializing(current) {
+                return false;
+            }
+            if eager {
+                let boundary = state.current_module_boundary(current);
+                state.eager_initializers.push((current, record, boundary));
+            }
+        }
+        true
     }
 
     /// Store the wrapper's final `module.exports`. Lazy modules remain owned by
@@ -271,16 +523,11 @@ impl PathModuleRegistry {
         let current = std::thread::current().id();
         let (stored, completed_eager) = {
             let mut state = self.lock();
-            let key_for_stack = key.clone();
+            let Some(record) = state.locate(ModuleRef::Path(&key), Create::Any) else {
+                return false;
+            };
             let (stored, completed_eager, finished_initializing) = {
-                let entry = state.entries.entry(key).or_insert_with(|| PathModuleEntry {
-                    init_addr: None,
-                    exports: None,
-                    status: PathModuleStatus::Registered,
-                    active_claim: None,
-                    guard: 0,
-                    factory: None,
-                });
+                let entry = &mut state.records[record as usize];
                 if matches!(entry.status, PathModuleStatus::Failed(_))
                     || entry.active_claim.is_some_and(|owner| owner != current)
                     || matches!(entry.status, PathModuleStatus::Initializing(owner) if owner != current)
@@ -303,7 +550,7 @@ impl PathModuleRegistry {
                 }
             };
             if finished_initializing {
-                state.finish_eager(current, &key_for_stack);
+                state.finish_eager(current, record);
                 state.finish_initializing(current);
             }
             (stored, completed_eager)
@@ -312,13 +559,6 @@ impl PathModuleRegistry {
             self.ready.notify_all();
         }
         stored
-    }
-
-    /// Name the guard global of the guarded module init registered as `key`.
-    pub(super) fn note_init_guard(&self, key: &str, guard: usize) {
-        if let Some(entry) = self.lock().entries.get_mut(key) {
-            entry.guard = guard;
-        }
     }
 
     /// Forget the evaluation records of guarded module inits whose guard
@@ -330,20 +570,22 @@ impl PathModuleRegistry {
     /// initializing is kept (that module is running); returns how many
     /// records were forgotten.
     pub(super) fn forget_guarded_inits_in(&self, begin: usize, end: usize) -> usize {
-        let mut forgotten = Vec::new();
-        {
-            let mut state = self.lock();
-            state.entries.retain(|key, entry| {
-                let guarded = entry.guard != 0 && begin <= entry.guard && entry.guard < end;
-                let keep = !guarded || matches!(entry.status, PathModuleStatus::Initializing(_));
-                if !keep {
-                    forgotten.push(key.clone());
-                }
-                keep
-            });
+        let mut state = self.lock();
+        let mut forgotten = 0;
+        for number in 0..state.guarded.len() {
+            let record = state.guarded[number];
+            if record == NO_RECORD {
+                continue;
+            }
+            let entry = &state.records[record as usize];
+            let inside = begin <= entry.guard && entry.guard < end;
+            if inside && !matches!(entry.status, PathModuleStatus::Initializing(_)) {
+                state.guarded[number] = NO_RECORD;
+                state.release(record);
+                forgotten += 1;
+            }
         }
-        forget_init_addrs(&forgotten);
-        forgotten.len()
+        forgotten
     }
 
     pub(super) fn begin_module_boundary(&self) -> u64 {
@@ -381,20 +623,19 @@ impl PathModuleRegistry {
             );
             state.module_boundaries.remove(boundary_index);
 
-            let mut keys = Vec::new();
-            state.eager_initializers.retain(|(owner, key, candidate)| {
-                if *owner == current && *candidate == Some(boundary) {
-                    keys.push(key.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-            for key in &keys {
-                let entry = state
-                    .entries
-                    .get_mut(key)
-                    .expect("eager path-module init entry disappeared while running");
+            let mut records = Vec::new();
+            state
+                .eager_initializers
+                .retain(|(owner, record, candidate)| {
+                    if *owner == current && *candidate == Some(boundary) {
+                        records.push(*record);
+                        false
+                    } else {
+                        true
+                    }
+                });
+            for &record in &records {
+                let entry = &mut state.records[record as usize];
                 debug_assert!(entry.active_claim.is_none());
                 debug_assert!(
                     matches!(entry.status, PathModuleStatus::Initializing(owner) if owner == current)
@@ -406,10 +647,10 @@ impl PathModuleRegistry {
                     entry.status = PathModuleStatus::Initialized;
                 }
             }
-            for _ in 0..keys.len() {
+            for _ in 0..records.len() {
                 state.finish_initializing(current);
             }
-            keys.len()
+            records.len()
         };
         if completed > 0 {
             self.ready.notify_all();
@@ -417,25 +658,24 @@ impl PathModuleRegistry {
         completed
     }
 
-    /// Return the value for `key`, initializing it once when necessary.
+    /// Return the value of `module`, initializing it once when necessary.
     ///
     /// The callback is invoked with every registry lock released. Its error is
     /// cached without retry and replayed to all waiters. `Ok(None)` is a miss;
     /// `Ok(Some(TAG_UNDEFINED))` is an initialized module exporting undefined.
-    pub(super) fn require_with(
+    pub(super) fn require_with<'a>(
         &self,
-        key: &str,
+        module: impl Into<ModuleRef<'a>>,
         initialize: &dyn Fn(usize) -> Result<(), crate::exception::Caught>,
     ) -> Result<Option<u64>, PathModuleRequireError> {
+        let module = module.into();
         let current = std::thread::current().id();
-        let init_addr = loop {
+        let (init_addr, record) = loop {
             let mut state = self.lock();
-            if !self.adopt_registered_init(&mut state, key) {
-                return Ok(None);
-            }
-            let Some(entry) = state.entries.get_mut(key) else {
+            let Some(record) = state.locate(module, Create::Known) else {
                 return Ok(None);
             };
+            let entry = &mut state.records[record as usize];
             match entry.status {
                 PathModuleStatus::Initialized => return Ok(entry.exports),
                 PathModuleStatus::Failed(error) => {
@@ -489,27 +729,23 @@ impl PathModuleRegistry {
                             state.loader_depth = 1;
                         }
                     }
-                    let entry = state
-                        .entries
-                        .get_mut(key)
-                        .expect("path entry disappeared while claiming loader ownership");
+                    let entry = &mut state.records[record as usize];
                     entry.status = PathModuleStatus::Initializing(current);
                     entry.active_claim = Some(current);
                     assert!(state.begin_initializing(current));
-                    break addr;
+                    break (addr, record);
                 }
             }
         };
 
         // Never hold the registry lock across generated module code. That code
         // self-registers exports and may recursively require another path.
+        // The record stays put meanwhile: an `Initializing` record is never
+        // forgotten.
         let outcome = initialize(init_addr);
         let result = {
             let mut state = self.lock();
-            let entry = state
-                .entries
-                .get_mut(key)
-                .expect("path initializer entry disappeared while it was running");
+            let entry = &mut state.records[record as usize];
             debug_assert_eq!(entry.active_claim, Some(current));
             entry.active_claim = None;
             let result = match outcome {
@@ -539,8 +775,8 @@ impl PathModuleRegistry {
     /// Resolution tests presence without executing initializers or reading
     /// exports. Uninitialized and failed compiled modules still have a path.
     pub(super) fn contains_registered(&self, key: &str) -> bool {
-        let present = self.lock().entries.contains_key(key);
-        present || lookup_init_addr(key).is_some()
+        let state = self.lock();
+        state.find_row(key).is_some() || state.named.contains_key(key)
     }
 
     pub(super) fn has_exports(&self, key: &str) -> bool {
@@ -551,24 +787,26 @@ impl PathModuleRegistry {
     /// miss so the caller falls through to its own error path rather than
     /// handing back a value the initializer never finished producing.
     pub(super) fn published_exports(&self, key: &str) -> Option<u64> {
-        let state = self.lock();
-        state.entries.get(key).and_then(|entry| {
-            if matches!(entry.status, PathModuleStatus::Failed(_)) {
-                None
-            } else {
-                entry.exports
-            }
-        })
+        let mut state = self.lock();
+        let record = state.locate(ModuleRef::Path(key), Create::No)?;
+        let entry = &state.records[record as usize];
+        if matches!(entry.status, PathModuleStatus::Failed(_)) {
+            None
+        } else {
+            entry.exports
+        }
     }
 
     /// The factory the wrapper of `key` handed over, if any.
     pub(super) fn factory(&self, key: &str) -> Option<u64> {
-        self.lock().entries.get(key).and_then(|entry| entry.factory)
+        let mut state = self.lock();
+        let record = state.locate(ModuleRef::Path(key), Create::No)?;
+        state.records[record as usize].factory
     }
 
     pub(super) fn scan_roots(&self, visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
         let mut state = crate::gc::lock_gc_root_registry(&self.state);
-        for entry in state.entries.values_mut() {
+        for entry in state.records.iter_mut() {
             if let Some(exports) = entry.exports.as_mut() {
                 visitor.visit_nanbox_u64_slot(exports);
             }
@@ -582,134 +820,43 @@ impl PathModuleRegistry {
     }
 
     #[cfg(test)]
-    pub(super) fn remove_for_test(&self, key: &str) {
-        self.lock().entries.remove(key);
+    pub(super) fn remove_for_test<'a>(&self, module: impl Into<ModuleRef<'a>>) {
+        self.lock().remove(module.into());
     }
 }
 
-crate::perry_thread_local! {
-    /// Canonical path -> generated initializer address, per-heap like the
-    /// export table beside it. Holds only code addresses, so unlike that table
-    /// it is not a GC root and needs no scanner.
-    ///
-    /// An initializer address looks like a property of the program, and within
-    /// ONE program it is — but a host that loads several application libraries
-    /// into one process gets a separate copy of each module per library, at its
-    /// own code address, under the SAME baked canonical path. A process-wide
-    /// map then sees "same path, different address", refuses the second
-    /// library's registration as a duplicate, and that application's modules
-    /// never initialize. Measured: two Next apps in one Coop process, 115
-    /// rejections, the second app serving 500 while the first served 200.
-    ///
-    /// Every heap registers its own initializers as its library runs
-    /// `perry_module_init` on its own thread. A worker thread is the exception:
-    /// it runs only its entry's `__init`, never `perry_module_init`, so it
-    /// registers nothing itself. It is the SAME image as the thread that
-    /// spawned it, though, so it adopts that thread's table at spawn (see
-    /// [`current_path_init_image`]), exactly as it adopts the class image.
-    ///
-    /// Copy-on-write behind an `Arc` so a spawn hands its table over without
-    /// copying it; registration copies only while a worker still shares it.
-    ///
-    /// These are rustdoc rather than plain `//` because `perry_thread_local!`
-    /// passes `#[$attr]` through onto the static it emits. A `///` placed
-    /// BEFORE the macro invocation instead attaches to nothing, and `-D
-    /// warnings` (a required PR gate) then rejects the build.
-    static PATH_MODULE_INIT_ADDRS: std::cell::RefCell<
-        std::sync::Arc<std::collections::HashMap<String, usize, crate::fast_hash::AHashState>>,
-    > = std::cell::RefCell::new(std::sync::Arc::new(Default::default()));
-}
-
-/// This thread's initializer addresses, to hand to a thread it spawns that
-/// runs the same image. Opaque: the only thing to do with it is
+/// This thread's module initializers, to hand to a thread it spawns that runs
+/// the same image. Opaque: the only thing to do with it is
 /// [`adopt_path_init_image`] on the spawned thread before it runs any JS.
 #[derive(Clone)]
-pub struct PathInitImage(
-    std::sync::Arc<std::collections::HashMap<String, usize, crate::fast_hash::AHashState>>,
-);
+pub struct PathInitImage {
+    tables: Vec<&'static [PathModuleRow]>,
+    named: Vec<(String, usize)>,
+}
 
-/// Capture this thread's table for a worker it is about to spawn. The
-/// addresses are code pointers of this image, so they are valid on any thread
-/// running it; the exports stay per-heap and are never handed over.
+/// Capture this thread's initializers for a worker it is about to spawn. The
+/// tables and addresses are constant data and code of this image, so they are
+/// valid on any thread running it; the exports stay per-heap and are never
+/// handed over.
 pub fn current_path_init_image() -> PathInitImage {
-    // The worker runs the same image: it gets the whole table.
-    register_pending_path_inits();
-    PathInitImage(PATH_MODULE_INIT_ADDRS.with(|addrs| addrs.borrow().clone()))
+    MODULE_PATH_REGISTRY.with(|registry| registry.init_image())
 }
 
-/// Install the spawning thread's initializer addresses on this thread, so a
-/// runtime `require` of a Deferred module (one reached only through a
-/// function-local or conditional `require`) can initialize it on this heap.
-/// Without it the worker's table is empty and the require throws
-/// `MODULE_NOT_FOUND` for a module the main thread loads fine.
+/// Install the spawning thread's initializers on this thread. A worker runs
+/// only its entry's `__init`, never `perry_module_init`, so it registers no
+/// table itself; without the spawner's, a runtime `require` of a Deferred
+/// module (one reached only through a function-local or conditional
+/// `require`) throws `MODULE_NOT_FOUND` for a module the main thread loads.
+/// An initializer this thread already has for a path wins.
 pub fn adopt_path_init_image(image: PathInitImage) {
-    PATH_MODULE_INIT_ADDRS.with(|addrs| {
-        let mut addrs = addrs.borrow_mut();
-        if addrs.is_empty() {
-            *addrs = image.0;
-            return;
+    MODULE_PATH_REGISTRY.with(|registry| {
+        for rows in image.tables {
+            registry.register_table(rows);
         }
-        let own = std::sync::Arc::make_mut(&mut addrs);
-        for (key, &init_addr) in image.0.iter() {
-            own.entry(key.clone()).or_insert(init_addr);
+        for (key, init_addr) in image.named {
+            let _ = registry.register_init(key, init_addr);
         }
     });
-}
-
-/// Idempotent. A second, DIFFERENT address for one canonical path is rejected
-/// so an alias can never create a second logical module initialization.
-fn register_init_addr(key: &str, init_addr: usize) -> bool {
-    PATH_MODULE_INIT_ADDRS.with(|addrs| {
-        let mut addrs = addrs.borrow_mut();
-        if let Some(&existing) = addrs.get(key) {
-            return existing == init_addr;
-        }
-        std::sync::Arc::make_mut(&mut addrs).insert(key.to_string(), init_addr);
-        true
-    })
-}
-
-fn forget_init_addrs(keys: &[String]) {
-    if keys.is_empty() {
-        return;
-    }
-    PATH_MODULE_INIT_ADDRS.with(|addrs| {
-        let mut addrs = addrs.borrow_mut();
-        let addrs = std::sync::Arc::make_mut(&mut addrs);
-        for key in keys {
-            addrs.remove(key);
-        }
-    });
-}
-
-fn lookup_init_addr(key: &str) -> Option<usize> {
-    PATH_MODULE_INIT_ADDRS.with(|addrs| addrs.borrow().get(key).copied())
-}
-
-crate::perry_thread_local! {
-    /// Generated functions that register initializer addresses on first need
-    /// (`js_register_path_inits_lazily`): the CommonJS modules a program that
-    /// is not closed evaluates on demand. A program reaches them through
-    /// their require edges; only a runtime path lookup needs their address,
-    /// so startup does not pay one registry insert per module. Per heap, as
-    /// the table they fill.
-    static PENDING_PATH_INITS: std::cell::RefCell<Vec<unsafe extern "C" fn()>> =
-        std::cell::RefCell::new(Vec::new());
-}
-
-/// Queue a registrar for [`register_pending_path_inits`].
-pub(crate) fn defer_path_inits(registrar: unsafe extern "C" fn()) {
-    PENDING_PATH_INITS.with(|p| p.borrow_mut().push(registrar));
-}
-
-/// Run this heap's queued registrars (each calls `js_register_path_init`).
-/// Called where a runtime path lookup starts, never under the registry lock
-/// (a registrar takes it).
-pub(crate) fn register_pending_path_inits() {
-    while let Some(registrar) = PENDING_PATH_INITS.with(|p| p.borrow_mut().pop()) {
-        // SAFETY: codegen passes a generated `extern "C" fn()` of this image.
-        unsafe { registrar() };
-    }
 }
 
 crate::perry_thread_local! {
@@ -736,8 +883,7 @@ crate::perry_thread_local! {
     /// plain `std::thread::spawn`, not a `perry/thread` worker, so it never
     /// calls `enter_worker_agent()` and every such thread resolves to
     /// `PRIMARY_AGENT`. Agent-keying would hand all of a host's apps one
-    /// shared table — the bug this replaced, minus the guard that used to make
-    /// it loud.
+    /// shared table.
     pub(super) static MODULE_PATH_REGISTRY: PathModuleRegistry = PathModuleRegistry::default();
 }
 
@@ -813,41 +959,42 @@ mod path_module_registry_tests {
 
     #[test]
     fn forgotten_guarded_init_evaluates_again() {
-        // Keys as js_run_module_init_guarded makes them: the guard's record
-        // number; the guard global's address is noted on the record.
+        // Records as js_run_module_init_guarded names them: the guard's record
+        // number; the guard global's address is kept on the record.
         let registry = PathModuleRegistry::default();
-        let inside = "\0module-init:1".to_string();
-        let outside = "\0module-init:2".to_string();
-        assert!(registry.register_init(inside.clone(), 41));
-        registry.note_init_guard(&inside, 0x1000);
-        assert!(registry.register_init(outside.clone(), 43));
-        registry.note_init_guard(&outside, 0x3000);
+        let guarded = |number, init_addr, guard| ModuleRef::Guarded {
+            number,
+            init_addr,
+            guard,
+        };
+        let inside = guarded(1, 41, 0x1000);
+        let outside = guarded(2, 43, 0x3000);
         let calls = AtomicUsize::new(0);
         let run = |_: usize| -> Result<(), crate::exception::Caught> {
             calls.fetch_add(1, Ordering::Relaxed);
             Ok(())
         };
-        for key in [&inside, &outside] {
-            assert!(registry.require_with(key, &run).is_ok());
+        for module in [inside, outside] {
+            assert!(registry.require_with(module, &run).is_ok());
         }
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         // Initialized records do not run again.
-        assert!(registry.require_with(&inside, &run).is_ok());
+        assert!(registry.require_with(inside, &run).is_ok());
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         // Forget the guard range [0x1000, 0x2000): only `inside` evaluates
         // again (a restored guard registers under a fresh record number).
         assert_eq!(registry.forget_guarded_inits_in(0x1000, 0x2000), 1);
-        assert!(!registry.lock().entries.contains_key(&inside));
-        let again = "\0module-init:3".to_string();
-        assert!(registry.register_init(again.clone(), 41));
-        registry.note_init_guard(&again, 0x1000);
-        assert!(registry.require_with(&again, &run).is_ok());
-        assert!(registry.require_with(&outside, &run).is_ok());
+        assert_eq!(registry.lock().locate(inside, Create::No), None);
+        let again = guarded(3, 41, 0x1000);
+        assert!(registry.require_with(again, &run).is_ok());
+        assert!(registry.require_with(outside, &run).is_ok());
         assert_eq!(calls.load(Ordering::Relaxed), 3);
         // Records without a guard (path-keyed) are never touched.
         assert!(registry.register_init("route.js".into(), 47));
         assert_eq!(registry.forget_guarded_inits_in(0, usize::MAX), 2);
-        assert!(registry.lock().entries.contains_key("route.js"));
+        assert!(registry.contains_registered("route.js"));
+        // The forgotten records' slots are reused, not grown.
+        assert_eq!(registry.lock().records.len(), 3);
     }
 
     #[test]
@@ -1186,7 +1333,8 @@ mod path_module_registry_tests {
     #[test]
     fn worker_adopts_the_spawning_threads_initializers() {
         const KEY: &str = "/worker-deferred-path.js";
-        assert!(register_init_addr(KEY, 0x3000));
+        static ROWS: [PathModuleRow; 1] = [PathModuleRow::new(KEY, 0x3000)];
+        MODULE_PATH_REGISTRY.with(|registry| registry.register_table(&ROWS));
         let image = current_path_init_image();
         let (without, with) = std::thread::spawn(move || {
             let without = MODULE_PATH_REGISTRY
@@ -1208,8 +1356,6 @@ mod path_module_registry_tests {
         .unwrap();
         assert_eq!(without, Ok(None), "a thread with no table must miss");
         assert_eq!(with, Ok(Some(0xC3)));
-        PATH_MODULE_INIT_ADDRS
-            .with(|addrs| std::sync::Arc::make_mut(&mut addrs.borrow_mut()).remove(KEY));
     }
 
     /// The Coop shape: many apps in one process load the SAME module path.
@@ -1218,19 +1364,13 @@ mod path_module_registry_tests {
     #[test]
     fn every_heap_runs_its_own_initializer_for_the_same_path() {
         const KEY: &str = "/shared-bundle-path.js";
+        static ROWS: [PathModuleRow; 1] = [PathModuleRow::new(KEY, 0x2000)];
         fn init_on_this_heap(marker: u64) -> Option<u64> {
-            // Seeds only the process-wide ADDRESS, never an entry, so the
-            // require below has to reach `adopt_registered_init` — the path a
-            // second heap actually takes. Calling `register_init` here instead
-            // would insert the entry directly and skip the very code under
-            // test; an earlier version of this test did exactly that and so
-            // could not see that a second heap had no initializer to run.
-            //
-            // Seeding per thread is a TEST-BUILD requirement, not a
-            // production one: `per_test_global!` expands to a per-thread
-            // instance under `cfg(test)`, whereas the shipped static is one
-            // process-wide map that codegen fills once at startup.
-            assert!(register_init_addr(KEY, 0x2000));
+            // Registers only the program TABLE, never a record, so the
+            // require below has to make this heap's record from the row: the
+            // path a second heap actually takes. Every heap registers the
+            // program's table as its `perry_module_init` runs.
+            MODULE_PATH_REGISTRY.with(|registry| registry.register_table(&ROWS));
             MODULE_PATH_REGISTRY.with(|registry| {
                 let ran = std::cell::Cell::new(false);
                 let outcome = registry.require_with(KEY, &|_addr| {
@@ -1261,8 +1401,9 @@ mod path_module_registry_tests {
     fn resolution_presence_includes_uninitialized_and_failed_modules() {
         let registry = PathModuleRegistry::default();
         let key = "resolve-only.js";
+        static ROWS: [PathModuleRow; 1] = [PathModuleRow::new("resolve-only.js", 23)];
         assert!(!registry.contains_registered(key));
-        assert!(registry.register_init(key.into(), 23));
+        registry.register_table(&ROWS);
         assert!(registry.contains_registered(key));
         assert_eq!(registry.published_exports(key), None);
         assert_eq!(
@@ -1273,10 +1414,8 @@ mod path_module_registry_tests {
         registry.remove_for_test(key);
         assert!(
             registry.contains_registered(key),
-            "initializer metadata is sufficient"
+            "the table row is sufficient"
         );
-        PATH_MODULE_INIT_ADDRS
-            .with(|addrs| std::sync::Arc::make_mut(&mut addrs.borrow_mut()).remove(key));
     }
 
     #[test]
@@ -1381,60 +1520,165 @@ mod path_module_registry_tests {
         assert_eq!(seen.load(Ordering::Relaxed), 19);
         std::fs::remove_dir_all(temp).unwrap();
     }
+
+    /// R-MODULE-INDEX: a program's table is found by binary search over its
+    /// sorted path column; a row has no record until it is first used.
+    #[test]
+    fn table_rows_are_found_by_path_without_records() {
+        static ROWS: [PathModuleRow; 3] = [
+            PathModuleRow::new("/app/a.js", 61),
+            PathModuleRow::new("/app/b.js", 67),
+            PathModuleRow::new("/app/c/index.js", 71),
+        ];
+        let registry = PathModuleRegistry::default();
+        registry.register_table(&ROWS);
+        registry.register_table(&ROWS);
+        assert_eq!(
+            registry.lock().tables.len(),
+            1,
+            "one table, registered once"
+        );
+        for row in &ROWS {
+            let key = std::str::from_utf8(row.path()).unwrap();
+            assert!(registry.contains_registered(key), "{key}");
+        }
+        assert!(!registry.contains_registered("/app/aa.js"));
+        assert!(!registry.contains_registered("/app"));
+        assert!(
+            registry.lock().records.is_empty(),
+            "registration makes no record"
+        );
+        let ran = AtomicUsize::new(0);
+        assert_eq!(
+            registry.require_with("/app/b.js", &|addr| {
+                ran.store(addr, Ordering::Relaxed);
+                assert!(registry.register_final_exports("/app/b.js".into(), 0xB7));
+                Ok(())
+            }),
+            Ok(Some(0xB7))
+        );
+        assert_eq!(ran.load(Ordering::Relaxed), 67);
+        let state = registry.lock();
+        assert_eq!(state.records.len(), 1);
+        assert!(state.named.is_empty(), "a table module is never named");
+    }
+
+    /// A second initializer for a path the table holds is an alias: rejected.
+    #[test]
+    fn alias_of_a_table_row_is_rejected() {
+        static ROWS: [PathModuleRow; 1] = [PathModuleRow::new("/app/one.js", 73)];
+        let registry = PathModuleRegistry::default();
+        registry.register_table(&ROWS);
+        assert!(registry.register_init("/app/one.js".into(), 73));
+        assert!(!registry.register_init("/app/one.js".into(), 79));
+        assert!(registry.lock().named.is_empty());
+    }
+
+    /// Rows baked under the install-root mark sort last and are named by the
+    /// path with the program's install root spelled out.
+    #[test]
+    fn marked_table_rows_are_found_under_the_install_root() {
+        const MARKED: &str = "\u{FDD0}perry:@entry/lib/m.js";
+        assert!(MARKED.starts_with(crate::install_root::INSTALL_ROOT_MARK));
+        static ROWS: [PathModuleRow; 2] = [
+            PathModuleRow::new("/abs/x.js", 83),
+            PathModuleRow::new(MARKED, 89),
+        ];
+        let registry = PathModuleRegistry::default();
+        registry.register_table(&ROWS);
+        let root = crate::install_root::install_root(ROWS.as_ptr().cast());
+        let key = format!("{root}/lib/m.js");
+        assert!(registry.contains_registered(&key));
+        assert!(!registry.contains_registered(
+            MARKED.trim_start_matches(crate::install_root::INSTALL_ROOT_MARK)
+        ));
+        assert_eq!(registry.lock().tables[0].key(1), key);
+        assert_eq!(
+            registry.require_with(&key, &|addr| {
+                assert_eq!(addr, 89);
+                Ok(())
+            }),
+            Ok(None)
+        );
+    }
 }
 
-/// `PERRY_GC_CENSUS`: the module path registry (one canonical path `String`
-/// per registered module).
+/// `PERRY_GC_CENSUS`: the module path registry (its records, the per-table
+/// and per-number record indexes, and one path `String` per record of a path
+/// no table holds).
 pub(crate) fn path_registry_census() -> Vec<crate::gc::census::SideTableRow> {
     use crate::gc::census::map_bytes;
     MODULE_PATH_REGISTRY.with(|registry| {
         let Ok(state) = registry.state.lock() else {
             return Vec::new();
         };
-        let inner: usize = state.entries.keys().map(|k| k.capacity()).sum();
+        let inner: usize = state.named.keys().map(|k| k.capacity()).sum();
+        let indexes: usize = state
+            .tables
+            .iter()
+            .map(|t| t.records.capacity() * 4)
+            .sum::<usize>()
+            + (state.guarded.capacity() + state.free.capacity()) * 4;
         vec![(
             "module.path_registry",
-            state.entries.len(),
-            map_bytes(&state.entries) + inner,
+            state.records.len() - state.free.len(),
+            state.records.capacity() * std::mem::size_of::<PathModuleEntry>()
+                + map_bytes(&state.named)
+                + inner
+                + indexes,
         )]
     })
 }
 
-/// The canonical key an initializer address was registered under (the SNAP
-/// census check run names an init by its address).
+/// The path an initializer address is registered under (the SNAP census
+/// check run names an init by its address).
 #[cfg(all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64"))]
 pub(super) fn key_of_init_addr(addr: usize) -> Option<String> {
-    register_pending_path_inits();
-    PATH_MODULE_INIT_ADDRS.with(|addrs| {
-        addrs
-            .borrow()
+    MODULE_PATH_REGISTRY.with(|registry| {
+        let state = registry.lock();
+        for table in &state.tables {
+            if let Some(row) = table.rows.iter().position(|row| row.init == addr) {
+                return Some(table.key(row));
+            }
+        }
+        state
+            .named
             .iter()
-            .find(|&(_, &a)| a == addr)
-            .map(|(k, _)| k.clone())
+            .find(|&(_, &record)| state.records[record as usize].init_addr == Some(addr))
+            .map(|(key, _)| key.clone())
     })
 }
 
 impl PathModuleRegistry {
     /// (key, init address, status 0 registered / 1 initializing / 2 initialized / 3 failed,
-    /// exports bits, factory bits), sorted by key.
+    /// exports bits, factory bits) of every record, sorted by key. A record's
+    /// key is its path, or `"\0module-init:<number hex>"` for a guarded
+    /// evaluation.
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     pub(super) fn snap_image_entries(
         &self,
     ) -> Vec<(String, Option<usize>, u8, Option<u64>, Option<u64>)> {
         let state = self.lock();
-        let mut v: Vec<_> = state
-            .entries
-            .iter()
-            .map(|(k, e)| {
-                let status = match e.status {
-                    PathModuleStatus::Registered => 0,
-                    PathModuleStatus::Initializing(_) => 1,
-                    PathModuleStatus::Initialized => 2,
-                    PathModuleStatus::Failed(_) => 3,
-                };
-                (k.clone(), e.init_addr, status, e.exports, e.factory)
-            })
-            .collect();
+        let mut v = Vec::new();
+        let mut push = |key: String, record: u32| {
+            let e = &state.records[record as usize];
+            v.push((key, e.init_addr, e.status_code(), e.exports, e.factory));
+        };
+        for table in &state.tables {
+            for row in 0..table.records.len() {
+                if let Some(record) = table.record(row) {
+                    push(table.key(row), record);
+                }
+            }
+        }
+        for (number, &record) in state.guarded.iter().enumerate() {
+            if record != NO_RECORD {
+                push(format!("\0module-init:{number:x}"), record);
+            }
+        }
+        for (key, &record) in &state.named {
+            push(key.clone(), record);
+        }
         v.sort_by(|a, b| a.0.cmp(&b.0));
         v
     }

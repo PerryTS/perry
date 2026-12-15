@@ -676,8 +676,22 @@ pub(crate) unsafe fn nm_dispatch_console(ctx: &NmCtx, module_name: &str, method_
     );
     match (module_name, method_name) {
         ("console", "Console") => crate::builtins::js_console_new2(arg(0), arg(1)),
-        ("console", "log") | ("console", "info") | ("console", "debug") | ("console", "dirxml") => {
+        ("console", "log") => {
             crate::builtins::js_console_log_spread(pack_args());
+            f64::from_bits(JSValue::undefined().bits())
+        }
+        // Node publishes `console.info` / `console.debug` on their own
+        // channels; `dirxml` is `this.log(...)`.
+        ("console", "info") => {
+            crate::builtins::js_console_info_spread(pack_args());
+            f64::from_bits(JSValue::undefined().bits())
+        }
+        ("console", "debug") => {
+            crate::builtins::js_console_debug_spread(pack_args());
+            f64::from_bits(JSValue::undefined().bits())
+        }
+        ("console", "dirxml") => {
+            crate::builtins::js_console_dirxml_spread(pack_args());
             f64::from_bits(JSValue::undefined().bits())
         }
         ("console", "error") => {

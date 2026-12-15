@@ -181,8 +181,7 @@ pub(crate) unsafe fn typed_array_method_tower(
         // #2797/#2798/#2799: callback-bearing %TypedArray% methods. The codegen
         // lowerers only fire for receivers it can statically prove are plain
         // Arrays; a `Uint8Array` local reaches this dynamic dispatch tower,
-        // where these arms previously fell through to the undefined catch-all
-        // (so `ta.map`/`ta.reduce`/`ta.find` silently no-op'd).
+        // where these arms handle `ta.map`/`ta.reduce`/`ta.find`.
         "map" => {
             let result =
                 crate::typedarray_hook_slots::js_typed_array_map(ta, validate_cb(true), this_arg());

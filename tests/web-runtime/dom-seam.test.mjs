@@ -11,7 +11,7 @@ eachEngine(({ newPage }) => {
     async function seam(t) {
         const page = await newPage(t, { offline: true });
         await page.addScriptTag({ content: [
-            source("perry-codegen-wasm/src/ui_dom.js"),
+            source("perry/src/commands/compile/run_pipeline/ui_dom.js"),
             source("perry/src/commands/compile/run_pipeline/web-dom.js"),
         ].join("\n") });
         return page;

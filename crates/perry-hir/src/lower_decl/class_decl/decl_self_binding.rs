@@ -244,6 +244,55 @@ pub(crate) fn guard_shared_first_capture_snapshot(
     })
 }
 
+/// R-CLASS-REF-NEW: name on `new X(args)` the CommonJS `(source, key)` its
+/// callee reads: `X` a const destructured from a static require edge
+/// (`const { K: X } = require(S)`), `ns.K` with `ns` a const holding the edge's
+/// value (`const ns = require(S)`), or `ns.K` with `ns` the default import the
+/// wrap adopted for a module-scope `const ns = require(S)`, S a compiled
+/// CommonJS module (it has a static edge record). Codegen lowers each
+/// argument once per arm, so arguments that define code keep today's path.
+pub(crate) fn annotate_cjs_class_ref(ctx: &LoweringContext, expr: &mut Expr) {
+    let Expr::NewDynamic {
+        callee,
+        args,
+        cjs_class_ref,
+        ..
+    } = expr
+    else {
+        return;
+    };
+    if args.iter().any(defines_code) {
+        return;
+    }
+    let resolved = match callee.as_ref() {
+        Expr::LocalGet(id) => ctx
+            .cjs_required_locals
+            .get(id)
+            .and_then(|(source, key)| Some((source.clone(), key.clone()?))),
+        Expr::PropertyGet {
+            object, property, ..
+        } => match object.as_ref() {
+            Expr::LocalGet(id) => ctx
+                .cjs_required_locals
+                .get(id)
+                .filter(|(_, key)| key.is_none())
+                .map(|(source, _)| (source.clone(), property.clone())),
+            Expr::ExternFuncRef { name, .. } => ctx
+                .cjs_import_sources
+                .get(name)
+                .filter(|source| {
+                    ctx.cjs_import_sources
+                        .iter()
+                        .any(|(local, s)| s == *source && local.starts_with("__perry_cjs_rec_"))
+                })
+                .map(|source| (source.clone(), property.clone())),
+            _ => None,
+        },
+        _ => None,
+    };
+    *cjs_class_ref = resolved.map(Box::new);
+}
+
 /// Does `expr` define a function or class (whose duplicate would be a second
 /// definition)?
 fn defines_code(expr: &Expr) -> bool {

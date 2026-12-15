@@ -19,9 +19,8 @@ use super::{cp_live_lock, cp_push_event, CpEvent, CpReader};
 
 /// One readable child pipe, still owned by its platform descriptor.
 ///
-/// The reader used to be handed in as a `Box<dyn Read + Send>` because a
-/// thread was going to block on it. P2 needs the descriptor itself, so the
-/// concrete ownership is carried this far and only boxed on the fallback path.
+/// P2 needs the descriptor itself, so the concrete ownership is carried this far and only
+/// boxed (`Box<dyn Read + Send>`) on the fallback path.
 pub(super) enum CpPipe {
     #[cfg(unix)]
     Fd(std::os::fd::OwnedFd),

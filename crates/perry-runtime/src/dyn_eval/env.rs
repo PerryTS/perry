@@ -26,14 +26,12 @@ const OBJECT_BINDINGS_KEY: &str = "perry dyn object bindings";
 const WITH_MARKER_KEY: &str = "perry dyn with";
 
 thread_local! {
-    /// identifier name → its cached `StringHeader`. Every scope-chain read /
-    /// write allocated a fresh heap `StringHeader` for the key on the old
-    /// path (`js_string_from_bytes` never SSO-inlines), so a hot validator
-    /// that touches `value` / `ok` / a loop var thousands of times burned a
-    /// heap allocation per access — a top #6693 execution cost. Env keys are
-    /// the same small vocabulary reused forever, so we allocate each once in
-    /// the LONGLIVED arena (stable pointer for the thread's life, never
-    /// swept/moved — issue #179, the `PARSE_KEY_CACHE` precedent) and reuse
+    /// identifier name → its cached `StringHeader`, so a scope-chain read / write does not
+    /// allocate a fresh heap `StringHeader` for the key (`js_string_from_bytes` never
+    /// SSO-inlines): a hot validator touches `value` / `ok` / a loop var thousands of times
+    /// (a top #6693 execution cost). Env keys are the same small vocabulary reused forever, so
+    /// we allocate each once in the LONGLIVED arena (stable pointer for the thread's life,
+    /// never swept/moved — issue #179, the `PARSE_KEY_CACHE` precedent) and reuse
     /// the pointer. Rooted by `scan_env_key_cache_mut` (called from
     /// `scan_dyn_eval_roots_mut`).
     static ENV_KEY_CACHE: RefCell<HashMap<Box<str>, *const crate::string::StringHeader>> =
@@ -51,8 +49,7 @@ pub(super) fn key_string(name: &str) -> *const crate::string::StringHeader {
     if let Some(ptr) = ENV_KEY_CACHE.with(|c| c.borrow().get(name).copied()) {
         return ptr;
     }
-    // Past the cap, fall back to the pre-cache path: a fresh GC-managed key per
-    // access (correct — this is exactly the old behavior — just uncached and
+    // Past the cap, use a fresh GC-managed key per access (correct, just uncached and
     // collectable, so the longlived arena can't grow without limit).
     if ENV_KEY_CACHE.with(|c| c.borrow().len()) >= ENV_KEY_CACHE_MAX {
         return crate::string::js_string_from_bytes(name.as_ptr(), name.len() as u32)

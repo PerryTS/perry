@@ -764,7 +764,7 @@ pub fn synthesize_class_captures(
         }
     }
 
-    // Statics rebind from the decl-site snapshot and, historically, did not
+    // Statics rebind from the decl-site snapshot and do not
     // propagate their writes. In the class environment a static shares the
     // one environment with every instance member, so its writes propagate
     // there too.
@@ -831,8 +831,7 @@ pub fn synthesize_class_captures(
     // methods. They have no instance, so the capture reads go through
     // `ClassCaptureValue`, which codegen lowers to
     // `js_class_capture_value_for_receiver(this, cid, index)` — per-evaluation
-    // `__perry_ctor_caps` first, decl-site snapshot second. Previously they
-    // took the instance rewrite and silently read a module-level global.
+    // `__perry_ctor_caps` first, decl-site snapshot second.
     for (_, acc) in getters
         .iter_mut()
         .chain(setters.iter_mut())
@@ -879,14 +878,10 @@ pub fn synthesize_class_captures(
     // 2c. STATIC computed methods (`static [k]() {}`, and the static methods
     // bundlers emit as computed members — e.g. next's `NextResponse.json` /
     // `redirect` / `rewrite` / `next`). These get the SAME decl-site snapshot
-    // rebind as the plain static methods in 2b. Previously they were skipped
-    // entirely: a `new <Self>(…)` inside such a method (`return new
-    // NextResponse(response.body, response)`) never had the constructor's
-    // trailing `__perry_cap_*` args appended, so `inline_constructor_param_values`
-    // mis-split the user args into the capture slots and the constructor read
-    // its captures (here the `INTERNALS` symbol) as the uninitialized/garbage
-    // tail — segfaulting when that garbage was a fetch handle keyed into a
-    // property set. Refs #5199 (next/server NextResponse.json SIGSEGV).
+    // rebind as the plain static methods in 2b: a `new <Self>(…)` inside such a method
+    // (`return new NextResponse(response.body, response)`) needs the constructor's trailing
+    // `__perry_cap_*` args, or `inline_constructor_param_values` mis-splits the user args into
+    // the capture slots. Refs #5199 (next/server NextResponse.json SIGSEGV).
     for member in computed_members
         .iter_mut()
         .filter(|member| member.is_static)
@@ -1101,7 +1096,7 @@ pub fn synthesize_class_captures(
     // `super()` (no `this` exists before super in derived classes) AND after
     // ALL user body stmts — user code may mutate the outer-local after
     // `super()` (e.g. `++called` in the TemporalHelpers sub-check pattern).
-    // Inserting immediately after `super()` captured the pre-mutation value.
+    // Inserting only immediately after `super()` would capture the pre-mutation value.
     // Insert stashes before each explicit `return` so they run on every exit
     // path, then append at the end for the fall-through path.
     //
@@ -1109,9 +1104,9 @@ pub fn synthesize_class_captures(
     // non-derived ctor): the ctor body may invoke instance methods
     // (`this.has = this.getHas()`), and a method reading a captured outer
     // resolves it through the `this.__perry_cap_*` field. Stashing only at
-    // the end left those reads undefined — Next.js's base `Server`
+    // the end leaves those reads undefined — Next.js's base `Server`
     // constructor calls `this.getHasStaticDir()`, which reads the
-    // module-level `_fs` interop binding via its cap field and threw
+    // module-level `_fs` interop binding via its cap field and throws
     // "Cannot read properties of undefined (reading 'default')" at boot
     // (#5437). So stash EARLY for intra-ctor method calls AND re-stash at
     // the end / before returns so post-`super()` mutations still win in the
@@ -1120,13 +1115,11 @@ pub fn synthesize_class_captures(
     // In a DERIVED ctor the early stash must sit past the statement that
     // completes `super()`, whatever shape that call takes. #8630's derived
     // `this` TDZ (`check_derived_this_initialized`) throws on every `this`
-    // access before `super()` returns, so a stash placed ahead of the call is
-    // no longer a silent write onto the pre-allocated receiver but a
+    // access before `super()` returns, so a stash placed ahead of the call is a
     // `ReferenceError: Must call super constructor …` at every construction.
-    // Only a call written as its own statement used to be found; minified
-    // bundles fold it into a comma sequence (`super(a), this.x = b, …` —
-    // Next's `AppRouteRouteModule`), an `if (super(), …)` test or a `try`,
-    // all of which landed the stash at constructor entry (#8546 follow-up).
+    // Minified bundles fold the call into a comma sequence (`super(a), this.x = b, …` —
+    // Next's `AppRouteRouteModule`), an `if (super(), …)` test or a `try`; the stash must
+    // not land at constructor entry for any of them (#8546).
     // The environment needs no `this`: a class-environment ctor publishes its
     // capture params at entry, before any user statement (a base ctor that
     // dispatches into this class's override reads them before `super()`

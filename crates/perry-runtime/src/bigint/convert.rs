@@ -87,10 +87,9 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
     // `ToPrimitive(value, number)`, so `valueOf` / `toString` /
     // `@@toPrimitive` must run (and propagate their exceptions) *before* the
     // integer check — `BigInt({valueOf(){throw}})` rethrows, and
-    // `BigInt({valueOf(){return 2n}})` is 2n. Previously a non-string,
-    // non-bigint pointer fell through to the Number branch below, where its
-    // NaN-boxed bits read as NaN and threw a (premature) RangeError. A Symbol
-    // has no primitive conversion → TypeError. Mirrors `js_number_coerce`.
+    // `BigInt({valueOf(){return 2n}})` is 2n. A non-string, non-bigint pointer must not reach
+    // the Number branch below: its NaN-boxed bits read as NaN and throw a premature RangeError.
+    // A Symbol has no primitive conversion → TypeError. Mirrors `js_number_coerce`.
     if jsval.is_pointer() {
         let ptr = (value.to_bits() & crate::value::POINTER_MASK) as usize;
         if crate::symbol::is_registered_symbol(ptr) {
@@ -153,10 +152,17 @@ pub extern "C" fn js_bigint_from_f64(value: f64) -> *mut BigIntHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_bigint_from_string(data: *const u8, len: u32) -> *mut BigIntHeader {
     unsafe {
-        let raw = std::str::from_utf8_unchecked(std::slice::from_raw_parts(data, len as usize));
-        match parse_bigint_string(raw) {
+        let bytes = std::slice::from_raw_parts(data, len as usize);
+        // A lone surrogate is stored as WTF-8, which is not a `str`.
+        match std::str::from_utf8(bytes)
+            .map_err(|_| ())
+            .and_then(parse_bigint_string)
+        {
             Ok(limbs) => bigint_alloc_with_limbs(limbs),
-            Err(()) => throw_bigint_syntax_error(&format!("Cannot convert {raw} to a BigInt")),
+            Err(()) => throw_bigint_syntax_error(&format!(
+                "Cannot convert {} to a BigInt",
+                String::from_utf8_lossy(bytes)
+            )),
         }
     }
 }

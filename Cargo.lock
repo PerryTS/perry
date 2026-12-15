@@ -4718,6 +4718,9 @@ version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11dbdb66876026054e4ffc8d757d862bdf5df5aebd5c0b95a41f17832a94f7d2"
 dependencies = [
+ "crc32fast",
+ "hashbrown 0.17.2",
+ "indexmap",
  "memchr",
 ]
 
@@ -5012,6 +5015,7 @@ name = "perry"
 version = "0.5.1663"
 dependencies = [
  "anyhow",
+ "brotli",
  "cc",
  "clap",
  "console",
@@ -5023,6 +5027,7 @@ dependencies = [
  "fslock",
  "libc",
  "log",
+ "memchr",
  "mimalloc",
  "notify",
  "object 0.41.0",
@@ -5495,6 +5500,7 @@ dependencies = [
  "perry-api-manifest",
  "perry-diagnostics",
  "perry-dispatch",
+ "perry-math",
  "perry-parser",
  "perry-runtime-manifest",
  "perry-ui-model",
@@ -5541,6 +5547,13 @@ dependencies = [
  "icu_locale_fallback",
  "icu_provider",
  "zerovec",
+]
+
+[[package]]
+name = "perry-math"
+version = "0.5.1663"
+dependencies = [
+ "libm 0.2.16 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -5624,9 +5637,11 @@ dependencies = [
  "perry-dispatch",
  "perry-hex",
  "perry-intl-data",
+ "perry-math",
  "perry-parser",
  "perry-runtime",
  "perry-runtime-manifest",
+ "perry-ui-model",
  "perry-wasm-host-native",
  "potential_utf",
  "rand 0.10.4",
@@ -5677,6 +5692,7 @@ dependencies = [
  "perry-http-server",
  "perry-runtime",
  "perry-stdlib",
+ "perry-ui",
 ]
 
 [[package]]
@@ -5802,6 +5818,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "perry-ui-apple"
+version = "0.5.1663"
+dependencies = [
+ "block2",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-ui-kit",
+ "perry-base64",
+ "perry-ffi",
+ "perry-ui",
+]
+
+[[package]]
 name = "perry-ui-geisterhand"
 version = "0.5.1663"
 dependencies = [
@@ -5849,6 +5881,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5865,6 +5898,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5876,6 +5910,7 @@ name = "perry-ui-test"
 version = "0.1.0"
 dependencies = [
  "perry-dispatch",
+ "perry-ui",
 ]
 
 [[package]]
@@ -5892,6 +5927,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5908,6 +5944,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]
@@ -5921,6 +5958,7 @@ dependencies = [
  "perry-ffi",
  "perry-runtime",
  "perry-ui",
+ "perry-ui-apple",
 ]
 
 [[package]]

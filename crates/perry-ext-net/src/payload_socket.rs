@@ -1,5 +1,7 @@
 //! Link-routed Socket methods; every reentrant call ends its payload borrow.
 
+use super::payload_delivery::chunk_value;
+pub(crate) use super::payload_delivery::data;
 use super::payload_transport::{self as p, SocketFields, SOCKET};
 use super::{payload_events as events, payload_provider as provider};
 use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
@@ -1698,9 +1700,10 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
     let _account = p::AccountSocket(socket);
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
-    let bytes = unsafe {
+    let chunk = unsafe {
         p::socket_ptr(socket).ok().and_then(|payload| {
-            let buffer = &mut (*payload).ext.read_buffer;
+            let fields = &mut (*payload).ext;
+            let buffer = &mut fields.read_buffer;
             if buffer.is_empty() {
                 return None;
             }
@@ -1713,7 +1716,26 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
             if count == 0 {
                 return None;
             }
-            Some(buffer.drain(..count).collect::<Vec<u8>>())
+            let mut bytes = buffer.drain(..count).collect::<Vec<u8>>();
+            let Some(tag) = fields.encoding else {
+                return Some((bytes, None));
+            };
+            // A size that stops inside a character reads on to the end of it:
+            // `null` means an empty buffer.
+            let mut text = Vec::new();
+            loop {
+                let end = fields.read_ended && buffer.is_empty();
+                let undecoded = &mut fields.undecoded;
+                text.extend_from_slice(&perry_ffi::take_decodable(undecoded, &bytes, tag, end));
+                if undecoded.is_empty() {
+                    break;
+                }
+                let Some(next) = buffer.pop_front() else {
+                    break;
+                };
+                bytes = vec![next];
+            }
+            (!text.is_empty()).then_some((text, Some(tag)))
         })
     };
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
@@ -1724,10 +1746,8 @@ pub(crate) fn read(owner: f64, size: f64) -> f64 {
         start_read(owner.get(), socket);
     }
     queue_read_end(owner.get());
-    match bytes {
-        Some(bytes) => {
-            f64::from_bits(JsValue::from_object_ptr(perry_ffi::alloc_buffer(&bytes)).bits())
-        }
+    match chunk {
+        Some((bytes, encoding)) => chunk_value(&bytes, encoding),
         None => f64::from_bits(JsValue::NULL.bits()),
     }
 }
@@ -1899,7 +1919,7 @@ pub(crate) fn get(owner: f64, key: &str) -> f64 {
                         .into(),
                     ),
                     "readableEncoding" => match &fields.encoding {
-                        Some(encoding) => Scalar::Text(encoding.clone()),
+                        Some(encoding) => Scalar::Text(ENCODING_NAMES[*encoding as usize].into()),
                         None => Scalar::Value(f64::from_bits(JsValue::NULL.bits())),
                     },
                     "localAddress" | "remoteAddress" => match if key == "localAddress" {
@@ -2028,21 +2048,31 @@ pub(crate) fn set_tos(owner: f64, value: f64) -> f64 {
     owner
 }
 
+/// `readableEncoding` by Buffer encoding tag.
+const ENCODING_NAMES: [&str; 7] = [
+    "utf8",
+    "hex",
+    "base64",
+    "base64url",
+    "latin1",
+    "ascii",
+    "utf16le",
+];
+
 pub(crate) fn set_encoding(owner: f64, encoding: f64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let socket = link(owner.get());
     let _account = p::AccountSocket(socket);
-    // SAFETY: The argument is a live JS value on this agent; conversions finish before any payload
-    // projection, and allocating paths retain their rooted operands.
-    let encoding = unsafe { crate::jsvalue_to_owned_string(encoding) }
-        .unwrap_or_else(|| "utf8".into())
-        .to_ascii_lowercase();
+    // SAFETY: The argument is a live JS value on this agent; validation finishes before any payload
+    // projection.
+    let encoding = unsafe { crate::jsvalue::encoding_tag_or_throw(encoding) };
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     unsafe {
         if let Ok(payload) = p::socket_ptr(socket) {
             (*payload).ext.encoding = Some(encoding);
+            (*payload).ext.undecoded.clear();
         }
     }
     owner.get()
@@ -2214,128 +2244,4 @@ fn start_read(owner: f64, socket: OwnerLink) -> bool {
     let failure = error(&failure.code, &failure.message());
     destroy(owner, failure);
     false
-}
-
-/// Owned policy copied out before allocating a chunk or invoking listeners.
-enum DataDelivery {
-    Silent,
-    Readable,
-    Chunk(Option<String>),
-}
-
-fn data_delivery(
-    payload: &mut p::SocketPayload,
-    socket: OwnerLink,
-    bytes: &[u8],
-    listeners: usize,
-) -> DataDelivery {
-    let fields = &mut payload.ext;
-    if fields.paused || fields.raw_consumer || (listeners == 0 && fields.flowing != Some(true)) {
-        fields.read_buffer.extend(bytes.iter().copied());
-        if fields.raw_consumer {
-            return DataDelivery::Silent;
-        }
-        // Node's `onStreamRead`: a push the full buffer refuses stops the read.
-        if !fields.read_stopped && fields.read_buffer.len() >= HIGH_WATER_MARK {
-            fields.read_stopped = tl::link_read_stop(&mut payload.core, socket).is_ok();
-        }
-        return DataDelivery::Readable;
-    }
-    if listeners == 0 {
-        DataDelivery::Silent
-    } else {
-        DataDelivery::Chunk(fields.encoding.clone())
-    }
-}
-
-/// The completion already proved this plain socket. No native borrow crosses
-/// chunk allocation or a listener; its resource is rooted once for dispatch.
-/// # Safety
-/// window is a live callback-free projection and owner is rooted in scope.
-pub(crate) unsafe fn data_proven(
-    scope: &TransientRootScope,
-    owner: &perry_ffi::TransientRootedNanbox,
-    window: np::PayloadWindow<p::SocketPayload>,
-    bytes: &[u8],
-    listeners: usize,
-) {
-    unsafe {
-        let delivery = data_delivery(&mut *window.payload, window.link, bytes, listeners);
-        if !matches!(delivery, DataDelivery::Chunk(_)) {
-            p::account_socket(window.link);
-        }
-        let resource = scope.root_nanbox(p::record_get(window.state, provider::TCP));
-        deliver_data(scope, owner, &resource, delivery, bytes);
-    }
-}
-
-pub(crate) fn data(owner: f64, bytes: &[u8]) {
-    let scope = TransientRootScope::enter();
-    let owner = scope.root_nanbox(owner);
-    let listeners = events::listener_count(owner.get(), "data");
-    let socket = link(owner.get());
-    let _account = p::AccountSocket(socket);
-    // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
-    // field/core access ends before allocation or JS.
-    let delivery = unsafe {
-        p::socket_ptr(socket)
-            .ok()
-            .map(|payload| data_delivery(&mut *payload, socket, bytes, listeners))
-    };
-    if let Some(delivery) = delivery {
-        let resource = scope.root_nanbox(provider::resource(owner.get()));
-        deliver_data(&scope, &owner, &resource, delivery, bytes);
-    }
-}
-
-fn deliver_data(
-    scope: &TransientRootScope,
-    owner: &perry_ffi::TransientRootedNanbox,
-    resource: &perry_ffi::TransientRootedNanbox,
-    delivery: DataDelivery,
-    bytes: &[u8],
-) {
-    let encoding = match delivery {
-        DataDelivery::Silent => return,
-        DataDelivery::Readable => {
-            events::emit_rooted(scope, resource, owner, "readable", &[]);
-            return;
-        }
-        DataDelivery::Chunk(encoding) => encoding,
-    };
-    let value = match encoding.as_deref() {
-        Some("hex") => events::string(
-            &bytes
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>(),
-        ),
-        Some("base64") => events::string(&base64_encode(bytes)),
-        Some(_) => events::string(&String::from_utf8_lossy(bytes)),
-        None => f64::from_bits(JsValue::from_object_ptr(perry_ffi::alloc_buffer(bytes)).bits()),
-    };
-    events::emit_rooted(scope, resource, owner, "data", &[value]);
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let a = chunk[0];
-        let b = chunk.get(1).copied().unwrap_or(0);
-        let c = chunk.get(2).copied().unwrap_or(0);
-        out.push(ALPHA[(a >> 2) as usize] as char);
-        out.push(ALPHA[(((a & 3) << 4) | (b >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHA[(((b & 15) << 2) | (c >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHA[(c & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
 }

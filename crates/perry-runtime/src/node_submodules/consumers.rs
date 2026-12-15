@@ -145,7 +145,8 @@ fn is_undefined_value(value: f64) -> bool {
         || JSValue::from_bits(value.to_bits()).is_undefined()
 }
 
-fn raw_ptr_from_value(value: f64) -> usize {
+#[inline]
+pub(crate) fn raw_ptr_from_value(value: f64) -> usize {
     let bits = value.to_bits();
     let jsval = JSValue::from_bits(bits);
     if jsval.is_pointer() || jsval.is_string() || jsval.is_bigint() {
@@ -154,7 +155,8 @@ fn raw_ptr_from_value(value: f64) -> usize {
     0
 }
 
-unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
+#[inline]
+pub(crate) unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
     if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
         return None;
     }

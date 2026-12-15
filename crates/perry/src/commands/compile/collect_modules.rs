@@ -51,6 +51,7 @@ mod source_prep_tests;
 pub(super) mod static_require_transform;
 #[cfg(test)]
 mod tests;
+mod unresolved;
 mod walk;
 mod wasm_asset;
 mod worker;
@@ -158,7 +159,7 @@ pub(super) fn cjs_support_path(ctx: &mut CompilationContext) -> PathBuf {
     // Canonical, like every collected module's key: the file itself is
     // written only after the walk, so its directory is canonicalized.
     let dir = ctx.cache_dir.join("synthetic-modules");
-    let _ = std::fs::create_dir_all(&dir);
+    let _ = super::cache_files::create_dir_all(&dir);
     let dir = dir.canonicalize().unwrap_or(dir);
     let path = dir.join(format!("perry-cjs-{:016x}.mjs", hasher.finish()));
     // Compiler-generated code: compiled natively wherever the cache dir is
@@ -228,10 +229,9 @@ fn collect_module_one(
     // #348 follow-up: JSON module imports (`import data from "./x.json"`,
     // optionally with `with { type: "json" }`) are NOT skipped — they compile
     // to a native module whose default export is the parsed data (synthesized
-    // as `export default <json>;` just below). Previously JSON was handed to
-    // the (now-removed) JS runtime / skipped outright, leaving the default
-    // import bound to the empty-module sentinel — which broke cli-boxes (and
-    // thus ink's `borderStyle` box-drawing).
+    // as `export default <json>;` just below). Skipping JSON would leave the default import
+    // bound to the empty-module sentinel, which breaks cli-boxes (and thus ink's
+    // `borderStyle` box-drawing).
 
     if should_use_js_runtime {
         // Skip declaration files - they're just type information
@@ -1422,6 +1422,9 @@ fn collect_module_one(
         });
     }
 
+    // Static imports that did not resolve; judged after the loop, once the
+    // module's value references can be read (`unresolved::elided`).
+    let mut unresolved_static: Vec<perry_hir::Import> = Vec::new();
     // Process imports and update their resolved paths and module kinds
     for import in &mut hir_module.imports {
         // The CommonJS support module: written by the walk once the graph is
@@ -2016,15 +2019,41 @@ fn collect_module_one(
                 ));
             }
             if !import.is_native && known_node_submodule_key(&import.source).is_none() {
-                match format {
-                    OutputFormat::Text => {
-                        println!(
-                            "  Warning: Could not resolve import '{}' from {}",
-                            import.source, filename
-                        );
+                // A static ESM import of a missing module fails the compile:
+                // Node refuses to start the program. A require or `import()`
+                // fails only when it runs, so it keeps the warning.
+                if unresolved::must_resolve(import, was_cjs_wrapped) {
+                    unresolved_static.push(import.clone());
+                } else {
+                    match format {
+                        OutputFormat::Text => {
+                            println!(
+                                "  Warning: Could not resolve import '{}' from {}",
+                                import.source, filename
+                            );
+                        }
+                        OutputFormat::Json => {}
                     }
-                    OutputFormat::Json => {}
                 }
+            }
+        }
+    }
+
+    if !unresolved_static.is_empty() {
+        let values = perry_hir::is_typescript_source(&canonical)
+            .then(|| super::bootstrap::named_exports::value_reference_names(&hir_module));
+        for import in unresolved_static {
+            if unresolved::elided(&import, values.as_ref()) {
+                if matches!(format, OutputFormat::Text) {
+                    println!(
+                        "  Warning: Could not resolve import '{}' from {} (its bindings are \
+                         used only as types, so TypeScript drops it)",
+                        import.source, filename
+                    );
+                }
+            } else {
+                ctx.unresolved_imports
+                    .insert(unresolved::describe(&import.source, &canonical));
             }
         }
     }
@@ -2040,8 +2069,8 @@ fn collect_module_one(
     // module when control flow actually reaches the call. The require shim
     // triggers the target's `__init` at that same call site, so an over-eager
     // classification is self-correcting at runtime (it just runs a bit early).
-    // Limited to Perry-compiled (`NativeCompiled`) targets — native stdlib /
-    // V8 modules have their own init paths.
+    // Limited to Perry-compiled (`NativeCompiled`) targets; native stdlib modules
+    // have their own init paths.
     {
         let local_of = |s: &perry_hir::ImportSpecifier| match s {
             perry_hir::ImportSpecifier::Default { local } => local.clone(),
@@ -2255,8 +2284,7 @@ fn collect_module_one(
                         }
                     }
                     ModuleKind::Interpreted => {
-                        // JS runtime (V8) support was removed, so interpreted
-                        // node_modules dependencies are not followed. A direct
+                        // Interpreted node_modules dependencies are not followed. A direct
                         // `.js` import is caught by the `should_use_js_runtime`
                         // gate at the top of `collect_modules` and surfaced as
                         // a hard error after collection completes.

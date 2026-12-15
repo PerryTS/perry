@@ -1,0 +1,1 @@
+Recursion through array callbacks written as `function` expressions, and through `reduce` without an initial value, now reaches the same depth as arrow callbacks on web-runtime. The WebAssembly docs record the measured stack depths and that a stack overflow there cannot be caught.

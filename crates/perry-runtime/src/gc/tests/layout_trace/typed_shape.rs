@@ -43,8 +43,8 @@ fn test_all_pointer_layout_transfers_on_array_move() {
     let src = crate::array::js_array_alloc_pointer_elements(2);
     let dst = crate::array::js_array_alloc(2);
     unsafe {
-        // `GC_LAYOUT_ALL_POINTERS` rides `_reserved`, so since #10362 the
-        // header copy is what carries it and the funnel must leave it alone.
+        // `GC_LAYOUT_ALL_POINTERS` rides `_reserved`, so the header copy carries it and the funnel
+        // must leave it alone.
         model_relocation_header_copy(src as usize, dst as usize);
         layout_transfer(src as *mut u8, dst as *mut u8);
     }

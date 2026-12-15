@@ -1,6 +1,5 @@
-//! Hit-path lowering census: operations that used to call a runtime helper on
-//! every execution are decided inline, and each helper survives only on the arm
-//! that genuinely needs it.
+//! Hit-path lowering census: operations are decided inline, and a runtime helper is called
+//! only on the arm that genuinely needs it.
 //!
 //! Every positive assertion is paired with the fallback that must remain, so a
 //! fast path that widened past its exact predicate — or one that stopped being

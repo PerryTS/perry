@@ -83,6 +83,7 @@ impl<T: Copy> BandVec<T> {
     }
 
     /// Is the storage still the adopted band array?
+    #[cfg(test)]
     pub(super) fn is_image(&self) -> bool {
         !self.heap
     }
@@ -153,6 +154,10 @@ impl<T: Copy> BandColumn<T> {
     }
 
     /// Does the column's first chunk hold the adopted band array?
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn is_image(&self) -> bool {
         self.band_cap != 0
     }
@@ -163,6 +168,7 @@ impl<T: Copy> BandColumn<T> {
     }
 
     /// Rows in the heap chunk.
+    #[cfg(test)]
     pub(super) fn heap_rows(&self) -> usize {
         self.heap.len()
     }
@@ -170,11 +176,6 @@ impl<T: Copy> BandColumn<T> {
     #[inline(always)]
     pub(super) fn len(&self) -> usize {
         self.band_len + self.heap.len()
-    }
-
-    #[inline(always)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 
     #[inline(always)]
@@ -187,6 +188,10 @@ impl<T: Copy> BandColumn<T> {
         }
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     #[inline(always)]
     pub(super) fn get_mut(&mut self, id: usize) -> Option<&mut T> {
         if id < self.band_len {
@@ -218,6 +223,10 @@ impl<T: Copy> BandColumn<T> {
         }
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn clear(&mut self) {
         self.band_len = 0;
         self.heap.clear();
@@ -351,6 +360,10 @@ impl EdgeIndex {
         i
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn insert(&mut self, key: (u32, u64), head: u32) {
         *self.head_mut(key) = head;
     }
@@ -380,9 +393,31 @@ impl EdgeIndex {
         }
     }
 
-    /// Keep the buckets `keep` accepts (it may rewrite their head); the
-    /// survivors are re-placed in the same storage.
+    /// Keep the buckets `keep` accepts (it may rewrite their head), in slot
+    /// order. A kept bucket keeps its slot and its head is written only when
+    /// it changes; when a bucket was dropped the survivors are re-placed in
+    /// the same storage (an open-addressed probe chain cannot keep a hole).
+    /// STATICRO1 band guard: a collection that drops nothing leaves an
+    /// adopted band's edge table bytes as they were.
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&(u32, u64), &mut u32) -> bool) {
+        let mut dropped = false;
+        for i in 0..self.slots.len() {
+            let slot = self.slots[i];
+            if slot.head == NO_NODE {
+                continue;
+            }
+            let mut head = slot.head;
+            if !keep(&(slot.parent, slot.edge_hash), &mut head) {
+                head = NO_NODE;
+                dropped = true;
+            }
+            if head != slot.head {
+                self.slots[i].head = head;
+            }
+        }
+        if !dropped {
+            return;
+        }
         let live: Vec<PerryBandEdgeV1> = self
             .slots
             .iter()
@@ -391,12 +426,10 @@ impl EdgeIndex {
             .collect();
         self.slots.fill(PerryBandEdgeV1::EMPTY);
         self.len = 0;
-        for mut slot in live {
-            if keep(&(slot.parent, slot.edge_hash), &mut slot.head) {
-                let i = self.vacant_for((slot.parent, slot.edge_hash));
-                self.slots[i] = slot;
-                self.len += 1;
-            }
+        for slot in live {
+            let i = self.vacant_for((slot.parent, slot.edge_hash));
+            self.slots[i] = slot;
+            self.len += 1;
         }
     }
 
@@ -407,6 +440,10 @@ impl EdgeIndex {
             .map(|slot| ((slot.parent, slot.edge_hash), slot.head))
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn clear(&mut self) {
         self.slots.fill(PerryBandEdgeV1::EMPTY);
         self.len = 0;
@@ -425,6 +462,7 @@ impl EdgeIndex {
     }
 
     /// Is the storage still the adopted band array?
+    #[cfg(test)]
     pub(super) fn is_image(&self) -> bool {
         self.slots.is_image()
     }
@@ -457,7 +495,7 @@ impl CanonicalTable {
             return false;
         }
         let n = band.node_count as usize;
-        if n != rows + 1
+        if n != rows + 1 + band.desc_nodes as usize
             || n >= NODE_ID_LIMIT as usize
             || band.nodes.is_null()
             || band.edges.is_null()
@@ -623,6 +661,7 @@ pub(crate) fn band_nodes() -> u32 {
 
 /// Is the node column's first chunk the band array (`.0`) / is the edge
 /// index still the band array (`.1`)?
+#[cfg(test)]
 pub(crate) fn band_storage_is_image() -> (bool, bool) {
     with_table_or((false, false), |t| (t.nodes.is_image(), t.edges.is_image()))
 }
@@ -668,3 +707,7 @@ pub(crate) fn edge_index_stats() -> (usize, usize, usize) {
 pub(crate) fn node_addrs() -> Vec<usize> {
     with_table_or(Vec::new(), |t| t.nodes.iter().map(|n| n.addr).collect())
 }
+
+#[cfg(all(test, unix))]
+#[path = "band_guard_tests.rs"]
+mod band_guard_tests;

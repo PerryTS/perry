@@ -3,8 +3,7 @@
 //! HIR lowers `{ a: 1, m() { … this.a … } }` to
 //! `new __AnonShape_<hash>(1, <dynamic-this closure>)`. These pin the two
 //! halves of the fix: the closure binds its receiver ONCE at entry into a
-//! rooted `this` slot (it used to read a thread-local receiver cell at every
-//! `this`; it now stores its `%js_this` parameter), and `this.field` nominates the literal's shape class for the
+//! rooted `this` slot, and `this.field` nominates the literal's shape class for the
 //! guarded class-field path instead of the generic per-site IC.
 
 use crate::{compile_module, CompileOptions};
@@ -428,6 +427,7 @@ fn cyclic_literal_bootstrap_precedes_dependencies_without_prewarming_user_classe
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         // R-CLASS-KEYS-IMAGE: a permanent image links the literal's keys
         // global to the seed list cell, so no chunk names it; the literal
@@ -508,20 +508,23 @@ fn even_memberless_layoutless_classes_get_compiler_role_descriptors() {
         &mut |_| panic!("a memberless class must not request a function body"),
         &crate::layout_families::ProgramLayouts::default(),
         &Default::default(),
+        &Default::default(),
     );
     assert_eq!(
         records.len(),
         2,
         "neither role may be omitted without members or layout"
     );
-    // Role bit 8 (literal) or 16 (declared), plus `CLASS_DECL_NAMES_POOLED` = 32,
-    // which every emitted declaration carries.
+    // Role bit 8 (literal) or 16 (declared), plus `CLASS_DECL_NAMES_POOLED` = 32
+    // and the static-record flag 64 (R-CLASS-RECORD-STATIC), which every
+    // emitted declaration carries.
     assert!(
-        records[0].globals[1].contains("i32 40, i32 0, ptr null"),
-        "literal role is compiler-owned"
+        records[0].globals[1].contains("i32 104, i32 0, ptr null"),
+        "literal role is compiler-owned: {}",
+        records[0].globals[1]
     );
     assert!(
-        records[1].globals[1].contains("i32 48, i32 0, ptr null"),
+        records[1].globals[1].contains("i32 112, i32 0, ptr null"),
         "empty declaration has a distinct role"
     );
 }
@@ -551,6 +554,7 @@ fn member_names_do_not_alias_wtf8_diagnostic_spellings() {
         "utf8_names",
         &mut |_| panic!("getters request no function body"),
         &crate::layout_families::ProgramLayouts::default(),
+        &Default::default(),
         &Default::default(),
     );
     let members = &records[0].globals[0];
@@ -599,9 +603,14 @@ fn equal_member_names_of_a_declaration_share_one_emitted_global() {
             &mut |s| format!("@{s}"),
             &crate::layout_families::ProgramLayouts::default(),
             &Default::default(),
+            &Default::default(),
         );
-        // `{ ptr members, i32 count, i32 birth_shape, i32 flags, ...`
+        // `{ ptr members, i32 count, i32 birth_shape, i32 flags, ...`: the
+        // initializer, past the struct type (whose tail may itself end in
+        // `i32 }`).
         let flags: u32 = records[0].globals[1]
+            .split_once("} {")
+            .map_or("", |(_, init)| init)
             .split("i32 ")
             .nth(3)
             .and_then(|s| s.split(',').next())

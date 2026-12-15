@@ -52,6 +52,7 @@ mod harmonyos_objects;
 mod hot_data_order;
 mod hot_text_order;
 mod hot_text_order_macho;
+pub(crate) mod lazy_imports;
 mod link_cache;
 mod linux_dylib_libs;
 mod linux_ui_libs;
@@ -663,8 +664,8 @@ pub(super) fn response_file_contents(args: &[String], msvc: bool) -> String {
 /// Path to the Android NDK's `clang` driver for the current build host.
 ///
 /// #1508 — the host tag names the *build* machine's prebuilt toolchain, not the
-/// target; a Windows host used to fall through to `linux-x86_64` and point at a
-/// path the NDK doesn't ship.
+/// target; a Windows host must not fall through to `linux-x86_64`, a path the NDK
+/// doesn't ship.
 ///
 /// #5740 — this drives `clang` itself rather than the NDK's per-target wrapper
 /// (`<triple>24-clang`), which is a two-line shim that execs
@@ -921,11 +922,9 @@ mod response_file_tests {
         assert_eq!(quote_response_arg("/OPT:REF", true), "/OPT:REF");
     }
 
-    /// #5740 / #6333 — the regression this PR fixes. A Windows object path has
-    /// no spaces, so it used to take the "no quoting needed" early return
-    /// verbatim; the GNU tokenizer in clang/gcc/ld then consumed each `\` as an
-    /// escape and the path collapsed to `C:Usersme...`. Every separator must
-    /// come out the other side, so each one is doubled.
+    /// #5740 / #6333. A Windows object path has no spaces, but the GNU tokenizer in
+    /// clang/gcc/ld consumes each `\` as an escape and would collapse the path to
+    /// `C:Usersme...`. Every separator must come out the other side, so each one is doubled.
     #[test]
     fn gnu_escapes_backslashes_in_unquoted_windows_paths() {
         assert_eq!(

@@ -1476,6 +1476,7 @@ native	Array	bind	Function.prototype.bind
 native	Array	call	Function.prototype.call
 native	Array	constructor	Function
 native	Array	from	Array.from
+native	Array	fromAsync	Array.fromAsync
 native	Array	hasOwnProperty	Object.prototype.hasOwnProperty
 native	Array	isArray	Array.isArray
 native	Array	isPrototypeOf	Object.prototype.isPrototypeOf
@@ -3662,6 +3663,7 @@ native	URL	hasOwnProperty	Object.prototype.hasOwnProperty
 native	URL	isPrototypeOf	Object.prototype.isPrototypeOf
 native	URL	parse	URL.parse
 native	URL	propertyIsEnumerable	Object.prototype.propertyIsEnumerable
+native	URL	revokeObjectURL	URL.revokeObjectURL
 native	URL	toLocaleString	Object.prototype.toLocaleString
 native	URL	toString	Function.prototype.toString
 native	URL	valueOf	Object.prototype.valueOf
@@ -5352,6 +5354,7 @@ native	node:http.STATUS_CODES	propertyIsEnumerable	Object.prototype.propertyIsEn
 native	node:http.STATUS_CODES	toLocaleString	Object.prototype.toLocaleString
 native	node:http.STATUS_CODES	toString	Object.prototype.toString
 native	node:http.STATUS_CODES	valueOf	Object.prototype.valueOf
+native	node:http.Server.prototype	@@asyncDispose	node:http.Server.prototype["@@asyncDispose"]
 native	node:http.Server.prototype	close	node:http.Server.prototype.close
 native	node:http.Server.prototype	closeAllConnections	node:http.Server.prototype.closeAllConnections
 native	node:http.Server.prototype	closeIdleConnections	node:http.Server.prototype.closeIdleConnections
@@ -5844,6 +5847,7 @@ native	node:net.BlockList.prototype	check	node:net.BlockList.prototype.check
 native	node:net.BlockList.prototype	constructor	node:net.BlockList
 native	node:net.BlockList.prototype	fromJSON	node:net.BlockList.prototype.fromJSON
 native	node:net.BlockList.prototype	toJSON	node:net.BlockList.prototype.toJSON
+native	node:net.Server.prototype	@@asyncDispose	node:net.Server.prototype["@@asyncDispose"]
 native	node:net.Server.prototype	address	node:net.Server.prototype.address
 native	node:net.Server.prototype	close	node:net.Server.prototype.close
 native	node:net.Server.prototype	constructor	node:net.Server
@@ -9244,6 +9248,11 @@ native	node:test.snapshot	setResolveSnapshotPath	node:test.snapshot.setResolveSn
 native	node:test.snapshot	toLocaleString	Object.prototype.toLocaleString
 native	node:test.snapshot	toString	Object.prototype.toString
 native	node:test.snapshot	valueOf	Object.prototype.valueOf
+native	node:test/reporters	dot	node:test/reporters.default.dot
+native	node:test/reporters	junit	node:test/reporters.default.junit
+native	node:test/reporters	lcov	node:test/reporters.default.lcov
+native	node:test/reporters	spec	node:test/reporters.default.spec
+native	node:test/reporters	tap	node:test/reporters.default.tap
 native	node:test/reporters.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:test/reporters.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:test/reporters.default	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -9355,6 +9364,8 @@ native	node:tls.default	setDefaultCACertificates	node:tls.setDefaultCACertificat
 native	node:tls.default	toLocaleString	Object.prototype.toLocaleString
 native	node:tls.default	toString	Object.prototype.toString
 native	node:tls.default	valueOf	Object.prototype.valueOf
+native	node:trace_events	createTracing	node:trace_events.default.createTracing
+native	node:trace_events	getEnabledCategories	node:trace_events.default.getEnabledCategories
 native	node:trace_events.default	__defineGetter__	Object.prototype.__defineGetter__
 native	node:trace_events.default	__defineSetter__	Object.prototype.__defineSetter__
 native	node:trace_events.default	__lookupGetter__	Object.prototype.__lookupGetter__
@@ -10630,6 +10641,7 @@ ns	AggregateError	length
 ns	AggregateError	name
 ns	AggregateError	prototype
 ns	Array	from
+ns	Array	fromAsync
 ns	Array	isArray
 ns	Array	length
 ns	Array	name
@@ -11089,6 +11101,7 @@ ns	URL	length
 ns	URL	name
 ns	URL	parse
 ns	URL	prototype
+ns	URL	revokeObjectURL
 ns	URLPattern	length
 ns	URLPattern	name
 ns	URLPattern	prototype
@@ -13448,9 +13461,7 @@ object	node:vm.default	constants	node:vm.constants
 object	node:wasi	default	node:wasi.default
 object	node:worker_threads	default	node:worker_threads.default
 object	node:worker_threads	locks	node:worker_threads.locks
-object	node:worker_threads	resourceLimits	node:worker_threads.resourceLimits
 object	node:worker_threads.default	locks	node:worker_threads.locks
-object	node:worker_threads.default	resourceLimits	node:worker_threads.default.resourceLimits
 object	node:zlib	codes	node:zlib.codes
 object	node:zlib	constants	node:zlib.constants
 object	node:zlib	default	node:zlib.default

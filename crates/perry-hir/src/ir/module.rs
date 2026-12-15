@@ -124,8 +124,8 @@ pub struct Module {
     /// source order. For a *Script* (a non-ESM entry program), these become
     /// own properties of the global object per GlobalDeclarationInstantiation,
     /// so `Object.prototype.hasOwnProperty.call(globalThis, name)` is true.
-    /// ESM modules (imports/exports/top-level await) do NOT reflect, and since
-    /// #11591 neither does a plain `.ts` entry (a module under Node): the list
+    /// ESM modules (imports/exports/top-level await) do NOT reflect, and neither does a
+    /// plain `.ts` entry (a module under Node, #11591): the list
     /// is filled only under the global-script opt-in `PERRY_GLOBAL_SCRIPT_THIS`.
     /// Codegen
     /// consumes this in the entry-module branch to emit the `globalThis[name]
@@ -270,10 +270,7 @@ pub struct Module {
     /// `Function.prototype.toString` must return). Consumed by codegen to emit
     /// `js_register_class_source{,_static}`, so `String(C)` / `C.toString()` /
     /// `` `${C}` `` reconstruct the class source instead of the
-    /// `function C() { [native code] }` placeholder a class ref used to get —
-    /// classes are the one callable kind whose source perry retained nowhere,
-    /// even though the sibling `closure_source_text` had done it for every
-    /// function since #4101.
+    /// `function C() { [native code] }` placeholder.
     pub class_source_text: std::collections::HashMap<crate::ClassId, SourceText>,
     /// #3664: func_ids of `async function*` declarations and `async function*(){}`
     /// expressions. The generator transform clears `is_async`/`is_generator`

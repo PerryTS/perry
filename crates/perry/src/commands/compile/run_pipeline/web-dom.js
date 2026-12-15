@@ -10,7 +10,7 @@ function callWasmClosure(callback, ...args) {
 // The shared font-weight conversion uses the legacy runtime's Math alias.
 const __Math = Math;
 
-function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun }) {
+function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTerminate, onRun, answer }) {
   const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // Stacks set display:flex inline. Preserve it without requiring a stylesheet.
   const hiddenDisplays = new WeakMap();
@@ -46,6 +46,26 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     drain();
   }
 
+  // A screen reader speaks text added to a live region it already knows, so the
+  // first message waits for it to notice the region.
+  let announcer;
+  function announce(message) {
+    const wait = announcer ? 0 : 100;
+    if (!announcer) {
+      announcer = document.createElement("div");
+      announcer.setAttribute("aria-live", "polite");
+      announcer.style.cssText =
+        "position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;";
+      document.body.appendChild(announcer);
+    }
+    const line = document.createElement("div");
+    line.textContent = message;
+    setTimeout(() => {
+      announcer.appendChild(line);
+      setTimeout(() => line.remove(), 5000);
+    }, wait);
+  }
+
   // perry_dom_listen's kinds: the DOM event, the widget an error names, the payload.
   const listenerKinds = [
     ["click", "Button", () => []],
@@ -72,6 +92,28 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
   const children = element => Array.from(element.children).filter(
     child => child.tagName !== "LEGEND" && child.tagName !== "SUMMARY");
 
+  const isTitle = child => child.tagName === "LEGEND" || child.tagName === "SUMMARY";
+
+  // The widget of `stack` at `index` among its widgets without `element`, or null past the end. A
+  // title is always first, so the widgets count is known without a scan, and the walk starts from
+  // the nearer end: appending and prepending cost O(1), not a pass over every child.
+  function widgetAt(stack, element, index) {
+    let titles = 0;
+    for (let c = stack.firstElementChild; c && isTitle(c); c = c.nextElementSibling) titles++;
+    const total = stack.childElementCount - titles - (element.parentNode === stack ? 1 : 0);
+    index = Math.max(0, index);
+    if (index >= total) return null;
+    const skip = c => c === element || isTitle(c);
+    if (index < total / 2) {
+      let c = stack.firstElementChild;
+      for (let seen = -1; c; c = c.nextElementSibling) if (!skip(c) && ++seen === index) return c;
+      return null;
+    }
+    let c = stack.lastElementChild;
+    for (let seen = total - 1; c; c = c.previousElementSibling) if (!skip(c) && seen-- === index) return c;
+    return null;
+  }
+
   // What appending to `parent` also does: stack sizing, and one grid cell in a ZStack.
   function adopt(parent, child) {
     uiStackItem(parent, child);
@@ -79,10 +121,102 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     if (parent.dataset.perryZstack !== undefined) child.style.setProperty("grid-area", "1 / 1");
   }
 
+  // WebKit reveals the selection of a reinserted input after a delay no frame count bounds, more
+  // than once, and fires no scroll event on an input to tell. Watches the offset each frame and
+  // puts the kept one back when a reveal moves it. Ends at the first user input, at the next
+  // move of the element, or after 500 ms, so a program that scrolls the input itself is fought
+  // for that long at most.
+  const scrollGuards = new WeakMap();
+  function keepScroll(element, focused, kept, scroll) {
+    const inputs = ["pointerdown", "wheel", "touchstart", "keydown"];
+    const until = performance.now() + 500;
+    let frame = 0;
+    const end = () => {
+      cancelAnimationFrame(frame);
+      for (const type of inputs) window.removeEventListener(type, end, true);
+      scrollGuards.delete(element);
+    };
+    const watch = () => {
+      if (performance.now() >= until) return end();
+      if (focused.scrollLeft !== kept.left || focused.scrollTop !== kept.top) scroll();
+      frame = requestAnimationFrame(watch);
+    };
+    for (const type of inputs) window.addEventListener(type, end, true);
+    scrollGuards.set(element, end);
+    frame = requestAnimationFrame(watch);
+  }
+
+  // Moves `element` before `before` in `stack`, keeping focus, selection and scroll of what it
+  // holds. `moveBefore` leaves them alone; without it a reinsert drops focus, so it is put back
+  // while the page's own focus and blur handlers are kept from seeing the round trip.
+  function moveKeepingFocus(stack, element, before) {
+    scrollGuards.get(element)?.();
+    if (stack.moveBefore) {
+      try { stack.moveBefore(element, before); return; } catch {}
+    }
+    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    const kept = focused && {
+      start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection,
+      left: focused.scrollLeft, top: focused.scrollTop,
+    };
+    const quiet = event => { if (element.contains(event.target)) event.stopImmediatePropagation(); };
+    const events = ["focus", "blur", "focusin", "focusout"];
+    for (const type of events) window.addEventListener(type, quiet, true);
+    try {
+      stack.insertBefore(element, before);
+      if (focused) {
+        focused.focus({ preventScroll: true });
+        if (kept.start !== null) {
+          try { focused.setSelectionRange(kept.start, kept.end, kept.direction); } catch {}
+        }
+        const scroll = () => {
+          void focused.scrollWidth; // lay out first, or the offset clamps to 0
+          focused.scrollLeft = kept.left;
+          focused.scrollTop = kept.top;
+        };
+        scroll();
+        keepScroll(element, focused, kept, scroll);
+      }
+    } finally {
+      for (const type of events) window.removeEventListener(type, quiet, true);
+    }
+  }
+
   function addChild(parent, child) {
     perry_ui_widget_add_child(parent, child);
     const stack = uiGet(parent), element = uiGet(child);
     if (stack && element) adopt(stack, element);
+  }
+
+  // Reports which part of `element` can be seen, as `"<from> <to>"` in pixels below its top. The
+  // ancestors clip it too: a list can be taller than the window and scroll with the page.
+  const visibleReports = new WeakMap();
+  function watchVisible(element, send) {
+    let queued = false;
+    const report = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        if (send.pending()) return report();
+        let top = 0, bottom = innerHeight;
+        for (let clip = element.parentElement; clip; clip = clip.parentElement) {
+          if (getComputedStyle(clip).overflowY === "visible") continue;
+          const box = clip.getBoundingClientRect();
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
+        const start = element.getBoundingClientRect().top;
+        send(`${top - start} ${bottom - start}`);
+      });
+    };
+    visibleReports.set(element, report);
+    const sizes = new ResizeObserver(report);
+    sizes.observe(element);
+    sizes.observe(element.parentElement);
+    addEventListener("resize", report);
+    document.addEventListener("scroll", event => { if (event.target.contains(element)) report(); },
+      { capture: true, passive: true });
   }
 
   const appleKeys = /Mac|iP/.test(globalThis.navigator?.platform ?? "");
@@ -582,7 +716,10 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     perry_dom_insert(parent, child, index) {
       const stack = uiGet(parent), element = uiGet(child);
       if (!stack || !element) return;
-      stack.insertBefore(element, children(stack)[Math.max(0, index)] ?? null);
+      // An attached child moves; `index` then counts the children without it.
+      const before = widgetAt(stack, element, index);
+      if (element.parentNode === stack) moveKeepingFocus(stack, element, before);
+      else stack.insertBefore(element, before);
       adopt(stack, element);
     },
     perry_dom_remove(parent, child) {
@@ -625,11 +762,11 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       style.transition = `${property} ${seconds}s ease`;
       requestAnimationFrame(() => style.setProperty(property, target));
     },
-    perry_dom_scroll_into_view(node) {
-      uiGet(node)?.scrollIntoView({ behavior: "smooth" });
-    },
     perry_dom_toast(text, length) {
       showToast(readSlice(text, length));
+    },
+    perry_dom_announce(text, length) {
+      announce(readSlice(text, length));
     },
     perry_dom_on(node, event, listener) {
       const element = node ? uiGet(node) : document;
@@ -787,7 +924,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     },
     // Without JSPI the host refuses to start the program before any import runs.
     perry_dom_clipboard_read: WebAssembly.Suspending
-      ? new WebAssembly.Suspending(readClipboard) : () => -1,
+      ? new WebAssembly.Suspending(() => answer(readClipboard())) : () => -1,
     perry_dom_canvas(node, name, nameLength, text, textLength, args, count) {
       const element = uiGet(node);
       if (!element) return;
@@ -817,7 +954,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       if (element && source) context2d(element).drawImage(source, ...readNumbers(args, count));
     },
     perry_dom_load_image: WebAssembly.Suspending
-      ? new WebAssembly.Suspending((node, url, length) => loadImage(node, readSlice(url, length)))
+      ? new WebAssembly.Suspending((node, url, length) => answer(loadImage(node, readSlice(url, length))))
       : () => 0,
     perry_dom_on_pick(node, listener) {
       const element = uiGet(node);
@@ -840,6 +977,13 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       });
       // A shift-click would otherwise select the text of the rows.
       element.addEventListener("mousedown", event => { if (event.shiftKey) event.preventDefault(); });
+    },
+    perry_dom_on_visible(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const report = visibleReports.get(element);
+      if (report) report();
+      else watchVisible(element, listen(listener, "List"));
     },
     perry_dom_camera(node, action) {
       const video = uiGet(node);

@@ -3,7 +3,7 @@
 //!
 //! On aarch64 Linux with glibc's libgcc_s the status of a raise that found no
 //! handler is the low half of the exception object's address, never
-//! `_URC_END_OF_STACK`, and `js_throw` used to read that as a transport failure
+//! `_URC_END_OF_STACK`, and `js_throw` must not read that as a transport failure
 //! (`perry: FATAL: exception transport failed`) and abort. The bad status is
 //! target-specific, so this test reproduces it anywhere glibc's unwinder is
 //! used: the test executable defines `_Unwind_RaiseException` itself (the

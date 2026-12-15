@@ -53,8 +53,9 @@
 //!
 //! A member the image gives a built-in prototype, constructor or namespace is
 //! never written by the program: replacing, deleting or redefining it, or
-//! relinking the object, is a `TypeError` at the store; adding a member works
-//! and is modelled as before. Every funnel reports WHAT it is about to do
+//! relinking the object, is a `TypeError` at the store; adding a member
+//! is an ordinary add unless the holder is add-locked (`perry-abi/src/lock.rs`), as
+//! `Object.prototype` is. Every funnel reports WHAT it is about to do
 //! ([`Mutation`]); [`note_sealed_write`] decides once, for the sealed
 //! families [`locked_family`] names (the `BuiltinProto` families only; not
 //! namespace holders or constructor statics, `console`, the realm global or a
@@ -389,6 +390,21 @@ pub(crate) unsafe fn runtime_object_unwritten(obj: *const ObjectHeader) -> bool 
         && crate::codegen_abi::is_ordinary_record_word((*obj).parent_class_id)
 }
 
+/// Was `obj` sealed as a runtime object ([`seal_runtime_object`]), written
+/// since or not? Null or unsealed answers false.
+///
+/// # Safety
+/// `obj` is a live `ObjectHeader`, or null.
+pub(crate) unsafe fn runtime_object_sealed(obj: *const ObjectHeader) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    !meta.is_null()
+        && (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0
+        && sealed_family((*meta).flags) == RUNTIME_FAMILY
+}
+
 /// The meta family field of a sealed RUNTIME prototype (one the runtime
 /// builds, such as `%URL.prototype%` or a timer prototype; not a
 /// [`BuiltinProto`]; also the host family `Buffer`'s prototype,
@@ -716,6 +732,21 @@ unsafe fn note_sealed_write(
             throw_locked(family, &violation);
         }
     }
+    // R-INTERP-NS (owner 2026-12-13): the interpreted write of exactly this
+    // holder (`dyn_eval_hooks::interp_writes`) meets the namespace lock;
+    // every other writer's first pre-mutation report records the image key
+    // count the check reads (`note_namespace_image`).
+    if interp_locked_family(family) && !definition && !matches!(mutation, Mutation::Publication) {
+        if crate::dyn_eval_hooks::interp_writes(obj as usize) {
+            if let Some(violation) =
+                locked_violation_as(obj, meta, mutation, Some(LockHolder::Namespace))
+            {
+                throw_interp_locked(family, &violation);
+            }
+        } else {
+            note_namespace_image(obj, meta, mutation);
+        }
+    }
     // The realm families; a host family (`Buffer`) is sealed as a runtime
     // prototype (`seal_built_host_intrinsic`).
     if family < BuiltinProto::REALM_INTRINSICS {
@@ -774,12 +805,27 @@ unsafe fn locked_violation(
     meta: *mut super::ObjectMeta,
     mutation: Mutation<'_>,
 ) -> Option<Violation> {
+    locked_violation_as(
+        obj,
+        meta,
+        mutation,
+        lock_holder(sealed_family((*meta).flags)),
+    )
+}
+
+/// [`locked_violation`] decided by `holder` (`None`: nothing is refused).
+unsafe fn locked_violation_as(
+    obj: *const ObjectHeader,
+    meta: *mut super::ObjectMeta,
+    mutation: Mutation<'_>,
+    holder: Option<LockHolder>,
+) -> Option<Violation> {
     if matches!(mutation, Mutation::Publication) {
         return None;
     }
     let keys = own_keys(obj);
     let image = image_key_count(meta, keys);
-    let Some(holder) = lock_holder(sealed_family((*meta).flags)) else {
+    let Some(holder) = holder else {
         return None;
     };
     // The one decision (`perry_abi::lock::refuses`) with the key's class: an
@@ -863,6 +909,117 @@ unsafe fn locked_violation(
             )
         }
         Mutation::Stamp(_) | Mutation::Restructure | Mutation::Publication => None,
+    }
+}
+
+/// R-INTERP-NS: the object an interpreted write of `target` writes, when it
+/// is protected: a namespace holder (a function's statics bag for a
+/// function), the realm global (`interp_locked_family`), or a built-in node
+/// module namespace (its members live in the override table). 0 otherwise.
+///
+/// # Safety
+/// `target` is a live value.
+pub(crate) unsafe fn interp_protected_holder(target: f64) -> usize {
+    let bits = target.to_bits();
+    if bits & !crate::value::POINTER_MASK != crate::value::POINTER_TAG {
+        return 0;
+    }
+    let addr = (bits & crate::value::POINTER_MASK) as usize;
+    let obj = if crate::closure::is_closure_ptr(addr) {
+        crate::closure::props::bag_of(addr) as usize
+    } else {
+        match crate::value::addr_class::try_read_gc_header(addr) {
+            Some(h) if crate::gc_type_is_object!(h.obj_type) => addr,
+            _ => 0,
+        }
+    };
+    if obj == 0 {
+        return 0;
+    }
+    if (*(obj as *const ObjectHeader)).class_id == crate::object::NATIVE_MODULE_CLASS_ID {
+        return obj;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader));
+    if meta.is_null()
+        || (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC == 0
+        || !interp_locked_family(sealed_family((*meta).flags))
+    {
+        return 0;
+    }
+    obj
+}
+
+/// R-INTERP-NS: the holder the write-acting built-in `closure` writes for
+/// interpreted code (`dyn_eval_hooks::take_interp_callee`: the interpreter
+/// called it directly), or 0.
+#[inline]
+pub(crate) fn interp_target(closure: *const crate::closure::ClosureHeader, target: f64) -> usize {
+    if crate::dyn_eval_hooks::take_interp_callee(closure) {
+        // SAFETY: an argument of a live call.
+        unsafe { interp_protected_holder(target) }
+    } else {
+        0
+    }
+}
+
+/// R-INTERP-NS: `Object.freeze` / `Object.seal` of a protected holder by
+/// interpreted code redefines every image member; the integrity transition
+/// reports no key, so the built-in asks here first (`holder` 0: nothing).
+///
+/// # Safety
+/// `holder` is 0 or what [`interp_protected_holder`] returned for a live
+/// operand.
+pub(crate) unsafe fn interp_refuse_integrity(holder: usize) {
+    if holder == 0 {
+        return;
+    }
+    let obj = holder as *const ObjectHeader;
+    if (*obj).class_id == crate::object::NATIVE_MODULE_CLASS_ID {
+        return;
+    }
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut ObjectHeader));
+    if meta.is_null() {
+        return;
+    }
+    let keys = own_keys(obj);
+    if image_key_count(meta, keys) == 0 {
+        return;
+    }
+    throw_interp_locked(
+        sealed_family((*meta).flags),
+        &Violation::Redefine(key_display(keys, 0)),
+    )
+}
+
+/// R-INTERP-NS's families: the namespace holders and constructor statics
+/// bags (`builtin_namespace::FIRST..GLOBAL_FAMILY`) and the realm global,
+/// except `console` (CWN Q2 2026-12-13).
+#[inline(always)]
+pub(crate) fn interp_locked_family(family: usize) -> bool {
+    use super::builtin_namespace::{CONSOLE_FAMILY, FIRST, GLOBAL_FAMILY};
+    (FIRST..=GLOBAL_FAMILY).contains(&family) && family != CONSOLE_FAMILY
+}
+
+/// A write of a namespace holder or the realm global that is not
+/// interpreted: record the image key count at the first one (the layout is
+/// still the image's), and keep image keys the prefix of the key list when
+/// the program deletes one (compiled code may: the count shrinks with it).
+#[cold]
+unsafe fn note_namespace_image(
+    obj: *const ObjectHeader,
+    meta: *mut super::ObjectMeta,
+    mutation: Mutation<'_>,
+) {
+    use super::meta_flags::{
+        OBJECT_META_IMAGE_KEYS_MASK as MASK, OBJECT_META_IMAGE_KEYS_SHIFT as SHIFT,
+    };
+    let keys = own_keys(obj);
+    let image = image_key_count(meta, keys);
+    if let Mutation::Delete(key) = mutation {
+        if image_position_of_key(keys, image, key).is_some() {
+            // GC_STORE_AUDIT(POINTER_FREE): a scalar count, never a reference.
+            (*meta).flags = ((*meta).flags & !(MASK << SHIFT)) | (u64::from(image) << SHIFT);
+        }
     }
 }
 
@@ -1030,9 +1187,43 @@ fn locked_object_name(family: usize) -> String {
         String::from("%StringIteratorPrototype%")
     } else if family == REGEXP_STRING_ITERATOR_FAMILY {
         String::from("%RegExpStringIteratorPrototype%")
+    } else if family == super::builtin_namespace::GLOBAL_FAMILY {
+        String::from("globalThis")
     } else {
         crate::codegen_abi::BUILTIN_NAMESPACES[family - super::builtin_namespace::FIRST].to_string()
     }
+}
+
+/// R-INTERP-NS: the `TypeError` interpreted code meets when it replaces,
+/// deletes, redefines or relinks a built-in member of a namespace holder or
+/// the realm global.
+#[cold]
+fn throw_interp_locked(family: usize, violation: &Violation) -> ! {
+    throw_interp_violation(&locked_object_name(family), violation)
+}
+
+/// [`throw_interp_locked`] for holder `object` (a name such as `JSON` or a
+/// node module's `util`).
+#[cold]
+pub(crate) fn throw_interp_violation(object: &str, violation: &Violation) -> ! {
+    const WHY: &str = "interpreted code (eval, new Function, vm) does not change built-in \
+                       objects in a compiled program (adding a new member is allowed)";
+    let message = match violation {
+        Violation::Replace(member) => {
+            format!("Cannot replace built-in member {object}{member}: {WHY}")
+        }
+        Violation::Delete(member) => {
+            format!("Cannot delete built-in member {object}{member}: {WHY}")
+        }
+        Violation::Redefine(member) => {
+            format!("Cannot redefine built-in member {object}{member}: {WHY}")
+        }
+        Violation::Relink => format!("Cannot change the prototype of built-in {object}: {WHY}"),
+        Violation::Add(member) => format!("Cannot add member {object}{member}: {WHY}"),
+        Violation::AddIndex => format!("Cannot add an array index to built-in {object}: {WHY}"),
+    };
+    let text = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
+    crate::exception::throw_core(crate::error::CoreError::type_error(text))
 }
 
 /// DEC 250: the `TypeError` a program meets when it writes a built-in member
@@ -1103,7 +1294,6 @@ unsafe fn note_prototype_value_store(
     spill: bool,
     site: &'static str,
 ) {
-    crate::dyn_eval_hooks::note_proto_write();
     if (*meta).flags & super::meta_flags::OBJECT_META_FLAG_SEALED_INTRINSIC != 0 {
         // A value store writes an existing storage slot by construction.
         note_sealed_write(obj, meta.cast_mut(), Mutation::Replace(field_index), site);
@@ -1278,6 +1468,14 @@ fn property_key_is_index(key: f64) -> bool {
 #[cold]
 #[inline(never)]
 #[optimize(size)]
+/// The family-write path of a program write that the lock lets through (DEC 250
+/// refuses an image member today): tests pin what `prototype_unwritten`
+/// reads after it.
+#[cfg(test)]
+pub(crate) fn note_family_write_for_tests(family: BuiltinProto) {
+    note_family_write(family as usize, "test");
+}
+
 fn note_family_write(family: usize, site: &'static str) {
     if super::own_override::in_builtin_definition() {
         return;
@@ -1339,7 +1537,6 @@ fn abort_runtime_bug(message: &str) -> ! {
 #[inline(never)]
 #[optimize(size)]
 fn withdraw_family(family: usize, site: &'static str) {
-    crate::dyn_eval_hooks::note_proto_write();
     let set = |k: usize| -> bool {
         let p = crate::agent_ptrs::intrinsic_proto(k) as *mut ObjectHeader;
         // SAFETY: a live intrinsic of this agent, or the static stand-in

@@ -252,10 +252,8 @@ pub(crate) fn install_builtin_well_known_symbol_value(
 
 /// #10482: install `Object.prototype.__proto__` as a REAL accessor
 /// descriptor — `{ get, set, enumerable: false, configurable: true }`, per
-/// ECMA-262 Annex B §B.3.1 — instead of the purely behavioral special-casing
-/// Perry had before (reads/writes worked through `__proto__` as a magic key
-/// name in several call sites, but nothing on `Object.prototype` reflected
-/// it). `hasOwnProperty`/`Object.hasOwn`/`getOwnPropertyNames`/
+/// ECMA-262 Annex B §B.3.1, not special-casing of `__proto__` as a magic key name.
+/// `hasOwnProperty`/`Object.hasOwn`/`getOwnPropertyNames`/
 /// `getOwnPropertyDescriptor`/`"__proto__" in {}`/`Reflect.ownKeys` all read
 /// `ACCESSOR_DESCRIPTORS`/`PROPERTY_DESCRIPTORS` unconditionally, so a real
 /// entry here is what makes them agree with Node.
@@ -267,9 +265,8 @@ pub(crate) fn install_builtin_well_known_symbol_value(
 /// implements the getter's exact spec shape (ToObject-style wrapper
 /// resolution for primitives, Proxy/Temporal/handle receivers, and a throw
 /// on `null`/`undefined`). The setter delegates to
-/// `proxy::legacy_dunder_proto_set`, the same Annex-B logic `proxy.rs`'s
-/// `ordinary_set_with_receiver` used to inline for this one key (#6828) —
-/// now shared so both call sites can never drift apart. Once this
+/// `proxy::legacy_dunder_proto_set`, the Annex-B logic shared with `proxy.rs`'s
+/// `ordinary_set_with_receiver` (#6828), so both call sites cannot drift apart. Once this
 /// descriptor exists, `own_set_descriptor` finds it and dispatches through
 /// the ordinary accessor-setter path before that inlined special case is
 /// ever reached (see the comment there).
@@ -543,7 +540,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "slice",
-                crate::fn_info!(#[realm(Array.prototype.slice)] export crate::object::global_this::array_error::array_prototype_slice_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.slice)] export crate::object::global_this::array_error::array_prototype_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             install_proto_method_alias(proto_obj, "toString", realm_array_to_string());
@@ -555,44 +552,44 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "toSpliced",
-                crate::fn_info!(#[realm(Array.prototype.toSpliced, spec = {length = 2}, emit = metadata(realm_array_prototype_to_spliced_metadata))] export native_args crate::object::global_this::array_error::array_prototype_to_spliced_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                realm_array_prototype_to_spliced_metadata!(length),
+                crate::fn_info!(#[realm(Array.prototype.toSpliced)] export native_args crate::object::global_this::array_error::array_prototype_to_spliced_thunk, 1; with_name("toSpliced"), with_length(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                2,
             );
             install_proto_method(
                 proto_obj,
                 "entries",
-                crate::fn_info!(#[realm(Array.prototype.entries)] export crate::object::global_this::array_error::array_prototype_entries_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.entries)] export crate::object::global_this::array_error::array_prototype_entries_thunk, 1; with_name("entries"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "keys",
-                crate::fn_info!(#[realm(Array.prototype.keys)] export crate::object::global_this::array_error::array_prototype_keys_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.keys)] export crate::object::global_this::array_error::array_prototype_keys_thunk, 1; with_name("keys"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "toReversed",
-                crate::fn_info!(#[realm(Array.prototype.toReversed)] export crate::object::global_this::array_error::array_prototype_to_reversed_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.toReversed)] export crate::object::global_this::array_error::array_prototype_to_reversed_thunk, 1; with_name("toReversed"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "toSorted",
-                crate::fn_info!(#[realm(Array.prototype.toSorted)] export crate::object::global_this::array_error::array_prototype_to_sorted_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.toSorted)] export crate::object::global_this::array_error::array_prototype_to_sorted_thunk, 1; with_name("toSorted"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "with",
-                crate::fn_info!(#[realm(Array.prototype.with)] export crate::object::global_this::array_error::array_prototype_with_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.with)] export crate::object::global_this::array_error::array_prototype_with_thunk, 2; with_name("with"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             }
             install_proto_method(
                 proto_obj,
                 "flat",
-                crate::fn_info!(#[realm(Array.prototype.flat)] export crate::object::global_this::array_error::array_prototype_flat_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.flat)] export crate::object::global_this::array_error::array_prototype_flat_thunk, 1; with_name("flat"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             // Generic mutators get REAL thunks (vs the noop above) so a borrowed
@@ -616,38 +613,38 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "pop",
-                crate::fn_info!(#[realm(Array.prototype.pop)] export crate::object::global_this::array_error::array_prototype_pop_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | perry_abi::FN_RESOLVES_ARRAY_THIS)),
+                crate::fn_info!(#[realm(Array.prototype.pop)] export crate::object::global_this::array_error::array_prototype_pop_thunk, 1; with_name("pop"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | perry_abi::FN_RESOLVES_ARRAY_THIS)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "shift",
-                crate::fn_info!(#[realm(Array.prototype.shift)] export crate::object::global_this::array_error::array_prototype_shift_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.shift)] export crate::object::global_this::array_error::array_prototype_shift_thunk, 1; with_name("shift"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "reverse",
-                crate::fn_info!(#[realm(Array.prototype.reverse, effects = { reads(this); stores(elems(this) -> elems(this)); returns(this) })] export crate::object::global_this::array_error::array_prototype_reverse_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.reverse, effects = { reads(this); stores(elems(this) -> elems(this)); returns(this) })] export crate::object::global_this::array_error::array_prototype_reverse_thunk, 1; with_name("reverse"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method_rest_with_length(
                 proto_obj,
                 "push",
-                crate::fn_info!(#[realm(Array.prototype.push, effects = { reads(this); stores(rest(0) -> elems(this)); returns(prim(num)) })] export native_args crate::object::global_this::array_error::array_prototype_push_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | perry_abi::FN_RESOLVES_ARRAY_THIS)),
+                crate::fn_info!(#[realm(Array.prototype.push, effects = { reads(this); stores(rest(0) -> elems(this)); returns(prim(num)) })] export native_args crate::object::global_this::array_error::array_prototype_push_thunk, 1; with_name("push"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR | perry_abi::FN_RESOLVES_ARRAY_THIS)),
                 1,
             );
             install_proto_method_rest_with_length(
                 proto_obj,
                 "unshift",
-                crate::fn_info!(#[realm(Array.prototype.unshift)] export native_args crate::object::global_this::array_error::array_prototype_unshift_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.unshift)] export native_args crate::object::global_this::array_error::array_prototype_unshift_thunk, 1; with_name("unshift"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method_rest_with_length(
                 proto_obj,
                 "splice",
-                crate::fn_info!(#[realm(Array.prototype.splice, spec = {length = 2}, emit = metadata(realm_array_prototype_splice_metadata))] export native_args crate::object::global_this::array_error::array_prototype_splice_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                realm_array_prototype_splice_metadata!(length),
+                crate::fn_info!(#[realm(Array.prototype.splice)] export native_args crate::object::global_this::array_error::array_prototype_splice_thunk, 1; with_name("splice"), with_length(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                2,
             );
             // #6908: `fill` / `copyWithin` get real thunks too — a Proxy
             // receiver resolves them through `Get(proxy, name)` to the
@@ -656,14 +653,14 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method_rest_with_length(
                 proto_obj,
                 "fill",
-                crate::fn_info!(#[realm(Array.prototype.fill, effects = { reads(this); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(arg(0) -> elems(this)); returns(this) })] export native_args crate::object::global_this::array_error::array_prototype_fill_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.fill, effects = { reads(this); coerce(arg(1), ToPrimitive); coerce(arg(2), ToPrimitive); stores(arg(0) -> elems(this)); returns(this) })] export native_args crate::object::global_this::array_error::array_prototype_fill_thunk, 1; with_name("fill"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method_rest_with_length(
                 proto_obj,
                 "copyWithin",
-                crate::fn_info!(#[realm(Array.prototype.copyWithin, spec = {length = 2}, emit = metadata(realm_array_prototype_copywithin_metadata))] export native_args crate::object::global_this::array_error::array_prototype_copy_within_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
-                realm_array_prototype_copywithin_metadata!(length),
+                crate::fn_info!(#[realm(Array.prototype.copyWithin)] export native_args crate::object::global_this::array_error::array_prototype_copy_within_thunk, 1; with_name("copyWithin"), with_length(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                2,
             );
             // `sort` / `concat` get real thunks too: a borrowed
             // `obj.sort = Array.prototype.sort; obj.sort()` must run the
@@ -673,7 +670,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "sort",
-                crate::fn_info!(#[realm(Array.prototype.sort, effects = { reads(this); coerce(elems(this), ToPrimitive); calls(arg(0), this = prim(undefined), args = [elems(this), elems(this)]); coerce(returned(0), ToPrimitive); stores(elems(this) -> elems(this)); returns(this) })] export crate::object::global_this::array_error::array_prototype_sort_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.sort, effects = { reads(this); coerce(elems(this), ToPrimitive); calls(arg(0), this = prim(undefined), args = [elems(this), elems(this)]); coerce(returned(0), ToPrimitive); stores(elems(this) -> elems(this)); returns(this) })] export crate::object::global_this::array_error::array_prototype_sort_thunk, 1; with_name("sort"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             // Iteration / search methods: real generic-engine thunks (rest
@@ -761,19 +758,19 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "at",
-                crate::fn_info!(#[realm(Array.prototype.at)] export crate::object::global_this::array_error::array_proto_at_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.at)] export crate::object::global_this::array_error::array_proto_at_thunk, 1; with_name("at"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "join",
-                crate::fn_info!(#[realm(Array.prototype.join, effects = { reads(this); coerce(elems(this), ToPrimitive); coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str)) })] export crate::object::global_this::array_error::array_proto_join_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.join, effects = { reads(this); coerce(elems(this), ToPrimitive); coerce(arg(0), ToPrimitive); stores(fresh); returns(prim(str)) })] export crate::object::global_this::array_error::array_proto_join_thunk, 1; with_name("join"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method_rest_with_length(
                 proto_obj,
                 "concat",
-                crate::fn_info!(#[realm(Array.prototype.concat)] export native_args crate::object::global_this::array_error::array_prototype_concat_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Array.prototype.concat)] export native_args crate::object::global_this::array_error::array_prototype_concat_thunk, 1; with_name("concat"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
         }
@@ -786,7 +783,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "slice",
-                crate::fn_info!(#[realm(ArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::array_buffer_slice_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(ArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::array_buffer_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("ArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
@@ -795,7 +792,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "resize",
-                crate::fn_info!(#[realm(ArrayBuffer.prototype.resize)] export crate::object::global_this::typed_array::array_buffer_resize_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(ArrayBuffer.prototype.resize)] export crate::object::global_this::typed_array::array_buffer_resize_thunk, 1; with_name("resize"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             // The transfer thunks take the optional `newLength` (call arity 1);
@@ -829,7 +826,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "slice",
-                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::shared_array_buffer_slice_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.slice)] export crate::object::global_this::typed_array::shared_array_buffer_slice_thunk, 2; with_name("slice"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             install_buffer_proto_getter(proto_obj, "maxByteLength", crate::fn_info!(#[realm("SharedArrayBuffer.prototype.maxByteLength.<get>", provider = intrinsic_closure, effects = { returns(prim(num)) })] export crate::object::global_this::typed_array::shared_array_buffer_max_byte_length_getter_thunk, 0; with_name("get maxByteLength"), with_declared(0), with_flags(crate::closure::FN_NON_CONSTRUCTOR)));
@@ -837,7 +834,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "grow",
-                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.grow)] export crate::object::global_this::typed_array::shared_array_buffer_grow_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(SharedArrayBuffer.prototype.grow)] export crate::object::global_this::typed_array::shared_array_buffer_grow_thunk, 1; with_name("grow"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             set_intrinsic_to_string_tag(proto_obj, "SharedArrayBuffer");
@@ -855,37 +852,37 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(#[realm(Object.prototype.toString)] export crate::object::global_this::array_error::object_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Object.prototype.toString)] export crate::object::global_this::array_error::object_prototype_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "isPrototypeOf",
-                crate::fn_info!(#[realm(Object.prototype.isPrototypeOf)] export crate::object::global_this::array_error::object_prototype_is_prototype_of_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Object.prototype.isPrototypeOf)] export crate::object::global_this::array_error::object_prototype_is_prototype_of_thunk, 1; with_name("isPrototypeOf"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "hasOwnProperty",
-                crate::fn_info!(#[realm(Object.prototype.hasOwnProperty, effects = { coerce(arg(0), ToPrimitive); returns(prim(bool)) })] export crate::object::global_this::array_error::object_prototype_has_own_property_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Object.prototype.hasOwnProperty, effects = { coerce(arg(0), ToPrimitive); returns(prim(bool)) })] export crate::object::global_this::array_error::object_prototype_has_own_property_thunk, 1; with_name("hasOwnProperty"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "propertyIsEnumerable",
-                crate::fn_info!(#[realm(Object.prototype.propertyIsEnumerable)] export crate::object::global_this::array_error::object_prototype_property_is_enumerable_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Object.prototype.propertyIsEnumerable)] export crate::object::global_this::array_error::object_prototype_property_is_enumerable_thunk, 1; with_name("propertyIsEnumerable"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "toLocaleString",
-                crate::fn_info!(#[realm(Object.prototype.toLocaleString)] export crate::object::global_this::array_error::object_prototype_to_locale_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Object.prototype.toLocaleString)] export crate::object::global_this::array_error::object_prototype_to_locale_string_thunk, 0; with_name("toLocaleString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(#[realm(Object.prototype.valueOf, effects = { returns(this) })] export crate::object::global_this::array_error::object_prototype_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Object.prototype.valueOf, effects = { returns(this) })] export crate::object::global_this::array_error::object_prototype_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             // Annex B §B.2.2: own methods of `%Object.prototype%`, as its
@@ -921,13 +918,13 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "apply",
-                crate::fn_info!(#[realm(Function.prototype.apply)] export crate::object::global_this::array_error::function_prototype_apply_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Function.prototype.apply)] export crate::object::global_this::array_error::function_prototype_apply_thunk, 2; with_name("apply"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             install_proto_method_rest(
                 proto_obj,
                 "bind",
-                crate::fn_info!(#[realm(Function.prototype.bind, effects = { reads(field(this, length), field(this, name)); stores(fresh); returns(bound) })] export native_args crate::object::global_this::array_error::function_prototype_bind_thunk, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Function.prototype.bind, effects = { reads(field(this, length), field(this, name)); stores(fresh); returns(bound) })] export native_args crate::object::global_this::array_error::function_prototype_bind_thunk, 1; with_name("bind"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             // #4101: dedicated toString thunk (source reconstruction + brand
@@ -935,13 +932,13 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(#[realm(Function.prototype.toString)] export crate::object::global_this::array_error::function_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Function.prototype.toString)] export crate::object::global_this::array_error::function_prototype_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method_rest(
                 proto_obj,
                 "call",
-                crate::fn_info!(#[realm(Function.prototype.call)] export native_args crate::object::global_this::array_error::js_function_prototype_call_body, 1; with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Function.prototype.call)] export native_args crate::object::global_this::array_error::js_function_prototype_call_body, 1; with_name("call"), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             // `valueOf` and `toLocaleString` are inherited from
@@ -962,13 +959,13 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(#[realm(String.prototype.toString, effects = { returns(prim(str)) })] export crate::object::primitive_proto_thunks::string_proto_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(String.prototype.toString, effects = { returns(prim(str)) })] export crate::object::primitive_proto_thunks::string_proto_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(#[realm(String.prototype.valueOf, effects = { returns(prim(str)) })] export crate::object::primitive_proto_thunks::string_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(String.prototype.valueOf, effects = { returns(prim(str)) })] export crate::object::primitive_proto_thunks::string_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
         }
@@ -988,13 +985,13 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(primitive_proto_thunks::number_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::number_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "toLocaleString",
-                crate::fn_info!(primitive_proto_thunks::number_proto_to_locale_string_thunk, 1; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::number_proto_to_locale_string_thunk, 1; with_name("toLocaleString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
         }
@@ -1003,33 +1000,30 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(primitive_proto_thunks::boolean_proto_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::boolean_proto_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(primitive_proto_thunks::boolean_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::boolean_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
         }
         "Symbol" => {
-            // #4100: Symbol.prototype previously had no own methods, so
-            // reflective `Symbol.prototype.toString.call(sym)` resolved to
-            // `Object.prototype.toString` (`"[object Symbol]"`) and an
-            // incompatible receiver returned `"[object Object]"` instead of
-            // throwing. Install brand-checking thunks that re-dispatch to the
-            // canonical symbol logic (`"Symbol(x)"`).
+            // #4100: reflective `Symbol.prototype.toString.call(sym)` must not resolve to
+            // `Object.prototype.toString`, and an incompatible receiver must throw. Install
+            // brand-checking thunks that re-dispatch to the canonical symbol logic (`"Symbol(x)"`).
             install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(primitive_proto_thunks::symbol_proto_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::symbol_proto_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             install_proto_method(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(primitive_proto_thunks::symbol_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::symbol_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
         }
@@ -1040,7 +1034,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             let to_string = install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(primitive_proto_thunks::bigint_proto_to_string_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::bigint_proto_to_string_thunk, 1; with_name("toString"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             super::super::native_module::set_builtin_closure_length(
@@ -1050,7 +1044,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "valueOf",
-                crate::fn_info!(primitive_proto_thunks::bigint_proto_value_of_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(primitive_proto_thunks::bigint_proto_value_of_thunk, 0; with_name("valueOf"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
         }
@@ -1120,7 +1114,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "toString",
-                crate::fn_info!(#[realm(Date.prototype.toString)] export crate::object::global_this::array_error::date_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Date.prototype.toString)] export crate::object::global_this::array_error::date_prototype_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             // `Date.prototype[Symbol.toPrimitive]` — a generic `OrdinaryToPrimitive`
@@ -1163,19 +1157,19 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto_obj,
                 "catch",
-                crate::fn_info!(#[realm(Promise.prototype.catch)] export crate::promise::then::promise_prototype_catch_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Promise.prototype.catch)] export crate::promise::then::promise_prototype_catch_thunk, 1; with_name("catch"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "finally",
-                crate::fn_info!(#[realm(Promise.prototype.finally)] export crate::promise::then::promise_prototype_finally_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Promise.prototype.finally)] export crate::promise::then::promise_prototype_finally_thunk, 1; with_name("finally"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "then",
-                crate::fn_info!(#[realm(Promise.prototype.then)] export crate::promise::then::promise_prototype_then_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(Promise.prototype.then)] export crate::promise::then::promise_prototype_then_thunk, 2; with_name("then"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             set_intrinsic_to_string_tag(proto_obj, "Promise");
@@ -1283,10 +1277,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
         // *only* on the shared `%TypedArray%.prototype` (#2145, in
         // `ensure_typed_array_intrinsic`) — reached via
         // `Object.getPrototypeOf(Int8Array.prototype) ===
-        // %TypedArray%.prototype`. Pre-#2145 they were also stamped on
-        // each per-kind proto because `getPrototypeOf(per_kind)`
-        // returned identity; now that it walks to the intrinsic, they
-        // belong on the parent (matches Node's
+        // %TypedArray%.prototype`, so they belong on the parent (matches Node's
         // `getOwnPropertyDescriptor(Int8Array.prototype, "length")` =
         // `undefined`).
         "Int8Array" | "Uint8Array" | "Uint8ClampedArray" | "Int16Array" | "Uint16Array"
@@ -1342,7 +1333,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto(),
                 "toString",
-                crate::fn_info!(#[realm(realm_decl! { URL.prototype.toJSON; URL.prototype.toString; })] export crate::object::global_this::proto_methods::url_prototype_href_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(realm_decl! { URL.prototype.toJSON; URL.prototype.toString; })] export crate::object::global_this::proto_methods::url_prototype_href_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             web_method_enumerable(proto(), "toString");
@@ -1353,7 +1344,7 @@ pub(crate) fn populate_native_array_methods(holder: *mut ObjectHeader) {
             install_proto_method(
                 proto(),
                 "toJSON",
-                crate::fn_info!(url_prototype_href_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(url_prototype_href_thunk, 0; with_name("toJSON"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 0,
             );
             web_method_enumerable(proto(), "toJSON");
@@ -1574,13 +1565,13 @@ pub(super) fn web_url_proto_methods(builtin_name: &str, proto_obj: *mut ObjectHe
             install_proto_method_rest(
                 proto_obj,
                 "exec",
-                crate::fn_info!(#[realm(URLPattern.prototype.exec)] export crate::object::global_this::install_static::url_pattern_exec_thunk, 2; with_rest(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(URLPattern.prototype.exec)] export crate::object::global_this::install_static::url_pattern_exec_thunk, 2; with_name("exec"), with_rest(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method_rest(
                 proto_obj,
                 "test",
-                crate::fn_info!(#[realm(URLPattern.prototype.test)] export crate::object::global_this::install_static::url_pattern_test_thunk, 2; with_rest(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(URLPattern.prototype.test)] export crate::object::global_this::install_static::url_pattern_test_thunk, 2; with_name("test"), with_rest(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             for name in [
@@ -1616,13 +1607,13 @@ pub(super) fn web_text_proto_methods(builtin_name: &str, proto_obj: *mut ObjectH
             install_proto_method(
                 proto_obj,
                 "encode",
-                crate::fn_info!(#[realm(TextEncoder.prototype.encode)] export crate::text::text_encoder_encode_thunk, 1; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(TextEncoder.prototype.encode)] export crate::text::text_encoder_encode_thunk, 1; with_name("encode"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 1,
             );
             install_proto_method(
                 proto_obj,
                 "encodeInto",
-                crate::fn_info!(#[realm(TextEncoder.prototype.encodeInto)] export crate::text::text_encoder_encode_into_thunk, 2; with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+                crate::fn_info!(#[realm(TextEncoder.prototype.encodeInto)] export crate::text::text_encoder_encode_into_thunk, 2; with_name("encodeInto"), with_declared(2), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
                 2,
             );
             install_web_getter_accessor(
@@ -1651,7 +1642,7 @@ pub(super) fn web_text_proto_methods(builtin_name: &str, proto_obj: *mut ObjectH
                     ),
                     None => install_web_getter_accessor(proto_obj, name, info),
                 };
-            let decode = crate::fn_info!(#[realm(TextDecoder.prototype.decode)] export crate::text::text_decoder_decode_thunk, 2; with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR));
+            let decode = crate::fn_info!(#[realm(TextDecoder.prototype.decode)] export crate::text::text_decoder_decode_thunk, 2; with_name("decode"), with_declared(1), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR));
             match fill {
                 Some(f) => {
                     crate::object::decl_fill_members::method(f, tp::DECODE, "decode", decode, 1);
@@ -2013,7 +2004,7 @@ pub(crate) fn realm_array_to_string() -> f64 {
     }
     let closure = super::install_static::create_builtin_method(
         "toString",
-        crate::fn_info!(#[realm(Array.prototype.toString)] export crate::object::global_this::array_error::array_prototype_to_string_thunk, 0; with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
+        crate::fn_info!(#[realm(Array.prototype.toString)] export crate::object::global_this::array_error::array_prototype_to_string_thunk, 0; with_name("toString"), with_declared(0), with_flags(crate::closure::FN_BUILTIN | crate::closure::FN_NON_CONSTRUCTOR)),
         0,
     );
     crate::array::note_realm_array_to_string(closure as usize);

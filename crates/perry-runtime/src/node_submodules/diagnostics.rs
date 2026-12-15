@@ -273,17 +273,16 @@ pub fn diagnostics_channel_process_pending() -> i32 {
 
 // Known follow-ups for the thread-local state below:
 //
-// * #1309 — channels used to be pinned for the process lifetime. A soft
-//   cap now evicts the oldest *inactive* channels (no subscribers, no
+// * #1309 — a soft cap evicts the oldest *inactive* channels (no subscribers, no
 //   stores) once the map crosses `DIAG_CHANNEL_SOFT_CAP`, so a long-running
 //   service that mints per-request channel names stays bounded (see
 //   `evict_inactive_diag_channels_if_needed`). Full weak-collection (drop a
 //   channel the moment no user reference and no subscriber remain) still
 //   needs a GC post-sweep hook or a weak-ref primitive.
 //
-// * #1310 — the JS-owning maps remain `thread_local!`, but worker publishes
-//   now enqueue arena-independent payloads for the main/event-loop thread
-//   when a process-global subscriber count exists for a string channel.
+// * #1310 — the JS-owning maps are `thread_local!`, but worker publishes
+//   enqueue arena-independent payloads for the main/event-loop thread
+//   when a string channel has more subscribers process-wide than on this thread.
 pub(crate) enum UncaughtError {
     Caught(crate::exception::Caught),
     Core(crate::error::CoreError),
@@ -559,12 +558,6 @@ pub fn register_error_code_pub(message_ptr: *const StringHeader, code: &'static 
         diagnostics.code = Some(code);
         diagnostics.node_internal = code.starts_with("ERR_");
     });
-}
-
-/// Register `code` for an error Node raises from its C++ layer: a plain error
-/// that carries the code but prints no `[CODE]` header.
-pub fn register_native_layer_error_code(message_ptr: *const StringHeader, code: &'static str) {
-    with_pending_error_diagnostics(message_ptr, |diagnostics| diagnostics.code = Some(code));
 }
 
 /// The Error's own `code` when it is one of Node's internal errors: the code
@@ -991,6 +984,11 @@ pub(crate) fn remove_subscriber(id: i64, subscriber: f64) -> bool {
     removed
 }
 
+// R-HELD (ii): the one loop over the subscribers pool; a realm body that
+// reaches it declares a call of the pool (`perry-gc-effects held`).
+crate::realm_decl! { dispatch = { pool("node:diagnostics_channel:subscribers") } }
+/// Calls the subscribers of channel `id` with `data` and the channel name.
+#[inline(never)]
 pub(crate) fn publish_channel_local(id: i64, data: f64) {
     // Fast path: no subscribers means publish is a no-op. Avoid the
     // Vec clone entirely. `console.*` hits this path on every call when
@@ -1299,11 +1297,11 @@ pub(crate) extern "C" fn store_chain_thunk(
 /// rest closure (fixed_arity 0) so the dispatcher bundles the FULL argument
 /// list — `context`, `callback`, `thisArg`, and every trailing `...args` — into
 /// a single JS array, regardless of how many arguments the caller passed
-/// (#3082). The fixed five-argument `cast5` entrypoint used previously capped
-/// the forwarded callback arguments at two.
+/// (#3082). A fixed five-argument `cast5` entrypoint would cap the forwarded callback
+/// arguments at two.
 pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
-        crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { open } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
+        crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(0), prim(str)]); escapes(arg(0)); calls(arg(1), this = arg(2), args = [rest(3)]); returns(returned(1)) } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
         1,
     );
     crate::closure::closure_set_capture_word(c, 0, id);
@@ -1314,8 +1312,8 @@ pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
 /// synthetic-arguments closure so the FULL argument list — `fn`, `position`,
 /// `context`, `thisArg`, and every trailing `...args` — is bundled into one JS
 /// array, letting `traceCallback` honor `position` and forward all surrounding
-/// arguments (#3086). The fixed seven-argument `cast7` entrypoint used
-/// previously ignored `position` and dropped extra arguments.
+/// arguments (#3086). A fixed seven-argument `cast7` entrypoint would ignore `position`
+/// and drop extra arguments.
 pub(crate) fn trace_callback_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(diagnostics_trace::diag_trace_callback_info(), 1);
     crate::closure::closure_set_capture_word(c, 0, id);
@@ -1337,7 +1335,7 @@ unsafe fn build_arg_array(values: &[f64]) -> f64 {
 
 /// Decode a NaN-boxed JS array value into a `Vec<f64>` of its elements.
 /// Returns an empty vec for null/non-array inputs.
-fn unbox_arg_array(arr_value: f64) -> Vec<f64> {
+pub(crate) fn unbox_arg_array(arr_value: f64) -> Vec<f64> {
     let arr = js_nanbox_get_pointer(arr_value) as *const crate::array::ArrayHeader;
     if arr.is_null() {
         return Vec::new();
@@ -1569,7 +1567,7 @@ pub(crate) extern "C" fn thunk_diag_tracing_channel(
 // One singleton no-op closure shared by every "function" field on the
 // tracingChannel / channel stubs. Kept alive for the process's lifetime
 // via the same GC root scanner that protects the other submodule
-// singletons (see `scan_node_submodule_singleton_roots`).
+// singletons (see `scan_node_submodule_singleton_roots_mut`).
 thread_local! {
     pub(crate) static DIAG_NOOP_CLOSURE: RefCell<Option<*mut ClosureHeader>> = const { RefCell::new(None) };
 }

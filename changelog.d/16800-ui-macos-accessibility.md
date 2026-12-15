@@ -1,0 +1,1 @@
+`perry/ui` gains `widgetSetAccessibilityRole`, `widgetSetAccessibilityValue`, `widgetSetAccessibilityHint`, `widgetSetAccessibilityHidden`, `widgetSetAccessibilityIdentifier` and `accessibilityAnnounce`, implemented on macOS through `NSAccessibility` and on `--target web-runtime` through ARIA attributes and a live region; the other native backends accept the calls and do nothing.

@@ -173,10 +173,8 @@ unsafe fn assert_names_the_literal(
     );
 }
 
-/// A live `Timeout` handle. #340/#341: this is an ORDINARY OBJECT now, not a
-/// registry id, so the assertion that keeps the tests below from going vacuous
-/// changed with it — it used to be `is_known_timer_id(id)` (the gate on the
-/// arms under test); it is now "this really is a timer handle, and the timer it
+/// A live `Timeout` handle, an ordinary object. The assertion that keeps the tests below
+/// from going vacuous is "this really is a timer handle, and the timer it
 /// names is live". Both halves matter: the first says the read has a branded
 /// receiver to resolve, the second that the family's own registry agrees.
 fn live_timer() -> i64 {

@@ -496,8 +496,7 @@ pub(crate) fn clone_with_transfers(value: f64, transfer: &[usize]) -> f64 {
 
 /// queueMicrotask(callback) — schedule a closure on the microtask queue.
 /// The closure runs during the next `js_promise_run_microtasks()` drain,
-/// AFTER the current synchronous code completes. Previously this called
-/// the closure immediately, which broke the JS spec ordering:
+/// AFTER the current synchronous code completes, as the JS spec orders it:
 ///   queueMicrotask(() => log("micro"));
 ///   log("sync");
 /// should print "sync" then "micro", not "micro" then "sync".

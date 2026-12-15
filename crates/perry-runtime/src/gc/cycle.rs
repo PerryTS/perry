@@ -648,6 +648,8 @@ pub(super) struct GcCycleState {
     reclaim_state: Option<ReclaimCycleState>,
     sweep: Option<SweepTraceStats>,
     freed_bytes: u64,
+    /// GCCOUNT1: what the `[gc-log]` line reports beyond pause and bytes freed.
+    counts: super::telemetry::CollectionCounts,
     outcome: Option<GcCollectOutcome>,
     /// GCCONC slice 3: a step returned to its caller while the snapshot was
     /// open, so the mutator may have allocated receivers the trace never
@@ -759,6 +761,7 @@ impl GcCycleState {
             reclaim_state: None,
             sweep: None,
             freed_bytes: 0,
+            counts: Default::default(),
             outcome: None,
             mutator_window_after_snapshot: false,
             sweep_birth_window: None,
@@ -826,6 +829,7 @@ impl GcCycleState {
             reclaim_state: None,
             sweep: None,
             freed_bytes: 0,
+            counts: Default::default(),
             outcome: None,
             mutator_window_after_snapshot: false,
             sweep_birth_window: None,
@@ -1273,6 +1277,12 @@ impl GcCycleState {
             self.live_old_to_young_sticky.as_mut(),
             &mut self.ephemerons,
         ) {
+            // GCCOUNT1: the drain advances its cursor once per object it
+            // traces, so the final cursor is the marked-object count.
+            self.counts.marked_objects = self
+                .counts
+                .marked_objects
+                .saturating_add(trace_worklist.cursor as u64);
             self.trace_worklist = None;
             self.phase = GcCyclePhase::BlockPersistence;
             // `PERRY_GC_CENSUS` pass 1: reachability is complete for a
@@ -1317,17 +1327,15 @@ impl GcCycleState {
     /// requested and cannot run: a `Scan` decision on a target with no stack
     /// walk (wasm32, `roots::conservative_scan_is_effective`). Where the scan
     /// ran, it pinned those objects itself; where none was requested, there are
-    /// none. Native never runs the pass (its scan is effective), as before.
+    /// none. Native never runs the pass (its scan is effective).
     ///
-    /// This used to also run whenever a shadow frame was live, which on wasm is
-    /// the whole program (the event loop runs inside the generated main's
-    /// frame), so every precise safepoint and pump-boundary cycle force-marked
-    /// its recent window. The pass pushes each resurrected object onto the trace
-    /// worklist, so it also retains everything reachable FROM the dead objects
-    /// (#9628: 13,364 objects force-marked by one `gc()`, none reachable).
+    /// The pass does not run merely because a shadow frame is live: on wasm that is the whole
+    /// program (the event loop runs inside the generated main's frame), so every precise
+    /// safepoint and pump-boundary cycle would force-mark its recent window. The pass pushes
+    /// each resurrected object onto the trace worklist, so it also retains everything reachable
+    /// FROM the dead objects.
     ///
-    /// `PERRY_GC_BLOCK_PERSIST_ALWAYS=1` restores the pre-#9628 behaviour for
-    /// bisection.
+    /// `PERRY_GC_BLOCK_PERSIST_ALWAYS=1` runs the pass on every cycle, for bisection.
     fn block_persistence_is_redundant(&self) -> bool {
         if block_persist_always_enabled() {
             return false;
@@ -1384,6 +1392,11 @@ impl GcCycleState {
                 .expect("block-persist state exists")
                 .stats()
         };
+        // GCCOUNT1: objects block persistence force-marked.
+        self.counts.marked_objects = self
+            .counts
+            .marked_objects
+            .saturating_add(block_persist.marked_objects as u64);
         if DIAGNOSTICS {
             trace_phase_record(&mut self.trace, "block_persistence", phase_start)
         };
@@ -1524,6 +1537,9 @@ impl GcCycleState {
         self.sweep_birth_window = Some(sweep_state.birth_window());
         let sweep = sweep_state.stats();
         self.freed_bytes = sweep.freed_bytes;
+        self.counts.marked_bytes = sweep.arena_live_bytes;
+        self.counts.dead_objects = sweep.dead_objects;
+        self.counts.dead_block_bytes = sweep.dead_block_bytes;
 
         if let Some(minor) = self.minor.as_mut() {
             minor.evacuation.retained_forwarded_stub_objects =
@@ -1849,6 +1865,7 @@ impl GcCycleState {
             self.trigger_kind,
             self.freed_bytes,
             elapsed_us,
+            &self.counts,
         );
 
         if let Some(minor) = self.minor.as_ref() {

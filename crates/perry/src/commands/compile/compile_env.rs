@@ -175,6 +175,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_NOT_INSTANCE",
     "PERRY_FACTS_NUMBER_BIRTHS",
     "PERRY_FACTS_NUMBER_LOCALS",
+    "PERRY_FACTS_OBS_ALL",
     "PERRY_FACTS_OBS_BIRTH",
     "PERRY_FACTS_OPTIMISTIC_JSON_KEY",
     "PERRY_FACTS_ORDER",
@@ -209,6 +210,7 @@ pub(super) const COMPILE_ENV_VARS: &[&str] = &[
     "PERRY_FACTS_STRRX",
     "PERRY_FACTS_SUPPRESS_BIRTH",
     "PERRY_FACTS_SYMCHAIN",
+    "PERRY_FACTS_SYMDEF",
     "PERRY_FACTS_TA_ELEMENTS",
     "PERRY_FACTS_THROWEXT",
     "PERRY_FACTS_TOPCALLEE",
@@ -624,6 +626,10 @@ const COMPILE_ENV_EXCLUSIONS: &[(&str, &str)] = &[
     (
         "PERRY_DEFOREST_DEBUG",
         "Prints lowering diagnostics; no emitted instructions depend on the report.",
+    ),
+    (
+        "PERRY_DEV_STATE",
+        "Read by the compiled program at run time to restore State values; the compiler never reads it.",
     ),
     (
         "PERRY_DEV_VERBOSE",

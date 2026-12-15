@@ -277,11 +277,9 @@ pub(crate) fn register_native_from_new_and_calls(
 ///
 /// This is the single source of truth for BOTH binding forms:
 /// `const x = new C(...)` (above) and `x = new C(...)` (`lower::expr_assign`).
-/// They used to carry separate copies, and the assignment copy lacked the
-/// exclusions below — so `let u; u = new URL(s)` with `import { URL } from
-/// "url"` tagged `u` as a `url` native instance, and every `u.hostname` then
-/// lowered to a receiver-bound `NativeMethodCall` that returned `undefined`
-/// on the plain heap URL object (#11322, mongodb 7.0.0's `HostAddress`).
+/// A second copy without the exclusions below would tag `let u; u = new URL(s)` as a
+/// `url` native instance, and every `u.hostname` would lower to a receiver-bound
+/// `NativeMethodCall` that returns `undefined` on the plain heap URL object (#11322).
 pub(crate) fn native_instance_for_new(
     ctx: &LoweringContext,
     new_expr: &ast::NewExpr,

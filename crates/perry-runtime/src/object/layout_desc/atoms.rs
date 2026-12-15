@@ -98,6 +98,8 @@ pub(crate) unsafe fn atom_bytes<'a>(atom: *const StaticAtom) -> Option<&'a [u8]>
 /// `(bytes, hash, mask bit, slot)`. Codegen marks a coloured string atom with
 /// `_pad[0] = 1` and `index = bit | slot << 8` (`perry-codegen`
 /// `layout_desc::atom`); the entry module emits one for every coloured key.
+/// R-COLOUR-CONST: off the startup path when the driver emitted the colouring
+/// (`layout_probe::seed_colours`); read without one, and in verify mode.
 pub(crate) fn coloured_atoms() -> Vec<(&'static [u8], u64, u32, u32, *const StringHeader)> {
     let mut out = Vec::new();
     unsafe {

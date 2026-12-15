@@ -5,9 +5,8 @@
 use super::*;
 
 pub(in crate::gc) fn gc_old_reclaim_debt_bytes(old_in_use: usize, baseline: usize) -> u64 {
-    // #10928: one trigger, shared with `old_reclaim_pressure_due` -- the
-    // absolute first-crossing arm it used to mirror no longer exists, and a
-    // debt computed against a trigger the predicate does not use is exactly
+    // #10928: one trigger, shared with `old_reclaim_pressure_due`: a debt computed
+    // against a trigger the predicate does not use is exactly
     // the #7024 two-predicates-collapse the shared helper exists to prevent.
     let trigger = baseline.saturating_add(super::old_reclaim::old_reclaim_open_bytes(baseline));
     old_in_use.saturating_sub(trigger) as u64

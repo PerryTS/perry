@@ -9,11 +9,9 @@ use super::*;
 /// `dispatch_bound_method` (closure.rs), which calls `js_native_call_method`
 /// — that resolves the method through the actual holder chain.
 ///
-/// Issue #446: previously a class method reference (`let f = obj.method`,
-/// `typeof obj.method`, `arr.map(obj.method)`) silently lowered to the
-/// generic property-bag lookup, which doesn't store prototype methods —
-/// every such read returned `undefined`, so `typeof obj.method === "undefined"`
-/// and a captured method ran no body when invoked.
+/// Issue #446: a class method reference (`let f = obj.method`, `typeof obj.method`,
+/// `arr.map(obj.method)`) must not lower to the generic property-bag lookup, which doesn't
+/// store prototype methods: the read would return `undefined`.
 ///
 /// Method-name pointer is expected to be stable for the closure's lifetime;
 /// codegen emits it from the per-module `.str.N.bytes` rodata global.

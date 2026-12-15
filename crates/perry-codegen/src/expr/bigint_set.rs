@@ -15,9 +15,12 @@ use crate::type_analysis::{
 };
 use crate::types::{DOUBLE, F32, I1, I32, I64, PTR};
 
+use super::math_simple::{
+    can_lower_i32_for_collection_value, is_perry_f32_type, is_perry_u32_type, literal_f64,
+};
 use super::{
-    can_lower_expr_as_i32, i32_bool_to_nanbox, lower_array_literal, lower_expr, lower_expr_native,
-    nanbox_bigint_inline, nanbox_pointer_inline, record_collection_number_key_fallback,
+    i32_bool_to_nanbox, lower_array_literal, lower_expr, lower_expr_native, nanbox_bigint_inline,
+    nanbox_pointer_inline, record_collection_number_key_fallback,
     record_collection_number_key_selected, record_collection_string_key_fallback,
     record_collection_string_key_selected, record_collection_typed_value_fallback,
     record_collection_typed_value_selected, unbox_collection_receiver, unbox_to_i64, FnCtx,
@@ -148,12 +151,11 @@ fn guarded_set_number_add(ctx: &mut FnCtx<'_>, set_handle: &str, value_box: &str
 ///
 /// Both arms lower the receiver, then the value, then consume the receiver as
 /// a raw `i64` — the #6970 shape their Map twins (`MapGet` / `MapHas` /
-/// `MapDelete`) were fixed for. The receiver is now a [`RootedGroup`] operand,
+/// `MapDelete`) share. The receiver is a [`RootedGroup`] operand,
 /// pushed before `value` is lowered. Unboxing eagerly is only sound when the
 /// group pushed nothing: then `value` cannot collect, `reread` hands the
-/// original register back, and the emitted IR — register numbering included —
-/// is exactly what it was before this change. On the protected path the
-/// handle has to come from the *re-read* box, below the value's lowering, so
+/// original register back, and the emitted IR is that of a plain eager unbox. On the
+/// protected path the handle has to come from the *re-read* box, below the value's lowering, so
 /// it is derived in [`reread_set_receiver`] instead.
 fn eager_set_handle(
     ctx: &mut FnCtx<'_>,
@@ -328,31 +330,9 @@ fn is_static_i32_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
     matches!(set_static_type_args(ctx, set), Some([HirType::Int32]))
 }
 
-fn is_perry_u32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
-    match ty {
-        HirType::Named(name) if name == "PerryU32" => true,
-        HirType::Named(name) => ctx
-            .type_aliases
-            .get(name)
-            .is_some_and(|alias| is_perry_u32_type(ctx, alias)),
-        _ => false,
-    }
-}
-
 fn is_static_u32_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
     match set_static_type_args(ctx, set) {
         Some([value_ty]) => is_perry_u32_type(ctx, value_ty),
-        _ => false,
-    }
-}
-
-fn is_perry_f32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
-    match ty {
-        HirType::Named(name) if name == "PerryF32" => true,
-        HirType::Named(name) => ctx
-            .type_aliases
-            .get(name)
-            .is_some_and(|alias| is_perry_f32_type(ctx, alias)),
         _ => false,
     }
 }
@@ -366,21 +346,6 @@ fn is_static_f32_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
 
 fn is_static_boolean_set(ctx: &FnCtx<'_>, set: &Expr) -> bool {
     matches!(set_static_type_args(ctx, set), Some([HirType::Boolean]))
-}
-
-fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
-    can_lower_expr_as_i32(
-        value,
-        &ctx.i32_counter_slots,
-        ctx.flat_const_arrays,
-        &ctx.array_row_aliases,
-        ctx.integer_locals,
-        &ctx.const_number_locals,
-        ctx.clamp3_functions,
-        ctx.clamp_u8_functions,
-        ctx.integer_returning_functions,
-        ctx.i32_identity_functions,
-    )
 }
 
 fn can_lower_u32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
@@ -401,14 +366,6 @@ fn can_lower_u32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
         | Expr::BufferLength(_) => true,
         Expr::LocalGet(id) => ctx.unsigned_i32_locals.contains(id),
         _ => false,
-    }
-}
-
-fn literal_f64(expr: &Expr) -> Option<f64> {
-    match expr {
-        Expr::Integer(n) => Some(*n as f64),
-        Expr::Number(n) => Some(*n),
-        _ => None,
     }
 }
 
@@ -552,8 +509,8 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr.sort(comparator) -> same array (in place) --------
         // The HIR variant always carries a comparator. If the comparator
-        // is a synthetic "default" marker we'd want js_array_sort_default;
-        // for now we always use the user-comparator path.
+        // is a synthetic "default" marker `js_array_sort_default` would apply, but the
+        // user-comparator path is always used.
         Expr::ArraySort { array, comparator } => {
             let ordering = super::numeric_order::numeric_order(ctx, comparator);
             let key = match &ordering {
@@ -1017,13 +974,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 );
             let use_string_set =
                 is_static_string_set(ctx, set) && string_value_is_runtime_guaranteed(ctx, value);
-            // #9523: the receiver used to be unboxed to a raw `i64` HERE, before
-            // `value` was lowered, and consumed after — a bare SSA register across
-            // an arbitrary allocation, the #6970 shape `MapGet` / `MapHas` /
-            // `MapDelete` were fixed for. `s.has(makeKey())` with an evacuating
-            // minor inside `makeKey` handed `js_set_has` a from-space header. Root the
-            // receiver across the value's lowering and derive the handle from the
-            // re-read box; when the value cannot collect nothing is pushed and the
+            // #9523: the receiver is not unboxed to a raw `i64` before `value` is lowered: that would
+            // be a bare SSA register across an arbitrary allocation (the #6970 shape of `MapGet` /
+            // `MapHas` / `MapDelete`). Root the receiver across the value's
+            // lowering and derive the handle from the re-read box; when the value cannot collect nothing is pushed and the
             // eager unbox keeps the IR byte for byte.
             let value_collects = operand_may_collect(ctx, value);
             let i32_v = with_rooted_group(ctx, 1, |ctx, group| {
@@ -1273,13 +1227,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 );
             let use_string_set =
                 is_static_string_set(ctx, set) && string_value_is_runtime_guaranteed(ctx, value);
-            // #9523: the receiver used to be unboxed to a raw `i64` HERE, before
-            // `value` was lowered, and consumed after — a bare SSA register across
-            // an arbitrary allocation, the #6970 shape `MapGet` / `MapHas` /
-            // `MapDelete` were fixed for. `s.has(makeKey())` with an evacuating
-            // minor inside `makeKey` handed `js_set_delete` a from-space header. Root the
-            // receiver across the value's lowering and derive the handle from the
-            // re-read box; when the value cannot collect nothing is pushed and the
+            // #9523: the receiver is not unboxed to a raw `i64` before `value` is lowered: that would
+            // be a bare SSA register across an arbitrary allocation (the #6970 shape of `MapGet` /
+            // `MapHas` / `MapDelete`). Root the receiver across the value's
+            // lowering and derive the handle from the re-read box; when the value cannot collect nothing is pushed and the
             // eager unbox keeps the IR byte for byte.
             let value_collects = operand_may_collect(ctx, value);
             let i32_v = with_rooted_group(ctx, 1, |ctx, group| {

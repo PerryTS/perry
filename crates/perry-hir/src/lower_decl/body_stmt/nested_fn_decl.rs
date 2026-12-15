@@ -1,22 +1,8 @@
 use super::*;
+use crate::lower_decl::fn_decl::function_has_use_strict;
 use crate::lower_types::{
     extract_param_type_with_ctx, extract_ts_type_with_ctx, extract_type_params,
 };
-
-fn function_has_use_strict(func: &ast::Function) -> bool {
-    let Some(block) = func.body.as_ref() else {
-        return false;
-    };
-    for stmt in &block.stmts {
-        let Some(directive) = crate::lower::string_directive_stmt_lit(stmt) else {
-            break;
-        };
-        if crate::lower::is_raw_use_strict_directive(directive) {
-            return true;
-        }
-    }
-    false
-}
 
 pub(super) fn lower_nested_fn_decl(
     ctx: &mut LoweringContext,
@@ -264,10 +250,7 @@ pub(super) fn lower_nested_fn_decl(
 
     // The function's own scope has been popped (`exit_scope` above), so the
     // live `ctx.locals.id_set()` is exactly the enclosing scope's locals — the
-    // membership view capture detection needs. Previously this was rebuilt into
-    // a fresh `HashSet` from a per-closure cloned snapshot of `ctx.locals`,
-    // which made capture analysis O(scope) per nested function = O(n²) over a
-    // scope of n sibling functions (the perf bug behind this change).
+    // membership view capture detection needs.
     let outer_local_ids = ctx.locals.id_set();
     let param_ids: std::collections::HashSet<LocalId> = params.iter().map(|p| p.id).collect();
 

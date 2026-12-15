@@ -116,7 +116,7 @@ pub(crate) use for_head::{
 };
 pub(crate) mod for_of_guard;
 pub(crate) use for_of_guard::{lower_body_literal_for_of, lower_stmt_for_of};
-mod stmt_loops;
+pub(crate) mod stmt_loops;
 pub(crate) use stmt_loops::{
     async_iterator_close_driver, iterator_next_method_call, iterator_step_call,
     lazy_iter_for_stmts, lazy_or_index_elem, lower_stmt_for_in, record_iterator_loop_label,
@@ -148,8 +148,7 @@ pub(crate) use template::*;
 mod widget_decl;
 pub(crate) use widget_decl::*;
 
-// Newly-extracted topical siblings (split out from the previously
-// ~2,700-LOC `mod.rs` body). Each is re-exported by *explicit name*
+// Topical siblings of this module. Each is re-exported by *explicit name*
 // rather than via `use foo::*;` glob — globs don't always propagate
 // transitively when downstream files reach into `crate::lower::Name`,
 // so spelling them out keeps the public-and-internal API stable.
@@ -177,7 +176,7 @@ pub mod class_tdz;
 mod lower_module_fn;
 mod module_assigned_bindings;
 mod module_strict;
-mod module_tdz;
+pub mod module_tdz;
 pub use lower_module_fn::{
     lower_module, lower_module_full, lower_module_full_with_browser_context,
     lower_module_full_with_platform_globals, lower_module_with_class_id,

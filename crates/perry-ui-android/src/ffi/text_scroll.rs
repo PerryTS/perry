@@ -235,8 +235,8 @@ pub extern "C" fn perry_ui_textfield_get_selection_end(_handle: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, child_handle: i64) {
-    widgets::scrollview::scroll_to(scroll_handle, child_handle);
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 #[unsafe(no_mangle)]
@@ -245,8 +245,8 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, offset: f64) {
-    widgets::scrollview::set_offset(scroll_handle, offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 // macOS Text spacing setters are harmless on this platform.

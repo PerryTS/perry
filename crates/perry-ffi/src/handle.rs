@@ -1,6 +1,5 @@
 //! Handle registry — opaque integer IDs for Rust objects that
-//! survive across the FFI boundary (added in v0.5.x of the
-//! perry-ffi v0.5 surface — non-breaking; pure additions).
+//! survive across the FFI boundary.
 //!
 //! Most non-trivial wrappers (mysql2 connection pools, ws clients,
 //! ioredis pipelines, even simple ones like lru-cache) need to
@@ -399,6 +398,7 @@ impl<'a> GcRootVisitor<'a> {
         unsafe { perry_ffi_gc_root_visitor_is_full_mark(self.ctx) }
     }
 
+    #[inline]
     fn new(visit: PerryFfiMutableRootVisitor, ctx: *mut c_void) -> Self {
         Self {
             visit,
@@ -958,6 +958,39 @@ pub fn gc_register_mutable_root_scanner_named(source: &'static str, scanner: GcM
     });
 }
 
+/// A GC root scanner that registers itself without the shared scanner registry.
+#[doc(hidden)]
+pub trait StandaloneRootScanner {
+    const SOURCE: &'static str;
+    fn scan(visitor: &mut GcRootVisitor<'_>);
+}
+
+/// Registers `S` with the runtime directly. Every item it reaches is generic or `#[inline]`, so
+/// the calling crate instantiates it and links nothing from this crate's archive member, which
+/// also holds the async bridge and so names perry-stdlib symbols.
+#[doc(hidden)]
+#[inline]
+pub fn gc_register_standalone_mutable_root_scanner<S: StandaloneRootScanner>() {
+    extern "C" fn scan<S: StandaloneRootScanner>(
+        _id: usize,
+        visit: PerryFfiMutableRootVisitor,
+        ctx: *mut c_void,
+    ) {
+        S::scan(&mut GcRootVisitor::new(visit, ctx));
+    }
+    assert_valid_root_source(S::SOURCE);
+    // SAFETY: the runtime stores the trampoline and calls it with the visitor it supplies.
+    unsafe {
+        perry_ffi_gc_register_mutable_root_scanner_named(
+            S::SOURCE.as_ptr(),
+            S::SOURCE.len(),
+            0,
+            scan::<S>,
+        );
+    }
+}
+
+#[inline]
 fn assert_valid_root_source(source: &'static str) {
     assert!(
         !source.is_empty() && source.len() <= 128 && source.chars().all(|c| !c.is_control()),
@@ -1224,8 +1257,7 @@ mod tests {
             })
             .collect();
         // One trace keeps every id as young: they say nothing about what the
-        // program holds, so the trigger must not grow on them (it used to
-        // become twice the survivors and doubled every trace).
+        // program holds, so the trigger must not grow on them.
         trace_observing(&[]);
         assert!(ids.iter().all(|&h| !reissuable(h)));
         assert_eq!(trace_trigger_for_tests(), (MIN_TRIGGER, 0));
@@ -1729,11 +1761,9 @@ mod tests {
         // quarantine, the fresh counter barely moves — cumulative reservations
         // decouple from fresh-id consumption, exactly as `register`/`drop` do.
         //
-        // Before this fix `reserve_handle_id` had no `free_*` twin, so this
-        // loop would advance the counter by `iterations`, exhaust the band, and
-        // (post-#6441) start returning `INVALID_HANDLE` — tripping the
-        // `assert_ne!` below. (Pre-#6441 it panicked outright.) Either way a
-        // no-recycle build cannot complete the loop.
+        // Without recycling, the loop advances the counter by `iterations`,
+        // exhausts the band, and trips the `assert_ne!` below on
+        // `INVALID_HANDLE`.
         let iterations = FFI_HANDLE_ID_END as usize + 8192;
         let before = REGISTRATIONS.next_fresh_id_for_tests();
         for _ in 0..iterations {

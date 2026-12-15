@@ -2,11 +2,14 @@
 import {
     App, VStack, Text, Button, TextField, ImageFile,
     VStackWithInsets, HStackWithInsets, LazyVStack, lazyvstackUpdate,
+    lazyvstackSetRowHeight, lazyvstackSetScrollEndCallback, widgetSetHeight,
     NavStack, navstackPush, navstackPop, SplitView, splitViewAddChild,
     widgetAddChild, widgetAddChildAt, widgetRemoveChild, widgetReorderChild, widgetClearChildren,
     widgetAddOverlay, widgetSetOverlayFrame, widgetMatchParentWidth, widgetMatchParentHeight,
     widgetSetHugging, stackSetAlignment, stackSetDistribution, stackSetDetachesHidden,
     widgetAnimateOpacity, widgetAnimatePosition, widgetSetAccessibilityLabel,
+    widgetSetAccessibilityRole, widgetSetAccessibilityValue, widgetSetAccessibilityHint,
+    widgetSetAccessibilityHidden, widgetSetAccessibilityIdentifier, accessibilityAnnounce,
     textSetSelectable, textSetWraps, textSetLetterSpacing, textSetLineHeight, textSetNumberOfLines,
     textSetTextAlignment, textfieldSetBorderless, textfieldSetBackgroundColor, textfieldSetTextColor,
     textfieldSetFontSize, buttonSetTitle, buttonSetTextColor, buttonSetContentTintColor, buttonSetImage,
@@ -21,6 +24,9 @@ const row = HStackWithInsets(2, 1, 2, 3, 4);
 const nav = NavStack();
 const split = SplitView();
 const lazy = LazyVStack(1, (i: number) => Text(`lazy ${i}`));
+lazyvstackSetRowHeight(lazy, 20);
+lazyvstackSetScrollEndCallback(lazy, () => {}, 1);
+widgetSetHeight(lazy, 60);
 widgetAddChild(list, label);
 widgetAddChildAt(list, field, 0);
 widgetReorderChild(list, 0, 1);
@@ -38,6 +44,12 @@ splitViewAddChild(split, row);
 widgetAnimateOpacity(label, 1, 0.1);
 widgetAnimatePosition(label, 0, 0, 0.1);
 widgetSetAccessibilityLabel(label, "mounted");
+widgetSetAccessibilityRole(label, "link");
+widgetSetAccessibilityValue(label, "3 of 5");
+widgetSetAccessibilityHint(label, "Opens the page");
+widgetSetAccessibilityIdentifier(label, "go-label");
+widgetSetAccessibilityHidden(label, 0);
+accessibilityAnnounce("Mounted");
 textSetSelectable(label, 1);
 textSetWraps(label, 1);
 textSetLetterSpacing(label, 0);

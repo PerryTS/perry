@@ -10,12 +10,13 @@ const exited = page => page.locator("html[data-exit-code]").getAttribute("data-e
 describe("fetch", () => {
     const root = workspace();
     const local = compile(root, program("page-fetch.ts"));
+    const park = compile(root, program("page-park.ts"));
     const docs = compile(root, join(repo, "docs/examples/getting-started/async_fetch.ts"));
 
     eachEngine(({ open }) => {
         test("goes through the page without stopping timers", async t => {
             let sent;
-            const { page } = await open(t, local, { routes: {
+            const { page } = await open(t, local, { tolerate: /access control checks/, routes: {
                 "**/data.json": route => {
                     const request = route.request();
                     sent = [request.method(), request.headers()["x-perry"], request.postData()];
@@ -25,10 +26,19 @@ describe("fetch", () => {
                 "**/never": () => {},
                 "**/offline": route => route.abort(),
             } });
-            await until(page.printed,
-                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed\n");
+            // The engine reports an unsupported scheme on the console by itself.
+            const own = () => page.printed().split("\n").filter(line => !/perry-custom|Cross origin/.test(line)).join("\n");
+            await until(own,
+                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed ERR_WEB_FETCH\ninline\nbad port undefined\nERR_WEB_FETCH\n");
             assert.deepEqual(sent, ["POST", "yes", "ping"]);
             assert.equal(await exited(page), "0");
+        });
+
+        test("a response cuts the event loop's park short", async t => {
+            const { page } = await open(t, park, { routes: {
+                "**/data.json": route => route.fulfill({ contentType: "application/json", body: "{}" }),
+            } });
+            await until(page.printed, "200 true\n");
         });
 
         test("runs the documented async_fetch example", async t => {
@@ -205,6 +215,22 @@ describe("perry/system", () => {
                 const { page } = await open(t, dir, { init: record });
                 await until(() => page.printed().includes(line), true);
             }
+        });
+    });
+});
+
+describe("a browser without JSPI", () => {
+    const root = workspace();
+    const dir = compile(root, program("run-page.ts"));
+
+    eachEngine(({ open }) => {
+        test("names the minimum versions in plain words", async t => {
+            const { page } = await open(t, dir, {
+                init: () => { delete WebAssembly.Suspending; delete WebAssembly.promising; },
+            });
+            assert.equal(await exited(page), "1");
+            const shown = await page.locator("#output").textContent();
+            assert.match(shown, /Chrome or Edge 137 or later, Firefox 153 or later, or Safari 27 or later/);
         });
     });
 });

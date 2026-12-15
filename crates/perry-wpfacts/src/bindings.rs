@@ -745,6 +745,13 @@ pub struct ModuleBindings {
     /// of the call the program holds (inlining duplicates a site); `None`
     /// for an argument that may be anything but such a Number.
     pub call_arg_ranges: Vec<(u32, Vec<Option<(i64, i64)>>)>,
+    /// R-NEW-CLASS: `new f(..)` sites (`Expr::NewDynamic::byte_offset`)
+    /// whose callee value is one class object and nothing else at every copy
+    /// of the site the program holds (`class_object_of` of the callee read:
+    /// no primitive, no dead-zone value, no other object, a class evaluated
+    /// at most once): the class id, sorted by offset. The construct is that
+    /// class's, with new.target = it.
+    pub new_classes: Vec<(u32, u32)>,
     /// Element reads by `IndexGet::element_offset` whose receiver is proven
     /// (`ElementRead`), joined over every copy of the read the program holds.
     pub element_reads: Vec<(u32, ElementRead)>,
@@ -1527,6 +1534,28 @@ pub(crate) fn collect(g: &Gen) -> Vec<ModuleBindings> {
             .map(|&n| number_range_of(&g.m, &nodes.of(n)))
             .collect();
         out[mi as usize].call_arg_ranges.push((offset, iv));
+    }
+    let mut news: Vec<Vec<(u32, Option<u32>)>> = vec![Vec::new(); out.len()];
+    for &(mi, offset, c) in &g.new_callees_at {
+        news[mi as usize].push((offset, class_object_of(&g.m, &nodes.of(c))));
+    }
+    for (mb, mut ns) in out.iter_mut().zip(news) {
+        ns.sort_unstable();
+        let mut joined: Vec<(u32, Option<u32>)> = Vec::new();
+        for (o, c) in ns {
+            match joined.last_mut() {
+                Some((lo, prev)) if *lo == o => {
+                    if *prev != c {
+                        *prev = None;
+                    }
+                }
+                _ => joined.push((o, c)),
+            }
+        }
+        mb.new_classes = joined
+            .into_iter()
+            .filter_map(|(o, c)| Some((o, c?)))
+            .collect();
     }
     let mut reads: Vec<Vec<(u32, Option<ElementRead>)>> = vec![Vec::new(); out.len()];
     for site in &g.element_sites {

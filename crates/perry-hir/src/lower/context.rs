@@ -12,19 +12,15 @@ use crate::ir::*;
 
 /// #7177: the per-module salt must be CHECKOUT-INVARIANT.
 ///
-/// It used to hash the canonical ABSOLUTE source path, so the same source
-/// compiled from two different directories produced different
-/// `__perry_cap_<id>m<salt>` names — and therefore different IR and different
-/// objects. Measured: 29 of 29 same-compiler control runs differed once the
-/// harness used per-run `mkdtemp` working directories, and every IR/object A/B
-/// campaign had to independently discover it and pin cwd.
+/// Hashing the canonical ABSOLUTE source path would make the same source compile to
+/// different names and objects per directory.
 ///
 /// The module NAME is the right key. It is already what every other emitted
 /// symbol is prefixed with (`perry_fn_<mod>__…`, `perry_global_<mod>__…`), so
 /// it is already reproducible by construction, and it keeps the property the
 /// salt exists for: it carries directory components, so `a/util.ts` and
 /// `b/util.ts` are `a_util_ts` and `b_util_ts` — distinct salts, and
-/// cross-module capture chains stay isolated exactly as before. Same module ⇒
+/// cross-module capture chains stay isolated. Same module ⇒
 /// same salt ⇒ same-module inheritance keeps sharing parent stashes.
 pub(crate) fn stable_module_salt(module_identity: &str) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
@@ -208,15 +204,11 @@ impl LoweringContext {
     /// caller can restore exactly what it replaced — and `None` when no rename
     /// was needed.
     ///
-    /// #9466: the "already renamed" guard is per SCOPE, not per name. It used
-    /// to be `!class_renames.contains_key(name)`, but `class_renames` inherits
-    /// every enclosing body's aliases, so a NESTED body declaring the same name
-    /// took that branch and registered its class under the OUTER body's key.
-    /// The two source classes then shared one ClassId, whichever body lowered
-    /// first won, and the other's members silently vanished — no diagnostic.
-    /// Keying on `scope_key` (the declaring scope's source span) keeps the
-    /// idempotence the old guard existed for — one alias per scope, so a scope
-    /// scanned twice (a function body: Phase-1.5, then `lower_block_stmt`)
+    /// #9466: the "already renamed" guard is per SCOPE, not per name: `class_renames`
+    /// inherits every enclosing body's aliases, so a name-keyed guard would register a
+    /// NESTED body's class under the OUTER body's key.
+    /// Keying on `scope_key` (the declaring scope's source span) gives one alias per
+    /// scope, so a scope scanned twice (a function body: Phase-1.5, then `lower_block_stmt`)
     /// mints exactly once — while letting each nested scope mint its own.
     pub(crate) fn mint_class_rename(
         &mut self,
@@ -227,7 +219,13 @@ impl LoweringContext {
         // class MessageChannel {} }`) is scope-local too: registered under its
         // plain name, it captured every `new MessageChannel()` of the module,
         // the global ones outside its scope included.
+        // A class that shadows an import binding (`import { Y } from "./d";
+        // function g() { class Y {} }`) is the same case: the imported class
+        // is known to codegen by its binding name, so a scoped class kept
+        // under that plain name took the import's constructor, fields and
+        // methods (and the import took the scoped class's layout).
         if self.lookup_class(name).is_none()
+            && self.lookup_imported_func(name).is_none()
             && !super::expr_new_builtins::is_reified_global_builtin_constructor(name)
         {
             return None;
@@ -730,8 +728,7 @@ impl LoweringContext {
     /// global, or a module-level binding referenced from a function body lowered
     /// before that binding was pre-registered) still falls back to the name set,
     /// and is still scope-blind. That arm is kept because dropping it would
-    /// regress genuine proxies reached through those paths; it is strictly no
-    /// worse than the pre-#7775 behaviour, which used it for everything.
+    /// regress genuine proxies reached through those paths.
     pub(crate) fn is_proxy_local(&self, name: &str) -> bool {
         match self.lookup_local(name) {
             Some(id) => self.proxy_local_ids.contains(&id),
@@ -794,9 +791,8 @@ impl LoweringContext {
     ///     same name, while a module-scope class loses to a factory-local.
     ///
     /// Single source of truth for the ident-read arm (`arm_ident.rs`) and the
-    /// `new <Ident>` arm (`expr_new.rs`), which disagreed before #8040: the
-    /// read resolved to the class while `new` still rerouted through the outer
-    /// local's slot.
+    /// `new <Ident>` arm (`expr_new.rs`): they must agree, or the read resolves to the class
+    /// while `new` reroutes through the outer local's slot (#8040).
     pub(crate) fn forward_class_shadows_local(&self, name: &str) -> bool {
         if !self.forward_class_names.contains(name) {
             return false;
@@ -1543,8 +1539,8 @@ impl LoweringContext {
     /// `native_instances_index` shadow stacks in sync: every recorded index
     /// `>= mark` is popped (these belong to bindings whose scope is exiting),
     /// re-exposing any earlier (outer-scope) binding of the same name. Empty
-    /// stacks are removed to keep the map small. Use this everywhere
-    /// `native_instances.truncate(..)` was previously called directly.
+    /// stacks are removed to keep the map small. Use this instead of calling
+    /// `native_instances.truncate(..)` directly.
     pub(crate) fn truncate_native_instances(&mut self, mark: usize) {
         if self.native_instances.len() <= mark {
             return;
@@ -1667,9 +1663,7 @@ impl LoweringContext {
                 // body lowered before that binding was pre-registered — is
                 // still answered by spelling alone. That arm is kept because
                 // dropping it would regress the genuine cross-function handles
-                // that reach the lowering only through a name, and it is
-                // strictly no worse than the pre-#9847 behaviour, which used it
-                // for every assignment.
+                // that reach the lowering only through a name.
                 self.module_native_instances_index
                     .get(name)
                     .map(|&idx| &self.module_native_instances[idx])

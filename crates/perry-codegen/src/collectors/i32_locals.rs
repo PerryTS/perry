@@ -221,10 +221,9 @@ fn record_strict_write(
 /// ## Greatest fixpoint (#6339 — fourth face of #6072)
 ///
 /// The set is defined by mutual recursion: a copy `t = big2` is strict iff
-/// `big2` is i32-ranged, which is this very set. The oracle used to be
-/// `integer_locals`, which then was a *different* property — integer-VALUED,
-/// admitting overflowing `Add`/`Sub`/`Mul` (it now requires the exact result to
-/// be proven inside i32, `collectors/exact_i32_range.rs`). So
+/// `big2` is i32-ranged, which is this very set. The oracle is `integer_locals`, a
+/// *different* property (integer-VALUED; it requires the exact result of `Add`/`Sub`/`Mul`
+/// to be proven inside i32, `collectors/exact_i32_range.rs`). So
 ///
 /// ```text
 /// let big1 = 2000000000;

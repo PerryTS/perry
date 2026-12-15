@@ -110,6 +110,7 @@ fn ir_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -895,9 +896,8 @@ fn private_module_init_field_receiver_does_not_repeat_lookup_after_argument() {
 /// must read nothing the receiver's type has not proven to exist. An Array
 /// receiver branches straight to the inline store; only a GC_TYPE_OBJECT
 /// receiver reads its meta slot, and word 12 is read only through a non-null
-/// meta pointer. The old shape `select`ed the receiver in place of a null meta
-/// pointer and loaded `receiver + 96` unconditionally: a fresh `[]` allocated
-/// at the end of a page faulted (an access violation on Windows).
+/// meta pointer: loading `receiver + 96` unconditionally faults on a fresh `[]` allocated
+/// at the end of a page (an access violation on Windows).
 #[test]
 fn the_elements_probe_loads_only_behind_the_branch_that_proves_the_address() {
     let ir = ir_for(push_module(Type::Number, numeric_add_push(), Vec::new()));

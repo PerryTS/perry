@@ -1,0 +1,106 @@
+//! R-UNSTATED (UNMODEL3): what a description of a builtin does not state is
+//! unknown. A key a description calls absent reads `undefined` alone only
+//! when the realm declaration, which the runtime's self-check compares with
+//! the live object (perry-runtime declaration_keys_tests.rs), says so; a
+//! parameter past the arguments a builtin model passes to a callback holds
+//! what the runtime may pass. Each test failed before: the model judged a
+//! body that runs never-run (`PERRY_VERIFY_FACTS=1` stops, exit 86).
+use super::*;
+
+/// The dump line of the read/call site of `.key` (first one).
+fn site(src: &str, key: &str) -> String {
+    let module = perry_parser::parse_typescript(src, "t.ts").expect("parses");
+    let hir = perry_hir::lower_module(&module, "t", "t.ts").expect("lowers");
+    let cfg = FactsConfig {
+        max_work: Some(50_000_000),
+        ..FactsConfig::default()
+    };
+    let pf = crate::compute(&[("t.ts".to_string(), &hir)], &cfg);
+    let pat = format!(" .{key} ");
+    pf.dump_text()
+        .lines()
+        .find(|l| l.starts_with("S ") && l.contains(&pat))
+        .unwrap_or_else(|| panic!("no site .{key}\n{}", pf.dump_text()))
+        .to_string()
+}
+
+/// Mechanism A: `node:trace_events` exports `createTracing` and
+/// `getEnabledCategories` on its namespace; the declaration listed only
+/// `default`, so the call "threw" and every later site was dead.
+#[test]
+fn a_trace_events_export_read_then_called_returns() {
+    let src = r#"
+        import * as te from "node:trace_events";
+        const cats = te.getEnabledCategories();
+        const t = te.createTracing({ categories: ["v8"] });
+        console.log(cats, t.enabled);
+    "#;
+    let l = site(src, "enabled");
+    assert!(!l.contains("verdict=dead"), "{l}");
+}
+
+/// Mechanism A2: a declared VALUE was wrong: `node:test/reporters` declared
+/// `dot = undefined`, the runtime's namespace holds a function.
+#[test]
+fn a_test_reporters_export_is_the_function_the_runtime_holds() {
+    let src = r#"
+        import { dot } from "node:test/reporters";
+        const d: any = dot;
+        if (typeof d === "function") console.log(d.name);
+    "#;
+    let l = site(src, "name");
+    assert!(!l.contains("verdict=dead"), "{l}");
+}
+
+/// Mechanism C: the reviver's third argument (the parse context, Node
+/// >= 21's JSON.parse source text access, json/reviver.rs
+/// `create_reviver_context`) is a fresh object, not `undefined`: a read of
+/// it is no dead site.
+#[test]
+fn a_json_reviver_third_parameter_is_the_parse_context() {
+    let src = r#"
+        const v = JSON.parse("[1]", function (k: string, v: unknown, ctx?: any) {
+            if (ctx !== undefined) console.log(ctx.source);
+            return v;
+        });
+        console.log(v);
+    "#;
+    let l = site(src, "source");
+    assert!(!l.contains("verdict=dead"), "{l}");
+}
+
+/// A checked absence keeps its precision: `Object` has no `@@species` and
+/// no `newInstance` (the realm declaration of `Object`, self-checked, says
+/// so), so the guarded body stays dead and no ⊤ enters (the knob's .text
+/// growth on oxipng and AWFY came from these two reads).
+#[test]
+fn a_realm_confirmed_absence_still_reads_undefined() {
+    let src = r#"
+        const O: any = Object;
+        if (O.newInstance !== undefined) console.log("never");
+    "#;
+    let l = site(src, "newInstance");
+    assert!(l.contains("top=0") && l.contains("verdict=own-data-or-absent"), "{l}");
+}
+
+/// The require() value of a node submodule has no `@@toStringTag` (Node's
+/// CommonJS object), its `import * as` namespace has "Module", and
+/// `process.permission` exists only under `--permission`: the branch each
+/// path takes at run time is no dead site.
+#[test]
+fn a_submodule_tag_and_process_permission_are_not_claimed_absent() {
+    let src = r#"
+        import { createRequire } from "node:module";
+        import * as tp from "node:timers/promises";
+        const require = createRequire(import.meta.url);
+        const r: any = require("node:timers/promises");
+        if (r[Symbol.toStringTag] === undefined) console.log(r.setTimeout);
+        if ((tp as any)[Symbol.toStringTag] === "Module") console.log((tp as any).setImmediate);
+        const p: any = process;
+        if (p.permission !== undefined) console.log(p.permission.has);
+    "#;
+    for key in ["setTimeout", "setImmediate", "has"] {
+        let l = site(src, key);
+        assert!(!l.contains("verdict=dead"), "{l}");
+    }
+}

@@ -345,11 +345,9 @@ fn eval_enum_init(
                 ast::BinaryOp::Add => num(a + b),
                 ast::BinaryOp::Sub => num(a - b),
                 ast::BinaryOp::Mul => num(a * b),
-                ast::BinaryOp::Exp => num(if a.abs() == 1.0 && b.is_infinite() {
-                    f64::NAN
-                } else {
-                    a.powf(b)
-                }),
+                // Folded only when the result is the same on every CPU (the
+                // plain and FMA `pow` agree); else the runtime computes it.
+                ast::BinaryOp::Exp => perry_math::js_pow_const(a, b).and_then(num),
                 ast::BinaryOp::Div => num(a / b),
                 ast::BinaryOp::Mod => num(a % b),
                 ast::BinaryOp::LShift => {

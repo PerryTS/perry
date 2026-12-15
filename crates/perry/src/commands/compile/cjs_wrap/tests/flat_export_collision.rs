@@ -48,7 +48,9 @@ fn iife_export_can_keep_the_name_of_its_inner_binding() {
 #[test]
 fn flat_class_keeps_export_star_and_top_level_return_guard() {
     // #4872 export-star routing shares the wrapper with #4933 flat classes.
-    let source = "const shared = 7;\nclass Default { value() { return shared; } }\nmodule.exports = Default;\n__exportStar(require('./star'), exports);";
+    // A non-literal local keeps the class in the body (a literal `const` is
+    // copied to module scope by R-LITCONST and its reader hoists).
+    let source = "const shared = Number(7);\nclass Default { value() { return shared; } }\nmodule.exports = Default;\n__exportStar(require('./star'), exports);";
     let wrapped = wrap_commonjs(source, &PathBuf::from("/tmp/default.cjs"));
     assert!(wrapped.contains("export default Default;"));
     assert!(wrapped.contains("export * from './star';"));
@@ -60,7 +62,9 @@ fn flat_class_keeps_export_star_and_top_level_return_guard() {
 
 #[test]
 fn flat_class_explicit_self_export_has_only_one_named_export() {
-    let source = "const shared = 7;\nclass First { value() { return shared; } }\nmodule.exports = First;\nmodule.exports.First = First;";
+    // A non-literal local keeps the class in the body (a literal `const` is
+    // copied to module scope by R-LITCONST and its reader hoists).
+    let source = "const shared = Number(7);\nclass First { value() { return shared; } }\nmodule.exports = First;\nmodule.exports.First = First;";
     let wrapped = wrap_commonjs(source, &PathBuf::from("/tmp/first.cjs"));
     assert!(wrapped.contains("export default First;"));
     assert!(wrapped.contains("export { __cjsexp_First as First };"));

@@ -1941,24 +1941,13 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     if let Some(diag) = phase_diag.as_mut().filter(|_| DIAGNOSTICS) {
         diag.record(Phase::RootScan, rewrite_root_scan_phase_start);
     }
-    // #7803 THE FIX: rebuild the promoted-object remembered set AFTER the last
-    // phase that can move an object, not before the drain.
-    //
-    // This block used to sit above `collector.drain()`. At that point
-    // `moved_headers` holds only the objects the ROOT walks and the
-    // remembered-set scan moved; everything the DRAIN promotes — i.e. every
-    // transitively-reachable object, which is most of the heap — is appended
-    // after the rebuild has already run. A parent promoted to Old mid-drain
-    // whose child stays young therefore had NO remembered-set entry: the
-    // collector's own drain rewrote its slots (the mutator barrier never
-    // fires for collector writes, so its page was never dirty), the next
-    // minor moved the child again without tracing the parent, and the
-    // parent's slot kept the previous survivor-space address. zod's schema
-    // metadata — built once at module init, promoted after 2 survivals,
-    // never written again — is exactly that shape, and the whole-heap
-    // from-space scan caught it at scheduled collection #2 of every seeded
-    // run: `owner space=Old +120 bare -> Survivor1 MISSING-REWRITE
-    // [ever_dirty=false]`, i.e. `never_dirty` — a slot no barrier ever saw.
+    // #7803: rebuild the promoted-object remembered set AFTER the last phase that can move an
+    // object, not before the drain. `moved_headers` holds everything the DRAIN promotes (every
+    // transitively-reachable object, which is most of the heap) only after it. A parent
+    // promoted to Old mid-drain whose child stays young needs an entry: the collector's own
+    // drain rewrote its slots (the mutator barrier never fires for collector writes, so its
+    // page is never dirty), and the next minor would move the child again without tracing the
+    // parent.
     //
     // Down here `moved_headers` is complete and every slot has been
     // rewritten to its final address, so the young-pointer classification
@@ -2079,32 +2068,24 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
         }
     }
 
-    // Weak semantics for the copied-minor fast path. This path bypasses
-    // cycle.rs's `WeakProcessing` subphase entirely, so before this block
-    // existed NOTHING here tombstoned dead weak targets — and the scan
-    // used to evacuate THROUGH weak slots, so the targets never died in
-    // the first place: WeakMap entries never tombstoned and
-    // FinalizationRegistry never fired while copied-minor was the
-    // operative cycle (unbounded retention in long-running servers).
-    // Now the scan records weak slots without evacuating; here we repair
-    // any whose target was moved via a strong edge after the slot was
+    // Weak semantics for the copied-minor fast path. This path bypasses cycle.rs's
+    // `WeakProcessing` subphase entirely, so this block tombstones dead weak targets. The scan
+    // records weak slots without evacuating (evacuating THROUGH them would keep the targets
+    // alive forever: WeakMap entries never tombstoned, FinalizationRegistry never fired);
+    // here we repair any whose target was moved via a strong edge after the slot was
     // visited, then run the registry-scoped tombstone pass. Must run
     // BEFORE `copying_reset_from_spaces_and_flip` below: liveness is
     // MARKED|PINNED on pre-flip headers (to-space copies carry MARKED
     // until `clear_marks`), and dead holders' from-space headers are still
     // intact/classifiable before the flip. Gated on the weak-holder latch
-    // (now "registry non-empty") so programs that never allocate — or that
+    // ("registry non-empty") so programs that never allocate — or that
     // once did but whose holders have all died — skip the pass entirely.
     //
-    // 2026-07-09 GC audit (#6182): this used to build a full-heap
-    // `build_valid_pointer_set()` BTreeSet AND `arena_walk_objects` over
-    // EVERY live object to find the 3 weak-holder class_ids — two O(all
-    // objects) passes forfeited forever once any WeakMap/WeakRef/FinReg was
-    // allocated. `process_weak_targets_from_registry` instead walks only the
-    // registered holders and classifies targets with the O(1) page-metadata
-    // classifier the copy already built (`collector.heap.ptrs`) — no BTreeSet, no
-    // arena walk. The full-cycle path (cycle.rs `WeakProcessing`) now uses the
-    // same registry, with its existing valid-pointer set for liveness.
+    // 2026-07-09 GC audit (#6182): `process_weak_targets_from_registry` walks only the
+    // registered holders and classifies targets with the O(1) page-metadata classifier the
+    // copy already built (`collector.heap.ptrs`), with no full-heap BTreeSet and no arena
+    // walk. The full-cycle path (cycle.rs `WeakProcessing`) uses the same registry, with its
+    // existing valid-pointer set for liveness.
     unsafe {
         collector.repair_weak_slots();
         collector.finish_ephemerons();
@@ -2116,8 +2097,7 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             None
         };
         // Enqueue FinalizationRegistry cleanup jobs on every trigger kind —
-        // see the matching WeakProcessing comment in cycle.rs (2026-07-09 GC
-        // audit: delivery was gated on the Manual trigger).
+        // see the matching WeakProcessing comment in cycle.rs (2026-07-09 GC audit).
         crate::weakref::process_weak_targets_from_registry(
             &collector.heap.ptrs,
             /* enqueue_callbacks = */ true,
@@ -2431,6 +2411,8 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
             arena_live_bytes: 0,
             arena_large_live_bytes: 0,
             arena_live_from_space_bytes: 0,
+            dead_objects: 0,
+            dead_block_bytes: 0,
         };
         trace.pause_us = start.elapsed().as_micros() as u64;
         trace.capture_layout_scans();
@@ -2641,6 +2623,14 @@ pub(super) fn run_copied_minor_attempt<const DIAGNOSTICS: bool>(
     CopiedMinorAttempt::Done(Some(CopiedMinorFastPathOutcome {
         freed_bytes,
         malloc_swept: malloc_sweep_due,
+        counts: super::telemetry::CollectionCounts {
+            copied_objects: collector.stats.copied_objects as u64,
+            copied_bytes: collector.stats.copied_bytes as u64,
+            promoted_objects: collector.stats.promoted_objects as u64,
+            promoted_bytes: collector.stats.promoted_bytes as u64,
+            rem_slots: remembered_slots as u64,
+            ..Default::default()
+        },
     }))
 }
 

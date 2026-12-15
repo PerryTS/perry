@@ -44,7 +44,61 @@ pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr: i64) {
     catch_panic_void("perry_ui_widget_set_accessibility_label", || {
-        widgets::set_accessibility_label(handle, text_ptr as *const u8);
+        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+        widgets::accessibility::set_label(handle, &text);
+    });
+}
+
+/// Set the role a screen reader reports; a name outside the documented set is ignored.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_role(handle: i64, role_ptr: i64) {
+    catch_panic_void("perry_ui_widget_set_accessibility_role", || {
+        let role = unsafe { app::str_from_header(role_ptr as *const u8) };
+        widgets::accessibility::set_role(handle, &role);
+    });
+}
+
+/// Set the value a screen reader reads for a control.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_value(handle: i64, text_ptr: i64) {
+    catch_panic_void("perry_ui_widget_set_accessibility_value", || {
+        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+        widgets::accessibility::set_value(handle, &text);
+    });
+}
+
+/// Set the hint a screen reader reads after the name.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hint(handle: i64, text_ptr: i64) {
+    catch_panic_void("perry_ui_widget_set_accessibility_hint", || {
+        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+        widgets::accessibility::set_hint(handle, &text);
+    });
+}
+
+/// Set the identifier UI automation finds a widget by.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_identifier(handle: i64, id_ptr: i64) {
+    catch_panic_void("perry_ui_widget_set_accessibility_identifier", || {
+        let id = unsafe { app::str_from_header(id_ptr as *const u8) };
+        widgets::accessibility::set_identifier(handle, &id);
+    });
+}
+
+/// Hide (1) or show (0) a widget for screen readers only.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hidden(handle: i64, hidden: i64) {
+    catch_panic_void("perry_ui_widget_set_accessibility_hidden", || {
+        widgets::accessibility::set_hidden(handle, hidden != 0);
+    });
+}
+
+/// Have the screen reader speak `text`.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
+    catch_panic_void("perry_ui_accessibility_announce", || {
+        let text = unsafe { app::str_from_header(text_ptr as *const u8) };
+        widgets::accessibility::announce(&text);
     });
 }
 

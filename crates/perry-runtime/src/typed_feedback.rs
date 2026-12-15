@@ -15,8 +15,9 @@ use crate::array::ArrayHeader;
 use crate::codegen_abi::LayoutWord;
 use crate::object::ObjectHeader;
 use crate::value::{
-    BIGINT_TAG, INTERNAL_WORD_TAG, JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG,
-    STRING_TAG, TAG_FALSE, TAG_HOLE, TAG_MASK, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
+    finite_nonnegative_i32_index, finite_nonnegative_u32_index, BIGINT_TAG, INTERNAL_WORD_TAG,
+    JS_HANDLE_TAG, POINTER_MASK, POINTER_TAG, SHORT_STRING_TAG, STRING_TAG, TAG_FALSE, TAG_HOLE,
+    TAG_MASK, TAG_NULL, TAG_TRUE, TAG_UNDEFINED,
 };
 
 const POLYMORPHIC_CAP: usize = 4;
@@ -769,13 +770,10 @@ fn object_shape(addr: usize) -> (LayoutWord, u32, u16) {
         let class_id = (*ptr).class_id;
         // #8067 rung 3: every genuine ObjectHeader uses one token domain.
         //
-        // #8113 REMOVED the defensive self-heal that used to run here. It
-        // called `synchronize_object_shape_descriptor`, which derived the live
-        // inline-slot bound from the header's `field_count` word. That word is
-        // gone, so a self-heal on an UNSTAMPED receiver would now publish a
-        // descriptor claiming a bound of ZERO — silently truncating the
-        // object's traced and writable payload from a read-only observation
-        // path. Missing closed costs a PIC miss; healing wrongly loses fields.
+        // #8113: no self-heal runs here. Healing an UNSTAMPED receiver would publish a descriptor
+        // claiming a live inline-slot bound of ZERO (the header's `field_count` word is gone),
+        // silently truncating the object's traced and writable payload from a read-only
+        // observation path. Missing closed costs a PIC miss; healing wrongly loses fields.
         //
         // Nothing is expected to reach here unstamped: every allocator in
         // `object/alloc.rs` birth-publishes, and the inline-`new` path stamps a
@@ -1203,22 +1201,6 @@ fn is_plain_number_bits(bits: u64) -> bool {
 
 fn is_numeric_value_bits(bits: u64) -> bool {
     crate::array::value_bits_to_number(bits).is_some()
-}
-
-fn finite_nonnegative_u32_index(index: f64) -> Option<u32> {
-    if index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index < u32::MAX as f64 {
-        Some(index as u32)
-    } else {
-        None
-    }
-}
-
-fn finite_nonnegative_i32_index(index: f64) -> Option<i32> {
-    if index.is_finite() && index >= 0.0 && index.fract() == 0.0 && index <= i32::MAX as f64 {
-        Some(index as i32)
-    } else {
-        None
-    }
 }
 
 /// INVARIANT (load-bearing): every array-like receiver reaching this must carry
@@ -1824,11 +1806,9 @@ fn numeric_array_push_guard(arr: *const ArrayHeader, value: f64) -> bool {
         // encodes the same implication the other way round, short-circuiting on
         // the flag before it will look a descriptor up at all.
         //
-        // The lookup that used to sit here was therefore unreachable-true, and
-        // it was not cheap: a string-keyed descriptor probe on EVERY push. In a
-        // `for (…) { a.push(v); a.pop(); }` loop it was the single heaviest
-        // frame in the profile at 16.5% of all samples, more than the append it
-        // was guarding.
+        // A descriptor lookup here would therefore be redundant and not cheap: a string-keyed probe
+        // on EVERY push (the single heaviest frame, 16.5% of all samples, in a
+        // `for (…) { a.push(v); a.pop(); }` loop).
         len <= 16_000_000
             && cap <= 16_000_000
             && len < cap
@@ -2352,9 +2332,7 @@ pub extern "C" fn js_typed_feedback_array_index_get_fallback_boxed(
                 // number — coerces to a property key and dispatches through the
                 // full array getter, which routes canonical indices to element
                 // storage and otherwise consults named props, `length`, and the
-                // Array prototype. Previously every such key returned
-                // `undefined`, so `a["1"]` / `a[k]` (k a numeric string) and the
-                // `a[-1]` expando read silently missed.
+                // Array prototype.
                 let key_ptr = index_value_to_property_key(index);
                 crate::object::js_object_get_field_by_name_f64(
                     raw_addr as *const ObjectHeader,
@@ -2719,8 +2697,7 @@ pub extern "C" fn js_typed_feedback_array_index_set_fallback_boxed(
             crate::gc_array_type_pat!() | crate::gc::GC_TYPE_LAZY_ARRAY => {
                 // #9220: the inherited-descriptor walk must run in BOTH
                 // modes — a prototype setter fires on a sloppy assignment
-                // too, and the pre-#9220 non-strict helper bypassed it
-                // entirely, silently replacing an inherited setter /
+                // too; skipping it would silently replace an inherited setter /
                 // non-writable index with a new own element. #9394: only the
                 // REJECTION is strictness-dependent, so carry the
                 // assignment's own `Throw` rather than forcing `true`.

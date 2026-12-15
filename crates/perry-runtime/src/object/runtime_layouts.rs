@@ -544,7 +544,7 @@ macro_rules! runtime_layout {
         #[unsafe(export_name = concat!("perry_runtime_layout_", stringify!($name)))]
         pub static mut $name: PerryLayoutDesc = PerryLayoutDesc {
             image_keys: std::ptr::null_mut(),
-            shape_id: 0,
+            shape_id: std::sync::atomic::AtomicU32::new(0),
             gc_plan: perry_abi::layout_gc_plan($name::SLOT_COUNT as u32, 0),
             family: $family, variant: $variant, kind: $kind, integrity: 0,
             slot_count: $name::SLOT_COUNT as u32,
@@ -1404,40 +1404,40 @@ const fn runtime_layout_word(name: &str) -> u32 {
         return crate::codegen_abi::native_layout_word("TYPED_ARRAY_PROTOTYPE", 0);
     }
     if same(name, "INT8_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("INT8_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("INT8_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "UINT8_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("UINT8_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("UINT8_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "UINT8_CLAMPED_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("UINT8_CLAMPED_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("UINT8_CLAMPED_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "INT16_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("INT16_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("INT16_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "UINT16_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("UINT16_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("UINT16_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "INT32_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("INT32_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("INT32_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "UINT32_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("UINT32_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("UINT32_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "FLOAT16_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("FLOAT16_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("FLOAT16_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "FLOAT32_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("FLOAT32_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("FLOAT32_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "FLOAT64_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("FLOAT64_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("FLOAT64_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "BIGINT64_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("BIGINT64_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("BIGINT64_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "BIGUINT64_ARRAY_PROTOTYPE") {
-        return crate::codegen_abi::native_layout_word("BIGUINT64_ARRAY_PROTOTYPE", 0);
+        return crate::codegen_abi::native_layout_word("BIGUINT64_ARRAY_PROTOTYPE", 1);
     }
     if same(name, "SET_PROTOTYPE") {
         return crate::codegen_abi::native_layout_word("SET_PROTOTYPE", 0);

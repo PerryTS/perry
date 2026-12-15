@@ -90,6 +90,7 @@ fn empty_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -412,9 +413,9 @@ fn module_with_local_receiver_store(class: Class, stored: Expr) -> Module {
 /// freshly created merge block, and `property_set.rs` has arms that terminate
 /// explicitly (the typed-feedback guarded arm's `br` to `class_field_set.merge`)
 /// and arms that fall through to whatever the caller emits next (the
-/// `ptr_shape_receiver_fact` arm returns without a terminator, exactly as it did
-/// before this change). A dangling merge block is invisible to a call-count
-/// assertion and is how the second shape would break, so scan the whole module:
+/// `ptr_shape_receiver_fact` arm returns without a terminator). A dangling merge block
+/// is invisible to a call-count assertion and is how the second shape would break, so scan the
+/// whole module:
 /// no label may follow another label with no terminator in between.
 #[test]
 fn guarded_store_leaves_every_block_terminated() {

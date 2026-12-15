@@ -146,7 +146,7 @@ fn check_named_constraint(
         });
     }
 
-    // Unknown constraint name - for now, be permissive
+    // Unknown constraint name - be permissive
     Ok(())
 }
 
@@ -254,8 +254,7 @@ fn check_interface_satisfaction(
         _ => {}
     }
 
-    // For types we can't structurally check, be permissive for now
-    // A full type checker would be more strict
+    // For types we can't structurally check, be permissive
     Ok(())
 }
 

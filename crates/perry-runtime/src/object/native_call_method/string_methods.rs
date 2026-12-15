@@ -201,16 +201,25 @@ unsafe fn dispatch_installed(
                     return Some(f64::from_bits(JSValue::string_ptr(exported).bits()));
                 }
                 "equals" if crate::buffer::asymmetric_key_meta(s_ptr as usize).is_some() => {
-                    if args_len == 0 || args_ptr.is_null() {
+                    let other = if args_len == 0 || args_ptr.is_null() {
+                        f64::from_bits(crate::value::TAG_UNDEFINED)
+                    } else {
+                        unsafe { *args_ptr }
+                    };
+                    let other_addr = crate::value::addr_class::object_ref_addr(other);
+                    if other_addr != 0 && crate::buffer::is_secret_key(other_addr) {
                         return Some(f64::from_bits(JSValue::bool(false).bits()));
                     }
-                    let other = unsafe { *args_ptr };
                     let other_ptr = crate::value::js_get_string_pointer_unified(other)
                         as *const crate::StringHeader;
                     if other_ptr.is_null()
                         || crate::buffer::asymmetric_key_meta(other_ptr as usize).is_none()
                     {
-                        return Some(f64::from_bits(JSValue::bool(false).bits()));
+                        crate::validators::throw_invalid_arg_type(
+                            "otherKeyObject",
+                            "an instance of KeyObject",
+                            other,
+                        );
                     }
                     let eq = crate::string::js_string_equals(s_ptr, other_ptr) != 0;
                     return Some(f64::from_bits(JSValue::bool(eq).bits()));
@@ -407,10 +416,8 @@ unsafe fn dispatch_installed(
                     // ToNumber(position) — the second observable coercion, AFTER
                     // ToString(searchString) (§22.1.3.9/§22.1.3.11 step order): a
                     // `{ valueOf }` position runs user code and its throw
-                    // propagates (test262 lastIndexOf S15.5.4.8_A4_T2 —
-                    // previously `lastIndexOf` passed the raw NaN-boxed value,
-                    // which read as NaN and silently meant "search from the
-                    // end"). `arg_i32` routes through the same `ToNumber`;
+                    // propagates (test262 lastIndexOf S15.5.4.8_A4_T2). `arg_i32` routes through the same
+                    // `ToNumber`;
                     // `lastIndexOf` keeps the raw f64 because its NaN → end /
                     // clamping semantics live in the `_from` helper.
                     let pos_num = match method_name {

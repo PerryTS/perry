@@ -1,10 +1,7 @@
 //! Shared Win32 console helpers (Windows-only).
 //!
 //! Single home for the `GetStdHandle` / `GetConsoleMode` / `SetConsoleMode` /
-//! `GetConsoleScreenBufferInfo` plumbing that was previously duplicated
-//! between `perry-stdlib/src/readline.rs` and `perry-runtime/src/tui/input.rs`
-//! (#406) and missing entirely from `tty.rs` (its `#[cfg(not(unix))]` arms
-//! hardwired isatty → false / winsize → None). Consumers:
+//! `GetConsoleScreenBufferInfo` plumbing (#406). Consumers:
 //!
 //!   - `tty.rs` — `isatty(fd)`, `process.stdout.columns/.rows`,
 //!     `process.stdin.setRawMode()`

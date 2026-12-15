@@ -165,6 +165,29 @@ struct Scope {
     inner: u64,
     /// Check mode: the iteration count of this entry.
     count_slot: Option<String>,
+    /// Rule (A): the poll emitted in front of the loop.
+    entry: Option<Poll>,
+    /// Rule (A): the entry polls of nested loops that kept theirs.
+    child_entries: Vec<Poll>,
+}
+
+/// Turn the poll `p` into a plain branch past it.
+fn revoke(ctx: &mut FnCtx<'_>, p: &Poll) {
+    let done = ctx.block_label(p.done);
+    let blocks = ctx.func.blocks_mut();
+    let check = blocks[p.check].insts_mut();
+    check.clear();
+    check.push(LlInst::Br {
+        label: done,
+        meta: None,
+    });
+    for idx in p.check + 1..p.end {
+        if idx != p.done {
+            let insts = blocks[idx].insts_mut();
+            insts.clear();
+            insts.push(LlInst::Unreachable);
+        }
+    }
 }
 
 /// The loops being lowered, innermost last (`FnCtx::loop_polls`).
@@ -195,6 +218,15 @@ pub(crate) fn begin(ctx: &mut FnCtx<'_>, l: Loop<'_>) -> bool {
             count_slot = Some(slot);
         }
     }
+    let entry = if !crate::verify_facts::enabled() {
+        super::safepoint::emit_entry_poll(ctx).map(|(check, done)| Poll {
+            check,
+            done,
+            end: ctx.func.num_blocks(),
+        })
+    } else {
+        None
+    };
     let start = ctx.func.num_blocks();
     ctx.loop_polls.0.push(Scope {
         kind: l.kind(),
@@ -203,16 +235,18 @@ pub(crate) fn begin(ctx: &mut FnCtx<'_>, l: Loop<'_>) -> bool {
         polls: Vec::new(),
         inner: 0,
         count_slot,
+        entry,
+        child_entries: Vec::new(),
     });
     true
 }
 
-/// The innermost loop has a trip proof and its polls can be taken back: the
-/// poll about to be emitted gets its own block, which is returned (and
-/// entered).
+/// The innermost loop may take its polls back when it closes (a trip proof,
+/// or rule (A)'s entry poll in their place): the poll about to be emitted gets
+/// its own block, which is returned (and entered).
 pub(crate) fn poll_block(ctx: &mut FnCtx<'_>) -> Option<usize> {
-    let scope = ctx.loop_polls.0.last()?;
-    if scope.trip.is_none() || crate::verify_facts::enabled() {
+    ctx.loop_polls.0.last()?;
+    if crate::verify_facts::enabled() {
         return None;
     }
     let check = ctx.new_block("gcpoll.check");
@@ -287,69 +321,87 @@ pub(crate) fn end(ctx: &mut FnCtx<'_>, opened: bool) {
     let Some(scope) = ctx.loop_polls.0.pop() else {
         return;
     };
-    let Some(t) = scope.trip else {
-        return;
-    };
     if crate::verify_facts::enabled() {
         return;
     }
     let stop = ctx.func.num_blocks();
+    let skip = |idx: usize, p: &Poll| idx > p.check && idx < p.end && idx != p.done;
     let own = |idx: usize| {
-        scope
-            .polls
-            .iter()
-            .any(|p| idx > p.check && idx < p.end && idx != p.done)
+        scope.polls.iter().any(|p| skip(idx, p))
+            || scope
+                .child_entries
+                .iter()
+                .any(|p| idx >= p.check && idx < p.end && idx != p.done)
     };
     let effects = ctx.func.gc_effects();
     let call = (scope.start..stop)
         .filter(|&idx| !own(idx))
         .find_map(|idx| collecting_call(&ctx.func.blocks()[idx], &effects));
-    let weight = t.bound.saturating_mul(scope.inner.saturating_add(1));
-    let verdict = match &call {
-        Some(callee) => format!("kept:call:{callee}"),
-        None if weight > BUDGET => "kept:budget".to_string(),
-        None if scope.polls.is_empty() => "none".to_string(),
-        None => "elided".to_string(),
+    let needs_entry = !scope.polls.is_empty() || !scope.child_entries.is_empty();
+    let bounded = scope
+        .trip
+        .map(|t| t.bound.saturating_mul(scope.inner.saturating_add(1)));
+    let verdict = match (&call, bounded) {
+        (Some(callee), _) => format!("kept:call:{callee}"),
+        (None, Some(w)) if w <= BUDGET => {
+            if scope.polls.is_empty() {
+                "none".to_string()
+            } else {
+                "elided".to_string()
+            }
+        }
+        (None, _) if needs_entry && scope.entry.is_some() => "entry".to_string(),
+        (None, Some(_)) => "kept:budget".to_string(),
+        (None, None) => "kept:notrip".to_string(),
     };
     if diag_enabled() {
+        let t = scope.trip;
         eprintln!(
             "[perry loop poll] fn={} loop={} counter={} range=[{},{}] trip<={} nest<={} polls={} verdict={}",
             ctx.func.name,
             scope.kind,
-            t.counter,
-            t.lo,
-            t.hi,
-            t.bound,
-            weight,
+            t.map_or(-1, |t| i64::from(t.counter)),
+            t.map_or(0, |t| t.lo),
+            t.map_or(0, |t| t.hi),
+            t.map_or(0, |t| t.bound),
+            bounded.unwrap_or(u64::MAX),
             scope.polls.len(),
             verdict
         );
     }
-    if call.is_some() || weight > BUDGET {
-        return;
-    }
-    // Poll-free from here on: the enclosing loop counts this one's back edges.
-    if let Some(parent) = ctx.loop_polls.0.last_mut() {
-        parent.inner = parent.inner.saturating_add(weight);
-    }
-    if scope.polls.is_empty() {
-        return;
-    }
-    crate::facts_consumed::used();
-    for p in &scope.polls {
-        let done = ctx.block_label(p.done);
-        let blocks = ctx.func.blocks_mut();
-        let check = blocks[p.check].insts_mut();
-        check.clear();
-        check.push(LlInst::Br {
-            label: done,
-            meta: None,
-        });
-        for idx in p.check + 1..p.end {
-            if idx != p.done {
-                let insts = blocks[idx].insts_mut();
-                insts.clear();
-                insts.push(LlInst::Unreachable);
+    let take_back_inner = |ctx: &mut FnCtx<'_>, scope: &Scope| {
+        for p in scope.polls.iter().chain(&scope.child_entries) {
+            revoke(ctx, p);
+        }
+    };
+    match verdict.as_str() {
+        "none" | "elided" => {
+            // Poll-free from here on: the enclosing loop counts this one's back edges.
+            if let Some(parent) = ctx.loop_polls.0.last_mut() {
+                parent.inner = parent.inner.saturating_add(bounded.unwrap_or(0));
+            }
+            if !scope.polls.is_empty() || !scope.child_entries.is_empty() {
+                if scope.trip.is_some() {
+                    crate::facts_consumed::used();
+                }
+                take_back_inner(ctx, &scope);
+            }
+            if let Some(e) = &scope.entry {
+                revoke(ctx, e);
+            }
+        }
+        "entry" => {
+            take_back_inner(ctx, &scope);
+            if let Some(parent) = ctx.loop_polls.0.last_mut() {
+                parent.inner = u64::MAX;
+                parent
+                    .child_entries
+                    .push(scope.entry.expect("entry verdict has an entry poll"));
+            }
+        }
+        _ => {
+            if let Some(e) = &scope.entry {
+                revoke(ctx, e);
             }
         }
     }
@@ -367,7 +419,9 @@ fn collecting_call(block: &crate::block::LlBlock, effects: &GcEffects) -> Option
     // scans exempt the same, `LlInst::is_gc_unsafe_call`), and a body whose
     // roots lower to stack maps drops them (`gc_call_effects::effects_of_ignoring`).
     let leaf = |callee: &str| {
-        callee.starts_with("llvm.")
+        // LLVM intrinsics are leaves, except a statepoint/patchpoint wrapper
+        // (`llvm.experimental.*`), which can wrap a collecting call.
+        (callee.starts_with("llvm.") && !callee.starts_with("llvm.experimental."))
             || matches!(callee, "js_shadow_slot_set" | "js_shadow_slot_bind")
             || effects.classify_direct_callee(callee) == GcCallEffect::CannotCollect
     };

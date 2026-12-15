@@ -575,8 +575,7 @@ fn emit_receiver_kind_branch(
         // test `expr/array_pop.rs` inlines. Lazy JSON arrays, Array subclass
         // instances, typed arrays and proxies take method dispatch. (A
         // header-less Buffer whose preceding byte happens to match reaches
-        // helpers that dispatch on Buffer / typed-array receivers first, the
-        // same helpers the unguarded pre-#10476 fold called on every receiver.)
+        // helpers that dispatch on Buffer / typed-array receivers first.)
         ReceiverKind::Array => {
             const POINTER_TAG_TOP16: &str = "32765"; // 0x7FFD
             const HANDLE_BAND_TOP: &str = crate::expr::receiver_range::HANDLE_BAND_TOP_LITERAL;

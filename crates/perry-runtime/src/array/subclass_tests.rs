@@ -163,7 +163,7 @@ fn array_object_receiver_is_safe_for_non_pointers_and_handle_band_ids() {
         addr_class::COMMON_HANDLE_BAND_END,
         addr_class::FETCH_HANDLE_BAND_START,
         addr_class::FETCH_HANDLE_BAND_END,
-        addr_class::PROXY_ID_BAND_START,
+        addr_class::UI_STATE_ID_BAND_START,
         addr_class::HANDLE_BAND_MAX - 1,
     ] {
         let hdr = id as *const ArrayHeader;
@@ -1070,9 +1070,8 @@ fn dense_array_subclass_guard_rejects_other_object_brands() {
 /// ACTUALLY retires one reports `true`.
 ///
 /// `array_subclass_fast_pop_validated` flushes the process-global store-plan
-/// cache when this returns `true`. It used to flush unconditionally, so a pop
-/// loop discarded every cached store plan in the program on every iteration
-/// while retiring a proof only on the first.
+/// cache when this returns `true`; flushing unconditionally would make a pop loop discard
+/// every cached store plan in the program on every iteration.
 #[test]
 fn retiring_a_packed_numeric_proof_reports_only_the_call_that_did_it() {
     let _global = crate::gc::global_side_table_test_lock();

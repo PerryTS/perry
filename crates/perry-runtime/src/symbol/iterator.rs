@@ -222,12 +222,12 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 /// method. This helper returns that iterator, or `val` unchanged when `val` is
 /// already an iterator / not iterable.
 ///
-/// Arrays now route through `array_values_iter` — the runtime has a real
-/// `.next`-bearing iterator (`ARRAY_ITERATOR_CLASS_ID`) since #321's
-/// `arr.values()` dispatch landed, so `yield* [..]` and any other consumer
-/// that drives `js_get_iterator(...).next()` works on a plain array. The
-/// for-of and spread fast paths still special-case arrays earlier (in the
-/// array-memcpy / index-loop arms) so they don't reach this helper.
+/// An array whose iterator is the intrinsic one routes through `array_values_iter` (an
+/// overridden one is invoked instead, `array_shape_iterator`) — the runtime has a real
+/// `.next`-bearing iterator (`ARRAY_ITERATOR_CLASS_ID`, #321), so `yield* [..]` and any
+/// other consumer that drives `js_get_iterator(...).next()` works on a plain array. The
+/// for-of and spread fast paths still special-case arrays earlier (in the array-memcpy
+/// / index-loop arms) so they don't reach this helper.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -375,10 +375,10 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     // an object pointer and crash (`for (x of 37) {}`). Strings ARE iterable, so
     // they fall through to the symbol lookup below.
     //
-    // #6454: a class DECLARATION is an INT32-tagged ClassRef, not a pointer, so
-    // this guard used to reject it as a primitive number — `yield* SomeTag` /
-    // `for (const x of SomeClass)` threw "is not iterable" without ever reaching
-    // the lookup at the bottom, even though `js_object_get_symbol_property`
+    // #6454: a class DECLARATION is an INT32-tagged ClassRef, not a pointer, so this guard
+    // must not reject it as a primitive number: `yield* SomeTag` /
+    // `for (const x of SomeClass)` must reach the lookup at the bottom, because
+    // `js_object_get_symbol_property`
     // resolves class refs (own static symbols → `resolve_proto_chain_symbol` →
     // `class_parent_closure`, the last of which exists precisely for effect's
     // `class Svc extends Context.Tag(id)<...>() {}`, #36/#321). Let a registered
@@ -393,8 +393,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     //
     // The `class_ref_id` registry probe (an RwLock read + hash lookup) is paid
     // ONLY by values this guard was already about to throw on — every pointer /
-    // string receiver, i.e. every array, object and string for-of, skips it. The
-    // hot path costs exactly what it did before #6454.
+    // string receiver, i.e. every array, object and string for-of, skips it.
     let mut is_registered_class_ref = false;
     {
         let jsv = crate::value::JSValue::from_bits((val_h.get_nanbox_f64()).to_bits());
@@ -409,10 +408,9 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     // over its Unicode code points per `String.prototype[Symbol.iterator]`
     // (ECMA-262 §22.1.3.36). The generic `[Symbol.iterator]` lookup below only
     // resolves the method off an OBJECT — for a string primitive
-    // `js_object_get_symbol_property` finds nothing, so `js_get_iterator` used
-    // to return the string UNCHANGED, and the lazy `for…of` loop then called
-    // `.next()` on the string itself → `(string).next is not a function`
-    // (#4892). This only bit the dynamic path (`for (c of v)` where `v: any`,
+    // `js_object_get_symbol_property` finds nothing, so returning the string UNCHANGED would
+    // make the lazy `for…of` loop call `.next()` on the string itself (#4892). This only
+    // matters on the dynamic path (`for (c of v)` where `v: any`,
     // or a segmenter-/destructure-derived value); statically-typed string
     // for-of never routes through here. Build the real String iterator object
     // directly, mirroring the array short-circuit at the top.
@@ -455,8 +453,7 @@ pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     // iterator, or (because the encodings are bit-identical) a plain number whose
     // value collides with a registered class id. Returning it would hand the
     // caller an INT32 as its own "iterator" and surface a misleading
-    // "next is not a function" later; throw here, exactly as before #6454 for
-    // every non-pointer value.
+    // "next is not a function" later; throw here, as for every other non-pointer value.
     if is_registered_class_ref {
         throw_value_not_iterable(val_h.get_nanbox_f64());
     }

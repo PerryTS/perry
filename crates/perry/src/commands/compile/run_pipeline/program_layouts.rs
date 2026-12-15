@@ -64,11 +64,15 @@ pub(super) fn compute(
             }
         }
     }
-    let program_layouts = std::sync::Arc::new(perry_codegen::layout_families::compute(
+    // A `--native-dynamic-layouts` image shares the application image's
+    // agent and owns none of its static layouts: it colours no keys (the
+    // agent's one colouring is the application's).
+    let program_layouts = std::sync::Arc::new(perry_codegen::layout_families::compute_image(
         ctx.native_modules
             .iter()
             .map(|(path, m)| (path.to_str().expect("module path"), m)),
         args.output_type == "executable",
+        !args.native_dynamic_layouts,
         &layout_reexports,
     ));
     Ok(Layouts {

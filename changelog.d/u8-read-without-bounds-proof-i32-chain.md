@@ -1,0 +1,1 @@
+A Uint8Array or Buffer element read with no bounds proof is a leaf of the i32 chain only as the direct operand of a bit operator (& | ^ << >> >>> ~, Math.imul, x|0); under + - * an out-of-range read now gives NaN like Node instead of 0, so stores such as `h[0] = h[i] + 1` write the right value.

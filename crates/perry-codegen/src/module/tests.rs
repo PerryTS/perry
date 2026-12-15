@@ -496,10 +496,9 @@ fn mach_o_split_promotes_only_globals_two_units_define() {
     // asks whether the initializer is zero. So promoting a
     // `zeroinitializer` global that only ONE unit defines moves it out of
     // zerofill `__DATA,__bss` and writes its zeros into the file — 25.16 MB
-    // (8.2%) of the Claude Code binary, all of it per-site inline caches
-    // (`[12 x i64] zeroinitializer` then; an 8-byte `ptr null` slot since
-    // #9708 — one per property-access site either way, each referenced by
-    // exactly one function and so by exactly one unit).
+    // (8.2%) of the Claude Code binary, all of it per-site inline caches (one per
+    // property-access site, each referenced by exactly one function and so by exactly one
+    // unit).
     // Promote only what a link would otherwise see defined twice; ELF/COFF
     // are unaffected either way (their BSS choice ignores linkage).
     let mut m = LlModule::new("arm64-apple-macosx15.0.0");
@@ -724,10 +723,8 @@ fn nounwind_comes_from_the_table_and_memory_from_the_contracts() {
     m.declare_function("js_object_get_field_slow", DOUBLE, &[I64, I64]);
     m.declare_function("js_stack_overflow", VOID, &[]);
     m.declare_function("not_in_the_table", VOID, &[]);
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
 
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     for line in [
         "declare i64 @js_nanbox_get_pointer(double) nounwind willreturn readnone\n",
         "declare i32 @js_is_truthy(double) nounwind willreturn readonly\n",
@@ -758,9 +755,7 @@ fn the_all_unsafe_table_makes_nothing_nounwind() {
     m.declare_function("js_nanbox_get_pointer", I64, &[DOUBLE]);
     m.declare_function("js_is_truthy", I32, &[DOUBLE]);
     m.declare_function("js_nanbox_string", DOUBLE, &[I64]);
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     assert!(!ir.contains("nounwind"), "{ir}");
     // A memory contract needs the table's `Leaf` too (`helper_decl_attrs`).
     assert!(
@@ -1103,9 +1098,7 @@ fn read_site_collecting_declarations_preserve_the_original_contract() {
         DOUBLE,
         &[I64, I64, I64, PTR],
     );
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     assert!(
         ir.contains("declare double @js_object_get_field_site_slow(i64, i64, ptr) cold\n"),
         "{ir}"
@@ -1174,9 +1167,7 @@ fn cold_arm_helpers_follow_the_cold_path_switch() {
         DOUBLE,
         &[DOUBLE, DOUBLE, I64],
     );
-    let f = m.define_function("main", I32, vec![]);
-    f.create_block("entry").ret(I32, "0");
-    let ir = m.to_ir();
+    let ir = declarations(&m);
     let cold = super::cold_paths_enabled();
     for (decl, attrs) in [
         ("declare void @js_gc_loop_safepoint()", " nounwind"),
@@ -1188,4 +1179,35 @@ fn cold_arm_helpers_follow_the_cold_path_switch() {
         let line = format!("{decl}{attrs}{}\n", if cold { " cold" } else { "" });
         assert!(ir.contains(&line), "missing {line:?} in:\n{ir}");
     }
+}
+
+/// Every declaration `m` holds, whether or not its text refers to it.
+fn declarations(m: &LlModule) -> String {
+    m.declarations
+        .iter()
+        .map(|(_, line)| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn a_whole_module_declares_only_what_its_text_names() {
+    let mut m = LlModule::new("x86_64-unknown-linux-gnu");
+    for name in [
+        "js_called",
+        "js_in_initializer",
+        "js_unused",
+        "perry_defined",
+    ] {
+        m.declare_function(name, VOID, &[]);
+    }
+    m.add_global("table", "ptr", "@js_in_initializer");
+    let f = m.define_function("perry_defined", VOID, vec![]);
+    let blk = f.create_block("entry");
+    blk.call_void("js_called", &[]);
+    blk.ret_void();
+    let ir = m.to_ir();
+    assert!(ir.contains("declare void @js_called()"), "{ir}");
+    assert!(ir.contains("declare void @js_in_initializer()"), "{ir}");
+    assert!(!ir.contains("@js_unused"), "{ir}");
+    assert!(!ir.contains("declare void @perry_defined"), "{ir}");
 }

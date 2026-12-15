@@ -197,6 +197,22 @@ fn inner_loop_bounded_buffer_fact_is_removed_after_outer_fact_invalidation() {
     assert_buffer_store_uses_dynamic_fallback(&ir);
 }
 
+/// The condition block that starts a versioned loop copy. `dispatch` (the
+/// guard's target) enters the copy through its `for.reenter` block, which the
+/// latch poll also branches to and which is laid out after the copy's blocks.
+fn loop_copy_condition<'a>(body: &'a str, dispatch: &str) -> &'a str {
+    let successor = |label: &str| {
+        block_between(body, &format!("\n{label}:"), "\n\n")
+            .rsplit("label %")
+            .next()
+            .and_then(|l| l.split([',', ' ', '\n']).next())
+            .expect("a loop copy's entry blocks end in a branch")
+    };
+    let reenter = successor(dispatch);
+    assert!(reenter.starts_with("for.reenter."), "{reenter}:\n{body}");
+    successor(reenter)
+}
+
 /// A stale length source never certifies a native store. A counter-versioned
 /// loop (fa6faf8bfa, 97ce0b74eb) has two copies: the CHECKED copy keeps the
 /// `js_buffer_set` fallback, and the FAST copy is entered only when the entry
@@ -238,8 +254,7 @@ fn assert_stale_length_store_is_checked_or_runtime_versioned(ir: &str) {
             .to_string()
     };
     let copy_entry = |dispatch: &str| -> usize {
-        let block = block_between(body, &format!("\n{dispatch}:"), "\n\n");
-        let target = label_after(block, "label %");
+        let target = loop_copy_condition(body, dispatch);
         body.find(&format!("\n{target}:"))
             .unwrap_or_else(|| panic!("missing loop copy {target}:\n{body}"))
     };
@@ -341,12 +356,7 @@ fn assert_out_of_range_counter_store_is_entry_guarded(ir: &str, inclusive: bool)
         .nth(1)
         .and_then(|l| l.split([',', ' ']).next())
         .expect("fast label");
-    let entry_block = block_between(body, &format!("\n{fast_entry}:"), "\n\n");
-    let cond_label = entry_block
-        .rsplit("label %")
-        .next()
-        .and_then(|l| l.split([',', ' ', '\n']).next())
-        .expect("fast copy branches to its condition");
+    let cond_label = loop_copy_condition(body, fast_entry);
     let cond_block = block_between(body, &format!("\n{cond_label}:"), "\n\n");
     let counter_slot = cond_block
         .lines()
@@ -1497,8 +1507,10 @@ fn bitwise_truncated_division_does_not_emit_sdiv_i32() {
         ir.contains("fdiv double"),
         "`(a / b) | 0` should lower through JS double division:\n{ir}"
     );
+    // AArch64 converts with the JavaScript semantics in one instruction.
     assert!(
-        ir.contains("@llvm.fabs.f64"),
+        ir.contains("call i32 @llvm.aarch64.fjcvtzs(")
+            || ir.contains("call double @llvm.fabs.f64("),
         "ToInt32 after division should keep the NaN/Infinity guard:\n{ir}"
     );
 }

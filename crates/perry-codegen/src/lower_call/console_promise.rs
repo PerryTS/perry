@@ -1118,9 +1118,8 @@ pub fn try_lower_native_method_str_dispatch(
         // Issue #510: also skip `NativeModuleRef` receivers (e.g. unknown
         // `fs.*` / `crypto.*` calls that fall through their dedicated arms).
         // `NativeModuleRef` lowers to literal `0.0`, which the runtime
-        // catch-all would treat as a primitive (`number`) and throw on. The
-        // pre-#510 behavior was a silent NULL_OBJECT_BYTES fallback —
-        // matching that here keeps "unsupported native module method" cases
+        // catch-all would treat as a primitive (`number`) and throw on. Skipping keeps the
+        // silent NULL_OBJECT_BYTES fallback: "unsupported native module method" cases
         // returning undefined instead of throwing. (Throwing would be more
         // helpful but requires per-module unimplemented-API detection at the
         // codegen site, tracked as part of the unimplemented-API plan in
@@ -1696,8 +1695,8 @@ pub fn try_lower_closure_call_fallthrough(
     // default build) → no emission, unchanged `<anonymous>` frame.
     let call_byte_offset = ctx.strings.pending_call_offset();
 
-    // #7154: this lowering held THREE classes of GC value in bare SSA
-    // registers across work that can collect, and a bare register is not a GC
+    // #7154: this lowering protects THREE classes of GC value that would otherwise sit in
+    // bare SSA registers across work that can collect, and a bare register is not a GC
     // root. Under `PERRY_GC_MOVING_LOOP_POLLS=1` a back-edge poll inside any of
     // that work runs an evacuating minor: each value SURVIVES (the capture
     // cell, shadow slot or module global it was read from is a root) and
@@ -1707,11 +1706,10 @@ pub fn try_lower_closure_call_fallthrough(
     //   * the CALLEE, held across the whole argument list. The checked unbox
     //     then masks a pre-move address and `js_closure_callN` reads a closure
     //     header out of abandoned memory — `TypeError: value is not a
-    //     function`, the failure shape #7154 has worn since #7184.
+    //     function`.
     //   * the `this` RECEIVER, held across the read of the callee off it AND
-    //     the argument list. #7206 fixed this operand on the sibling
-    //     `js_native_call_method_by_id` dispatch; this is the same operand on
-    //     the generic one.
+    //     the argument list. The sibling `js_native_call_method_by_id` dispatch roots the
+    //     same operand (#7206).
     //   * each already-lowered ARGUMENT, held across the arguments that follow
     //     it and across the rebind unbox below.
     //
@@ -1730,17 +1728,15 @@ pub fn try_lower_closure_call_fallthrough(
     // arguments are re-read after it, not before — see
     // `RootedOperands::reread_one`. The receiverless path takes
     // `js_closure_unbox_callee_checked`, which is a tag check and a mask and
-    // allocates nothing, so `f(x, y)` on inert operands emits exactly the IR it
-    // emitted before this change.
+    // allocates nothing.
     //
     // Temp roots, not re-lowering: re-lowering the callee or the receiver would
     // observe an assignment made by an argument, which is a miscompile rather
     // than a rooting fix.
     //
-    // This is the lowering that named the missing combinator. It consumes the
-    // group in TWO instructions with an allocating step between them, so it
-    // needs a re-read at two points, and every `with_operands_rooted*` form has
-    // exactly one. The scope now belongs to `with_rooted_group`; the body is a
+    // This lowering consumes the group in TWO instructions with an allocating step between
+    // them, so it needs a re-read at two points, and every `with_operands_rooted*` form has
+    // exactly one. The scope belongs to `with_rooted_group`; the body is a
     // separate function only so that owning the release costs a wrapper rather
     // than a 260-line reindentation.
     with_rooted_group(ctx, args.len() + 2, |ctx, group| {

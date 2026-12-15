@@ -2,8 +2,8 @@
 //! pause the shared `process.stdin` stream.
 //!
 //! The readline interface and `process.stdin` share one native reader. Perry
-//! used to mark the interface closed without pausing that reader, so bytes
-//! written after `rl.close()` still reached a `process.stdin` `data` listener.
+//! must not mark the interface closed without pausing that reader, or bytes
+//! written after `rl.close()` still reach a `process.stdin` `data` listener.
 //! Node pauses stdin on both `rl.close()` and `rl.pause()`. The stream remains
 //! usable: an explicit `process.stdin.resume()` after close enables delivery
 //! again.

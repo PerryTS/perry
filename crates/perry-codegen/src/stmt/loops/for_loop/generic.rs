@@ -449,6 +449,12 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     }
 
     // Branch from the block holding the init into the cond block.
+    // R-POLL-AT-CALL: through the re-entry block, which a fired latch poll
+    // also branches to, so the poll is outside the loop the optimizer sees.
+    let reenter_idx = ctx.new_block(&format!("{label_prefix}.reenter"));
+    let reenter_label = ctx.block_label(reenter_idx);
+    ctx.block().br(&reenter_label);
+    ctx.current_block = reenter_idx;
     ctx.block().br(&cond_label);
 
     // Cond block — fast i32 path when both counter and length are i32.
@@ -564,7 +570,6 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
         ctx.current_block = slow_idx;
         if let Some(cond_expr) = condition {
             let i1 = lower_test(ctx, cond_expr)?;
-            emit_gc_loop_safepoint(ctx, &[], &[cond_expr]);
             ctx.block().cond_br(&i1, &body_label, &exit_label);
         } else {
             ctx.block().br(&body_label);
@@ -573,11 +578,9 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
     } else {
         false
     };
-    let mut condition_polled = false;
     if !used_i32_cond {
         if let Some(cond_expr) = condition {
             let i1 = lower_test(ctx, cond_expr)?;
-            condition_polled = emit_gc_loop_safepoint(ctx, &[], &[cond_expr]);
             ctx.block().cond_br(&i1, &body_label, &exit_label);
         } else {
             // `for (;;)` — unconditional jump into the body. May be an
@@ -639,7 +642,6 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
         ctx.block().asm_sideeffect_barrier();
     }
     if !ctx.block().is_terminated() {
-        emit_gc_loop_body_end_safepoint(ctx, body, condition_polled);
         ctx.block().br(&update_label);
     }
 
@@ -667,7 +669,6 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
                 let _ = lower_expr(ctx, update_expr)?;
             }
         }
-        emit_gc_loop_safepoint(ctx, &[], &[update_expr]);
     }
     // #6072: a loop-private i32 counter is invisible to the `Update` lowering
     // (it is not in `ctx.i32_counter_slots`), so advance it here. The classifier
@@ -686,6 +687,8 @@ pub(in crate::stmt::loops) fn lower_for_after_init_impl(
         }
     }
     if !ctx.block().is_terminated() {
+        let controls: Vec<&perry_hir::Expr> = condition.into_iter().chain(update).collect();
+        super::safepoint::emit_gc_loop_latch_safepoint(ctx, body, &controls, &reenter_label);
         ctx.block().br_latch(&cond_label, latch_tag);
     }
     ctx.active_region_id = previous_region_id;

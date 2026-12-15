@@ -86,6 +86,7 @@ fn ir_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -592,8 +593,8 @@ fn add(left: Expr, right: Expr) -> Expr {
 /// `let a = 12345678; for (…) { acc += a % 1000; a = a + 1; }`
 ///
 /// `a` is mutated by an unbounded `+ 1` chain, so it is (correctly) NOT in the
-/// i32-range `integer_locals` set — before #7404 this fell through to
-/// `frem double`, i.e. a `bl _fmod` libm call on AArch64.
+/// i32-range `integer_locals` set, yet `a % 1000` takes the integer modulo fast path
+/// rather than `frem double`, i.e. a `bl _fmod` libm call on AArch64.
 #[test]
 fn i64_range_local_reaches_the_integer_modulo_fast_path() {
     let ir = emitted_ir(probe_module(
@@ -790,22 +791,48 @@ fn hash_loop_ir(param_ty: Type) -> String {
     emitted_ir(probe_module("char_code_at_unit.ts", params, body))
 }
 
+/// The lines of each block of `ir` whose label starts with `prefix`.
+fn blocks_labelled<'a>(ir: &'a str, prefix: &str) -> Vec<&'a str> {
+    let mut inside = false;
+    let mut lines = Vec::new();
+    for line in ir.lines() {
+        if !line.starts_with(' ') && line.ends_with(':') {
+            inside = line.starts_with(prefix);
+        } else if line.starts_with('}') {
+            inside = false;
+        } else if inside {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
 #[test]
 fn char_code_at_on_a_proven_string_receiver_is_statically_numeric() {
     // Defect 1: `is_numeric_expr` had no arm for a String-method call, so
     // `h ^ s.charCodeAt(i)` failed `expr/binary.rs`'s "both operands are
     // statically primitive" test and every iteration paid a
     // `js_dynamic_bitxor` FFI call to compute an integer xor.
+    //
+    // The loop is versioned on its indexed-owner proof (#13373): the admitted
+    // clone reads the byte and xors it as an i32 with no call at all. The
+    // other clone runs when the entry test fails (an SSO or non-ASCII
+    // receiver, a modified `%String.prototype%`); its `charCodeAt` is the
+    // checked entry (#11915), and its xor takes the guarded i32 form, whose
+    // dynamic arm is reached only by a value the f64 test refuses (NaN of an
+    // out-of-range index). No per-iteration helper call either way.
     let ir = hash_loop_ir(Type::String);
+    let fast = blocks_labelled(&ir, "indexed.owner.fast").join("\n");
     assert!(
-        !ir.contains("call double @js_dynamic_bitxor"),
-        "a xor against String.prototype.charCodeAt must not route through \
-         the BigInt-aware dynamic helper — charCodeAt is a Number:\n{ir}"
+        fast.contains("xor i32") && !fast.contains("@js_dynamic_bitxor"),
+        "the admitted loop must xor the charCodeAt result inline as an i32:\n{ir}"
     );
-    assert!(
-        ir.contains("xor i32"),
-        "the xor must lower inline once both operands are proven \
-         non-BigInt primitives:\n{ir}"
+    let dynamic = blocks_labelled(&ir, "bitwise_i32_left.dynamic").join("\n");
+    assert_eq!(
+        ir.matches("call double @js_dynamic_bitxor").count(),
+        dynamic.matches("call double @js_dynamic_bitxor").count(),
+        "a xor against String.prototype.charCodeAt may reach the BigInt-aware \
+         dynamic helper only behind the guarded i32 form's numeric test:\n{ir}"
     );
 }
 

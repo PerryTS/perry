@@ -4,8 +4,8 @@ use super::*;
 
 /// How one array pattern reaches its elements.
 pub(crate) enum ArraySource {
-    /// Drive the spec iterator protocol on this expression, unguarded. What
-    /// every array pattern did before #10086, and what a source statically known not to be an array does.
+    /// Drive the spec iterator protocol on this expression, unguarded: the path for a source
+    /// statically known not to be an array.
     Iterator(Expr),
     /// The source admits the non-iterator arm: [`FastPlan`] carries both the
     /// runtime guard and the fast element source.

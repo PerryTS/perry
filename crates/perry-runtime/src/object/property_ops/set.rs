@@ -560,7 +560,7 @@ pub(crate) fn own_set_descriptor(target: f64, key: f64) -> Option<OwnSetDescript
 
     // The null-receiver guard stays BEFORE the coercion: `key_to_rust_string`
     // can run a user `toString`, and moving it earlier would make that side
-    // effect observable on a path that previously short-circuited.
+    // effect observable on a path that short-circuits.
     // ClassRef constructors are non-pointer values with an own prototype.
     if extract_pointer(target.to_bits()) as usize == 0
         && crate::object::class_ref_id(target).is_none()
@@ -1326,15 +1326,14 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                             if inherited_disposed_readonly {
                                 return false;
                             }
-                            // Class instance: the `class_id == 0` guard previously sent
-                            // EVERY wide class-instance build down the O(own-key) slow
-                            // walk (O(n²)). Safe to fast-path when no inherited accessor /
+                            // Class instance: a `class_id == 0` guard would send EVERY wide class-instance build down
+                            // the O(own-key) slow walk (O(n²)). Safe to fast-path when no inherited accessor /
                             // non-writable anywhere in the prototype chain could intercept
                             // this key.
                             //
                             // This receiver-based [[Set]] is the dominant real-code store
                             // path (codegen emits js_put_value_set for many `obj.f = v`),
-                            // and it re-ran the full O(chain) interception walk on every
+                            // and it must not re-run the full O(chain) interception walk on every
                             // call. Consult the SHARED store-plan cache first: the verdict
                             // is the identical `!class_instance_set_may_intercept(class_id,
                             // key)` that `js_object_set_field_by_name` already memoizes, so
@@ -1367,10 +1366,7 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                                 // #8113: this asks for ORDINARY specifically —
                                 // it must stay FALSE for a class object or
                                 // #6595 reopens. `object_is_regular` is exactly
-                                // `descriptor.object_kind == Ordinary` since
-                                // #8086, so it is the same predicate the
-                                // deleted `object_type == OBJECT_TYPE_REGULAR`
-                                // word expressed, not the weaker
+                                // `descriptor.object_kind == Ordinary` (#8086), not the weaker
                                 // "is an ObjectHeader" test.
                                 && crate::object::object_is_regular(
                                     addr as *const crate::ObjectHeader,
@@ -1438,6 +1434,12 @@ pub(crate) fn ordinary_set_with_receiver(target: f64, key: f64, value: f64, rece
                         if module_name == "buffer.Buffer" && prop == "poolSize" {
                             crate::object::set_buffer_pool_size(value);
                         } else {
+                            crate::object::nm_namespace_hooks::interp_refuse_nm_member(
+                                obj as usize,
+                                &module_name,
+                                &prop,
+                                false,
+                            );
                             crate::object::native_namespace_prop_override_store(
                                 &module_name,
                                 &prop,

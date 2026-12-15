@@ -54,8 +54,8 @@ use perry_hir::{BinaryOp, Expr, Param, Stmt, UnaryOp};
 /// i32 slot → double slot), not a theoretical one.
 ///
 /// Declared types are evidence here in a way they are NOT generally: Perry
-/// does not enforce annotations, but a mis-annotated key is a pre-existing
-/// wrong-code hazard on the byte path, identical to the one before #7700.
+/// does not enforce annotations, but a mis-annotated key is already a wrong-code hazard on
+/// the byte path, which this walk does not widen.
 pub(crate) fn collect_numeric_typed_locals(
     stmts: &[Stmt],
     params: &[Param],

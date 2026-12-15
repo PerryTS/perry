@@ -1,7 +1,7 @@
 // demonstrates: the smallest complete Perry UI app
 // docs: docs/src/ui/overview.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, web, wasm
+// targets: ios-simulator, web
 
 import { App, Text, VStack } from "perry/ui"
 

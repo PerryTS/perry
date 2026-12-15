@@ -249,9 +249,9 @@ fn stable_type_key(ty: &perry_hir::types::Type) -> String {
 /// We also mix in environment inputs read at compile time that are not part
 /// of `CompileOptions`. `compile_env::COMPILE_ENV_VARS` is the authority
 /// shared with the build cache, including contract and proof negative controls.
-/// PATH is the one exception: the object key hashes the `opt` and `clang` it
-/// resolves to (`object_tools`), while the build cache, whose linker finds
-/// more tools on PATH, still hashes PATH itself.
+/// PATH is the one exception: the object key hashes the external `opt` and
+/// `clang` that emit the object, if any (`object_tools`), while the build
+/// cache, whose linker finds more tools on PATH, still hashes PATH itself.
 ///
 /// NOT captured in the key: the host CPU. By default (`PERRY_TARGET_CPU`
 /// unset) `compile_ll_to_object` passes the target triple's fixed baseline
@@ -467,9 +467,7 @@ fn compute_object_cache_key_with_env(
 
     // HIR fingerprint (issue #686). Computed by
     // `perry_hir::stable_hash::hash_module` over the post-transform HIR
-    // that `compile_module` actually consumes. Replaces the previous
-    // source-bytes hash. Field tag is "hir" (intentionally distinct from
-    // the old "src") so any pre-#686 cache entries cleanly miss.
+    // that `compile_module` actually consumes.
     h.field("hir", &format!("{:016x}", hir_hash));
 
     // Target + top-level shape.
@@ -596,6 +594,14 @@ fn compute_object_cache_key_with_env(
     h.field(
         "async_graph",
         if opts.module_graph_has_tla { "1" } else { "0" },
+    );
+    h.field(
+        "process_stdio_unlinked",
+        if opts.process_stdio_unlinked {
+            "1"
+        } else {
+            "0"
+        },
     );
     h.field(
         "performance_clock",
@@ -1230,9 +1236,9 @@ fn compute_object_cache_key_with_env(
     // cannot hit. Hash names and distinguish absence from a present empty value.
     h.field("compile_env_format", "shared-lossless-v1");
     h.field("nanbox_canon_contract", "required-handle-tag-v1");
-    // Object emission reads PATH only to find `opt` and `clang`; the key
-    // hashes the tools found instead, so a wrapper that prepends its own
-    // directories (`perf`, `time`) reuses every object.
+    // Object emission reads PATH only when it runs an external `opt` and
+    // `clang`; the key hashes the tools found instead, so a wrapper that
+    // prepends its own directories (`perf`, `time`) reuses every object.
     h.field(
         "object_tools",
         perry_codegen::linker::object_toolchain_key(),
@@ -1436,9 +1442,8 @@ impl ObjectCache {
     /// miss, for the same reason.
     ///
     /// An entry is only a hit when both halves are present. A `.o` without
-    /// a manifest is an entry written by a pre-#6439 perry — its FFI
-    /// provenance is unknowable, and guessing "no providers" is exactly the
-    /// bug that made `api.ts` link cold and fail warm. Reporting a miss
+    /// a manifest has unknowable FFI provenance, and guessing "no providers" would make
+    /// the module link cold and fail warm. Reporting a miss
     /// recompiles the module once, writes the manifest, and the entry is
     /// whole from then on; no user action, no cache wipe.
     ///

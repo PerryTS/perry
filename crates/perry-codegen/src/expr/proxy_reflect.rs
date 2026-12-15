@@ -681,11 +681,8 @@ fn same_put_value_receiver_expr(target: &Expr, receiver: &Expr) -> bool {
         // trees are one source evaluation. The arms above are only the cheap,
         // allocation-free cases; any other base form — a private read
         // (`this.#tail.next = …` puts a `PrivateGuard` under the
-        // `PropertyGet`), `super.x`, a private accessor, `new C()` — used to
-        // fall out as "distinct receiver" and take the explicit-receiver
-        // lowering, which evaluates the receiver a SECOND time, AFTER the RHS.
-        // `this.#tail.next = this.#tail = node` then wrote `next` onto the NEW
-        // node, and a getter-backed base ran its getter twice. Compare the
+        // `PropertyGet`), `super.x`, a private accessor, `new C()` — would evaluate the receiver
+        // a SECOND time, AFTER the RHS, under the explicit-receiver lowering. Compare the
         // remaining shapes structurally instead of refusing them.
         (a, b) => {
             std::mem::discriminant(a) == std::mem::discriminant(b)
@@ -796,24 +793,14 @@ fn try_lower_process_env_put_value_set(
         return Ok(None);
     }
 
-    // #7615 slice 7. `key_handle` used to be stripped to a RAW `StringHeader*`
-    // here and then held across `value`'s lowering — arbitrary user code —
-    // before `js_setenv` dereferenced it. That is #7280 taxonomy (a): once a
-    // pointer has left the NaN-boxed representation, no re-read of a rooted
-    // slot can repair it, because the slot holds the box and the register holds
-    // the address.
-    //
-    // Both branches were exposed and for different reasons. The literal branch
-    // loads the key's `__perry_init_strings_*` handle global, which is a
-    // registered root that evacuation REWRITES — #7114 exactly, one operand
-    // over from the `PutValueSet` key that #7201 fixed. The computed branch is
-    // worse: `js_to_property_key` returns a FRESH string with no other root at
-    // all, so a sweep between here and `js_setenv` frees it.
-    //
-    // The fix is to keep the key NaN-boxed across the value's lowering and take
-    // the raw pointer below it. The literal branch is `Expr::String`, which
-    // `operand_protection` answers with `Reload` — no runtime slot, just the
-    // load emitted again below the window.
+    // #7615 slice 7. Keep `key_handle` NaN-boxed across `value`'s lowering (arbitrary user
+    // code) and take the raw pointer below it: once a pointer has left the NaN-boxed
+    // representation, no re-read of a rooted slot can repair it, because the slot holds
+    // the box and the register holds the address (#7280 taxonomy (a)). The computed
+    // branch's `js_to_property_key` returns a FRESH string with no other root, so a sweep
+    // before `js_setenv` would free it. The literal branch is `Expr::String`, which
+    // `operand_protection` answers with `Reload`: no runtime slot, just the load emitted
+    // again below the window.
     if let Expr::String(property) = key {
         // Literal key. Its `__perry_init_strings_*` handle global is a
         // registered root, so nothing needs a slot — but the global is one the
@@ -862,6 +849,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     match expr {
         Expr::ProxyNew { target, handler } => {
             downgrade_unknown_call_expr(ctx, target);
@@ -1176,21 +1164,10 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // evaluation cannot rebind it. Otherwise the outlined rooted
             // group below snapshots the source reference before either runs.
             //
-            // #7201: the KEY is not covered by that argument, and the comment
-            // that used to sit here claimed it was — "a moved key merely misses
-            // by stale bits (identity compare — false negatives only)". That is
-            // true of the three way-compares and false of everything below
-            // them: the miss falls through to `put.dynic.slow`, which hands the
-            // SAME register to `js_put_value_set_dyn_ic`, which DEREFERENCES it
-            // as a `StringHeader*`. `this.viaBlock = churn()` inside a
-            // `static { … }` block is the shipped shape (#7201): the key
-            // literal's `__perry_init_strings_*` handle is a registered root
-            // that evacuation REWRITES, so the register loaded above `churn()`
-            // names from-space and the slow path reads a relocated string
-            // header — SIGSEGV, or a property under a garbage name.
-            //
-            // An identity-compare-only use is not the only use. Re-derive the
-            // key below the value, exactly as every other store operand does.
+            // #7201: the KEY is not covered by that argument. The store
+            // (`js_put_value_set_dynamic`) dereferences a string key, and evaluating the value can
+            // move it: a register loaded above the value would name from-space. Re-derive the key
+            // below the value, exactly as every other store operand does.
             let stable_base = match target.as_ref() {
                 Expr::This => true,
                 Expr::LocalGet(id) => {

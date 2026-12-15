@@ -256,8 +256,8 @@ export function notificationOnBackgroundReceive(
  *
  * `trigger.type` must be a string literal at the call site so the codegen
  * can route to the right native trigger constructor:
- * - `"interval"` — fires after `seconds` (must be ≥ 60 if `repeats` is true,
- *    per UN constraints). Backed by `UNTimeIntervalNotificationTrigger` on
+ * - `"interval"` — fires after `seconds`; a repeating trigger waits at least
+ *    60 seconds, the minimum the system accepts. Backed by `UNTimeIntervalNotificationTrigger` on
  *    Apple, `AlarmManager` on Android (not yet wired).
  * - `"calendar"` — fires once when wall-clock reaches `date`. Backed by
  *    `UNCalendarNotificationTrigger` on Apple.
@@ -265,8 +265,8 @@ export function notificationOnBackgroundReceive(
  *    only via `UNLocationNotificationTrigger`; logged + skipped on macOS
  *    (no `CLLocationManager` notification trigger on the desktop OS).
  *
- * No-op on tvOS/visionOS/watchOS/GTK4/Windows/Web until the equivalent
- * native pipeline is wired.
+ * No-op on tvOS/visionOS/GTK4/Windows/Web until the equivalent native
+ * pipeline is wired.
  */
 export function notificationSchedule(opts: {
     id: string;
@@ -296,7 +296,7 @@ export function notificationCancel(id: string): void;
  * isn't wired yet; until it is, `action` is always `undefined`.
  *
  * Backed by `UNUserNotificationCenterDelegate.didReceiveNotificationResponse`
- * on Apple. No-op on tvOS/visionOS/watchOS/Android/GTK4/Windows/Web until
+ * on Apple. No-op on tvOS/visionOS/Android/GTK4/Windows/Web until
  * the equivalent native pipeline is wired.
  */
 export function notificationOnTap(cb: (id: string, action?: string) => void): void;

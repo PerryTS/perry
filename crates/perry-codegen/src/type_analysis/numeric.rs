@@ -435,7 +435,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // `a || b` / `a && b` / `a ?? b` select ONE OF THE OPERAND VALUES —
         // never a synthesized value — so the result is numeric when BOTH
         // operands are (repsel Phase 4a.0, #6904: `(counts[v] || 0) + 1`
-        // previously routed the whole Add through
+        // otherwise routes the whole Add through
         // `js_dynamic_string_or_number_add`).
         //
         // Soundness notes:
@@ -445,7 +445,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // * A proven-numeric operand can still surface a BOXED value at
         //   runtime through a raw-f64 array/field read's cold fallback (a
         //   hole reads `undefined`). That hazard is tracked separately by
-        //   `expr_may_return_boxed_value_from_raw_f64_fallback`, which gained
+        //   `expr_may_return_boxed_value_from_raw_f64_fallback`, which has
         //   the matching Logical arm — every consumer of `is_numeric_expr`
         //   that needs a REAL double (truthiness fcmp, fadd operands, raw
         //   stores) already consults it and inserts `js_number_coerce` /
@@ -1199,9 +1199,13 @@ fn integer_magnitude_bits_inner(ctx: &FnCtx<'_>, e: &Expr, allow_i64_locals: boo
     match e {
         Expr::Integer(v) => Some(crate::collectors::ceil_log2_abs(*v)),
         // A byte value — #7700: only with a numeric key. A property read has no
-        // magnitude bound at all.
+        // magnitude bound at all. R-OOB-NAN: and only in bounds: out of range
+        // the read is `undefined` (NaN under `%`, `+`), and the `%` fast path's
+        // `fptosi` of it read INT_MIN (`u8[7] % 3` printed -2).
         Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. } => {
-            crate::expr::ta_element_read::byte_read_is_numeric(ctx, e).then_some(8)
+            (crate::expr::ta_element_read::byte_read_is_numeric(ctx, e)
+                && crate::expr::ta_element_read::byte_read_is_in_bounds(ctx, e))
+            .then_some(8)
         }
         Expr::LocalGet(id) | Expr::Update { id, .. } => {
             if ctx.integer_locals.contains(id) {

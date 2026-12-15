@@ -81,6 +81,8 @@ mod this_as_value;
 pub(crate) mod typed_locals;
 mod uppercase_strings;
 
+use perry_hir::Stmt;
+
 // Public re-exports for the visible API.
 pub use cjs_scaffolding::{
     census as cjs_preamble_census, is_cjs_wrapped_module, CjsPreambleCensus,
@@ -170,10 +172,59 @@ pub(crate) use shadow_slots::{
 pub(crate) use spec_abi_sites::{
     callee_demoted_params, collect_spec_abi_facts_with, guarded_number_array_param_eligible,
     reassigned_locals, reassigned_locals_in_module, rebound_locals, string_accumulator_locals,
-    unrebound_params, utf16_cursor_bindings, SpecParamRep, SpecTaBinding, StringAppendLocals,
+    utf16_cursor_bindings, SpecParamRep, SpecTaBinding, StringAppendLocals,
 };
 pub(crate) use straight_line_stores::count_straight_line_store_sites;
 pub(crate) use this_as_value::{
     class_chain_extends_builtin_error, class_chain_has_unmodeled_base, class_uses_this_as_value,
     inlined_constructor,
 };
+
+/// Pre-order visit of every statement in `stmts`, descending through nested
+/// statement positions. Closure bodies sit inside expressions, so they are
+/// separate regions this walk never enters.
+fn walk_stmts<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
+    for s in stmts {
+        f(s);
+        match s {
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                walk_stmts(then_branch, f);
+                if let Some(eb) = else_branch {
+                    walk_stmts(eb, f);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => walk_stmts(body, f),
+            Stmt::For { init, body, .. } => {
+                if let Some(init) = init {
+                    walk_stmts(std::slice::from_ref(init.as_ref()), f);
+                }
+                walk_stmts(body, f);
+            }
+            Stmt::Try {
+                body,
+                catch,
+                finally,
+                ..
+            } => {
+                walk_stmts(body, f);
+                if let Some(c) = catch {
+                    walk_stmts(&c.body, f);
+                }
+                if let Some(fin) = finally {
+                    walk_stmts(fin, f);
+                }
+            }
+            Stmt::Switch { cases, .. } => {
+                for c in cases {
+                    walk_stmts(&c.body, f);
+                }
+            }
+            Stmt::Labeled { body, .. } => walk_stmts(std::slice::from_ref(body.as_ref()), f),
+            _ => {}
+        }
+    }
+}

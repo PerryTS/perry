@@ -83,6 +83,8 @@ use std::collections::{HashMap, HashSet};
 
 use perry_hir::{Expr, Stmt};
 
+use super::walk_stmts;
+
 /// Locals eligible for an at-allocation all-pointer element-layout
 /// declaration. See the module docs for the four admission terms.
 pub(crate) fn collect_all_pointer_array_locals(
@@ -187,59 +189,6 @@ pub(crate) fn collect_all_pointer_array_locals(
 
     candidates.retain(|id| !killed.contains(id) && pushed.contains(id));
     candidates
-}
-
-/// Statement-level descent. `for_each_expr_in_stmts` visits expressions, not
-/// `Stmt::Let` ids, so the binding scan needs its own walk. It descends into
-/// every nested statement position; a `Let` inside a closure body belongs to
-/// that closure's own region (which collects its own facts) and its id is
-/// distinct, so seeing it here is harmless — the kill walk above descends into
-/// closures too, and every use of such an id is inside the closure body it is
-/// scoped to.
-fn walk_stmts<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
-    for s in stmts {
-        f(s);
-        match s {
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                walk_stmts(then_branch, f);
-                if let Some(eb) = else_branch {
-                    walk_stmts(eb, f);
-                }
-            }
-            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => walk_stmts(body, f),
-            Stmt::For { init, body, .. } => {
-                if let Some(init) = init {
-                    walk_stmts(std::slice::from_ref(init.as_ref()), f);
-                }
-                walk_stmts(body, f);
-            }
-            Stmt::Try {
-                body,
-                catch,
-                finally,
-                ..
-            } => {
-                walk_stmts(body, f);
-                if let Some(c) = catch {
-                    walk_stmts(&c.body, f);
-                }
-                if let Some(fin) = finally {
-                    walk_stmts(fin, f);
-                }
-            }
-            Stmt::Switch { cases, .. } => {
-                for c in cases {
-                    walk_stmts(&c.body, f);
-                }
-            }
-            Stmt::Labeled { body, .. } => walk_stmts(std::slice::from_ref(body.as_ref()), f),
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]
@@ -378,8 +327,7 @@ mod tests {
     }
 
     /// `out[0] = {...}` on an array-typed local lowers to `PutValueSet`, not
-    /// `IndexSet` — the form the kill list originally missed, caught by the
-    /// probe in the #7469 PR.
+    /// `IndexSet`: the kill list must cover that form (#7469).
     #[test]
     fn a_put_value_store_refuses_the_local() {
         let stmts = vec![

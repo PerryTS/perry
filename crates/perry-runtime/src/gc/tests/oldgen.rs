@@ -1235,7 +1235,7 @@ fn test_old_gen_in_use_bytes_delta_matches_recompute_across_alloc_and_reclaim() 
 /// whole-heap old→young remembered-set rebuild. A minor's old→young RS is
 /// maintained by the write barriers plus this cycle's `evacuation_sticky`
 /// and reclaim's `restore_surviving_dirty_coverage`, so the from-scratch
-/// O(all-objects) walk is skipped. Full cycles now fold the rebuild into marking
+/// O(all-objects) walk is skipped. Full cycles fold the rebuild into marking
 /// too; their separate rebuild object-visit counter stays zero.
 #[test]
 fn test_minor_skips_whole_heap_old_to_young_rebuild() {

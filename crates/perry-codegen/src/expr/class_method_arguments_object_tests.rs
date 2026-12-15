@@ -124,6 +124,7 @@ fn ir_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -345,8 +346,8 @@ fn pushes_of(ir: &str, literal: &str) -> usize {
 /// all three must be pushed into the bundle, and the bundle must be marked.
 ///
 /// The index read deliberately prevents the length-only direct ABI from
-/// scalarizing the object. This continues to cover the materialized path which
-/// originally lost the first two arguments in #8040.
+/// scalarizing the object. This covers the materialized path, which must not lose
+/// the first two arguments (#8040).
 #[test]
 fn a_class_method_reading_arguments_is_handed_every_passed_argument() {
     let mut module = module_with_tail(synthetic_arguments_param());
@@ -503,8 +504,8 @@ fn a_length_only_family_call_keeps_the_scalar_arguments_abi() {
     );
 }
 
-/// The safety half: a real `...rest` with no `arguments` read keeps the old
-/// shape. It bundles only the args PAST the declared params, and is not marked.
+/// The safety half: a real `...rest` with no `arguments` read bundles only the args PAST
+/// the declared params, and is not marked.
 ///
 /// Without this, "bundle everything from 0 and always mark" passes the positive
 /// test while silently rewriting `m(a, b, ...rest)` so `rest` aliases the full

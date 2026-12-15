@@ -1,10 +1,9 @@
 //! #11286: the handle dispatch-extension tables must hold every registrant.
 //!
-//! They used to be fixed four-slot arrays whose overflow path overwrote the
-//! last slot, so a fifth registrant silently evicted the fourth. Five crates
+//! A fifth registrant must not evict the fourth. Five crates
 //! register a method extension (perry-ext-http's server and client halves,
 //! perry-ext-net, perry-ext-ws, perry-ext-nodemailer), so a program linking
-//! all of them lost one crate's dynamic dispatch depending on first-use order.
+//! all of them must keep their dynamic dispatch whatever the first-use order.
 
 use super::*;
 use std::sync::atomic::AtomicU64;
@@ -113,8 +112,7 @@ fn global_tables_dispatch_to_more_than_four_extensions() {
     let name = b"probe";
     for k in 0..N {
         let handle = BASE + k;
-        // Every registrant must answer for its own handle — before #11286 the
-        // fifth registration overwrote the fourth, so k == 3 lost dispatch.
+        // Every registrant must answer for its own handle.
         let v = unsafe { method(handle, name.as_ptr(), name.len(), ptr::null(), 0) };
         assert_eq!(v, (100 + k) as f64, "method extension #{k} lost");
         let v = unsafe { property(handle, name.as_ptr(), name.len()) };

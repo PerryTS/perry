@@ -23,14 +23,11 @@ use crate::OutputFormat;
 
 use super::{CompilationContext, CompileArgs, CompileResult, NativeBackend};
 
-/// Historical leftover from the pre-#1696 V8/`deno_core` fallback runtime
-/// (`perry-jsruntime`, removed). `ctx.js_modules` is only ever populated
-/// alongside `ctx.js_runtime_importers` (see `collect_modules.rs`), and
+/// Dead code: `ctx.js_modules` is only ever populated alongside
+/// `ctx.js_runtime_importers` (see `collect_modules.rs`), and
 /// `enforce_js_runtime_gate` (`bootstrap.rs`) hard-errors the build as soon
-/// as `js_runtime_importers` is non-empty — well before this function's
-/// caller runs. In current builds `ctx.js_modules` is therefore always
-/// empty here, so this function is effectively dead code kept around
-/// for the (currently unreachable) day a JS engine ships again.
+/// as `js_runtime_importers` is non-empty, well before this function's
+/// caller runs. `ctx.js_modules` is therefore always empty here.
 pub(super) fn generate_js_bundle(ctx: &CompilationContext, output_dir: &Path) -> Result<PathBuf> {
     let bundle_path = output_dir.join("__perry_js_bundle.js");
 
@@ -58,21 +55,16 @@ pub(super) fn generate_js_bundle(ctx: &CompilationContext, output_dir: &Path) ->
     Ok(bundle_path)
 }
 
-/// Issue #818 follow-up, now historical: this generated a C constructor
-/// that registered every bundled JS module (and bare-specifier alias)
-/// into `perry-jsruntime`'s embedded-module map at startup, so the V8
-/// fallback `ModuleLoader` could consult the in-memory map before
-/// touching disk. `perry-jsruntime` (V8 via `deno_core`) was removed in
-/// #1696 — Perry ships no JS engine and compiles TypeScript ahead-of-time
-/// only, so `js_register_embedded_module`/`js_register_embedded_alias`
-/// (declared as `extern` below) no longer have any implementation to
-/// link against.
+/// Generates a C constructor that registers every bundled JS module (and
+/// bare-specifier alias) into an embedded-module map at startup. Perry ships
+/// no JS engine, so `js_register_embedded_module`/`js_register_embedded_alias`
+/// (declared as `extern` below) have no implementation to link against.
 ///
 /// Like `generate_js_bundle` above, this function is effectively dead
 /// code today: `ctx.js_modules` can't be non-empty by the time its
 /// caller runs, because `enforce_js_runtime_gate` hard-errors the build
 /// as soon as any entry lands in `ctx.js_modules` (see that function's
-/// doc comment). Kept for reference / in case a JS engine returns.
+/// doc comment).
 pub(super) fn generate_embedded_js_object(
     ctx: &CompilationContext,
     output_dir: &Path,
@@ -1498,7 +1490,7 @@ pub(super) fn compile_for_wasm(
 
     Ok(CompileResult {
         output_path,
-        target: "wasm".to_string(),
+        target: super::web_target::WEB_LEGACY.to_string(),
         bundle_id: None,
         is_dylib: false,
         codegen_cache_stats: None,

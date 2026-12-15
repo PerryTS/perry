@@ -895,7 +895,7 @@ pub(super) fn emit_read_cold(
     value
 }
 
-pub(super) fn packed_f64_loop_fact(
+pub(in crate::expr) fn packed_f64_loop_fact(
     ctx: &FnCtx<'_>,
     arr_id: u32,
     idx_id: u32,
@@ -1297,7 +1297,6 @@ mod compact_read_tests {
             "hole must side-exit"
         );
         assert!(ll.contains("call double @perry_array_read_cold_shared"));
-        assert!(ll.contains("@js_typed_feedback_array_index_get_fallback_boxed"));
         assert!(!ll.contains("call double @js_array_refresh_local_head"));
         assert!(!ll.contains("guard.follow") && !ll.contains("guard.oob"));
         assert!(!ll.contains("load i8, ptr @PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED"));

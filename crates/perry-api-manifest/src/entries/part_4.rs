@@ -374,6 +374,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "VStackWithInsets", false, None),
     method("perry/ui", "HStackWithInsets", false, None),
     method("perry/ui", "showToast", false, None),
+    method("perry/ui", "onFrame", false, None),
+    method("perry/ui", "cancelFrame", false, None),
     method("perry/ui", "setText", false, None),
     method("perry/ui", "alert", false, None),
     method("perry/ui", "alertWithButtons", false, None),
@@ -516,6 +518,12 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "widgetSetEnabled", false, None),
     method("perry/ui", "widgetSetTooltip", false, None),
     method("perry/ui", "widgetSetAccessibilityLabel", false, None),
+    method("perry/ui", "widgetSetAccessibilityRole", false, None),
+    method("perry/ui", "widgetSetAccessibilityValue", false, None),
+    method("perry/ui", "widgetSetAccessibilityHint", false, None),
+    method("perry/ui", "widgetSetAccessibilityHidden", false, None),
+    method("perry/ui", "widgetSetAccessibilityIdentifier", false, None),
+    method("perry/ui", "accessibilityAnnounce", false, None),
     method("perry/ui", "Label", false, None),
     method("perry/ui", "widgetSetRichTooltip", false, None),
     method("perry/ui", "Combobox", false, None),
@@ -1041,10 +1049,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("http", "trailers", true, Some("IncomingMessage")),
     // #10467 — client-side rawHeaders/httpVersionMajor/httpVersionMinor/
     // complete bare-name accessors (paired with the __get_rawHeaders row
-    // below). Previously only the __get_* HIR-rewrite targets existed for
-    // httpVersionMajor/httpVersionMinor/complete and rawHeaders had no
-    // manifest row at all, so a typed `IncomingMessage` receiver reading
-    // the bare property missed dispatch entirely.
+    // below). A typed `IncomingMessage` receiver reading the bare property
+    // dispatches through these rows.
     method("http", "rawHeaders", true, Some("IncomingMessage")),
     method("http", "httpVersionMajor", true, Some("IncomingMessage")),
     method("http", "httpVersionMinor", true, Some("IncomingMessage")),
@@ -1183,12 +1189,6 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     // HTTP_STATUS_* values. `@hono/node-server` imports it by name (#1651).
     property("http2", "constants"),
     property("http2", "sensitiveHeaders"),
-    // `@perryts/google-auth` no longer ships in the bundled manifest —
-    // since v0.5.1015 it lives at https://github.com/PerryTS/google-auth
-    // and is installed via `npm install @perryts/google-auth`. The
-    // package's own `perry.nativeLibrary.functions` declares the FFI
-    // surface; the manifest's unimplemented-API check resolves the
-    // import via the standard external-nativeLibrary lookup.
     // --- @perryts/pdf (issue #516) ---
     // Minimal PDF creation API. The five FFI entry points exported
     // by crates/perry-ext-pdf. Param shapes intentionally loose

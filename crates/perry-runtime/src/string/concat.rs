@@ -866,8 +866,7 @@ pub extern "C" fn js_string_concat_value(
     // #6655: `prefix` is a raw movable heap pointer held across GC-capable
     // operations — an allocation on the fast path below, and
     // `js_jsvalue_to_string(value)` (an arbitrary user `toString`) on the
-    // slow path. Rooting used to happen unconditionally here, but the scope
-    // setup + `root_string_ptr` measured ~7% of the `"id-" + i` loop, and the
+    // slow path. The scope setup + `root_string_ptr` costs ~7% of the `"id-" + i` loop, and the
     // NUMBER arm only needs it when its allocation cannot use the already-open
     // nursery block: `string_storage_alloc_no_collect`'s `Some` contract is
     // "nothing on the heap moved", which keeps every raw read of `prefix`
@@ -1106,11 +1105,11 @@ pub extern "C" fn js_string_concat_value_box(prefix: *const StringHeader, value:
 /// bounded so a pathological fold cannot overflow the stack.
 const CONCAT_CHAIN_MAX_PARTS: usize = 32;
 
-/// N-way string concatenation (v0.5.771).
+/// N-way string concatenation.
 ///
 /// Replaces a left-spine of `Binary { Add }` string-concat nodes with a
-/// single allocation. Pre-fix `id + "," + name + "," + email + "," + score
-/// + "," + ternary + ",2026-05-09"` lowers to nine nested `js_string_concat`
+/// single allocation. The pairwise form of `id + "," + name + "," + email + "," + score
+/// + "," + ternary + ",2026-05-09"` is nine nested `js_string_concat`
 /// calls — each allocates a fresh StringHeader, copies the accumulating
 /// prefix, then copies the next part. Total work is quadratic in the
 /// number of parts: 9 allocs, ~225 bytes copied per row for the

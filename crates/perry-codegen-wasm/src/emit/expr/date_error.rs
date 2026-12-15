@@ -235,7 +235,7 @@ impl<'a> FuncEmitCtx<'a> {
                 self.emit_memcall(func, "error_message", 1);
             }
             Expr::ErrorNewWithCause { message, cause: _ } => {
-                // WASM stub: ignore cause for now, falls back to plain Error
+                // WASM stub: ignores cause, falls back to plain Error
                 self.emit_frame_begin(func, 1);
                 self.emit_store_arg(func, 0, message);
                 self.emit_memcall(func, "error_new", 1);

@@ -1,22 +1,15 @@
 //! Attributing emitted root-slot traffic to the slot it names (#7504).
 //!
-//! # Why counting the module stopped working
+//! # Why not count the module
 //!
-//! `js_shadow_slot_bind` and `js_write_barrier_root_nanbox` used to have
-//! exactly one producer worth counting: a named local's, or a scalar-replaced
-//! field's, entry alloca. `scalar_replaced_slot_roots.rs` therefore measured
-//! its subject with two whole-module counters — `ir.matches("call void
-//! @js_shadow_slot_bind(").count()` and the same for the barrier.
+//! A pooled temp root reserves a frame slot through `reserve_shadow_slot()` and emits
+//! `emit_shadow_slot_bind_ptr` at every store (#7487): the identical call as a named
+//! local's or a scalar-replaced field's entry alloca, on an alloca that belongs to no HIR
+//! local. `console.log(p.x, p.y)` contributes three binds naming the argument
+//! accumulator's slot, so a whole-module count of `js_shadow_slot_bind` or
+//! `js_write_barrier_root_nanbox` calls says nothing about a named local.
 //!
-//! #7487 gave temporaries a claim on both. A pooled temp root reserves a frame
-//! slot through `reserve_shadow_slot()` and emits `emit_shadow_slot_bind_ptr`
-//! at every store — the identical call, on an alloca that belongs to no HIR
-//! local. `console.log(p.x, p.y)`, the harmless tail of every fixture in that
-//! file, contributes three binds naming the argument accumulator's slot. So
-//! `bind_calls(&ir) == 0` became a claim about the accumulator and
-//! `bind_calls(&ir) == 1` a coincidence.
-//!
-//! # What this module measures instead
+//! # What this module measures
 //!
 //! Every bind and every root-shading barrier, keyed by the **entry alloca** it
 //! names, with that alloca classified:
@@ -29,7 +22,7 @@
 //!
 //! [`bound_slots`] **panics on a bound alloca it cannot classify** rather than
 //! defaulting it into either bucket. That is deliberate and is the property
-//! that keeps this reader from decaying the way the counters did: when a third
+//! that keeps this reader from decaying: when a third
 //! slot family appears, the tests that use this go red naming it, instead of
 //! silently folding it into whichever total happens to be asserted.
 //!
@@ -40,6 +33,8 @@
 //! side's equivalent.
 
 use std::collections::BTreeMap;
+
+use super::defs;
 
 /// What a bound entry alloca belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -53,17 +48,6 @@ pub enum SlotKind {
     TempRoot,
     /// Immutable copy of a registered class-keys global, bound for rewrites.
     ClassKeys,
-}
-
-/// `%reg` -> the text right of `=` on its defining line, within one function.
-fn defs(fn_ir: &str) -> BTreeMap<&str, &str> {
-    fn_ir
-        .lines()
-        .map(str::trim)
-        .filter(|line| line.starts_with('%'))
-        .filter_map(|line| line.split_once(" = "))
-        .map(|(reg, def)| (reg.trim(), def.trim()))
-        .collect()
 }
 
 /// The `ptr` operand of a `js_shadow_slot_bind` call line, if this is one.

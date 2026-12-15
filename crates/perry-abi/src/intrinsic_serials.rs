@@ -58,4 +58,8 @@ pub const INTRINSIC_SERIAL_NATIVE_CTOR_INCOMING_MESSAGE: u64 = 32;
 /// direct `dv.get*` / `dv.set*` call skip the member read (`buffer::dataview`).
 pub const INTRINSIC_SERIAL_DATA_VIEW_PROTOTYPE: u64 = 33;
 pub const INTRINSIC_SERIAL_HTTP_SERVER_PROTOTYPE: u64 = 34;
-const _: () = assert!(INTRINSIC_SERIAL_HTTP_SERVER_PROTOTYPE < FIRST_DYNAMIC_PROTOTYPE_SERIAL);
+/// `%TypedArray%.prototype`: the parent the twelve typed-array kind prototype
+/// layouts name (`runtime_layouts::TYPED_ARRAY_PROTO_FAMILY`), so a kind
+/// prototype is born linked to it, on its declared layout.
+pub const INTRINSIC_SERIAL_TYPED_ARRAY_PROTOTYPE: u64 = 35;
+const _: () = assert!(INTRINSIC_SERIAL_TYPED_ARRAY_PROTOTYPE < FIRST_DYNAMIC_PROTOTYPE_SERIAL);

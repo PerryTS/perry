@@ -3,20 +3,17 @@
 //!
 //! # Why this exists
 //!
-//! Phase 1 found sixteen separate receiver-keyed fact mechanisms on `FnCtx`;
-//! P8 removed the class-field-loop twin, leaving fifteen in the active inventory.
-//! The original issue singled out six (`cached_lengths`,
-//! `bounded_index_pairs`, `packed_f64_loop_facts`,
-//! `masked_window_array_facts`, `buffer_view_slots`, and the
-//! `packed_receiver_*` trio); Phase 4 has now moved all six into this table.
+//! `FnCtx` has fifteen receiver-keyed fact mechanisms in the active inventory. The original
+//! issue singled out six (`cached_lengths`, `bounded_index_pairs`, `packed_f64_loop_facts`,
+//! `masked_window_array_facts`, `buffer_view_slots`, and the `packed_receiver_*` trio); all
+//! six live in this table.
 //! The expanded audit also records `int_range_facts`,
 //! `bounded_buffer_index_pairs`, `guarded_buffer_index_pairs`,
 //! `element_shape_loop_facts`,
 //! `versioned_indexed_loop_facts`, `stable_packed_loop_facts`,
 //! `string_window_array_facts`, `buffer_data_slots`, and `class_keys_slots`.
-//! Historically, each answered the same two questions
-//! — *what do we know about this receiver* and *how long may we believe it* —
-//! and each answers the second question in a different, hand-rolled way:
+//! Each answers the same two questions — *what do we know about this receiver* and *how long
+//! may we believe it* — and each answers the second question in a different, hand-rolled way:
 //!
 //! | mechanism | tables |
 //! |---|---|
@@ -35,9 +32,8 @@
 //!
 //! # What this module is
 //!
-//! The model plus the active descriptor table. Phase 1 added the boundary
-//! vocabulary and equivalence lint without changing lowering. Phase 2 routes
-//! the packed/versioned clone's receiver hoist through
+//! The model plus the active descriptor table. The boundary vocabulary and equivalence lint
+//! change no lowering. Phase 2 routes the packed/versioned clone's receiver hoist through
 //! [`ReceiverDescriptorTable`]: the table owns the rooted box, pre-masked base
 //! handle and poll refresh recipe as one entry, and asks [`boundary_admits`]
 //! before carrying that address across a back-edge poll. Phase 3 lets ordinary
@@ -429,10 +425,9 @@ pub(crate) struct ByteViewParamAccess {
     pub valid_i1: String,
     pub data_i64: String,
     pub receiver_root_slot: String,
-    pub owner_root_slot: String,
     /// The owner's untagged address, written with `data_slot` and read only
     /// while the proof is clean: a call dirties the proof, so like the data
-    /// address it never outlives a collection.
+    /// address it never outlives a collection, and the proof roots no owner.
     pub owner_raw_slot: String,
     pub data_slot: String,
     pub length_slot: String,

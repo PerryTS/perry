@@ -5,9 +5,9 @@
 //! `#7034` measured `Ptr<Shape>` promotion on `benchmarks/app-patterns/
 //! kernels/batch.ts` — the object/property-heavy workload the representation
 //! exists for — and found **zero** promoted locals. Every real record escapes
-//! its producing scope, and `collectors/ptr_shape.rs` rule 2 listed `return`,
-//! `call argument` and `array/object element` as outright disqualifiers, so
-//! the proof died at the first escape.
+//! its producing scope, and without the exemptions below `collectors/ptr_shape.rs` rule 2
+//! would disqualify `return`, `call argument` and `array/object element` uses outright, so
+//! the proof would die at the first escape.
 //!
 //! Returns are the escape that needs no cross-function agreement, no ABI
 //! change, and no clone-and-route machinery at all (contrast `proven_this.rs`,
@@ -53,7 +53,7 @@
 //! * A conditional expression whose result leaves are fresh `New` allocations
 //!   and all agree on the same class. The condition itself cannot weaken
 //!   freshness because a branch-local allocation does not exist until after
-//!   the condition has run. A `LocalGet` leaf remains fail-closed for now:
+//! the condition has run. A `LocalGet` leaf is refused:
 //!   Phase 3b exempts only a bare `return local`, not one nested in an
 //!   expression.
 //! * A short-circuiting `&&` / `||` expression when every value that can
@@ -114,7 +114,7 @@ use super::ptr_shape::{
     chain_method_map, ptr_shape_locals_enabled,
 };
 use super::ptr_shape_report as report;
-use super::ModuleDispatchFacts;
+use super::{walk_stmts, ModuleDispatchFacts};
 
 /// The producer-side view of one candidate body — the three things
 /// [`producer_return_class`] needs, and nothing else.
@@ -764,54 +764,6 @@ fn collect_own_returns<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Expr>) -> bool {
         }
     });
     ok
-}
-
-/// Statement walker over one function body, skipping nested closure bodies
-/// (they are separate regions with their own returns and their own proof).
-fn walk_stmts<'a>(stmts: &'a [Stmt], f: &mut impl FnMut(&'a Stmt)) {
-    for s in stmts {
-        f(s);
-        match s {
-            Stmt::If {
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                walk_stmts(then_branch, f);
-                if let Some(eb) = else_branch {
-                    walk_stmts(eb, f);
-                }
-            }
-            Stmt::While { body, .. } | Stmt::DoWhile { body, .. } => walk_stmts(body, f),
-            Stmt::For { init, body, .. } => {
-                if let Some(init) = init {
-                    walk_stmts(std::slice::from_ref(init.as_ref()), f);
-                }
-                walk_stmts(body, f);
-            }
-            Stmt::Try {
-                body,
-                catch,
-                finally,
-                ..
-            } => {
-                walk_stmts(body, f);
-                if let Some(c) = catch {
-                    walk_stmts(&c.body, f);
-                }
-                if let Some(fin) = finally {
-                    walk_stmts(fin, f);
-                }
-            }
-            Stmt::Switch { cases, .. } => {
-                for c in cases {
-                    walk_stmts(&c.body, f);
-                }
-            }
-            Stmt::Labeled { body, .. } => walk_stmts(std::slice::from_ref(body.as_ref()), f),
-            _ => {}
-        }
-    }
 }
 
 /// Caller-side seeding: add every `const r = <return-shape producer>(...)` in

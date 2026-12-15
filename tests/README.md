@@ -16,7 +16,7 @@ implementation they exercise.
 | Language feature matrix | `tests/features/` |
 | Compiler, CLI, runtime and platform integration | `tests/integration/` |
 | Testing tools and gate regressions | `tests/tooling/` |
-| `--target web-runtime` bundles in real browsers | `tests/web-runtime/` |
+| `--target web` bundles in real browsers | `tests/web-runtime/` |
 | FFI textual-coverage accounting | `tests/coverage/` |
 | Shared resources and retained program fixtures | `tests/fixtures/` |
 

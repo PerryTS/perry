@@ -3,7 +3,7 @@ use super::*;
 // The realm image and worker population name the same owning function-info
 // static. Its export is derived by fn_info! and the manifest producer.
 pub(crate) const ARRAY_CONSTRUCTOR_INFO: *const crate::closure::JsFunctionInfo = crate::fn_info!(
-    #[realm(Array, kind = constructor, provider = builtin_constructor, members = { isArray; from; of; prototype; [Symbol.species] = accessor(get = "Array[\"@@species\"].<get>"); }, spec = {length = 1}, emit = metadata(realm_function_metadata), births = ["%ArrayIteratorPrototype%"])]
+    #[realm(Array, kind = constructor, provider = builtin_constructor, members = { isArray; from; fromAsync; of; prototype; [Symbol.species] = accessor(get = "Array[\"@@species\"].<get>"); }, spec = {length = 1}, emit = metadata(realm_function_metadata), births = ["%ArrayIteratorPrototype%"])]
     export crate::object::global_this::builtin_thunks::global_this_array_thunk, 1; with_rest(0)
 );
 
@@ -313,11 +313,12 @@ pub(crate) extern "C" fn math_hypot_thunk(
     _this: crate::closure::JsThis,
     rest: f64,
 ) -> f64 {
-    let mut result = 0.0;
-    for value in global_this_rest_array_values(rest) {
-        result = crate::math::js_math_hypot(result, math_number_arg(value).abs());
-    }
-    result
+    // ToNumber every argument in order, then V8's algorithm over all of them.
+    let values: Vec<f64> = global_this_rest_array_values(rest)
+        .into_iter()
+        .map(math_number_arg)
+        .collect();
+    perry_math::hypot_n(&values)
 }
 
 // #2905: thunks for the standard global helper functions. Each coerces its
@@ -527,10 +528,9 @@ pub extern "C" fn js_function_ctor_from_strings(args_ptr: *const f64, args_len: 
 }
 
 /// #10424: CreateDynamicFunction applies ToString to every argument, left to
-/// right, before it assembles the source. The arguments used to be read as
-/// strings only, so anything else became `""`: `new Function(['a', 'b'], body)`
-/// lost its parameters (lodash `_.template` passes its import names as an
-/// array) and an object with a `toString` did too.
+/// right, before it assembles the source. A non-string must not read as `""`: that would
+/// drop the parameters of `new Function(['a', 'b'], body)` (lodash `_.template` passes its
+/// import names as an array) and of an object with a `toString`.
 ///
 /// All-string argument lists (the common case) read the bytes directly. Any
 /// other argument can run user code (`toString` / `valueOf` /
@@ -782,8 +782,8 @@ mod tests {
         crate::value::js_nanbox_pointer(arr as i64)
     }
 
-    /// #10424: every argument goes through ToString. A non-string used to read
-    /// as `""`, so `new Function(['a', 'b'], body)` had no parameters.
+    /// #10424: every argument goes through ToString: `new Function(['a', 'b'], body)`
+    /// keeps its parameters.
     #[test]
     fn function_ctor_arguments_are_converted_with_to_string() {
         let params = array_value(&[string_value("a"), string_value("b")]);

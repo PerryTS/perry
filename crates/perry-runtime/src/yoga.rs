@@ -11,10 +11,12 @@
 //! constants (`YGEnums.ts`).
 //!
 //! Nodes are plain integer handles (an `f64` id, not a tagged pointer) into
-//! a per-thread registry. `calculateLayout` builds a fresh `TaffyTree` from
-//! the registry, runs the solver (calling stored JS measure callbacks for
-//! leaf text nodes), and writes the relative computed `Layout` back onto each
-//! node for `getComputed*` to read — mirroring how `tui/layout.rs` works.
+//! a per-thread registry. The registry also owns one persistent `TaffyTree`
+//! whose nodes are created lazily and brought up to date by `calculateLayout`
+//! (style, child order, measure changes), so taffy's layout cache only
+//! recomputes the dirty subtrees. The solver calls stored JS measure
+//! callbacks for leaf text nodes, and the relative computed `Layout` is
+//! written back onto each node for `getComputed*` to read.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -99,6 +101,11 @@ struct YogaNode {
     /// NaN-boxed JS measure callback, or `TAG_UNDEFINED` for none.
     measure: f64,
     layout: Layout,
+    /// This node's id in the persistent taffy tree; `None` until the first
+    /// layout that reaches it.
+    tid: Option<NodeId>,
+    /// A measure function was set or unset since the last sync.
+    measure_changed: bool,
 }
 
 impl YogaNode {
@@ -115,8 +122,24 @@ impl YogaNode {
             children: Vec::new(),
             measure: f64::from_bits(TAG_UNDEFINED),
             layout: Layout::default(),
+            tid: None,
+            measure_changed: false,
         }
     }
+}
+
+/// The persistent taffy tree. It holds only yoga handles (as node context),
+/// never JS values, so the GC has nothing to scan in it; measure callbacks
+/// stay in `YogaNode::measure`, which `yoga_root_scanner` visits.
+#[derive(Default)]
+struct TreeStore {
+    /// Taken out for the duration of a layout pass: measure callbacks re-enter
+    /// JS, which may call back into yoga.
+    tree: Option<TaffyTree<u32>>,
+    in_layout: bool,
+    /// Taffy nodes of freed yoga nodes, dropped at the next layout pass when
+    /// the tree was unavailable at free time.
+    pending_remove: Vec<NodeId>,
 }
 
 crate::perry_thread_local! {
@@ -124,6 +147,7 @@ crate::perry_thread_local! {
     // The GC scanner registry is also thread-local, so this latch must be
     // per-thread: every JS worker that creates yoga nodes needs its own entry.
     static GC_SCANNER_REGISTERED: Cell<bool> = const { Cell::new(false) };
+    static YOGA_TREE: RefCell<Option<TreeStore>> = const { RefCell::new(None) };
 }
 static YOGA_NEXT_ID: Mutex<u32> = Mutex::new(1);
 
@@ -153,7 +177,7 @@ fn yoga_root_scanner(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     YOGA_NODES.with(|nodes| {
         if let Some(map) = nodes.borrow_mut().as_mut() {
             for node in map.values_mut() {
-                if (node.measure.to_bits() & !POINTER_MASK) == POINTER_TAG {
+                if measure_is_set(node.measure) {
                     visitor.visit_nanbox_f64_slot(&mut node.measure);
                 }
             }
@@ -308,10 +332,20 @@ pub extern "C" fn js_yoga_node_new() -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_yoga_node_free(id: f64) -> f64 {
     let id = id as u32;
-    with_nodes(|m| {
-        m.remove(&id);
-    });
+    let tid = with_nodes(|m| m.remove(&id).and_then(|n| n.tid));
+    if let Some(tid) = tid {
+        with_tree_store(|store| match store.tree.as_mut() {
+            Some(tree) => {
+                let _ = tree.remove(tid);
+            }
+            None => store.pending_remove.push(tid),
+        });
+    }
     f64::from_bits(TAG_UNDEFINED)
+}
+
+fn with_tree_store<R>(f: impl FnOnce(&mut TreeStore) -> R) -> R {
+    YOGA_TREE.with(|s| f(s.borrow_mut().get_or_insert_with(TreeStore::default)))
 }
 
 #[unsafe(no_mangle)]
@@ -349,6 +383,7 @@ pub extern "C" fn js_yoga_set_measure_func(id: f64, cb: f64) -> f64 {
     with_nodes(|m| {
         if let Some(node) = m.get_mut(&id) {
             node.measure = cb;
+            node.measure_changed = true;
         }
     });
     f64::from_bits(TAG_UNDEFINED)
@@ -360,6 +395,7 @@ pub extern "C" fn js_yoga_unset_measure_func(id: f64) -> f64 {
     with_nodes(|m| {
         if let Some(node) = m.get_mut(&id) {
             node.measure = f64::from_bits(TAG_UNDEFINED);
+            node.measure_changed = true;
         }
     });
     f64::from_bits(TAG_UNDEFINED)
@@ -508,23 +544,92 @@ pub extern "C" fn js_yoga_calculate_layout(
 ) -> f64 {
     let root_id = id as u32;
 
-    // Phase 1: build a fresh taffy tree from the registry, tagging each leaf
-    // with its yoga handle as the taffy node context. Measure callbacks are
-    // deliberately NOT collected here: the registry is the only place the
-    // collector rewrites them, so the measure closure resolves each one from the
-    // handle at measure time. Done under the lock, but we release it before
-    // computing so measure callbacks (which re-enter JS and may call yoga
-    // functions) don't deadlock.
-    let mut taffy: TaffyTree<u32> = TaffyTree::new();
-    let mut handle_to_taffy: HashMap<u32, NodeId> = HashMap::new();
+    // Phase 1: bring the persistent taffy tree up to date with the registry,
+    // tagging each node with its yoga handle as the taffy node context.
+    // Measure callbacks are deliberately NOT copied into the tree: the
+    // registry is the only place the collector rewrites them, so the measure
+    // closure resolves each one from the handle at measure time. The tree is
+    // taken out of its cell for the pass so measure callbacks (which re-enter
+    // JS and may call yoga functions) never see a held borrow.
+    let avail = available(width, height);
+    let Some((mut taffy, pending)) = with_tree_store(|store| {
+        if store.in_layout {
+            return None;
+        }
+        store.in_layout = true;
+        let tree = store.tree.take().unwrap_or_else(TaffyTree::new);
+        Some((tree, std::mem::take(&mut store.pending_remove)))
+    }) else {
+        // A measure callback re-entered `calculateLayout`; the outer pass owns
+        // the persistent tree, so this pass lays out on a throwaway one.
+        return nested_layout(root_id, avail);
+    };
+    for tid in pending {
+        let _ = taffy.remove(tid);
+    }
 
-    let built = with_nodes(|m| build_taffy(m, &mut taffy, &mut handle_to_taffy, root_id));
-    let root_taffy = match built {
-        Some(id) => id,
-        None => return f64::from_bits(TAG_UNDEFINED),
+    let built = with_nodes(|m| sync_taffy(m, &mut taffy, root_id));
+    let Some(root_taffy) = built else {
+        return_tree(taffy);
+        return f64::from_bits(TAG_UNDEFINED);
     };
 
-    let avail = Size {
+    // A throw out of a measure callback abandons the solver's frames without
+    // cleanup, so the tree may be half-written: drop it and every node's id
+    // into it, hand the store back, then let the throw continue.
+    if let Err(caught) = crate::exception::catch_thrown(|| compute(&mut taffy, root_taffy, avail)) {
+        with_nodes(|m| m.values_mut().for_each(|n| n.tid = None));
+        with_tree_store(|store| store.pending_remove.clear());
+        return_tree(TaffyTree::new());
+        crate::exception::rethrow_caught(caught);
+    }
+
+    // Phase 3: write computed layouts back onto each node.
+    with_nodes(|m| {
+        store_layout(m, &taffy, root_id);
+    });
+    return_tree(taffy);
+
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+/// Lay `root_id` out on a fresh tree that leaves every node's persistent id alone.
+fn nested_layout(root_id: u32, avail: Size<AvailableSpace>) -> f64 {
+    let mut taffy = TaffyTree::new();
+    let mut ids = HashMap::new();
+    if let Some(root) = with_nodes(|m| build_fresh(m, &mut taffy, root_id, &mut ids)) {
+        compute(&mut taffy, root, avail);
+        with_nodes(|m| {
+            for (handle, tid) in &ids {
+                if let (Some(node), Ok(l)) = (m.get_mut(handle), taffy.layout(*tid)) {
+                    node.layout = *l;
+                }
+            }
+        });
+    }
+    f64::from_bits(TAG_UNDEFINED)
+}
+
+fn build_fresh(
+    m: &HashMap<u32, YogaNode>,
+    taffy: &mut TaffyTree<u32>,
+    handle: u32,
+    ids: &mut HashMap<u32, NodeId>,
+) -> Option<NodeId> {
+    let node = m.get(&handle)?;
+    let kids: Vec<NodeId> = node
+        .children
+        .iter()
+        .filter_map(|c| build_fresh(m, taffy, *c, ids))
+        .collect();
+    let tid = taffy.new_with_children(node.style.clone(), &kids).ok()?;
+    taffy.set_node_context(tid, Some(handle)).ok()?;
+    ids.insert(handle, tid);
+    Some(tid)
+}
+
+fn available(width: f64, height: f64) -> Size<AvailableSpace> {
+    Size {
         width: if width.is_finite() {
             AvailableSpace::Definite(width as f32)
         } else {
@@ -535,12 +640,12 @@ pub extern "C" fn js_yoga_calculate_layout(
         } else {
             AvailableSpace::MaxContent
         },
-    };
+    }
+}
 
-    let _ = taffy.compute_layout_with_measure(
-        root_taffy,
-        avail,
-        |inputs, _node_id, node_context, style| {
+fn compute(taffy: &mut TaffyTree<u32>, root: NodeId, avail: Size<AvailableSpace>) {
+    let _ =
+        taffy.compute_layout_with_measure(root, avail, |inputs, _node_id, node_context, style| {
             let handle = node_context.map(|yid| *yid);
             compute_leaf_layout(
                 inputs,
@@ -563,48 +668,62 @@ pub extern "C" fn js_yoga_calculate_layout(
                         with_nodes(|m| {
                             m.get(&handle)
                                 .map(|n| n.measure)
-                                .filter(|mv| (mv.to_bits() & !POINTER_MASK) == POINTER_TAG)
+                                .filter(|mv| measure_is_set(*mv))
                         })
                     });
                     measure_leaf(known_dims, available_space, cb)
                 },
             )
-        },
-    );
-
-    // Phase 3: write computed layouts back onto each node.
-    with_nodes(|m| {
-        store_layout(m, &taffy, &handle_to_taffy, root_id);
-    });
-
-    f64::from_bits(TAG_UNDEFINED)
+        });
 }
 
-fn build_taffy(
-    m: &HashMap<u32, YogaNode>,
+fn return_tree(tree: TaffyTree<u32>) {
+    with_tree_store(|store| {
+        store.tree = Some(tree);
+        store.in_layout = false;
+    });
+}
+
+/// Create or update the taffy node for `handle` and its subtree; returns its id.
+///
+/// Measured leaves are re-marked dirty on every pass: a measure result can
+/// change without any yoga call (the callback closes over mutable text), and
+/// every pass used to re-run every callback.
+fn sync_taffy(
+    m: &mut HashMap<u32, YogaNode>,
     taffy: &mut TaffyTree<u32>,
-    map: &mut HashMap<u32, NodeId>,
     handle: u32,
 ) -> Option<NodeId> {
-    let node = m.get(&handle)?;
-    let style = node.style.clone();
-
-    if node.children.is_empty() {
-        // Leaf — attach the yoga handle as context so the measure closure can
-        // resolve this node's callback from the registry at measure time.
-        let tid = taffy.new_leaf_with_context(style, handle).ok()?;
-        map.insert(handle, tid);
-        Some(tid)
-    } else {
-        let child_ids: Vec<NodeId> = node
-            .children
-            .iter()
-            .filter_map(|c| build_taffy(m, taffy, map, *c))
-            .collect();
-        let tid = taffy.new_with_children(style, &child_ids).ok()?;
-        map.insert(handle, tid);
-        Some(tid)
+    let children = m.get(&handle)?.children.clone();
+    let kids: Vec<NodeId> = children
+        .iter()
+        .filter_map(|c| sync_taffy(m, taffy, *c))
+        .collect();
+    let node = m.get_mut(&handle)?;
+    let tid = match node.tid {
+        Some(tid) => {
+            if taffy.style(tid).ok()? != &node.style {
+                taffy.set_style(tid, node.style.clone()).ok()?;
+            }
+            if node.measure_changed || measure_is_set(node.measure) {
+                taffy.mark_dirty(tid).ok()?;
+            }
+            tid
+        }
+        None => taffy
+            .new_leaf_with_context(node.style.clone(), handle)
+            .ok()?,
+    };
+    node.tid = Some(tid);
+    node.measure_changed = false;
+    if taffy.children(tid).ok()? != kids {
+        taffy.set_children(tid, &kids).ok()?;
     }
+    Some(tid)
+}
+
+fn measure_is_set(measure: f64) -> bool {
+    (measure.to_bits() & !POINTER_MASK) == POINTER_TAG
 }
 
 fn measure_leaf(
@@ -696,26 +815,16 @@ fn read_obj_number(root: u32, name: &[u8]) -> Option<f32> {
     }
 }
 
-fn store_layout(
-    m: &mut HashMap<u32, YogaNode>,
-    taffy: &TaffyTree<u32>,
-    map: &HashMap<u32, NodeId>,
-    handle: u32,
-) {
-    if let Some(tid) = map.get(&handle) {
-        if let Ok(l) = taffy.layout(*tid) {
-            if let Some(node) = m.get_mut(&handle) {
-                node.layout = *l;
-            }
-        }
+fn store_layout(m: &mut HashMap<u32, YogaNode>, taffy: &TaffyTree<u32>, handle: u32) {
+    let Some(node) = m.get_mut(&handle) else {
+        return;
+    };
+    if let Some(l) = node.tid.and_then(|tid| taffy.layout(tid).ok()) {
+        node.layout = *l;
     }
-    // Recurse (children list is on the node; clone to avoid borrow clash).
-    let children = m
-        .get(&handle)
-        .map(|n| n.children.clone())
-        .unwrap_or_default();
+    let children = node.children.clone();
     for c in children {
-        store_layout(m, taffy, map, c);
+        store_layout(m, taffy, c);
     }
 }
 
@@ -928,5 +1037,102 @@ mod tests {
         js_yoga_calculate_layout(wrap, f64::NAN, f64::NAN, 0.0);
         let tops: Vec<f64> = items.iter().map(|n| computed(*n, C_TOP)).collect();
         assert_eq!(tops, [0.0, 80.0 / 3.0, 160.0 / 3.0].map(f64::round));
+    }
+
+    fn tree_node_count() -> usize {
+        with_tree_store(|s| s.tree.as_ref().map_or(0, |t| t.total_node_count()))
+    }
+
+    /// Row of `n` flex-grow children under a fixed-size root.
+    fn grow_row(n: usize) -> (f64, Vec<f64>) {
+        let root = sized_node(100.0, 20.0);
+        js_yoga_set_enum(root, EN_FLEX_DIRECTION as f64, 2.0);
+        let kids: Vec<f64> = (0..n)
+            .map(|i| {
+                let k = js_yoga_node_new();
+                js_yoga_set_number(k, P_FLEX_GROW as f64, 1.0, U_POINT as f64);
+                js_yoga_insert_child(root, k, i as f64);
+                k
+            })
+            .collect();
+        (root, kids)
+    }
+
+    fn lefts(kids: &[f64]) -> Vec<f64> {
+        kids.iter().map(|k| computed(*k, C_LEFT)).collect()
+    }
+
+    #[test]
+    fn incremental_relayout_equals_a_fresh_layout() {
+        let (root, kids) = grow_row(4);
+        js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        assert_eq!(lefts(&kids), [0.0, 25.0, 50.0, 75.0]);
+
+        js_yoga_set_number(kids[1], P_FLEX_GROW as f64, 3.0, U_POINT as f64);
+        js_yoga_remove_child(root, kids[3]);
+        js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        let incremental = lefts(&kids[..3]);
+
+        let (fresh_root, fresh_kids) = grow_row(3);
+        js_yoga_set_number(fresh_kids[1], P_FLEX_GROW as f64, 3.0, U_POINT as f64);
+        js_yoga_calculate_layout(fresh_root, f64::NAN, f64::NAN, 0.0);
+        assert_eq!(incremental, lefts(&fresh_kids));
+        assert_eq!(incremental, [0.0, 20.0, 80.0]);
+
+        js_yoga_set_number(root, P_WIDTH as f64, 200.0, U_POINT as f64);
+        js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        assert_eq!(computed(kids[2], C_LEFT), 160.0);
+    }
+
+    #[test]
+    fn freeing_a_node_drops_its_taffy_node() {
+        let (root, kids) = grow_row(3);
+        js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        let before = tree_node_count();
+        js_yoga_remove_child(root, kids[2]);
+        js_yoga_node_free(kids[2]);
+        assert_eq!(tree_node_count(), before - 1);
+        js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        assert_eq!(tree_node_count(), before - 1);
+        assert_eq!(js_yoga_child_count(root), 2.0);
+    }
+
+    #[test]
+    fn a_layout_nested_in_a_pass_lays_out_its_own_root() {
+        let (outer, _) = grow_row(2);
+        js_yoga_calculate_layout(outer, f64::NAN, f64::NAN, 0.0);
+        let persistent = tree_node_count();
+        let (inner, kids) = grow_row(4);
+        with_tree_store(|store| store.in_layout = true);
+        js_yoga_calculate_layout(inner, f64::NAN, f64::NAN, 0.0);
+        with_tree_store(|store| store.in_layout = false);
+        assert_eq!(lefts(&kids), [0.0, 25.0, 50.0, 75.0]);
+        assert_eq!(tree_node_count(), persistent);
+    }
+
+    extern "C" fn throwing_measure(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+        _: f64,
+        _: f64,
+        _: f64,
+    ) -> f64 {
+        crate::exception::test_throw(7.5)
+    }
+
+    #[test]
+    fn a_throwing_measure_callback_leaves_the_next_layout_working() {
+        let (root, kids) = grow_row(2);
+        let measure = crate::closure::js_closure_alloc(crate::fn_info!(throwing_measure, 4), 0);
+        js_yoga_set_measure_func(kids[0], crate::value::js_nanbox_pointer(measure as i64));
+        let layout = || js_yoga_calculate_layout(root, f64::NAN, f64::NAN, 0.0);
+        assert_eq!(crate::exception::catch_js_throw(layout), Err(7.5));
+
+        js_yoga_unset_measure_func(kids[0]);
+        layout();
+        assert_eq!(lefts(&kids), [0.0, 50.0]);
+        assert!(!with_tree_store(|store| store.in_layout));
+        assert_eq!(tree_node_count(), 3);
     }
 }

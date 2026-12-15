@@ -148,15 +148,9 @@ fn cache_distinguishes_strings_and_invalidates_in_place_appends() {
     prune_dead_utf16_indexes(&|_| true);
 }
 
-/// #10688: the index used to live in a fixed four-slot array that evicted
-/// round-robin, so interleaving indexed access across more strings than that
-/// rebuilt from scratch on every access — 1,224x, as a step function at the
-/// fifth string. There is no capacity now, so this asserts the replacement
-/// guarantee: **an index survives no matter how many other strings are
-/// indexed alongside it.**
+/// #10688: **an index survives no matter how many other strings are indexed alongside it.**
 ///
-/// It also keeps the original invariant this test carried, which is unrelated
-/// to capacity and still load-bearing: consuming a one-character string
+/// It also asserts that consuming a one-character string
 /// produced by `char_at` must not disturb the source string's index.
 #[test]
 fn indexes_survive_any_number_of_interleaved_strings() {

@@ -683,8 +683,7 @@ pub(crate) fn register_promoted_page_run(
 ///
 /// `first_header`/`last_header` are INCLUSIVE header addresses of the first and
 /// last object overlapping the page — the first may sit below the page base
-/// (an object straddling in from the previous page), which is exactly the
-/// population the eager list used to hold. Objects on an old block are
+/// (an object straddling in from the previous page). Objects on an old block are
 /// contiguous and ascending, so every object between those two also overlaps
 /// the page: the pair is an exact description of the set, not an approximation.
 ///
@@ -801,10 +800,8 @@ pub(crate) fn materialize_promoted_page_runs_for_object(header: usize, total_siz
     materialize_promoted_page_runs(first..=last);
 }
 
-/// Expand every pending run. Test builds only since #10182: full and budgeted
-/// cycles used to call this from their constructor, expanding the runs of
-/// blocks the sweep then released whole; the sweep now expands a page only
-/// where it reshapes one ([`materialize_promoted_page_runs_for_object`]).
+/// Expand every pending run. Test builds only: the sweep expands a page only where it
+/// reshapes one ([`materialize_promoted_page_runs_for_object`]).
 #[cfg(test)]
 pub(crate) fn materialize_all_promoted_page_runs() {
     if !OLD_GEN_PAGE_PROMOTED_RUNS_NONEMPTY.with(Cell::get) {
@@ -1365,8 +1362,7 @@ const DEFERRED_PROMOTED_PINNED: usize = 2;
 const DEFERRED_MARKS: usize = 7;
 
 /// [`defer_old_object_page_registration`] for an object the copying minor
-/// promoted: the flush also counts it live on its pages (and pinned), which
-/// is what the per-object eager accounting used to do at the move.
+/// promoted: the flush also counts it live on its pages (and pinned).
 #[inline]
 pub(crate) fn defer_promoted_old_object_page_registration(
     header_addr: usize,

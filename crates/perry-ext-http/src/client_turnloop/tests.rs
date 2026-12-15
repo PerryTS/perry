@@ -16,17 +16,14 @@ fn headers(pairs: &[(&str, &str)]) -> HashMap<String, String> {
 #[test]
 fn this_lane_owns_a_slot_no_other_subsystem_claims() {
     // 0 net, 1 this crate's server, 2 stdlib's fetch client, 3 SMTP,
-    // 4 fastify, 5 framework server, 7/8 ws. The band 9..=12 is reserved for
-    // database bindings, which no longer exist in this workspace; 6 was the
-    // one free slot below that band.
+    // 4 fastify, 5 framework server, 7/8 ws. The band 9..=12 is reserved.
     assert_eq!(SUBSYSTEM, 6);
     for taken in [0u8, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12] {
         assert_ne!(SUBSYSTEM, taken, "slot {taken} belongs to another lane");
     }
 }
 
-/// The three shapes that used to bypass reqwest on raw tokio sockets are
-/// selected by the same predicates those modules triggered on.
+/// The predicates that select the three special-cased request shapes.
 #[test]
 fn a_te_trailers_request_is_left_to_the_raw_socket_bypass() {
     // Name kept from lane 1; the "bypass" is now this module's Trailers mode.
@@ -104,8 +101,8 @@ fn an_explicit_host_header_is_left_to_reqwest() {
         .all(|h| h.name != "host" || h.value == b"example.invalid"));
 }
 
-/// The codec's `Request::new` refuses these; `node:http` does not, and this
-/// lane no longer goes through `Request::new`, so they are carried.
+/// The codec's `Request::new` refuses these; `node:http` does not, so this
+/// lane does not go through `Request::new` and they are carried.
 #[test]
 fn the_codec_refuses_exactly_what_this_lane_declines_on() {
     assert!(turnloop_http::client::Request::new("http://example.invalid/", "TRACE").is_err());

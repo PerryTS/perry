@@ -413,7 +413,7 @@ mod tests {
             let res = replay(std::slice::from_ref(&r), &words);
             (
                 res,
-                (*d).shape_id,
+                (*d).shape_id.load(std::sync::atomic::Ordering::Acquire),
                 (*(*d).proto).serial,
                 values(&counters_now()),
             )

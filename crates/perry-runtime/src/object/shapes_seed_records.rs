@@ -16,10 +16,13 @@ use crate::codegen_abi::{PerrySeedImageEntryV2, PerryStaticSeedV1};
 pub(crate) enum SeedRecordSabotage {
     /// The born record is not entered in the exact-facts index.
     SkipFactsIndex,
-    /// The row's colour masks are kept whole, unseeded bits included.
+    /// The row's colour masks are kept whole, bits no key of the list holds
+    /// in this agent included.
     UnmaskedColours,
     /// The record is indexed under another facts key than its own.
     WrongFactsKey,
+    /// The copied record carries one inline slot more than its row.
+    CopiedWrongLive,
 }
 
 #[cfg(test)]
@@ -74,9 +77,6 @@ pub(crate) unsafe fn birth_seed_records(
     };
     use crate::object::canonical_keys as ck;
     debug_assert!(crate::gc::gc_is_suppressed());
-    // The colour bits this agent gave the image atoms themselves: a row's
-    // bit for a key whose agent atom is a run-time one is not this agent's.
-    let seeded = crate::object::layout_probe::seeded_colours();
     let templates = ShapeRecord::plain_seed_list_templates();
     #[cfg(debug_assertions)]
     let slow_template = ShapeRecord::plain_seed_template();
@@ -84,70 +84,99 @@ pub(crate) unsafe fn birth_seed_records(
     let verify = ck::seed_image_verifies();
     let proof = ck::SharedLayout::shape_cache_entry();
     let mut count = 0;
+    // R-STATIC-BAND S4.5 (R-RECORD-IMAGE): the primary that adopted the band
+    // copies each row (`copy_row`): the band is the driver's, so none of the
+    // proofs below run for it; verify mode runs them on every copied row.
+    let copy_row = adopted && !verify;
+    let driver_colours = crate::object::layout_probe::driver_colouring().is_some();
     // Verify after an adoption: the buckets and families birth would have
     // written, by the computed rules, to diff against the band's.
     let mut expected_facts: Vec<(u64, IdList)> = Vec::new();
     let mut expected_families: Vec<(u32, IdList)> = Vec::new();
     for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
-        if entry.flags & SEED_RECORD_IMAGED == 0 {
+        // R-STATIC-BAND S2: a ConstFn row is born after every plain one
+        // (`birth_constfn_rows`); S4.4: an unbanded row in seed order among
+        // the seeds `install_seed` publishes (`birth_unbanded_row`).
+        if entry.flags & SEED_RECORD_IMAGED == 0
+            || seed.constfn_count != 0
+            || entry.flags & crate::codegen_abi::SEED_RECORD_UNBANDED != 0
+        {
             continue;
         }
         let n = seed.key_count;
-        if n == 0
-            || seed.list.is_null()
-            || seed.request.is_null()
-            || seed.constfn_count != 0
-            || entry.flags & SEED_KEYS_PLAIN == 0
-            || entry.node == SEED_IMAGE_NO_NODE
-        {
-            ck::broken_seed_image("an imaged record is not a plain list seed");
-        }
         // The request cell holds the id the driver gave this content in the
         // static band, and its word; no counter is touched.
-        let id = ShapeId(
-            std::sync::atomic::AtomicU32::from_ptr(
-                std::ptr::addr_of!((*seed.request).shape_id).cast_mut(),
-            )
-            .load(std::sync::atomic::Ordering::Acquire),
-        );
-        let word = LayoutWord((*seed.request).layout_word);
-        if !is_static_shape_id(id) || word.kind() != LAYOUT_KIND_PLAIN {
-            ck::broken_seed_image("an imaged record is outside the static band or not PLAIN");
-        }
-        if !crate::object::field_rep::is_valid_with_special(seed.rep, 0) {
-            ck::broken_seed_image("an imaged record's rep is not a plain seed's");
-        }
-        let keys =
-            ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, true);
-        if keys.view().arr() as usize != seed.list as usize {
-            if adopted {
-                ck::broken_seed_image(
-                    "an adopted band's imaged seed list is not its canonical list",
-                );
+        let (id, word) = request_cell(seed);
+        let node = if copy_row {
+            // The adopted band published the row's node (image ordinal + 1)
+            // on its list, run 0: the proof below would return them as is.
+            entry.node.wrapping_add(1)
+        } else {
+            if n == 0
+                || seed.list.is_null()
+                || seed.request.is_null()
+                || entry.flags & SEED_KEYS_PLAIN == 0
+                || entry.node == SEED_IMAGE_NO_NODE
+            {
+                ck::broken_seed_image("an imaged record is not a plain list seed");
             }
-            continue;
-        }
+            if !is_static_shape_id(id) || word.kind() != LAYOUT_KIND_PLAIN {
+                ck::broken_seed_image("an imaged record is outside the static band or not PLAIN");
+            }
+            if !crate::object::field_rep::is_valid_with_special(seed.rep, 0) {
+                ck::broken_seed_image("an imaged record's rep is not a plain seed's");
+            }
+            let keys = ck::seed_image_node_keys(
+                &proof,
+                entry.node,
+                seed.list as *mut ArrayHeader,
+                n,
+                true,
+            );
+            if keys.view().arr() as usize != seed.list as usize {
+                if adopted {
+                    ck::broken_seed_image(
+                        "an adopted band's imaged seed list is not its canonical list",
+                    );
+                }
+                continue;
+            }
+            if adopted && keys.node() != entry.node.wrapping_add(1) {
+                ck::broken_seed_image("an adopted band's imaged seed is not on its image node");
+            }
+            keys.node()
+        };
         #[cfg(debug_assertions)]
         debug_assert_row_keys_are_image_strings(seed.list, n);
-        let node = keys.node();
-        let unmasked = sabotaged(SeedRecordSabotage::UnmaskedColours);
-        let mask = |m: [u64; 2]| {
-            if unmasked {
-                m
-            } else {
-                [m[0] & seeded[0], m[1] & seeded[1]]
-            }
+        // R-ROW-COLOUR-FINAL: the row's masks are the driver's for the
+        // colouring it decided (birth takes them as they are); without it a
+        // bit stays only for a key of the list that is the bit's agent atom at
+        // its colour slot, the per-key rule the mint applies.
+        let [colour, store] = if driver_colours || sabotaged(SeedRecordSabotage::UnmaskedColours) {
+            [entry.colour_mask, entry.colour_store_mask]
+        } else {
+            crate::object::layout_probe::born_row_colours(
+                seed.list as *const ArrayHeader,
+                n,
+                false,
+                [entry.colour_mask, entry.colour_store_mask],
+            )
         };
-        let record = templates[usize::from(n <= seed.live)].with_plain_row(
+        let live = if sabotaged(SeedRecordSabotage::CopiedWrongLive) {
+            seed.live + 1
+        } else {
+            seed.live
+        };
+        let record = templates[usize::from(n <= live)].with_plain_row(
             seed.list as u64,
             n,
-            seed.live,
+            live,
             seed.rep,
             node,
             id,
             word,
-            mask(entry.colour_mask),
-            mask(entry.colour_store_mask),
+            colour,
+            store,
         );
         #[cfg(debug_assertions)]
         debug_assert_eq!(
@@ -155,21 +184,35 @@ pub(crate) unsafe fn birth_seed_records(
             slow_template.with_seed_row(
                 seed.list as u64,
                 n,
-                seed.live,
+                live,
                 seed.rep,
                 node,
                 id,
                 word,
-                mask(entry.colour_mask),
-                mask(entry.colour_store_mask),
+                colour,
+                store,
             ),
             "the plain row differs from the derived one"
         );
-        if table.slab_mut().birth_static(id, word, record).is_err() {
-            if adopted {
+        if adopted {
+            if verify {
+                crate::object::layout_probe::verify_row_colours(&record);
+                if let Some(what) = table.slab_mut().static_copy_refused(id, word, &record) {
+                    eprintln!(
+                        "Perry internal error: an adopted band's row cannot be copied: {what} (word {:#x})",
+                        word.0
+                    );
+                    ck::broken_seed_image("an adopted band's imaged record cannot be born");
+                }
+            }
+            if table.slab_mut().copy_static(id, word, record).is_err() {
                 ck::broken_seed_image("an adopted band's imaged record cannot be born");
             }
-            continue;
+        } else {
+            crate::object::layout_probe::verify_row_colours(&record);
+            if table.slab_mut().birth_static(id, word, record).is_err() {
+                continue;
+            }
         }
         if adopted {
             if verify {
@@ -223,7 +266,421 @@ pub(crate) unsafe fn birth_seed_records(
             ck::broken_seed_image("the adopted band's facts or families differ");
         }
     }
+    if adopted && verify {
+        COPIED_VERIFIED.set(COPIED_VERIFIED.get() + count);
+    }
+    count + birth_constfn_rows(seeds, entries, born, &templates, adopted)
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: records the adopted copy path born and verify
+/// mode checked against their mint, plain and ConstFn.
+#[thread_local]
+static COPIED_VERIFIED: std::cell::Cell<u32> = std::cell::Cell::new(0);
+#[thread_local]
+static COPIED_CONSTFN_VERIFIED: std::cell::Cell<u32> = std::cell::Cell::new(0);
+
+/// `PERRY_SEED_IMAGE_VERIFY`: (plain, ConstFn) records copied from the
+/// adopted band's rows and checked against their mint.
+pub(crate) fn copied_records_verified() -> (u32, u32) {
+    (COPIED_VERIFIED.get(), COPIED_CONSTFN_VERIFIED.get())
+}
+
+/// The id and word the driver gave a seed's content in the static band: its
+/// request cell.
+///
+/// # Safety
+/// `seed.request` is the seed's request cell.
+#[inline(always)]
+unsafe fn request_cell(seed: &PerryStaticSeedV1) -> (ShapeId, LayoutWord) {
+    let id = ShapeId(
+        std::sync::atomic::AtomicU32::from_ptr(
+            std::ptr::addr_of!((*seed.request).shape_id).cast_mut(),
+        )
+        .load(std::sync::atomic::Ordering::Acquire),
+    );
+    (id, LayoutWord((*seed.request).layout_word))
+}
+
+/// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): birth the record of an UNBANDED
+/// imaged row (`perry_abi::SEED_RECORD_UNBANDED`: a plain row past its band
+/// node's or bucket's capacity, or an index-key row), at its place in seed
+/// order among the seeds `install_seed` publishes, so every bucket and family
+/// keeps the order that publication gave it. The record is the row's (a
+/// template stamped with the seed's fields, as a plain row's; an index-key
+/// list's facts are the plain ones with `ENUM_INDEX_KEY`); birth indexes it
+/// itself (the band holds no word of it). False, with nothing changed, when
+/// the row cannot be born (its list not the canonical one, its identity or
+/// row present): `install_seed` then publishes it as before.
+///
+/// # Safety
+/// As [`birth_seed_records`], after it: the agent's trie holds the image's
+/// nodes; GC is suppressed.
+pub(crate) unsafe fn birth_unbanded_row(
+    seed: &PerryStaticSeedV1,
+    entry: &PerrySeedImageEntryV2,
+) -> bool {
+    use crate::codegen_abi::{
+        LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_INDEX_KEYS,
+    };
+    use crate::object::canonical_keys as ck;
+    const _: () = assert!(
+        perry_abi::facts::ENUM_INDEX_KEY == crate::object::key_attrs::ENUM_INDEX_KEY
+            && perry_abi::facts::ENUM_ANY == crate::object::key_attrs::ENUM_ANY
+            && perry_abi::facts::ENUM_INTERNAL_KEY == crate::object::key_attrs::ENUM_INTERNAL_KEY
+    );
+    debug_assert!(crate::gc::gc_is_suppressed());
+    let n = seed.key_count;
+    let index_keys = entry.flags & SEED_RECORD_INDEX_KEYS != 0;
+    let plain = entry.flags & SEED_KEYS_PLAIN != 0;
+    if n == 0
+        || seed.list.is_null()
+        || seed.request.is_null()
+        || seed.constfn_count != 0
+        || entry.node == SEED_IMAGE_NO_NODE
+        || plain == index_keys
+    {
+        ck::broken_seed_image("an unbanded record is not a plain or index-key list seed");
+    }
+    let id = ShapeId(
+        std::sync::atomic::AtomicU32::from_ptr(
+            std::ptr::addr_of!((*seed.request).shape_id).cast_mut(),
+        )
+        .load(std::sync::atomic::Ordering::Acquire),
+    );
+    let word = LayoutWord((*seed.request).layout_word);
+    if !is_static_shape_id(id)
+        || word.kind() != LAYOUT_KIND_PLAIN
+        || !crate::object::field_rep::is_valid_with_special(seed.rep, 0)
+    {
+        ck::broken_seed_image("an unbanded record is outside the static band, not PLAIN or not plain-rep");
+    }
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let keys = ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, plain);
+    if ck::seed_image_verifies() {
+        verify_unbanded_link(seed, keys);
+    }
+    if keys.view().arr() as usize != seed.list as usize {
+        return false;
+    }
+    let node = keys.node();
+    let facts = if index_keys {
+        shapes_store::ListFacts::of_image_list(
+            true,
+            false,
+            crate::object::key_attrs::ENUM_ANY | crate::object::key_attrs::ENUM_INDEX_KEY,
+        )
+    } else {
+        shapes_store::ListFacts::PLAIN
+    };
+    let [colour, store] = crate::object::layout_probe::born_row_colours(
+        seed.list as *const ArrayHeader,
+        n,
+        false,
+        [entry.colour_mask, entry.colour_store_mask],
+    );
+    let mut record = ShapeRecord::plain_seed_template().with_seed_row(
+        seed.list as u64,
+        n,
+        seed.live,
+        seed.rep,
+        node,
+        id,
+        word,
+        colour,
+        store,
+    );
+    if index_keys {
+        record.refresh_key_list_facts(&facts);
+    }
+    crate::object::layout_probe::verify_row_colours(&record);
+    let table = &crate::state::state().shapes;
+    if table.slab_mut().birth_static(id, word, record).is_err() {
+        return false;
+    }
+    {
+        let mut inner = table.inner.borrow_mut();
+        if !sabotaged(SeedRecordSabotage::SkipFactsIndex) {
+            inner.facts_push_front_fresh(entry.facts, word);
+        }
+        inner.family_append_fresh(node, seed.list as u64, word);
+    }
+    if ck::seed_image_verifies() {
+        if let Some(what) = born_seed_record_differs(seed, entry, word) {
+            eprintln!(
+                "Perry internal error: a born unbanded seed record differs from the computed one: {what} (word {:#x})",
+                word.0
+            );
+            ck::broken_seed_image("a born unbanded seed record differs");
+        }
+    }
+    true
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: an unbanded row's computed link reaches the
+/// list its node holds.
+#[cold]
+#[inline(never)]
+unsafe fn verify_unbanded_link(seed: &PerryStaticSeedV1, imaged: crate::object::canonical_keys::CanonicalKeys) {
+    use crate::object::canonical_keys as ck;
+    let keys = std::slice::from_raw_parts(
+        seed.keys as *const crate::object::layout_desc::PerryLayoutKey,
+        seed.key_count as usize,
+    );
+    let computed = ck::link_image_list(
+        &ck::SharedLayout::shape_cache_entry(),
+        keys,
+        seed.list as *mut ArrayHeader,
+    );
+    if !computed.is_some_and(|c| c.node() == imaged.node()) {
+        ck::broken_seed_image("the computed link of an unbanded seed differs");
+    }
+}
+
+/// R-STATIC-BAND S2: birth the record of every imaged ConstFn row, after the
+/// plain rows (the order `install_seed` published them in, so every family
+/// and bucket keeps its order). The row carries the colour masks; the record
+/// is the PLAIN template with the seed's body list as its special facts
+/// (`with_special_facts`: the SPECIAL lanes, the extension holding the
+/// bodies). Its facts key folds the bodies' metadata identities, which only
+/// the runtime knows (registration order), so birth folds it here and
+/// indexes the record (the band holds no bucket or family word of a ConstFn
+/// row, adopted or not). A row `final_layout_constfn` would refuse, or one
+/// birth cannot take, is left to `install_seed`, which publishes it as
+/// before. Returns the number born.
+///
+/// # Safety
+/// As [`birth_seed_records`].
+unsafe fn birth_constfn_rows(
+    seeds: &[PerryStaticSeedV1],
+    entries: &[PerrySeedImageEntryV2],
+    born: &mut [u64],
+    templates: &[ShapeRecord; 2],
+    adopted: bool,
+) -> u32 {
+    use crate::codegen_abi::{
+        LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED,
+    };
+    use crate::object::canonical_keys as ck;
+    use crate::object::field_rep;
+    let table = &crate::state::state().shapes;
+    let verify = ck::seed_image_verifies();
+    let proof = ck::SharedLayout::shape_cache_entry();
+    // R-STATIC-BAND S4.5: as the plain rows (`birth_seed_records`).
+    let copy_row = adopted && !verify;
+    let driver_colours = crate::object::layout_probe::driver_colouring().is_some();
+    let mut count = 0;
+    for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
+        if entry.flags & SEED_RECORD_IMAGED == 0 || seed.constfn_count == 0 {
+            continue;
+        }
+        let n = seed.key_count;
+        let (id, word) = request_cell(seed);
+        if !copy_row {
+            if n == 0
+                || seed.list.is_null()
+                || seed.request.is_null()
+                || entry.flags & SEED_KEYS_PLAIN == 0
+                || entry.node == SEED_IMAGE_NO_NODE
+                || entry.facts != 0
+            {
+                ck::broken_seed_image("an imaged ConstFn record is not a plain list seed");
+            }
+            if !is_static_shape_id(id) || word.kind() != LAYOUT_KIND_PLAIN {
+                ck::broken_seed_image(
+                    "an imaged ConstFn record is outside the static band or not PLAIN",
+                );
+            }
+        }
+        // `final_layout_constfn`'s admission: permanent-image bodies, sorted,
+        // the rep's lanes below the key count, a valid SPECIAL lane set.
+        let Some(infos) = crate::object::static_shapes::parse_constfn_static_entries(
+            seed.constfn,
+            seed.constfn_count,
+        ) else {
+            continue;
+        };
+        let live = seed.live.max(n);
+        let lanes = if n >= field_rep::REP_SLOTS {
+            u64::MAX
+        } else {
+            field_rep::lanes_below(n)
+        };
+        let valid = seed.rep & !lanes == 0
+            && shapes_store::constfn_mask(&infos, live).is_some_and(|mask| {
+                field_rep::is_valid_with_special(seed.rep, mask)
+                    && mask & !field_rep::special_lane_slots(seed.rep) == 0
+            });
+        if !valid {
+            continue;
+        }
+        let list = seed.list as u64;
+        let node = if copy_row {
+            // The adopted band published the row's node on its list.
+            entry.node.wrapping_add(1)
+        } else {
+            let keys = ck::seed_image_node_keys(
+                &proof,
+                entry.node,
+                seed.list as *mut ArrayHeader,
+                n,
+                true,
+            );
+            if keys.view().arr() as usize != seed.list as usize {
+                if adopted {
+                    ck::broken_seed_image(
+                        "an adopted band's imaged ConstFn list is not its canonical list",
+                    );
+                }
+                continue;
+            }
+            if adopted && keys.node() != entry.node.wrapping_add(1) {
+                ck::broken_seed_image(
+                    "an adopted band's imaged ConstFn seed is not on its image node",
+                );
+            }
+            keys.node()
+        };
+        #[cfg(debug_assertions)]
+        debug_assert_row_keys_are_image_strings(seed.list, n);
+        // As a plain row (R-ROW-COLOUR-FINAL).
+        let [colour, store] = if driver_colours {
+            [entry.colour_mask, entry.colour_store_mask]
+        } else {
+            crate::object::layout_probe::born_row_colours(
+                seed.list as *const ArrayHeader,
+                n,
+                false,
+                [entry.colour_mask, entry.colour_store_mask],
+            )
+        };
+        let record = templates[usize::from(n <= live)]
+            .with_plain_row(list, n, live, seed.rep, node, id, word, colour, store)
+            .with_special_facts(seed.rep, &infos, &[]);
+        #[cfg(debug_assertions)]
+        if let Some(what) = constfn_record_differs(&record, &infos) {
+            panic!("the ConstFn row differs from the derived one: {what}");
+        }
+        let facts = record.facts_key_with_keys(list);
+        if adopted {
+            if verify {
+                crate::object::layout_probe::verify_row_colours(&record);
+                if let Some(what) = table.slab_mut().static_copy_refused(id, word, &record) {
+                    eprintln!(
+                        "Perry internal error: an adopted band's ConstFn row cannot be copied: {what} (word {:#x})",
+                        word.0
+                    );
+                    ck::broken_seed_image("an adopted band's imaged ConstFn record cannot be born");
+                }
+            }
+            if table.slab_mut().copy_static(id, word, record).is_err() {
+                ck::broken_seed_image("an adopted band's imaged ConstFn record cannot be born");
+            }
+        } else {
+            crate::object::layout_probe::verify_row_colours(&record);
+            if table.slab_mut().birth_static(id, word, record).is_err() {
+                record.release_extras();
+                continue;
+            }
+        }
+        {
+            let mut inner = table.inner.borrow_mut();
+            if !sabotaged(SeedRecordSabotage::SkipFactsIndex) {
+                inner.facts_push_front_fresh(facts, word);
+            }
+            inner.family_append_fresh(node, list, word);
+        }
+        if verify {
+            if let Some(what) = born_constfn_record_differs(seed, word, &infos) {
+                eprintln!(
+                    "Perry internal error: a born ConstFn seed record differs from the computed one: {what} (word {:#x})",
+                    word.0
+                );
+                ck::broken_seed_image("a born ConstFn seed record differs");
+            }
+            if adopted {
+                COPIED_CONSTFN_VERIFIED.set(COPIED_CONSTFN_VERIFIED.get() + 1);
+            }
+        }
+        born[i / 64] |= 1 << (i % 64);
+        count += 1;
+    }
     count
+}
+
+/// `record` against the record `final_layout_constfn` publishes for the
+/// same facts (`write_record`'s derivations over the fresh record with the
+/// same body list); the extensions compare by their body lists. `None`:
+/// equal.
+///
+/// # Safety
+/// `record`'s keys are a live image list.
+unsafe fn constfn_record_differs(
+    record: &ShapeRecord,
+    infos: &[shapes_store::ConstFnSlotInfo],
+) -> Option<&'static str> {
+    let mut fresh = ShapeRecord::new(
+        record.keys,
+        record.logical_key_count,
+        record.live_inline_slot_count,
+        0,
+        ShapeObjectKind::Ordinary,
+        0,
+    )
+    .with_proto_id(PROTO_ID_DEFAULT)
+    .with_summary(0)
+    .with_special_facts(record.rep, infos, &[])
+    .with_keys_node(record.keys_node());
+    fresh.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
+    let table = &crate::state::state().shapes;
+    let computed = table
+        .slab_mut()
+        .written(record.shape_id.0, record.layout_word, fresh);
+    let same = computed.same_but_extension(record);
+    if !same {
+        eprintln!("born     {record:?}\ncomputed {computed:?}");
+    }
+    computed.release_extras();
+    (!same).then_some("record fields or body list")
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: a born ConstFn record against the computed
+/// one, and its presence under its facts key and in its list's family.
+///
+/// # Safety
+/// As [`birth_constfn_rows`], for a row it just born.
+pub(crate) unsafe fn born_constfn_record_differs(
+    seed: &PerryStaticSeedV1,
+    word: LayoutWord,
+    infos: &[shapes_store::ConstFnSlotInfo],
+) -> Option<&'static str> {
+    let Some(born) = ShapeSlab::agent_record_for_word_present(word) else {
+        return Some("no record under the word");
+    };
+    let born = *born;
+    if born.keys != seed.list as u64 {
+        return Some("keys");
+    }
+    if let Some(what) = constfn_record_differs(&born, infos) {
+        return Some(what);
+    }
+    let facts = born.facts_key_with_keys(born.keys);
+    let table = &crate::state::state().shapes;
+    let inner = table.inner.borrow();
+    if !inner
+        .by_facts
+        .get(&facts)
+        .is_some_and(|ids| ids.as_slice().contains(&word))
+    {
+        return Some("exact-facts index");
+    }
+    drop(inner);
+    if crate::object::canonical_keys::with_list_shapes(born.keys_node(), |l| {
+        l.family.as_slice().contains(&word)
+    }) != Some(true)
+    {
+        return Some("family");
+    }
+    None
 }
 
 /// `PERRY_SEED_IMAGE_VERIFY` after an adoption: every born record against
@@ -237,10 +694,14 @@ unsafe fn adopted_band_index_differs(
     facts: &[(u64, IdList)],
     families: &[(u32, IdList)],
 ) -> Option<String> {
-    use crate::codegen_abi::SEED_RECORD_IMAGED;
+    use crate::codegen_abi::{SEED_RECORD_IMAGED, SEED_RECORD_UNBANDED};
     use crate::object::canonical_keys as ck;
     for (seed, entry) in seeds.iter().zip(entries) {
-        if entry.flags & SEED_RECORD_IMAGED == 0 {
+        // An unbanded row is born later (`birth_unbanded_row`, verified there).
+        if entry.flags & SEED_RECORD_IMAGED == 0
+            || seed.constfn_count != 0
+            || entry.flags & SEED_RECORD_UNBANDED != 0
+        {
             continue;
         }
         let word = LayoutWord((*seed.request).layout_word);
@@ -337,6 +798,45 @@ pub(crate) unsafe fn born_seed_record_differs(
     word: LayoutWord,
 ) -> Option<&'static str> {
     let table = &crate::state::state().shapes;
+    if let Some(what) = seed_record_mint_differs(seed, word) {
+        return Some(what);
+    }
+    let born = *ShapeSlab::agent_record_for_word_present(word).expect("checked above");
+    let node = born.keys_node();
+    // Equal to the mint's record (checked above): its facts key is the mint's.
+    let facts = born.facts_key_with_keys(born.keys);
+    if facts != entry.facts {
+        return Some("the row's facts key");
+    }
+    let inner = table.inner.borrow();
+    if !inner
+        .by_facts
+        .get(&facts)
+        .is_some_and(|ids| ids.as_slice().contains(&word))
+    {
+        return Some("exact-facts index");
+    }
+    drop(inner);
+    if crate::object::canonical_keys::with_list_shapes(node, |l| {
+        l.family.as_slice().contains(&word)
+    }) != Some(true)
+    {
+        return Some("family");
+    }
+    None
+}
+
+/// The plain seed record present under `word` against the record the mint
+/// writes for the seed's facts (`write_record`'s derivations over a fresh
+/// record), field by field. `None`: equal.
+///
+/// # Safety
+/// As [`born_seed_record_differs`].
+pub(crate) unsafe fn seed_record_mint_differs(
+    seed: &PerryStaticSeedV1,
+    word: LayoutWord,
+) -> Option<&'static str> {
+    let table = &crate::state::state().shapes;
     let Some(born) = ShapeSlab::agent_record_for_word_present(word) else {
         return Some("no record under the word");
     };
@@ -359,25 +859,6 @@ pub(crate) unsafe fn born_seed_record_differs(
     if born != computed {
         eprintln!("born     {born:?}\ncomputed {computed:?}");
         return Some("record fields");
-    }
-    let facts = computed.facts_key_with_keys(computed.keys);
-    if facts != entry.facts {
-        return Some("the row's facts key");
-    }
-    let inner = table.inner.borrow();
-    if !inner
-        .by_facts
-        .get(&facts)
-        .is_some_and(|ids| ids.as_slice().contains(&word))
-    {
-        return Some("exact-facts index");
-    }
-    drop(inner);
-    if crate::object::canonical_keys::with_list_shapes(node, |l| {
-        l.family.as_slice().contains(&word)
-    }) != Some(true)
-    {
-        return Some("family");
     }
     None
 }

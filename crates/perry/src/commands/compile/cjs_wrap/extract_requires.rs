@@ -118,7 +118,7 @@ fn has_export_star_require_call(source: &str) -> bool {
 /// the follow-on.
 pub fn extract_require_aliases_with_ranges(source: &str) -> Vec<(String, String, (usize, usize))> {
     let re = perry_perex::tooling::Regex::new(
-        r#"(?m)^\s*(?:var|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:;|$)"#,
+        r#"(?m)^[^\S\n]*(?:var|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:;|$)"#,
     )
     .unwrap();
     let bytes = source.as_bytes();
@@ -323,19 +323,14 @@ pub fn function_local_specs(source: &str) -> std::collections::HashSet<String> {
         return HashSet::new();
     }
 
-    // #10437 followup: a spec whose ONLY conditionality is a
-    // `process.platform === /!== '<literal>'` if/else guard (either branch —
-    // e.g. node-pty's `./windowsTerminal` / `./unixTerminal` split) must NOT
-    // be downgraded to lazy by the broader control-flow classification below.
-    // The platform is a build TARGET resolved at compile time, not a runtime
-    // unknown — `wrap_commonjs_for_target`'s `inactive_platform_guarded_requires`
-    // already prunes the dead branch's spec outright for a known target, and
-    // the live branch's spec keeps the eager `_req_N` classification it had
-    // before this fix. Treating a compile-time-resolved platform check as
-    // conditional the way a genuinely runtime-unknown check (env var,
-    // arbitrary function result) is would only add needless deferral, not
-    // fix a bug — #10437 is about conditions Perry cannot resolve at compile
-    // time.
+    // #10437: a spec whose ONLY conditionality is a `process.platform === /!== '<literal>'`
+    // if/else guard (either branch, e.g. node-pty's `./windowsTerminal` / `./unixTerminal`
+    // split) must NOT be downgraded to lazy by the broader control-flow classification
+    // below. The platform is a build TARGET resolved at compile time, not a runtime
+    // unknown: `wrap_commonjs_for_target`'s `inactive_platform_guarded_requires` prunes
+    // the dead branch's spec for a known target, and the live branch's spec keeps the
+    // eager `_req_N` classification. Treating it as conditional would only add needless
+    // deferral; #10437 is about conditions Perry cannot resolve at compile time.
     let platform_guarded_specs = process_platform_guarded_specs(source);
 
     let mbytes = masked.as_bytes();

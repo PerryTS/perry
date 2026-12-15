@@ -3,7 +3,7 @@
 //! component. The pinned SDK emits WASI 0.2.12 imports; the host must provide
 //! those interfaces and Wasm EH (tested with Wasmtime 48).
 //!
-//! `--target wasip1` is the same pipeline for a WASI preview1 core module
+//! `--target wasi --wasi-preview 1` is the same pipeline for a WASI preview1 core module
 //! (runtime built for `wasm32-wasip1`): it imports only
 //! `wasi_snapshot_preview1`, carries no component-model adapter and so has no
 //! `cabi_realloc`, and is not wrapped into a component. It runs `wasm-ld`
@@ -238,7 +238,7 @@ fn select_wasm_ld(
             Some(crate::embedded_wasm_ld::ARG),
         )),
         None => Err(anyhow!(
-            "--target wasip1 links with wasm-ld, which was not found and is not built into \
+            "--target wasi --wasi-preview 1 links with wasm-ld, which was not found and is not built into \
              this perry: install wasi-sdk (WASI_SDK_PATH) or put LLVM's wasm-ld (lld) on PATH"
         )),
     }
@@ -425,12 +425,20 @@ pub(crate) fn link_wasi(
     };
     if web.ffi && flavour == Flavour::P1 {
         for symbol in [
+            "perry_web_ffi_install",
             "perry_web_ffi_text",
             "perry_web_ffi_count",
             "perry_web_ffi_element",
             "perry_web_ffi_reserve",
             "perry_web_ffi_string",
             "perry_web_ffi_throw",
+            "perry_web_ffi_arguments",
+            "perry_web_ffi_argument",
+            "perry_web_ffi_call",
+            "perry_web_ffi_status",
+            "perry_web_ffi_closure",
+            "perry_web_ffi_release",
+            "js_process_pending_exit_code",
         ] {
             args.push(format!("--export={symbol}"));
         }

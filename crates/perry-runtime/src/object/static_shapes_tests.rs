@@ -1222,3 +1222,94 @@ fn nscall_plain_record_lookup_preserves_missing_and_noncallable_values() {
         "an own primitive must be selected before arguments can replace it"
     );
 }
+
+/// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): a band header the driver marked
+/// `complete` (or not) with `rows` descriptor rows.
+fn band_header(complete: u32, rows: u32) -> crate::codegen_abi::PerryStaticBandV1 {
+    crate::codegen_abi::PerryStaticBandV1 {
+        complete,
+        desc_row_count: rows,
+        ..crate::codegen_abi::PerryStaticBandV1::EMPTY
+    }
+}
+
+fn startup_walk_rows() -> u32 {
+    crate::object::layout_desc::STARTUP_WALK_ROWS.with(|rows| rows.get())
+}
+
+#[test]
+fn complete_band_skips_the_walk() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    // SAFETY: a bound layout image names its program's table.
+    let program = unsafe { &*crate::object::class_image::layout_image().program };
+    assert_eq!(program.lazy_count, 0);
+    // The primary installed every row of a complete band: no walk.
+    assert!(band_completes_the_walk(program, &band_header(1, 3), 3));
+    let before = startup_walk_rows();
+    run_startup_walk(program, true);
+    assert_eq!(
+        startup_walk_rows(),
+        before,
+        "a complete band visits no walk row"
+    );
+    // Without the skip the same section is walked row by row.
+    run_startup_walk(program, false);
+    assert!(
+        startup_walk_rows() > before,
+        "the walk visits the section's rows"
+    );
+}
+
+#[test]
+fn a_desc_outside_the_rows_clears_complete() {
+    use crate::object::layout_desc::{
+        layout_gc_header_word, PerryLayoutDesc, LAYOUT_DESC_TAIL_PAD,
+    };
+    let _lock = crate::gc::global_side_table_test_lock();
+    // SAFETY: a bound layout image names its program's table.
+    let program = unsafe { &*crate::object::class_image::layout_image().program };
+    // A descriptor the walk installs without a row: the driver leaves the
+    // band incomplete, and the walk runs.
+    assert!(!band_completes_the_walk(program, &band_header(0, 3), 3));
+    assert!(!band_completes_the_walk(program, &band_header(0, 0), 0));
+    // A row the band did not install is the walk's.
+    assert!(!band_completes_the_walk(program, &band_header(1, 3), 2));
+    // Verify mode's row check: a program layout whose identity cell names no
+    // record is one the walk installs; a function constructor (startup hands
+    // it no prototype) is one it leaves.
+    static EMPTY_KEYS: [crate::object::layout_desc::PerryLayoutKey; 0] = [];
+    static EMPTY_INDEX: [u32; 1] = [u32::MAX];
+    let program_word = crate::object::runtime_layouts::test_layout_word(
+        crate::object::runtime_layouts::RUNTIME_LAYOUT_ROWS
+            - crate::codegen_abi::NATIVE_LAYOUT_ROWS
+            + 5,
+    );
+    let mut desc = PerryLayoutDesc {
+        image_keys: std::ptr::null_mut(),
+        shape_id: std::sync::atomic::AtomicU32::new(0),
+        gc_plan: 0,
+        family: 0x5341_4231,
+        variant: 0,
+        kind: 0,
+        integrity: 0,
+        slot_count: 0,
+        layout_id: program_word,
+        rep: 0,
+        proto: std::ptr::null(),
+        keys: EMPTY_KEYS.as_ptr(),
+        key_count: 0,
+        index_mask: 0,
+        index: EMPTY_INDEX.as_ptr(),
+        class_id: 0,
+        parent_class_id: 0,
+        methods: std::ptr::null(),
+        gc_header_word: layout_gc_header_word(0),
+        chain_image: std::ptr::null(),
+        _tail_pad: [0; LAYOUT_DESC_TAIL_PAD],
+    };
+    // SAFETY: a live descriptor.
+    assert!(!unsafe { crate::object::layout_desc::walk_leaves_row(&desc) });
+    desc.variant = crate::codegen_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR;
+    // SAFETY: a live descriptor.
+    assert!(unsafe { crate::object::layout_desc::walk_leaves_row(&desc) });
+}

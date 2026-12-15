@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicPtr, Ordering};
 
 use crate::closure::ClosureHeader;
+use crate::value::bool_value;
 
 use super::*;
 
@@ -490,14 +491,6 @@ fn undefined_value() -> f64 {
 
 fn null_value() -> f64 {
     f64::from_bits(crate::value::TAG_NULL)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
 }
 
 fn boxed_ptr(ptr: *const u8) -> f64 {
@@ -1594,8 +1587,7 @@ pub(crate) extern "C" fn filehandle_read_lines_impl(
 
 /// Cross-thread codec for FileHandle values (see `thread::FsThreadCodec`):
 /// keeps the fs surface out of binaries that never create a FileHandle. The
-/// probe unifies the two identity checks the thread serializer used to call
-/// directly.
+/// probe unifies the two identity checks the thread serializer makes.
 static FS_THREAD_CODEC_IMPL: crate::thread_hook_slots::FsThreadCodec =
     crate::thread_hook_slots::FsThreadCodec {
         is_filehandle: fs_codec_is_filehandle,

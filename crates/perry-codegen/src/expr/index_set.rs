@@ -1,7 +1,6 @@
 //! IndexSet (arr[i] = v).
 //!
-//! Extracted from `expr/mod.rs` to keep that file under the 2000-line cap.
-//! Pure mechanical move — match arm bodies are verbatim copies, called from
+//! Split out of `expr/mod.rs` to keep that file under the 2000-line cap; called from
 //! `lower_expr`'s outer dispatch.
 //!
 //! # Rooting (Layer 1, slice 4)
@@ -19,13 +18,7 @@
 //! The point of the operand-list form is that it *derives* the per-operand
 //! window rather than restating it: #7201's disjunction — the receiver is live
 //! across BOTH the key and the value — falls out of the list order instead of
-//! being a hand-written `recv_collects`, and the two arms that got that flag
-//! wrong are exactly the two bugs this slice fixed (#7638, #7639).
-//!
-//! Nesting note that no longer applies: the dynamic-string-key arm used to push
-//! two guards and release them inner-to-outer, because `temp_root_truncate` is a
-//! stack CUT. One operand group has one guard, so that ordering obligation is
-//! gone rather than merely documented.
+//! being a hand-written `recv_collects`, which is easy to get wrong (#7638, #7639).
 
 use anyhow::Result;
 use perry_hir::{BinaryOp, Expr};
@@ -39,6 +32,8 @@ use crate::rooting;
 use crate::type_analysis::{is_array_expr, is_numeric_expr, is_string_expr, receiver_class_name};
 use crate::types::{DOUBLE, I32, I64};
 
+use super::index_get::load_packed_loop_index_i32;
+pub(super) use super::index_get::packed_f64_loop_fact;
 use super::index_set_packed_loop::lower_packed_numeric_loop_index_set;
 use super::index_set_typed_array::lower_inline_dyn_typed_array_set;
 use super::{
@@ -213,17 +208,6 @@ fn bitand_has_nonnegative_i32_mask(left: &Expr, right: &Expr) -> bool {
         .is_some_and(|mask| (0..=i32::MAX as i64).contains(&mask))
 }
 
-pub(super) fn packed_f64_loop_fact(
-    ctx: &FnCtx<'_>,
-    arr_id: u32,
-    idx_id: u32,
-) -> Option<PackedF64LoopFact> {
-    ctx.receiver_descriptors
-        .packed_f64_loop_facts()
-        .find(|fact| fact.array_local_id == arr_id && fact.index_local_id == idx_id)
-        .cloned()
-}
-
 /// #6011: fact lookup for `(arr, index-expr)` where the index may be
 /// `i` or `i ± c`. Non-zero offsets only match hole-tolerant (range-guarded)
 /// facts — see the twin helper in `index_get.rs`.
@@ -243,15 +227,6 @@ fn packed_f64_loop_fact_for_index(
         return None;
     }
     Some((fact, idx_id, offset))
-}
-
-fn load_packed_loop_index_i32(ctx: &mut FnCtx<'_>, i32_slot: &str, offset: i32) -> String {
-    let idx_i32 = ctx.block().load(I32, i32_slot);
-    match offset.cmp(&0) {
-        std::cmp::Ordering::Equal => idx_i32,
-        std::cmp::Ordering::Greater => ctx.block().add(I32, &idx_i32, &offset.to_string()),
-        std::cmp::Ordering::Less => ctx.block().sub(I32, &idx_i32, &(-offset).to_string()),
-    }
 }
 
 fn numeric_index_has_loop_array_index_proof(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
@@ -358,7 +333,7 @@ fn lower_array_index_set_via_runtime_key(
             // non-finite or >i32 value names a property, not an element, so it
             // must reach the exact helper. Recognize a canonical element index
             // at runtime instead of sending every store out of line — the read
-            // side has done this since #7286 (`aidx.canonical`). A rejected key
+            // side does this (`aidx.canonical`, #7286). A rejected key
             // becomes index -1, which the guarded in-bounds store declines
             // onto the same helper arm, so the helper is emitted once.
             // N10: every arm of that store is behind `idx <u capacity`, and
@@ -383,17 +358,10 @@ fn lower_array_index_set_via_runtime_key(
                     assignment_strict,
                 )
             };
-            match rep {
-                Some(read) => super::index_set_rep::emit(
-                    ctx,
-                    &arr_box,
-                    &guard_idx_i32,
-                    &val_double,
-                    value_plain,
-                    read,
-                    exact,
-                )?,
-                None => super::index_set_guarded::emit_guarded_inbounds_array_store(
+            // The guarded inline store, the site's store without a rep; its
+            // own misses take the exact store.
+            let guarded = |ctx: &mut FnCtx<'_>| {
+                super::index_set_guarded::emit_guarded_inbounds_array_store(
                     ctx,
                     &arr_box,
                     &guard_idx_i32,
@@ -404,7 +372,34 @@ fn lower_array_index_set_via_runtime_key(
                     value_is_numeric,
                     super::index_set_guarded::AppendGrow::for_receiver(object),
                     exact,
+                )
+            };
+            match rep {
+                // A miss of the Boxed arm (an old element that is not a
+                // singleton special, an F64-kind Array, a moved receiver)
+                // takes the guarded store, which retires an old pointer
+                // inline (`index_set_rep`, the Boxed arm).
+                Some(read) if read.rep.elem == crate::codegen::FactsElemRep::Boxed => {
+                    super::index_set_rep::emit(
+                        ctx,
+                        &arr_box,
+                        &guard_idx_i32,
+                        &val_double,
+                        value_plain,
+                        read,
+                        guarded,
+                    )?
+                }
+                Some(read) => super::index_set_rep::emit(
+                    ctx,
+                    &arr_box,
+                    &guard_idx_i32,
+                    &val_double,
+                    value_plain,
+                    read,
+                    exact,
                 )?,
+                None => guarded(ctx)?,
             }
             Ok(val_double)
         },
@@ -443,15 +438,11 @@ pub(super) fn emit_local_head_writeback(
 /// which is written back to the receiver's binding.
 ///
 /// #11335: the write-back goes through `emit_push_writeback`, the one storage
-/// chain `push` / `unshift` already use. It used to store the new head straight
-/// into `ctx.locals[id]` — but for a BOXED local (a `var` captured by a closure,
-/// e.g. every module-level `var` of a CommonJS module, whose body runs inside
-/// the CJS factory closure) that slot holds the box pointer, not the value.
-/// The first store that grew the array past its capacity overwrote the box
-/// pointer with the array pointer, so every later read of the binding
-/// dereferenced an array as a box: `undefined`, or a SIGSEGV. iconv-lite's
-/// `encodings/utf7.js` fills a 256-entry table this way at load time, which
-/// crashed every compiled mysql2 program at its first connection.
+/// chain `push` / `unshift` already use. Storing the new head straight into
+/// `ctx.locals[id]` is wrong for a BOXED local (a `var` captured by a closure, e.g. every
+/// module-level `var` of a CommonJS module): that slot holds the box pointer, not the value,
+/// so the grown array pointer would overwrite it and later reads would decode an array as a
+/// box.
 #[allow(clippy::too_many_arguments)]
 fn emit_array_runtime_key_store(
     ctx: &mut FnCtx<'_>,
@@ -596,6 +587,7 @@ fn lower_unguarded(
 ) -> Result<String> {
     let _fallback = crate::fallback_diag::enter_expr(ctx, expr);
     let _consumed = crate::facts_consumed::enter(expr, &ctx.func.name);
+    crate::verify_facts::dead_site(ctx, expr);
     match expr {
         Expr::IndexSet {
             object,
@@ -625,6 +617,19 @@ fn lower_unguarded(
             // Step 4b / #10741: a planned-bare element store inside a loop
             // region (a dense raw-f64 array, the index and value proven).
 
+            if let Some(result) = super::typed_array_rmw::try_lower_kind(
+                ctx,
+                object,
+                index,
+                value,
+                *element_offset,
+                assignment_strict,
+            )? {
+                if value_discarded {
+                    return Ok(double_literal(0.0));
+                }
+                return Ok(result);
+            }
             if let Some(result) = super::typed_array_rmw::try_lower_guarded_uint32_add(
                 ctx,
                 object,
@@ -1059,17 +1064,11 @@ fn lower_unguarded(
             if is_array_expr(ctx, object) && !is_numeric_expr(ctx, index) {
                 // #7341: receiver live across `index` and `value` lowering.
                 //
-                // #7638: the KEY was live across `value` too, and was not
-                // rooted. This arm fires exactly when the index is NOT
-                // statically numeric — a `forEach` callback's `(item, k)` where
-                // `k` came from a for-in over object keys, say — so `idx_double`
-                // is routinely a NaN-boxed heap string, and
-                // `js_typed_feedback_array_set_index_or_string` parses it as a
-                // key. An evacuating minor inside the RHS therefore left the
-                // store reading a from-space `StringHeader*` and the element
-                // landed under a garbage key. The dynamic-string-key arm below
-                // has guarded exactly this since #7154; this one was missed
-                // because its key is not *statically* a string.
+                // #7638: the KEY is live across `value` too and must be rooted. This arm fires exactly when
+                // the index is NOT statically numeric, so `idx_double` is routinely a NaN-boxed heap
+                // string that `js_typed_feedback_array_set_index_or_string` parses as a key; a from-space
+                // `StringHeader*` there stores the element under a garbage key. The dynamic-string-key arm
+                // below guards the same way (#7154).
                 //
                 // One operand group derives both windows rather than restating
                 // either: the receiver's spans `index` and `value`, the key's
@@ -1847,9 +1846,8 @@ fn lower_unguarded(
             // symbol-property side table. Otherwise fall through to the
             // string/numeric dispatch.
             //
-            // #7639: this arm had NO store-operand guard on either operand,
-            // while every sibling arm above has had one since #7154. It is the
-            // most exposed of them all — it is reached precisely when NOTHING
+            // #7639: both operands of this arm need a store-operand guard, as every sibling arm above
+            // has (#7154). It is the most exposed of them all — it is reached precisely when NOTHING
             // about the receiver or the key is statically known, so both are
             // ordinary heap values by default, and both are consumed after
             // `lower_value_for_dynamic_index_set` has lowered arbitrary user

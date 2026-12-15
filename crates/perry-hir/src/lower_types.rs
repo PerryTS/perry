@@ -47,14 +47,14 @@ fn typed_array_name_for_name(name: &str) -> Option<&'static str> {
     }
 }
 
-fn native_arena_global_is_shadowed(ctx: &LoweringContext) -> bool {
+pub(crate) fn native_arena_global_is_shadowed(ctx: &LoweringContext) -> bool {
     ctx.lookup_local("NativeArena").is_some()
         || ctx.lookup_func("NativeArena").is_some()
         || ctx.lookup_imported_func("NativeArena").is_some()
         || ctx.lookup_class("NativeArena").is_some()
 }
 
-fn is_native_arena_constructor_ident(ctx: &LoweringContext, ident: &ast::Ident) -> bool {
+pub(crate) fn is_native_arena_constructor_ident(ctx: &LoweringContext, ident: &ast::Ident) -> bool {
     let name = ident.sym.as_ref();
     (name == "NativeArena" && !native_arena_global_is_shadowed(ctx))
         || matches!(
@@ -369,7 +369,7 @@ pub(crate) fn infer_type_from_expr(expr: &ast::Expr, ctx: &LoweringContext) -> T
 /// level: the result is a concrete type exactly when every leaf has that same
 /// concrete type, else `Any`. Leaves go through the ordinary
 /// `infer_type_from_expr`, so every other type rule is unchanged. Past the
-/// node budget it defers to `infer_logical_pair_type`, the pre-#11510 rule.
+/// node budget it defers to `infer_logical_pair_type`.
 fn infer_logical_chain_type(root: &ast::BinExpr, ctx: &LoweringContext) -> Type {
     let mut pending = vec![root.right.as_ref(), root.left.as_ref()];
     let mut visited = 1usize;

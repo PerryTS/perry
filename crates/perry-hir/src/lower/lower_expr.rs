@@ -352,6 +352,7 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         ast::Expr::New(new_expr) => {
             let mut construct = expr_new::lower_new(ctx, new_expr)?;
             super::call_site_text::attach_callee_text(&new_expr.callee, &mut construct);
+            crate::lower_decl::annotate_cjs_class_ref(ctx, &mut construct);
             Ok(crate::lower_decl::guard_shared_first_new(ctx, construct))
         }
         ast::Expr::Arrow(arrow) => expr_function::lower_arrow(ctx, arrow),
@@ -513,11 +514,7 @@ fn lower_expr_impl(ctx: &mut LoweringContext, expr: &ast::Expr) -> Result<Expr> 
         }
         // Class expression used as a value (not in `new` context) —
         // refs #740. JS semantics: a class expression evaluates to the
-        // class constructor itself. Previously we emitted an empty `new`
-        // here, which bound the local to a zero-arg instance instead of
-        // the class — so `const C = class { ... }; new C(args)` ran the
-        // ctor with no args, and `O.Inner` inside an object literal held
-        // a stillborn instance instead of a constructor. Lower to a
+        // class constructor itself, not an instance. Lower to a
         // `ClassRef` so the constructor identity survives the value path
         // and `new` site rerouting (via `local_class_aliases`) picks it
         // back up.

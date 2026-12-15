@@ -336,15 +336,12 @@ fn extent_fits(room: usize, total_size: usize) -> bool {
 /// Place one promoted object of `total_size` (header-inclusive) bytes: a bump
 /// in the promotion extent (MINORPAUSE1 R3).
 ///
-/// A copying minor that evacuates into the holes a full left used to take a
-/// hole per object (`old_free_take`): a smallest-fit search, a chain pop and a
-/// split whose rest moved to another size's chain, per object, with
-/// consecutive survivors scattered over the heap by smallest-fit and LIFO
-/// chains. Here the holes only feed extents: the largest listed hole is taken
+/// The holes a full left only feed extents: the largest listed hole is taken
 /// whole, survivors are laid out in it in copy order, and its rest goes back
 /// on the list when it can no longer take the next survivor or the minor
-/// ends. `None` when no listed hole holds the object: the caller bumps the old
-/// arena, as before.
+/// ends. (A hole per object, `old_free_take`, would scatter consecutive
+/// survivors over the heap.) `None` when no listed hole holds the object: the
+/// caller bumps the old arena.
 ///
 /// The rest of the extent carries a dead header after every bump, so the block
 /// parses as objects plus holes at every point, exactly as after a split.

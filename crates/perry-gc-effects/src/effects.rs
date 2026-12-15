@@ -36,13 +36,16 @@ pub struct EffectReach {
     pub barrier: Vec<Option<usize>>,
     /// `barrier` seed rules that matched no function (vacuous otherwise).
     pub dead_barrier_rules: Vec<String>,
+    /// The functions the js reach does not enter (panic, teardown): the
+    /// `held` check's cuts.
+    pub js_cut: Vec<bool>,
 }
 
 fn backward(
     g: &Graph,
     extra_pred: &[Vec<usize>],
     seed: impl Fn(usize) -> bool,
-    cut: impl Fn(usize) -> bool,
+    cut: &impl Fn(usize) -> bool,
 ) -> Vec<Option<usize>> {
     let nn = g.nodes.len();
     let mut next = vec![None; nn];
@@ -75,9 +78,10 @@ impl EffectReach {
         dead_barrier_rules: Vec<String>,
     ) -> Self {
         Self {
-            js: backward(g, extra_pred, js_seed, js_cut),
-            barrier: backward(g, extra_pred, barrier_seed, barrier_cut),
+            js: backward(g, extra_pred, js_seed, &js_cut),
+            barrier: backward(g, extra_pred, barrier_seed, &barrier_cut),
             dead_barrier_rules,
+            js_cut: (0..g.nodes.len()).map(&js_cut).collect(),
         }
     }
 

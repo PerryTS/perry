@@ -27,8 +27,6 @@ use crate::object::{js_object_alloc, js_object_set_field_by_name};
 use crate::string::{js_string_alloc_ascii_uninit, js_string_from_ascii_bytes, StringHeader};
 use crate::value::JSValue;
 
-const STD_ENCODE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const URL_ENCODE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const HEX_ENCODE: &[u8; 16] = b"0123456789abcdef";
 
 /// 0..=63 valid, 255 invalid. Standard alphabet (`+` = 62, `/` = 63).
@@ -214,65 +212,6 @@ fn hex_encode(bytes: &[u8]) -> *mut StringHeader {
         for (i, &b) in bytes.iter().enumerate() {
             *dst.add(i * 2) = *HEX_ENCODE.get_unchecked((b >> 4) as usize);
             *dst.add(i * 2 + 1) = *HEX_ENCODE.get_unchecked((b & 0xF) as usize);
-        }
-    }
-    hdr
-}
-
-fn base64_encode(bytes: &[u8], url: bool, omit_padding: bool) -> *mut StringHeader {
-    let table = if url { URL_ENCODE } else { STD_ENCODE };
-    let rem = bytes.len() % 3;
-    let full_groups = bytes.len() / 3;
-    let tail_len = match rem {
-        0 => 0,
-        _ => {
-            if omit_padding {
-                rem + 1 // 1 byte -> 2 chars, 2 bytes -> 3 chars
-            } else {
-                4
-            }
-        }
-    };
-    let out_len = full_groups * 4 + tail_len;
-    if out_len == 0 {
-        return js_string_from_ascii_bytes(std::ptr::null(), 0);
-    }
-    let (hdr, dst) = js_string_alloc_ascii_uninit(out_len as u32);
-    unsafe {
-        let mut i = 0usize;
-        let mut o = 0usize;
-        let triple_end = bytes.len() - rem;
-        while i < triple_end {
-            let a = *bytes.get_unchecked(i) as u32;
-            let b = *bytes.get_unchecked(i + 1) as u32;
-            let c = *bytes.get_unchecked(i + 2) as u32;
-            let n = (a << 16) | (b << 8) | c;
-            *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
-            *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
-            *dst.add(o + 2) = *table.get_unchecked(((n >> 6) & 0x3F) as usize);
-            *dst.add(o + 3) = *table.get_unchecked((n & 0x3F) as usize);
-            i += 3;
-            o += 4;
-        }
-        if rem == 1 {
-            let a = *bytes.get_unchecked(i) as u32;
-            let n = a << 16;
-            *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
-            *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
-            if !omit_padding {
-                *dst.add(o + 2) = b'=';
-                *dst.add(o + 3) = b'=';
-            }
-        } else if rem == 2 {
-            let a = *bytes.get_unchecked(i) as u32;
-            let b = *bytes.get_unchecked(i + 1) as u32;
-            let n = (a << 16) | (b << 8);
-            *dst.add(o) = *table.get_unchecked((n >> 18) as usize);
-            *dst.add(o + 1) = *table.get_unchecked(((n >> 12) & 0x3F) as usize);
-            *dst.add(o + 2) = *table.get_unchecked(((n >> 6) & 0x3F) as usize);
-            if !omit_padding {
-                *dst.add(o + 3) = b'=';
-            }
         }
     }
     hdr
@@ -488,7 +427,7 @@ pub extern "C" fn js_u8_to_base64(addr: i64, opts_bits: f64) -> *mut StringHeade
         let omit = opt_omit_padding(f64::from_bits(opts.get_nanbox_u64()));
         let bytes = super::bytes::ReadLease::new(f64::from_bits(receiver.get_nanbox_u64()))
             .unwrap_or_else(|_| throw_type(b"Invalid Uint8Array receiver"));
-        base64_encode(&bytes, url, omit)
+        super::coding::encode_base64_string(&bytes, url, omit)
     }
 }
 

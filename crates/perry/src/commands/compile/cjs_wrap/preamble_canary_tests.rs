@@ -4,10 +4,9 @@
 //! `Ptr<Shape>` rule 5 disables all shape promotion in a module containing any
 //! `defineProperty`-family site. Two sites are exempted as module scaffolding:
 //! the transpiler's `Object.defineProperty(exports, "__esModule", …)` and
-//! **this file's own** `Object.defineProperty(require, 'name', …)` preamble
-//! (`wrap.rs`, the `cjs_preamble` literal). The second one is emitted into
-//! every wrapped module, so before #7139 it armed the barrier in 100 % of the
-//! CommonJS dependency graph.
+//! `Object.defineProperty(require, 'name', …)`. The preamble (`wrap.rs`, the
+//! `cjs_preamble` literal) does not emit the second one: a `function require`
+//! declaration already carries that descriptor.
 //!
 //! The recogniser matches on binding name, initializer shape and property key.
 //! Nothing links it to the template: rename the `require` local, change the

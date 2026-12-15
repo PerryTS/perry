@@ -1,0 +1,1 @@
+- Math functions use perry's own port of V8's fdlibm (bit-identical to Node 26); native glibc executables no longer load libm.so. Freehand --version runs 31.9k fewer instructions. (#16917).

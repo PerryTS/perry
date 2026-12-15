@@ -13,12 +13,16 @@ pub mod styling_matrix;
 pub mod test_mode;
 pub mod webview_navigation;
 pub mod widget;
+pub mod window;
 
 use std::sync::Once;
 
-use perry_ffi::{gc_register_mutable_root_scanner_named, GcRootVisitor};
+use perry_ffi::{
+    gc_register_standalone_mutable_root_scanner, GcRootVisitor, StandaloneRootScanner,
+};
 
 pub use keys::{KeyCode, KEY_TABLE};
+pub use perry_ui_model::scroll_end;
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
 
@@ -30,11 +34,19 @@ static GC_REGISTERED: Once = Once::new();
 /// they retain any user callback.
 pub fn ensure_gc_scanner_registered() {
     GC_REGISTERED.call_once(|| {
-        gc_register_mutable_root_scanner_named("perry-ui", scan_gc_roots);
+        gc_register_standalone_mutable_root_scanner::<UiRoots>();
     });
 }
 
-fn scan_gc_roots(visitor: &mut GcRootVisitor<'_>) {
-    key_dispatch::scan_key_dispatch_gc_roots(visitor);
-    reactive::scan_gc_roots(visitor);
+/// Registered through the standalone path: `perry_ffi`'s shared registry sits in the archive
+/// member that names perry-stdlib, which a UI-only program must not link.
+struct UiRoots;
+
+impl StandaloneRootScanner for UiRoots {
+    const SOURCE: &'static str = "perry-ui";
+
+    fn scan(visitor: &mut GcRootVisitor<'_>) {
+        key_dispatch::scan_key_dispatch_gc_roots(visitor);
+        reactive::scan_gc_roots(visitor);
+    }
 }

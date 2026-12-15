@@ -38,6 +38,7 @@ unsafe fn image_object(
         0,
         &mut request,
         0,
+        crate::object::canonical_keys::NO_NODE,
     );
     assert_eq!(published, word, "static ordinal published at its row");
     // An ordinary object carrying exactly this static row as its layout, as a
@@ -192,6 +193,7 @@ fn a_program_row_before_the_program_image_is_bound_names_the_fix() {
                 0,
                 &mut request,
                 0,
+                crate::object::canonical_keys::NO_NODE,
             );
         },
     );

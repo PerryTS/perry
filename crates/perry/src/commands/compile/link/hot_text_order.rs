@@ -12,7 +12,7 @@
 //!
 //! Nothing about the program changes: no IR, no object, no runtime call, no
 //! table in the binary. The only effect is in the linker script the link
-//! already passes for the JS text section: it now also names input sections
+//! already passes for the JS text section: it also names input sections
 //! of the runtime archives.
 //!
 //! * The list is keyed hash-free ([`symbol_key`]): a Rust symbol's crate
@@ -25,9 +25,9 @@
 //!   compile cache per archive identity, so later links only pass the file.
 //! * ELF links through GNU ld or lld. Mach-O takes the same list as an
 //!   `-order_file` of exact names (`hot_text_order_macho`), opt-in until it is
-//!   measured there. COFF, wasm, Android and HarmonyOS keep today's layout.
+//!   measured there. COFF, wasm, Android and HarmonyOS keep the archive's layout.
 //! * `--function-order` (a per-program recording) replaces the default order.
-//! * `PERRY_HOT_TEXT_ORDER=off` keeps today's layout. The same script carries
+//! * `PERRY_HOT_TEXT_ORDER=off` keeps the archive's layout. The same script carries
 //!   the default hot-data order (`hot_data_order`, `PERRY_HOT_DATA_ORDER`).
 //! * lld refuses an output section inserted before itself ("unable to insert
 //!   .text before .text"), so its script names the hot run's output section

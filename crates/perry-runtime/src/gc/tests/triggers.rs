@@ -248,8 +248,7 @@ fn old_reclaim_pressure_is_proportional_only() {
     // At the band, yes.
     assert!(old_reclaim_pressure_due_inner(t - 1 + band, t - 1));
 
-    // The same arithmetic far above the threshold, where the old code switched
-    // arms. There is one arm now, so there is no switch to get wrong.
+    // The same arithmetic far above the threshold: there is one arm, so no switch to get wrong.
     let big = 400 * 1024 * 1024;
     let big_band = gc_old_reclaim_growth_band_bytes(big);
     assert!(!old_reclaim_pressure_due_inner(big + big_band - 1, big));
@@ -261,18 +260,12 @@ fn old_reclaim_pressure_is_proportional_only() {
 /// #10928: an unproductive old-reclaim full widens the band and a productive
 /// one resets it.
 ///
-/// This pins the WIRING, not the arithmetic. The signal already existed before
-/// #10928 and no old-reclaim full could reach it: `note_full_cycle_started`
-/// has exactly one production caller, inside `arena_growth_full_escalation_due`,
-/// so `update_major_pacing_backoff` returned at `pre_in_use == 0` for every one
-/// of the 412 fulls a `tscwork.ts` transpile runs. A test that checked only the
-/// shift arithmetic would have passed throughout that.
+/// This pins the WIRING, not the arithmetic: a test that checked only the shift
+/// arithmetic would pass even if no old-reclaim full could reach the signal.
 /// GCPROMO1 X1: the backoff prices a full in the band's own quantity. A full
 /// that releases only external side bytes (dead Buffer stores, finalized by
 /// the old-gen sweep) lowered the number the band watches, so it is productive
-/// and must not widen the band. gcstress `bigarrays_over`: recl 218 + ext 156
-/// MB was due against 247 + 123; the full freed 99 MB external, 0 arena, was
-/// priced futile on arena bytes, and the band stayed doubled to the end.
+/// and must not widen the band (gcstress `bigarrays_over` frees external bytes only).
 #[test]
 fn an_old_reclaim_full_that_frees_only_external_bytes_is_productive() {
     use super::super::policy::{
@@ -449,12 +442,10 @@ fn old_reclaim_backoff_ignores_a_growing_live_set() {
     test_set_old_reclaim_backoff_shift(previous);
 }
 
-/// #7592: the handoff full fires on CURRENT old-gen pressure only. It used to
-/// add `promotable_bytes` into the pressure estimate — a prediction of where
-/// old-gen would land after the promotion — but promotable bytes sit in the
-/// survivor space, where a full mark-sweep can neither reclaim them nor the
-/// old-gen space they have not yet occupied. A handoff over a near-empty
-/// old-gen is guaranteed futile (measured: 1,015 ms over 4.2 MB, 0 freed).
+/// #7592: the handoff full fires on CURRENT old-gen pressure only, without
+/// `promotable_bytes`: those bytes sit in the survivor space, where a full mark-sweep can
+/// neither reclaim them nor the old-gen space they have not yet occupied, so a handoff
+/// over a near-empty old-gen is futile.
 #[test]
 fn test_copying_minor_promotion_handoff_requires_current_old_pressure() {
     // Below the handoff minimum: never due, whatever old-gen looks like.
@@ -692,19 +683,16 @@ fn test_block_pool_allowance_scales_below_small_heap_budgets() {
 // trigger becomes due, at every heap budget.
 //
 // `gc_budgeted_due_trigger()` reports `ArenaBytes` due exactly when
-// `arena_total_bytes() >= effective_next_arena_trigger()`. The deferral that
-// hands the collection to the precise-root safepoint (and therefore to the
-// COPYING minor) used to be guarded by `arena_total_bytes() < <absolute cap>`,
-// where the cap came from `budget_scaled(128 MB, 1, 4, 2 MB)` — byte-for-byte
-// the trigger-ceiling formula. Under any budget small enough for the ceiling to
-// sit at or below the nursery cap the two are the same number, so the two
-// predicates are exact complements: the deferral is refused at precisely the
-// arena size that makes the trigger due, and the copying minor never runs.
-// Measured consequence: the stress matrix's `default` arm ran zero copying
-// minors on all 22 corpus rows.
+// `arena_total_bytes() >= effective_next_arena_trigger()`. The deferral that hands the
+// collection to the precise-root safepoint (and therefore to the COPYING minor) must not
+// be guarded by an absolute cap such as `budget_scaled(128 MB, 1, 4, 2 MB)`, the
+// trigger-ceiling formula: under any budget small enough for the ceiling to sit at or
+// below the nursery cap the two predicates are exact complements, so the deferral is
+// refused at precisely the arena size that makes the trigger due, and the copying minor
+// never runs.
 //
-// These tests fail against the pre-#7024 predicate (`arena_total < cap`) and
-// pass against the slack-from-the-deferral-point predicate.
+// These tests fail against an `arena_total < cap` predicate and pass against the
+// slack-from-the-deferral-point predicate.
 // ───────────────────────────────────────────────────────────────────────────
 #[test]
 fn test_moving_defer_reachable_when_the_arena_trigger_is_due() {
@@ -736,8 +724,8 @@ fn test_moving_defer_reachable_when_the_arena_trigger_is_due() {
         // The collapse premise, asserted rather than assumed: whenever the
         // budget pulls the ceiling to or below the nursery cap — every device
         // budget ≤ 64 MB, and every `--pressure` setting the matrix uses — the
-        // pre-#7024 absolute cap is already reached at `due_at`, so the old
-        // guard `arena_total < cap` was FALSE exactly when the trigger fired.
+        // absolute cap is already reached at `due_at`, so a guard `arena_total < cap` is FALSE
+        // exactly when the trigger fires.
         let legacy_cap = budget_scaled_with(budget, 128 * MB, 1, 4, 2 * MB);
         if ceiling <= NURSERY_CAP {
             assert!(
@@ -829,11 +817,9 @@ fn test_effective_arena_trigger_respects_armed_values() {
     // ceiling behavior under the PERRY_GC_MOVING_LOOP_POLLS=0 kill switch. This
     // mirrors the gate in `policy::nursery_cap_active` exactly.
     //
-    // `gc_scavenge_enabled()` used to be ORed in here, mirroring the gate as it
-    // stood. It is not part of that gate since #7682: scavenge routes nursery
-    // pressure to the direct alloc-point minor, and that minor is now always
-    // non-moving, so a cap keyed on it schedules a collection that cannot lower
-    // the cap's own basis.
+    // `gc_scavenge_enabled()` is not part of that gate: scavenge routes nursery pressure to
+    // the direct alloc-point minor, which is always non-moving, so a cap keyed on it would
+    // schedule a collection that cannot lower the cap's own basis.
     let nursery_capped = gc_moving_loop_polls_enabled();
     let ceiling = gc_trigger_absolute_ceiling_bytes();
     // The cap the clamp applies is the EFFECTIVE one — the survival-driven
@@ -951,8 +937,7 @@ fn polls_default_is_on() {
         );
     }
     // An unrecognised value is ON, like every other non-kill value. Spelled out
-    // because the pre-#7690 predicate answered OFF here, so this is the arm that
-    // silently changes meaning if the `matches!` is ever inverted back.
+    // because it is the arm that silently changes meaning if the `matches!` is inverted.
     assert!(
         moving_loop_polls_enabled_from_env(Some("yes")),
         "only the documented kill-switch spellings may disable polls"
@@ -1167,9 +1152,8 @@ fn escalating_records_the_pre_full_arena_reading() {
 /// The predicate and the pre-full recording must read the SAME metric.
 ///
 /// `update_major_pacing_backoff`'s doc asserts this in prose ("deliberately
-/// measured on the SAME metric the escalation gate reads"). Before #7737 both
-/// sites called `arena_in_use_bytes()` independently, so the guarantee was a
-/// convention two call sites happened to honour. Routing an injected reading
+/// measured on the SAME metric the escalation gate reads"). Two call sites share that
+/// guarantee only by convention. Routing an injected reading
 /// through and requiring it to come back out the other side is what makes it
 /// checkable: if either site is re-pointed at a different metric, the recorded
 /// value stops matching what the decision was taken on.
@@ -1363,7 +1347,7 @@ fn the_reported_escalation_boundary_is_the_one_the_predicate_decides_on() {
 /// fails here even if the pure helper stays correct.
 ///
 /// `baseline = 0` is the discriminating row and it needs no particular heap
-/// size: the pre-#7740 snapshot reported `0` there, i.e. `in_use >= 0`, which
+/// size: a snapshot reporting `0` there would mean `in_use >= 0`, which
 /// is true of every arena including an empty one, while the predicate declines
 /// under the floor.
 #[test]

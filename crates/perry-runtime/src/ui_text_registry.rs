@@ -482,13 +482,6 @@ per_test_global! {
         Mutex::new(None);
 }
 
-/// GC root scanner for cross-platform UI state values and `ForEach` render
-/// callbacks held in Rust registries outside the managed heap.
-pub fn scan_ui_text_registry_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_ui_text_registry_roots_mut(&mut visitor);
-}
-
 pub fn scan_ui_text_registry_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     {
         let mut guard = crate::gc::lock_gc_root_registry(&STATE_VALUES);
@@ -676,6 +669,18 @@ pub extern "C" fn js_ui_owner_pop() {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ui_owner_current() -> u64 {
     UI_OWNERS.with(|s| s.borrow().last().copied().unwrap_or(0))
+}
+
+/// How many owner scopes the running frames hold.
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
+pub(crate) fn ui_owners_depth() -> usize {
+    UI_OWNERS.with(|s| s.borrow().len())
+}
+
+/// Landing pad of a wasm lexical handler: keep the first `depth` scopes.
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
+pub(crate) fn ui_owners_restore_depth(depth: usize) {
+    UI_OWNERS.with(|s| s.borrow_mut().restore_depth(depth));
 }
 
 /// Landing pad at stack pointer `sp`: drop the scopes of abandoned frames.

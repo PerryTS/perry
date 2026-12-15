@@ -746,7 +746,6 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             artifact: perry-macos-aarch64
-            wasi: true
             old_glibc_image: ""
           # macos-15-intel, NOT macos-15: the bare label is the Arm64 image
           # (see actions/runner-images). Building x86_64-apple-darwin there
@@ -762,7 +761,6 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             artifact: perry-linux-x86_64
-            wasi: true
             old_glibc_image: debian:bullseye-slim@sha256:f313b4bd62667092a59b3a664d7d3ab8b5e65f41675f48e81455a15dc5abe792
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -788,7 +786,6 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: perry-windows-x86_64
-            wasi: true
             old_glibc_image: ""
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
@@ -805,8 +802,8 @@ jobs:
       # `perry target add` downloads from this release (nightly tags differ).
       PERRY_SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
       PERRY_RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
-      PERRY_RELEASE_WASI: ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '1' || '0' }}
-      PERRY_RELEASE_WASIP1: ${{ matrix.wasi && needs.build-wasi.outputs.wasip1 == 'true' && '1' || '0' }}
+      PERRY_RELEASE_WASI: ${{ needs.build-wasi.outputs.enabled == 'true' && '1' || '0' }}
+      PERRY_RELEASE_WASIP1: ${{ needs.build-wasi.outputs.wasip1 == 'true' && '1' || '0' }}
       # Pin the macOS deployment target so bottle object files carry a
       # stable LC_VERSION_MIN / LC_BUILD_VERSION tag regardless of which
       # GitHub runner OS built them. Otherwise users linking against the
@@ -857,7 +854,7 @@ jobs:
       - uses: ./.github/actions/setup-llvm22
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
         with:
-          static-lld: ${{ matrix.wasi && 'true' || 'false' }}
+          static-lld: 'true'
 
       # Preserve the current third-party dependency cache during the mbx
       # rollout. Workspace fingerprints are evicted below for #4856 safety.
@@ -978,7 +975,7 @@ jobs:
         # crate, which downloaded a prebuilt V8 that 404'd on musl, was
         # removed.)
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
-        run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}
+        run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}
 
       - name: Build runtime libraries
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
@@ -1001,7 +998,7 @@ jobs:
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
-          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
+          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if cargo build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
             exit 0
@@ -1064,7 +1061,7 @@ jobs:
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
-          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
+          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if mbx build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
             exit 0
@@ -1092,6 +1089,9 @@ jobs:
         env:
           OLD_GLIBC_IMAGE: ${{ matrix.old_glibc_image }}
           TARGET: ${{ matrix.target }}
+          # The container's mbx fetches its pinned mold through the GitHub
+          # API; anonymous, the runner IP's rate limit fails the build.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           docker build \
@@ -1129,6 +1129,7 @@ jobs:
             --env RUSTUP_HOME=/tmp/rustup-home \
             --env LLVM_SYS_221_PREFIX=/usr/lib/llvm-22 \
             --env CARGO_TARGET_DIR=/work/target-glibc231 \
+            --env GITHUB_TOKEN \
             --env PERRY_RELEASE_WASI \
             --env PERRY_CLI_UPDATE_PUBLIC_KEYS \
             --env PERRY_SOURCE_REVISION \
@@ -1157,10 +1158,12 @@ jobs:
           for archive in "$src"/libperry_ext_*.a "$src"/libperry_wasm_host.a; do
             [ -f "$archive" ] && cp "$archive" "$dst/"
           done
-          # CTEVAL's runner archives (x86_64 legs) and their sidecars.
+          # CTEVAL's runner archives (x86_64) and their sidecars.
+          # `if`, not `[ -f ] && cp`: this loop is the step's last command, so
+          # an absent archive (arm64 has none) would be the step's exit status.
           for archive in "$src"/libperry_runtime_cteval.a "$src"/libperry_stdlib_cteval.a \
               "$src"/libperry_runtime_cteval.a.gc-effects; do
-            [ -f "$archive" ] && cp "$archive" "$dst/"
+            if [ -f "$archive" ]; then cp "$archive" "$dst/"; fi
           done
 
       # Perry needs a musl-BUILT LLVM, but bindgen needs a dynamically linked
@@ -1180,6 +1183,7 @@ jobs:
           docker build \
             --build-arg "ALPINE_IMAGE=$MUSL_IMAGE" \
             --build-arg "GLIBC_IMAGE=$MUSL_GLIBC_IMAGE" \
+            --build-arg "WITH_LLD=${PERRY_RELEASE_WASI:-0}" \
             --tag perry-musl-llvm22 \
             --file scripts/linux-musl-llvm22.Dockerfile \
             .
@@ -1212,6 +1216,7 @@ jobs:
             --env CARGO_HOME=/tmp/cargo-home \
             --env RUSTUP_HOME=/tmp/rustup-home \
             --env CARGO_TARGET_DIR=/work/target-musl \
+            --env PERRY_RELEASE_WASI \
             --env PERRY_CLI_UPDATE_PUBLIC_KEYS \
             --env PERRY_SOURCE_REVISION \
             --env PERRY_RELEASE_TAG \
@@ -1238,12 +1243,8 @@ jobs:
           done
           # The native-extension archives (best-effort, as on the other
           # legs): the tarball and the ext package ship whatever was built.
-          for archive in "$src"/libperry_runtime_cteval.a "$src"/libperry_stdlib_cteval.a \
-              "$src"/libperry_runtime_cteval.a.gc-effects; do
-            [ -f "$archive" ] && cp "$archive" "$dst/"
-          done
           for archive in "$src"/libperry_ext_*.a; do
-            [ -f "$archive" ] && cp "$archive" "$dst/"
+            if [ -f "$archive" ]; then cp "$archive" "$dst/"; fi
           done
 
       - name: Build UI library (macOS)
@@ -1286,6 +1287,9 @@ jobs:
         # lto=false: see "Build UI library (macOS)".
         env:
           CARGO_PROFILE_PROD_LTO: "false"
+          # mbx fetches its pinned mold through the GitHub API; anonymous, the
+          # shared runner IP hits the rate limit (403) and the job fails.
+          GITHUB_TOKEN: ${{ github.token }}
         run: mbx build --profile prod --target ${{ matrix.target }} -p perry-ui-gtk4
 
       - name: Build UI library (Windows)
@@ -1570,7 +1574,7 @@ jobs:
             cp -R target/${{ matrix.target }}/prod/wasm32-wasip1 staging/
           fi
           # Include static libraries for linking (runtime, stdlib, UI)
-          # CTEVAL's runner archives sit beside the runtime (x86_64 Linux legs).
+          # CTEVAL's runner archives sit beside the runtime (x86_64 glibc leg).
           for lib in libperry_runtime.a libperry_stdlib.a libperry_runtime_cteval.a libperry_stdlib_cteval.a libperry_wasm_host.a libperry_ui_macos.a libperry_ui_gtk4.a; do
             if [ -f "target/${{ matrix.target }}/prod/$lib" ]; then
               cp "target/${{ matrix.target }}/prod/$lib" staging/
@@ -1581,9 +1585,9 @@ jobs:
             fi
           done
           case "${{ matrix.target }}" in
-            x86_64-unknown-linux-*)
+            x86_64-unknown-linux-gnu)
               for lib in libperry_runtime_cteval.a libperry_stdlib_cteval.a; do
-                test -s "staging/$lib" || { echo "::error::$lib missing: CTEVAL needs it on Linux x86_64"; exit 1; }
+                test -s "staging/$lib" || { echo "::error::$lib missing: CTEVAL needs it on Linux x86_64 glibc"; exit 1; }
               done ;;
           esac
           # #2532 — ship the perry-ext-* staticlibs so an out-of-tree install

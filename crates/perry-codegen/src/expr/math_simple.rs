@@ -39,7 +39,7 @@ fn is_static_string_i32_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     )
 }
 
-fn is_perry_u32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
+pub(super) fn is_perry_u32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
     match ty {
         HirType::Named(name) if name == "PerryU32" => true,
         HirType::Named(name) => ctx
@@ -59,7 +59,7 @@ fn is_static_string_u32_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     }
 }
 
-fn is_perry_f32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
+pub(super) fn is_perry_f32_type(ctx: &FnCtx<'_>, ty: &HirType) -> bool {
     match ty {
         HirType::Named(name) if name == "PerryF32" => true,
         HirType::Named(name) => ctx
@@ -99,7 +99,7 @@ fn is_static_string_string_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     )
 }
 
-fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
+pub(super) fn can_lower_i32_for_collection_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     can_lower_expr_as_i32(
         value,
         &ctx.i32_counter_slots,
@@ -139,7 +139,7 @@ fn can_use_string_u32_map_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     }
 }
 
-fn literal_f64(expr: &Expr) -> Option<f64> {
+pub(super) fn literal_f64(expr: &Expr) -> Option<f64> {
     match expr {
         Expr::Integer(n) => Some(*n as f64),
         Expr::Number(n) => Some(*n),
@@ -169,14 +169,14 @@ fn can_use_string_boolean_map_value(ctx: &FnCtx<'_>, value: &Expr) -> bool {
     }
 }
 
-fn is_static_string_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
+pub(super) fn is_static_string_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     matches!(
         map_static_type_args(ctx, map),
         Some([HirType::String | HirType::StringLiteral(_), _])
     )
 }
 
-fn is_static_number_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
+pub(super) fn is_static_number_key_map(ctx: &FnCtx<'_>, map: &Expr) -> bool {
     matches!(
         map_static_type_args(ctx, map),
         Some([HirType::Number | HirType::Int32, _])
@@ -444,12 +444,14 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- Math.imul — 32-bit wrapping integer multiply --------
-        // Lower to a single native `mul i32` when BOTH operands are provably
-        // in-range i32: multiplication mod 2^32 has identical low 32 bits for
-        // signed and unsigned operands, so `mul i32(ToInt32(a), ToInt32(b))`
-        // is exact. Arbitrary operands (`NaN`/±Infinity/fractional/`>2^32`)
-        // MUST keep the runtime helper — a bare `fptosi` would violate JS
-        // ToUint32/ToInt32 semantics (`NaN`->0, `Inf`->0, truncation).
+        // ECMA-262 21.3.2.19: ToUint32 of each operand (in order, after both
+        // argument expressions), the product modulo 2^32 as a signed int32.
+        // The low 32 bits of a product do not depend on signedness, so
+        // `mul i32` over the two ToInt32 values is exact. Operands proven
+        // in-range i32 enter as they are; any other Number goes through the
+        // exact inline ToInt32 (`toint32_wrap`: NaN and +-Infinity to 0,
+        // truncation, modulo 2^32), and a non-Number operand is coerced once
+        // by `with_math_operands` (valueOf order, BigInt TypeError).
         Expr::MathImul(a, b) => {
             if imul_operand_i32_lowerable_in_current_region(ctx, a)
                 && imul_operand_i32_lowerable_in_current_region(ctx, b)
@@ -459,16 +461,12 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let r = ctx.block().mul(I32, &a_i32, &b_i32);
                 return Ok(ctx.block().sitofp(I32, &r, DOUBLE));
             }
-            let rooted_operands: [&perry_hir::Expr; 2] = [a, b];
-            let (rooted_values, rooted_group) =
-                crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;
-            let av = rooted_values[0].clone();
-            let bv = rooted_values[1].clone();
-            let rooted_result =
-                ctx.block()
-                    .call(DOUBLE, "js_math_imul", &[(DOUBLE, &av), (DOUBLE, &bv)]);
-            rooted_group.release(ctx);
-            Ok(rooted_result)
+            super::dispatch::with_math_operands(ctx, &[a, b], |ctx, v| {
+                let a_i32 = ctx.toint32_wrap(&v[0]);
+                let b_i32 = ctx.toint32_wrap(&v[1]);
+                let r = ctx.block().mul(I32, &a_i32, &b_i32);
+                Ok(ctx.block().sitofp(I32, &r, DOUBLE))
+            })
         }
 
         // -------- new Error() / new Error(message) --------
@@ -596,13 +594,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let new_handle = with_rooted_group(ctx, 2, |ctx, group| {
                 group.lower(ctx, map, key_collects || value_collects)?;
                 group.lower(ctx, key, value_collects)?;
-                // Unbox eagerly only on the unprotected path, so its IR — including
-                // register numbering — is exactly what it was before this change.
+                // Unbox eagerly only on the unprotected path, so its IR — including register numbering —
+                // is that of a plain eager unbox.
                 // On the protected path the handle has to come from the *re-read*
                 // box, so it is derived after `value` is lowered instead.
                 //
                 // `reread` of an UNROOTED operand emits nothing and hands the
-                // original register back, so this is the same eager unbox it was:
+                // original register back, so this is a plain eager unbox:
                 // a Map receiver is never `Expr::String`, the only expression
                 // `operand_is_reloadable` would re-lower here.
                 // A fused `set` checks its receiver only on the arm that calls

@@ -1,10 +1,9 @@
 //! Routes `fetch` onto the turnloop client engine, and back.
 //!
 //! Every transport-bearing `js_fetch_*` entry point hands its request to
-//! [`dispatch`] (or a sibling). The engine is the only transport: the reqwest
-//! future that used to run when it declined is gone, and with it
-//! `perry-stdlib`'s `reqwest` dependency. A request the engine refuses to build
-//! settles the caller's promise with Node's rejection for the same input
+//! [`dispatch`] (or a sibling). The engine is the only transport: a request it
+//! refuses to build settles the caller's promise with Node's rejection for the
+//! same input
 //! (`transport_error::Rejection`).
 //!
 //! # What is refused, and why each is real
@@ -21,8 +20,7 @@
 //!   are served: the engine runs the CONNECT tunnel itself.
 //! * **A URL or method `turnloop_http::client::Request::new` rejects** — a
 //!   non-http(s) scheme, embedded credentials, a forbidden or malformed
-//!   method. These now reject exactly as undici does; reqwest used to send the
-//!   last three.
+//!   method. These reject exactly as undici does.
 //!
 //! # GC
 //!
@@ -324,6 +322,7 @@ fn failure_for(error: ClientError) -> FetchFailure {
         ("UND_ERR_REDIRECT", "redirect count exceeded") => {
             FetchFailure::refused("redirect count exceeded", None)
         }
+        ("", _) => FetchFailure::refused(&error.message, None),
         _ => FetchFailure::from_client(error.code, error.message, error.syscall),
     }
 }

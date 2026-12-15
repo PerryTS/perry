@@ -16,21 +16,10 @@
 //! * [`IdList`] — the value of the per-keys-address family index
 //!   (`ShapeTableInner::families`). One entry per keys array names every
 //!   descriptor id currently indexed under that address. Exact-facts interning
-//!   walks the family and compares the remaining facts against the slab
-//!   record, which is what lets the table drop the second, facts-keyed reverse
-//!   map it used to carry: a family is small by construction — a SHARED keys
-//!   array is immutable, so its descriptors differ only in the birth bound or
-//!   a semantic generation, and an OWNED array retires its growth history
+//!   does not walk it: it scans the `by_facts` bucket. A family is small by
+//!   construction — a SHARED keys array is immutable, so its descriptors differ only in the
+//!   birth bound or a semantic generation, and an OWNED array retires its growth history
 //!   eagerly (`retire_owned_shape_siblings`).
-//!
-//! Measured on the compiled claude-code TUI at idle (`PERRY_GC_CENSUS`), the
-//! previous layout — a `PtrHashMap<u32, Box<ShapeDescriptor>>` beside two
-//! `Vec<u32>`-valued reverse maps — cost ~330 bytes per live descriptor:
-//! a 56-byte record in a 64-byte allocator bin, a 16-byte map entry at 25%
-//! load after `shrink_to(2 * len)`, a 57-byte facts-map bucket, and a 33-byte
-//! keys-map bucket, plus a 16-byte `Vec` buffer per reverse entry. A packed
-//! 32-byte slab record with one 24-byte family bucket per keys array is the
-//! same information at a fraction of the bytes.
 
 use super::{
     ShapeDescriptor, ShapeObjectKind, EXOTIC_SHAPE_ID_BASE, SHAPE_ID_BASE, SITE_SHAPE_ID_END,
@@ -188,8 +177,8 @@ pub(crate) struct ShapeRecord {
     /// Offsets: bound 40, special mask 44, rep 48, extras 56, prototype cell 64.
     position_bound: u32,
     /// For a `REP_SPECIAL` lane, one means ConstFn and zero reserves the
-    /// NoPointer interpretation for P5. This uses the old padding at 44;
-    /// with no special lanes it is zero and old shape identity is unchanged.
+    /// NoPointer interpretation for P5. This uses the padding at 44; with no special lanes it
+    /// is zero and shape identity is unaffected.
     special_constfn_mask: u32,
     /// Charter step 5: the per-slot field representation, two bits per inline
     /// slot 0..32 (`field_rep`). An identity fact under
@@ -697,6 +686,13 @@ impl ShapeRecord {
         self
     }
 
+    /// R-STATIC-BAND S4.6 verify: this record with no extras box (two
+    /// records' boxes are separate allocations; their brands compare apart).
+    pub(in crate::object) fn without_extras(mut self) -> ShapeRecord {
+        self.extras = 0;
+        self
+    }
+
     /// SEEDLINK S3: [`Self::plain_seed_template`] carrying one imaged seed:
     /// its image list `keys` (proved plain, `ListFacts::PLAIN`) on `node`,
     /// `count` keys, `live` inline slots, `rep`, the static `id` and `word`
@@ -1036,6 +1032,14 @@ impl ShapeRecord {
             k => &extras.tail_to_any[k - 1],
         };
         word.fetch_or(bit, std::sync::atomic::Ordering::AcqRel) & bit == 0
+    }
+
+    /// R-STATIC-BAND S2: `self` and `other` agree in every field but their
+    /// extension pointers, and their extensions hold the same body list.
+    pub(super) fn same_but_extension(&self, other: &ShapeRecord) -> bool {
+        let mut this = *self;
+        this.extras = other.extras;
+        this == *other && self.constfn_infos() == other.constfn_infos()
     }
 
     /// Called only when a record is retired, not when it is copied or rekeyed.
@@ -1387,14 +1391,9 @@ fn fold_constfn_infos(mut h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
 /// no shape carries a brand, and the hash runs on every intern.
 #[cold]
 #[inline(never)]
-fn fold_brands(mut h: u64, brands: &[u64]) -> u64 {
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    h = fold(h, 0x8_4252_4e44);
-    for &brand in brands {
-        h = fold(h, brand);
-    }
-    h
+fn fold_brands(h: u64, brands: &[u64]) -> u64 {
+    // One fold with the built-in table's keys (`perry_abi::builtin_records`).
+    perry_abi::builtin_records::fold_brands(h, brands)
 }
 
 /// Records per chunk. Ids are minted far faster than they survive — the
@@ -1787,6 +1786,8 @@ impl<const GB: u32> Drop for ShapeSlab<GB> {
 
 #[path = "shapes_store/slab.rs"]
 mod slab;
+#[cfg(test)]
+pub(crate) use slab::written_calls;
 
 /// MEASUREMENT that this structure is judged on, and the test's instrument.
 ///
@@ -2312,7 +2313,7 @@ mod special;
 
 #[path = "shapes_store_symbol_presence.rs"]
 mod symbol_presence;
-use symbol_presence::ListFacts;
+pub(super) use symbol_presence::ListFacts;
 
 #[path = "shapes_store/transitions.rs"]
 mod transitions;

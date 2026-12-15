@@ -506,7 +506,7 @@ fn r_top_holds_every_runtime_date_birth_is_declared() {
         Reader,
         Entries(&'static [&'static str]),
         /// The read value can hold no Date: why.
-        NoDate(&'static str),
+        NoDate(#[allow(dead_code)] &'static str),
     }
     const READERS: &[&str] = &[
         "deserialize_nanbox_on_current_thread",

@@ -1,0 +1,1 @@
+- The native host runtime links again: its Function.prototype.toString import names the same symbol as the export. (#16850).

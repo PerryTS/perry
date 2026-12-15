@@ -1,13 +1,13 @@
-# WASI Preview 1 output (`--target wasip1`)
+# WASI Preview 1 output (`--target wasi --wasi-preview 1`)
 
 **Status: implemented ([#13259](https://github.com/PerryTS/perry/issues/13259)).**
-This page is the contract `--target wasip1` implements and the
+This page is the contract `--target wasi --wasi-preview 1` implements and the
 `wasi-execution` CI job qualifies. Nothing here changes
 `--target wasi` (WASI 0.2 components), the browser `wasm`/`web` targets or the
 native targets. [WASI_P1_HOSTING.md](WASI_P1_HOSTING.md) is the unrelated
 `node:wasi` input support.
 
-`--target wasip1` is a sibling of `--target wasi`. It reuses the same wasm32
+`--target wasi --wasi-preview 1` is a sibling of `--target wasi`. It reuses the same wasm32
 lowering and the same runtime layout, and emits
 a **core module** (not a component) for hosts that provide
 `wasi_snapshot_preview1`. It links with `wasm-ld` alone: the runtime archive
@@ -33,7 +33,7 @@ How it landed:
 1. This documentation (#13280).
 2. The runtime builds for `wasm32-wasip1`; networking operations return "not
    supported" (#13298).
-3. The `--target wasip1` compiler target, with hello, filesystem, exception
+3. The `--target wasi --wasi-preview 1` compiler target, with hello, filesystem, exception
    and forced-GC acceptance and a check that the module imports only
    `wasi_snapshot_preview1` (#13343).
 4. A runtime bundle with the Node-module crates (http, zlib, ws and others)

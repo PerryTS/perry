@@ -699,7 +699,7 @@ impl AgentTimers {
     /// Ref state is **preserved**, not reset: Node's `refresh()` re-inserts the
     /// timer into its list and never touches `[kRefed]`, so an unref'd handle
     /// stays unref'd across a refresh and still reports `hasRef() === false`
-    /// (measured on 26.5.1). Perry used to force it back to ref'd.
+    /// (measured on 26.5.1).
     pub(super) fn refresh(&mut self, id: i64, now: Instant) -> bool {
         let Some(&index) = self.by_id.get(&id) else {
             return false;

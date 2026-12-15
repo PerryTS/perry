@@ -150,8 +150,7 @@ unsafe fn named_layout_holds_element_descriptors(
 /// `arr` is too low to carry a header — `0` is not a legal `obj_type`, so it
 /// reads as "unknown" at every call site.
 ///
-/// A non-zero tag is NOT proof that a real header exists — but the reason is
-/// narrower than this comment used to claim, and getting it wrong in either
+/// A non-zero tag is NOT proof that a real header exists, and getting it wrong in either
 /// direction has cost this file a recurring bug family (#8137/#8138, swept in
 /// `gc-handoff/ARRAY-SWEEP-NOTES.md`).
 ///
@@ -161,7 +160,7 @@ unsafe fn named_layout_holds_element_descriptors(
 ///   GC_TYPE_BUFFER)` and `typedarray/mod.rs`'s `GC_TYPE_TYPED_ARRAY` site.
 ///   These carry a genuine `GcHeader` with a correct `obj_type`; they are
 ///   pinned rather than movable, which is a different property from being
-///   untracked. This is the population #8041 started nulling.
+///   untracked.
 /// * **process-global** — `shared_sab::alloc_shared_sab` owns a real header
 ///   outside the current thread's GC heap. Registration alone does not prove
 ///   membership in that heap.
@@ -183,10 +182,7 @@ unsafe fn named_layout_holds_element_descriptors(
 /// What makes the tag *authoritative* for the collection receivers is that
 /// every GC allocation carries a header, `Map` and `Set` included:
 /// `js_map_alloc` / `js_set_alloc` stamp `GC_TYPE_MAP` / `GC_TYPE_SET` through
-/// `arena_alloc_gc`, and that is the single registration site for each. Several
-/// comments in the tree still say Map/Set headers come from a bare `alloc()`
-/// with no `GcHeader` and that only the registry can classify them; that
-/// stopped being true when they moved into the managed arena.
+/// `arena_alloc_gc`, and that is the single registration site for each.
 #[inline]
 pub(crate) fn array_receiver_gc_tag(arr: *const ArrayHeader) -> (u8, u16) {
     // `try_read_gc_header` rather than this file's usual
@@ -1019,8 +1015,7 @@ pub(crate) unsafe fn note_array_hole_fill_slot(arr: *mut ArrayHeader, index: usi
 /// Repsel 4a.2 (#6904): a raw-f64(-or-holes) array that just gap-filled a
 /// sparse extend with a numeric value keeps the verified raw-f64-or-holes
 /// invariant — but holes now exist, so the DENSE flag must drop while the
-/// HOLES flag records the invariant (previously this transition cleared both
-/// flags, sending every later access through the O(n) rebuild walk).
+/// HOLES flag records the invariant.
 #[inline]
 pub(crate) unsafe fn demote_array_raw_f64_dense_to_holes(arr: *mut ArrayHeader) {
     if let Some(header) = array_gc_header(arr) {
@@ -1321,9 +1316,8 @@ pub(crate) unsafe fn clear_array_numeric_layout(arr: *const ArrayHeader) {
 /// bypasses every clear and leaves a NaN-boxed pointer sitting in a slot the
 /// flag promises is a plain double.
 ///
-/// That used to be merely latent. `json::stringify_primitive_array` (#9849)
-/// now takes the flag as proof and emits every slot through `write_number`, so
-/// a mislabelled array serializes its strings as `null`
+/// `json::stringify_primitive_array` (#9849) takes the flag as proof and emits every slot
+/// through `write_number`, so a mislabelled array serializes its strings as `null`
 /// (`JSON.stringify([...Map.groupBy("aba", ch => ch).entries()])`). This is the
 /// repair for the choke point those producers already call,
 /// `object::gc_slots::rebuild_array_layout_from_slots`.
@@ -1774,14 +1768,10 @@ pub(crate) unsafe fn js_array_is_numeric_f64_layout_resolved(arr: *const ArrayHe
                 return 0;
             }
         }
-        // #6011: single combined verify+rewrite pass. The old shape
-        // (`array_slots_are_numeric` scan, THEN `rebuild_array_numeric_raw_
-        // f64` rewrite) walked every slot twice on the first numeric-layout
-        // probe of a large array — 2×100k slot reads per call for an
-        // EMA-style `new Array(100_000)` filled by a loop. The rebuild
-        // already fails cleanly on the first non-numeric slot (clearing the
-        // layout flag); slots converted before such a failure were genuinely
-        // numeric, and INT32-box → raw-f64 canonicalization is value-
+        // #6011: single combined verify+rewrite pass, so the first numeric-layout probe of a large
+        // array walks every slot once. The rebuild already fails cleanly on the first
+        // non-numeric slot (clearing the layout flag); slots converted before such a failure
+        // were genuinely numeric, and INT32-box → raw-f64 canonicalization is value-
         // preserving for every reader, so stopping mid-way is unobservable.
         if rebuild_array_numeric_raw_f64(arr as *mut ArrayHeader) {
             return 1;

@@ -13,15 +13,21 @@ use std::rc::Rc;
 use crate::binding::label_text;
 use perry_ffi::copy_string_from_raw as str_from_header;
 
+mod handle;
 mod keyed;
 pub mod owner;
+mod persist;
 mod update;
-pub use keyed::{for_each_keyed_init, foreach_keyed_handler};
+pub use keyed::{
+    for_each_keyed_init, foreach_keyed_handler, forget_host, has_host, register_state_ops, StateOps,
+};
 pub use update::{
     for_each_init, foreach_render_handler, has_deferred_rebuilds, replay_deferred_rebuilds,
     state_set,
 };
 
+#[cfg(test)]
+mod gc_roots_tests;
 #[cfg(test)]
 mod tests;
 
@@ -220,11 +226,12 @@ pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     });
 }
 
-/// Create a state cell. Handles are 1-based.
+/// Create a state cell.
 pub fn state_create(initial: f64) -> i64 {
     with_core(|core| {
+        let initial = persist::on_create(core.states.len(), initial);
         core.states.push(initial);
-        core.states.len() as i64
+        handle::of(core.states.len() - 1)
     })
 }
 
@@ -234,8 +241,7 @@ pub fn state_get(handle: i64) -> f64 {
 }
 
 fn state_value(core: &Core, handle: i64) -> f64 {
-    usize::try_from(handle - 1)
-        .ok()
+    handle::index(handle)
         .and_then(|idx| core.states.get(idx).copied())
         .unwrap_or(f64::from_bits(UNDEFINED_BITS))
 }

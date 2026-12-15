@@ -7,7 +7,7 @@ use crate::object::{
     js_register_class_id, js_register_class_name, ClassDeclaration, ClassMemberDecl, ObjectHeader,
 };
 use crate::string::js_string_from_bytes;
-use crate::value::{js_jsvalue_to_string, js_nanbox_pointer, JSValue};
+use crate::value::{bool_value, js_jsvalue_to_string, js_nanbox_pointer, JSValue};
 use crate::{ArrayHeader, StringHeader};
 use std::sync::Once;
 
@@ -31,14 +31,6 @@ fn undefined() -> f64 {
 
 fn null() -> f64 {
     f64::from_bits(crate::value::TAG_NULL)
-}
-
-fn bool_value(value: bool) -> f64 {
-    f64::from_bits(if value {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
 }
 
 fn string_value(value: &str) -> f64 {

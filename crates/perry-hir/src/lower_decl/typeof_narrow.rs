@@ -235,7 +235,7 @@ pub(crate) fn lower_if_with_narrowing(
 /// doesn't map to a narrowable variant, (c) the var name doesn't
 /// resolve, (d) the original type isn't a union, or (e) the union
 /// doesn't change after narrowing. All five cases mean "leave the
-/// existing binding visible," which preserves pre-#2277 behaviour.
+/// existing binding visible."
 pub(crate) fn push_typeof_narrow_shadow(
     ctx: &mut LoweringContext,
     guard: Option<&TypeofGuard<'_>>,

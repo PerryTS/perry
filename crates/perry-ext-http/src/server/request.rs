@@ -24,6 +24,7 @@ use perry_ffi::{
     alloc_buffer, alloc_string, register_handle, JsClosure, JsValue, RawClosureHeader, StringHeader,
 };
 
+use crate::response_headers::is_single_value_header;
 use crate::server::types::{jsvalue_to_owned_string, read_string_header, PTR_MASK, STRING_TAG};
 
 /// Per-request handle backing `IncomingMessage` JS-side. Stored in
@@ -300,34 +301,6 @@ pub extern "C" fn js_node_http_im_headers_json(handle: i64) -> *mut StringHeader
         .map(|im| combined_headers_json(&im.raw_headers, Some(&im.headers)))
         .unwrap_or_else(|| "{}".to_string());
     alloc_string(&s).as_raw()
-}
-
-/// Single-value request headers: per Node's `_http_incoming.js`
-/// `matchKnownFields`, duplicates of these are discarded (first wins)
-/// rather than joined with `, `. `set-cookie` is excluded — it always
-/// accumulates into an array.
-fn is_single_value_header(name: &str) -> bool {
-    matches!(
-        name,
-        "age"
-            | "authorization"
-            | "content-length"
-            | "content-type"
-            | "etag"
-            | "expires"
-            | "from"
-            | "host"
-            | "if-modified-since"
-            | "if-unmodified-since"
-            | "last-modified"
-            | "location"
-            | "max-forwards"
-            | "proxy-authorization"
-            | "referer"
-            | "retry-after"
-            | "server"
-            | "user-agent"
-    )
 }
 
 /// Build the combined `req.headers` JSON object from the raw `(name, value)`
@@ -1049,8 +1022,8 @@ pub unsafe extern "C" fn js_node_http_im_set_encoding(
     handle
 }
 
-/// `req.setTimeout(msecs[, callback])` — timeout scheduling is transport-owned
-/// for now; expose Node's chainable shape.
+/// `req.setTimeout(msecs[, callback])` — timeout scheduling is
+/// transport-owned; this exposes Node's chainable shape.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callback: i64) -> i64 {
     if let Some(v) = crate::server::request_payload::call(
@@ -1070,12 +1043,12 @@ pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callbac
 /// nothing left. Phase 1 returns the full body on first call, then
 /// `null` thereafter.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_read(handle: i64) -> f64 {
-    if let Some(v) = crate::server::request_payload::call(handle, b"read", &[]) {
+pub extern "C" fn js_node_http_im_read(handle: i64, size: f64) -> f64 {
+    if let Some(v) = crate::server::request_payload::call(handle, b"read", &[size]) {
         return v;
     }
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
-        return crate::client_incoming_read::read(handle, None);
+        return crate::client_incoming_read::read(handle, size);
     }
     // `read()` reaching the end of the (single-chunk) body makes the stream
     // end, as Node's does: 'readable' then 'end' follow on a later turn, so a

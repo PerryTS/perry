@@ -211,9 +211,8 @@ fn bucketless_sub_namespaces_keep_their_lowering() {
     // `ERR_INVALID_ARG_TYPE`); diverting it produced a silent `undefined`.
     // It must stay put.
     //
-    // (`fs.promises.readFile(...args)` is deliberately absent: it already
-    // reached the generic tail before this change, so a `CallSpread` there is
-    // pre-existing and asserting on it would test nothing.)
+    // (`fs.promises.readFile(...args)` is deliberately absent: it already reaches the generic
+    // tail, so asserting a `CallSpread` there would test nothing.)
     let src = "import dns from 'node:dns'; const a = ['localhost']; dns.promises.lookup(...a);";
     assert!(
         !hir(src).contains("CallSpread"),

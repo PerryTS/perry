@@ -2,7 +2,7 @@
 # Build the CTEVAL runner's runtime archives.
 #
 # CTEVAL is on by default (PERRY_CTEVAL=0 turns it off). A CTEVAL compile, on
-# a Linux x86_64 host, links its program twice: first the build-time
+# a Linux x86_64 glibc host, links its program twice: first the build-time
 # runner, which runs the candidate module inits and writes their image, then
 # the program itself. The runner links these archives instead of the ordinary
 # ones: the same runtime and stdlib built with PERRY_RUNTIME_CTEVAL_RUNNER=1
@@ -11,8 +11,9 @@
 # links the ordinary archives, which carry no check. Build them wherever the
 # ordinary archives are built, from the same sources: a perry that finds no
 # runner archive beside its runtime compiles without CTEVAL and says so (an
-# explicit PERRY_CTEVAL=1 fails instead). The Linux x86_64 release legs build
-# and ship them (scripts/build_linux_glibc_2_31.sh, scripts/build_linux_musl.sh).
+# explicit PERRY_CTEVAL=1 fails instead). The Linux x86_64 glibc release leg
+# builds and ships them (scripts/build_linux_glibc_2_31.sh); a musl host is not
+# a CTEVAL host (the runtime's build.rs refuses the variable there).
 #
 #   scripts/build_cteval_runtime.sh [<target-triple>] [<profile>]
 #

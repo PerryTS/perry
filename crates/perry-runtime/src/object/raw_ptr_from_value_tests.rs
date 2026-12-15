@@ -1,8 +1,8 @@
 //! `raw_ptr_from_value` decodes a VALUE: an object is named by its tag.
 //!
 //! The decoder (and its copies in the node:stream, events, dgram, util.diff,
-//! stream/consumers, trace_events, subclass and fs.writeFile entries) used to
-//! return a word with clear top 16 bits as an address. Such a word is a Number
+//! stream/consumers, trace_events, subclass and fs.writeFile entries) must not return a
+//! word with clear top 16 bits as an address. Such a word is a Number
 //! (a denormal double); the Number whose bits equal a live array's address
 //! must not be that array.
 

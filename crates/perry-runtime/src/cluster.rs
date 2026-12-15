@@ -2,9 +2,8 @@
 //!
 //! Builds on the existing `child_process.fork()` IPC reactor. The primary
 //! tracks settings and Worker handles; workers share a listening port via
-//! SO_REUSEPORT (#4914): every TCP `listen()` site binds with
-//! `worker_reuseport_bind` when `NODE_UNIQUE_ID` marks the process as a
-//! cluster worker, and reports the bound address to the primary over the
+//! SO_REUSEPORT (#4914): perry-ext-http's `cluster_bind` sets it when
+//! `NODE_UNIQUE_ID` marks the process as a cluster worker, and reports the bound address to the primary over the
 //! fork IPC channel (`{cmd:"NODE_CLUSTER", act:"listening"}`) so
 //! `cluster.on('listening')` fires Node-style. Kernel SO_REUSEPORT balancing
 //! is effectively `SCHED_NONE`; true round-robin fd-passing (`SCHED_RR`) and
@@ -103,49 +102,6 @@ pub fn is_cluster_worker() -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_cluster_is_worker() -> i32 {
     is_cluster_worker() as i32
-}
-
-/// Bind a TCP listener with SO_REUSEPORT (+SO_REUSEADDR) so N cluster
-/// workers can share one port (#4914). Callers gate on
-/// [`is_cluster_worker`]; non-worker binds stay on the plain
-/// `TcpListener::bind` path.
-#[cfg(unix)]
-pub fn worker_reuseport_bind(addr: &str) -> std::io::Result<std::net::TcpListener> {
-    use std::net::ToSocketAddrs;
-    let sock_addr = addr.to_socket_addrs()?.next().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "could not resolve bind address",
-        )
-    })?;
-    let socket = socket2::Socket::new(
-        socket2::Domain::for_address(sock_addr),
-        socket2::Type::STREAM,
-        Some(socket2::Protocol::TCP),
-    )?;
-    socket.set_reuse_address(true)?;
-    socket.set_reuse_port(true)?;
-    socket.bind(&sock_addr.into())?;
-    // Node's default listen backlog.
-    socket.listen(511)?;
-    Ok(socket.into())
-}
-
-/// Cluster-worker bind that first asks the primary for the shared concrete port
-/// (#4962 — so `listen(0)` lands every worker on one primary-assigned ephemeral
-/// port), then binds it with SO_REUSEPORT. Falls back to a plain reuseport bind
-/// on the requested port if the primary doesn't answer. SCHED_NONE-style: each
-/// worker still owns its socket; only the port is coordinated.
-#[cfg(unix)]
-pub fn worker_shared_reuseport_bind(
-    host: &str,
-    port: i32,
-    address_type: i32,
-) -> std::io::Result<std::net::TcpListener> {
-    let resolved = crate::cluster_sched::worker_query_listen(host, port, address_type, false)
-        .map(|p| p as i32)
-        .unwrap_or(port);
-    worker_reuseport_bind(&format!("{host}:{resolved}"))
 }
 
 /// Worker-side: report a successful `server.listen()` bind to the primary
@@ -609,6 +565,15 @@ pub extern "C" fn js_cluster_setup_primary(settings: f64) -> f64 {
     TAG_UNDEFINED_F64
 }
 
+// R-HELD: the runtime calls the cluster listeners for this worker later,
+// from the event loop (`cluster_internal_message`, the deferred `fork` and
+// `setup` events: `fork`, `setup`, `online`, `listening`, `message`,
+// `disconnect`, `exit`), with the cluster as `this` and the worker and the
+// address, code or message as arguments. It does not go through a program
+// `emit`, so the call is the intrinsic one. The env values and the settings
+// are coerced to strings by code the declaration does not spell out (the
+// settings come from setupPrimary, whose argument escapes).
+crate::realm_decl! { "node:cluster.fork", effects = { escapes(arg(0)); calls(native("node:events.EventEmitter.prototype.emit"), this = namespace("node:cluster.default"), args = [prim(str), unknown, unknown, unknown], throws = host); returns(unknown) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
     ensure_cluster_runtime();

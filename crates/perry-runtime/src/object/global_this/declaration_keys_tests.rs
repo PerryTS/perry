@@ -195,3 +195,190 @@ fn live_builtin_accessor_functions_and_proxy_own_keys_equal_the_realm_declaratio
         mismatches.join("\n")
     );
 }
+
+/// Own symbol keys of a live object, spelled as the realm spells them
+/// (`@@species` for `Symbol.species`, `@@<description>` for another).
+fn own_symbol_keys(obj: f64) -> std::collections::BTreeSet<String> {
+    let syms = unsafe { crate::symbol::js_object_get_own_property_symbols(obj) };
+    let syms = syms as *const crate::array::ArrayHeader;
+    if syms.is_null() {
+        return Default::default();
+    }
+    (0..crate::array::js_array_length(syms))
+        .map(|i| {
+            let d = unsafe {
+                crate::symbol::js_symbol_description(crate::array::js_array_get_f64(syms, i))
+            };
+            if d.to_bits() == crate::value::TAG_UNDEFINED {
+                return "@@".to_string();
+            }
+            let s = crate::builtins::js_string_coerce(d);
+            let d = unsafe {
+                String::from_utf8_lossy(std::slice::from_raw_parts(
+                    crate::string::string_data(s),
+                    (*s).byte_len as usize,
+                ))
+                .into_owned()
+            };
+            format!("@@{}", d.strip_prefix("Symbol.").unwrap_or(&d))
+        })
+        .collect()
+}
+
+/// The live object a namespace or constructor declaration describes: a
+/// global by its own name, a node submodule's namespace (`node:trace_events`)
+/// or its `default` object; `None`: the test cannot reach it from here.
+fn live_declared_object(name: &str) -> Option<f64> {
+    let global = crate::object::js_get_global_this();
+    let v = if !name.contains(['.', '%', ':', '/', '@']) {
+        field(global, name)
+    } else {
+        let bare = name.strip_prefix("node:")?;
+        let (module, default) = match bare.strip_suffix(".default") {
+            Some(m) => (m, true),
+            None => (bare, false),
+        };
+        if module.contains('.') {
+            return None;
+        }
+        let key = crate::process::builtin_submodule_key(module)?;
+        let ns = unsafe {
+            crate::node_submodules::js_node_submodule_namespace(key.as_ptr(), key.len() as u32)
+        };
+        if default { field(ns, "default") } else { ns }
+    };
+    crate::value::JSValue::from_bits(v.to_bits())
+        .is_pointer()
+        .then_some(v)
+}
+
+/// R-UNSTATED (UNMODEL3): wpfacts answers a key a realm declaration lacks
+/// with `undefined`, so a declaration must state every own key of its live
+/// object: each global constructor and namespace (`Object`, `Math`) and each
+/// node submodule namespace and its `default` object. Their own string and
+/// symbol keys equal the declaration's, and a property declared to hold
+/// `undefined` holds it, one declared to hold a reference holds an object.
+#[test]
+fn live_namespaces_and_constructors_equal_the_realm_declaration() {
+    let _gc = crate::gc::GcSuppressScope::new();
+    let realm: serde_json::Value =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/realm-v1.json")))
+            .expect("realm-v1.json");
+    let mut checked = Vec::new();
+    let mut mismatches = Vec::new();
+    let strs = |v: &serde_json::Value| -> std::collections::BTreeSet<String> {
+        v.as_array()
+            .map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    for decl in realm["declarations"].as_array().expect("declarations") {
+        let name = decl["name"].as_str().expect("name");
+        if !matches!(decl["kind"].as_str(), Some("namespace" | "constructor")) {
+            continue;
+        }
+        // External families are their provider's (perry-stdlib checks them).
+        if crate::object::BuiltinConstructorIdentity::for_name(name)
+            .is_some_and(|identity| identity.declaration().external)
+        {
+            continue;
+        }
+        let Some(obj) = live_declared_object(name) else {
+            continue;
+        };
+        let props = decl["properties"].as_array().cloned().unwrap_or_default();
+        let mut declared = strs(&decl["own_key_order"]);
+        // A registered symbol (`Symbol.for(k)`) is declared `@for:k`; the
+        // live key is read back by its description, `@@k`.
+        let sym_key = |key: String| match key.strip_prefix("@for:") {
+            Some(k) => format!("@@{k}"),
+            None => key,
+        };
+        let mut declared_syms: std::collections::BTreeSet<String> =
+            strs(&decl["own_symbol_order"]).into_iter().map(sym_key).collect();
+        for p in &props {
+            let key = p["key"].as_str().unwrap_or_default().to_string();
+            if p["symbol"].as_bool() == Some(true) {
+                declared_syms.insert(sym_key(key));
+            } else {
+                declared.insert(key);
+            }
+        }
+        // A node submodule's ESM namespace (`import * as ns`, `await
+        // import()`) is built by codegen through `js_create_namespace_layout`
+        // from this declaration and carries the derived `@@toStringTag`
+        // "Module". The live object read here is the submodule's backing
+        // object, the one `require()` returns: like Node's CommonJS module
+        // object it has no tag (node: `require("node:fs/promises")
+        // [Symbol.toStringTag]` is undefined, `ns[Symbol.toStringTag]` is
+        // "Module"; perry prints the same for both).
+        if decl["module"].is_string() {
+            declared_syms.remove("@@toStringTag");
+        }
+        let live = own_string_keys(obj);
+        let live_syms = own_symbol_keys(obj);
+        // A runtime value declared `any` (`process.permission =
+        // runtime(process.permission, any)`) is maybe-present: its provider
+        // installs it only in some runs (Node: under `--permission`), and
+        // wpfacts reads it as unknown, never as absent or as one value.
+        for p in &props {
+            let key = p["key"].as_str().unwrap_or_default();
+            if p["type"].as_str() == Some("any")
+                && p["value"]["kind"].as_str() == Some("dynamic")
+                && !live.contains(key)
+            {
+                declared.remove(key);
+            }
+        }
+        if live != declared || live_syms != declared_syms {
+            mismatches.push(format!(
+                "{name}: runtime-only {:?}, declared-only {:?}",
+                live.difference(&declared)
+                    .chain(live_syms.difference(&declared_syms))
+                    .collect::<Vec<_>>(),
+                declared
+                    .difference(&live)
+                    .chain(declared_syms.difference(&live_syms))
+                    .collect::<Vec<_>>()
+            ));
+        }
+        for p in &props {
+            if p["symbol"].as_bool() == Some(true) || !p["get"].is_null() || !p["set"].is_null() {
+                continue;
+            }
+            let key = p["key"].as_str().unwrap_or_default();
+            if !live.contains(key) {
+                continue;
+            }
+            let desc = crate::object::js_object_get_own_property_descriptor(obj, js_key(key));
+            if desc.to_bits() == crate::value::TAG_UNDEFINED
+                || field(desc, "get").to_bits() != crate::value::TAG_UNDEFINED
+            {
+                continue;
+            }
+            let v = field(desc, "value");
+            let undef = v.to_bits() == crate::value::TAG_UNDEFINED;
+            let ok = match p["value"]["kind"].as_str() {
+                Some("undefined") => undef,
+                Some("reference") => crate::value::JSValue::from_bits(v.to_bits()).is_pointer(),
+                _ => true,
+            };
+            if !ok {
+                mismatches.push(format!(
+                    "{name}.{key}: declared {}, live value bits {:#x}",
+                    p["value"]["kind"], v.to_bits()
+                ));
+            }
+        }
+        checked.push(name.to_string());
+    }
+    for must in ["Object", "Math", "node:trace_events", "node:test/reporters"] {
+        assert!(checked.iter().any(|c| c == must), "{must} was not reached");
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} of {} namespaces and constructors differ from the realm declaration:\n{}",
+        mismatches.len(),
+        checked.len(),
+        mismatches.join("\n")
+    );
+}

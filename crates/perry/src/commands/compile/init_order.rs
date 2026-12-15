@@ -39,8 +39,8 @@ pub(super) fn classify_eager_modules(ctx: &mut CompilationContext, entry_path: &
     // Next.js wall 54 (part 2): the `.next/server/**` page/route/chunk modules
     // have no static importer (loaded by a runtime-computed path). They are left
     // Deferred — eager-initing turbopack chunks at startup runs React-SSR code
-    // before the server is ready. Instead, the entry registers each module's
-    // `__init` address by path (`js_register_path_init`), so the first runtime
+    // before the server is ready. Instead, the entry's module table names each
+    // module's `__init` by path (`js_register_path_module_table`), so the first runtime
     // `require(absolutePath)` (turbopack `R.c()` / `require(getPagePath(...))`)
     // triggers init lazily and in dependency order.
     loop {
@@ -411,8 +411,8 @@ mod esm_request_order_tests {
     fn edges_follow_source_order_across_imports_and_reexports() {
         // TypeScript's compiler barrel: `export * from "../performanceCore.js"`
         // (line 7) above `import * as performance from "./ts.performance.js"`
-        // (line 78). Imports used to be visited first, so performance.ts read
-        // `timestamp` before performanceCore.ts initialized it.
+        // (line 78). Edges follow source order: visiting imports first would make
+        // performance.ts read `timestamp` before performanceCore.ts initialized it.
         let edges = vec![
             (PathBuf::from("/p/ts.performance.ts"), "./ts.performance.js"),
             (PathBuf::from("/p/synthetic.ts"), "./synthetic.js"),

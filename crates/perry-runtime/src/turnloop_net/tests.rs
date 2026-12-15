@@ -1044,9 +1044,8 @@ fn a_close_between_connect_attempts_takes_no_next_attempt() {
 
 /// CodeRabbit on #11130: a write or `end()` issued while a connect plan is
 /// between two attempts — the refused attempt's handle still closing, the
-/// next address not started — belongs to the attempt that follows. It used to
-/// hit the closing entry and be refused, which the binding reports as
-/// `'error'` plus a destroy of a socket that was about to connect.
+/// next address not started — belongs to the attempt that follows. Refusing it would be
+/// reported by the binding as `'error'` plus a destroy of a socket about to connect.
 #[test]
 fn writes_between_connect_attempts_reach_the_attempt_that_succeeds() {
     let _fixture = Fixture::start();

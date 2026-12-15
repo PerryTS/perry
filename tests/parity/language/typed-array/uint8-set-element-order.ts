@@ -1,0 +1,34 @@
+// %TypedArray%.prototype.set on a Uint8Array or Buffer reads, converts and stores one element at a
+// time, and a primitive string is an array-like of its UTF-16 code units.
+const show = (name: string, f: () => any) => { let r: any; try { r = f(); } catch (e: any) { r = e.name; } console.log(name, String(r)); };
+const t = (src: any, off = 0, n = 6) => { const u = new Uint8Array(n).fill(9); let e = "ok"; try { u.set(src, off); } catch (x: any) { e = x.name; } return e + " " + u.join(); };
+show("digits", () => t("1x3"));
+show("offset", () => t("12", 3));
+show("too long", () => t("1234567"));
+show("long string", () => t("123456789012", 0, 14));
+show("emoji", () => t("1😀2"));
+show("lone", () => t("1\ud800" + "2"));
+show("space", () => t("1 2"));
+show("empty", () => t(""));
+show("object String", () => t(new String("456")));
+show("number", () => t(5));
+show("bool", () => t(true));
+show("throws half", () => t([1, 2, { valueOf() { throw new TypeError("x"); } }, 4]));
+show("throws like", () => t({ length: 3, 0: 1, 1: 5n, 2: 3 }));
+show("like valueOf length", () => t({ length: { valueOf: () => 2 }, 0: "7", 1: "8" }));
+show("holes", () => { const a: any = [1, , 3]; return t(a); });
+show("reads own writes", () => { const u = new Uint8Array(3); u.set([1, { valueOf: () => u[0] + 10 }, 3] as any); return u.join(); });
+for (const how of ["detach", "shrink"]) show(how, () => { const b = new ArrayBuffer(8, { maxByteLength: 8 }); const u = new Uint8Array(b); let calls = 0; const el = (n: number) => ({ valueOf() { calls++; if (n === 2) { if (how === "detach") b.transfer(); else b.resize(2); } return n; } }); u.set([el(1), el(2), el(3)] as any); return calls + " " + u.length + " " + u[0] + " " + u[1] + " " + u[2]; });
+show("buffer", () => { const b = Buffer.alloc(4); b.set("12" as any, 1); return b.join(); });
+show("clamped", () => { const c = new Uint8ClampedArray(4); c.set("1😀2" as any); return c.join(); });
+show("f64 emoji", () => { const c = new Float64Array(5); c.set("1😀2" as any); return c.join(); });
+show("f64 emoji range", () => { const c = new Float64Array(3); c.set("1😀2" as any); return c.join(); });
+show("i8 lone", () => { const c = new Int8Array(3); c.set(("1\ud8002") as any); return c.join(); });
+show("numbers then throw", () => { const u = new Uint8Array(5); try { u.set([1, 2.9, -1, Symbol() as any, 5]); } catch (e: any) { return e.name + " " + u.join(); } });
+show("overlap", () => { const b = new ArrayBuffer(16); const f = new Uint16Array(b, 0, 4); f.set([1, 2, 3, 4]); const u = new Uint8Array(b); u.set(f, 1); return u.join(); });
+show("i16 source", () => t(new Int16Array([1, 300, -1])));
+show("bigint source", () => t(new BigInt64Array(2)));
+show("getter element", () => { const a: any = [1, 2, 3]; Object.defineProperty(a, 1, { get() { throw new RangeError("g"); } }); return t(a); });
+show("grown array", () => { const a: number[] = []; for (let i = 0; i < 6; i++) a.push(i); return t(a); });
+show("hole getter", () => { const u = new Uint8Array(3); const a: any = [1, , 3]; const p: any = []; Object.defineProperty(p, 1, { get: () => u[0] + 10 }); Object.setPrototypeOf(a, p); u.set(a); return u.join(); });
+show("i64 surrogates", () => { const c = new BigInt64Array(4); try { c.set("1😀2" as any); } catch (e: any) { return e.name + " " + c.join(); } });

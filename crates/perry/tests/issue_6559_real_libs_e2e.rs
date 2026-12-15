@@ -89,7 +89,7 @@ fn runtime_dir() -> PathBuf {
 /// `npm install` the given packages into `root`, then opt every installed
 /// package into native compilation (`perry.compilePackages` +
 /// `perry.allow.compilePackages` — perry refuses to route npm JavaScript
-/// through a JS runtime, which no longer exists). Returns false (skip) when
+/// through a JS runtime, which does not exist). Returns false (skip) when
 /// npm is missing or the install fails (offline CI), unless
 /// PERRY_REQUIRE_NPM_E2E=1 makes that a hard failure.
 fn npm_install(root: &Path, packages: &[&str]) -> bool {

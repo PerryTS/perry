@@ -16,23 +16,9 @@
 //! `object_statics`'; `has`, `ownKeys` and `getPrototypeOf` are arms of
 //! `ns_method_inner`.
 
+use super::object_statics::{arg_or_undef, node};
 use super::*;
 use crate::summary::{MK_REFLECT_APPLY, MK_REFLECT_CONSTRUCT};
-
-fn node(m: &mut Model, call: CallId, what: &'static str) -> NodeId {
-    let n = m.node_l(what);
-    m.set_native_frame(n, m.call_run(call));
-    n
-}
-
-fn arg_or_undef(m: &mut Model, call: CallId, i: usize) -> NodeId {
-    if let Some(a) = arg(m, call, i) {
-        return a;
-    }
-    let n = node(m, call, "undefined-arg");
-    m.add_prim(n, prim::UNDEF);
-    n
-}
 
 /// ToPropertyKey of the key operand (ToPrimitive on an object).
 pub(super) fn to_property_key(m: &mut Model, k: NodeId) {

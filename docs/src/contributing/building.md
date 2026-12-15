@@ -234,7 +234,7 @@ perry/
 │   ├── perry-hir/          # HIR types, data structures, and lowering
 │   ├── perry-transform/    # IR passes
 │   ├── perry-codegen/      # LLVM native codegen
-│   ├── perry-codegen-wasm/ # WebAssembly codegen (--target web / --target wasm)
+│   ├── perry-codegen-wasm/ # WebAssembly codegen (--target web-legacy)
 │   ├── perry-codegen-js/   # JS minifier (formerly the web target's codegen)
 │   ├── perry-codegen-swiftui/ # Widget codegen
 │   ├── perry-runtime/      # Runtime library

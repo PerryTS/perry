@@ -291,14 +291,14 @@ fn wrap_hoists_require_as_import() {
     // import local so compile.rs propagates class identity for `dep`.
     // The `_req_0` placeholder only appears when no safe alias is found.
     let src = "var dep = require('./dep'); module.exports = dep.value;";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let wrapped = wrap_with_targets(src, "/tmp/test.js", &["./dep"]);
     assert!(
         wrapped.contains("import dep from './dep';"),
         "expected import using alias name, got:\n{}",
         wrapped
     );
     assert!(
-        wrapped.contains("case './dep': return dep;"),
+        wrapped.contains("case \"./dep\": return __perry_require_static_"),
         "expected require dispatch through aliased import, got:\n{}",
         wrapped
     );
@@ -313,7 +313,7 @@ fn wrap_keeps_reassigned_require_alias_as_mutable_local() {
     // (`ReferenceError: s is not defined`). It must stay a real mutable
     // local fed by the `_req_N` import.
     let src = "var s = require('./data.js');\ns = s.filter(function () { return true; });\nmodule.exports = s;";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let wrapped = wrap_with_targets(src, "/tmp/test.js", &["./data.js"]);
     // Falls back to the placeholder import name (alias not adopted)...
     assert!(
         wrapped.contains("import _req_0 from './data.js';"),
@@ -322,14 +322,14 @@ fn wrap_keeps_reassigned_require_alias_as_mutable_local() {
     );
     // ...the require dispatches through it...
     assert!(
-        wrapped.contains("case './data.js': return _req_0;"),
+        wrapped.contains("case \"./data.js\": return __perry_require_static_"),
         "expected require dispatch through _req_0, got:\n{}",
         wrapped
     );
     // ...and the original `var s = require('./data.js')` declaration stays
     // in the IIFE body (not blanked) so `s` is a mutable local.
     assert!(
-        wrapped.contains("var s = require('./data.js');"),
+        wrapped.contains("var s = __perry_require_static_0();"),
         "expected the alias declaration to survive as a mutable local, got:\n{}",
         wrapped
     );
@@ -355,7 +355,7 @@ fn wrap_does_not_adopt_alias_that_collides_with_named_export() {
                    function build() { return [aSym, bSym]; }\n\
                    module.exports = build;\n\
                    module.exports.symbols = symbols;";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/pkg/index.js"));
+    let wrapped = wrap_with_targets(src, "/tmp/pkg/index.js", &["./lib/symbols"]);
     // Alias NOT adopted — import keeps the `_req_N` placeholder name...
     assert!(
         wrapped.contains("import _req_0 from './lib/symbols';"),
@@ -369,14 +369,14 @@ fn wrap_does_not_adopt_alias_that_collides_with_named_export() {
     );
     // ...the require dispatches through it...
     assert!(
-        wrapped.contains("case './lib/symbols': return _req_0;"),
+        wrapped.contains("case \"./lib/symbols\": return __perry_require_static_"),
         "expected require dispatch through _req_0, got:\n{}",
         wrapped
     );
     // ...the original `const symbols = require(...)` survives in the IIFE
     // body (NOT blanked) so the destructure reads the real value...
     assert!(
-        wrapped.contains("const symbols = require('./lib/symbols');"),
+        wrapped.contains("const symbols = __perry_require_static_0();"),
         "expected the alias declaration to survive as an IIFE-local, got:\n{}",
         wrapped
     );
@@ -824,7 +824,7 @@ fn issue_1721_blanks_adopted_alias_require_in_body() {
     // `const c = require('./common')` lands `undefined`. Regression:
     // before the fix this only happened when hoisting classes.
     let src = "const c = require('./common');\nconsole.log(c.x);";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let wrapped = wrap_with_targets(src, "/tmp/test.js", &["./common"]);
     assert!(
         wrapped.contains("import c from './common';"),
         "expected hoisted import using the alias, got:\n{}",
@@ -871,13 +871,12 @@ fn wrap_aliases_import_for_hoisted_class_extends_and_strips_iife_var() {
     // it doesn't re-bind in IIFE scope and shadow the outer alias when
     // the IIFE runs.
     //
-    // Issue #665 (third pass): the alias `import_dep` is now used as
-    // the import local name directly (`import import_dep from "./dep.cjs"`),
-    // so the separate `const import_dep = _req_N;` line is no longer
-    // needed. The hoisted class's `extends import_dep.A` still resolves
+    // Issue #665: the alias `import_dep` is the import local name directly
+    // (`import import_dep from "./dep.cjs"`), so no separate `const import_dep = _req_N;`
+    // line is emitted. The hoisted class's `extends import_dep.A` still resolves
     // because `import_dep` is a module-scope binding.
     let src = "var import_dep = require(\"./dep.cjs\");\nclass B extends import_dep.A {\n  foo = 1;\n}\nexports.B = B;";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let wrapped = wrap_with_targets(src, "/tmp/test.js", &["./dep.cjs"]);
     let import_pos = wrapped
         .find("import import_dep from './dep.cjs';")
         .expect("module-scope import using alias name missing");
@@ -948,11 +947,10 @@ fn wrap_emits_direct_default_export_for_class_module_exports() {
 #[test]
 fn wrap_flat_emits_class_module_exports_that_closes_over_top_level_const() {
     // Issue #4933: `module.exports = StackUtils` where the class reads a
-    // top-level `const` (so the #2310 hoist guard refuses to lift it). The
-    // old path degraded to `export default _cjs`, losing class identity —
-    // statics, `.prototype`, and the closure all read `undefined` on the
-    // consumer side. The flat path drops the IIFE so the class stays a real
-    // top-level declaration with full identity.
+    // top-level `const` (so the #2310 hoist guard refuses to lift it). Degrading to
+    // `export default _cjs` would lose class identity: statics, `.prototype`, and the
+    // closure would read `undefined` on the consumer side. The flat path drops the
+    // IIFE so the class stays a real top-level declaration with full identity.
     let src = "const natives = ['a', 'b'];\n\
                    class StackUtils {\n\
                      static nodeInternals() { return natives.slice(); }\n\
@@ -1194,7 +1192,11 @@ fn wrap_emits_direct_reexport_for_object_literal_aggregator() {
     let src = "const RateLimiterMemory = require('./lib/RateLimiterMemory');\n\
                    const RateLimiterRedis = require('./lib/RateLimiterRedis');\n\
                    module.exports = { RateLimiterMemory, RateLimiterRedis };";
-    let wrapped = wrap_commonjs(src, &PathBuf::from("/tmp/test.js"));
+    let wrapped = wrap_with_targets(
+        src,
+        "/tmp/test.js",
+        &["./lib/RateLimiterMemory", "./lib/RateLimiterRedis"],
+    );
     assert!(
         wrapped.contains("export { RateLimiterMemory as RateLimiterMemory };"),
         "expected direct re-export of RateLimiterMemory, got:\n{}",
@@ -1791,4 +1793,24 @@ fn cjs_wrap_builtin_object_export_keeps_import_identity() {
     assert!(wrapped.contains("import fs from 'fs';"), "{wrapped}");
     assert!(wrapped.contains("export { fs as fs };"), "{wrapped}");
     assert!(!wrapped.contains("export const fs ="), "{wrapped}");
+}
+
+/// Wrap `src` as the module at `path` with each relative `require` target on
+/// disk beside it. The wrap adopts a `const x = require(..)` alias only for a
+/// module that exists: for a missing one it keeps the call, which throws
+/// MODULE_NOT_FOUND as in Node.
+fn wrap_with_targets(src: &str, path: &str, targets: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let source_path = dir.path().join(path.trim_start_matches('/'));
+    let module_dir = source_path.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&module_dir).unwrap();
+    for target in targets {
+        let mut file = module_dir.join(target);
+        if file.extension().is_none() {
+            file.set_extension("js");
+        }
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "module.exports = {};\n").unwrap();
+    }
+    wrap_commonjs(src, &source_path)
 }

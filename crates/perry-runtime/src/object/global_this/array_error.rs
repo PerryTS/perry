@@ -117,12 +117,10 @@ pub(crate) unsafe extern "C" fn js_function_prototype_call_body(
 /// flattens `(thisArg, ...boundArgs)` into one argument list, and delegates to
 /// `js_function_bind` (which builds the BOUND_FUNCTION closure).
 ///
-/// Previously `bind` was installed as a *no-op* proto method, so calling it as
-/// a value — `Reflect.apply(Function.prototype.bind, fn, [thisArg])` or
-/// `Function.prototype.bind.apply(fn, …)` — returned `undefined` instead of a
-/// bound function. The `Function.prototype.call.bind(method)` uncurry idiom in
-/// `call-bind-apply-helpers` (used by call-bound → side-channel → qs → Stripe)
-/// hit exactly this: `Reflect.apply(bind, call, [fn])` yielded `undefined`.
+/// Called as a value — `Reflect.apply(Function.prototype.bind, fn, [thisArg])` or
+/// `Function.prototype.bind.apply(fn, …)` — it must return a bound function. The
+/// `Function.prototype.call.bind(method)` uncurry idiom in `call-bind-apply-helpers` (used
+/// by call-bound → side-channel → qs → Stripe) depends on `Reflect.apply(bind, call, [fn])`.
 pub(crate) unsafe extern "C" fn function_prototype_bind_thunk(
     _closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
@@ -259,9 +257,7 @@ pub(crate) extern "C" fn object_prototype_to_string_thunk(
     // Delegate to the canonical `js_object_to_string` so this callable form
     // (`const f = Object.prototype.toString; f.call(x)`) shares the full brand
     // table (Map/Set/WeakMap/Promise/RegExp/Symbol/BigInt/typed arrays/Date/
-    // buffers/…). Previously this thunk duplicated a coarse discrimination that
-    // mis-tagged typed arrays as `[object Number]` and everything beyond
-    // Array/Error/Date as `[object Object]`.
+    // buffers/…). A separate coarse discrimination here would mis-tag typed arrays.
     let this_bits = this.bits();
     unsafe { crate::object::js_object_to_string(f64::from_bits(this_bits)) }
 }
@@ -299,13 +295,9 @@ pub(crate) extern "C" fn object_prototype_is_prototype_of_thunk(
 /// `SuppressedError` belongs here for the same reason the NativeErrors do —
 /// ECMA-262 (explicit resource management) gives `%SuppressedError%` the
 /// `[[Prototype]]` `%Error%` and `%SuppressedError.prototype%` the
-/// `[[Prototype]]` `%Error.prototype%`. Omitting it did not merely lose
-/// `Object.getPrototypeOf(SuppressedError.prototype) === Error.prototype`: once
-/// `js_instanceof` started answering `x instanceof Error` from the instance's
-/// RECORDED prototype chain (#9940), the missing link made that walk answer
-/// `false` and short-circuit the `extends_builtin_error(CLASS_ID_SUPPRESSED_ERROR)`
-/// registry fact that used to carry it, so `new SuppressedError(…) instanceof
-/// Error` regressed to `false`.
+/// `[[Prototype]]` `%Error.prototype%`. `js_instanceof` answers `x instanceof Error` from
+/// the instance's RECORDED prototype chain (#9940), so a missing link here makes
+/// `new SuppressedError(…) instanceof Error` answer `false`.
 pub(crate) fn is_native_error_subclass_constructor(name: &str) -> bool {
     matches!(
         name,
@@ -362,23 +354,31 @@ pub(crate) extern "C" fn object_prototype_property_is_enumerable_thunk(
 // access (`Object.prototype.__defineGetter__.call(o, k, fn)`, `typeof`) works,
 // not just the direct `o.__defineGetter__(...)` native-dispatch path.
 pub(crate) extern "C" fn object_prototype_define_getter_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     key: f64,
     getter: f64,
 ) -> f64 {
     let this_value = f64::from_bits(this.bits());
-    super::super::js_object_define_getter(this_value, key, getter)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, this_value),
+        || super::super::js_object_define_getter(this_value, key, getter),
+    )
 }
 
 pub(crate) extern "C" fn object_prototype_define_setter_thunk(
-    _closure: *const crate::closure::ClosureHeader,
+    closure: *const crate::closure::ClosureHeader,
     this: crate::closure::JsThis,
     key: f64,
     setter: f64,
 ) -> f64 {
     let this_value = f64::from_bits(this.bits());
-    super::super::js_object_define_setter(this_value, key, setter)
+    // R-INTERP-NS: called by interpreted code, it writes for that code.
+    crate::dyn_eval_hooks::interp_write_scope(
+        crate::object::builtin_proto::interp_target(closure, this_value),
+        || super::super::js_object_define_setter(this_value, key, setter),
+    )
 }
 
 pub(crate) extern "C" fn object_prototype_lookup_getter_thunk(
@@ -847,26 +847,19 @@ pub(crate) extern "C" fn array_prototype_slice_thunk(
 /// variadic). Each takes the call-site receiver as its `this` argument (set by
 /// the own-field dispatch and `Function.prototype.call`/`.apply`) and forwards
 /// to the shared engine, which mutates a real array via the dense helpers or a
-/// plain array-like object via live `Get`/`Set`/`Delete`. Without these, the
-/// methods were noop-backed (`global_this_builtin_noop_thunk`), so a borrowed
-/// reference (`obj.pop = Array.prototype.pop; obj.pop()` or
-/// `Array.prototype.pop.call(obj)`) returned `undefined` / looped.
+/// plain array-like object via live `Get`/`Set`/`Delete`, so a borrowed reference
+/// (`obj.pop = Array.prototype.pop; obj.pop()` or `Array.prototype.pop.call(obj)`) works.
 /// `Array.prototype.values` / `Array.prototype[Symbol.iterator]` (#7760).
 ///
-/// `values` used to be installed by `install_noop_proto_methods`, so it existed
-/// and did nothing, and `Array.prototype[Symbol.iterator]` was not an own
-/// property at all — `js_object_get_symbol_property` synthesized a
-/// receiver-bound method on every read. Two consequences, both spec violations:
+/// `values` and `Array.prototype[Symbol.iterator]` are one real own function, not a
+/// receiver-bound method synthesized on every read. That keeps two things true:
 ///
-///   * `Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)` was
-///     `undefined`, and the symbol was absent from `getOwnPropertySymbols`,
-///     while every other builtin prototype (Map/Set/String/%TypedArray%) had a
-///     real descriptor.
+///   * `Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator)` is defined and
+///     the symbol is listed in `getOwnPropertySymbols`, as for every other builtin
+///     prototype (Map/Set/String/%TypedArray%).
 ///   * saving and restoring the method — `const o = p[Symbol.iterator]; …;
-///     p[Symbol.iterator] = o` — left a closure bound to the PROTOTYPE, so the
-///     restored iterator threw `next is not a function`. That is the ordinary
-///     patch-and-restore idiom, and it also made the whole family untestable
-///     against the node oracle (#7542).
+///     p[Symbol.iterator] = o` — works: a closure bound to the PROTOTYPE would make the
+///     restored iterator throw `next is not a function` (#7542).
 ///
 /// Reading `this` at CALL time is the fix for the second: the value is one
 /// function, and `Array.prototype.values.call(arr)` / a restored slot both

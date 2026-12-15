@@ -211,8 +211,7 @@ pub(crate) fn lower_assign_target_to_expr(
                 // unresolvable name lowers to a runtime ReferenceError throw
                 // (GetValue on an unresolvable Reference always throws, in both
                 // strict and sloppy mode — e.g. `x *= 1` with `x` undeclared).
-                // Previously this hard-errored at compile time, turning a
-                // catchable ReferenceError into a SyntaxError.
+                // A compile-time error here would turn a catchable ReferenceError into a SyntaxError.
                 lower_expr(ctx, &ast::Expr::Ident(ident.id.clone()))
             }
         }
@@ -614,7 +613,7 @@ fn simple_assign_target_ident_name(target: &ast::AssignTarget) -> Option<&str> {
     }
 }
 
-fn expr_ident_name(expr: &ast::Expr) -> Option<&str> {
+pub(crate) fn expr_ident_name(expr: &ast::Expr) -> Option<&str> {
     match expr {
         ast::Expr::Ident(ident) => Some(ident.sym.as_ref()),
         ast::Expr::Paren(paren) => expr_ident_name(paren.expr.as_ref()),
@@ -1376,15 +1375,12 @@ pub(crate) fn pre_scan_node_http_client_request_socket_params(
 /// Detect if an expression represents a native handle instance recognized
 /// by hardcoded class name.
 ///
-/// Currently a stub that always returns `None` for `new Ident(...)`: every
-/// name this function used to recognize (Big/Decimal/BigNumber, then
-/// LRUCache/Command) has had its native binding removed (#10684, #10708,
-/// #10712). Kept — rather than deleted along with its callers — because the
+/// Currently a stub that always returns `None` for `new Ident(...)`: no hardcoded-name
+/// native class remains (#10684, #10708, #10712). It stays because the
 /// shape (hardcoded-name lookup with a local-class shadow guard, decided by
 /// import provenance per #10439, matching the sibling logic in
 /// `expr_call/static_and_instance.rs`) is the one future hardcoded-name
-/// native classes should reuse; deleting it now would just require
-/// re-deriving the same shadow-guard discipline from scratch later.
+/// native classes should reuse.
 pub(crate) fn detect_native_instance_expr(
     ctx: &LoweringContext,
     expr: &ast::Expr,

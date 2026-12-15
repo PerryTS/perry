@@ -82,9 +82,8 @@ fn arbitrary_dynamic_increment_is_never_assumed_numeric() {
         ],
     );
 
-    // #9157 gave two-leaf trees the same guarded diamond three-leaf trees
-    // already had, so an `fadd` now appears here where it previously did not.
-    // The invariant this test exists for is unchanged and is asserted more
+    // #9157 gives two-leaf trees the same guarded diamond three-leaf trees have, so an `fadd`
+    // appears here. The invariant this test exists for is asserted more
     // directly below: an `Any` is never ASSUMED numeric. It may be TESTED and
     // then added, because the cold arm still performs the dynamic `+`.
     assert!(

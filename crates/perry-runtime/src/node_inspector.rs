@@ -3,10 +3,12 @@ use std::sync::{LazyLock, Mutex};
 
 use crate::array::ArrayHeader;
 use crate::closure::{js_closure_alloc, ClosureHeader};
+use crate::node_repl::{get_hidden_value, listener_event_key, string_to_rust};
+use crate::node_submodules::consumers::{gc_type_for_ptr, raw_ptr_from_value};
 use crate::object::{
     js_object_alloc, js_object_get_field_by_name_f64, js_object_set_field_by_name, ObjectHeader,
 };
-use crate::value::{JSValue, POINTER_MASK, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
+use crate::value::{JSValue, TAG_FALSE, TAG_NULL, TAG_TRUE, TAG_UNDEFINED};
 
 const KEY_CONNECTED: &[u8] = b"__perryInspectorConnected";
 const KEY_PROMISE_MODE: &[u8] = b"__perryInspectorPromiseMode";
@@ -76,28 +78,6 @@ fn set_field(obj: *mut ObjectHeader, name: &str, value: f64) {
     js_object_set_field_by_name(obj, key(name), value);
 }
 
-fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    let jsval = JSValue::from_bits(bits);
-    if jsval.is_pointer() || jsval.is_string() || jsval.is_bigint() {
-        return (bits & POINTER_MASK) as usize;
-    }
-    0
-}
-
-unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {
-    if raw < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return None;
-    }
-    let header = (raw as *const u8).sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-    let gc_type = (*header).obj_type;
-    if gc_type <= crate::gc::GC_TYPE_MAX {
-        Some(gc_type)
-    } else {
-        None
-    }
-}
-
 fn object_ptr_from_value(value: f64) -> Option<*mut ObjectHeader> {
     unsafe { crate::object::native_call_method::object_ptr_from_value(value) }
 }
@@ -114,13 +94,6 @@ fn set_hidden_value(object: f64, name: &[u8], value: f64) {
     if let Some(obj) = object_ptr_from_value(object) {
         js_object_set_field_by_name(obj, hidden_key(name), value);
     }
-}
-
-fn get_hidden_value(object: f64, name: &[u8]) -> f64 {
-    let Some(obj) = object_ptr_from_value(object) else {
-        return undefined();
-    };
-    js_object_get_field_by_name_f64(obj as *const ObjectHeader, hidden_key(name))
 }
 
 fn is_hidden_truthy(object: f64, name: &[u8]) -> bool {
@@ -218,22 +191,6 @@ pub(crate) fn scan_inspector_roots_mut(visitor: &mut crate::gc::RuntimeRootVisit
     });
 }
 
-fn string_to_rust(value: f64) -> Option<String> {
-    let jsval = JSValue::from_bits(value.to_bits());
-    if !jsval.is_any_string() {
-        return None;
-    }
-    let ptr = crate::value::js_get_string_pointer_unified(value) as *const crate::StringHeader;
-    if ptr.is_null() || (ptr as usize) < 0x10000 {
-        return None;
-    }
-    unsafe {
-        let len = (*ptr).byte_len as usize;
-        let data = (ptr as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-        Some(String::from_utf8_lossy(std::slice::from_raw_parts(data, len)).to_string())
-    }
-}
-
 fn is_callable_value(value: f64) -> bool {
     let raw = raw_ptr_from_value(value);
     raw >= 0x10000 && !crate::closure::get_valid_func_ptr(raw as *const ClosureHeader).is_null()
@@ -285,13 +242,6 @@ fn inspector_command_error(method: &str) -> f64 {
         &format!("Inspector error -32601: '{method}' wasn't found"),
         "ERR_INSPECTOR_COMMAND",
     )
-}
-
-fn listener_event_key(prefix: &[u8], event: f64) -> Option<*mut crate::StringHeader> {
-    let event = string_to_rust(event)?;
-    let mut bytes = prefix.to_vec();
-    bytes.extend_from_slice(event.as_bytes());
-    Some(hidden_key(&bytes))
 }
 
 fn listener_storage(session: f64, event: f64) -> Option<(f64, f64)> {
@@ -1338,10 +1288,9 @@ pub extern "C" fn js_node_inspector_close() -> f64 {
     undefined()
 }
 
-/// `inspector.url()` — always `undefined`. Node returns the ws:// URL
-/// of the live debug endpoint; Perry never has one (#4916), and a URL
-/// pointing at nothing is exactly the kind of lie this module used to
-/// tell (it previously fabricated `ws://host:port/uuid` after `open()`).
+/// `inspector.url()` — the URL `inspector.open()` fabricated, or `undefined`
+/// while the inspector is inactive. Nothing listens there: Perry has no debug
+/// endpoint (#4916).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_url() -> f64 {
     INSPECTOR_ENDPOINT

@@ -4,11 +4,10 @@
 //! and at a fresh one, answers from the new chain. The program and node's
 //! output are the `one_shape_class_proto_relink` fixture.
 //!
-//! The declared-class reads used to walk the parent class id registered at
-//! declaration and answer from the old parent's prototype. A2's class read
-//! site confirms its prime against that read, so it declined and the stale
-//! value went out; on main the deleted inherited-read cache masked it once a
-//! site had primed.
+//! The declared-class reads must not walk the parent class id registered at
+//! declaration and answer from the old parent's prototype: A2's class read
+//! site confirms its prime against that read, so it would decline and the
+//! stale value would go out.
 
 use std::path::PathBuf;
 use std::process::Command;

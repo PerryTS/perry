@@ -1434,6 +1434,7 @@ pub(super) fn compile_function(
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         performance_now_is_clock: cross_module.performance_now_is_clock,
+        process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1635,6 +1636,7 @@ pub(super) fn compile_function(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
         ta_int_cmp_off: false,
@@ -1954,6 +1956,7 @@ pub(super) fn compile_function(
                 continue;
             }
             let object = perry_hir::Expr::LocalGet(param.id);
+            crate::lower_call::dataview_intrinsic::install_param_proof(&mut ctx, &f.body, param.id);
             if crate::expr::u8_buffer_read::loop_param_is_accessed(&f.body, param.id) {
                 if let Some(kind) = crate::expr::ta_element_read::receiver_kind(&ctx, &object) {
                     if let Some(slot) = ctx.locals.get(&param.id).cloned() {
@@ -2204,8 +2207,8 @@ fn apply_boxed_entry_inline_attrs(
 /// cold utility functions never bloat the binary (that is the anti-bloat
 /// property, proved by the binary-size gate). We skip `alwaysinline`
 /// functions (the hint would be redundant) and async/generator forms.
-/// Try-containing functions are ordinary inline candidates since #7302
-/// (invoke-EH removed the setjmp-era noinline requirement).
+/// Try-containing functions are ordinary inline candidates: invoke-based EH needs no
+/// noinline (#7302).
 pub(super) fn apply_public_inline_attrs(
     lf: &mut crate::function::LlFunction,
     f: &Function,

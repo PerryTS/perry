@@ -15,6 +15,22 @@ impl Model {
         matches!(self.toks.get(t as usize), Some(TokKind::Obj(..))).then_some((t, by_method))
     }
 
+    /// NESTED-SITE-RUN: the site of the per-site run that birthed the
+    /// object `lay` names (`lay_object`), through the objects that made it
+    /// (`Maker::Obj`); none when a value-keyed or no-context run, or no run,
+    /// birthed it.
+    pub(super) fn lay_birth_site(&self, lay: u32) -> Option<CallId> {
+        let (mut x, _) = self.lay_object(lay)?;
+        while let TokKind::Obj(_, c) = self.toks[x as usize] {
+            match self.made_entry(c)?.1 {
+                Maker::Obj(m, _) => x = m,
+                Maker::Site(s) => return Some(s),
+                Maker::Val | Maker::Run(_) => return None,
+            }
+        }
+        None
+    }
+
     /// The birth context of what `site` births inside lexical context
     /// `lay`: the site alone, or the site as made by the object `lay` names.
     /// If that object, or an object on its maker chain, was itself born at
@@ -38,6 +54,7 @@ impl Model {
         while let TokKind::Obj(_, c) = self.toks[x as usize] {
             // The walk is solve work: the bound covers a chain that grows.
             self.charge_work(1);
+            let c = self.proxy_nt_born(x, c);
             match self.made_entry(c) {
                 Some((s, _)) if s == site => return c,
                 Some((_, Maker::Obj(m, _))) => x = m,

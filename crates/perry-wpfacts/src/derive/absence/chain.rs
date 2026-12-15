@@ -50,9 +50,8 @@ pub(in crate::derive) fn builtin_protos_unwritten(
             "native member: unknown code holds the realm and may replace the member".into(),
         );
     }
-    // PSTORE (owner 2026-11-24, the E20 realm hold dropped): a program
-    // store onto a prototype on the family's chain is a member of THAT
-    // intrinsic, which every lookup on a value of the family passes
+    // PSTORE (owner 2026-11-24): a program store onto a prototype on the family's chain is a
+    // member of THAT intrinsic, which every lookup on a value of the family passes
     // (`builtins::intrinsic_miss_on`). A realm prototype taken as a value
     // (`Storage.prototype`, `Response.prototype`: `builtins::realm_proto_of`)
     // is one object of its own, its writes are recorded under its identity
@@ -158,6 +157,19 @@ pub(in crate::derive) fn class_absent(m: &Model, kind: &TmplKind, ts: &[Tok], a:
         && seeded.iter().all(|&t| tok_unwritten(m, t, a))
 }
 
+/// A plain object literal's token whose prototype node the solve never made
+/// (`Model::proto_node`): the node would hold only its seed,
+/// %Object.prototype% (OrdinaryObjectCreate, ECMA-262 13.2.5.2 / 10.1.12),
+/// as edges go only into a node that exists. The shared body's token of a
+/// literal whose stores all pass a `live` gate (rule R-DEAD-REGION, DEADARM)
+/// is one: no lookup of the solve took it as a receiver.
+pub(crate) fn unmade_literal_proto(m: &Model, t: Tok) -> bool {
+    !m.proto_node.contains_key(&t)
+        && !m.virt_protos.contains_key(&t)
+        && matches!(m.toks[t as usize], TokKind::Obj(tm, _)
+            if matches!(m.tmpls[tm as usize].kind, TmplKind::Lit { enum_image: false, .. }))
+}
+
 pub(in crate::derive) fn absent_key(m: &Model, t: Tok, key: &str, a: Atom) -> bool {
     chain_absent(m, t, key, a, true)
 }
@@ -215,6 +227,10 @@ fn chain_to_object_proto(m: &Model, t: Tok, a: Atom, own: bool) -> bool {
     let mut todo = vec![t];
     let mut ends = false;
     while let Some(h) = todo.pop() {
+        if unmade_literal_proto(m, h) {
+            ends = true;
+            continue;
+        }
         // A known prototype set: no primitive (`null`) and no ⊤ in it.
         let Some(protos) = m.proto_node.get(&h).map(|&pn| &m.nodes[pn as usize]) else {
             return false;

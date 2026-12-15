@@ -61,8 +61,8 @@ fn compile_and_run(src: &str) -> (bool, String) {
 
 /// Two async fns adopting ONE shared pending promise: the first adoption
 /// takes resolve_with_promise's fast path (`shared.next = resultA`), the
-/// second takes the slow path — which used to null `shared.next`,
-/// orphaning `pa` forever (the run then exits non-zero via the
+/// second takes the slow path, which must not null `shared.next`: that would
+/// orphan `pa` forever (the run then exits non-zero via the
 /// unsettled-top-level-await detector instead of printing).
 #[test]
 fn second_adoption_of_shared_promise_preserves_first_adopters_chain() {

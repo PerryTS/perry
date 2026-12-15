@@ -1707,9 +1707,8 @@ mod tests {
 
     #[test]
     fn text_formatted_render_replaces_empty_string_bug() {
-        // Issue #1179 follow-up: rendering `Text(Math.round(entry.totalClicks))`
-        // used to emit `Text("")`. The new path produces a proper Swift
-        // string interpolation through the whitelisted format helper.
+        // #1179: `Text(Math.round(entry.totalClicks))` is a Swift string
+        // interpolation through the whitelisted format helper.
         let widget = make_widget(
             "com.test.Formatted",
             vec![("totalClicks".to_string(), WidgetFieldType::Number)],

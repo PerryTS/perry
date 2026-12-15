@@ -1,18 +1,17 @@
 //! Typed-array element reads through a MODULE-GLOBAL binding are inlined to a
 //! guarded native load, not a per-element `js_typed_array_get` runtime call.
 //!
-//! The inline checked-f64 load (`expr/ta_param_f64_read.rs`) previously fired
-//! only for typed-array *locals/params* whose class the function-local type
-//! analysis proved. A typed array allocated once at module scope and read
-//! inside functions — the common bundled shape — has its class in the
-//! module-global proven-type map, not the local one, so every read fell back
+//! The inline checked-f64 load (`expr/ta_param_f64_read.rs`) fires for typed-array
+//! *locals/params* whose class the function-local type analysis proves. A typed array
+//! allocated once at module scope and read inside functions — the common bundled shape —
+//! has its class in the module-global proven-type map, not the local one, so the load
+//! also consults the module-global proof; without it every read would fall back
 //! to `call double @js_typed_array_get` (measured ~2x slower on a dense
-//! reduction). The fix consults the module-global proof; the load stays
-//! guard-protected, so a wrong/stale proof only misses the runtime kind cache
-//! and defers to the safe helper — never a correctness change.
+//! reduction). The load stays guard-protected, so a wrong/stale proof only misses the runtime
+//! kind cache and defers to the safe helper — never a correctness change.
 //!
-//! This test pins (a) the inline path now fires for a module-global receiver
-//! (the emitted IR carries the inline path's cold fallback marker and no
+//! This test pins (a) the inline path fires for a module-global receiver
+//! (the emitted IR carries the inline path's load block and no
 //! `js_typed_array_get` for the read), and (b) it is bit-exact with the
 //! runtime getter, including out-of-bounds → `undefined`, by differencing the
 //! fast path against `PERRY_TA_PARAM_F64_READ=0`.
@@ -88,7 +87,7 @@ fn run(bin: &std::path::Path, dir: &std::path::Path) -> String {
 fn module_global_float64array_read_is_inlined_and_bit_exact() {
     let dir = tempfile::tempdir().expect("tempdir");
 
-    // (a) the inline path fires: emitted IR carries its cold-fallback marker
+    // (a) the inline path fires: emitted IR carries its load block
     //     and does NOT emit a per-read js_typed_array_get.
     let ll_dir = dir.path().join("ll");
     std::fs::create_dir_all(&ll_dir).unwrap();
@@ -100,11 +99,9 @@ fn module_global_float64array_read_is_inlined_and_bit_exact() {
         .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
         .collect();
     assert!(
-        ir.contains("js_typed_array_read_f64"),
-        "the inline checked-f64 load (whose guard-miss fallback is \
-         js_typed_array_read_f64) must fire for the module-global read"
+        ir.contains("ta.read.load"),
+        "the inline checked-f64 load must fire for the module-global read"
     );
-    // The CALL, not the always-present `declare` line.
     assert!(
         !ir.contains("call double @js_typed_array_get("),
         "no per-read js_typed_array_get CALL should remain for the module-global read"

@@ -10,6 +10,7 @@ mod family;
 mod json;
 mod own_data;
 pub(crate) use chain::chain_absent;
+pub(crate) use chain::unmade_literal_proto;
 pub(super) use chain::{
     absent_key, builtin_protos_unwritten, class_absent, instance_absent, key_unwritten,
     object_proto_member, object_proto_unwritten,

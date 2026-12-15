@@ -66,12 +66,9 @@ fn call_arg_expr(a: &CallArg) -> &Expr {
 /// register it receives is the only one that ever escapes — the same split
 /// [`rooting::with_rooted_accumulator`] imposes everywhere else.
 ///
-/// `pub(crate)` since #7803: `NewDynamicSpread` and the dynamic
-/// `super.m(...spread)` arm carried their own copies of this loop with the
-/// accumulator in a bare register, and `Doc.compile`'s `new F(...args, src)`
-/// is how that copy corrupted the heap — `js_array_push_f64` through the
-/// pre-move accumulator writes a NaN-boxed string over whatever the recycled
-/// from-space bytes now hold. One rooted implementation, no private copies.
+/// `pub(crate)` so `NewDynamicSpread` and the dynamic `super.m(...spread)` arm share it
+/// (#7803): a private copy with the accumulator in a bare register corrupts the heap.
+/// One rooted implementation, no private copies.
 pub(crate) fn bundle_args_rooted<'f, R>(
     ctx: &mut FnCtx<'f>,
     args: &[CallArg],
@@ -245,7 +242,12 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 let host = ctx.ffi_aliases.get(name);
                 if let Some(import) = host.and_then(|alias| crate::web_ffi::parse_alias(alias)) {
                     let import = import.to_string();
-                    return crate::lower_call::web_ffi::lower_spread(ctx, &import, args, return_type);
+                    return crate::lower_call::web_ffi::lower_spread(
+                        ctx,
+                        &import,
+                        args,
+                        return_type,
+                    );
                 }
             }
 
@@ -445,8 +447,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // namespace/function exports normally use the value path below.
                 // #11175: call/apply/bind are shared, unbound prototype methods.
                 // Their spread calls must retain the function receiver, including
-                // an imported function. The old value
-                // fallback only worked while these properties were bound wrappers.
+                // an imported function.
                 let function_method = matches!(property.as_str(), "call" | "apply" | "bind");
                 let mut skip = matches!(
                     object.as_ref(),
@@ -718,9 +719,7 @@ fn lower_call_spread(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // marshalling below (the spread source is user code, and
                 // `js_array_like_to_array` / the concat allocate). They are
                 // stored into the stack buffer from the re-read, below the
-                // spread handle's last emission (#11789 sweep: they used to be
-                // stored where they were lowered, so the buffer held pre-move
-                // addresses).
+                // spread handle's last emission, not where they were lowered (#11789).
                 let mut regs_group = crate::rooting::open_rooted_group(regular_count);
                 let mut regs_roots: Vec<usize> = Vec::with_capacity(regular_count);
                 for a in args {

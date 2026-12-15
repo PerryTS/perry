@@ -21,18 +21,15 @@
 //! |                        | crypto, fastify, UI widgets, timers, …)                          |
 //! | `[0x40000, 0xE0000)`   | Web Fetch family (Request/Response/Headers/Blob), perry-stdlib   |
 //! |                        | `fetch/mod.rs` `FETCH_HANDLE_ID_{START,END}` (#3973/#3974/#4004) |
-//! | `[0xE0000, 0xF0000)`   | unallocated (former zlib ids, now ordinary payload objects)     |
-//! | `[0xF0000, 0x100000)`  | reserved former Proxy-id range, never a heap payload   |
-//! |                        | (#2846 crash cluster)                                            |
+//! | `[0xE0000, 0xF0000)`   | `perry/ui` window ids (`perry_ui::window`)                       |
+//! | `[0xF0000, 0x100000)`  | `perry/ui` state ids (`perry_ui::reactive`, `web_state`)         |
 //! | `[0x100000, 0x200000)` | Web Streams ids (perry-stdlib `streams.rs`), `POINTER_TAG`-boxed |
-//! |                        | like every other registry handle. They used to travel as raw     |
-//! |                        | numeric `f64`s (#1545), which made the NUMBER 1048576 a stream   |
-//! |                        | whenever stream id 0x100000 was live. A number is always a       |
+//! |                        | like every other registry handle (#1545). A number is always a   |
 //! |                        | Number; only the tag says "handle".                              |
 //! | `>= 0x200000`          | plausible heap addresses (see [`is_valid_obj_ptr`] for the       |
 //! |                        | platform heap floor/ceiling)                                     |
 //!
-//! The handle ceiling (`0x100000` before the stream band joined it) was established by #1843 (zlib handle deref'd as
+//! The handle ceiling was established by #1843 (zlib handle deref'd as
 //! heap object), #4004 (fetch handles moved to 0x40000), and #4800
 //! (`is_builtin_iterator_class_id` used an 0x1008 floor and deref'd a Headers
 //! handle on every hono response). All allocated sub-bands must stay below
@@ -60,12 +57,11 @@ pub const COMMON_HANDLE_BAND_END: usize = 0x40000;
 pub const FETCH_HANDLE_BAND_START: usize = 0x40000;
 pub const FETCH_HANDLE_BAND_END: usize = 0xE0000;
 
-/// Revocable Proxy id band `[PROXY_ID_BAND_START, PROXY_ID_BAND_END)`, owned by
-/// the former proxy registry. Kept reserved at the top of the handle
-/// band so fetch ids below never collide with a proxy id (#2846).
-pub const PROXY_ID_BAND_START: usize = 0xF0000;
-/// Exclusive end of the revocable Proxy id band; the Web Streams band follows.
-pub const PROXY_ID_BAND_END: usize = 0x100000;
+/// `perry/ui` window ids (`perry_ui::window`) and state ids (`perry_ui::reactive`, and
+/// `web_state` on the web).
+pub use perry_abi::{
+    UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START, UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+};
 
 /// Web Streams id band `[STREAM_ID_BAND_START, STREAM_ID_BAND_END)`, owned by
 /// perry-stdlib `streams.rs`: the top sub-band of the pointer-tagged handle
@@ -123,6 +119,11 @@ pub fn is_proxy_cell(addr: usize) -> bool {
         && crate::proxy_hooks::is_proxy_header(unsafe { &*((addr - GC_HEADER_SIZE) as *const GcHeader) })
 }
 
+/// True for the id of a `perry/ui` window or state.
+pub fn is_ui_object_band(id: usize) -> bool {
+    (UI_WINDOW_ID_BAND_START..UI_STATE_ID_BAND_END).contains(&id)
+}
+
 /// True when `id` is in the Web Streams sub-band of the handle band. Only a
 /// `POINTER_TAG` payload can be a stream id; callers classify the tag first
 /// (see `object::stream_handle_id`). No GC allocation lives in this band (it
@@ -131,7 +132,7 @@ pub fn is_proxy_cell(addr: usize) -> bool {
 pub fn is_stream_id_band(id: usize) -> bool {
     (STREAM_ID_BAND_START..STREAM_ID_BAND_END).contains(&id)
 }
-const _: () = assert!(PROXY_ID_BAND_END == STREAM_ID_BAND_START);
+const _: () = assert!(UI_STATE_ID_BAND_END == STREAM_ID_BAND_START);
 const _: () = assert!(HANDLE_BAND_MAX == STREAM_ID_BAND_END);
 
 /// Check if a pointer is a valid heap object (safe to dereference GcHeader).
@@ -504,6 +505,84 @@ pub(crate) unsafe fn try_read_tracked_gc_header(
     tracked_gc_header_admitting(addr, crate::gc::gc_type_is_known)
 }
 
+/// The tracked-header probe's answer for a collector-time caller that must
+/// not read a refused address as an absent one.
+pub(crate) enum TrackedProbe {
+    /// A tracked cell (or an image cell) of a known type.
+    Live(std::ptr::NonNull<GcHeader>),
+    /// Proven: no tracked cell of a known type is at the address.
+    Dead,
+    /// The host's final-liveness query is installed and does not attribute
+    /// the address: no header read is authorized and nothing is proven.
+    /// A prune keeps what it names.
+    #[cfg_attr(not(feature = "external-gc"), allow(dead_code))]
+    Unknown,
+}
+
+#[cfg(all(test, feature = "external-gc"))]
+thread_local! {
+    /// Sabotage switch: answer Unknown as Dead (the pre-HOSTPROBE1 reading).
+    pub(crate) static UNKNOWN_READS_DEAD_SABOTAGE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, feature = "external-gc"))]
+thread_local! {
+    /// Test hosts that decline a mortal, host-owned list on purpose set this;
+    /// the assertion below is otherwise live in every debug test.
+    pub(crate) static UNKNOWN_MORTAL_ALLOWED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// HOSTPROBE1: a prune that keeps an entry on [`TrackedProbe::Unknown`] relies
+/// on the host declining only immortal addresses: an image cell (realm or
+/// program section) or a permanent symbol cell (the leaked symbol space). A
+/// host that declined a mortal address would leave a trie node or memo naming
+/// freed memory. Range tests only, no load; compiled out of release builds.
+#[inline]
+pub(crate) fn debug_assert_unknown_is_immortal(addr: usize) {
+    #[cfg(debug_assertions)]
+    {
+        #[cfg(all(test, feature = "external-gc"))]
+        if UNKNOWN_MORTAL_ALLOWED.with(std::cell::Cell::get) {
+            return;
+        }
+        debug_assert!(
+            crate::gc::image_cells::is_image_cell(addr)
+                || crate::symbol::is_permanent_symbol_space(addr),
+            "host declined a mortal address (neither an image cell nor a permanent symbol): {addr:#x}"
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = addr;
+}
+
+/// [`try_read_tracked_gc_header`] with the refusal kept apart from absence.
+/// Only the host post-trace installs a liveness query, so only a collector-time
+/// caller (a dead-owner prune) can see [`TrackedProbe::Unknown`]; mutator code
+/// keeps the two-way probe.
+///
+/// # Safety
+/// As [`try_read_tracked_gc_header`].
+#[cold]
+pub(crate) unsafe fn probe_tracked_gc_header(addr: usize) -> TrackedProbe {
+    #[cfg(feature = "external-gc")]
+    if matches!(
+        crate::gc::host_classify(addr),
+        Some(crate::gc::HostClass::Unattributed)
+    ) {
+        #[cfg(test)]
+        if UNKNOWN_READS_DEAD_SABOTAGE.with(std::cell::Cell::get) {
+            return TrackedProbe::Dead;
+        }
+        return TrackedProbe::Unknown;
+    }
+    match try_read_tracked_gc_header(addr) {
+        Some(header) => TrackedProbe::Live(header),
+        None => TrackedProbe::Dead,
+    }
+}
+
 /// [`try_read_tracked_gc_header`] for a caller that only accepts one type id:
 /// the type admission is `obj_type == kind` instead of the generic known-type
 /// test, with the same allocator proof and size/arena checks. `kind` must be a
@@ -641,9 +720,11 @@ mod tests {
     fn band_layout_is_contiguous_and_contained() {
         assert!(COMMON_HANDLE_BAND_END <= FETCH_HANDLE_BAND_START);
         assert!(FETCH_HANDLE_BAND_START < FETCH_HANDLE_BAND_END);
-        assert!(FETCH_HANDLE_BAND_END <= PROXY_ID_BAND_START);
-        assert!(PROXY_ID_BAND_START < PROXY_ID_BAND_END);
-        assert!(PROXY_ID_BAND_END <= STREAM_ID_BAND_START);
+        assert!(FETCH_HANDLE_BAND_END <= UI_WINDOW_ID_BAND_START);
+        assert!(UI_WINDOW_ID_BAND_START < UI_WINDOW_ID_BAND_END);
+        assert!(UI_WINDOW_ID_BAND_END <= UI_STATE_ID_BAND_START);
+        assert!(UI_STATE_ID_BAND_START < UI_STATE_ID_BAND_END);
+        assert!(UI_STATE_ID_BAND_END <= STREAM_ID_BAND_START);
         assert!(STREAM_ID_BAND_END <= HANDLE_BAND_MAX);
     }
 
@@ -814,7 +895,7 @@ mod tests {
         for (start, end) in [
             (1, COMMON_HANDLE_BAND_END),
             (FETCH_HANDLE_BAND_START, FETCH_HANDLE_BAND_END),
-            (PROXY_ID_BAND_START, PROXY_ID_BAND_END),
+            (UI_STATE_ID_BAND_START, UI_STATE_ID_BAND_END),
             (STREAM_ID_BAND_START, STREAM_ID_BAND_END),
         ] {
             ids.extend([start, start + 8, ((start + end) / 2) & !7, end - 8, end - 1]);
@@ -850,7 +931,7 @@ mod tests {
     fn stream_id_band_is_the_top_of_the_handle_band() {
         assert!(is_stream_id_band(STREAM_ID_BAND_START));
         assert!(is_stream_id_band(HANDLE_BAND_MAX - 1));
-        assert!(!is_stream_id_band(PROXY_ID_BAND_END - 1));
+        assert!(!is_stream_id_band(UI_STATE_ID_BAND_END - 1));
         assert!(is_handle_band(STREAM_ID_BAND_START));
         assert!(is_small_handle(STREAM_ID_BAND_START));
         assert!(!is_proxy_cell(STREAM_ID_BAND_START));

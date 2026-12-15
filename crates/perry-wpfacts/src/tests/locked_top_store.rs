@@ -102,11 +102,25 @@ fn an_admitted_store_into_top_keeps_the_read_open() {
     // A program prototype that reached unknown code takes the add.
     let pf = facts(&program(
         "Object.prototype",
-        "class K { a = 1; } (globalThis as any).K = K; u.isY = 1;",
+        "class K { a = 1; } (globalThis as any).KP = K.prototype; u.isY = 1;",
         "const k: any = new K(); console.log(k.isY, k.a);",
     ));
     let v = sites(&pf, "isY", false);
     assert!(open(&v), "program proto {v:?}\n{}", pf.dump_text());
+    // Only the class object reached it: `u.isY = 1` is then a static of K,
+    // a key of the class object, which no instance's chain holds
+    // (R-STATICNAME): the instance read stays closed.
+    let pf = facts(&program(
+        "Object.prototype",
+        "class K { a = 1; } (globalThis as any).K = K; u.isY = 1;",
+        "const k: any = new K(); console.log(k.isY, k.a);",
+    ));
+    let k = pf
+        .templates
+        .iter()
+        .find(|t| t.display.ends_with(":K"))
+        .expect("K");
+    assert!(k.fixed_layout, "class object store\n{}", pf.dump_text());
     // The key comes from the command line: unknown code may name any key.
     let pf = facts(&program(
         "Object.prototype",

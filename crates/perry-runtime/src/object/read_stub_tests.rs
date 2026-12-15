@@ -73,7 +73,7 @@ const REFUSALS: [Refusal; 5] = [
     },
 ];
 
-/// The issue's first gap: the prime used to install an entry for a receiver
+/// The issue's first gap: the prime must not install an entry for a receiver
 /// carrying `GC_FLAG_FORWARDED`, which the probe would never serve.
 #[test]
 fn prime_refuses_a_forwarded_receiver() {

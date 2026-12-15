@@ -212,7 +212,14 @@ export interface StyleProps {
     /** Text decoration. Maps to `textSetDecoration`. */
     textDecoration?: "none" | "underline" | "strikethrough";
 
-    /** Linear gradient. Maps to `widgetSetBackgroundGradient`. */
+    /**
+     * Linear gradient. Maps to `widgetSetBackgroundGradient`. `angle` is a CSS angle in
+     * degrees: 0 runs bottom to top, 90 left to right, 180 top to bottom, 270 right to
+     * left; any finite angle is valid and a non-finite one runs top to bottom. The web
+     * draws the exact angle; other targets draw the nearest of those four directions,
+     * and a diagonal (45, 135, 225, 315) takes the next one clockwise. `--target web-legacy`
+     * still reads the value as a 0/1 direction.
+     */
     gradient?: {
         angle: number;
         stops: Array<string | PerryColor>;
@@ -671,10 +678,10 @@ export function TabBar(onChange: (index: number) => void): Widget;
 export function Window(title: string, width: number, height: number): Window;
 
 /**
- * Virtualized vertical list. `render(index)` is invoked lazily — on macOS,
- * backed by NSTableView, so only rows currently within the visible rect are
- * realized. Use this for lists of hundreds or thousands of items; for small
- * lists a plain `VStack` + `ForEach` is simpler.
+ * Virtualized vertical list. `render(index)` is invoked lazily — on macOS
+ * (NSTableView), iOS, tvOS and visionOS (UITableView), Android (ListView)
+ * and the web only for the rows within the visible rect. Use this for lists of
+ * hundreds or thousands of items; for small lists a plain `VStack` + `ForEach` is simpler.
  *
  * Row height defaults to 44pt (uniform). Override with `lazyvstackSetRowHeight`.
  * Call `lazyvstackUpdate(handle, newCount)` when the underlying data changes.
@@ -698,8 +705,8 @@ export function ImageSymbol(name: string): Widget;
  * queue and applied on the main thread once the response arrives.
  * Failed requests leave the widget empty (no crash).
  *
- * Real on macOS (NSImageView) + iOS (UIImageView). Other UI platforms
- * register an empty image placeholder so layout still works.
+ * Real on macOS (NSImageView) and on iOS, tvOS and visionOS (UIImageView).
+ * Other UI platforms register an empty image placeholder so layout still works.
  *
  * `alt`, when provided, is used as the accessibility label.
  *
@@ -965,11 +972,12 @@ export function widgetSetHidden(widget: Widget, hidden: number): void;
 export function widgetMatchParentWidth(widget: Widget): void;
 export function widgetMatchParentHeight(widget: Widget): void;
 export function widgetSetBackgroundColor(widget: Widget, r: number, g: number, b: number, a: number): void;
+/** `direction` below 0.5 runs the gradient top to bottom, otherwise left to right. */
 export function widgetSetBackgroundGradient(
     widget: Widget,
     r1: number, g1: number, b1: number, a1: number,
     r2: number, g2: number, b2: number, a2: number,
-    angle: number,
+    direction: number,
 ): void;
 export function widgetSetOpacity(widget: Widget, opacity: number): void;
 export function widgetSetEnabled(widget: Widget, enabled: number): void;
@@ -981,6 +989,27 @@ export function widgetSetTooltip(widget: Widget, text: string): void;
  * value, so name a field with `Label` there. No-op on Windows and HarmonyOS.
  */
 export function widgetSetAccessibilityLabel(widget: Widget, text: string): void;
+/**
+ * The role a screen reader reports for `widget`: `"button"`, `"link"`, `"image"`, `"text"`,
+ * `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`. Any other
+ * string is ignored, as is `"text"` on web. UIKit has no trait for `"textfield"` or `"slider"`,
+ * which do nothing there, and reports `"radio"` as a button; Android reports `"link"` as a
+ * button. macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere.
+ */
+export function widgetSetAccessibilityRole(widget: Widget, role: string): void;
+/** The value a screen reader reads for `widget`, such as "3 of 5". macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+export function widgetSetAccessibilityValue(widget: Widget, text: string): void;
+/** The hint a screen reader reads after the name, such as "Opens the page". macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+export function widgetSetAccessibilityHint(widget: Widget, text: string): void;
+/**
+ * `1` hides `widget` from screen readers while it stays on screen; `0` shows it again.
+ * macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere.
+ */
+export function widgetSetAccessibilityHidden(widget: Widget, hidden: number): void;
+/** The identifier UI automation finds `widget` by (web `data-testid`). macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+export function widgetSetAccessibilityIdentifier(widget: Widget, id: string): void;
+/** Have the screen reader speak `text` without moving focus. Android drops one made before the app is on screen. macOS, iOS, tvOS, visionOS, Android and `--target web-runtime` only; a no-op elsewhere. */
+export function accessibilityAnnounce(text: string): void;
 /**
  * A caption for a form field. Web: a `<label for>` bound to `field` (or to the first
  * input, textarea or select inside it), so tapping the caption focuses the field and a
@@ -1321,6 +1350,8 @@ export function scrollViewSetChild(scrollView: Widget, child: Widget): void;
 // but the type stub only exposes the modern 2-arg `(x, y)` shape — old
 // code calling `scrollviewSetOffset(sv, 100)` will need to migrate to
 // `scrollviewSetOffset(sv, 0, 100)` or `scrollViewScrollTo(sv, 0, 100)`.
+// `SetOffset` and `ScrollTo` scroll to `y`, the offset `scrollviewGetOffset` returns. `x` applies on
+// iOS only: a `ScrollView` scrolls vertically everywhere else.
 export function scrollviewGetOffset(scrollView: Widget): number;
 export function scrollViewGetOffset(scrollView: Widget): number;
 export function scrollviewSetOffset(scrollView: Widget, x: number, y: number): void;
@@ -1353,8 +1384,8 @@ export function scrollViewEndRefreshing(scrollView: Widget): void;
  * after the user scrolls back up past the threshold so the callback
  * can fire repeatedly across pagination loads.
  *
- * Real on macOS (NSScrollView clip-view bounds observer) + iOS
- * (UIScrollViewDelegate.scrollViewDidScroll). No-op on platforms where
+ * Real on macOS (NSScrollView clip-view bounds observer) and on iOS, tvOS and
+ * visionOS (UIScrollViewDelegate.scrollViewDidScroll). No-op on platforms where
  * `setRefreshControl` is also no-op.
  */
 export function scrollviewSetScrollEndCallback(scrollView: Widget, onScrollEnd: () => void, thresholdPx: number): void;
@@ -1363,7 +1394,7 @@ export function scrollViewSetScrollEndCallback(scrollView: Widget, onScrollEnd: 
 /**
  * Issue #553 — pull-to-refresh on LazyVStack (parallel to ScrollView).
  *
- * Real on iOS (UIRefreshControl on the inner UITableView). No-op on
+ * Real on iOS and visionOS (UIRefreshControl on the UITableView). No-op on
  * macOS — AppKit has no native pull-to-refresh idiom; desktop apps
  * should add an explicit "Refresh" button. Stubs on other platforms.
  */
@@ -1447,7 +1478,7 @@ export function bottomNavSetUnselectedTintColor(
  * fetched on a background queue and applied on the main thread. Local
  * paths load synchronously.
  *
- * Real on macOS (horizontal-paging NSScrollView) + iOS (paging
+ * Real on macOS (horizontal-paging NSScrollView), iOS and visionOS (paging
  * UIScrollView). Stubs on other platforms.
  */
 export function ImageGallery(onIndexChange: (index: number) => void): Widget;

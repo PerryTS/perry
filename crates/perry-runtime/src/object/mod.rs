@@ -59,6 +59,9 @@ pub(crate) mod alloc_plain;
 mod assign;
 mod spread;
 pub use spread::js_object_spread_fresh;
+pub(crate) use spread::{plain_data_entry, plain_data_len};
+#[cfg(test)]
+mod plain_data_tests;
 #[cfg(test)]
 mod pointer_shaped_number_tests;
 #[cfg(test)]
@@ -93,7 +96,7 @@ mod arguments_forward_tests;
 #[cfg(test)]
 mod arguments_latch_tests;
 mod array_object_ops;
-mod assert;
+pub(crate) mod assert;
 mod bigint_dispatch;
 mod buffer_dispatch;
 mod class_accessor_guard;
@@ -190,6 +193,7 @@ pub(crate) mod owned_state_bag;
 pub(crate) mod prop_plan;
 pub(crate) mod proto_validity;
 pub(crate) mod shape_store;
+pub(crate) mod ui_state_handle;
 pub(crate) use global_this::{
     default_prepare_stack_trace_func_ptr, is_array_prototype_method_value,
     scan_error_constructor_root_mut, ERROR_CONSTRUCTOR_PTR,
@@ -242,7 +246,7 @@ mod deferred_namespace_tests;
 mod namespace_create;
 pub(crate) mod native_call_method;
 pub(crate) mod native_get;
-// `pub(crate)` since #340/#341: a family that owns its prototypes outside this
+// `pub(crate)` (#340/#341): a family that owns its prototypes outside this
 // module (`timer.rs`) installs their method names and `.length` through here.
 pub(crate) mod native_method_install;
 pub(crate) mod native_module;
@@ -290,6 +294,7 @@ mod own_override_array_site_tests;
 mod own_override_builtin_install_tests;
 #[cfg(test)]
 mod own_override_push_tests;
+mod server_async_dispose;
 pub(crate) use object_ops::{
     ensure_key_in_keys_array, install_builtin_accessor, install_builtin_getter,
     install_own_builtin_accessor,
@@ -741,8 +746,7 @@ pub fn global_this_root_slot_for_test() -> i64 {
 
 /// #6759 Phase A: object field-storage side tables and the shape/transition
 /// caches, grouped as the `object_hot` field of
-/// [`crate::state::RuntimeState`]. Previously five separate
-/// `thread_local!`s; reach them via `crate::state::state().object_hot`
+/// [`crate::state::RuntimeState`]; reach them via `crate::state::state().object_hot`
 /// (one TLS fetch for the whole group).
 pub(crate) struct ObjectHotTables {
     /// Direct-mapped inline shape cache. Empty entries have shape_id == 0
@@ -985,9 +989,14 @@ fn shape_cache_insert(
         unsafe {
             let gc_header = (keys_array as *const u8).sub(crate::gc::GC_HEADER_SIZE)
                 as *mut crate::gc::GcHeader;
-            #[cfg(perry_gc_instruments)]
-            crate::arena::alloc_life::shape_shared(gc_header);
-            (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+            // Store only a clear bit: an image key list carries the flag from
+            // the image (KEY_LIST_FLAGS), and an image header is never written
+            // at run time (workers read it concurrently).
+            if (*gc_header).gc_flags & crate::gc::GC_FLAG_SHAPE_SHARED == 0 {
+                #[cfg(perry_gc_instruments)]
+                crate::arena::alloc_life::shape_shared(gc_header);
+                (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+            }
         }
     }
     // #6804: bind the runtime ShapeId once at insert (one probe per shape
@@ -1254,8 +1263,7 @@ fn key_content_hash_impl(key: *const crate::StringHeader) -> u64 {
 #[inline]
 fn transition_key_id(key: *const crate::StringHeader) -> (u64, u32) {
     // A null key is part of the insert contract (`transition_edge_places_key`
-    // rejects one on lookup); it takes the pointer namespace as id 0, exactly
-    // as the pre-#9287 `key_ptr = key as usize` did.
+    // rejects one on lookup); it takes the pointer namespace as id 0.
     if key.is_null() {
         return (0, 0);
     }
@@ -1581,9 +1589,13 @@ unsafe fn transition_cache_stamp_shape_shared(next_keys: usize) -> bool {
     if crate::gc_type_is_not_array!((*gc_header).obj_type) {
         return false;
     }
-    #[cfg(perry_gc_instruments)]
-    crate::arena::alloc_life::shape_shared(gc_header);
-    (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+    // Store only a clear bit: an image key list already carries it, and an
+    // image header is never written at run time.
+    if (*gc_header).gc_flags & crate::gc::GC_FLAG_SHAPE_SHARED == 0 {
+        #[cfg(perry_gc_instruments)]
+        crate::arena::alloc_life::shape_shared(gc_header);
+        (*gc_header).gc_flags |= crate::gc::GC_FLAG_SHAPE_SHARED;
+    }
     true
 }
 
@@ -1731,11 +1743,6 @@ fn transition_cache_insert(
     // target. Large one-off dictionaries stay lazy to avoid prefix copies.
 }
 
-pub fn scan_object_cache_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_object_cache_roots_mut(&mut visitor);
-}
-
 pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     // Object-owned weak layout caches: rewrite moves without retaining keys.
     for slot in [
@@ -1864,12 +1871,10 @@ pub(crate) use crate::value::addr_class::is_valid_obj_ptr;
 ///
 /// # #8047: all derivable words are gone
 ///
-/// The header used to open with `object_type: u32` (an ABI mirror of
-/// `error::ErrorHeader`'s first word) and carry `field_count: u32` (the live
-/// inline-slot bound). Both were derivable and neither alone saved a byte — the
-/// struct re-padded — so they went together: 32 bytes to 24, and a two-slot
-/// object from 56 to 48. #8047 then removed the derived `keys_array` mirror,
-/// taking the header to 16 bytes and a two-slot object to 40. The kind comes
+/// The header carries no `object_type: u32` (an ABI mirror of `error::ErrorHeader`'s first
+/// word), no `field_count: u32` (the live inline-slot bound) and no derived `keys_array`
+/// mirror. All are derivable, and neither of the first two alone would save a byte (the
+/// struct re-pads), so the header is 16 bytes and a two-slot object 40. The kind comes
 /// from `GcHeader.obj_type` plus
 /// [`shapes::ShapeObjectKind`] ([`object_is_regular`],
 /// [`crate::error::ptr_is_native_error`]); the bound from
@@ -2021,10 +2026,8 @@ unsafe fn set_object_keys(obj: *mut ObjectHeader, keys: ObjectKeys) {
 }
 
 /// `set_object_keys_array` for a receiver whose live inline-slot bound is not
-/// yet published — i.e. the allocators, which used to write
-/// `(*ptr).field_count` before installing the keys edge (#8113). Passing the
-/// birth count here keeps the published descriptor identical to the pre-#8113
-/// one; deriving it from the (absent) predecessor instead would mint a
+/// yet published — i.e. the allocators (#8113). Pass the birth count here: deriving it from
+/// the (absent) predecessor instead would mint a
 /// spurious `live = 0` intermediate for every allocation.
 #[inline]
 #[cfg_attr(feature = "shape-mint-diag", track_caller)]
@@ -2070,9 +2073,8 @@ unsafe fn set_object_keys_with_live_rep(
     // versioned inside the publication helper; an immutable old descriptor is
     // never silently changed in place.
     //
-    // #8113 MINT-THEN-STAMP — this used to CLEAR the stamp here and re-mint
-    // after the header store. That is no longer legal: the descriptor is the
-    // only record of the live inline-slot bound, so an unstamped window is a
+    // #8113 MINT-THEN-STAMP — never CLEAR the stamp and re-mint after the header store: the
+    // descriptor is the only record of the live inline-slot bound, so an unstamped window is a
     // window in which the collector traces ZERO payload slots, and the window
     // contains both a write barrier and a `HashMap` insert. Instead the
     // successor descriptor for the NEW edge is published FIRST (the predecessor
@@ -2094,10 +2096,10 @@ unsafe fn set_object_keys_with_live_rep(
     // ordered-keys/live-slot descriptor. Same-pointer appends are versioned
     // inside the helper.
     // An old receiver is invisible to an ordinary minor root walk (#8256).
-    // #9200: the arming that used to live here moved into the stamp funnel
-    // (`shapes::stamp_object_shape_id_with_carrier_note`), which
-    // `publish_object_shape_from` and every other post-birth publish now
-    // route through — this call site no longer needs to remember the note.
+    // #9200: arming happens in the stamp funnel
+    // (`shapes::stamp_object_shape_id_with_carrier_note`), which `publish_object_shape_from`
+    // and every other post-birth publish route through, so this call site need not remember
+    // the note.
     shapes::publish_object_shape_from_rep(obj, predecessor, keys, live_inline_slot_count, rep);
     // A receiver whose key list grows unique to it stops minting layouts:
     // its overflow becomes the order authority and takes every later key.

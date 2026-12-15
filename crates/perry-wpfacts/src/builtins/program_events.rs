@@ -570,14 +570,15 @@ fn list_entries(m: &mut Model, list: NodeId) -> NodeId {
 /// with `this` = the emitter and the arguments; a list is copied and each
 /// entry called the same way. The unhandled `"error"` throw and the Boolean
 /// result are the summary's (`event_emitter_method`). The monitor read is
-/// of any key here (a superset of the registered symbol's).
+/// of any key here (a superset of the registered symbol's). Returns what
+/// the called listeners return.
 pub(super) fn program_events_emit(
     m: &mut Model,
     origin: Tok,
     call: CallId,
     listener_this: ThisArg,
     may_be_error: bool,
-) {
+) -> NodeId {
     let c = m.calls[call as usize].clone();
     let target = m.node_l("ee-target");
     m.add_tok(target, origin);
@@ -611,7 +612,8 @@ pub(super) fn program_events_emit(
     }
     let key = event_key(m, call);
     let (func, list) = handler_parts(m, events, key);
-    step_call(
+    let results = m.node_l("ee-emit-results");
+    let r = step_call(
         m,
         call,
         4,
@@ -620,8 +622,11 @@ pub(super) fn program_events_emit(
         args.clone(),
         c.spread.clone(),
     );
+    m.edge(r, results);
     let entries = list_entries(m, list);
-    step_call(m, call, 5, entries, listener_this, args, c.spread.clone());
+    let r = step_call(m, call, 5, entries, listener_this, args, c.spread.clone());
+    m.edge(r, results);
+    results
 }
 
 /// `listener.listener` of the callable values of `entries` that is neither
@@ -816,6 +821,70 @@ pub(super) fn program_events_remove(
     announce_removal(m, call, 8, list_recv, events, ty, listener);
 }
 
+/// Rule EE-REMOVE-ALL: node's `removeAllListeners(type)` on the program's
+/// map (runtime `emit_remove_listener_if_watched` per removed listener):
+/// with a defined `events.removeListener`, each listener of `events[type]`
+/// (of every key without `type`, `key` = any) is announced as
+/// `removeListener` does: `target.emit("removeListener", type,
+/// listener.listener ?? listener)`. The runtime calls the `removeListener`
+/// listeners from this call, synchronously (R-HELD: no declaration names
+/// that call; the model makes it here).
+pub(super) fn program_events_remove_all(
+    m: &mut Model,
+    target: NodeId,
+    call: CallId,
+    key: Key,
+    ty: NodeId,
+) {
+    let (_, events) = events_of(m, target);
+    let (func, list) = handler_parts(m, events, key);
+    let entries = list_entries(m, list);
+    let all = m.node_l("ee-remove-all-entry");
+    m.edge(func, all);
+    m.edge(entries, all);
+    let announced = m.node_l("ee-remove-all-announced");
+    unwrapped(m, all, announced);
+    m.edge(all, announced);
+    announce_removal(m, call, 9, target, events, ty, announced);
+}
+
+/// Rule EE-CAPTURE: an emitter with `captureRejections` (node's
+/// `addCatch`; runtime event_emitter capture path) emits `error` on itself
+/// with the rejection reason of a promise a listener returned:
+/// `target.emit("error", reason)` from the event loop. No declaration names
+/// that call (R-HELD); the model makes it at the `emit` whose listener
+/// returned the promise, or calls its `Symbol.for("nodejs.rejection")`
+/// method. Every emitter is taken to capture, but the `error`
+/// emit exists only once some listener result holds a rejection reason
+/// (undefined included): an emitter whose listeners return no promise that
+/// can reject gets no call, so the superset costs no facts there.
+pub(super) fn capture_rejections(m: &mut Model, call: CallId, target: NodeId, results: NodeId) {
+    let reason = m.node_l("ee-capture-reason");
+    let ra = crate::builtins::promise_reason_atom(m);
+    m.cons(
+        results,
+        Cons::Load {
+            key: Key::Named(ra),
+            dst: reason,
+            region: m.thrown,
+        },
+    );
+    let recv = m.node_l("ee-capture-target");
+    for test in [guard::UNDEF, guard::NOT_UNDEF] {
+        m.cons(reason, Cons::Guard { test, from: target, dst: recv });
+    }
+    let meta = str_node(m, "error");
+    let emit = named(m, "emit");
+    step_mcall_named(m, call, 10, recv, emit, vec![meta, reason], Vec::new(), Some("error"));
+    // With a function under `Symbol.for("nodejs.rejection")` node calls it
+    // instead: `ee[kRejection](reason, type, ...args)` (both, a superset).
+    let c = m.calls[call as usize].clone();
+    let rejection = named(m, &format!("{}nodejs.rejection", crate::model::SF_PREFIX));
+    let mut args = vec![reason, event_arg(m, call)];
+    args.extend(c.args_from(1).iter().copied());
+    step_mcall(m, call, 11, recv, rejection, args, c.spread.clone());
+}
+
 /// Rule EE-ONCE: node's `_onceWrap(target, type, listener)` (perry-runtime
 /// `once_wrap`): a function value of its own per registration site, whose
 /// own `listener` is the original (`length` 0, `name` "wrapper"; PERRY vs
@@ -834,6 +903,7 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
                 ty: m.node_l("once-type"),
                 listener: m.node_l("once-listener"),
                 key,
+                removal: None,
             };
             m.once_wraps.push(parts);
             m.once_wrap_index.insert(site, i);
@@ -842,6 +912,9 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
     };
     if m.once_wraps[i as usize].key != key {
         m.once_wraps[i as usize].key = Key::Any(0);
+        if m.once_wraps[i as usize].removal.is_some() {
+            once_removal(m, i);
+        }
     }
     let OnceWrap {
         target,
@@ -874,26 +947,68 @@ pub(super) fn once_wrapper(m: &mut Model, origin: Tok, call: CallId) -> NodeId {
     n
 }
 
-/// A call of once wrapper `i` (runtime `ns_once_wrapper`): unless it fired,
+/// Once wrapper `i`'s removal of itself (runtime `ns_once_wrapper`):
 /// `target.removeListener(type, wrapper)` (the target's own method; with
 /// none callable, the runtime's removal, `program_events_remove`, which
-/// runs here in either case: a superset), then `listener` with `this` =
-/// the target and the call's arguments; the result is the listener's, or
-/// `undefined` (fired, or no callable listener).
-pub(crate) fn once_wrapper_call(m: &mut Model, call: CallId, i: u32) {
-    let c = m.calls[call as usize].clone();
+/// runs here in either case: a superset). Every operand is a part of the
+/// wrapper, so the steps run for one call per wrapper: a removal announces
+/// `removeListener`, whose listeners may be once wrappers again, and steps
+/// per caller multiply without end. The call has no program site
+/// (`Model::origin_of`): it is in no one caller's body. Returns the node of
+/// what the removal throws.
+fn once_removal(m: &mut Model, i: u32) -> NodeId {
     let OnceWrap {
         target,
         ty,
-        listener,
         key,
+        removal,
+        ..
     } = m.once_wraps[i as usize].clone();
+    let call = match removal {
+        Some((call, done)) if done == key => return m.calls[call as usize].region,
+        Some((call, _)) => call,
+        None => {
+            let call = m.calls.len() as CallId;
+            let ret = m.node_l("once-removal-ret");
+            let region = m.node_l("once-removal-raise");
+            m.calls.push(CallSite {
+                ordered_spreads: Vec::new(),
+                first_arg_fixed: false,
+                spread_pos: None,
+                this: ThisArg::Undef,
+                args: Vec::new(),
+                spread: Vec::new(),
+                ret,
+                site: call,
+                region,
+                fwd_of: None,
+                top_recv: false,
+            });
+            call
+        }
+    };
+    // Before the steps: they may call this wrapper again.
+    m.once_wraps[i as usize].removal = Some((call, key));
     let w = m.tok(TokKind::BuiltinFn(Native::OnceWrapper(i)));
     let wn = m.node_l("once-wrapper");
     m.add_tok(wn, w);
     let rl = named(m, "removeListener");
     step_mcall(m, call, 1, target, rl, vec![ty, wn], Vec::new());
     program_events_remove(m, target, call, key, ty, wn);
+    m.calls[call as usize].region
+}
+
+/// A call of once wrapper `i` (runtime `ns_once_wrapper`): unless it fired,
+/// its removal (`once_removal`), then `listener` with `this` = the target
+/// and the call's arguments; the result is the listener's, or `undefined`
+/// (fired, or no callable listener).
+pub(crate) fn once_wrapper_call(m: &mut Model, call: CallId, i: u32) {
+    let c = m.calls[call as usize].clone();
+    let raised = once_removal(m, i);
+    m.edge(raised, c.region);
+    let OnceWrap {
+        target, listener, ..
+    } = m.once_wraps[i as usize].clone();
     let r = step_call(
         m,
         call,

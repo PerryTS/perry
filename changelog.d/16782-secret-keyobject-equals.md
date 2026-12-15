@@ -1,0 +1,1 @@
+fix(runtime): a secret `KeyObject`'s `equals` compares it with another KeyObject again instead of throwing `ERR_INVALID_ARG_TYPE` for another secret key (#16342). It returns `false` for a key of another type and throws `ERR_INVALID_ARG_TYPE` naming `otherKeyObject` for a non-KeyObject argument, as Node does.

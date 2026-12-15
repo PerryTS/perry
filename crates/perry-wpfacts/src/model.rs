@@ -115,6 +115,9 @@ pub struct OnceWrap {
     pub ty: NodeId,
     pub listener: NodeId,
     pub key: Key,
+    /// The call that removes the wrapper, and the key it removes it under
+    /// (`builtins::once_removal`).
+    pub removal: Option<(CallId, Key)>,
 }
 
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
@@ -298,6 +301,15 @@ pub enum ProtoOwn {
 }
 
 impl ProtoOwn {
+    /// Its key on `Object.prototype` (the inverse of `of_name`).
+    pub fn key(self) -> &'static str {
+        match self {
+            ProtoOwn::HasOwnProperty => "hasOwnProperty",
+            ProtoOwn::PropertyIsEnumerable => "propertyIsEnumerable",
+            ProtoOwn::IsPrototypeOf => "isPrototypeOf",
+        }
+    }
+
     pub fn of_name(name: &str) -> Option<ProtoOwn> {
         Some(match name {
             "hasOwnProperty" => ProtoOwn::HasOwnProperty,
@@ -2365,7 +2377,9 @@ pub struct Model {
     /// R9BIRTH3 rule M: per class, the methods its constructor's followed
     /// `this.m()` calls name (`CtorPhase::m_calls`), checked against the
     /// solved prototypes (`derive::rule_m_problem`).
-    pub rule_m: FxHashMap<TmplId, Vec<Atom>>,
+    /// RULEM1: with the class on the chain that declares the method
+    /// (`None`: not resolved: a problem).
+    pub rule_m: FxHashMap<TmplId, Vec<(Atom, Option<TmplId>)>>,
     /// R9STORE3 rule S (`CtorPhase::s_calls`): per class, the keys whose
     /// construction-phase store its constructor followed into a setter, with
     /// the class that declares that setter (`None`: not resolved: a problem);
@@ -2590,12 +2604,22 @@ pub struct Model {
     /// its index slots, and a read under a canonical index name reads the
     /// object's elements (`field_any`), not its slot.
     pub litpos_off: bool,
+    /// Rule R-SYM-DEFINE off (`PERRY_FACTS_SYMDEF=0`, or
+    /// `PERRY_FACTS_SABOTAGE=symdef`): a define whose key holds Symbols of
+    /// known identity takes the any-Symbol path again (a function receiver
+    /// the any-key path), and a well-known Symbol key records an own
+    /// computed key that may be `"__proto__"`.
+    pub symdef_off: bool,
     /// Negative control (`PERRY_FACTS_OBS_BIRTH=0`, or
     /// `PERRY_FACTS_SABOTAGE=obsbirth`, also under `sharedalone`): rule
     /// R-OBS-BIRTH off, the shared
     /// node of a birth slot holds the template token alone, so a read in a
     /// closure's shared body sees the literal's birth state (unsound).
     pub obsbirth_off: bool,
+    /// `PERRY_FACTS_SABOTAGE=obsall`, also under `obsbirth` and `sharedalone`): rule
+    /// R-OBS-SUPERSET off, a shared node observes only the instance values
+    /// of its read rules, call results and births (unsound).
+    pub obsall_off: bool,
     /// R-LAZY-DST: the one program-wide constant source that holds no
     /// value (`Model::no_value`), made at first use.
     pub no_value: Option<NodeId>,
@@ -2865,7 +2889,7 @@ pub struct Model {
     pub has_instance_arg: crate::pts::FxHashMap<Tok, NodeId>,
     pub construct_done: crate::pts::FxHashSet<(CallId, Tok)>,
     /// Rule PXNEWT: the object `Reflect.construct( T, args, P )` with a Proxy
-    /// new target P makes, per (call, Proxy, T) (`proxy_nt_inst`).
+    /// new target P makes, per (birth context, Proxy, T) (`proxy_nt_inst`).
     pub proxy_nt_inst: crate::pts::FxHashMap<(CallId, u32, Tok), Tok>,
     /// Rule PXNEWT: those objects. Their prototype is what
     /// Get(P, "prototype") returns alone (10.1.14), so `proto_node` seeds
@@ -3875,6 +3899,15 @@ pub struct Model {
     /// The records the runtime's `link_parent` (`module_require.rs`) links
     /// to the requiring module's record (`builtins::cjs_linked`).
     pub cjs_linked: Option<NodeId>,
+    /// What every computed `require` reads of the loader state, once per
+    /// model (`modules.rs` `cjs_cached`): the program's `require.cache`
+    /// under any key, those records' `exports`, the `require.extensions`
+    /// handlers.
+    pub cjs_cached: Option<(NodeId, NodeId, NodeId)>,
+    /// The record the runtime's `cache_exports` makes for a value a
+    /// computed require loads (`modules.rs` `fresh_cache_record`, rule
+    /// CJS-FRESH-ONE): one allocation site, one token.
+    pub cjs_fresh: Option<Tok>,
     /// The realm's `navigator` object (namespace `navigator`, its
     /// [[Prototype]] `Navigator.prototype`), born once per model: what
     /// Node's `get navigator` on the global object returns.

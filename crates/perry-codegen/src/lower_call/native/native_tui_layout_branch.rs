@@ -360,8 +360,7 @@
             } else {
                 // Non-literal children (e.g. `Box(messages.map(m => Text(m)))`)
                 // — lower to a runtime array pointer + delegate iteration
-                // to `js_perry_tui_box_add_children_array`. Pre-#679-follow-up
-                // this branch dropped the result and the Box ended up empty.
+                // to `js_perry_tui_box_add_children_array`.
                 let children_box = lower_expr(ctx, children_expr)?;
                 let blk = ctx.block();
                 let children_handle = unbox_to_i64(blk, &children_box);

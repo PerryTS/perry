@@ -63,20 +63,12 @@ pub(super) fn try_imported_array_methods(
         if let ast::Expr::Member(member) = expr.as_ref() {
             if let ast::MemberProp::Ident(method_ident) = &member.prop {
                 let method_name = method_ident.sym.as_ref();
-                // NOTE (#6718, superseded by #7154/#7191): spread method calls
-                // on an IMPORTED array (`CHAIN_NAMES.map(...[fn])`,
-                // `CHAIN_NAMES.slice(...[1,3])`) used to reach the folds below
-                // deliberately, because the generic `Expr::CallSpread` tail's
-                // member-callee arm skips `ExternFuncRef` receivers (they may be
-                // imported *functions*). That was never a working path — the
-                // spread argument list arrives as one array in the builtin's
-                // first slot, so `slice(...[1,3])` returned the whole array and
-                // `includes(...[20])` returned `false`, both silently wrong, and
-                // `map(...[fn])` threw. Measured 4/4 wrong before this change and
-                // 4/4 wrong after; the real fix is to let the `CallSpread` tail
-                // dispatch on an `ExternFuncRef` receiver, tracked in #7191.
-                // The #6718 repro covers inline literals + local receivers +
-                // queueMicrotask, not imported receivers.
+                // Spread method calls on an IMPORTED array (`CHAIN_NAMES.map(...[fn])`,
+                // `CHAIN_NAMES.slice(...[1,3])`) cannot use the folds below: the spread argument list
+                // arrives as one array in the builtin's first slot, so `slice(...[1,3])` returns the
+                // whole array, `includes(...[20])` returns `false` and `map(...[fn])` throws. The generic
+                // `Expr::CallSpread` tail dispatches them: it admits the `ExternFuncRef` receivers
+                // listed in `ctx.imported_vars` (#7191).
                 if let ast::Expr::Ident(arr_ident) = member.obj.as_ref() {
                     let arr_name = arr_ident.sym.to_string();
                     // A module namespace import (`import * as NS from "..."`) is

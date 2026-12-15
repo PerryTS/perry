@@ -16,9 +16,7 @@ const MIN_PATTERN_BYTES: usize = 4096;
 /// Byte-sum cap on the all-parents Aho-Corasick intern. Nested function
 /// source on a real bundle is *unique strings* whose lengths still sum to
 /// the duplicated total (tsc: ~24 MB of overlapping slices of a ~6 MB
-/// module). Exceeding this used to disable intern entirely (`plan` returned
-/// one blob per function), which is how #10574 measured 24.3 MB of
-/// `__cstring`. Over-budget modules now still share into the longest parent.
+/// module). Past this cap a module still shares into the longest parent.
 const MAX_PATTERN_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MATCHES: usize = 1_000_000;
 

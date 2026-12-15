@@ -1,0 +1,1 @@
+Every target's object code is now assembled by Perry's bundled LLVM instead of a host `clang`, as Windows targets already were. Compiles start two fewer processes per module, and a normal compile no longer needs clang installed; `perry doctor` reports a missing one as a warning. Windows `--embed` and `PERRY_LLVM_INPROCESS=0` still use a host clang.

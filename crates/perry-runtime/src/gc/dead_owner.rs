@@ -15,20 +15,18 @@
 //! allocated at the recycled address inherited the dead owner's entries (the
 //! ABA hazard behind e.g. "read-only property" errors on fresh objects).
 //!
-//! ★ #8174 — WHY THE LIST IS A REGISTRY NOW. For a table that is REKEYED
+//! ★ #8174 — WHY THE LIST IS A REGISTRY. For a table that is REKEYED
 //! rather than re-derived (its key slot is rewritten in place by
 //! `RuntimeRootVisitor::visit_metadata_*`), a missing prune is not a leak. The
 //! arena recycles the dead key's address, the recycled bytes are read as a
 //! `GcHeader`, and a coincidental `GC_FLAG_FORWARDED` byte makes the next
-//! cycle's rewrite pass follow a garbage forwarding pointer — #8040, which cost
-//! days to trace back from a `TypeError: value is not a function` in an
-//! unrelated function. #8168 wired up the one table that had been missed, and
-//! nothing was checking for the next one. [`DEAD_KEY_PRUNES`] below is the list
-//! `fan_out` iterates, and `scripts/gc_rekeyed_key_tables.py` reads it: every
+//! cycle's rewrite pass follow a garbage forwarding pointer (#8040: a `TypeError:
+//! value is not a function` in an unrelated function). [`DEAD_KEY_PRUNES`] below is
+//! the list `fan_out` iterates, and `scripts/gc_rekeyed_key_tables.py` reads it: every
 //! rekey site in the tree needs a written verdict in
 //! `scripts/gc_rekeyed_key_tables.json`, a `dead_owner:` verdict must name a
 //! prune that is actually in this array, and an exemption that matches nothing
-//! fails too. Adding a rekeyed table without a prune is now a build failure.
+//! fails too. Adding a rekeyed table without a prune is a build failure.
 //!
 //! Note the ORDER on the copying minor: the rewrite pass runs BEFORE this
 //! prune (`copying.rs` rewrites, then
@@ -38,7 +36,7 @@
 //! still.
 //!
 //! This module supplies the two deadness predicates and the fan-out passes,
-//! mirroring the Set registry liveness policy. Map storage is now owned by
+//! mirroring the Set registry liveness policy. Map storage is owned by
 //! its header and uses the ordinary type finalizer instead:
 //!
 //! * [`prune_dead_owner_side_tables_post_trace`] runs at sweep entry of the

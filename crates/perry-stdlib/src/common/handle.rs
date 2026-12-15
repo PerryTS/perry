@@ -33,14 +33,10 @@ const COMMON_HANDLE_ID_END: Handle =
 /// Common ids come from perry-ffi's SHARED numeric pool, under this registry's
 /// own domain — the same arrangement perry-ext-net uses for its sockets.
 ///
-/// This used to be a private `NativeRegistrationRegistry` over the same
-/// `[1, COMMON_HANDLE_BAND_END)` band, so it minted `1, 2, 3, …` independently
-/// of perry-ffi, which every `perry-ext-*` wrapper allocates from. The first
-/// bundled-events `EventEmitter` and the first ext-net socket were therefore
-/// BOTH handle 1, and every consumer that asks "is this id in my registry?"
-/// answered for the wrong object: `events.once(socket, 'connect')` found the
-/// emitter, parked its promise there, and never listened on the socket, so
-/// redis@6.1.0's `connect()` hung forever (#11196).
+/// A private counter over the same `[1, COMMON_HANDLE_BAND_END)` band would
+/// hand out ids that `perry-ext-*` wrappers also hold, and every consumer that
+/// asks "is this id in my registry?" would answer for the wrong object
+/// (`events.once(socket, …)` parking its promise on an emitter, #11196).
 pub(super) static REGISTRATIONS: Lazy<NativeRegistrationRegistry> =
     Lazy::new(perry_ffi::shared_handle_id_pool);
 static COMMON_DOMAIN: Lazy<NativeRegistryDomain> =
@@ -182,7 +178,7 @@ fn publish_payload<T: 'static + Send + Sync>(
 /// (closure pointers, NaN-boxed values, promise pointers) of the thread that
 /// created or mutated them. When that thread exits its arena is freed and a
 /// surviving thread may reuse the addresses, while every thread's GC scanner
-/// still walks those payloads through `for_each_handle_mut_of`.
+/// still walks `HANDLES` (`scan_native_payload_roots`).
 ///
 /// The registry is type-erased, so it cannot see inside a payload itself. A
 /// payload type that holds GC values registers a releaser here (from a `Once`
@@ -307,9 +303,7 @@ pub fn drop_handle(handle: Handle) -> bool {
 
 /// Retirement parks the id until a full heap trace proves no JS value still
 /// holds it (`perry_ffi::handle_lifecycle`), then recycles it. A timer quarantine would
-/// recycle ids that JS still holds as bare numbers, with no lease to stop it;
-/// before #11453 the id was tombstoned forever instead, which bounded a
-/// process to one band's worth of common handles.
+/// recycle ids that JS still holds as bare numbers, with no lease to stop it.
 fn remove_payload(handle: Handle) -> Option<Box<dyn Any + Send + Sync>> {
     let identity = common_handle_registration(handle)?;
     if !REGISTRATIONS.begin_retirement_of(identity) {
@@ -330,58 +324,6 @@ pub fn handle_exists(handle: Handle) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_handle_count() -> i64 {
     HANDLES.len() as i64
-}
-
-/// Walk every registered handle whose value downcasts to `T`, calling
-/// `f(&T)` for each match. Used by stdlib GC root scanners (ws, http,
-/// events, fastify) to mark user closures stored in handle-registered
-/// structs — without this, a malloc-triggered GC between closure
-/// registration and dispatch would sweep them (issue #35 pattern).
-pub fn for_each_handle_of<T, F>(mut f: F)
-where
-    T: 'static + Send + Sync,
-    F: FnMut(&T),
-{
-    for entry in HANDLES.iter() {
-        if let Some(v) = entry.value().downcast_ref::<T>() {
-            f(v);
-        }
-    }
-}
-
-/// Like `for_each_handle_of`, but yields handle ids instead of refs.
-/// Callers need the id so they can later mutate the entry (`get_handle_mut`)
-/// or call `take_handle`/`drop_handle` — neither of which is possible
-/// while holding the iterator's read lock on the DashMap. The fastify
-/// pump uses this to drain per-server `request_rx` channels without
-/// keeping the registry locked across the dispatch (which may itself
-/// register/drop handles).
-pub fn iter_handle_ids_of<T, F>(mut f: F)
-where
-    T: 'static + Send + Sync,
-    F: FnMut(Handle),
-{
-    for entry in HANDLES.iter() {
-        if entry.value().downcast_ref::<T>().is_some() {
-            f(*entry.key());
-        }
-    }
-}
-
-/// Walk every registered handle whose value downcasts to `T`, calling
-/// `f(&mut T)` for each match. Mutable GC root scanners use this to
-/// expose stdlib-owned handle slots so copied minor GC can rewrite moved
-/// references in place.
-pub fn for_each_handle_mut_of<T, F>(mut f: F)
-where
-    T: 'static + Send + Sync,
-    F: FnMut(&mut T),
-{
-    for mut entry in HANDLES.iter_mut() {
-        if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-            f(v);
-        }
-    }
 }
 
 /// Clone a handle's value if it implements Clone

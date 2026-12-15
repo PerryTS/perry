@@ -4,8 +4,6 @@
 //! MEMORYPRESSURE`, Android `onTrimMemory`, Linux PSI watchers) call
 //! `js_gc_memory_pressure` when the OS signals that this process should
 //! shed memory NOW — typically the last warning before a jetsam/OOM kill.
-//! Before this entry existed, Perry ignored every such signal on every
-//! platform and died holding heaps of collectable garbage.
 //!
 //! Level semantics (loosely mirroring Apple's warn/critical):
 //!   1  = warning : collect if safe; and pull the next arena trigger down
@@ -20,13 +18,11 @@
 //! when collecting here is unsafe, the lowered trigger still guarantees a
 //! prompt collection at the next allocation-side check.
 //!
-//! ★ #7148 disposition: **defer.** This site used to force the conservative
-//! native-stack scan unconditionally, on the grounds that "a host may deliver
-//! the callback with unspilled locals on the native frames above us". True —
-//! but only when there *are* generated frames above us, and the paragraph
-//! above says the common case is the opposite: the handler fires at a run-loop
-//! boundary with the JS stack unwound. The rationale is now *tested* rather
-//! than assumed:
+//! ★ #7148 disposition: **defer.** This site does not force the conservative
+//! native-stack scan. A host may deliver the callback with unspilled locals on the
+//! native frames above us, but only when there *are* generated frames above us, and
+//! the common case is the opposite: the handler fires at a run-loop boundary with
+//! the JS stack unwound. The two cases:
 //!
 //! * **No active shadow frame** — no generated frame is live on this thread,
 //!   so the precise root set is complete (shadow stack empty; globals, module
@@ -46,9 +42,8 @@
 //! **What if pressure spikes before that safepoint is reached?** The lowered
 //! arena trigger is left in place either way, so the alloc-point arm in
 //! `gc_check_trigger` stays armed and collects at the next allocation check —
-//! identical to the pre-existing `blocked` path, which has always returned 1
-//! and relied on exactly that. The deferral adds a faster precise drain in
-//! front of that fallback; it removes no backstop.
+//! identical to the `blocked` path, which returns 1 and relies on exactly that.
+//! The deferral adds a faster precise drain in front of that fallback; it removes no backstop.
 
 use super::*;
 

@@ -269,10 +269,9 @@ imageGalleryAddImage(gallery, "/photos/01.jpg", "Hero shot");
 imageGalleryAddImage(gallery, "https://cdn.example/photo2.jpg", "Wide angle");
 ```
 
-Real on macOS (`NSScrollView` paging), iOS (`UIScrollView` with
-`scrollViewDidEndDecelerating`), Android (`HorizontalScrollView`), GTK4
-(`GtkScrolledWindow` + `GtkPicture`). Stub on Windows, tvOS, visionOS,
-watchOS.
+Real on macOS (`NSScrollView` paging), iOS and visionOS (`UIScrollView`
+with `scrollViewDidEndDecelerating`), Android (`HorizontalScrollView`), GTK4
+(`GtkScrolledWindow` + `GtkPicture`). Stub on Windows, tvOS, watchOS.
 
 ### Pull-to-refresh
 
@@ -304,6 +303,8 @@ no-ops.
 Fires once when the user scrolls past `thresholdPx` (or `thresholdItems`
 for `LazyVStack`) from the bottom; re-arms after the user scrolls back
 up past the threshold so a single fetch is queued at a time.
+On iOS, tvOS, visionOS, Android and the web a `LazyVStack` also re-arms when `lazyvstackUpdate`
+adds rows, so a list shorter than the screen keeps loading pages.
 
 ```typescript,no-test
 import { ScrollView, scrollviewSetScrollEndCallback } from "perry/ui";
@@ -317,7 +318,7 @@ scrollviewSetScrollEndCallback(
 ```
 
 Real on every platform that has a scroll view: macOS
-(`NSViewBoundsDidChangeNotification`), iOS
+(`NSViewBoundsDidChangeNotification`), iOS, tvOS and visionOS
 (`UIScrollViewDelegate.scrollViewDidScroll`), Android
 (`View.OnScrollChangeListener`), GTK4 (`GtkAdjustment::value-changed`),
 Windows (`WM_VSCROLL` / `WM_MOUSEWHEEL`).
@@ -546,6 +547,12 @@ Every widget handle accepts these:
 | `widgetSetHidden(w, flag)` | `0` visible, `1` hidden |
 | `widgetSetTooltip(w, text)` | Tooltip on hover (desktop and web) |
 | `widgetSetAccessibilityLabel(w, text)` | Name a screen reader announces for a control, not a layout container (web `aria-label`; `accessibilityLabel` on Apple targets; content description on Android, where it replaces a text field's value: use `Label`; GTK4 accessible label; no-op on Windows and HarmonyOS) |
+| `widgetSetAccessibilityRole(w, role)` | The role a screen reader reports: `"button"`, `"link"`, `"image"`, `"text"`, `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`; any other string is ignored, as is `"text"` on web. iOS has no trait for `"textfield"` or `"slider"`, which do nothing there, and reports `"radio"` as a button; Android reports `"link"` as a button (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityValue(w, text)` | The value a screen reader reads, such as "3 of 5" (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityHint(w, text)` | The hint a screen reader reads after the name (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityHidden(w, hidden)` | `1` hides a widget from screen readers while it stays on screen, `0` shows it again (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `widgetSetAccessibilityIdentifier(w, id)` | The identifier UI automation finds the widget by, `data-testid` on web (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
+| `accessibilityAnnounce(text)` | Have the screen reader speak `text` without moving focus; Android drops one made before the app is on screen (macOS, iOS, tvOS, visionOS, Android and web-runtime; no-op elsewhere) |
 | `widgetSetOnClick(w, cb)` | Click handler |
 | `widgetSetOnHover(w, cb)` | Hover enter/leave (desktop and web) |
 | `widgetSetOnDoubleClick(w, cb)` | Double-click handler |

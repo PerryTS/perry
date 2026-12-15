@@ -1,3 +1,4 @@
+pub mod accessibility;
 pub mod adbanner;
 pub mod attributed_text;
 pub mod bloomview;
@@ -331,35 +332,11 @@ pub fn set_tooltip(handle: i64, text_ptr: *const u8) {
     }
 }
 
-/// The view that takes a widget's accessible name: a Toggle's is its Switch.
-fn accessible_view(handle: i64) -> Option<GlobalRef> {
-    toggle::switch(handle).or_else(|| get_widget(handle))
-}
-
-/// Set the name TalkBack announces.
-pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
-    let text = unsafe { crate::app::str_from_header(text_ptr) };
-    if let Some(view_ref) = accessible_view(handle) {
-        jni_bridge::with_env(|env| {
-            let _ = jni_bridge::push_local_frame(env, 8);
-            let jstr = env.new_string(text).expect("accessibility label string");
-            let _ = env.call_method(
-                view_ref.as_obj(),
-                jni::jni_str!("setContentDescription"),
-                jni::jni_sig!("(Ljava/lang/CharSequence;)V"),
-                &[JValue::Object(&jstr)],
-            );
-            unsafe {
-                let _ = jni_bridge::pop_local_frame(env, &JObject::null());
-            }
-        })
-    }
-}
-
 /// Name `field` with the `label` view. A content description would replace what TalkBack
 /// reads of a text field's value.
 pub fn set_label_for(label: i64, field: i64) {
-    let (Some(label_ref), Some(field_ref)) = (get_widget(label), accessible_view(field)) else {
+    let (Some(label_ref), Some(field_ref)) = (get_widget(label), accessibility::target(field))
+    else {
         return;
     };
     jni_bridge::with_env(|env| {

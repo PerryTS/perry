@@ -1,16 +1,9 @@
 //! Array subclass initialization, independent of node:stream.
 use crate::closure::{js_closure_get_capture_ptr, ClosureHeader};
+use crate::node_submodules::consumers::raw_ptr_from_value;
 use crate::object::native_method_install::{install_methods_on_existing_object, StubFn};
 use crate::object::{js_object_set_field_by_name, ObjectHeader};
 use crate::value::JSValue;
-fn raw_ptr_from_value(value: f64) -> usize {
-    let bits = value.to_bits();
-    let jsval = JSValue::from_bits(bits);
-    if jsval.is_pointer() || jsval.is_string() || jsval.is_bigint() {
-        return (bits & crate::value::POINTER_MASK) as usize;
-    }
-    0
-}
 
 #[inline]
 unsafe fn gc_type_for_ptr(raw: usize) -> Option<u8> {

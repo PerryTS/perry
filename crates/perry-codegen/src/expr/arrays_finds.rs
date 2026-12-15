@@ -168,9 +168,7 @@ fn lower_map_entry_at_inline(
         // `js_map_cursor_next`, and the for-of desugars in perry-hir are the
         // only producers of these reads. So the read is bounded by the raw
         // extent `used`, not the live `size`, and holes need no admission
-        // check — the cursor already stepped over them. (This lane used to
-        // require `used == size` and fall back to a runtime helper that
-        // compacted the whole map on every holey read.)
+        // check — the cursor already stepped over them.
         let used_addr = blk.add(I64, &m_handle, MAP_HEADER_USED_OFFSET);
         let used_ptr = blk.inttoptr(I64, &used_addr);
         let used = blk.load(I32, &used_ptr);
@@ -793,10 +791,6 @@ pub(crate) fn lower(
             // NaN-tagged value. Use the runtime which checks
             // is_number() first.
             let v = lower_expr(ctx, operand)?;
-            // #853: the runtime fcmp inline pattern that used to follow
-            // was kept as a reference; it was unreachable code after the
-            // early return above. Removed — the comment block immediately
-            // above this arm documents why the runtime call is required.
             Ok(ctx
                 .block()
                 .call(DOUBLE, "js_number_is_nan", &[(DOUBLE, &v)]))
@@ -1001,14 +995,13 @@ pub(crate) fn lower(
                             ctx, &vals[0], &vals[1], false, Some(&access),
                         ));
                     }
-                    let a = vals[0].clone();
-                    let key = vals[1].clone();
-                    let blk = ctx.block();
-                    let handle = unbox_to_i64(blk, &a);
-                    Ok(blk.call(
-                        DOUBLE,
-                        "js_typed_array_index_get_dynamic",
-                        &[(I64, &handle), (DOUBLE, &key)],
+                    // A key without an integer-index proof (`lengthCosts[len]`
+                    // with a double loop counter, `extra[tLen[i]]`) still reads
+                    // inline: header test, Number key in [0, 2^32) and integral,
+                    // live-length bounds, byte load. Misses take the complete
+                    // `[[Get]]` (ta_element_read's exits).
+                    Ok(super::ta_element_read::emit_get_any_key(
+                        ctx, &vals[0], &vals[1], 1,
                     ))
                 });
             }
@@ -1538,11 +1531,8 @@ pub(crate) fn lower(
             );
             let new_box = nanbox_pointer_inline(blk, &new_handle);
             // Write back the (possibly reallocated) head to the receiver's
-            // storage. #6229: this previously handled closure-capture / local /
-            // global but NOT the boxed-var case, so a growing single-arg
-            // `unshift` on a boxed async local overwrote the slot's box pointer
-            // with the array pointer, and the next read decoded the array as a
-            // box → `undefined`. Route through the shared boxed-aware writeback.
+            // storage. #6229: a boxed var goes through the shared boxed-aware writeback, since its
+            // slot holds a box pointer, not the array.
             crate::lower_array_method::emit_grow_mutator_writeback(ctx, *array_id, &new_box)?;
             let len_i32 = crate::expr::array_length::emit_array_length_i32(ctx, &new_handle);
             let len_f64 = ctx.block().uitofp(I32, &len_i32, DOUBLE);

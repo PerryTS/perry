@@ -20,14 +20,11 @@ pub(crate) use proto_chain::{
     array_custom_prototype, array_holes_are_absent, array_spec_get, array_spec_has_index,
 };
 use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
-pub(crate) use read_cold::{cteval_read_runs_no_code, perry_array_read_cold_shared};
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) use read_cold::cteval_read_runs_no_code;
+pub(crate) use read_cold::perry_array_read_cold_shared;
 
 const MAX_DENSE_ARRAY_GROW_LENGTH: u32 = 1_000_000;
-
-#[inline]
-pub(crate) fn invalidate_array_index_fast_path() {
-    PERRY_ARRAY_INDEX_FAST_PATH_INVALIDATED.fetch_or(super::INDEX_INVALIDATED, Ordering::Relaxed);
-}
 
 #[cfg(test)]
 thread_local! {
@@ -67,24 +64,6 @@ pub(crate) use super::strict_dense_test_helpers::{
 
 pub(crate) fn object_prototype_has_index_flag() -> bool {
     OBJECT_PROTO_HAS_INDEX.load(Ordering::Relaxed)
-}
-
-/// Record (if `arr` is `Array.prototype`) that the prototype now carries an
-/// indexed property, so subsequent out-of-bounds reads consult it. Called from
-/// the array element-write paths; cheap (two relaxed atomic loads + compare).
-#[inline]
-pub(crate) fn note_array_index_write(arr: usize) {
-    if arr != 0
-        && arr == array_prototype_addr_if_resolved()
-        && !ARRAY_PROTO_HAS_INDEX.load(Ordering::Relaxed)
-    {
-        // DEC 250 (i): the program never adds an index to %Array.prototype%.
-        crate::object::builtin_proto::refuse_index_add(
-            crate::object::builtin_proto::BuiltinProto::Array,
-        );
-        ARRAY_PROTO_HAS_INDEX.store(true, Ordering::Relaxed);
-        invalidate_array_index_fast_path();
-    }
 }
 
 /// Whether iterating `arr` with the raw dense-store loop would diverge from the
@@ -603,7 +582,7 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     unsafe {
         // #11875: the floor is the handle band, not one page. A Proxy held in
         // a `T[]` binding (`sum(new Proxy(arr, {}))`) arrives as a masked
-        // proxy id in `[PROXY_ID_BAND_START, HANDLE_BAND_MAX)`, which the old
+        // proxy id in the handle band, which the old
         // `GC_HEADER_SIZE + 0x1000` floor let through to a header read from
         // unmapped memory (SIGSEGV). Still a single compare.
         if crate::value::addr_class::is_above_handle_band(raw_ptr as usize) {
@@ -692,11 +671,10 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     }
 
     // A %TypedArray% receiver reaching the generic element read (an untyped
-    // `mask[i]` on a `Uint32Array` field) used to pay `clean_arr_ptr`'s
-    // tracked-allocation resolver — a guaranteed miss for a typed array —
-    // before the registry probe below could route it. The managed header tag
-    // already read above selects the typed authority first; the registry
-    // remains the liveness/layout proof, exactly as for Map/Set.
+    // `mask[i]` on a `Uint32Array` field) must not pay `clean_arr_ptr`'s tracked-allocation
+    // resolver, a guaranteed miss for a typed array, before the registry probe below can
+    // route it. The managed header tag already read above selects the typed authority first;
+    // the registry remains the liveness/layout proof, exactly as for Map/Set.
     if crate::gc::is_typed_array_type(receiver_tag.0)
         && crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr as usize).is_some()
     {
@@ -853,11 +831,9 @@ pub(super) unsafe fn array_get_resolved(arr: *const ArrayHeader, index: u32) -> 
         // are gated (registry lookup / relaxed atomic) so the dense hot path
         // is unchanged.
         if raw.to_bits() == crate::value::TAG_HOLE {
-            // #9192: the custom-`[[Prototype]]` probe this arm used to inline
-            // accepted only a real-array prototype. `array_oob_prototype_get`
-            // now classifies every recorded shape (array / ordinary object /
-            // explicit null) behind the same latch, so the duplicate probe is
-            // gone and a plain-object prototype fills the hole too.
+            // #9192: `array_oob_prototype_get` classifies every recorded custom-`[[Prototype]]` shape
+            // (array / ordinary object / explicit null) behind the same latch, so a plain-object
+            // prototype fills the hole too.
             return array_oob_prototype_get(arr as usize, index);
         }
         raw

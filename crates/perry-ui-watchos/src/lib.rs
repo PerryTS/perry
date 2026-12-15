@@ -7,15 +7,9 @@
 #![cfg(target_os = "watchos")]
 
 pub mod app;
-pub mod audio;
-#[path = "../../perry-ui-ios/src/audio_playback.rs"]
-pub mod audio_playback;
 pub mod background;
-pub mod drag_drop;
 mod gc;
 pub mod haptics;
-pub mod media_playback;
-pub mod notifications;
 pub mod state;
 pub mod system;
 pub mod tree;
@@ -140,11 +134,11 @@ pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
+pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Slider);
     node.slider_min = min;
     node.slider_max = max;
-    node.slider_value = initial;
+    node.slider_value = min;
     node.on_change_closure = Some(on_change);
     tree::register_node(node)
 }
@@ -913,13 +907,13 @@ pub extern "C" fn perry_ui_textfield_set_font_size(_h: i64, _s: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_set_text_color(_h: i64, _r: f64, _g: f64, _b: f64, _a: f64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, _child: i64) {}
+pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, _x: f64, _y: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_get_offset(_handle: i64) -> f64 {
     0.0
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_offset(_handle: i64, _offset: f64) {}
+pub extern "C" fn perry_ui_scrollview_set_offset(_handle: i64, _x: f64, _y: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _cb: f64) {}
 #[unsafe(no_mangle)]
@@ -1542,30 +1536,6 @@ pub extern "C" fn perry_system_app_group_delete(key_ptr: i64) {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_request_location(_cb: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start() -> i64 {
-    audio::start()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop() {
-    audio::stop()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_level() -> f64 {
-    audio::get_level()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_peak() -> f64 {
-    audio::get_peak()
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_waveform(_count: f64) -> f64 {
-    0.0
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_device_model() -> i64 {
-    audio::get_device_model()
-}
 /// Bug-report-flow utility: stable OS-version string. watchOS stub.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_get_os_version() -> i64 {
@@ -1580,89 +1550,12 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
     unsafe { js_string_from_bytes(std::ptr::null(), 0) }
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
-    let filename = unsafe { str_from_header(filename_ptr as *const u8) };
-    audio::set_output_filename(&filename);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start_recording() {
-    audio::start_recording();
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop_recording() {
-    audio::stop_recording();
-}
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_system_is_dark_mode() -> i64 {
     0
 }
 // perry_system_preferences_* / perry_system_keychain_* /
 // perry_system_get_locale live in `system.rs` (real NSUserDefaults /
 // SecItem / NSLocale implementations, ported from iOS).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_send(title: i64, body: i64) {
-    notifications::send(title as *const u8, body as *const u8);
-}
-// Remote push (register/receive/background-receive) has no watchOS equivalent —
-// there is no `UIApplication registerForRemoteNotifications` on watchOS — so
-// these stay no-op stubs. Local notifications below are fully implemented.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_register_remote(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_receive(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_background_receive(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_interval(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    seconds: f64,
-    repeats: f64,
-) {
-    notifications::schedule_interval(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        seconds,
-        repeats,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_calendar(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    timestamp_ms: f64,
-) {
-    notifications::schedule_calendar(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        timestamp_ms,
-    );
-}
-// `UNLocationNotificationTrigger` (geofencing) is iOS-only — no CoreLocation
-// region monitoring on watchOS — so location-triggered notifications stay a
-// no-op stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_location(
-    _id_ptr: i64,
-    _title_ptr: i64,
-    _body_ptr: i64,
-    _lat: f64,
-    _lon: f64,
-    _radius: f64,
-) {
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_cancel(id_ptr: i64) {
-    notifications::cancel(id_ptr as *const u8);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_tap(callback: f64) {
-    notifications::set_on_tap(callback);
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_get_screen_width() -> f64 {
     198.0
@@ -1756,104 +1649,6 @@ pub extern "C" fn __wrapper_hone_ws_message_count(_h: f64) -> f64 {
 pub extern "C" fn hone_ws_close(_h: f64) {}
 #[unsafe(no_mangle)]
 pub extern "C" fn __wrapper_hone_ws_close(_h: f64) {}
-
-// =============================================================================
-// perry/media — streaming media playback (issue #351). AVPlayer-backed.
-// See `media_playback.rs` for the implementation; everything below is a
-// thin FFI thunk that the codegen-emitted `perry_media_*` declarations
-// resolve to at link time.
-// =============================================================================
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_create_player(url_ptr: i64) -> i64 {
-    media_playback::create_player(url_ptr as *const u8)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_play(handle: f64) {
-    media_playback::play(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_pause(handle: f64) {
-    media_playback::pause(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_stop(handle: f64) {
-    media_playback::stop(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_seek(handle: f64, seconds: f64) {
-    media_playback::seek(handle, seconds);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_set_volume(handle: f64, volume: f64) {
-    media_playback::set_volume(handle, volume);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_set_rate(handle: f64, rate: f64) {
-    media_playback::set_rate(handle, rate);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_get_current_time(handle: f64) -> f64 {
-    media_playback::get_current_time(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_get_duration(handle: f64) -> f64 {
-    media_playback::get_duration(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_get_state(handle: f64) -> i64 {
-    media_playback::get_state(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_is_playing(handle: f64) -> f64 {
-    media_playback::is_playing(handle)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_on_state_change(handle: f64, closure: f64) {
-    media_playback::on_state_change(handle, closure);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_on_time_update(handle: f64, closure: f64) {
-    media_playback::on_time_update(handle, closure);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_set_now_playing(
-    handle: f64,
-    title_ptr: i64,
-    artist_ptr: i64,
-    album_ptr: i64,
-    artwork_ptr: i64,
-) {
-    media_playback::set_now_playing(
-        handle,
-        title_ptr as *const u8,
-        artist_ptr as *const u8,
-        album_ptr as *const u8,
-        artwork_ptr as *const u8,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_media_destroy(handle: f64) {
-    media_playback::destroy(handle);
-}
-
-pub mod deeplinks_stub;
-pub mod issue_552_stub;
-pub mod network_stub;
 
 // =============================================================================
 // Issue #553 — BottomNavigation, pull-to-refresh on LazyVStack, onScrollEnd,
@@ -2110,3 +1905,18 @@ pub extern "C" fn perry_ui_text_set_letter_spacing(_handle: i64, _points: f64) {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_line_height(_handle: i64, _multiple: f64) {}
+
+// The macOS-only accessibility properties (role, value, hint, hidden, identifier,
+// announcements) link as no-ops here so a program using them still builds.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_role(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_value(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hint(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_hidden(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_widget_set_accessibility_identifier(_handle: i64, _arg: i64) {}
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_accessibility_announce(_text: i64) {}

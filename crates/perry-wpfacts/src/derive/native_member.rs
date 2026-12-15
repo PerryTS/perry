@@ -134,12 +134,14 @@ pub(super) fn host_member(
     let name = &m.atoms[s.key as usize];
     let mut receivers = Vec::new();
     let mut native = true;
+    let mut host = false;
     for &t in toks {
         let TokKind::Builtin(ns) = m.toks[t as usize] else {
             return None;
         };
         match crate::builtins::host_of(ns, name, s.is_call) {
             Some(h) => {
+                host = true;
                 native &= crate::builtins::host_native(m, h, s.key, s.is_call);
                 receivers.push(format!("host:{h:?}"));
             }
@@ -168,10 +170,13 @@ pub(super) fn host_member(
     // Unknown code that merely holds the realm (`realm_held`) does not:
     // under the closed world it is the runtime's natives, which replace no
     // member of a namespace (R-GLOBAL step 3; `realm_replaced`).
-    // Interpreted code that may run reaches every global (`console.log = f`,
-    // `delete JSON.stringify`) and no solve sees its writes: it keeps the
-    // generic call. Prototype members stay under the INTERP PREMISE.
-    if m.interp_reachable() {
+    // Interpreted code that may run replaces, deletes and redefines no
+    // namespace member (R-INTERP-NS, owner 2026-12-13: the runtime refuses
+    // it with a TypeError; what it adds is a program key). A host object's
+    // member is no namespace member: `console` (CWN Q2) and the stdio
+    // streams (`process.stdout.write = f`) stay patchable from interpreted
+    // code, no solve sees that write, and the call stays generic.
+    if m.interp_reachable() && host {
         return Some(Err(
             "namespace member: interpreted code may write the key".into()
         ));

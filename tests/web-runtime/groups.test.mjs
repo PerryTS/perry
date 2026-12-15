@@ -35,10 +35,12 @@ describe("groups", () => {
             await exact(page, "Home").waitFor();
             assert.equal(await exact(page, "Details").count(), 0);
 
-            assert.deepEqual(await parentTexts(page, "lazy 0"), ["lazy 0", "lazy 1"]);
+            const lazy = page.getByText(/^lazy \d$/);
+            await exact(page, "lazy 1").waitFor();
+            assert.deepEqual(await lazy.allTextContents(), ["lazy 0", "lazy 1"]);
             await button(page, "grow").click();
             await exact(page, "lazy 2").waitFor();
-            assert.deepEqual(await parentTexts(page, "lazy 0"), ["lazy 0", "lazy 1", "lazy 2"]);
+            assert.deepEqual(await lazy.allTextContents(), ["lazy 0", "lazy 1", "lazy 2"]);
 
             const [left, right] = [await exact(page, "left").boundingBox(), await exact(page, "right").boundingBox()];
             assert.ok(left.x + left.width <= right.x, "split children sit side by side");
@@ -48,7 +50,13 @@ describe("groups", () => {
             assert.equal(await inline(styled, "-webkit-line-clamp"), "2");
             await assertStyles(button(page, "after"), { color: "rgb(255, 0, 0)" });
 
+            const labelled = page.getByTestId("go-label");
+            for (const [name, value] of [
+                ["role", "link"], ["aria-valuetext", "3 of 5"], ["aria-description", "Opens the page"],
+            ]) assert.equal(await labelled.getAttribute(name), value);
+
             const moved = exact(page, "moved");
+            assert.equal(await moved.getAttribute("aria-hidden"), "true");
             await button(page, "move").click();
             await button(page, "move").click();
             await page.waitForFunction(() => {
@@ -58,8 +66,9 @@ describe("groups", () => {
             assert.match(await inline(moved, "transition"), /0\.05s/);
 
             await button(page, "scroll").click();
-            await exact(page, "offset 40").waitFor();
+            await exact(page, "offsets 40,20,30").waitFor();
             await page.locator("[data-perry-toast]", { hasText: "toasted" }).waitFor();
+            await page.locator("[aria-live=polite]", { hasText: "spoken" }).waitFor({ state: "attached" });
         });
     });
 });
@@ -95,7 +104,7 @@ const examples = {
         assert.equal(await inline(exact(page, "Fading text"), "opacity"), "1");
     },
     async "layout/snippets"(page) {
-        await exact(page, "Row 999").waitFor({ state: "attached" });
+        assert.equal(await exact(page, "Row 999").count(), 0);
         assert.equal(await exact(page, "temporary").count(), 0);
         assert.equal(await exact(page, "prepended").count(), 0);
         await assertStyles(exact(page, "Full width banner"), { display: "block" });

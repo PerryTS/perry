@@ -50,13 +50,40 @@ const PAGE_LEN: usize = 1 << PAGE_SHIFT;
 const PAGE_MASK: usize = PAGE_LEN - 1;
 
 /// One page of identity words, with the full-trace epoch each word's edge
-/// was last emitted in (`identity_edge_slot`).
-struct PageData {
-    words: [u64; PAGE_LEN],
-    emitted: [u32; PAGE_LEN],
+/// was last emitted in (`identity_edge_slot`): the perry-abi row, because a
+/// program's static proto pages are laid out by the driver (R-PROTO-STATIC).
+type PageData = perry_abi::PerryProtoWordPageV1;
+const _: () = assert!(PAGE_LEN == perry_abi::PROTO_WORD_PAGE_LEN);
+
+/// A page of the directory: a heap page this agent allocated (freed with its
+/// [`ProtoWords`]), or one of the program's static pages the primary agent
+/// adopted (R-PROTO-STATIC: never freed). One word, so a directory entry
+/// (`Option<Page>`) stays one word.
+struct Page(std::ptr::NonNull<PageData>);
+
+impl Page {
+    fn heap() -> Page {
+        Page(std::ptr::NonNull::from(Box::leak(Box::new(PageData {
+            words: [0; PAGE_LEN],
+            emitted: [0; PAGE_LEN],
+        }))))
+    }
 }
 
-type Page = Box<PageData>;
+impl std::ops::Deref for Page {
+    type Target = PageData;
+    fn deref(&self) -> &PageData {
+        // SAFETY: a live page (heap or static) for the directory's life.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl std::ops::DerefMut for Page {
+    fn deref_mut(&mut self) -> &mut PageData {
+        // SAFETY: as in `deref`; the owning `ProtoWords` is borrowed mutably.
+        unsafe { self.0.as_mut() }
+    }
+}
 
 /// Does identity `proto_id` name its prototype through a word? False for an
 /// identity that answers by itself: the realm's default, a per-object one,
@@ -121,6 +148,8 @@ pub(crate) fn note_full_trace_begin() {
 
 /// Identity -> [[Prototype]] words, per agent (owned by the agent's shape
 /// slab). Pages are allocated on first use and never move or shrink.
+/// R-PROTO-STATIC: the primary agent's pages of compiled class ids are the
+/// program's static pages (`adopt_static_pages`), which it never frees.
 #[derive(Default)]
 pub(crate) struct ProtoWords {
     bands: [Vec<Option<Page>>; 6],
@@ -128,6 +157,23 @@ pub(crate) struct ProtoWords {
     /// visited: the minor's complete candidate set.
     young: Vec<*mut u64>,
     agent: bool,
+    /// The adopted static pages' address range (empty: none).
+    static_pages: std::ops::Range<usize>,
+}
+
+impl Drop for ProtoWords {
+    fn drop(&mut self) {
+        let statics = self.static_pages.clone();
+        for pages in &mut self.bands {
+            for page in pages.drain(..).flatten() {
+                let addr = page.0.as_ptr() as usize;
+                if !statics.contains(&addr) {
+                    // SAFETY: a heap page `Page::heap` leaked, dropped once here.
+                    drop(unsafe { Box::from_raw(page.0.as_ptr()) });
+                }
+            }
+        }
+    }
 }
 
 #[inline]
@@ -173,6 +219,44 @@ impl ProtoWords {
         self.publish();
     }
 
+    /// R-PROTO-STATIC: keep the identity words of compiled class ids
+    /// `0 .. count * PAGE_LEN` in the `count` zero-filled static pages at
+    /// `pages` (the program's, laid out by the driver): a band descriptor
+    /// row's prototype cell is then a link-time address and
+    /// [`Self::identity_slot_ensure`] allocates nothing for those ids. False,
+    /// with nothing changed, when any of those pages is already allocated
+    /// (its words would be lost) or the pages were adopted before.
+    ///
+    /// # Safety
+    /// `pages` is `count` writable, zero-filled pages that live for the
+    /// process and that no other agent adopts.
+    pub(crate) unsafe fn adopt_static_pages(
+        &mut self,
+        pages: *mut PageData,
+        count: usize,
+    ) -> bool {
+        let Some((band, 1)) = word_key(PROTO_ID_CLASS | 1) else {
+            return false;
+        };
+        if count == 0 || pages.is_null() || !self.static_pages.is_empty() {
+            return false;
+        }
+        let dir = &mut self.bands[band];
+        if dir.iter().take(count).any(Option::is_some) {
+            return false;
+        }
+        if dir.len() < count {
+            dir.resize_with(count, || None);
+        }
+        for (i, entry) in dir.iter_mut().take(count).enumerate() {
+            *entry = Some(Page(std::ptr::NonNull::new_unchecked(pages.add(i))));
+        }
+        let start = pages as usize;
+        self.static_pages = start..start + count * std::mem::size_of::<PageData>();
+        self.publish();
+        true
+    }
+
     pub(super) fn identity_slot_ensure(&mut self, proto_id: u64) -> Option<*mut u64> {
         let (band, index) = word_key(proto_id)?;
         Some(self.slot_ensure(band, index))
@@ -185,12 +269,7 @@ impl ProtoWords {
             pages.resize_with(page + 1, || None);
             self.publish();
         }
-        let page = self.bands[band][page].get_or_insert_with(|| {
-            Box::new(PageData {
-                words: [0; PAGE_LEN],
-                emitted: [0; PAGE_LEN],
-            })
-        });
+        let page = self.bands[band][page].get_or_insert_with(Page::heap);
         &mut page.words[index & PAGE_MASK]
     }
 
@@ -206,6 +285,19 @@ impl ProtoWords {
             }
         }
     }
+}
+
+/// R-PROTO-STATIC: this agent keeps its compiled class identity words in the
+/// program's static proto pages (`ProtoWords::adopt_static_pages`). True when
+/// adopted.
+///
+/// # Safety
+/// Called once, by the primary agent that claimed the program's band, before
+/// any class identity word of those pages is written.
+pub(crate) unsafe fn adopt_program_proto_pages(pages: &perry_abi::PerryProtoPagesV1) -> bool {
+    let table = &crate::state::state().shapes;
+    let words = &mut table.slab_mut().protos;
+    words.adopt_static_pages(pages.pages, pages.page_count as usize)
 }
 
 #[cfg(test)]
@@ -455,3 +547,56 @@ pub(crate) fn prune_dead_shape_prototypes(is_dead_owner: &dyn Fn(usize) -> bool)
 #[cfg(test)]
 #[path = "shapes_prototype_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod static_page_tests {
+    use super::*;
+
+    fn leaked_pages(count: usize) -> *mut PageData {
+        let pages: Vec<PageData> = (0..count)
+            .map(|_| PageData {
+                words: [0; PAGE_LEN],
+                emitted: [0; PAGE_LEN],
+            })
+            .collect();
+        Box::leak(pages.into_boxed_slice()).as_mut_ptr()
+    }
+
+    /// R-PROTO-STATIC: adopted static pages hold the compiled class identity
+    /// words: `identity_slot_ensure` answers the static address (the one a
+    /// band row names) and allocates no page; dropping the words frees no
+    /// static page.
+    #[test]
+    fn adopted_static_pages_hold_compiled_class_words() {
+        let pages = leaked_pages(2);
+        let mut words = ProtoWords::default();
+        assert!(unsafe { words.adopt_static_pages(pages, 2) });
+        let id = PROTO_ID_CLASS | (PAGE_LEN as u64 + 5);
+        let slot = words.identity_slot_ensure(id).expect("a class identity has a word");
+        assert_eq!(slot, unsafe { &raw mut (*pages.add(1)).words[5] });
+        let (band, _) = word_key(id).unwrap();
+        assert_eq!(words.bands[band].len(), 2, "no page past the static ones");
+        // A class id past the static pages gets a heap page.
+        let far = PROTO_ID_CLASS | (2 * PAGE_LEN as u64 + 1);
+        let heap = words.identity_slot_ensure(far).unwrap() as usize;
+        assert!(!words.static_pages.contains(&heap));
+        assert!(!unsafe { words.adopt_static_pages(pages, 2) }, "adopted once");
+        drop(words);
+        // The static page is still the process's.
+        unsafe { (*pages.add(1)).words[5] = 1 };
+    }
+
+    /// Twin: a page already allocated is never replaced by a static page
+    /// (its words would be lost).
+    #[test]
+    fn an_allocated_page_refuses_the_static_pages() {
+        let pages = leaked_pages(1);
+        let mut words = ProtoWords::default();
+        let slot = words.identity_slot_ensure(PROTO_ID_CLASS | 3).unwrap();
+        unsafe { *slot = 0x77 };
+        assert!(!unsafe { words.adopt_static_pages(pages, 1) });
+        assert_eq!(words.identity_slot_ensure(PROTO_ID_CLASS | 3), Some(slot));
+        assert_eq!(unsafe { *slot }, 0x77);
+    }
+}
+

@@ -1,21 +1,15 @@
 //! #8159: the callee's rooting window at a call site is COMPUTED, not assumed.
 //!
-//! #8084 fixed a real defect — three call arms lowered the CALLEE into a bare
-//! register, lowered the arguments below it, and handed the original register
-//! to the consuming call, so under the shipping statepoint lowering nothing
-//! marked it and nothing relocated it. It paid for the fix with a hardcoded
-//! `collects = true` at every one of those sites, which buys a slot, a re-read
-//! and a release per call whether or not anything in the window can collect.
-//! On `pipeline` — three closure-typed local calls per record, all with
-//! `LocalGet` arguments — that cost 3.9% of the program's instructions, enough
-//! to consume another PR's entire measured win on that row.
+//! The callee is lowered into a register before the arguments, so under the shipping
+//! statepoint lowering it needs a slot, a re-read and a release when an argument can
+//! collect. A hardcoded `collects = true` at every call site would pay that for calls
+//! where nothing in the window can collect: on `pipeline` (three closure-typed local
+//! calls per record, all with `LocalGet` arguments) it cost 3.9% of the instructions.
 //!
-//! `operand_protection` has always been able to answer this: its `Reuse` arm
-//! emits no push, no re-read and no truncate, keeping the pre-#8084 IR byte for
-//! byte. What it needed was the truthful window, which is what these tests pin
-//! — from BOTH sides, because either half alone passes for nothing. A compiler
-//! that roots nothing fails the allocating-argument tests; one that roots
-//! unconditionally (#8084's shape) fails the inert-argument tests. The two
+//! `operand_protection` answers this: its `Reuse` arm emits no push, no re-read and no
+//! truncate. These tests pin the truthful window from BOTH sides, because either half
+//! alone passes for nothing. A compiler that roots nothing fails the allocating-argument
+//! tests; one that roots unconditionally fails the inert-argument tests. The two
 //! fixtures in each pair differ in exactly one thing: the argument's kind.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -173,6 +167,7 @@ fn dynamic_new_ir(name: &str, arg: Expr) -> String {
                 ty: Type::Any,
                 mutable: false,
                 init: Some(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::LocalGet(0)),
                     args: vec![arg],

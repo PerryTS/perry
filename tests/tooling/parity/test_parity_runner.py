@@ -412,7 +412,7 @@ class WebMode(Repo):
 import subprocess, sys
 from pathlib import Path
 source, target, mode, output, directory = sys.argv[-5:]
-if (target, mode, output) != ("--target", "web-runtime", "-o"):
+if (target, mode, output) != ("--target", "web", "-o"):
     sys.exit(1)
 page = Path(directory)
 page.mkdir()
@@ -439,7 +439,7 @@ os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *s
         with mock.patch.dict(os.environ, PERRY_BIN=str(compiler), NODE_BIN=str(node)):
             code, data = self.run_cli("--mode", "web-runtime")
         self.assertEqual(code, 1)
-        self.assertEqual(data["mode"], "web-runtime")
+        self.assertEqual(data["mode"], "web")  # `web-runtime` is an old spelling of the mode
         self.assertEqual(self.statuses(data), {
             "test_pass": "pass", "test_exit": "parity_fail", "test_text": "parity_fail",
         })
@@ -448,28 +448,28 @@ os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *s
         self.assertFalse(any(page.exists() for page in outputs))
         self.assertFalse((self.root / "tests/parity/snapshots").exists())
 
-    def test_web_mode_runs_the_page_and_gates_its_own_snapshot(self):
+    def test_web_legacy_mode_runs_the_page_and_gates_its_own_snapshot(self):
         write(self.root / "tests/fixtures/programs/test_pass.ts", "// node-out: hi\n// perry-out: hi\n")
         write(self.root / "tests/fixtures/programs/test_mismatch.ts", "// node-out: hi\n// perry-out: ho\n")
         shutil.rmtree(self.root / "rt")  # a web page links no native archive
-        code, data = self.run_cli("--mode", "web", "--update")
+        code, data = self.run_cli("--mode", "web-legacy", "--update")
         self.assertEqual(code, 0)
-        self.assertEqual(data["mode"], "web")
+        self.assertEqual(data["mode"], "web-legacy")
         self.assertEqual(self.statuses(data), {"test_pass": "pass", "test_mismatch": "parity_fail"})
         snapshots = self.root / "tests/parity/snapshots"
-        tests = json.loads((snapshots / "linux-web/test-files.json").read_text())["tests"]
+        tests = json.loads((snapshots / "linux-web-legacy/test-files.json").read_text())["tests"]
         self.assertEqual(list(tests), ["test_mismatch"])
         self.assertFalse((snapshots / "linux-fast").exists())
-        self.assertEqual(self.run_cli("--mode", "web")[0], 0)
+        self.assertEqual(self.run_cli("--mode", "web-legacy")[0], 0)
 
     def test_accept_takes_a_web_report(self):
         report = self.root / "web.json"
-        report.write_text(json.dumps({"platform": "linux", "mode": "web",
+        report.write_text(json.dumps({"platform": "linux", "mode": "web-legacy",
                                       "results": [{"id": "test_a", "status": "parity_fail"}]}))
         write(self.root / "tests/fixtures/programs/test_a.ts")
         with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             self.assertEqual(parity.main(["accept", str(report)], root=self.root), 0)
-        snap = self.root / "tests/parity/snapshots/linux-web/test-files.json"
+        snap = self.root / "tests/parity/snapshots/linux-web-legacy/test-files.json"
         self.assertEqual(json.loads(snap.read_text())["tests"]["test_a"]["status"], "parity_fail")
 
 
@@ -713,12 +713,89 @@ class Lanes(unittest.TestCase):
         self.assertTrue(parity.runs_serially("node-suite/timers/a", "", "fast"))
         self.assertTrue(parity.runs_serially("test_gap_x", 'import net from "node:net";', "fast"))
         self.assertFalse(parity.runs_serially("test_gap_x", "console.log(1);", "fast"))
+        # Streams bind no port and spawn nothing; their verdicts hold under load.
+        stream = 'import { Readable } from "node:stream";'
+        self.assertFalse(parity.runs_serially("node-suite/stream/a", stream, "fast"))
+        self.assertFalse(parity.runs_serially("node-suite/console/a", stream, "fast"))
+        # Instrumentation modules bind no port either; async_hooks follows
+        # fs.watch, whose timeout a loaded machine trips, so it stays serial.
+        for module in ("perf_hooks", "diagnostics_channel", "v8", "trace_events"):
+            self.assertFalse(parity.runs_serially(f"node-suite/{module}/a", "", "fast"), module)
+        self.assertTrue(parity.runs_serially("node-suite/async_hooks/a", "", "fast"))
 
     def test_fast_mode_ext_routed_cases_run_serially(self):
         zlib = 'import zlib from "node:zlib";'
         self.assertTrue(parity.runs_serially("test_gap_x", zlib, "fast"))
         self.assertFalse(parity.runs_serially("test_gap_x", zlib, "auto"))
         self.assertFalse(parity.runs_serially("node-suite/zlib/a", zlib, "fast"))
+
+    def test_only_an_auto_optimize_compile_waits_for_the_serial_lane(self):
+        zlib = 'import zlib from "node:zlib";'
+        self.assertTrue(parity.compiles_ahead("node-suite/timers/a", "", "fast"))
+        self.assertTrue(parity.compiles_ahead("test_gap_x", 'import net from "node:net";', "auto"))
+        self.assertFalse(parity.compiles_ahead("test_gap_x", zlib, "fast"))
+        # The ahead rule follows the auto-optimize rule a compile uses.
+        forced = sorted(parity.FORCE_NO_AUTO)[0]
+        self.assertTrue(parity.compiles_ahead(forced, 'import http from "node:http";', "fast"))
+        self.assertTrue(parity.compiles_ahead("test_gap_x", zlib, "web"))
+
+
+class SerialLane(Repo):
+    def test_serial_cases_compile_before_any_of_them_runs(self):
+        for name in ("test_a", "test_b", "test_c"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
+        write(self.root / "tests/fixtures/programs/test_z.ts",
+              'import "node:zlib";\n// node-out: hi\n// perry-out: hi\n')
+        steps, real = [], parity.run
+
+        def logged(cmd, timeout, cwd, env, out_path):
+            steps.append(out_path.name)
+            return real(cmd, timeout, cwd, env, out_path)
+
+        with mock.patch.object(parity, "run", logged):
+            code, data = self.run_cli("--unpinned-oracle")
+        self.assertEqual(code, 0)
+        self.assertEqual(set(self.statuses(data).values()), {"pass"})
+        # Three compiles ahead, then node and the binary per case; the
+        # auto-optimize case keeps its compile between its own two runs.
+        self.assertEqual(steps[:3], ["compile"] * 3)
+        self.assertEqual(steps[3:9], ["node", "perry"] * 3)
+        self.assertEqual(steps[9:], ["node", "compile", "perry"])
+
+    def test_a_failed_ahead_compile_leaves_no_work_directory(self):
+        for name in ("test_a", "test_b", "test_c"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
+        scratch, real = self.tmp / "scratch", parity.compile_case
+        scratch.mkdir()
+
+        def failing(ctx, cid, *args):
+            if cid == "test_b":
+                raise parity.HarnessError("compiler vanished")
+            return real(ctx, cid, *args)
+
+        with mock.patch.object(parity, "compile_case", failing), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)):
+            code, _ = self.run_cli("--unpinned-oracle")
+        self.assertEqual(code, 2)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    def test_an_interrupted_batch_leaves_no_work_directory(self):
+        for name in ("test_a", "test_b"):
+            write(self.root / "tests/fixtures/programs" / f"{name}.ts",
+                  'import "node:timers";\n// node-out: hi\n// perry-out: hi\n')
+        scratch = self.tmp / "scratch"
+        scratch.mkdir()
+
+        def interrupted(futures):
+            raise KeyboardInterrupt
+
+        with mock.patch.object(parity, "wait", interrupted), \
+                mock.patch.object(parity.tempfile, "tempdir", str(scratch)), \
+                self.assertRaises(KeyboardInterrupt):
+            self.run_cli("--unpinned-oracle")
+        self.assertEqual(list(scratch.iterdir()), [])
 
 
 class Companions(unittest.TestCase):

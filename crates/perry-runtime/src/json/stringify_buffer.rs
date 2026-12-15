@@ -13,10 +13,8 @@ use super::*;
 /// no custom `toJSON`). Distinguished via `is_uint8array_buffer`, which the
 /// Uint8Array constructor path explicitly marks (see `buffer.rs::js_uint8array_*`).
 ///
-/// Must be called BEFORE `gc_obj_type(ptr)` — `BufferHeader` has no `GcHeader`,
-/// so reading 8 bytes before the header reads unrelated memory and would
-/// dispatch to the wrong arm (or panic when `is_object_pointer` deref's a
-/// bogus `keys_array` pointer).
+/// Must be called BEFORE the `gc_obj_type(ptr)` dispatch: a `BufferHeader` is not an
+/// `ObjectHeader`, and an object arm would read its payload as one.
 pub(crate) unsafe fn stringify_buffer(ptr: *const u8, buf: &mut String) {
     crate::buffer::bytes::no_gc(|scope| {
         let buf_ptr = ptr as *const crate::buffer::BufferHeader;

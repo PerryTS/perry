@@ -63,30 +63,14 @@ pub(crate) fn inline_frame_ops(ir: &str) -> String {
     if !out.ends_with('\n') {
         out.push('\n');
     }
-    // A declaration may carry attributes (`declare nonnull ptr @...`), so look
-    // for the symbol, not the line.
-    for (symbol, decl) in [
-        (
-            "@js_shadow_frame_enter(",
+    super::declare_missing(
+        &mut out,
+        &[
             "declare ptr @js_shadow_frame_enter(i32)",
-        ),
-        (
-            "@js_shadow_frame_pop(",
             "declare void @js_shadow_frame_pop(i64)",
-        ),
-        (
-            "@llvm.memset.p0.i32(",
             "declare void @llvm.memset.p0.i32(ptr, i8, i32, i1)",
-        ),
-    ] {
-        if !out
-            .lines()
-            .any(|l| l.starts_with("declare ") && l.contains(symbol))
-        {
-            out.push_str(decl);
-            out.push('\n');
-        }
-    }
+        ],
+    );
     out.push_str(&helpers());
     out
 }

@@ -778,9 +778,9 @@ const PARK_AHEAD: std::time::Duration = std::time::Duration::from_secs(365 * 24 
 
 /// Disarm a deadline without destroying its handle.
 ///
-/// A connection that disarms its timeout on every read and re-arms it on every
-/// response — which is exactly what an HTTP keep-alive connection does — used
-/// to pay a handle per request. `timer_cancel` closes the handle, and turnloop
+/// A connection that disarms its timeout on every read and re-arms it on every response
+/// (what an HTTP keep-alive connection does) would pay a handle per request through
+/// `timer_cancel`, which closes the handle, and turnloop
 /// answers a close with *two* completions: the pending timer operation's
 /// `Cancelled`, then the handle's own `Closed`. Neither routes anywhere,
 /// because [`dispatch`] drops an unfired deadline. Moving the deadline out of

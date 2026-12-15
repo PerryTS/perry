@@ -224,11 +224,9 @@ pub extern "C" fn js_object_keys_value(value: f64) -> *mut ArrayHeader {
         // expandos (#6363) plus whatever the stdlib reports as a real own shape
         // (`StringDecoder.encoding`).
         //
-        // NB: `is_handle_band` used to return empty BEFORE the `is_small_handle`
-        // arm below, leaving the `handle_own_property_names_dispatch` lookup
-        // unreachable — `Object.keys(new StringDecoder())` was `[]` while
-        // `Object.getOwnPropertyNames` (which does consult it) said
-        // `["encoding"]`. One branch now, so the two agree.
+        // NB: `Object.keys(new StringDecoder())` is `["encoding"]`, like
+        // `Object.getOwnPropertyNames`, so the `handle_own_property_names_dispatch` lookup must
+        // stay reachable from this one branch.
         if crate::value::addr_class::is_handle_band(ptr) {
             if !crate::value::addr_class::is_small_handle(ptr) {
                 return crate::array::js_array_alloc(0);
@@ -438,26 +436,12 @@ pub(crate) fn for_in_keys_with(
     // only ever apply to a level >= 1, so nothing at level 0 needs it, and a
     // level that contributes no enumerable keys of its own never consults it.
     //
-    // The old shape paid for it unconditionally: at EVERY level it materialised
-    // the all-own-names array (a second key array, including non-enumerable
-    // names) and turned every name at every level into a heap `String` so it
-    // could be hashed into the set. Measured on the compiled claude-code TUI,
-    // one 400-character reply: 17,272 `for-in` calls, 4.00 key arrays per call,
-    // and **159,752 `String` allocations and SipHash inserts to emit 11,276
-    // keys** — an emitted/String ratio of 0.071, for 1.90 MB of bytes. The
-    // bytes are why no allocation-share ranking could see this; the executions
-    // are the cost.
-    //
-    // So: remember the levels walked, and build the set only at the moment a
-    // level >= 1 actually has an enumerable key to filter. When it is built it
-    // is built from exactly the levels already visited, which is the same
-    // content the eager version would have had at that point, so the emitted
-    // key sequence is unchanged.
+    // So: remember the levels walked, and build the set only at the moment a level >= 1
+    // actually has an enumerable key to filter. It is built from exactly the levels already
+    // visited, so the emitted key sequence is the same as an eager set would give.
     // The levels walked so far, for the rebuild that almost never happens.
-    // Inline: the measurement says 2.00 prototype levels per call, so a spill
-    // to the heap is the pathological case, not the common one — and a `Vec`
-    // here would just reintroduce one malloc per `for-in` in place of the
-    // 159,947 this change removes.
+    // Inline: calls walk about 2 prototype levels, so a spill to the heap is the pathological
+    // case, and a `Vec` here would cost one malloc per `for-in`.
     let mut visited = VisitedLevels::default();
     let mut shadow_live = !lazy_shadow;
     let mut level: u32 = 0;
@@ -1166,19 +1150,10 @@ pub(crate) fn canonical_array_index(s: &str) -> Option<u32> {
 
 /// Canonical decimal index from a key's bytes; Unicode keys are not indices.
 /// This is a pure read, also used by layout element-kind publication.
+/// The driver's seed rows read the same rule (`perry_abi::canonical_array_index_bytes`).
+#[inline]
 pub(crate) fn canonical_array_index_bytes(bytes: &[u8]) -> Option<u32> {
-    if bytes.is_empty() || bytes.len() > 10 || (bytes.len() > 1 && bytes[0] == b'0') {
-        return None;
-    }
-    let mut index = 0u32;
-    for &byte in bytes {
-        let digit = byte.wrapping_sub(b'0');
-        if digit > 9 {
-            return None;
-        }
-        index = index.checked_mul(10)?.checked_add(digit as u32)?;
-    }
-    (index != u32::MAX).then_some(index)
+    perry_abi::canonical_array_index_bytes(bytes)
 }
 
 /// Compute the position order that `OrdinaryOwnPropertyKeys` mandates for an
@@ -1418,9 +1393,8 @@ fn js_object_keys_shape(obj: *const ObjectHeader) -> *mut ArrayHeader {
     if obj.is_null() || !is_valid_obj_ptr(obj as *const u8) {
         // Issue #893: defensive sibling of `js_object_entries`'s
         // is_valid_obj_ptr filter — `Object.keys(undefined)` /
-        // `Object.keys(ansiStyles)` (cross-module import) previously
-        // dereferenced a low-48-bit-of-undefined pointer (~0x1) and
-        // segfaulted. Return empty array.
+        // `Object.keys(ansiStyles)` (cross-module import) would dereference a low-48-bit-of-
+        // undefined pointer (~0x1) and segfault. Return empty array.
         return crate::array::js_array_alloc(0);
     }
     // A deferred namespace (#14421) declines `ordinary_keys::try_keys` (a

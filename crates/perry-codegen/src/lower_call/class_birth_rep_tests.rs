@@ -14,7 +14,11 @@ fn mint_rep(ir: &str, callee: &str) -> String {
         .unwrap_or_else(|| panic!("no {callee} call:\n{ir}"));
     let line = ir[at..].lines().next().unwrap();
     let args = line.rsplit_once(')').unwrap().0;
-    args.rsplit_once(", ").unwrap().1.to_string()
+    args.split(", ")
+        .filter(|arg| arg.starts_with("i64 "))
+        .last()
+        .unwrap()
+        .to_string()
 }
 
 /// `class Early { a: number = this.b; b: number }`: the initializer of `a`
@@ -152,7 +156,7 @@ fn numeric_reservations_keep_the_completed_contract_after_constructor_observatio
     assert!(
         ir.lines().any(|line| {
             line.contains("@js_object_layout_for_class_keys_static(i64 0, i32 0,")
-                && line.ends_with("i64 0)")
+                && line.ends_with("i64 0, i32 -1)")
         }),
         "the reservation birth must stay keyless and Any"
     );

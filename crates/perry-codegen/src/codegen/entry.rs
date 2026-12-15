@@ -458,61 +458,46 @@ pub(super) fn compile_module_entry(
                         )
                     })
             };
-        // Next.js wall 54 (part 2): emit a string constant for every Deferred
-        // `.next/server/**` module path now (before `main` borrows `llmod`); the
-        // registration calls go in the block below. `(string_const_name,
-        // byte_len, sanitized_prefix)`.
-        // Library entries need the same registry as executables. The host owns
-        // the event loop for a dylib, but `perry_module_init` still owns module
-        // initialization. In particular, a production Next App Route reaches
-        // its webpack chunks through runtime-computed `require(absolutePath)`
-        // calls after `perry_module_init` returns. Omitting these registrations
-        // makes the first dynamic import fail only in the shared-library path.
-        let nextjs_path_inits: Vec<(String, usize, String)> = cross_module
-            .nextjs_path_init_modules
-            .iter()
-            .map(|(path, prefix)| {
-                let (cn, len) =
-                    llmod.add_string_constant(&perry_hir::source_remap::baked_path(path));
-                (cn, len, prefix.clone())
-            })
-            .collect();
-        // The on-demand CommonJS modules of a program that is not closed: one
-        // generated function registers their initializers, which the runtime
-        // runs at its first path lookup (`js_register_path_inits_lazily`), so
-        // startup pays one call, not a registry insert per module.
-        let lazy_path_registrar: Option<String> = if cross_module.lazy_path_init_modules.is_empty()
-        {
-            None
-        } else {
-            let inits: Vec<(String, usize, String)> = cross_module
-                .lazy_path_init_modules
+        // Rule R-MODULE-INDEX: every module a runtime `require(absolutePath)`
+        // may load (the Deferred `.next/server/**` modules, the
+        // `perry.compilePackages` modules, the on-demand CommonJS modules of a
+        // program that is not closed) is one row of ONE constant program
+        // table, `[N x { ptr path, i64 len, ptr init }]`, rows sorted by baked
+        // path bytes and one row per path. `main` / `perry_module_init` hands
+        // it to the runtime in one call (below): startup builds, hashes and
+        // inserts no name; the runtime finds a row by binary search only when
+        // a path is looked up. Library entries need the table as executables
+        // do: a production Next App Route reaches its webpack chunks through
+        // runtime-computed `require(absolutePath)` after `perry_module_init`.
+        let path_module_table: Option<(String, usize)> = {
+            let mut rows: Vec<(std::borrow::Cow<'_, str>, &str)> = cross_module
+                .nextjs_path_init_modules
                 .iter()
-                .map(|(path, prefix)| {
-                    let (cn, len) =
-                        llmod.add_string_constant(&perry_hir::source_remap::baked_path(path));
-                    (cn, len, prefix.clone())
-                })
+                .chain(cross_module.lazy_path_init_modules.iter())
+                .map(|(path, prefix)| (perry_hir::source_remap::baked_path(path), prefix.as_str()))
                 .collect();
-            let name = format!("{module_prefix}__perry_lazy_path_inits");
-            let registrar = llmod.define_function(&name, VOID, vec![]);
-            let _ = registrar.create_block("entry");
-            let blk = registrar.block_mut(0).unwrap();
-            for (const_name, byte_len, prefix) in &inits {
-                let path_ptr = format!("@{}", const_name);
-                let len_str = byte_len.to_string();
-                let init_addr = format!("ptrtoint (ptr @{}__init to i64)", prefix);
-                blk.call_void(
-                    "js_register_path_init",
-                    &[
-                        (PTR, path_ptr.as_str()),
-                        (I64, len_str.as_str()),
-                        (I64, init_addr.as_str()),
-                    ],
-                );
+            rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+            rows.dedup_by(|later, first| later.0 == first.0);
+            if rows.is_empty() {
+                None
+            } else {
+                let mut init = String::new();
+                for (i, (path, prefix)) in rows.iter().enumerate() {
+                    let (const_name, byte_len) = llmod.add_string_constant(path);
+                    if i > 0 {
+                        init.push_str(", ");
+                    }
+                    init.push_str(&format!(
+                        "{{ ptr, i64, ptr }} {{ ptr @{const_name}, i64 {byte_len}, ptr @{prefix}__init }}"
+                    ));
+                }
+                let name = format!("{module_prefix}__perry_path_module_table");
+                llmod.add_raw_global(format!(
+                    "@{name} = private constant [{} x {{ ptr, i64, ptr }}] [{init}]",
+                    rows.len()
+                ));
+                Some((name, rows.len()))
             }
-            blk.ret_void();
-            Some(name)
         };
         // Worker entries: `(path constant, byte_len, init symbol)`, registered
         // below before any module init so every way of constructing a Worker
@@ -611,6 +596,14 @@ pub(super) fn compile_module_entry(
                 Vec::new()
             }
         };
+        const LAYOUT_TAGS: &str = "perry_runtime_layout_tags";
+        if !runtime_layout_fixups.is_empty() {
+            crate::codegen::realm_image::define_tag_fixup_function(
+                llmod,
+                LAYOUT_TAGS,
+                &runtime_layout_fixups,
+            );
+        }
         let entry_name = if browser_eval {
             super::native_browser_entry::name(module_prefix, true)
         } else if is_dylib {
@@ -698,7 +691,9 @@ pub(super) fn compile_module_entry(
             }
             // Apple pointer tags the emitted key lists cannot carry statically,
             // stored before the first birth can read a list.
-            crate::codegen::realm_image::emit_tag_fixups(blk, &runtime_layout_fixups);
+            if !runtime_layout_fixups.is_empty() {
+                blk.call_void(LAYOUT_TAGS, &[]);
+            }
             // Two-phase realm: tell the runtime before anything can touch a
             // realm (an atomic store). Check mode poisons phase-B slots.
             if crate::expr::property_get::globalget::realm_two_phase() {
@@ -798,12 +793,10 @@ pub(super) fn compile_module_entry(
                 }
             }
             // Wire up stdlib HANDLE_METHOD_DISPATCH eagerly when stdlib is
-            // linked. Previously this was only called from
-            // `ensure_pump_registered`, which fires lazily on the first
-            // deferred-promise resolution — so sync-only programs (e.g.
-            // pure crypto/hash pipelines — issue #86) never registered
-            // the dispatcher and handle-based method calls fell through
-            // to `js_native_call_method` which returned a non-Perry NaN
+            // linked, not lazily from `ensure_pump_registered` (first deferred-promise
+            // resolution): a sync-only program (e.g. pure crypto/hash pipelines, issue #86) would
+            // never register the dispatcher, and handle-based method calls would fall through
+            // to `js_native_call_method`, which returns a non-Perry NaN
             // (`typeof === 'number'`). Guarded on `needs_stdlib` because
             // the runtime-only link doesn't pull in the stub symbol.
             if cross_module.needs_stdlib {
@@ -891,37 +884,19 @@ pub(super) fn compile_module_entry(
             {
                 blk.call_void("js_globalthis_seed_async_local_storage", &[]);
             }
-            // #8040: record the path->init addresses BEFORE the eager init
-            // loop below. Recording is pure bookkeeping — "No init runs here,
-            // only the address is recorded" — but a module that performs a
-            // runtime path-require DURING its own eager init (Next's
-            // webpack-runtime loads chunk 2 while initializing) previously hit
-            // an empty init registry and died with MODULE_NOT_FOUND, even
-            // though the chunk was compiled and its init address was about to
-            // be recorded a few instructions later.
-            // Next.js wall 54 (part 2): record each Deferred `.next/server/**`
-            // module's `__init` address under its absolute path so a runtime
-            // `require(absolutePath)` (turbopack page/chunk loading) can trigger
-            // its init lazily. No init runs here — only the address is recorded.
-            // The `<prefix>__init` symbols are already declared above for every
-            // non-entry prefix, so `ptrtoint` of the symbol resolves at link.
-            for (const_name, byte_len, prefix) in &nextjs_path_inits {
-                let path_ptr = format!("@{}", const_name);
-                let len_str = byte_len.to_string();
-                let init_addr = format!("ptrtoint (ptr @{}__init to i64)", prefix);
+            // #8040: hand the module table over BEFORE the eager init loop
+            // below. It is pure bookkeeping (no init runs here), but a module
+            // that performs a runtime path-require DURING its own eager init
+            // (Next's webpack-runtime loads chunk 2 while initializing) must
+            // already find the compiled chunk. The `<prefix>__init` symbols the
+            // rows name are declared above for every non-entry prefix.
+            if let Some((table, rows)) = &path_module_table {
                 blk.call_void(
-                    "js_register_path_init",
+                    "js_register_path_module_table",
                     &[
-                        (PTR, path_ptr.as_str()),
-                        (I64, len_str.as_str()),
-                        (I64, init_addr.as_str()),
+                        (PTR, format!("@{table}").as_str()),
+                        (I64, rows.to_string().as_str()),
                     ],
-                );
-            }
-            if let Some(registrar) = &lazy_path_registrar {
-                blk.call_void(
-                    "js_register_path_inits_lazily",
-                    &[(PTR, format!("@{registrar}").as_str())],
                 );
             }
             for (const_name, byte_len, init) in &worker_entry_inits {
@@ -1128,6 +1103,7 @@ pub(super) fn compile_module_entry(
             program_has_tla: cross_module.program_has_tla,
             program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
             performance_now_is_clock: cross_module.performance_now_is_clock,
+            process_stdio_unlinked: cross_module.process_stdio_unlinked,
             program_has_thread_agents: cross_module.program_has_thread_agents,
             func: main,
             module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1323,6 +1299,7 @@ pub(super) fn compile_module_entry(
             held_lens: Vec::new(),
             loop_polls: Default::default(),
             poll_stride_counter_slot: None,
+            poll_reenter: None,
             nopoll_clone_depth: 0,
             nopoll_typed: Default::default(),
             ta_int_cmp_off: false,
@@ -1766,13 +1743,9 @@ pub(super) fn compile_module_entry(
                 // #9441 — body_check: ask the liveness question AGAIN before
                 // the poll wait.
                 //
-                // The wait used to be unconditional: `js_wait_for_event` parks
-                // for up to `IDLE_CAP_MS` (1 s) when no timer deadline is
-                // nearer, even on the iteration that CONSUMED the last event
-                // source — the timers phase that fired the final timer — so the
-                // header discovered "nothing left to do" a second after the
-                // answer was already known. A program whose only work was a
-                // 20 ms `setTimeout` measured 1082 ms against node's 132 ms.
+                // `js_wait_for_event` parks for up to `IDLE_CAP_MS` (1 s) when no timer deadline is
+                // nearer, even on the iteration that CONSUMED the last event source; this look skips the
+                // wait.
                 //
                 // No wake can shorten that sleep, which is why the fix is a
                 // look and not a notify: the removals left unserved are the ones

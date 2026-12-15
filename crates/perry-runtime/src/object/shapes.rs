@@ -2,13 +2,9 @@
 //!
 //! A shared `keys_array` already IS a shape (same pointer ⟹ same ordered
 //! key list, because mutation always forks a private clone). This module
-//! promotes that identity into an explicit per-shape key→slot table,
-//! replacing two per-consumer tables that re-derived the same map:
-//!
-//! * `KEYS_INDEX` — keyed per OBJECT, so 10k same-shape siblings built 10k
-//!   private indexes;
-//! * `WIDE_KEY_INDEX` — keys-keyed but capped at a 4-entry LRU, so any
-//!   working set past 4 wide shapes thrashed.
+//! promotes that identity into an explicit per-shape key→slot table, so one table serves
+//! every consumer: no per-object index, and no small LRU that thrashes past a few wide
+//! shapes.
 //!
 //! The pointer-keyed key→slot index remains an accelerator: every hit still
 //! re-validates the key bytes. Separately, every published `ShapeId` resolves
@@ -21,24 +17,24 @@
 //! per-slot `TAG_HOLE` validation lets its private keys array grow between
 //! amortized squeezes without retiring unrelated cached slots.
 //!
-//! #8113 removed `ObjectHeader::field_count`, so the descriptor's
-//! `live_inline_slot_count` is no longer a mirror of a header word — it is the
-//! ONLY record of the bound. Every publication below is therefore
+//! The descriptor's `live_inline_slot_count` is the ONLY record of the bound, as the
+//! header has no `field_count` word (#8113). Every publication below is therefore
 //! MINT-THEN-STAMP: the successor descriptor is fully installed while the
 //! predecessor stamp is still readable, and the `parent_class_id` store is the
 //! single, allocation-free publication point. A stamp-cleared window would be a
 //! window in which the collector sees a live bound of 0 (#7154/#7164).
-//! #8047 removed `ObjectHeader::keys_array`; consumers derive the edge from
-//! this descriptor and no compatibility mirror remains.
+//! The header has no `keys_array` (#8047); consumers derive the edge from this descriptor.
 
 use crate::array::ArrayHeader;
 use std::cell::RefCell;
 #[path = "shapes_layout_registration.rs"]
 mod layout_registration;
 pub(crate) use layout_registration::{
-    allocate_declared_layout_for_kind, allocate_declared_layout_id, fresh_semantic_generation,
-    install_declared_layout,
+    allocate_declared_layout_for_kind, allocate_declared_layout_id, birth_declared_row,
+    born_declared_row_differs, fresh_semantic_generation, install_declared_layout,
 };
+#[cfg(test)]
+pub(crate) use layout_registration::DESC_ROW_SABOTAGE;
 
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
@@ -74,6 +70,8 @@ pub(crate) use shapes_carrier_notes::{
 
 #[path = "shapes_branded_birth.rs"]
 mod shapes_branded_birth;
+#[path = "shapes_builtin_records.rs"]
+mod shapes_builtin_records;
 pub(crate) use shapes_branded_birth::branded_birth_layout;
 #[path = "shapes_birth_width.rs"]
 mod shapes_birth_width;
@@ -83,7 +81,7 @@ mod shapes_fill_last;
 pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
 mod shapes_runtime_base;
-pub(crate) use shapes_fill_last::fill_last;
+pub(crate) use shapes_fill_last::{fill_last, fill_last_reaches};
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
@@ -119,15 +117,20 @@ mod shapes_seed_records;
 mod shapes_worker_seed;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
+pub(crate) use shapes_prototype::adopt_program_proto_pages;
 #[cfg(any(test, debug_assertions))]
 pub(crate) use shapes_prototype::prototype_word_rooted_by_minor;
 pub(crate) use shapes_prototype::{
     identity_prototype_word, identity_word_slot, identity_word_slot_in, note_full_trace_begin,
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
-pub(crate) use shapes_seed_records::birth_seed_records;
+pub(crate) use shapes_seed_records::{
+    birth_seed_records, birth_unbanded_row, copied_records_verified,
+};
 #[cfg(test)]
-pub(crate) use shapes_seed_records::born_seed_record_differs;
+pub(crate) use shapes_seed_records::{
+    born_constfn_record_differs, born_seed_record_differs, seed_record_mint_differs,
+};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]
@@ -220,10 +223,7 @@ pub(crate) struct ShapeIndex {
 /// Immutable facts named by one ShapeId, copied out of the table.
 ///
 /// #8112: the table record's `keys` is the AUTHORITATIVE ordered-keys edge —
-/// the collector marks it and rewrites it in place. Before #8112 the header
-/// word was the sole strong edge and this field a weak copy that a post-visit
-/// callback repaired. The inversion is what #8047 needs, because deleting the
-/// header word must not unroot anything.
+/// the collector marks it and rewrites it in place (#8047: the header holds no keys word).
 ///
 /// The table stores a packed [`ShapeRecord`] in a chunked slab whose record
 /// addresses never move (#9706, `shapes_store.rs`); the incremental collector
@@ -1277,21 +1277,17 @@ impl ShapeTableInner {
         self.by_facts.entry_or_default(facts).push_front_fresh(id);
     }
 
-    /// Drop `id` from the accelerator bucket `facts`, removing it if emptied.
+    /// Drop `id` from the accelerator bucket `facts`, and the bucket with it
+    /// if emptied: the entry dies with its record, in the step that retires
+    /// or rekeys the record (`FactsIndex::remove_id`, one lookup for both).
+    ///
+    /// ORDERED, and it must stay ordered: `facts_push_front` is how an
+    /// installed process-global id becomes the canonical answer ahead of an
+    /// equivalent local one, and this list is read first-wins. Measured at
+    /// max length 1 on cc, so the order costs nothing to keep.
     #[inline]
     fn facts_remove(&mut self, facts: u64, id: LayoutWord) -> bool {
-        let Some(ids) = self.by_facts.get_mut(&facts) else {
-            return false;
-        };
-        // ORDERED, and it must stay ordered: `facts_push_front` is how an
-        // installed process-global id becomes the canonical answer ahead of an
-        // equivalent local one, and this list is read first-wins. Measured at
-        // max length 1 on cc, so the order costs nothing to keep.
-        let removed = ids.remove_ordered(id);
-        if ids.is_empty() {
-            self.by_facts.remove(&facts);
-        }
-        removed
+        self.by_facts.remove_id(facts, id)
     }
 }
 
@@ -1316,26 +1312,25 @@ impl ShapeTable {
         (&raw mut (*slot).slab).write(std::cell::UnsafeCell::new(ShapeSlab::new_agent()));
         (&raw mut (*slot).inner).write(RefCell::new(ShapeTableInner {
             owned_indices: crate::fast_hash::new_ptr_hash_map(),
-            by_facts: shapes_facts_index::FactsIndex::new(),
+            by_facts: shapes_facts_index::FactsIndex::with_capacity(
+                shapes_builtin_records::BUILTIN_FACTS_RECORDS,
+            ),
             owned_families: crate::fast_hash::new_ptr_hash_map(),
             keyless_family: IdList::default(),
             young_keys: crate::gc::young_log::YoungLog::new(),
         }));
         let table = &*slot;
-        table.seed_function_shapes();
-        table.seed_native_birth_layouts();
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn seed_function_shapes(&self) {
-        let mut inner = self.inner.borrow_mut();
-        // Seed fixed function layouts once per agent. These keyless intrinsic
-        // records have no GC edges; the external-carrier flag retains them
-        // through full pruning. The ordinary intern sees the same records.
-        for (id, kind, proto, summary) in crate::closure::shape::intrinsic_shapes() {
-            self.seed_function_shape(&mut inner, ShapeId(id), kind, proto, summary);
-        }
+        #[cfg(debug_assertions)]
+        let created = table.inner.borrow().by_facts.capacity();
+        // R-STATIC-BAND S4.6: the built-in records come from the compiler-owned
+        // table; nothing is constructed or folded here.
+        table.adopt_builtin_records();
+        #[cfg(debug_assertions)]
+        debug_assert_eq!(
+            table.inner.borrow().by_facts.capacity(),
+            created,
+            "the native records rehashed the exact-facts index"
+        );
     }
 
     /// R-SEED-IMAGE P1: room for `records` more exact-facts entries, sized by
@@ -1370,6 +1365,7 @@ impl ShapeTable {
             band.facts,
             band.facts_cap as usize,
             band.facts_len as usize,
+            band.builtins as usize == perry_abi::builtin_records::BUILTIN_RECORD_COUNT,
         )
     }
 
@@ -1404,14 +1400,14 @@ impl ShapeTable {
             return;
         };
         let mut inner = self.inner.borrow_mut();
-        for (id, kind, proto, summary) in crate::closure::shape::intrinsic_shapes() {
-            let index = id.wrapping_sub(crate::codegen_abi::FUNCTION_SHAPE_BASE);
-            let keys = if crate::closure::shape::family_lists_prototype(index) {
+        let family = crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize;
+        for row in &perry_abi::builtin_records::BUILTIN_RECORDS[..family] {
+            let keys = if row.keys == perry_abi::builtin_records::BUILTIN_KEYS_FAMILY_CTOR {
                 ctor_keys
             } else {
                 keys
             };
-            self.key_function_shape(&mut inner, ShapeId(id), kind, proto, summary, keys);
+            self.key_function_shape(&mut inner, row, keys);
         }
     }
 
@@ -1419,42 +1415,16 @@ impl ShapeTable {
     fn key_function_shape(
         &self,
         inner: &mut ShapeTableInner,
-        id: ShapeId,
-        kind: ShapeObjectKind,
-        proto: u64,
-        summary: u8,
+        row: &perry_abi::builtin_records::PerryBuiltinRecordV1,
         keys: super::ObjectKeys,
     ) {
-        let rep = super::field_rep::REP_ANY;
-        let index = if id == ShapeId(crate::codegen_abi::FUNCTION_DICTIONARY_SHAPE) {
-            4
-        } else {
-            id.0 - crate::codegen_abi::FUNCTION_SHAPE_BASE
-        };
-        let word = LayoutWord(crate::codegen_abi::intrinsic_function_layout_word(index));
+        let word = LayoutWord(row.word);
         let Some(r) = self.slab().handle_record_ptr(word) else {
             return;
         };
-        let facts = |node: u32, list: u64, count: u32, summary: u8| {
-            shapes_store::integrity_facts_key(
-                shapes_store::facts_key_proto_with_special(
-                    shapes_store::list_identity(node, list),
-                    count,
-                    0,
-                    0,
-                    kind,
-                    0,
-                    proto,
-                    summary,
-                    rep,
-                    &[],
-                    &[],
-                ),
-                0,
-            )
-        };
+        let summary = row.summary;
         let root = crate::object::canonical_keys::ROOT_NODE;
-        inner.facts_remove(facts(root, 0, 0, summary), word);
+        inner.facts_remove(row.facts, word);
         inner.family_remove(root, 0, word);
         let list = keys.arr() as u64;
         // SAFETY: the record is this table's published family record; no
@@ -1470,56 +1440,15 @@ impl ShapeTable {
             std::ptr::write(r, std::ptr::read(r).with_summary(keyed));
             keyed
         };
-        inner.facts_append_fresh(facts(keys.node(), list, keys.count(), keyed), word);
-        inner.family_append_fresh(keys.node(), list, word);
-    }
-
-    // Keep one installer for all nine records: constant iteration facts must
-    // not clone record construction and hashing into the startup function.
-    #[inline(never)]
-    fn seed_function_shape(
-        &self,
-        inner: &mut ShapeTableInner,
-        id: ShapeId,
-        kind: ShapeObjectKind,
-        proto: u64,
-        summary: u8,
-    ) {
-        let rep = super::field_rep::REP_ANY;
-        let mut record = ShapeRecord::new(0, 0, 0, 0, kind, 0)
-            .with_proto_id(proto)
-            .with_summary(summary)
-            .with_special_facts(rep, &[], &[]);
-        record.set(RECORD_FLAG_EXTERNAL_CARRIER, true);
-        // SAFETY: no reference into the slab is held while seeding.
-        let index = if id == ShapeId(crate::codegen_abi::FUNCTION_DICTIONARY_SHAPE) {
-            4
-        } else {
-            id.0 - crate::codegen_abi::FUNCTION_SHAPE_BASE
-        };
-        let word = LayoutWord(crate::codegen_abi::intrinsic_function_layout_word(index));
-        let id = unsafe { self.slab_mut().publish_static(id, word, record) }
-            .expect("intrinsic layout publication")
-            .word
-            .0;
-        let facts = shapes_store::integrity_facts_key(
-            shapes_store::facts_key_proto_with_special(
-                shapes_store::list_identity(crate::object::canonical_keys::ROOT_NODE, 0),
-                0,
-                0,
-                0,
-                kind,
-                0,
-                proto,
-                summary,
-                rep,
-                &[],
-                &[],
-            ),
-            0,
+        let keyed_facts = perry_abi::builtin_records::builtin_keyed_facts(
+            row,
+            keys.node(),
+            list,
+            keys.count(),
+            keyed,
         );
-        inner.facts_append_fresh(facts, LayoutWord(id));
-        inner.family_append_fresh(crate::object::canonical_keys::ROOT_NODE, 0, LayoutWord(id));
+        inner.facts_append_fresh(keyed_facts, word);
+        inner.family_append_fresh(keys.node(), list, word);
     }
 
     /// Shared view of the slab. Sound under the single-threaded agent
@@ -2870,9 +2799,7 @@ pub(crate) fn shape_keys_and_proto_for_word(shape_id: LayoutWord) -> Option<(u64
 /// #9706: a slab probe — band select, page, chunk, record — with no hash,
 /// no `RefCell` borrow and no invalidation epoch; and no runtime-state fetch
 /// either: it reads this agent's published directory
-/// ([`ShapeSlab::agent_record`]). The direct-mapped way cache
-/// that used to front the hash map is gone because the slab IS that cache:
-/// a hit was "mask, compare, deref" and a probe is "shift, index, deref".
+/// ([`ShapeSlab::agent_record`]). No cache fronts it: a probe is "shift, index, deref".
 #[inline]
 pub(crate) fn shape_descriptor_for_word(shape_id: LayoutWord) -> Option<ShapeDescriptor> {
     let record = ShapeSlab::agent_record_for_word_present(shape_id)?;
@@ -4320,12 +4247,9 @@ pub(crate) unsafe fn birth_stamp_object_shape(
         // and allocation bound, so it is already the exact descriptor.  The
         // cached id can legitimately disagree when an object reserves hidden
         // inline slots that have no public key (fs.Stats has 21 keys and four
-        // hidden Date slots).  Before #8047 this fallback rebuilt the same
-        // facts from the header's `keys_array` mirror.  With that mirror gone,
-        // rebuilding through `birth_publish_object_shape` would instead use a
-        // null edge and overwrite the exact 21/25 descriptor with a keyless
-        // 0/25 one.  Keep the exact descriptor already stamped by
-        // `set_object_keys_array_with_live`.
+        // hidden Date slots).  Rebuilding through `birth_publish_object_shape` would use a null
+        // edge and overwrite the exact 21/25 descriptor with a keyless 0/25 one.  Keep the exact
+        // descriptor already stamped by `set_object_keys_array_with_live`.
         debug_assert_object_shape_parity(obj);
     }
 }
@@ -5963,7 +5887,11 @@ fn remove_descriptor_indexed_under(inner: &mut ShapeTableInner, id: LayoutWord, 
     // The census is keyed by the minted identity, not the layout word.
     crate::object::shape_mint_census::note_retire(record.shape_id);
     if record.has(RECORD_FLAG_FACTS_INDEXED) {
-        inner.facts_remove(record.facts_key_with_keys(indexed), id);
+        let _removed = inner.facts_remove(record.facts_key_with_keys(indexed), id);
+        #[cfg(test)]
+        if !_removed {
+            RELOADLEAK_FACTS_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     inner.family_remove(record.keys_node(), indexed, id);
     // Unlike the two rekey paths, retirement does not transfer this record.
@@ -6051,15 +5979,14 @@ pub(crate) unsafe fn debug_assert_object_shape_parity_for_keys(
 /// Drop the stamp iff the word currently holds one, leaving a real
 /// `parent_class_id` untouched. Returns true when a stamp was cleared.
 ///
-/// # TEST-ONLY since #8113
+/// # TEST-ONLY
 ///
-/// Production code must never clear a stamp. The descriptor is now the sole
+/// Production code must never clear a stamp. The descriptor is the sole
 /// record of the live inline-slot bound, so an unstamped receiver reports a
 /// bound of ZERO — its payload stops being traced, rewritten, and writable.
-/// Every mutation that used to clear-then-re-mint is mint-then-stamp instead
-/// (`publish_object_live_slot_count`, `publish_object_shape_from`), which has no
-/// window at all. This survives only so tests can MANUFACTURE the unstamped
-/// state and assert what the runtime does with it.
+/// Every mutation is mint-then-stamp (`publish_object_live_slot_count`,
+/// `publish_object_shape_from`), which has no window at all. This exists only so tests
+/// can MANUFACTURE the unstamped state and assert what the runtime does with it.
 #[cfg(test)]
 #[inline]
 pub(crate) unsafe fn clear_object_shape_stamp(obj: *mut crate::object::ObjectHeader) -> bool {
@@ -7093,6 +7020,7 @@ mod integrity;
 pub(crate) use integrity::{transition_object_integrity, INTEGRITY_FLAGS};
 
 /// Resolve an unchanged global identity. Absent IDs never address the Region.
+#[inline]
 pub(crate) fn record_by_identity(identity: ShapeId) -> Option<ShapeRecordRef> {
     std::ptr::NonNull::new(ShapeSlab::agent_record_present(identity)?).map(ShapeRecordRef)
 }
@@ -7100,6 +7028,7 @@ pub(crate) fn record_by_identity(identity: ShapeId) -> Option<ShapeRecordRef> {
 pub(crate) fn handle_by_identity(identity: ShapeId) -> Option<LayoutWord> {
     record_by_identity(identity).map(|r| unsafe { (*r.0.as_ptr()).layout_word })
 }
+#[inline]
 pub(crate) fn shape_descriptor_by_id(identity: ShapeId) -> Option<ShapeDescriptor> {
     let r = record_by_identity(identity)?;
     Some(unsafe { (*r.0.as_ptr()).lift(r.0.as_ptr()) })
@@ -7238,6 +7167,38 @@ pub(crate) unsafe fn published_static_request(
         "static layout request {word:#x} republished with other facts"
     );
     Some(word)
+}
+
+/// STATICKEYS (read by a debug assertion only): the record a reused static word names holds the
+/// keys the request publishes, in order. Its keys array is the canonical list
+/// (the address is the content identity); a request's list may be a class's
+/// own array of the same content, so keys equal by value count too.
+///
+/// # Safety
+/// `keys` is a live keys array of at least `count` entries.
+pub(crate) unsafe fn published_word_keys_match(
+    word: u32,
+    keys: *const ArrayHeader,
+    count: u32,
+) -> bool {
+    let Some(record) =
+        ShapeSlab::agent_record_for_word_present(crate::codegen_abi::LayoutWord(word))
+    else {
+        return false;
+    };
+    let published = (*record).keys as usize as *const ArrayHeader;
+    if published == keys {
+        return true;
+    }
+    if published.is_null() || keys.is_null() {
+        return count == 0;
+    }
+    let a = crate::array::array_elements_ptr(published) as *const f64;
+    let b = crate::array::array_elements_ptr(keys) as *const f64;
+    (0..count as usize).all(|i| {
+        let (x, y) = (*a.add(i), *b.add(i));
+        x.to_bits() == y.to_bits() || crate::string::js_string_equals_value(x, y) != 0
+    })
 }
 
 fn identity_of_published_word(word: LayoutWord) -> u32 {
@@ -8019,4 +7980,84 @@ pub(crate) fn snap_image_counter_cells() -> Vec<(String, usize, usize)> {
 #[cfg(test)]
 pub(crate) fn snap_image_test_waste_id(proto_id: u64) -> u32 {
     alloc_shape_id(proto_id).map_or(0, |i| i.0)
+}
+
+/// RELOADLEAK1 fixture (test only): every live record as
+/// (id, flags, proto_id, proto_cell, keys, key count, static row).
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn reloadleak_records() -> Vec<(u32, u8, u64, u64, u64, u32, bool)> {
+    let mut out = Vec::new();
+    let slab = crate::state::state().shapes.slab();
+    slab.for_each_handle(|id, record| {
+        let r = unsafe { &*record };
+        out.push((
+            id.0,
+            r.flags(),
+            r.proto_id,
+            r.proto_cell,
+            r.keys,
+            r.logical_key_count as u32,
+            slab.row_is_static(id),
+        ));
+    });
+    out
+}
+
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) const RELOADLEAK_FLAGS: [(u8, &str); 4] = [
+    (RECORD_FLAG_EXTERNAL_CARRIER, "ext"),
+    (shapes_store::RECORD_FLAG_CACHE_CARRIER, "cache"),
+    (RECORD_FLAG_OLD_CARRIER, "old"),
+    (RECORD_FLAG_CARRIED_SEEN, "seen"),
+];
+
+/// RELOADLEAK2 fixture (test only): `[buckets counted, ids, ids with no
+/// record, ids whose record is not indexed under this bucket, ids minted,
+/// occupied rows]`.
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn reloadleak_facts_audit() -> [usize; 6] {
+    let table = &crate::state::state().shapes;
+    let inner = table.inner.borrow();
+    let slab = table.slab();
+    let (mut ids, mut dead, mut mismatch) = (0usize, 0usize, 0usize);
+    for (key, list) in inner.by_facts.iter() {
+        for &id in list.as_slice() {
+            ids += 1;
+            match slab.get_handle(id) {
+                None => dead += 1,
+                Some(r) => {
+                    if !r.has(RECORD_FLAG_FACTS_INDEXED) || r.facts_key_with_keys(r.keys) != key {
+                        mismatch += 1;
+                        eprintln!(
+                            "RELOADLEAK-MISMATCH id={:#x} indexed={} keys={:#x} node={} n={} kind={} proto_id={:#x}",
+                            id.0,
+                            r.has(RECORD_FLAG_FACTS_INDEXED),
+                            r.keys,
+                            r.keys_node(),
+                            r.logical_key_count,
+                            r.object_kind().code(),
+                            r.proto_id
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let minted = SHAPE_ID_NEXT
+        .iter()
+        .map(|n| n.load(std::sync::atomic::Ordering::Relaxed) - STATIC_SHAPE_ID_END)
+        .sum::<u32>() as usize;
+    [inner.by_facts.len(), ids, dead, mismatch, minted, inner.by_facts.iter().count()]
+}
+
+/// RELOADLEAK2 fixture: retirements whose facts entry was not found.
+#[cfg(test)]
+pub(crate) static RELOADLEAK_FACTS_MISSES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// RELOADLEAK2 sabotage arm (test only): emptied by_facts rows stay in place
+/// on this thread (the two-lookup removal).
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn reloadleak_skip_facts_row_delete() {
+    shapes_facts_index::FACTS_ROW_DELETE_SKIPPED.with(|c| c.set(true));
 }

@@ -70,16 +70,11 @@ fn test_clear_marks_resets_all() {
     }
 }
 
-/// Issue #856 regression: `mark_stack_roots` performs a `setjmp`
-/// into a `u64` register-snapshot buffer, and `promise.rs` does a
-/// `setjmp` into an `i32` trap buffer. Both used to declare their
-/// own conflicting `extern "C" fn setjmp(...)` — the Rust compiler
-/// emitted `clashing_extern_declarations`, and on platforms where
-/// the ABI didn't happen to round-trip the bits the behaviour was
-/// UB. The fix routes both through `crate::ffi::setjmp::setjmp`
-/// with a libc-matching `*mut c_int` signature; this test exists
-/// to make sure the GC stack-scan path keeps running without
-/// crashing now that the extern is shared.
+/// Issue #856: `mark_stack_roots` performs a `setjmp` into a `u64` register-snapshot
+/// buffer, and `promise.rs` does a `setjmp` into an `i32` trap buffer. Both go through
+/// `crate::ffi::setjmp::setjmp` with a libc-matching `*mut c_int` signature, so there is
+/// one extern declaration; this test makes sure the GC stack-scan path keeps running
+/// without crashing with it shared.
 ///
 /// `gc_collect_inner` invokes `mark_stack_roots`, which is the
 /// real production setjmp call site. The matching promise.rs

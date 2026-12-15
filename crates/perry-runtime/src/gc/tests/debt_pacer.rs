@@ -154,12 +154,12 @@ fn active_cycle_gc_check_trigger_calls_pay_bounded_assist_work() {
 /// using only the slice of work performed from `gc_check_trigger` (the
 /// allocator), never a host safepoint (`js_gc_step_work_units`).
 ///
-/// Before #6180 the assist path bailed at the first non-mark phase, so a pure
-/// compute loop that never reached the event pump would start a cycle, advance
-/// it to `AtomicFinalize`, and park there forever: the incremental mark barrier
-/// stayed enabled and nothing was ever swept, so resident memory grew without
-/// bound. This proves the parking hole is closed — dead malloc churn is
-/// reclaimed and the live root survives, entirely from allocation-side assists.
+/// The assist path must not bail at the first non-mark phase: a pure compute loop
+/// that never reached the event pump would start a cycle, advance it to
+/// `AtomicFinalize`, and park there forever, with the incremental mark barrier
+/// enabled and nothing swept, so resident memory would grow without bound. This
+/// proves dead malloc churn is reclaimed and the live root survives, entirely from
+/// allocation-side assists.
 ///
 /// Host-driven incremental sweep/reclaim *slicing* (partial-progress pauses) is
 /// covered separately in `incremental_sweep_reclaim.rs`.

@@ -11,7 +11,7 @@ See [WASI_SUPPORT.md](WASI_SUPPORT.md) for the implemented standalone profile.
 
 | Format and direction | Implemented profile | Remaining gap |
 | --- | --- | --- |
-| WASI 0.1 / Preview 1 input | Native `node:wasi` hosting and `--target wasip1` core-module output; see [P1 scope](WASI_P1_HOSTING.md) | Wider API/platform qualification; optional host networking extensions |
+| WASI 0.1 / Preview 1 input | Native `node:wasi` hosting and `--target wasi --wasi-preview 1` core-module output; see [P1 scope](WASI_P1_HOSTING.md) | Wider API/platform qualification; optional host networking extensions |
 | WASI 0.2 / Preview 2 output | Standalone commands; staged packages qualified on Linux x86_64, macOS ARM64 and Windows x64 | Requalify changed artifacts before shipping; publication is separate |
 | Typed synchronous components | Native Perry hosts third-party components; Perry libraries import/export WIT services and compose with Rust | Current combined execution qualification is Linux; broader platform/package coverage remains open |
 | WASI 0.3.0 input | Turnloop providers, async calls, native TypeScript future/stream readers and producers, command hosting and supported concurrent HTTP layouts | Nested/imported HTTP implementations use serialized fallback; broader platform qualification and final packages remain open |
@@ -30,7 +30,7 @@ third-party core modules inside native Perry. P1 output was deferred until an
 actual deployment required it; one now does, in a Rust embedder that runs
 several Preview 1 guests in one process and cannot take a second WASI layer
 for a single guest. For that deployment shape, a P1 core-module output is
-accepted as `--target wasip1`, a sibling of `--target wasi`, implemented in
+accepted as `--target wasi --wasi-preview 1`, a sibling of `--target wasi`, implemented in
 [#13259](https://github.com/PerryTS/perry/issues/13259). Its contract is in
 [WASI_P1_OUTPUT.md](WASI_P1_OUTPUT.md): a baseline profile on standard
 `wasi_snapshot_preview1` imports, qualified on the pinned Wasmtime, plus
@@ -39,7 +39,7 @@ opt-in, documented host extensions for outbound networking and page discard.
 P1 does not supply the typed component interfaces needed for reusable
 plugins. The Component Model remains the path for new reusable-component
 authoring, with a tested P2 profile and P3 native async as a subsequent
-milestone; `--target wasip1` is not a second component path.
+milestone; `--target wasi --wasi-preview 1` is not a second component path.
 
 P1 output needs its own runtime build, sysroot/link recipe, supported API
 profile, packaging and CI. Reusing a wasm32 layout is not sufficient: Perry's

@@ -691,8 +691,8 @@ fn rename_in_expr(e: &mut Expr, map: &HashMap<LocalId, LocalId>) {
 
 fn rename_in_stmt(stmt: &mut Stmt, map: &HashMap<LocalId, LocalId>) {
     // #8208: `each_expr_mut` only reaches LocalIds that live inside an Expr, so
-    // `ReleaseBoxes` — a bare LocalId list with no sub-expression — used to be
-    // walked straight past. That is not cosmetic: a stale id here would release
+    // `ReleaseBoxes` — a bare LocalId list with no sub-expression — is walked
+    // straight past. That is not cosmetic: a stale id here would release
     // a still-live local's cell and hand it to the next allocation. Rename it
     // like a `LocalSet` target, which is what `Stmt::ReleaseBoxes`' doc
     // requires of any renaming pass.

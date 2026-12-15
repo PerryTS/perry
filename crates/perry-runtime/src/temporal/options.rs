@@ -21,10 +21,7 @@ use temporal_rs::options::{
 use temporal_rs::parsers::Precision;
 use temporal_rs::partial::{PartialTime, PartialZonedDateTime};
 use temporal_rs::provider::TransitionDirection;
-use temporal_rs::{
-    Calendar, MonthCode, PlainDate, PlainDateTime, PlainMonthDay, PlainTime, PlainYearMonth,
-    TimeZone, TinyAsciiStr, UtcOffset, ZonedDateTime,
-};
+use temporal_rs::{Calendar, MonthCode, PlainTime, TimeZone, TinyAsciiStr, UtcOffset};
 
 // ---- low-level JS object field reads --------------------------------------
 
@@ -444,69 +441,6 @@ pub fn assert_locale_string_calendar_no_iso_carveout(instance_calendar: &str, op
     }
 }
 
-/// `H:MM:SS AM/PM`, the en-US default wall-clock rendering shared by the
-/// time-bearing `toLocaleString` formatters below.
-fn locale_time_12h(hour: u8, minute: u8, second: u8) -> String {
-    let (h12, suffix) = match hour {
-        0 => (12, "AM"),
-        1..=11 => (hour, "AM"),
-        12 => (12, "PM"),
-        _ => (hour - 12, "PM"),
-    };
-    format!("{h12}:{minute:02}:{second:02} {suffix}")
-}
-
-// The valid-path formatters render straight from the calendar-aware accessors.
-// Because the ISO-8601 calendar *is* the proleptic Gregorian calendar, those
-// accessors return identical numbers for an `iso8601` and a `gregory` instance
-// of the same date — and `assert_locale_string_calendar` has already rejected every
-// other calendar — so the output is calendar-agnostic, exactly as the
-// `calendar-mismatch` conformance tests require (an ISO and a Gregorian
-// instance must format identically).
-
-/// `M/D/YYYY` — `Temporal.PlainDate.prototype.toLocaleString` default form.
-pub fn plain_date_locale_string(d: &PlainDate) -> String {
-    format!("{}/{}/{}", d.month(), d.day(), d.year())
-}
-
-/// `M/D/YYYY, H:MM:SS AM/PM` — `Temporal.PlainDateTime` default form.
-pub fn plain_date_time_locale_string(dt: &PlainDateTime) -> String {
-    format!(
-        "{}/{}/{}, {}",
-        dt.month(),
-        dt.day(),
-        dt.year(),
-        locale_time_12h(dt.hour(), dt.minute(), dt.second())
-    )
-}
-
-/// `H:MM:SS AM/PM` — `Temporal.PlainTime` default form.
-pub fn plain_time_locale_string(t: &PlainTime) -> String {
-    locale_time_12h(t.hour(), t.minute(), t.second())
-}
-
-/// `M/YYYY` — `Temporal.PlainYearMonth` default form (no day component).
-pub fn plain_year_month_locale_string(ym: &PlainYearMonth) -> String {
-    format!("{}/{}", ym.month(), ym.year())
-}
-
-/// `M/D` — `Temporal.PlainMonthDay` default form (no year component).
-pub fn plain_month_day_locale_string(md: &PlainMonthDay) -> String {
-    format!("{}/{}", md.month_code().to_month_integer(), md.day())
-}
-
-/// `M/D/YYYY, H:MM:SS AM/PM` rendered in the instance's own time zone —
-/// `Temporal.ZonedDateTime` default form.
-pub fn zoned_date_time_locale_string(z: &ZonedDateTime) -> String {
-    format!(
-        "{}/{}/{}, {}",
-        z.month(),
-        z.day(),
-        z.year(),
-        locale_time_12h(z.hour(), z.minute(), z.second())
-    )
-}
-
 /// `GetOptionsObject`: an options argument must be `undefined` or an Object.
 /// Any other value — number, string, boolean, bigint, **symbol** — is a
 /// `TypeError`. Methods that take an options bag call this up front so a
@@ -922,8 +856,7 @@ fn relative_to_field(obj: *const crate::object::ObjectHeader) -> Option<Relative
     // and (optional) timeZone slots are resolved and validated: a bag carrying
     // a `timeZone` becomes a `ZonedDateTime` (so an invalid timezone / offset
     // string is a RangeError, a wrong-typed timezone a TypeError), otherwise a
-    // `PlainDate`. Previously this ignored both fields, so those validation
-    // cases never threw.
+    // `PlainDate`.
     if let Some(o) = as_obj(v) {
         // `ToRelativeTemporalObject` reads the calendar + full datetime field set
         // in spec (alphabetical) order: calendar, day, hour, microsecond,

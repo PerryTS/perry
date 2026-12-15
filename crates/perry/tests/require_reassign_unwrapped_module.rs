@@ -4,17 +4,14 @@
 //! instead of throwing `ReferenceError: x is not defined`.
 //!
 //! This is the exact shape of `@socketsecurity/lib`'s rolldown-bundled
-//! `dist/bin/trusted.js` and `dist/process/spawn/child.js`, which crashed on
-//! startup at the perry commit `@socketsecurity/lib` was pinned to
-//! (`06137858d`, before this fix): `register_native_fetch_and_streams`
-//! treated ANY `let/const/var x = require("<native>")` as an immutable
-//! namespace binding and emitted no runtime variable for `x` at all — correct
-//! for a `const` that's never reassigned, wrong here.
+//! `dist/bin/trusted.js` and `dist/process/spawn/child.js`.
+//! `register_native_fetch_and_streams` must not treat ANY `let/const/var x =
+//! require("<native>")` as an immutable namespace binding with no runtime variable
+//! for `x`: that is correct for a `const` that's never reassigned, wrong here.
 //!
-//! `#8342`'s CJS-wrap shadow check (already on `main`) independently protects
-//! this exact shape when the module goes through the `compilePackages` wrap,
-//! which is why this specific minimized reproduction no longer reproduces the
-//! crash in isolation on top of the current tree — the two fixes overlap for
+//! `#8342`'s CJS-wrap shadow check independently protects this exact shape when
+//! the module goes through the `compilePackages` wrap, so this minimized reproduction
+//! does not crash in isolation: the two checks overlap for
 //! the common case. This test locks down the observable contract (the
 //! reassignment resolves correctly) regardless of which of the two checks is
 //! providing it, since `register_native_fetch_and_streams`'s own gate is the

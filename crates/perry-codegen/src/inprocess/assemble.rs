@@ -1,11 +1,10 @@
 //! Assemble text with Perry's own LLVM (the MC layer that printed it).
 //!
 //! The statepoint backends print assembly so `gc_map` can rewrite the stack
-//! map (#7314), and the rewritten text used to go to whatever `clang` the host
-//! has. That clang can be older than the bundled LLVM, and an older assembler
-//! rejects directives the bundled LLVM prints: on GitHub's windows-2022 image
-//! (clang 20.1.8, Perry bundles LLVM 22) every Windows compile failed, first on
-//! `.seh_startepilogue`, then on COFF `.section ...,unique,N`.
+//! map (#7314). The rewritten text is assembled here and not by the host's
+//! `clang`, which can be older than the bundled LLVM and then rejects
+//! directives it prints: clang 20 refuses LLVM 22's `.seh_startepilogue` and
+//! COFF `.section ...,unique,N`.
 //!
 //! The LLVM C API has no assembler entry point, but module-level inline asm
 //! is parsed by the same `MCAsmParser` and streamed by the same object writer
@@ -68,8 +67,8 @@ fn machine(target: &str, cpu_flags: &[&String]) -> (String, String) {
     }
 }
 
-/// COFF: `text` without what the printer of the carrier module emits
-/// itself: the `@feat.00` definition ("redefinition of '@feat.00'"
+/// COFF and ELF: `text` without what the printer of the carrier module emits
+/// itself: COFF's `@feat.00` definition ("redefinition of '@feat.00'"
 /// otherwise) and the single-parameter `.file "name"`, whose name is
 /// returned so the carrier prints it instead (one `.file` symbol, as
 /// `clang -c` gives).
@@ -125,13 +124,13 @@ fn without_carrier_directives(text: &str) -> Result<(String, Option<String>)> {
 /// Object bytes for assembly `text` targeting `target`.
 pub(crate) fn assemble_text(text: &str, target: &str, cpu_flags: &[&String]) -> Result<Vec<u8>> {
     global_init(&[]);
-    let coff_text;
-    let (text, file) = if target.contains("windows") && target.starts_with("x86_64") {
-        let (stripped, file) = without_carrier_directives(text)?;
-        coff_text = stripped;
-        (coff_text.as_str(), file)
-    } else {
+    let stripped_text;
+    let (text, file) = if target.contains("apple") {
         (text, None)
+    } else {
+        let (stripped, file) = without_carrier_directives(text)?;
+        stripped_text = stripped;
+        (stripped_text.as_str(), file)
     };
     let triple = TargetTriple::create(target);
     let llvm_target =

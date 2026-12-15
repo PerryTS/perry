@@ -183,15 +183,9 @@ static READABLE_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
 
 /// `process.stdin.on("end" | "close", …)` listeners.
 ///
-/// These used to be stuffed into the single-slot readline `CLOSE_CALLBACK`
-/// ("only one terminal close listener is supported per process"), so every new
-/// registration silently CLOBBERED the previous one. Node allows any number,
-/// and real programs register several: the Claude Code bundle attaches three
-/// `stdin.on("end")` handlers, so the one that actually resolves its
-/// read-stdin promise was overwritten — the promise never settled, the loop
-/// ran out of work and the process exited 0 having printed nothing (piped
-/// stdin produced no output at all, while `printf "" | cc` worked because that
-/// path never registers a second listener).
+/// Node allows any number of listeners, so this cannot share the single-slot
+/// readline `CLOSE_CALLBACK`: a later registration would clobber the one that
+/// resolves a program's read-stdin promise.
 ///
 /// A `Vec` keyed like DATA/READABLE_CALLBACKS, fired in registration order.
 static STDIN_END_CALLBACKS: StdinListeners = Mutex::new(Vec::new());
@@ -240,11 +234,8 @@ thread_local! {
 //
 // The stdin listener lists (DATA/KEYPRESS/READABLE_CALLBACKS) and the readline
 // interface callbacks (line/close/question) hold JS closure pointers as raw
-// `i64` in native storage. Under the non-moving collector this was harmless —
-// the closures stay live via the JS listener graph and are never relocated —
-// so historically "no GC scanner ever visited these" (see the DATA_CALLBACKS
-// note above). But the MOVING copying minor RELOCATES a young closure and
-// leaves these native slots pointing at the stale from-space address; the next
+// `i64` in native storage. The moving copying minor RELOCATES a young closure
+// and leaves these native slots pointing at the stale from-space address; the next
 // `js_readline_process_pending` then dispatches through the stale pointer and
 // reads forwarding bytes → "value is not a function". Registering a mutable
 // root scanner makes the moving collector REWRITE these slots (and mark them),
@@ -1632,9 +1623,8 @@ pub extern "C" fn js_readline_get_prompt(handle: i64) -> *mut StringHeader {
 #[unsafe(no_mangle)]
 pub extern "C" fn js_readline_write(handle: i64, chunk: f64) -> f64 {
     let text = value_to_string(chunk);
-    // Node's Interface.write() writes the chunk to the output stream; this
-    // previously only bumped the cursor column. Write outside the borrow
-    // (see js_readline_prompt).
+    // Node's Interface.write() writes the chunk to the output stream. Write
+    // outside the borrow (see js_readline_prompt).
     let output = with_interface_mut(handle, |state| {
         state.cursor_cols = state.cursor_cols.max(text.chars().count() as i32);
         state.output
@@ -1692,9 +1682,7 @@ pub extern "C" fn js_readline_set_raw_mode(enabled: f64) -> f64 {
     perry_runtime::os::set_process_stdin_raw_state(truthy);
     try_register_pump();
     ensure_reader_started();
-    // Return a pointer-tagged handle so the chain `process.stdin.setRawMode(true)`
-    // could be extended later (Node returns `this`); for now any non-undefined
-    // value is fine.
+    // Any non-undefined value serves here; Node returns `this`.
     perry_runtime::value::js_nanbox_handle(STDIN_READLINE_HANDLE)
 }
 

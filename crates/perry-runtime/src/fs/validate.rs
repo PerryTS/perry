@@ -4,10 +4,7 @@
 //! `.code`: a non path-like first argument yields `TypeError
 //! [ERR_INVALID_ARG_TYPE]`, and the `fd`-accepting readers/writers
 //! (`readFileSync`/`writeFileSync`) treat a numeric first argument as a file
-//! descriptor — an invalid one fails with `Error [EBADF]`. Perry's `fs`
-//! helpers previously returned a sentinel (empty string, `-1`, a zeroed
-//! stats object) and never threw, so `assert.throws`-style tests saw
-//! "Missing expected exception" once #1924 stopped masking the no-throw case.
+//! descriptor — an invalid one fails with `Error [EBADF]`.
 //!
 //! These helpers are the reusable validation surface called from the top of
 //! the `fs` sync entry points. The error `.code` is recorded in the
@@ -391,10 +388,9 @@ pub(crate) fn validate_object_options(arg_name: &str, value: f64) {
 
 /// Validate the options object passed to `fs.mkdir*` (#3662). Node accepts an
 /// omitted value or a numeric/string `mode` shorthand without inspecting it;
-/// when an options *object* is supplied it requires `recursive` to be a boolean
-/// and `mode` to be a number or string, throwing
-/// `TypeError [ERR_INVALID_ARG_TYPE]` otherwise. `recursive` is checked first,
-/// matching Node's `validateBoolean(recursive, 'options.recursive')` ordering.
+/// when an options *object* is supplied it requires `recursive` to be a boolean,
+/// throwing `TypeError [ERR_INVALID_ARG_TYPE]` otherwise. `mode` is read once,
+/// by `parse_file_mode`, which owns its validation.
 pub(crate) fn validate_mkdir_options(options_value: f64) {
     if !is_plain_options_object(options_value) {
         return;
@@ -409,16 +405,6 @@ pub(crate) fn validate_mkdir_options(options_value: f64) {
         throw_received_type_error(
             "The \"options.recursive\" property must be of type boolean. Received ",
             recursive,
-        );
-    }
-
-    let mode_key = js_string_from_bytes(b"mode".as_ptr(), 4);
-    let mode = crate::object::js_object_get_field_by_name_f64(obj, mode_key);
-    let mode_jv = JSValue::from_bits(mode.to_bits());
-    if !is_nullish(mode_jv) && !is_numeric(mode_jv) && !mode_jv.is_any_string() {
-        throw_received_type_error(
-            "The \"options.mode\" property must be of type number. Received ",
-            mode,
         );
     }
 }

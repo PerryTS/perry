@@ -1650,8 +1650,8 @@ fn test_lazy_media_mutable_scanner_rewrites_callback_slots() {
 // ---------------------------------------------------------------------------
 // 2026-07-09 GC audit, wave 1: raw-pointer windows across user callbacks.
 // Each test forces a COPIED (moving) minor GC from inside the user callback —
-// with the pre-fix code the helper kept reading through pre-move raw
-// pointers / unrooted Rust buffers, publishing from-space addresses.
+// a helper that reads through pre-move raw pointers or unrooted Rust buffers would
+// publish from-space addresses.
 // ---------------------------------------------------------------------------
 
 fn string_value_content(value: f64) -> String {

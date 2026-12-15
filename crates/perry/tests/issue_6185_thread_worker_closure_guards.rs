@@ -169,7 +169,7 @@ console.log(out);
 
 /// Same module-global-read rejection, but with the spawn callsite inside a
 /// STATIC method — `compile_static_method` seeds its FnCtx `local_types`
-/// from `module_global_types` (it didn't pre-#6185), so the classifier can
+/// from `module_global_types`, so the classifier can
 /// see the binding's heap type there too.
 #[test]
 fn rejects_module_object_read_in_static_method_worker() {

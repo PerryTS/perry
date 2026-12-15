@@ -8,14 +8,15 @@
 //! matches the variants it actually needs to act on.
 //!
 //! The match below is **exhaustive on purpose** — adding a new `Expr` variant
-//! to `ir.rs` without listing it here is a compile error. Historically, the
-//! consumers each carried their own walker with a `_ => {}` catch-all; new
-//! variants like `Uint8ArrayGet` (issue #169) and SSO-related shapes (#214)
-//! silently fell through and produced runtime miscompiles. Concentrating the
+//! to `ir.rs` without listing it here is a compile error. A walker with a `_ => {}`
+//! catch-all silently skips new variants like `Uint8ArrayGet` (issue #169) and
+//! SSO-related shapes (#214), which produces runtime miscompiles. Concentrating the
 //! descent in one match (which the compiler enforces) closes that bug class.
 //!
 //! `stmt_any_expr` provides exhaustive statement descent for expression
-//! predicates, leaving expression and closure traversal to the caller.
+//! predicates, leaving expression and closure traversal to the caller; a
+//! predicate that always returns `false` visits every expression.
+//! `stmt_for_each_child` visits a statement's direct child statements.
 //!
 //! ## What this walker does (and doesn't)
 //!
@@ -72,7 +73,7 @@ pub use expr_mut::walk_expr_children_mut;
 pub use expr_ref::walk_expr_children;
 
 mod stmt_ref;
-pub use stmt_ref::stmt_any_expr;
+pub use stmt_ref::{stmt_any_expr, stmt_for_each_child};
 
 mod module_ref;
 pub use module_ref::module_for_each_expr;

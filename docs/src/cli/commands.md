@@ -89,7 +89,7 @@ perry main.ts -o app
 
 | Flag | Description |
 |------|-------------|
-| `-o, --output <PATH>` | Output file path, or a directory for [web-runtime](flags.md#experimental-web-runtime) |
+| `-o, --output <PATH>` | Output file path, or a directory for [`--target web`](flags.md#the-web-target) |
 | `--target <TARGET>` | Platform target (see [Compiler Flags](flags.md)) |
 | `--output-type <TYPE>` | `executable` (default) or `dylib` (plugin) |
 | `--print-hir` | Print HIR intermediate representation |
@@ -98,7 +98,9 @@ perry main.ts -o app
 | `--enable-js-runtime` | Enable V8 JavaScript runtime fallback |
 | `--enable-wasm-runtime` | Force-link the wasmi WebAssembly host runtime (auto-detected on `WebAssembly.*` use) |
 | `--type-check` | Enable type checking via tsgo |
-| `--minify` | Minify and obfuscate output (auto-enabled for `--target web`) |
+| `--minify` | Minify and obfuscate output (`perry run web-legacy` enables it; no effect, with a warning, for `--target web`) |
+| `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](flags.md#precompressed-output)) |
+| `--wasi-preview <1\|2>` | With `--target wasi`, the WASI preview to build: `2` (default) is a WASI 0.2 component, `1` a preview 1 core module. `--target wasip1` is a deprecated spelling of `--target wasi --wasi-preview 1` and warns; a target or triple that contradicts the flag, and any other target, is an error |
 | `--app-bundle-id <ID>` | Bundle ID (required for widget targets) |
 | `--bundle-extensions <DIR>` | Bundle TypeScript extensions from directory |
 
@@ -128,6 +130,7 @@ perry run                          # Auto-detect entry file
 perry run ios                      # Run on iOS device/simulator
 perry run visionos                 # Run on Apple Vision Pro simulator/device
 perry run android                  # Run on Android device
+perry run web                      # Serve the web page and open it
 perry run -- --port 3000           # Forward args to your program
 ```
 
@@ -136,7 +139,9 @@ perry run -- --port 3000           # Forward args to your program
 | `ios` | Target iOS (device or simulator) |
 | `visionos` | Target visionOS (device or simulator) |
 | `macos` | Target macOS (default on macOS host) |
-| `web` | Target web (opens in browser) |
+| `web` | The page, served on `127.0.0.1` and opened in the browser ([details](flags.md#perry-run-web)) |
+| `web-legacy` | The previous browser backend; opens its HTML file. Goes away in the next release |
+| `--no-open` | With `web`: serve the page without opening a browser |
 | `android` | Target Android device |
 | `--simulator <UDID>` | Specify iOS simulator by UDID |
 | `--device <UDID>` | Specify iOS physical device by UDID |
@@ -166,8 +171,11 @@ perry run ios --simulator 12345-ABCDE
 # Force remote build
 perry run ios --remote
 
-# Run web target
+# Serve the page and open it; Ctrl-C stops it
 perry run web
+
+# The previous browser backend, for one more release
+perry run web-legacy
 ```
 
 ## dev
@@ -194,6 +202,8 @@ perry dev src/app.ts -o build/dev-app        # override output path
 3. Watches the project root (plus any `--watch` dirs) recursively using the `notify` crate. A 300 ms **debounce** window collapses editor "save storms" into one rebuild.
 4. On each relevant change: kill the running child, recompile, relaunch. A failed build leaves the old child dead and waits for the next change; no crash loop.
 
+**State across restarts:** `perry/ui` `State` values that hold a number or a boolean survive the restart. The child gets `PERRY_DEV_STATE=<output>.state` and rewrites that file on every `State.set`; the relaunched program reads it as its states are created. A state is matched by creation order and restored only when its kind (number or boolean) still matches. Strings, objects, arrays and closures start fresh, and adding or removing a `State` before others shifts the order, so later ones may take the wrong value or reset. Only a `State` that a widget reads goes through this path; one that no widget uses compiles to a plain local and starts fresh. A new `perry dev` session starts clean, and a program run without `perry dev` never reads or writes the file.
+
 **What counts as a "relevant" change:**
 - **Trigger extensions:** `.ts`, `.tsx`, `.mts`, `.cts`, `.json`, `.toml`
 - **Ignored directories (not watched, never retrigger):** `node_modules`, `target`, `.git`, `dist`, `build`, `.perry-dev`, `.perry-cache`
@@ -212,7 +222,7 @@ cached object bytes while changed modules are parsed and compiled again. See
 
 **Not yet in scope (V2+):**
 - In-memory AST cache (reuse SWC parses across rebuilds).
-- State preservation across rebuilds / HMR — "fast restart" is the honest target.
+- Full HMR — "fast restart" is the honest target.
 
 ## check
 
@@ -320,7 +330,7 @@ perry publish android
 | `-o, --output <PATH>` | Artifact output directory (default: `dist`) |
 | `--no-download` | Skip artifact download |
 
-Apple-specific flags:
+Apple-specific flags (macOS, iOS, visionOS, tvOS and watchOS only):
 
 | Flag | Description |
 |------|-------------|
@@ -343,6 +353,10 @@ Android-specific flags:
 | `--google-play-key <PATH>` | Google Play service account JSON |
 
 On first use, `publish` auto-registers a free license key.
+
+Only the macOS, iOS, visionOS, tvOS and watchOS targets read, prompt for, export from the Keychain, upload or save Apple credentials. For every other target (Android, Linux, Windows, web) the `--apple-*`, `--certificate` and `--provisioning-profile` flags are ignored, and one line on stderr names the flags that were, never their values. Windows signing uses the `[windows]` Google Cloud KMS fields in `perry.toml`, not these flags.
+
+`perry publish web` sends the same `web` target to the build hub as before; the hub's result follows the Perry version it runs. `web-runtime` and `wasm` mean `web`, with a warning. `perry publish web-legacy` is refused before consent or upload: the hub has no target by that name. Build it locally with `perry compile main.ts --target web-legacy -o app.html`.
 
 ## setup
 

@@ -38,11 +38,10 @@ pub fn build_async_step_driver_direct(
     release_ids: &[LocalId],
     fn_offset: u32,
 ) -> Vec<Stmt> {
-    // #691 Phase 2: step closure no longer captures itself. Body
+    // #691 Phase 2: the step closure does not capture itself. Body
     // uses `Expr::CurrentStepClosure` (reads INLINE_TRAP.current_step
-    // TLS) wherever it previously did `LocalGet(step_id)`. The
-    // wrapper still needs a local to hand the freshly-constructed
-    // closure to `Expr::AsyncFirstCall`, but it's a regular immutable
+    // TLS) instead of `LocalGet(step_id)`. The wrapper still needs a local to hand the
+    // freshly-constructed closure to `Expr::AsyncFirstCall`, but it's a regular immutable
     // let (no `js_box_alloc`).
     let step_id = alloc_local(next_local_id);
 

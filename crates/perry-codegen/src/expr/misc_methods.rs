@@ -1193,10 +1193,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         }
 
         // -------- Math.hypot(...values) --------
-        // Routes through `js_math_hypot(a, b)` which uses Rust's
-        // `f64::hypot` (numerically stable for very large / very small
-        // operands vs. the naive sqrt(a² + b²)). For 3+ args we chain:
-        // hypot(a, b, c) ≡ hypot(hypot(a, b), c).
+        // V8's algorithms (perry-math): two arguments in registers to
+        // `js_math_hypot`; three or more on the stack to `js_math_hypot_n`
+        // (V8's three- and N-argument sums are not pairwise hypot).
         Expr::MathHypot(values) => {
             if values.is_empty() {
                 return Ok(double_literal(0.0));
@@ -1208,12 +1207,21 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             }
             let exprs: Vec<&Expr> = values.iter().collect();
             super::dispatch::with_math_operands(ctx, &exprs, |ctx, vals| {
-                let mut acc = vals[0].clone();
-                for rhs in &vals[1..] {
-                    let blk = ctx.block();
-                    acc = blk.call(DOUBLE, "js_math_hypot", &[(DOUBLE, &acc), (DOUBLE, rhs)]);
+                if vals.len() == 2 {
+                    return Ok(ctx.block().call(
+                        DOUBLE,
+                        "js_math_hypot",
+                        &[(DOUBLE, &vals[0]), (DOUBLE, &vals[1])],
+                    ));
                 }
-                Ok(acc)
+                let buffer = ctx.func.alloca_entry_array(DOUBLE, vals.len());
+                let blk = ctx.block();
+                for (i, v) in vals.iter().enumerate() {
+                    let slot = blk.gep(DOUBLE, &buffer, &[(I64, &i.to_string())]);
+                    blk.store(DOUBLE, v, &slot);
+                }
+                let n = vals.len().to_string();
+                Ok(blk.call(DOUBLE, "js_math_hypot_n", &[(PTR, &buffer), (I32, &n)]))
             })
         }
 
@@ -1465,6 +1473,9 @@ pub(crate) fn lower_process_stdout_on(
     handler: &Expr,
     discarded: bool,
 ) -> Result<String> {
+    if !discarded {
+        crate::lower_call::unborn_site::require_stdio_reach(ctx, "process.stdout")?;
+    }
     let rooted_operands: [&perry_hir::Expr; 2] = [event, handler];
     let (rooted_values, rooted_group) =
         crate::lower_call::lower_operand_list_rooted(ctx, &rooted_operands)?;

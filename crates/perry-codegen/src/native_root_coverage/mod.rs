@@ -3,21 +3,20 @@
 //!
 //! # Why this module exists
 //!
-//! Since #7370 native roots are the default on every target whose frames the
+//! Native roots are the default on every target whose frames the
 //! runtime can walk — every target Perry ships to except `arm64_32` watchOS and
 //! ARM64 Windows. The two suites that read as this area's coverage
-//! (`tests/shadow_slot_hygiene.rs`, `tests/scalar_replaced_slot_roots.rs`) were
-//! written against the shadow stack and, since #7493, correctly SAY so with
+//! (`tests/shadow_slot_hygiene.rs`, `tests/scalar_replaced_slot_roots.rs`) are
+//! written against the shadow stack and SAY so with
 //! `NativeRootsPin::shadow()`. Both stay: both lowerings are supported and both
-//! need coverage. But it left nine root-lowering mechanics with zero assertions
+//! need coverage. But they leave nine root-lowering mechanics with zero assertions
 //! against the lowering Perry emits, six of them shapes
 //! `docs/src/internals/gc-rooting-invariant.md` records as having already
 //! shipped broken.
 //!
-//! Three of those tests had been *passing vacuously*: they asserted
-//! `js_shadow_slot_bind` was absent, which under the native default is true of
-//! every program, rooted or not. That is CLAUDE.md hazard 4 — the gate ran, its
-//! subject never did. This module is built so that mistake is structurally
+//! An assertion that `js_shadow_slot_bind` is absent would *pass vacuously*: under the
+//! native default that is true of every program, rooted or not. That is CLAUDE.md hazard 4 —
+//! the gate ran, its subject never did. This module is built so that mistake is structurally
 //! harder to make; see "Non-vacuity" below.
 //!
 //! # What is asserted, and against what
@@ -76,15 +75,13 @@
 //! | 8 | scalar-replaced numeric literal pays nothing (#6997) | empty map, against a one-heap-field twin | `mechanics::a_numeric_only_scalar_replaced_literal_pays_no_native_rooting` |
 //! | 9 | every reserved slot reaches the root set (#7184) | two live locals, two map roots | `mechanics::a_deduplicated_slot_index_still_reaches_the_native_root_set` |
 //!
-//! **Row 9 is where #7502's table is wrong**, and the correction is worth
-//! stating: it marks the row `n/a` because "no frame bound exists; the #7184
-//! shape is unrepresentable". The *frame* bound is gone, but the failure is not
-//! about a frame — it is about an index silently falling outside the structure
-//! that collects roots, and `lower_precise_roots_to_native_stack` still has one
+//! **Row 9: the frame bound is gone, but the #7184 shape is not.** The failure is not
+//! about a frame — it is about an index silently falling outside the structure that
+//! collects roots, and `lower_precise_roots_to_native_stack` has one
 //! (`roots.get_mut(idx)` over a `slot_count`-sized vector). An out-of-range
 //! index there drops the alloca from `root_ptrs`, so it is never retyped and
 //! never rooted, with no diagnostic — the same silence for the same reason, one
-//! layer up from the runtime bounds check. It now has a test and a sabotage.
+//! layer up from the runtime bounds check. It has a test and a sabotage.
 //!
 //! There is also a native-only prerequisite with no shadow counterpart at all,
 //! covered in `harness_self_tests::no_root_alloca_survives_the_statepoint_rewrite`:
@@ -190,6 +187,7 @@ pub(crate) fn ir_opts(target: &str, is_entry: bool) -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,

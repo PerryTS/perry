@@ -2,11 +2,13 @@ import {
     App, VStack, HStack, Text, Button, State, ForEach,
     VStackWithInsets, HStackWithInsets, LazyVStack, lazyvstackUpdate,
     NavStack, navstackPush, navstackPop, SplitView, splitViewAddChild,
-    ScrollView, scrollviewSetChild, scrollviewSetOffset, scrollviewGetOffset,
+    ScrollView, scrollviewSetChild, scrollviewSetOffset, scrollviewScrollTo, scrollviewGetOffset,
     widgetAddChild, widgetAddChildAt, widgetClearChildren, widgetRemoveChild, widgetReorderChild,
     widgetAnimateOpacity, widgetAnimatePosition, widgetSetHeight,
     textSetNumberOfLines, textSetTextAlignment, textSetLetterSpacing,
     buttonSetTitle, buttonSetTextColor, setText, showToast,
+    widgetSetAccessibilityRole, widgetSetAccessibilityValue, widgetSetAccessibilityHint,
+    widgetSetAccessibilityHidden, widgetSetAccessibilityIdentifier, accessibilityAnnounce,
 } from "perry/ui";
 
 const rows = State<string[]>(["a"]);
@@ -27,6 +29,7 @@ const nav = NavStack();
 widgetAddChild(nav, Text("Home"));
 
 const lazy = LazyVStack(2, (i: number) => Text(`lazy ${i}`));
+widgetSetHeight(lazy, 132);
 
 const split = SplitView();
 splitViewAddChild(split, Text("left"));
@@ -42,7 +45,12 @@ const styled = Text("styled", "styled-id");
 textSetNumberOfLines(styled, 2);
 textSetTextAlignment(styled, 2);
 textSetLetterSpacing(styled, 3);
+widgetSetAccessibilityRole(styled, "link");
+widgetSetAccessibilityValue(styled, "3 of 5");
+widgetSetAccessibilityHint(styled, "Opens the page");
+widgetSetAccessibilityIdentifier(styled, "go-label");
 const moved = Text("moved");
+widgetSetAccessibilityHidden(moved, 1);
 const renamed = Button("before", () => {});
 buttonSetTitle(renamed, "after");
 buttonSetTextColor(renamed, 1, 0, 0, 1);
@@ -68,9 +76,18 @@ App({
             widgetAnimateOpacity(moved, 0.5, 0.05);
         }),
         Button("scroll", () => {
-            scrollviewSetOffset(scroll, 40, 0);
-            setText("styled-id", "offset " + scrollviewGetOffset(scroll));
+            const offsets = [];
+            scrollviewSetOffset(scroll, 0, 40);
+            offsets.push(scrollviewGetOffset(scroll));
+            scrollviewScrollTo(scroll, 0, 20);
+            offsets.push(scrollviewGetOffset(scroll));
+            // The form that predates `x`.
+            // @ts-expect-error
+            scrollviewSetOffset(scroll, 30);
+            offsets.push(scrollviewGetOffset(scroll));
+            setText("styled-id", "offsets " + offsets.join());
             showToast("toasted");
+            accessibilityAnnounce("spoken");
         }),
     ]),
 });

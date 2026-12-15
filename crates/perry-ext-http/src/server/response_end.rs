@@ -9,10 +9,11 @@
 
 use perry_ffi::{ArrayHeader, JsClosure, JsThis, JsValue, RawClosureHeader};
 
+use crate::client_outgoing::{callback_from_bits, pick_trailing_callback};
 use crate::server::request::emit_no_arg_to_listeners;
 use crate::server::response::{
-    callback_from_bits, finalize_buffered_end, pick_trailing_callback, response_event_listeners,
-    socket_write_str, take_write_callbacks, EndOutcome,
+    finalize_buffered_end, response_event_listeners, socket_write_str, take_write_callbacks,
+    EndOutcome,
 };
 use crate::server::turnloop_serve::wire::{self, Framing};
 use crate::server::types::{jsvalue_to_body_bytes, PTR_MASK, TAG_UNDEFINED};
@@ -351,12 +352,9 @@ unsafe fn standalone_end(handle: i64, chunk: f64, callback: i64) {
 /// callback is a raw argument: from that moment the registered mutable-root
 /// scanner (`scan_http_server_roots`) no longer sees any of them. Each of the
 /// four steps runs JS and can therefore trigger a moving collection, so a plain
-/// `Vec<i64>` snapshot used AFTER an earlier step is a pre-move address — the
-/// production Next App Route fixture faulted on exactly this: `'finish'`
-/// listeners ran, a copying minor moved the `'close'` listener closure, and
-/// `emit_no_arg_to_listeners(&close_listeners)` dereferenced the retired
-/// from-space copy. Rooting inside `emit_no_arg_to_listeners` alone is not
-/// enough — it roots what it is *handed*, and it was handed a stale snapshot.
+/// `Vec<i64>` snapshot used AFTER an earlier step is a pre-move address.
+/// Rooting inside `emit_no_arg_to_listeners` alone is not enough — it roots
+/// what it is *handed*, which could already be a stale snapshot.
 ///
 /// Every address lives in the runtime's transient-root stack (marked AND
 /// rewritten on evacuation) and is re-read at each use. The caller decides the

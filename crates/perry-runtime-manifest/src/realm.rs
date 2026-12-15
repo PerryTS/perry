@@ -254,6 +254,22 @@ pub struct RealmManifest {
     pub declarations: Vec<RealmDeclaration>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub throw_declarations: Vec<RealmThrowDeclaration>,
+    /// The runtime functions that call the members of runtime-held state
+    /// (`realm_decl! { dispatch = { .. } }` at the function): the
+    /// `perry-gc-effects held` check reads them. No realm node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dispatch: Vec<RealmDispatch>,
+}
+
+/// One dispatch helper: the held keys whose members it calls (`pool:<name>`,
+/// `islot:<name>`) and its symbol.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RealmDispatch {
+    pub keys: Vec<String>,
+    pub body: String,
+    pub source: String,
+    pub line: usize,
 }
 
 /// Borrowed projection in the generated compiler table. `facts` preserves

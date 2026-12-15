@@ -1306,6 +1306,9 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         Some(Mem::Fn) if !m.unit_mode && m.native_shape(t).is_some() => {
             family_member(m, Some(t), members::ns_chain(ns), None, a, dst);
             m.add_prim(dst, prim::UNDEF);
+            if !members::realm_confirms_absent(ns, &name, false) {
+                crate::unstated_value(m, dst, &format!("{ns:?}.{name}"));
+            }
             if !locked_chain_read(m, t, a) && !intrinsic_miss(m, a, NativeMiss::Load(dst)) {
                 opaque_member(m, dst);
             }
@@ -1323,7 +1326,16 @@ pub(super) fn ns_load(m: &mut Model, t: Tok, ns: BuiltinNs, a: Atom, dst: NodeId
         // `F.__proto__`: the namespace's [[Prototype]], `Function.prototype`
         // for a constructor, `Object.prototype` for a namespace object.
         Some(Mem::Proto) => family_proto_value(m, members::ns_chain(ns), None, dst),
-        None => m.add_prim(dst, prim::UNDEF),
+        // R-UNSTATED: the description's absence answers `undefined` alone
+        // only when the realm declaration of the namespace, which the
+        // runtime's self-check compares with the live object, says absent
+        // too; any other absence is unknown.
+        None => {
+            m.add_prim(dst, prim::UNDEF);
+            if !members::realm_confirms_absent(ns, &name, true) {
+                crate::unstated_value(m, dst, &format!("{ns:?}.{name}"));
+            }
+        }
     }
     // Absent on the namespace and on its chain: a key the program writes
     // onto a builtin prototype is a member of the chain then. A stdio

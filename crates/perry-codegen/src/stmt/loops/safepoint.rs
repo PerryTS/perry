@@ -3,24 +3,18 @@
 use super::*;
 use crate::types::{DOUBLE, I32, I64};
 
-/// Whether to emit loop back-edge safepoint polls — **default ON since #7682**,
+/// Whether to emit loop back-edge safepoint polls — **default ON** (#7682),
 /// kill switch `PERRY_GC_MOVING_LOOP_POLLS=0`/`off`/`false`.
 ///
-/// The objection this used to carry — "the poll emits a `js_gc_loop_safepoint()`
-/// CALL at every loop back-edge, which defeats LLVM auto-vectorization and
-/// violates the native-region 'no runtime calls in hot loop' proofs" — was
-/// answered by its own stated condition: *"until the poll is emitted only in
-/// loops that actually ALLOCATE"*. It is. [`emit_gc_loop_safepoint`] consults
-/// `loop_purity::loop_may_allocate` and emits nothing for a body that cannot
-/// allocate, so numeric and vectorizable loops stay call-free. A loop that
-/// cannot allocate also cannot arm a GC trigger, so that is not a coverage hole
-/// — it is the poll being placed where the pressure is.
+/// [`emit_gc_loop_safepoint`] consults `loop_purity::loop_may_allocate` and emits nothing
+/// for a body that cannot allocate, so numeric and vectorizable loops stay call-free (a
+/// `js_gc_loop_safepoint()` CALL at every back-edge would defeat LLVM auto-vectorization
+/// and violate the native-region "no runtime calls in hot loop" proofs). A loop that
+/// cannot allocate also cannot arm a GC trigger, so that is not a coverage hole.
 ///
 /// Must match the runtime `gc_moving_loop_polls_enabled` (same env, same
 /// predicate): a mismatch either defers collections that never drain, or emits
-/// polls that nothing consumes. `policy::moving_loop_polls_enabled_from_env`
-/// carries the full argument for the flip and for why leaving it off was the
-/// more dangerous state after #7682.
+/// `policy::moving_loop_polls_enabled_from_env` carries the full argument for the default.
 fn moving_safepoint_polls_enabled() -> bool {
     use std::sync::OnceLock;
     static CACHED: OnceLock<bool> = OnceLock::new();
@@ -91,29 +85,33 @@ pub(crate) fn emit_gc_loop_safepoint(
     body: &[Stmt],
     controls: &[&perry_hir::Expr],
 ) -> bool {
-    emit_gc_loop_safepoint_unless(ctx, body, controls, false)
+    emit_gc_loop_poll_if_needed(ctx, body, controls)
 }
 
-/// POLL-ONCE: the body-end poll of a loop whose condition poll was emitted.
-/// Every iteration, `continue` included, passes the condition block and its
-/// poll, so the loop still polls once per iteration and a deferred moving
-/// minor waits at most one more iteration: the bound a loop with only a body
-/// poll has. The trip-proof witness and the life measure still run.
-pub(crate) fn emit_gc_loop_body_end_safepoint(
-    ctx: &mut FnCtx<'_>,
-    body: &[Stmt],
-    condition_polled: bool,
-) {
-    emit_gc_loop_safepoint_unless(ctx, body, &[], condition_polled);
-}
-
-/// [`emit_gc_loop_safepoint`]; `covered` leaves out the poll itself (another
-/// poll of the same iteration covers it). True when the segment needs a poll.
-fn emit_gc_loop_safepoint_unless(
+/// R-POLL-AT-CALL: the one poll of an iteration, at its back edge after the
+/// condition, body and update have all run. A fired poll branches to
+/// `reenter`, the block in front of the loop's condition that the loop's entry
+/// also passes, so the poll and the values it relocates sit outside the
+/// innermost loop and enter it only as loop-entry values.
+pub(crate) fn emit_gc_loop_latch_safepoint(
     ctx: &mut FnCtx<'_>,
     body: &[Stmt],
     controls: &[&perry_hir::Expr],
-    covered: bool,
+    reenter: &str,
+) {
+    if !controls.is_empty() {
+        bounded_poll::witness(ctx);
+    }
+    ctx.poll_reenter = Some(reenter.to_string());
+    emit_gc_loop_poll_if_needed(ctx, body, controls);
+    ctx.poll_reenter = None;
+}
+
+/// [`emit_gc_loop_safepoint`]. True when the segment needs a poll.
+fn emit_gc_loop_poll_if_needed(
+    ctx: &mut FnCtx<'_>,
+    body: &[Stmt],
+    controls: &[&perry_hir::Expr],
 ) -> bool {
     crate::verify_facts::life_measure::iteration(ctx, body);
     if !moving_safepoint_polls_enabled() || ctx.block().is_terminated() {
@@ -183,9 +181,7 @@ fn emit_gc_loop_safepoint_unless(
     if !needs_poll {
         return false;
     }
-    if !covered {
-        emit_armed_gc_loop_safepoint(ctx);
-    }
+    emit_armed_gc_loop_safepoint(ctx);
     true
 }
 
@@ -224,8 +220,31 @@ fn emit_gc_loop_safepoint_unless(
 /// windows are path-based, so a collection point on one arm of a diamond is
 /// still a collection point on every path through it.
 fn emit_armed_gc_loop_safepoint(ctx: &mut FnCtx<'_>) {
-    // A loop with a trip proof may take this poll back when it is closed.
+    // A loop may take this poll back when it is closed (bounded_poll::end).
     let revocable = bounded_poll::poll_block(ctx);
+    let done_idx = emit_armed_poll_here(ctx);
+    if let Some(check) = revocable {
+        bounded_poll::poll_emitted(ctx, check, done_idx);
+    }
+}
+
+/// The loop-entry poll of rule (A) (`bounded_poll::begin`): the armed test and
+/// the poll, from the current block. Returns `(check, done)`.
+pub(crate) fn emit_entry_poll(ctx: &mut FnCtx<'_>) -> Option<(usize, usize)> {
+    if !moving_safepoint_polls_enabled() || ctx.block().is_terminated() || in_call_free_clone(ctx) {
+        return None;
+    }
+    let check = ctx.new_block("gcpoll.entry");
+    let label = ctx.block_label(check);
+    ctx.block().br(&label);
+    ctx.current_block = check;
+    let done = emit_armed_poll_here(ctx);
+    Some((check, done))
+}
+
+/// The armed test and the poll from the current block; the code continues in
+/// the returned block.
+fn emit_armed_poll_here(ctx: &mut FnCtx<'_>) -> usize {
     let poll_idx = ctx.new_block("gcpoll");
     let done_idx = ctx.new_block("gcpoll.done");
     let poll_label = ctx.block_label(poll_idx);
@@ -308,11 +327,12 @@ fn emit_armed_gc_loop_safepoint(ctx: &mut FnCtx<'_>) {
     }
     // Loop regions' array bases (S3), from the same GC-updated roots.
 
-    ctx.block().br(&done_label);
-    ctx.current_block = done_idx;
-    if let Some(check) = revocable {
-        bounded_poll::poll_emitted(ctx, check, done_idx);
+    match ctx.poll_reenter.take() {
+        Some(reenter) => ctx.block().br(&reenter),
+        None => ctx.block().br(&done_label),
     }
+    ctx.current_block = done_idx;
+    done_idx
 }
 
 pub(crate) fn clear_loop_body_shadow_slots(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
@@ -342,7 +362,7 @@ pub(crate) fn clear_loop_body_shadow_slots(ctx: &mut FnCtx<'_>, body: &[Stmt]) {
 ///   callback deopt (`versioned_indexed_loop.rs`).
 ///
 /// #9379: the packed-f64 loop clone is the next body the poll comment in
-/// `emit_gc_loop_safepoint_unless`
+/// `emit_gc_loop_poll_if_needed`
 /// predicted — "the next body shape admitted to the matcher that is not
 /// provably inert would delete that clone the same way", except this one
 /// IS provably inert and was simply not listed. Its entry guard proves a

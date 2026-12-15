@@ -2,12 +2,9 @@
 //!
 //! Perry models a class instance as a plain `ObjectHeader`, not a real
 //! `GC_TYPE_PROMISE` cell (a Promise carries its state in a dedicated
-//! allocation, not in object fields). So `super(executor)` to a `Promise`
-//! parent used to be a best-effort no-op, leaving the subclass instance with no
-//! promise state — `inst.then(...)` threw "incompatible receiver" and
-//! `NewPromiseCapability(Subclass)` never populated `resolve`/`reject`.
-//!
-//! Fix (mirrors `object::map_set_subclass`): `super(executor)` calls
+//! allocation, not in object fields). A subclass instance therefore needs a backing
+//! promise state for `inst.then(...)` and `NewPromiseCapability(Subclass)`. As in
+//! `object::map_set_subclass`, `super(executor)` calls
 //! [`js_promise_subclass_init`], which runs the ECMA-262 27.2.3.1 Promise
 //! constructor steps against a fresh backing `Promise` cell — CreateResolving
 //! Functions + `Call(executor, «resolve, reject»)` — and stashes the backing
@@ -22,6 +19,7 @@ use crate::object::{js_object_get_field_by_name_f64, js_object_set_field_by_name
 use crate::value::{JSValue, POINTER_MASK};
 
 use super::Promise;
+use crate::object::map_set_subclass::instance_object_ptr;
 
 /// Hidden field on a Promise subclass instance holding the NaN-boxed backing
 /// `Promise` cell pointer.
@@ -37,25 +35,6 @@ pub(crate) const BACKING_KEY: &[u8] = b"__perry_promise_backing__";
 /// (`js_promise_subclass_init`, the only writer of `BACKING_KEY`). (#7795)
 pub(crate) static PROMISE_SUBCLASS_EVER: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-
-unsafe fn instance_object_ptr(this: f64) -> Option<*mut ObjectHeader> {
-    let raw = crate::object::property_ops::set::raw_ptr_from_value(this)?;
-    // A real `Promise` cell (GC_TYPE_PROMISE) is not a subclass instance — it
-    // has its own dispatch. Reject registered non-object allocations before the
-    // header read for the same magnitude/handle-band reasons as the Map/Set path.
-    if crate::map::is_registered_map(raw)
-        || crate::set::is_registered_set(raw)
-        || crate::buffer::is_registered_buffer(raw)
-        || crate::typedarray_hook_slots::lookup_typed_array_kind(raw).is_some()
-    {
-        return None;
-    }
-    let header = crate::value::addr_class::try_read_gc_header(raw)?;
-    if crate::gc_type_is_not_object!(header.obj_type) {
-        return None;
-    }
-    Some(raw as *mut ObjectHeader)
-}
 
 /// If `value` is a Promise *subclass instance* (a plain object carrying the
 /// hidden backing field), return its backing `Promise` cell. Returns `None` for

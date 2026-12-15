@@ -20,8 +20,7 @@
 //! `path.isAbsolute(5)` from Node's `ERR_INVALID_ARG_TYPE` throw into `false`.
 //! This one changes the SSO case and NOTHING else: a heap string and every
 //! non-string reproduce the old mask bit for bit, so each entry point keeps its
-//! own established non-string behaviour (`js_path_join` throws,
-//! `js_path_matches_glob` defaults to `""`) unexamined and unchanged.
+//! own established non-string behaviour (`js_path_join` throws) unchanged.
 //!
 //! # Why the two-operand entries exist
 //!
@@ -43,7 +42,7 @@ use crate::value::{JSValue, POINTER_MASK};
 /// pointer-ABI entry points expect.
 ///
 /// SSO operands are materialised onto the heap; everything else — heap strings
-/// AND non-strings — reproduces the pre-#7621 `unbox_to_i64` mask exactly. See
+/// AND non-strings — reproduces the `unbox_to_i64` mask exactly (#7621). See
 /// the module docs for why that asymmetry is the point.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_arg_header(value: f64) -> i64 {
@@ -93,7 +92,7 @@ pub(crate) fn path_arg_header(value: f64) -> *const StringHeader {
 /// test under the rate-1 seeded schedule (402k copying minors): zero faults, byte-
 /// identical output. It is written this way because it is the shape the
 /// invariant asks for and it costs nothing, not because an instrument caught it.
-fn with_two_headers<R>(
+pub(crate) fn with_two_headers<R>(
     a: f64,
     b: f64,
     f: impl FnOnce(*const StringHeader, *const StringHeader) -> R,
@@ -111,10 +110,14 @@ fn with_two_headers<R>(
 }
 
 macro_rules! two_operand_value_entry {
-    ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident) => {
+    ($(#[$meta:meta])* $value_fn:ident => $ptr_fn:path, $ret:ty, $keep:ident $(, strings($a:literal, $b:literal))?) => {
         $(#[$meta])*
         #[unsafe(no_mangle)]
         pub extern "C" fn $value_fn(a: f64, b: f64) -> $ret {
+            $(
+                crate::validators::validate_string(a, $a);
+                crate::validators::validate_string(b, $b);
+            )?
             with_two_headers(a, b, |x, y| $ptr_fn(x, y))
         }
 
@@ -141,13 +144,15 @@ two_operand_value_entry!(
     /// `path.matchesGlob(path, pattern)` over NaN-boxed operands.
     js_path_matches_glob_value => super::js_path_matches_glob,
     i32,
-    KEEP_PATH_MATCHES_GLOB_VALUE
+    KEEP_PATH_MATCHES_GLOB_VALUE,
+    strings("path", "pattern")
 );
 two_operand_value_entry!(
     /// `path.win32.matchesGlob(path, pattern)` over NaN-boxed operands.
     js_path_win32_matches_glob_value => super::js_path_win32_matches_glob,
     i32,
-    KEEP_PATH_WIN32_MATCHES_GLOB_VALUE
+    KEEP_PATH_WIN32_MATCHES_GLOB_VALUE,
+    strings("path", "pattern")
 );
 
 #[cfg(test)]

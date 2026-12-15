@@ -1671,13 +1671,9 @@ jobs:
             exit 0
           fi
 
-          # #1444: perry-runtime's tests share process-global state — the
-          # per-thread arena/GC, the timer queues, and the `NOTIFIED` flag are
-          # process singletons. Running them across the default test-harness
-          # thread pool lets one test's `js_notify_main_thread` / timer
-          # scheduling perturb another's wait budget (the event_pump timing
-          # flakes) and races the GC/threading tests into intermittent SIGSEGV.
-          # Run perry-runtime single-threaded so the tests can't interfere.
+          # perry-runtime runs on libtest's default thread count:
+          # `panic-abort-tests` (.cargo/config.toml) gives every test its own
+          # process, so no test sees another's process-global state.
 
           if [ "${{ fromJSON(needs.plan.outputs.plan).cargo_test_scope }}" != "pr" ]; then
             # ---- Full workspace run: main sweep / release / nightly ----
@@ -1685,16 +1681,19 @@ jobs:
             # suites. Perry's large integration inventory is the slow lane:
             # changed suites run in e2e-scoped on PRs, and the complete set
             # runs in cargo-test-perry on the full tier.
+            #
+            # One red package must not hide the packages after it: each failure
+            # is recorded and the job fails once every package has run.
+            failed=()
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
               # Match the PR lane: Blaze cannot unwind through the naked ABI
               # trampoline. Keep the full unit/integration/doc test inventory.
-              MBX_BLAZE=0 RUST_TEST_THREADS=1 python3 scripts/runtime_test_batches.py
+              MBX_BLAZE=0 python3 scripts/runtime_test_batches.py || failed+=("perry-runtime (dev)")
               # The batches above are the dev profile. Release builds drop the
               # debug-only GC instruments and change inlining, so a unit test
               # can pass in dev and fail in release (59 did, unseen for weeks).
-              # Default thread count on purpose: a test that needs exclusive
-              # process state must serialize itself (`test_isolation`).
-              MBX_BLAZE=0 cargo test --locked --release -p perry-runtime --lib
+              MBX_BLAZE=0 cargo test --locked --release -p perry-runtime --lib \
+                || failed+=("perry-runtime (release)")
             fi
             # `cargo test` only builds lib/bin/test targets — NOT the `staticlib`
             # crate-type — so libperry_runtime.a / libperry_stdlib.a are never
@@ -1738,15 +1737,19 @@ jobs:
                 # Keep Perry's bin/unit tests in the full workspace lane. Its
                 # large integration inventory runs separately on the full tier.
                 echo "::group::cargo test --bins -p perry"
-                cargo test --bins -p perry
+                cargo test --no-fail-fast --bins -p perry || failed+=("$package")
               else
                 echo "::group::cargo test -p $package"
-                cargo test -p "$package"
+                cargo test --no-fail-fast -p "$package" || failed+=("$package")
               fi
               echo "::endgroup::"
               cargo clean -p "$package" || true
               find target/debug/deps -maxdepth 1 -type f -perm -111 ! -name '*.so' -delete 2>/dev/null || true
             done
+            if [ "${#failed[@]}" -gt 0 ]; then
+              echo "::error::cargo test failed for: ${failed[*]}"
+              exit 1
+            fi
           else
             # ---- FAST per-PR run (<10 min target) ----
             # Unit / lib / bin tests for the affected crates only. The slow
@@ -1768,19 +1771,20 @@ jobs:
             # `fetch`) whose extern symbols (`js_fetch_with_options`) live in a
             # separate crate the other test binaries don't link → `undefined
             # reference` at link. Per-package builds keep each crate's
-            # perry-runtime feature set isolated. CARGO_BUILD_JOBS=1 also bounds
-            # the heavy per-binary runtime link so the runner doesn't OOM.
+            # perry-runtime feature set isolated. After perry-runtime, whose
+            # single test binary builds on every core as in the full run above,
+            # CARGO_BUILD_JOBS=1 bounds the heavy per-binary runtime link so the
+            # runner doesn't OOM.
             # `--with-tests` drops crates whose `src/` has no unit tests (their
             # lib test binary would link the runtime for zero tests).
-            export CARGO_BUILD_JOBS=1
-            # perry-runtime first, single-threaded (process-global state); it is
-            # a lib-only crate, so filter to --lib. Blaze currently crashes
-            # while running low-level unwind tests through Perry's naked ABI
-            # trampoline. Keep mbx and the pinned nightly, but use Cargo for
+            # perry-runtime first; it is a lib-only crate, so filter to --lib.
+            # Blaze currently crashes while running low-level unwind tests through
+            # Perry's naked ABI trampoline. Keep mbx and the pinned nightly, but use Cargo for
             # this full runtime harness until Blaze can execute those frames.
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
-              MBX_BLAZE=0 RUST_TEST_THREADS=1 python3 scripts/runtime_test_batches.py --lib
+              MBX_BLAZE=0 python3 scripts/runtime_test_batches.py --lib
             fi
+            export CARGO_BUILD_JOBS=1
             rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
               | python3 scripts/ci_test_scope.py --with-tests || true)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"
@@ -4774,9 +4778,9 @@ jobs:
             # `--foo=a,b` at the comma when unquoted (array literal).
             # Repetition sidesteps the whole issue on every shell.
             #
-            # web + wasm cross-compile dropped from the macOS blocking gate
-            # in v0.5.429 — both targets are portable and the ubuntu-24.04
-            # matrix entry below already verifies them at 1× billing
+            # web cross-compile dropped from the macOS blocking gate
+            # in v0.5.429 — the target is portable and the ubuntu-24.04
+            # matrix entry below already verifies it at 1× billing
             # weight. Keep ios-simulator here because it requires Apple
             # SDK that only macOS runners (now macos-15, Xcode 16) have.
             cmd_xcompile_blocking: "./scripts/run_doc_tests.sh --verbose --xcompile-only --xcompile-only-target=ios-simulator"
@@ -4812,7 +4816,7 @@ jobs:
             # while its no-auto ext-archive routing issue is tracked.
             cmd_exclude_gallery: "./scripts/run_doc_tests.ps1 --verbose --skip-xcompile --filter-exclude ui/gallery.ts --filter-exclude stdlib/http/snippets.ts"
             cmd_gallery: "./scripts/run_doc_tests.ps1 --verbose --skip-xcompile --filter ui/gallery.ts"
-            cmd_xcompile_blocking: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only --xcompile-only-target=web --xcompile-only-target=wasm"
+            cmd_xcompile_blocking: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only --xcompile-only-target=web-legacy"
             cmd_xcompile_advisory: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only"
             # Baseline captured from run #24735151417 (900x788).
             gallery_advisory: false
@@ -5015,7 +5019,7 @@ jobs:
         continue-on-error: ${{ matrix.gallery_advisory }}
         run: ${{ matrix.cmd_gallery }}
 
-      - name: Cross-compile for web + wasm (blocking)
+      - name: Cross-compile for web-legacy (blocking)
         id: xcompile_blocking
         run: ${{ matrix.cmd_xcompile_blocking }}
 
@@ -5495,7 +5499,8 @@ jobs:
         if-no-files-found: error
 
   # tests/web-runtime/ in Chromium and WebKit, against what wasi-execution-p1
-  # built. Deliberately absent from the gate's needs: it reports without blocking.
+  # built. A needs entry of the gate: when the plan selects it, anything but
+  # success fails the gate, a skipped run (no wasip1 kit) included.
   web-runtime-browser:
     name: web-runtime-browser
     permissions:
@@ -5557,8 +5562,108 @@ jobs:
       shell: bash
       run: |
         chmod +x target/web-runtime-kit/perry
+        # The JUnit report beside the console one is what the next step reads.
+        export NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$RUNNER_TEMP/web-runtime-junit.xml"
         PERRY_BIN="$PWD/target/web-runtime-kit/perry" PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" npm run test:web-runtime
+    # A suite that found no files, or skipped every case, exits 0; the gate must not count that as a pass.
+    - name: Require the suite to have run tests
+      shell: bash
+      run: |
+        python3 - "$RUNNER_TEMP/web-runtime-junit.xml" <<'PY'
+        import os
+        import sys
+        import xml.etree.ElementTree as ET
+        root = ET.parse(sys.argv[1]).getroot()
+        cases = list(root.iter("testcase"))
+        def is_wrapper(c):
+            # A file that registers no tests is one unskipped case named by the path as passed to `node --test`.
+            f = c.get("file")
+            if f is None:
+                sys.exit("::error::a testcase has no file attribute; the report cannot be trusted")
+            n = os.path.normpath(c.get("name", ""))
+            return f == n or f.endswith(os.sep + n)
+        ran = [c for c in cases if c.find("skipped") is None and not is_wrapper(c)]
+        print(f"web-runtime: {len(cases)} cases, {len(ran)} ran")
+        if not ran:
+            sys.exit("::error::the web-runtime suite ran no tests")
+        PY
+    # Gzip size of the shipped bundles against benchmarks/web_runtime_size_budget/.
+    - name: web-runtime bundle size budget
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        python3 scripts/web_runtime_size_budget.py --self-test
+        chmod +x target/web-runtime-kit/perry
+        PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" python3 scripts/web_runtime_size_budget.py --check --perry target/web-runtime-kit/perry
 
+
+  # Every docs example whose banner lists `web`, compiled with the compiler and
+  # archive that wasi-execution-p1 builds. Compile only: no browser runs, so no
+  # Playwright. A needs entry of the gate, like web-runtime-browser.
+  web-doc-examples:
+    name: web-doc-examples
+    permissions:
+      contents: read
+    needs: [plan, wasi-execution-p1]
+    # Runs after a failed wasip1 suite too, never after a skipped one; a missing kit fails the download.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.wasi-execution-p1.result == 'success' || needs.wasi-execution-p1.result == 'failure') && fromJSON(needs.plan.outputs.plan).jobs.web_doc_examples }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+    - name: Checkout repository (inline git)
+      shell: bash
+      env:
+        CHECKOUT_REF: ${{ github.sha }}
+        CHECKOUT_DEPTH: '1'
+        CHECKOUT_TOKEN: ${{ github.token }}
+        CHECKOUT_PERSIST_CREDENTIALS: 'false'
+      run: |
+        set -euo pipefail
+        git init
+        git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+        auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')"
+        if [[ "$CHECKOUT_DEPTH" == "0" ]]; then
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --force --tags origin
+          git checkout --force --detach "$CHECKOUT_REF"
+        else
+          git -c http.https://github.com/.extraheader="$auth_header" fetch --no-tags --force --depth "$CHECKOUT_DEPTH" origin "$CHECKOUT_REF"
+          git checkout --force --detach FETCH_HEAD
+        fi
+        if [[ "$CHECKOUT_PERSIST_CREDENTIALS" == "true" ]]; then
+          git config http.https://github.com/.extraheader "$auth_header"
+        fi
+    - uses: ./.github/actions/setup-llvm22
+    - name: Install pinned Node
+      uses: ./.github/actions/perry/actions/setup-node
+      with:
+        node-version-file: .node-version
+    - name: Install the locked npm dependencies
+      run: npm ci --ignore-scripts
+    - name: Fetch the compiler and wasip1 archive
+      uses: ./.github/actions/perry/actions/download-artifact
+      with:
+        name: web-runtime-kit-${{ github.sha }}
+        path: target/web-runtime-kit
+    - name: Compile the documentation examples for web
+      shell: bash
+      run: |
+        chmod +x target/web-runtime-kit/perry
+        # The JUnit report beside the console one is what the next step reads.
+        export NODE_OPTIONS="--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=$RUNNER_TEMP/web-doc-examples-junit.xml"
+        PERRY_BIN="$PWD/target/web-runtime-kit/perry" PERRY_RUNTIME_DIR="$PWD/target/web-runtime-kit" npm run test:web-doc-examples
+    # A suite that found no examples, or skipped every case, exits 0; the gate must not count that as a pass.
+    - name: Require the suite to have run tests
+      shell: bash
+      run: |
+        python3 - "$RUNNER_TEMP/web-doc-examples-junit.xml" <<'PY'
+        import sys
+        import xml.etree.ElementTree as ET
+        cases = list(ET.parse(sys.argv[1]).getroot().iter("testcase"))
+        ran = [c for c in cases if c.find("skipped") is None]
+        print(f"web-doc-examples: {len(cases)} cases, {len(ran)} ran")
+        if not ran:
+            sys.exit("::error::the web-doc-examples suite ran no tests")
+        PY
 
   wasi-components:
     name: wasi-components
@@ -5717,6 +5822,8 @@ jobs:
       - wasi-execution
       - wasi-execution-p1
       - wasi-components
+      - web-runtime-browser
+      - web-doc-examples
       - apple-ui-check
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -5752,6 +5859,18 @@ jobs:
               exit 1
             fi
           done
+          web_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.web_runtime_browser')"
+          web_result="$(echo "$NEEDS" | jq -r '.["web-runtime-browser"].result')"
+          if [ "$web_planned" = "true" ] && [ "$web_result" != "success" ]; then
+            echo "::error::planned web-runtime-browser did not pass ($web_result)."
+            exit 1
+          fi
+          doc_planned="$(echo "$NEEDS" | jq -r '.plan.outputs.plan | fromjson | .jobs.web_doc_examples')"
+          doc_result="$(echo "$NEEDS" | jq -r '.["web-doc-examples"].result')"
+          if [ "$doc_planned" = "true" ] && [ "$doc_result" != "success" ]; then
+            echo "::error::planned web-doc-examples did not pass ($doc_result)."
+            exit 1
+          fi
           bad="$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key')"
           if [ -n "$bad" ]; then
             echo "::error::failed or cancelled: $(echo "$bad" | tr '\n' ' ')"

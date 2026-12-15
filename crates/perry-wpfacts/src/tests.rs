@@ -126,6 +126,7 @@ mod dce_reach;
 mod dead_arm;
 mod dead_dynamic_import;
 mod dead_fn;
+mod dead_region;
 mod declared_effects;
 mod declared_getter_results;
 mod decls;
@@ -175,6 +176,7 @@ mod field_truthy_filter;
 mod fill_births;
 mod finreg1;
 mod first_store_order;
+mod static_name;
 mod fn_birth;
 mod fn_inst_default_proto;
 mod fn_intrinsic_proto;
@@ -268,6 +270,8 @@ mod locked_top_define;
 mod locked_top_store;
 mod logical_and;
 mod loop_condition_write;
+mod obs_in_test;
+mod obs_superset_test;
 mod made_root_calls;
 mod map_entry_pairs;
 mod map_identity_ops;
@@ -378,6 +382,7 @@ mod raw1;
 mod reach_accessor;
 mod reach_proto_members;
 mod reach_thenable;
+mod rebound_parent;
 mod realm_accessor_call;
 mod realm_accessor_receivers;
 mod realm_chain_computed_key;
@@ -489,6 +494,7 @@ mod webs;
 mod webs_solver;
 mod work_charge;
 mod worker_value;
+mod worker_thread_values;
 mod wrapper_proto_of;
 mod wrapper_realm_chain;
 mod written_global_ctor;
@@ -1600,8 +1606,7 @@ fn cjs_cache_slot_holds_its_own_record() {
 /// store on what such a read returns (the loader's `child.parent = module`)
 /// is then a store on a record, not on a builtin (E20), and a call of it is
 /// no `Function(...)` call (E14). With `Object.prototype` as the prototype
-/// (`__perry_declared_keys_object`) the same read reaches the builtins: a
-/// store of `__proto__` relinks one and the value's members escape (E6); a
+/// (`__perry_declared_keys_object`) the same read reaches the builtins, and a
 /// store under a key the realm does not read back (`name`, `parent`) is
 /// their own field (rule R1, `realm_reads_store`).
 fn null_proto_read(births: &str, key: &str) -> Option<String> {
@@ -1630,9 +1635,8 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
-    // 250): a `__proto__` store into an Object-prototype record escapes
-    // nothing (was E6).
+    // The runtime reads by name only (owner 2026-11-24 #1; DEC 250): a
+    // `__proto__` store into an Object-prototype record escapes nothing.
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "__proto__"),
         None
@@ -1925,6 +1929,7 @@ mod amp_k3;
 mod amp_loop;
 mod an11;
 mod an13;
+mod unstated;
 mod an4;
 mod an6;
 mod an8;
@@ -1941,7 +1946,9 @@ mod buffer_callee;
 mod builtin_ctor_number_key;
 mod callregion;
 mod case_typeof;
+mod cjs_cache_exact;
 mod cjs_fresh_key;
+mod cjs_module_statics;
 mod cliffd;
 mod computed_proto_writes;
 mod computed_realm_proto;
@@ -1954,6 +1961,7 @@ mod date_then;
 mod deferred_class_parent;
 mod delsym_walk;
 mod diag_channel_model;
+mod runtime_held;
 mod dyn_src;
 mod elems1;
 mod env1;
@@ -2023,6 +2031,7 @@ mod notunit7;
 mod notunit9;
 mod nsprim;
 mod object_prototype_method_calls;
+mod once_removal;
 mod onchange1;
 mod onchg2;
 mod oproto_red;
@@ -2043,6 +2052,7 @@ mod r6next;
 mod r9birth1;
 mod r9birth2;
 mod r9birth3;
+mod rulem1;
 mod r9birth4;
 mod r9birth5;
 mod r9birth6;
@@ -2112,6 +2122,7 @@ mod static_field_self_new;
 mod static_species_accessor;
 mod substr1;
 mod super_ctor;
+mod sym_define;
 mod sym_id;
 mod symfor_call;
 mod symglob1;

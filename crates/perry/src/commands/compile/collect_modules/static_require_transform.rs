@@ -562,21 +562,21 @@ fn collect_create_require_aliases(source: &str) -> HashSet<String> {
     static IMPORT_RE: OnceLock<Regex> = OnceLock::new();
     let import_re = IMPORT_RE.get_or_init(|| {
         Regex::new(&format!(
-            r"(?m)^\s*import\s+(?:(?P<def>{ID})\s*,?\s*)?(?:\*\s*as\s+(?P<ns>{ID})|\{{(?P<specs>[^}}]*)\}})?\s*from\s*{MODULE}"
+            r"(?m)^[^\S\n]*import\s+(?:(?P<def>{ID})\s*,?\s*)?(?:\*\s*as\s+(?P<ns>{ID})|\{{(?P<specs>[^}}]*)\}})?\s*from\s*{MODULE}"
         ))
         .expect("module import regex")
     });
     static DESTRUCTURE_RE: OnceLock<Regex> = OnceLock::new();
     let destructure_re = DESTRUCTURE_RE.get_or_init(|| {
         Regex::new(&format!(
-            r"(?m)^\s*(?:const|let|var)\s*\{{(?P<specs>[^}}]*)\}}\s*=\s*require\s*\(\s*{MODULE}\s*\)"
+            r"(?m)^[^\S\n]*(?:const|let|var)\s*\{{(?P<specs>[^}}]*)\}}\s*=\s*require\s*\(\s*{MODULE}\s*\)"
         ))
         .expect("module destructuring regex")
     });
     static BINDING_RE: OnceLock<Regex> = OnceLock::new();
     let binding_re = BINDING_RE.get_or_init(|| {
         Regex::new(&format!(
-            r"(?m)^\s*(?:const|let|var)\s+(?P<ns>{ID})\s*=\s*require\s*\(\s*{MODULE}\s*\)\s*;?\s*$"
+            r"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<ns>{ID})\s*=\s*require\s*\(\s*{MODULE}\s*\)\s*;?\s*$"
         ))
         .expect("module binding regex")
     });
@@ -669,7 +669,7 @@ fn create_require_call_re(create_alias: &str) -> Regex {
 
 fn create_require_decl_re(create_alias: &str) -> Regex {
     Regex::new(&format!(
-        r#"(?m)^\s*(?:const|let|var)\s+(?P<alias>[A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=;]+)?\s*=\s*{}\s*\(\s*{THIS_MODULE_BASE}\s*\)\s*;?"#,
+        r#"(?m)^[^\S\n]*(?:const|let|var)\s+(?P<alias>[A-Za-z_$][A-Za-z0-9_$]*)(?:\s*:\s*[^=;]+)?\s*=\s*{}\s*\(\s*{THIS_MODULE_BASE}\s*\)\s*;?"#,
         perry_perex::tooling::escape(create_alias)
     ))
     .expect("createRequire declaration regex")
@@ -731,7 +731,7 @@ fn require_is_shadowed_by_non_create_require(
     }
     static SHADOW_RE: OnceLock<Regex> = OnceLock::new();
     let shadow_re = SHADOW_RE.get_or_init(|| {
-        Regex::new(r#"(?m)^\s*(?:function\s+require\s*\(|(?:const|let|var)\s+require\b)"#)
+        Regex::new(r#"(?m)^[^\S\n]*(?:function\s+require\s*\(|(?:const|let|var)\s+require\b)"#)
             .expect("require shadow regex")
     });
     shadow_re.is_match(source)
@@ -1363,7 +1363,7 @@ export default createParser();
             None,
             true,
         );
-        let target = dom.join("lib").join("index.js");
+        let target = dom.join("lib").join("index.js").canonicalize().unwrap();
         assert!(
             got.contains(&format!(
                 "import {{ __perry_cjs_record as __perry_cjs_rec_1 }} from {:?};",

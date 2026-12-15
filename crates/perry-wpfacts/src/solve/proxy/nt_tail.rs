@@ -38,15 +38,41 @@ impl Model {
         out
     }
 
+    /// Rule PXNEWT: the birth context of object `t` whose token context is
+    /// `c`. An object `proxy_nt_inst` made has a context of its own (the
+    /// forward it minted, so it is no other birth of that construct), and
+    /// is born in the birth context of the call that forward was made for:
+    /// the maker walk (`made_ctx`) reads that, so a recursion through the
+    /// Proxy reaches the birth site it started at. Every other object is
+    /// born in its token context.
+    pub(crate) fn proxy_nt_born(&mut self, t: Tok, c: CallId) -> CallId {
+        if !self.proxy_nt_toks.contains(&t) || c as usize >= self.calls.len() {
+            return c;
+        }
+        let root = self.calls[c as usize].fwd_of.unwrap_or(c);
+        self.birth_ctx(root)
+    }
+
     /// Rule PXNEWT: OrdinaryCreateFromConstructor(newTarget) of
     /// `Reflect.construct( target, args, p )` (or a Proxy's forward) with
     /// Proxy newTarget `p` and a class or function `target`: an object of
-    /// target's layout per (call, Proxy, target), a birth of its own,
-    /// whose prototype is `proxy_nt_proto(p)` alone (`proxy_nt_toks`).
+    /// target's layout per (birth context, Proxy, target), a birth of its
+    /// own, whose prototype is `proxy_nt_proto(p)` alone (`proxy_nt_toks`).
+    /// The birth context is the one every other birth of the construct has
+    /// (`birth_ctx`), taken at the call a forward was made for (`fwd_of`:
+    /// the forward itself is a call the solve minted, so it names no
+    /// program site). Never the minted call: a forward is new per
+    /// [[Construct]] the solve runs, so an object keyed by it is new per
+    /// level of a recursion (a subclass whose `super()` reaches the Proxy
+    /// again through a bound parent: its constructor runs once per object),
+    /// and the solve has no fixpoint. A recursion reaches the birth context
+    /// it started in (`made_ctx`), and with it this object.
     /// `None`: another unit's layout (one token for all its instances),
     /// which cannot carry a prototype of its own.
     pub(crate) fn proxy_nt_inst(&mut self, call: CallId, p: u32, target: Tok) -> Option<Tok> {
-        if let Some(&i) = self.proxy_nt_inst.get(&(call, p, target)) {
+        let root = self.calls[call as usize].fwd_of.unwrap_or(call);
+        let born = self.birth_ctx(root);
+        if let Some(&i) = self.proxy_nt_inst.get(&(born, p, target)) {
             return Some(i);
         }
         let tm = match self.toks[target as usize] {
@@ -61,7 +87,7 @@ impl Model {
         let ctx = self.proxy_fwd_call(call, ThisArg::Undef, birth);
         let inst = self.site_tok(tm, ctx);
         self.proxy_nt_toks.insert(inst);
-        self.proxy_nt_inst.insert((call, p, target), inst);
+        self.proxy_nt_inst.insert((born, p, target), inst);
         let pr = self.proxy_nt_proto(p);
         let protos = self.proto_node(inst);
         self.edge(pr, protos);

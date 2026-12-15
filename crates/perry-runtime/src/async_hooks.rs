@@ -56,19 +56,11 @@ const TAG_UNDEFINED_F64: f64 = f64::from_bits(crate::value::TAG_UNDEFINED);
 // #7680: `NEXT_ASYNC_ID`, `HOOKS_ACTIVE`, and `PROMISE_HOOKS_ACTIVE` (with `HOOKS` /
 // `GC_DESTROY_QUEUE` /
 // `ASYNC_WRAP_PROVIDERS` below) are `per_test_global!`: `reset_for_tests()`
-// clears all nine from whatever thread runs it, and before this fix that
-// thread could be any of four disjoint lock domains (this module's own
-// private `TEST_LOCK`, `AsyncHookRuntimeTestGuard`'s private
-// `ASYNC_HOOK_RUNTIME_TEST_LOCK`, the GC guards' shared lock via
-// `CopyingNurseryTestGuard`, or — `gc/tests/alloc.rs`'s
-// `test_async_hooks_promise_alloc_remains_malloc_tracked` — no lock at all).
-// `resource_ids_are_monotonic_even_without_hooks`'s `b.async_id == a.async_id
-// + 1` is exactly the #7672 shape: a neighbour's concurrent `init_resource`
-// call turns that into `+ 2` and reads as "ids are not monotonic" rather than
-// "a neighbour allocated one". Per-thread storage removes the need for any of
-// the four locks, the same way #7674 did for the GC guards' own clear list —
-// this module's `reset_for_tests()` is simply outside that list, so #7674's
-// gate never saw it.
+// clears all nine from whatever thread runs it. Global state would let a neighbour's
+// concurrent `init_resource` call turn `resource_ids_are_monotonic_even_without_hooks`'s
+// `b.async_id == a.async_id + 1` into `+ 2`, which reads as "ids are not monotonic" rather
+// than "a neighbour allocated one" (the #7672 shape). Per-thread storage needs no lock, the
+// same way #7674 did for the GC guards' own clear list.
 per_test_global! {
     static NEXT_ASYNC_ID: AtomicU64 = AtomicU64::new(2);
     pub static HOOKS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -1303,10 +1295,6 @@ fn emit_explicit_destroy(async_id: u64) {
             async_id_to_js_number(async_id),
         );
     });
-}
-
-pub fn destroy_promise(async_id: u64) {
-    destroy_with_kind(async_id, true);
 }
 
 fn queue_destroy_notification(

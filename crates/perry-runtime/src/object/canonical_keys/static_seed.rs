@@ -30,14 +30,7 @@ pub(crate) unsafe fn from_static_layout(
     }) {
         return None;
     }
-    let token = |key: &PerryLayoutKey| {
-        u64::from(key.attrs)
-            | if mapped {
-                (u64::from(key.slot) + 1) << 8
-            } else {
-                0
-            }
-    };
+    let token = |key: &PerryLayoutKey| edge_entry(key.attrs, key.slot, mapped);
     let count = keys.len() as u32;
     let fresh = crate::object::key_attrs::alloc_canonical_key_list(
         count,
@@ -122,6 +115,14 @@ pub(crate) unsafe fn link_image_list(
     {
         return None;
     }
+    // GC review (S3): a linked cell is an immutable image list the
+    // compiler stamped shape-shared, so no in-place writer ever takes it.
+    debug_assert!(
+        (*crate::gc::header_from_trusted_user_ptr(cell.cast())).gc_flags
+            & crate::gc::GC_FLAG_SHAPE_SHARED
+            != 0,
+        "a linked image key list cell is shape-shared"
+    );
     let slots = crate::array::array_elements_ptr(cell) as *const u64;
     let mapped = keys
         .iter()
@@ -144,12 +145,7 @@ pub(crate) unsafe fn link_image_list(
         if *slots.add(i) != expected {
             return None;
         }
-        let entry = u64::from(key.attrs)
-            | if mapped {
-                (u64::from(key.slot) + 1) << 8
-            } else {
-                0
-            };
+        let entry = edge_entry(key.attrs, key.slot, mapped);
         if crate::object::key_attrs::token_of_word(crate::object::key_attrs::key_word(
             cell, i as u32,
         )) != entry
@@ -164,12 +160,7 @@ pub(crate) unsafe fn link_image_list(
             let mut missing = false;
             for (i, key) in keys.iter().enumerate() {
                 let atom = &*key.atom;
-                let entry = u64::from(key.attrs)
-                    | if mapped {
-                        (u64::from(key.slot) + 1) << 8
-                    } else {
-                        0
-                    };
+                let entry = edge_entry(key.attrs, key.slot, mapped);
                 let appended = if atom.kind == crate::codegen_abi::ATOM_KIND_STRING {
                     Appended::Key(atom.string)
                 } else {
@@ -353,6 +344,38 @@ pub(crate) unsafe fn seed_image_node_keys(
         t.publish(id, cell as usize, true);
         t.nodes[id as usize].image_plain = plain;
         CanonicalKeys::new(cell, count, id)
+    })
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): a band descriptor row's list on its band
+/// node `id` (adopted with the band; its `addr` is a list of the same keys):
+/// published with `cell` as [`link_image_list`] publishes a list it reaches,
+/// or the list already published there. `None` (nothing changed) when the
+/// node is not a list of `count` keys or `cell` is not an image list.
+///
+/// # Safety
+/// `cell` is the descriptor's image key list; GC is suppressed.
+pub(crate) unsafe fn band_desc_node_keys(
+    id: u32,
+    cell: *mut ArrayHeader,
+    count: u32,
+) -> Option<CanonicalKeys> {
+    debug_assert!(crate::gc::gc_is_suppressed());
+    if !crate::value::addr_class::realm::is_image_object(cell as usize) || (*cell).length != count {
+        return None;
+    }
+    with_table_or(None, |t| {
+        if id == ROOT_NODE || id as usize >= t.nodes.len() || t.nodes[id as usize].len != count {
+            return None;
+        }
+        if t.nodes[id as usize].published {
+            let existing = weak_hit(t.nodes[id as usize].addr, count, id);
+            t.note_reached(id);
+            return Some(existing);
+        }
+        // The cell is image data: no backing was allocated for it.
+        t.publish(id, cell as usize, true);
+        Some(CanonicalKeys::new(cell, count, id))
     })
 }
 

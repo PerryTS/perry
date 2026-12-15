@@ -1,0 +1,1 @@
+- `perry compile --target web-runtime --brotli` also writes a Brotli copy (`.br`, quality 11) of `.wasm`, `perry-host.js` and `index.html`, for a host that serves precompressed files. It is off by default because it adds seconds to the build, and a build without it removes the `.br` files of the previous build so a server never sends an older program.

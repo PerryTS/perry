@@ -116,6 +116,11 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
     let mut parse_cache = ParseCache::new();
     let verbose_cache = std::env::var("PERRY_DEV_VERBOSE").ok().as_deref() == Some("1");
 
+    // The child writes its State values here; rebuild restarts read them back.
+    // A new dev session starts from a clean slate.
+    let state_file = output_path.with_extension("state");
+    let _ = std::fs::remove_file(&state_file);
+
     // Initial build + spawn.
     let mut child: Option<Child> = match build_once(
         &input,
@@ -125,7 +130,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
         verbose_cache,
         use_color,
     ) {
-        Ok(()) => spawn_child(&output_path, &args.child_args, use_color).ok(),
+        Ok(()) => spawn_child(&output_path, &args.child_args, &state_file, use_color).ok(),
         Err(e) => {
             eprintln!(
                 "{} initial build failed: {:#}",
@@ -197,7 +202,7 @@ pub fn run(args: DevArgs, _format: OutputFormat, use_color: bool, verbose: u8) -
             Ok(()) => {
                 let ms = started.elapsed().as_millis();
                 eprintln!("{} rebuilt in {}ms", paint("✓", "green", use_color), ms);
-                match spawn_child(&output_path, &args.child_args, use_color) {
+                match spawn_child(&output_path, &args.child_args, &state_file, use_color) {
                     Ok(c) => child = Some(c),
                     Err(e) => {
                         eprintln!("{} failed to launch: {:#}", paint("✗", "red", use_color), e)
@@ -317,6 +322,8 @@ fn build_once(
         module_alias: Vec::new(),
         type_check: false,
         minify: false,
+        brotli: false,
+        wasi_preview: None,
         features: None,
         enable_geisterhand: false,
         geisterhand_port: None,
@@ -399,7 +406,12 @@ fn build_once(
     Ok(())
 }
 
-fn spawn_child(bin: &Path, child_args: &[String], use_color: bool) -> Result<Child> {
+fn spawn_child(
+    bin: &Path,
+    child_args: &[String],
+    state_file: &Path,
+    use_color: bool,
+) -> Result<Child> {
     eprintln!(
         "{} launching {}",
         paint("▶", "cyan", use_color),
@@ -407,6 +419,7 @@ fn spawn_child(bin: &Path, child_args: &[String], use_color: bool) -> Result<Chi
     );
     Command::new(bin)
         .args(child_args)
+        .env("PERRY_DEV_STATE", state_file)
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())

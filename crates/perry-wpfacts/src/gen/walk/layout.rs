@@ -157,7 +157,11 @@ impl<'a> Gen<'a> {
         self.m.tmpls[tm as usize].declared = declared;
         if let Some(ph) = phase {
             if !ph.m_calls.is_empty() {
-                let names: Vec<Atom> = ph.m_calls.iter().map(|k| self.m.atom(k)).collect();
+                let names: Vec<(Atom, Option<TmplId>)> = ph
+                    .m_calls
+                    .iter()
+                    .map(|k| (self.m.atom(k), self.method_owner(tm, k)))
+                    .collect();
                 self.m.rule_m.insert(tm, names);
             }
             if !ph.s_calls.is_empty() {
@@ -237,6 +241,96 @@ impl<'a> Gen<'a> {
             .find(|c| &c.name == name)
     }
 
+    /// RULEM1 (rule M through the chain): the method a `this.m()` call in
+    /// `tm`'s constructor runs, for each name `m`: the instance under
+    /// construction has `tm`'s prototype (the `new` target is `tm`; a
+    /// subclass's instance runs another method only when that subclass or a
+    /// class between names `m`: `Gen::settle_rule_m` / `m_override_leaks`),
+    /// and [[Get]] (ECMA-262 10.1.8.1 OrdinaryGet) takes the nearest
+    /// prototype that names `m`: `tm` first, then its parents. That class
+    /// decides: the name counts when it is one of the class's plain methods
+    /// (`ctor_phase::own_callees`: declared once, no accessor or field under
+    /// it, no async / generator body, no `return`). The solved prototypes
+    /// must keep it (`derive::rule_m_problem`, with `method_owner`).
+    /// A name a parent's construction may make an own key of the instance
+    /// (a key its constructor phase assigns, `CtorPhase::assigned_order`, or
+    /// a field it declares) is no prototype read after `super()`: it does
+    /// not count. The walk stops at a class this program does not show, past
+    /// a native parent, and at a parent whose phase is not known yet.
+    /// CLOSED-WORLD PREMISE (owner 2026-11-14): every class is in the program.
+    pub(crate) fn chain_callees(
+        &self,
+        tm: TmplId,
+    ) -> std::collections::BTreeMap<String, &'a perry_hir::Function> {
+        let mut out = std::collections::BTreeMap::new();
+        let mut named = std::collections::BTreeSet::new();
+        // Keys some parent's construction may leave own on the instance.
+        let mut own_keys = std::collections::BTreeSet::new();
+        let mut up = self.m.tmpls[tm as usize].parent;
+        let mut known = self.m.tmpls[tm as usize].native_parent.is_none();
+        while let Some(p) = up {
+            let (Some(c), Some(ph)) = (self.class_of(p), self.ctor_phase.get(&p)) else {
+                known = false;
+                break;
+            };
+            own_keys.extend(ph.assigned_order.iter().cloned());
+            own_keys.extend(c.fields.iter().map(|f| f.name.clone()));
+            if self.m.tmpls[p as usize].native_parent.is_some() {
+                known = false;
+                break;
+            }
+            up = self.m.tmpls[p as usize].parent;
+        }
+        let mut cur = Some(tm);
+        while let Some(t) = cur {
+            let Some(c) = self.class_of(t) else {
+                break;
+            };
+            let callees = crate::ctor_phase::own_callees(c);
+            let names = c
+                .methods
+                .iter()
+                .map(|m| m.name.as_str())
+                .chain(c.getters.iter().map(|(k, _)| k.as_str()))
+                .chain(c.setters.iter().map(|(k, _)| k.as_str()))
+                .chain(c.fields.iter().map(|f| f.name.as_str()));
+            for k in names.collect::<Vec<_>>() {
+                if !named.insert(k.to_string()) {
+                    continue;
+                }
+                if let Some(&f) = callees.get(k) {
+                    if !own_keys.contains(k) {
+                        out.insert(k.to_string(), f);
+                    }
+                }
+            }
+            // Past `tm` only through parents whose construction is known.
+            if !known || self.m.tmpls[t as usize].native_parent.is_some() {
+                break;
+            }
+            cur = self.m.tmpls[t as usize].parent;
+        }
+        out
+    }
+
+    /// RULEM1: the class on `tm`'s chain whose method `k` a followed
+    /// `this.k()` call resolves to (`chain_callees`).
+    fn method_owner(&self, tm: TmplId, k: &str) -> Option<TmplId> {
+        let mut cur = Some(tm);
+        while let Some(t) = cur {
+            let c = self.class_of(t)?;
+            if c.methods.iter().any(|m| m.name == k)
+                || c.getters.iter().any(|(n, _)| n == k)
+                || c.setters.iter().any(|(n, _)| n == k)
+                || c.fields.iter().any(|f| f.name == k)
+            {
+                return c.methods.iter().any(|m| m.name == k).then_some(t);
+            }
+            cur = self.m.tmpls[t as usize].parent;
+        }
+        None
+    }
+
     /// R9STORE3 rule S: the key -> setter map of `tm`'s chain: for each key
     /// the nearest class (`tm` first, then its parents: 10.1.8 / 10.1.9 walk
     /// the prototypes in that order) that names it as a method, accessor or
@@ -259,14 +353,14 @@ impl<'a> Gen<'a> {
                 .methods
                 .iter()
                 .map(|m| m.name.as_str())
-                .chain(c.getters.iter().map(|(k, _)| k.as_str()))
-                .chain(c.setters.iter().map(|(k, _)| k.as_str()))
+                .chain(c.proto_getters().map(|(k, _)| k.as_str()))
+                .chain(c.proto_setters().map(|(k, _)| k.as_str()))
                 .chain(c.fields.iter().map(|f| f.name.as_str()));
             for k in names.collect::<Vec<_>>() {
                 if !named.insert(k.to_string()) {
                     continue;
                 }
-                let mut ss = c.setters.iter().filter(|(n, _)| n == k);
+                let mut ss = c.proto_setters().filter(|(n, _)| n == k);
                 if let (Some((_, f)), None) = (ss.next(), ss.next()) {
                     if !c.methods.iter().any(|m| m.name == k)
                         && !c.fields.iter().any(|x| x.name == k)
@@ -291,11 +385,11 @@ impl<'a> Gen<'a> {
         while let Some(t) = cur {
             let c = self.class_of(t)?;
             if c.methods.iter().any(|m| m.name == k)
-                || c.getters.iter().any(|(n, _)| n == k)
-                || c.setters.iter().any(|(n, _)| n == k)
+                || c.proto_getters().any(|(n, _)| n == k)
+                || c.proto_setters().any(|(n, _)| n == k)
                 || c.fields.iter().any(|f| f.name == k)
             {
-                return c.setters.iter().any(|(n, _)| n == k).then_some(t);
+                return c.proto_setters().any(|(n, _)| n == k).then_some(t);
             }
             cur = self.m.tmpls[t as usize].parent;
         }
@@ -483,11 +577,12 @@ impl<'a> Gen<'a> {
             let (mi, c) = by_tm[&tm];
             let shapes = crate::ctor_phase::plain_shapes(&modules[mi].1.classes);
             let setters = self.chain_setters(tm);
+            let callees = self.chain_callees(tm);
             let ph = crate::ctor_phase::analyze_in_present_ms(
                 c,
                 &shapes,
                 &present,
-                true,
+                &callees,
                 &setters,
                 self.m.ns_pairs,
             );
@@ -506,7 +601,7 @@ impl<'a> Gen<'a> {
     /// the birth is the same with the call taken as a leak
     /// (`CtorPhase::same_birth`): then a subclass whose prototype holds
     /// another `m` only leaks at the call (`m_override_leaks`). Otherwise
-    /// the phase takes the call as a leak, as before. `only`: settle this
+    /// the phase takes the call as a leak. `only`: settle this
     /// class (with its parent chain's present keys, rule C) instead of all.
     /// CLOSED-WORLD PREMISE (owner 2026-11-14): every class is in the program.
     pub(super) fn settle_rule_m(
@@ -522,8 +617,8 @@ impl<'a> Gen<'a> {
         }
         let defines = |c: &Class, k: &str| {
             c.methods.iter().any(|m| m.name == k)
-                || c.getters.iter().any(|(n, _)| n == k)
-                || c.setters.iter().any(|(n, _)| n == k)
+                || c.proto_getters().any(|(n, _)| n == k)
+                || c.proto_setters().any(|(n, _)| n == k)
         };
         let mut tms: Vec<TmplId> = by_tm.keys().copied().collect();
         tms.sort_unstable();
@@ -607,8 +702,8 @@ impl<'a> Gen<'a> {
     ) -> crate::pts::FxHashSet<TmplId> {
         let defines = |c: &Class, k: &str| {
             c.methods.iter().any(|m| m.name == k)
-                || c.getters.iter().any(|(n, _)| n == k)
-                || c.setters.iter().any(|(n, _)| n == k)
+                || c.proto_getters().any(|(n, _)| n == k)
+                || c.proto_setters().any(|(n, _)| n == k)
         };
         let mut leaks = crate::pts::FxHashSet::default();
         for &c in tms {

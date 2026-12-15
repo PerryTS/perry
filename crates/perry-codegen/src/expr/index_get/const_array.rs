@@ -15,7 +15,7 @@ use perry_hir::Expr;
 use super::guarded_array::{
     emit_array_guard_word, HEAP_POINTER_BAND_BASE_I64, HEAP_POINTER_BAND_SPAN_I64,
 };
-use super::{typed_feedback_emission_enabled, FnCtx};
+use super::{branch, typed_feedback_emission_enabled, FnCtx};
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{DOUBLE, I32, I64, I8};
 
@@ -112,13 +112,4 @@ fn witness(ctx: &mut FnCtx<'_>, recv: &str, id: u32, i: i64, bits: u64) {
     );
     ctx.block().unreachable();
     ctx.current_block = next;
-}
-
-/// `cond` goes on to a new block `name`, else to `other`; the new block is
-/// current.
-fn branch(ctx: &mut FnCtx<'_>, cond: &str, name: &str, other: &str) {
-    let on = ctx.new_block(name);
-    let on_l = ctx.block_label(on);
-    ctx.block().cond_br(cond, &on_l, other);
-    ctx.current_block = on;
 }

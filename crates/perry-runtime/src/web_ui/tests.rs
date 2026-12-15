@@ -16,6 +16,7 @@ enum Op {
     Attr(i32, String, String),
     Style(i32, String, String),
     Append(i64, i64),
+    Announce(String),
 }
 
 thread_local! {
@@ -98,8 +99,11 @@ pub(super) mod sink {
     ) {
     }
 
-    pub(crate) unsafe fn perry_dom_scroll_into_view(_: i32) {}
     pub(crate) unsafe fn perry_dom_toast(_: *const u8, _: usize) {}
+
+    pub(crate) unsafe fn perry_dom_announce(ptr: *const u8, len: usize) {
+        record(Op::Announce(unsafe { text(ptr, len) }));
+    }
 
     pub(crate) unsafe fn perry_ui_vstack_create(_: f64) -> i64 {
         1
@@ -424,6 +428,24 @@ fn a_gradient_runs_down_unless_the_direction_says_across() {
 }
 
 #[test]
+fn a_gradient_angle_is_the_css_angle_and_a_non_finite_one_runs_down() {
+    for (angle, line) in [
+        (0.0, "0deg"),
+        (45.0, "45deg"),
+        (-90.0, "-90deg"),
+        (450.0, "450deg"),
+        (f64::NAN, "180deg"),
+        (f64::INFINITY, "180deg"),
+    ] {
+        perry_ui_widget_set_background_gradient_angle(
+            7, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.5, angle,
+        );
+        let css = format!("linear-gradient({line},rgba(255,0,0,1),rgba(0,0,255,0.5))");
+        assert_eq!(OPS.take(), [style(7, "background-image", &css)]);
+    }
+}
+
+#[test]
 fn a_symbol_masks_the_current_colour_with_its_encoded_asset() {
     let symbol = perry_ui_image_create_symbol(str_ptr("a b/\"c"));
     let ops = OPS.take();
@@ -456,6 +478,37 @@ fn borders_and_text_decorations_are_single_styles() {
             style(7, "text-decoration", "underline"),
             style(7, "text-decoration", "line-through"),
             style(7, "text-decoration", "none"),
+        ]
+    );
+}
+
+#[test]
+fn accessibility_setters_write_aria_attributes() {
+    let node = perry_ui_zstack_create();
+    OPS.take();
+    for (name, role) in [("image", "img"), ("textfield", "textbox"), ("link", "link")] {
+        perry_ui_widget_set_accessibility_role(node, str_ptr(name));
+        assert_eq!(OPS.take(), [attr(node, "role", role)]);
+    }
+    perry_ui_widget_set_accessibility_role(node, str_ptr("text"));
+    perry_ui_widget_set_accessibility_role(node, str_ptr("no-such-role"));
+    assert_eq!(OPS.take(), []);
+
+    perry_ui_widget_set_accessibility_value(node, str_ptr("3 of 5"));
+    perry_ui_widget_set_accessibility_hint(node, str_ptr("Opens the page"));
+    perry_ui_widget_set_accessibility_identifier(node, str_ptr("go-button"));
+    perry_ui_widget_set_accessibility_hidden(node, 1);
+    perry_ui_widget_set_accessibility_hidden(node, 0);
+    perry_ui_accessibility_announce(str_ptr("Saved"));
+    assert_eq!(
+        OPS.take(),
+        [
+            attr(node, "aria-valuetext", "3 of 5"),
+            attr(node, "aria-description", "Opens the page"),
+            attr(node, "data-testid", "go-button"),
+            attr(node, "aria-hidden", "true"),
+            attr(node, "aria-hidden", "false"),
+            Op::Announce("Saved".into()),
         ]
     );
 }

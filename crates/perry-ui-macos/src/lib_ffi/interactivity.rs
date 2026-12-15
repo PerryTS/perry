@@ -30,10 +30,10 @@ pub extern "C" fn perry_ui_textfield_get_selection_end(handle: i64) -> f64 {
     widgets::textfield::selection_end(handle)
 }
 
-/// Scroll a ScrollView to make a child visible.
+/// Scroll a ScrollView to a content offset. Only the vertical one applies.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, child_handle: i64) {
-    widgets::scrollview::scroll_to(scroll_handle, child_handle);
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 /// Get the vertical scroll offset.
@@ -44,8 +44,8 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
 
 /// Set the vertical scroll offset.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, offset: f64) {
-    widgets::scrollview::set_offset(scroll_handle, offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
+    widgets::scrollview::set_offset(scroll_handle, y);
 }
 
 // =============================================================================
@@ -357,18 +357,6 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
     widgets::textarea::get_string(handle) as i64
 }
 
-// --- WebView (WKWebView) — issue #658 Phase 1 ---
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_create(
-    url_ptr: i64,
-    width: f64,
-    height: f64,
-    ephemeral: f64,
-) -> i64 {
-    widgets::webview::create(url_ptr as *const u8, width, height, ephemeral)
-}
-
 /// Create a BloomView render-surface host (issue #2395).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
@@ -379,56 +367,4 @@ pub extern "C" fn perry_ui_bloomview_create(width: f64, height: f64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_bloomview_get_hwnd(handle: i64) -> i64 {
     widgets::bloomview::get_native_handle(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_user_agent(handle: i64, ua_ptr: i64) {
-    widgets::webview::set_user_agent(handle, ua_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_allowed_domains(handle: i64, arr_handle: i64) {
-    widgets::webview::set_allowed_domains(handle, arr_handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_ephemeral(handle: i64, ephemeral: i64) {
-    widgets::webview::set_ephemeral(handle, ephemeral)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_on_should_navigate(handle: i64, closure: f64) {
-    widgets::webview::set_on_should_navigate(handle, closure)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_on_loaded(handle: i64, closure: f64) {
-    widgets::webview::set_on_loaded(handle, closure)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_set_on_error(handle: i64, closure: f64) {
-    widgets::webview::set_on_error(handle, closure)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_load_url(handle: i64, url_ptr: i64) {
-    widgets::webview::load_url(handle, url_ptr as *const u8)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_reload(handle: i64) {
-    widgets::webview::reload(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_go_back(handle: i64) {
-    widgets::webview::go_back(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_go_forward(handle: i64) {
-    widgets::webview::go_forward(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_can_go_back(handle: i64) -> i64 {
-    widgets::webview::can_go_back(handle)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_evaluate_js(handle: i64, js_ptr: i64, callback: f64) {
-    widgets::webview::evaluate_js(handle, js_ptr as *const u8, callback)
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_webview_clear_cookies(handle: i64) {
-    widgets::webview::clear_cookies(handle)
 }

@@ -751,7 +751,43 @@ struct ModulePlan {
     plan: std::sync::Arc<ProgramLayoutOrdinals>,
     collecting: bool,
     inputs: Vec<OrdinalInput>,
+    desc_rows: Vec<DescBandRow>,
     emitted_requests: std::collections::BTreeSet<u32>,
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): a startup descriptor's key list as the
+/// births pre-pass reports it to the seed unit: the descriptor symbol and
+/// its image list's key tuples `(atom symbol, string hash, attrs, slot)`,
+/// and the record inputs the seed unit derives the row's record from
+/// (R-STATIC-BAND S4.4): the slot count, the rep and, for a descriptor
+/// linked to its class prototype (`perry_abi::SectionProtoLink::Class`), the
+/// class id (else 0).
+/// S4.1 (R-BAND-COMPLETE): `walked` reports a descriptor of the startup
+/// section that the walk installs but that has no row (no keys): one such
+/// descriptor anywhere in the program keeps the band from being complete.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct DescBandRow {
+    pub symbol: String,
+    pub keys: Vec<(String, u64, u8, u32)>,
+    pub walked: bool,
+    pub slot_count: u32,
+    pub rep: u64,
+    pub class_proto: u32,
+}
+
+/// The pre-pass reports a band row candidate (see `layout_desc`); outside the
+/// pre-pass nothing is recorded.
+pub(crate) fn note_desc_band_row(row: DescBandRow) {
+    MODULE.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.collecting {
+            m.desc_rows.push(row);
+        }
+    })
+}
+
+pub fn take_module_desc_rows() -> Vec<DescBandRow> {
+    MODULE.with(|m| std::mem::take(&mut m.borrow_mut().desc_rows))
 }
 thread_local! {
     static MODULE: std::cell::RefCell<ModulePlan> = Default::default();
@@ -767,6 +803,7 @@ pub(crate) fn begin_module(
             plan,
             collecting,
             inputs: Vec::new(),
+            desc_rows: Vec::new(),
             emitted_requests: Default::default(),
         }
     });

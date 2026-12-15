@@ -148,7 +148,7 @@ unsafe fn call_string_replace_callback(
 
 /// string.replace(pattern, replacerFn) for a non-regex string pattern.
 ///
-/// GC discipline (2026-07-09 audit, wave 1): the replacer callback is user
+/// GC discipline: the replacer callback is user
 /// code — it can allocate and trigger a minor GC that sweeps the subject
 /// (bare Rust locals are invisible without a conservative stack scan) or
 /// moves it. The subject is rooted in a `RuntimeHandleScope` and the `&str`
@@ -212,9 +212,8 @@ pub extern "C" fn js_string_replace_string_fn(
 /// string.replaceAll(pattern, replacerFn) for a non-regex string pattern.
 ///
 /// Same GC discipline as [`js_string_replace_string_fn`], plus: match
-/// positions are computed into an owned Vec BEFORE the first callback — the
-/// old code kept a lazy `match_indices` iterator (a live borrow of the heap
-/// string) running WHILE callbacks executed between its steps.
+/// positions are computed into an owned Vec BEFORE the first callback, so no borrow of
+/// the heap string is live while callbacks run.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_string_replace_all_string_fn(
     s: *const StringHeader,

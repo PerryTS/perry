@@ -1,0 +1,1 @@
+- The shared DOM widget script `ui_dom.js` now lives beside the web-runtime host files in `perry`, instead of in `perry-codegen-wasm`. Output is unchanged.

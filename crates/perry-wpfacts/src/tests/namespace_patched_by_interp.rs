@@ -1,7 +1,9 @@
-//! A global namespace's member that interpreted code may replace or delete
-//! (`(0, eval)("console.log = f")`) is not proven the original builtin: its
-//! call keeps the generic arm. Without reachable interpreted code the same
-//! call is proven.
+//! R-INTERP-NS (owner 2026-12-13): interpreted code replaces, deletes and
+//! redefines no namespace member (the runtime refuses it with a TypeError),
+//! so a namespace member call stays proven the original builtin beside
+//! reachable interpreted code. `console` is the exception (CWN Q2):
+//! interpreted code may patch it (`(0, eval)("console.log = f")`), so its
+//! call keeps the generic arm. A compiled write of a member is modelled.
 
 use super::*;
 
@@ -50,7 +52,7 @@ fn calls<'a>(pf: &'a ProgramFacts, key: &str) -> Vec<&'a crate::SiteFacts> {
     v
 }
 
-const PATCHES: [(&str, &str); 3] = [
+const PAIRS: [(&str, &str); 3] = [
     (
         "log",
         "console.log('hi'); (0, eval)(process.argv[2] || '1');",
@@ -62,17 +64,47 @@ const PATCHES: [(&str, &str); 3] = [
     ("abs", "Math.abs(-1); (0, eval)(process.argv[2] || '1');"),
 ];
 
+fn generic(s: &crate::SiteFacts, offsets: &[u32]) -> bool {
+    s.verdict != Verdict::NativeMember
+        && !s.builtin_dispatch_certified()
+        && !offsets.contains(&s.byte_offset)
+}
+
 #[test]
-fn reachable_interpreted_code_may_replace_a_namespace_member() {
-    for (key, src) in PATCHES {
+fn reachable_interpreted_code_replaces_no_namespace_member_but_console() {
+    for (key, src) in PAIRS {
         let pf = solve(src, true);
         assert!(pf.interp.is_some(), "{src}\n{}", pf.dump_text());
         let offsets = native_offsets(&pf);
         for s in calls(&pf, key) {
+            if key == "log" {
+                assert!(
+                    generic(s, &offsets),
+                    "{src}: {:?}\n{}",
+                    s.verdict,
+                    pf.dump_text()
+                );
+            } else {
+                assert!(
+                    offsets.contains(&s.byte_offset),
+                    "{src}: {:?}\n{}",
+                    s.verdict,
+                    pf.dump_text()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn without_interpreted_code_a_namespace_member_stays_proven() {
+    for (key, src) in PAIRS {
+        let src = src.replace("(0, eval)(process.argv[2] || '1');", "");
+        let pf = solve(&src, false);
+        let offsets = native_offsets(&pf);
+        for s in calls(&pf, key) {
             assert!(
-                s.verdict != Verdict::NativeMember
-                    && !s.builtin_dispatch_certified()
-                    && !offsets.contains(&s.byte_offset),
+                offsets.contains(&s.byte_offset),
                 "{src}: {:?}\n{}",
                 s.verdict,
                 pf.dump_text()
@@ -81,16 +113,62 @@ fn reachable_interpreted_code_may_replace_a_namespace_member() {
     }
 }
 
+/// Control: a COMPILED write of the member (`JSON.stringify = g`) is the
+/// program's own and is modelled: the call keeps the generic arm, with or
+/// without interpreted code.
 #[test]
-fn without_interpreted_code_a_namespace_member_stays_proven() {
-    for (key, src) in PATCHES {
-        let src = src.replace("(0, eval)(process.argv[2] || '1');", "");
-        let pf = solve(&src, false);
+fn a_compiled_member_write_keeps_the_generic_call() {
+    for eval in ["(0, eval)(process.argv[2] || '1');", ""] {
+        let src = format!(
+            "const g = (v: any) => 'g'; (JSON as any).stringify = g; JSON.stringify({{a: 1}}); {eval}"
+        );
+        let pf = solve(&src, !eval.is_empty());
         let offsets = native_offsets(&pf);
+        for s in calls(&pf, "stringify") {
+            assert!(
+                generic(s, &offsets),
+                "{src}: {:?}\n{}",
+                s.verdict,
+                pf.dump_text()
+            );
+        }
+    }
+}
+
+/// A member interpreted code may ADD (`Math.foo = f` from eval) is a program
+/// key: a compiled call of it is no native member call.
+#[test]
+fn a_member_interpreted_code_may_add_stays_unproven() {
+    let src = "(0, eval)(process.argv[2] || '1'); (Math as any).insAdded(1);";
+    let pf = solve(src, true);
+    let offsets = native_offsets(&pf);
+    for s in calls(&pf, "insAdded") {
+        assert!(
+            generic(s, &offsets),
+            "{src}: {:?}\n{}",
+            s.verdict,
+            pf.dump_text()
+        );
+    }
+}
+
+/// The F2 shape (STORLADDER1 fx/b2.mjs): a Function-constructor body from the
+/// environment beside namespace calls; every namespace call stays proven.
+#[test]
+fn function_constructor_beside_namespace_calls_stays_proven() {
+    let src = "const f = new Function('a', process.env.BODY || 'return a + 1');
+        class A { x: number; y: number[]; constructor() { this.x = 1; this.y = [1, 2]; } }
+        const a = new A();
+        console.log(JSON.stringify({ x: a.x }), Object.keys(a).length, Math.max(a.x, 2));
+        console.log(f(2));";
+    let pf = solve(src, true);
+    assert!(pf.interp.is_some(), "{}", pf.dump_text());
+    let offsets = native_offsets(&pf);
+    for key in ["stringify", "keys", "max"] {
         for s in calls(&pf, key) {
             assert!(
                 offsets.contains(&s.byte_offset),
-                "{src}: {:?}\n{}",
+                "{key}: {:?}\n{}",
                 s.verdict,
                 pf.dump_text()
             );
@@ -117,16 +195,16 @@ fn result_is_top(call: &str, with_interp: bool) -> bool {
 }
 
 /// A call of unknown code after the pair call makes interpreted code
-/// reachable (`top_calls`) without any interpreter site: the queued pair call
-/// then gets its unknown result.
+/// reachable (`top_calls`) without any interpreter site: a queued `console`
+/// pair call then gets its unknown result; a `JSON` one keeps its own.
 #[test]
-fn a_later_call_of_unknown_code_makes_a_solved_pair_result_unknown() {
-    let body = |tail: &str| {
+fn a_later_call_of_unknown_code_makes_only_a_console_pair_result_unknown() {
+    let body = |call: &str, tail: &str| {
         format!(
             "declare function unknown(): any;
             class C {{ n: any; constructor() {{ this.n = 0; }} }}
             const c = new C();
-            c.n = JSON.stringify({{}});
+            c.n = {call};
             {tail}
             console.log(c.n);"
         )
@@ -135,14 +213,15 @@ fn a_later_call_of_unknown_code_makes_a_solved_pair_result_unknown() {
         let pf = solve_linked(&src, false, true);
         field(tmpl(&pf, "C"), "n").kind.top
     };
-    assert!(field_top(body("unknown()();")));
-    assert!(!field_top(body("")));
+    assert!(field_top(body("console.error('x')", "unknown()();")));
+    assert!(!field_top(body("console.error('x')", "")));
+    assert!(!field_top(body("JSON.stringify({})", "unknown()();")));
 }
 
 #[test]
-fn reachable_interpreted_code_may_replace_a_namespace_members_result() {
+fn reachable_interpreted_code_keeps_a_namespace_members_result() {
     for call in ["JSON.stringify({})", "Math.abs(-1)"] {
-        assert!(result_is_top(call, true), "{call}");
+        assert!(!result_is_top(call, true), "{call}");
         assert!(!result_is_top(call, false), "{call}");
     }
 }

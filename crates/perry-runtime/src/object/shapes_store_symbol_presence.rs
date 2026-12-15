@@ -28,7 +28,7 @@ impl ShapeRecord {
     /// kind, function-method absence, the enumeration bits and the ENUM facts
     /// byte) from `facts`, the facts of its key list ([`ListFacts::of`], or
     /// an image's for a list it proved plain).
-    pub(super) fn refresh_key_list_facts(&mut self, facts: &ListFacts) {
+    pub(in crate::object::shapes) fn refresh_key_list_facts(&mut self, facts: &ListFacts) {
         self.refresh_symbol_presence_with(facts);
         self.refresh_element_kind_with(facts);
         self.refresh_function_method_absence_with(facts);
@@ -78,6 +78,25 @@ impl ListFacts {
         element_descriptors: false,
         enum_bits: crate::object::key_attrs::ENUM_ANY,
     };
+
+    /// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): the facts of an image list of
+    /// string keys (immutable, dense, no symbol) that the driver read key by
+    /// key with this type's rules: a band descriptor row's, or an index-key
+    /// seed row's.
+    pub(crate) const fn of_image_list(
+        no_function_method: bool,
+        element_descriptors: bool,
+        enum_bits: u32,
+    ) -> ListFacts {
+        ListFacts {
+            immutable: true,
+            dense: true,
+            no_pointer: true,
+            no_function_method,
+            element_descriptors,
+            enum_bits,
+        }
+    }
 
     /// The facts of `record`'s key list, read key by key.
     ///

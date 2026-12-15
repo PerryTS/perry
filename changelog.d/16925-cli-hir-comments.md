@@ -1,0 +1,1 @@
+Comments in `perry`, `perry-wasi`, `perry-component-host`, `perry-codegen-wasm`, `perry-hir` and `perry-transform` state the rule that holds now instead of narrating past changes. No Rust code changes.

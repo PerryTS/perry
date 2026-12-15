@@ -30,36 +30,22 @@ use super::NodeError;
 /// `perry-ext-http`'s HTTP/1.1 server (P5), 2 is `perry-stdlib`'s turnloop
 /// HTTP client, 3 is this module's own test slot, 4 is `perry-ext-net`'s TLS
 /// lane, 5 is `perry-stdlib`'s framework server, and 6 is `perry-ext-http`'s
-/// client lane. The band
-/// 9..=12 was the P7 database bindings' — those bindings no longer exist in
-/// this workspace (their loop-driven transport was removed with them; the
-/// bindings were replaced by pure-TypeScript drivers), so the band stays
-/// reserved. A binding is a separately linked `staticlib` with its own sink
+/// client lane. The band 9..=12 is reserved for database bindings, which this workspace
+/// does not have. A binding is a separately linked `staticlib` with its own sink
 /// function. 7 is `perry-ext-ws`'s outbound client and 8 the HTTP/1.1 listener
 /// its standalone `WebSocketServer({ port })` binds through
 /// `perry-http-server`; those are two slots and not one because they are two
 /// sink functions in the same binary — the crate's own, and the server core's.
 ///
-/// The ceiling was 8, which slot 8 would have failed to register on: a
-/// `register_sink` that returns `false` leaves `available()` false, so the
-/// binding would have declined to a transport that no longer exists. Raising
-/// it costs sixteen relaxed loads' worth of static array and nothing else —
-/// it is **not** part of the ABI digest (`js_perry_net_abi_layout`), because a
-/// binding names a slot number, never this constant. A fixed array keeps
-/// routing to one relaxed load, and `register_sink` refuses an out-of-range
-/// slot rather than letting a binding write past the end.
+/// The ceiling costs only static array and is **not** part of the ABI digest
+/// (`js_perry_net_abi_layout`), because a binding names a slot number, never this
+/// constant. A fixed array keeps routing to one relaxed load, and `register_sink` refuses
+/// an out-of-range slot rather than letting a binding write past the end.
 ///
-/// The slot map was over-subscribed until the database ledger moved to its own
-/// band: the P7 database lane and the P5 server lane numbered from two
-/// different ledgers, so `perry-ext-pg` sat on 2 with `perry-stdlib`'s turnloop
-/// HTTP client, `perry-ext-mysql2` on 4 with `perry-ext-fastify`, and
-/// `perry-ext-ioredis` on 5 with `perry-stdlib`'s bundled framework server.
-/// Each pair needs a program linking both bindings to reach, which is why
-/// nothing caught it — and a fastify app that uses mysql2 is not an exotic
-/// shape. The database band 9..=12 is reserved for database bindings, which
-/// no longer exist in this workspace, and [`register_sink`] refuses a slot
-/// already held by a *different* sink, so
-/// a future collision declines loudly instead of silently misrouting.
+/// [`register_sink`] also refuses a slot already held by a *different* sink, so two
+/// bindings numbered the same decline loudly instead of silently misrouting. Such a
+/// collision only shows in a program linking both bindings, which is why it is checked
+/// here.
 pub const MAX_SUBSYSTEMS: usize = 32;
 
 /// Link routes travel in a link token's 4-bit route field, so only the first
@@ -357,11 +343,10 @@ pub fn register_sink(subsystem: u8, sink: SinkFn, alloc: AllocFn) -> bool {
     if slot >= MAX_SUBSYSTEMS {
         return false;
     }
-    // A slot already held by a DIFFERENT sink means two bindings were numbered
-    // the same, and the old behaviour — store and return true to both — is the
-    // worst available answer: each binding believes it is registered, so
-    // `available()` is true for both, and every completion goes to whichever
-    // registered last, which reads the token's low bits as one of ITS OWN
+    // A slot already held by a DIFFERENT sink means two bindings were numbered the same.
+    // Storing and returning true to both would be the worst available answer: each binding
+    // believes it is registered, so `available()` is true for both, and every completion goes
+    // to whichever registered last, which reads the token's low bits as one of ITS OWN
     // connection ids. Refusing instead makes `available()` false for the
     // loser, so it keeps its fallback transport and nothing is misrouted.
     //

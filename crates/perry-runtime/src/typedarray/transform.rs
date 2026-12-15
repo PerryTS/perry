@@ -122,17 +122,13 @@ unsafe fn bigint_lane_compare(
     signed: bool,
 ) -> std::cmp::Ordering {
     let scope = crate::gc::RuntimeHandleScope::new();
-    let box_lane = |bits: u64| -> f64 {
-        if signed {
-            crate::value::js_nanbox_bigint(
-                crate::bigint_hooks::js_bigint_from_i64(bits as i64) as i64
-            )
-        } else {
-            crate::value::js_nanbox_bigint(crate::bigint_hooks::js_bigint_from_u64(bits) as i64)
-        }
+    let kind = if signed {
+        KIND_BIGINT64
+    } else {
+        KIND_BIGUINT64
     };
-    let a_handle = scope.root_nanbox_f64(box_lane(a_bits));
-    let b_handle = scope.root_nanbox_f64(box_lane(b_bits));
+    let a_handle = scope.root_nanbox_f64(bigint::box_lane(kind, a_bits));
+    let b_handle = scope.root_nanbox_f64(bigint::box_lane(kind, b_bits));
     let r = site.call(
         comparator,
         crate::closure::plain_call_receiver(),
@@ -150,8 +146,7 @@ unsafe fn bigint_lane_compare(
 
 /// Comparator-sorted copy of a BigInt64/BigUint64 array's raw 64-bit lanes.
 /// The lanes live in an OWNED Rust buffer for the whole sort — no boxed
-/// BigInt pointers (the old code parked a `Vec<f64>` full of unrooted boxes
-/// across every comparator call) and no pointer into the typed-array storage
+/// BigInt pointers and no pointer into the typed-array storage
 /// are held across user code; each compare boxes its two operands lazily,
 /// mirroring the raw-lane special case the default no-comparator sort already
 /// had. The comparator closure itself is re-derived from a rooted handle per

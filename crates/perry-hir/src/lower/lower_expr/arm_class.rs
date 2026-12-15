@@ -326,12 +326,10 @@ pub(crate) fn lower_class_expr(
             || parent_expr.is_some());
     // #11298: every evaluation of a class expression creates a distinct
     // constructor and prototype (ClassDefinitionEvaluation), even when the
-    // class has none of the per-evaluation state above. A capture-free,
-    // statically-parented class expression in a function used to return the one
-    // shared `ClassRef`, so `makeClass() === makeClass()` and a property
-    // defined on the second evaluation's prototype leaked into instances of
-    // the first. A native-module parent (`extends AsyncResource`) stays on
-    // the shared template: an implicit constructor constructed through a
+    // class has none of the per-evaluation state above, so a capture-free, statically-parented
+    // class expression in a function must not share one `ClassRef` (`makeClass() ===
+    // makeClass()` would hold). A native-module parent (`extends AsyncResource`)
+    // stays on the shared template: an implicit constructor constructed through a
     // fresh class value does not forward its `new` arguments to the native
     // base's init (#10623).
     let identity_only =
@@ -349,10 +347,9 @@ pub(crate) fn lower_class_expr(
         }
     }
     // #6604/#6654: register this capturing class EXPRESSION with the enclosing
-    // body's end-of-body capture-refresh machinery (#6037/#6052), which
-    // previously scanned class DECLARATION statements only. Without the
-    // refresh, a captured var assigned AFTER the class expression (semver's
-    // `var Comparator = class _Comparator { … }; …; var parseOptions =
+    // body's end-of-body capture-refresh machinery (#6037/#6052), which otherwise sees class
+    // DECLARATION statements only. Without the refresh, a captured var assigned AFTER the class
+    // expression (semver's `var Comparator = class _Comparator { … }; …; var parseOptions =
     // require_parse_options()`) stays `undefined` in the decl-site snapshot,
     // and dynamic construction of the escaped class value replays that stale
     // snapshot. #6654 keeps the refresh target in a compiler-private local:
@@ -405,11 +402,10 @@ pub(crate) fn lower_class_expr(
         None
     };
     if fresh_evaluation {
-        // #6438: a class expression WITH heritage (`class extends <expr>`) used
-        // to be excluded here and fell back to the shared-template `ClassRef`
-        // path — the very thing #1772's comment above warns about: it "shares
-        // one template class and `.ast` is undefined/clobbered". effect's
-        // Schema.ts hits exactly that shape:
+        // #6438: a class expression WITH heritage (`class extends <expr>`) is not excluded
+        // here: the shared-template `ClassRef` path would be the very thing #1772's comment
+        // above warns about, "shares one template class and `.ast` is undefined/clobbered".
+        // effect's Schema.ts hits exactly that shape:
         //
         //   function makeDeclareClass(typeParameters, ast) {
         //     return class DeclareClass extends make(ast) {

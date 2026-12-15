@@ -117,7 +117,20 @@ if ! command -v mbx >/dev/null 2>&1; then
 fi
 cargo_build=(mbx build)
 
-"${cargo_build[@]}" --profile prod --target "$target" -p perry
+wasi_features=()
+if [[ "${PERRY_RELEASE_WASI:-0}" == 1 ]]; then
+  wasi_features=(--features perry/target-wasi)
+  # Without these archives perry still builds, and `--target web` would then
+  # need a wasm-ld on the user's machine.
+  for lld in liblldWasm.a liblldCommon.a; do
+    test -s "${PERRY_LLD_DIR:?musl image names no static lld}/lib/$lld" || {
+      echo "static lld is missing: $PERRY_LLD_DIR/lib/$lld" >&2
+      exit 1
+    }
+  done
+fi
+
+"${cargo_build[@]}" --profile prod --target "$target" -p perry "${wasi_features[@]}"
 "${cargo_build[@]}" --profile prod --target "$target" -p perry-runtime -p perry-runtime-static
 "${cargo_build[@]}" --profile prod --target "$target" -p perry-stdlib -p perry-stdlib-static
 # The compiler, both shipped wrapper archives and every native extension in one
@@ -126,7 +139,7 @@ cargo_build=(mbx build)
 # release legs: if the combined build fails the core must still build alone,
 # and each extension is then retried on its own.
 governed_ext_packages=$(./scripts/release_ext_packages.sh)
-core_packages=(-p perry -p perry-runtime-static -p perry-stdlib-static)
+core_packages=(-p perry -p perry-runtime-static -p perry-stdlib-static "${wasi_features[@]}")
 ext_packages=()
 while IFS= read -r package; do
   ext_packages+=(-p "$package")
@@ -149,13 +162,6 @@ fi
 # embed LLVM bitcode in every object it ships.
 CARGO_PROFILE_PROD_LTO=false \
   "${cargo_build[@]}" --profile prod --target "$target" -p perry-wasm-host
-
-# CTEVAL's runner archives (libperry_{runtime,stdlib}_cteval.a), from the same
-# sources, for the host CTEVAL runs on (Linux x86_64).
-if [[ "$target" == x86_64-* ]]; then
-  PERRY_CTEVAL_CARGO="${cargo_build[*]}" PERRY_CTEVAL_SIDECARS=0 \
-    bash scripts/build_cteval_runtime.sh "$target" prod
-fi
 
 # GC effects sidecars (<archive>.gc-effects) over the final runtime bytes.
 # The analyzer runs on the glibc host, so it links the host's LLVM 22, not the

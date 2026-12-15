@@ -35,13 +35,13 @@
 //!
 //! 1. **By shape (the matcher).** The body must be a single
 //!    `acc = <pure numeric>` statement over tracked `arr[i].field` reads,
-//!    numeric locals, literals and pure arithmetic / `Math` — or, since
-//!    #7771, that statement preceded by exactly one `const r = arr[i]`
+//!    numeric locals, literals and pure arithmetic / `Math` — or that statement preceded by
+//!    exactly one `const r = arr[i]`
 //!    binding whose only uses are tracked `r.field` reads (#7766: the shape
 //!    the `for…of` desugar emits, and the form a parameter array reaches the
 //!    clone through — the binding is virtual in the fast clone: its `Let`
-//!    emits nothing and the reads lower through the fact), or, since #10123,
-//!    by exactly one `const d = i % m` binding whose only use is as the
+//!    emits nothing and the reads lower through the fact), or by exactly one
+//!    `const d = i % m` binding whose only use is as the
 //!    element index (equally virtual: its `Let` emits one `srem`). No store of
 //!    any kind, no call, no closure, no `await`, no update other than the
 //!    counter's.
@@ -95,9 +95,8 @@
 //! Everything above keys on a compile-time CLASS, which excluded the one array
 //! shape record-processing code is actually written against: `JSON.parse`'d
 //! objects are `class_id == 0` with an ordinary birth ShapeId, and the class
-//! resolver has nothing to resolve for a `rows: any` receiver. The clone
-//! therefore never fired for a parsed record array — the measured case it
-//! exists for.
+//! the class resolver has nothing to resolve for a `rows: any` receiver, so the class
+//! arm cannot fire for a parsed record array, the measured case this clone exists for.
 //!
 //! The second arm proves the same thing about a different identity: the
 //! preheader asks `js_array_ensure_element_shape_ordinary` for the exact

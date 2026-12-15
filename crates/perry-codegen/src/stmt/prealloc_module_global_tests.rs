@@ -111,6 +111,7 @@ pub(super) fn ir_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -348,8 +349,8 @@ fn a_function_local_prealloc_still_gets_its_box() {
     m.init_kind = ModuleInitKind::Eager;
     let ir = emit(&m);
     assert!(
-        ir.contains("js_box_alloc_bits"),
+        ir.contains("call i64 @js_scope_alloc("),
         "#569/#6044: a prealloc'd id with no module global must still get a \
-         heap box — the #7521 guard is scoped to promoted ids only"
+         heap cell — the #7521 guard is scoped to promoted ids only"
     );
 }

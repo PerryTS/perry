@@ -91,21 +91,44 @@ pub(in crate::derive) fn rule_m_problem(m: &Model, tm: TmplId, ts: &[Tok]) -> Op
             let moot = !below.is_empty()
                 && m.rule_m_free.contains(&q)
                 && below.iter().all(|x| m.birth_parent_leaks.contains(x));
-            for &a in names.iter().filter(|_| !moot) {
-                for &d in &below {
-                    if let Some(p) = proto(d) {
-                        if pts_len(m.fields.get(&(p, a))) != 0
-                            || m.accessors.contains_key(&(p, a))
-                            || pts_len(m.field_any.get(&p)) != 0
-                        {
-                            return Some(format!(
-                                "rule M: a prototype below holds {}",
-                                m.atoms[a as usize]
-                            ));
+            for &(a, owner) in names.iter().filter(|_| !moot) {
+                // RULEM1: the method may be inherited: `owner` is the class
+                // on `q`'s chain that declares it (`Gen::method_owner`); the
+                // prototypes from `q` up to below `owner` hold nothing under
+                // `a` either (10.1.8.1: the nearest one decides).
+                let Some(owner) = owner else {
+                    return Some("rule M: method owner not resolved".into());
+                };
+                let mut between: Vec<TmplId> = Vec::new();
+                let mut x = Some(q);
+                while let Some(xq) = x {
+                    if xq == owner {
+                        break;
+                    }
+                    between.push(xq);
+                    x = m.tmpls[xq as usize].parent;
+                }
+                if x.is_none() {
+                    return Some("rule M: method owner not on the chain".into());
+                }
+                for &d in below.iter().chain(&between) {
+                    let Some(p) = proto(d) else {
+                        if between.contains(&d) {
+                            return Some("rule M: no prototype token".into());
                         }
+                        continue;
+                    };
+                    if pts_len(m.fields.get(&(p, a))) != 0
+                        || m.accessors.contains_key(&(p, a))
+                        || pts_len(m.field_any.get(&p)) != 0
+                    {
+                        return Some(format!(
+                            "rule M: a prototype below holds {}",
+                            m.atoms[a as usize]
+                        ));
                     }
                 }
-                let Some(p) = proto(q) else {
+                let Some(p) = proto(owner) else {
                     return Some("rule M: no prototype token".into());
                 };
                 if pts_len(m.fields.get(&(p, a))) != 1

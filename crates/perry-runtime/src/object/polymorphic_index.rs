@@ -526,7 +526,7 @@ pub extern "C" fn js_object_set_index_polymorphic(obj_handle: i64, idx: f64, val
         // (`mock[k] = noop` — mysql2's MockBuffer neutralizes the write methods
         // of a zero-length Buffer to MEASURE a packet before allocating it).
         // Node's Buffer is an ordinary object, so the own key shadows the
-        // prototype method; Perry used to drop the write entirely.
+        // prototype method, so the write must be kept.
         if let Some(name) = buffer_key_name(idx) {
             crate::buffer::buffer_set_own_prop(raw as usize, &name, value);
         }

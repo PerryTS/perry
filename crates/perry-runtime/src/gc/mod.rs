@@ -52,7 +52,7 @@ pub(crate) use external::{
     host_active, host_allocate, host_array_growth_prepare, host_array_growth_transfer,
     host_classify, host_collect, host_header, host_liveness, host_note_external_bytes,
     host_owns_payload, host_reallocate, host_weak_collections_enabled, host_weak_key_is_valid,
-    HostClass,
+    immortal_weak_key, HostClass,
 };
 mod json_defer;
 mod policy;
@@ -608,8 +608,7 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
         crate::arena::old_pages_begin_gc_cycle();
     }
     let previous_pause_us = gc_last_pause_us();
-    // Not budgeted, so the low-pause veto does not apply here (#7611 deleted
-    // the env veto that used to sit in this slot), except for the minor that
+    // Not budgeted, so the low-pause veto does not apply here, except for the minor that
     // opens a budgeted cycle (`FallbackMoves::LowPause`); an imprecise point
     // still vetoes every move. The allowance is recorded in the cycle trace
     // and read back by the evacuation-policy tests.
@@ -670,7 +669,13 @@ fn gc_collect_minor_with_diagnostics<const DIAGNOSTICS: bool>(
                 .borrow_mut()
                 .record_collection(freed_bytes, elapsed_us);
         });
-        diagnostic_hooks::collection_log(false, trigger.kind, freed_bytes, elapsed_us);
+        diagnostic_hooks::collection_log(
+            false,
+            trigger.kind,
+            freed_bytes,
+            elapsed_us,
+            &fast_path.counts,
+        );
         #[cfg(any(test, debug_assertions))]
         verify::verify_remembered_set_after_collection(true);
         #[cfg(perry_gc_instruments)]
@@ -743,44 +748,16 @@ pub fn gen_gc_enabled() -> bool {
     })
 }
 
-// ★ `PERRY_GEN_GC_EVACUATE` was DELETED here (#7611). Read this before adding
-// an "escape hatch" back.
+// ★ There is no `PERRY_GEN_GC_EVACUATE` knob (#7611). Do not add an "escape hatch"
+// back: a veto on `gc_force_evacuate_enabled()` lets an ambient setting silently
+// disarm the #7154 stress instrument (`PERRY_GC_SCHEDULE_SEED`), so a stress run
+// could report "clean" having moved nothing.
 //
-// It used to gate `evacuation_policy_allowed` — the C4b tenured→old-gen policy
-// evacuation and the old-page defrag selection — and to veto
-// `gc_force_evacuate_enabled()` below.
-//
-// **It was measured inert where anyone was looking.** On the pinned quiet host,
-// identical binaries and protocol, the only difference being the knob, a
-// cell-by-cell diff over all 12 gc-ratchet probes × 8 counters
-// (`minor_cycles`, `step_cycles`, `copied_objects`, `copied_bytes`,
-// `promoted_objects`, `promoted_bytes`, `freed_bytes`, `heap_used_bytes`)
-// reported **0 of 96 cells moved** — bit-identical medians, and
-// `gc_ratchet.py check` exit 0 with the knob set. For contrast the same
-// procedure with `PERRY_GEN_GC=0` moved 79 cells and returned 90 findings, so
-// the harness was sensitive and this knob specifically was not. The mechanism:
-// the counters the ratchet reads come from the COPYING minor
-// (`gc_collect_minor_copying_fast_path`), which this knob never gated; what it
-// gated is the non-copying fallback's policy evacuation, which those probes do
-// not reach.
-//
-// **Its one unique live effect was a footgun.** Vetoing
-// `gc_force_evacuate_enabled()` meant an ambient `PERRY_GEN_GC_EVACUATE=0`
-// silently disarmed the #7154 stress instrument (`PERRY_GC_SCHEDULE_SEED`),
-// so a stress run could report "clean" having moved nothing. CLAUDE.md documented that as a
-// caveat rather than treating it as the defect it is. Deleting the knob deletes
-// the way to disarm the instrument by accident.
-//
-// **The branch it gated is NOT deleted with it, because the branch has other
-// controllers that ARE exercised.** `evacuation_policy_allowed` is still false on
-// every budgeted low-pause cycle (`low_pause_non_moving` in
-// `gc_start_budgeted_minor_fallback_cycle_with_snapshot`), and
-// `budgeted_low_pause_minor_does_not_evacuate` asserts that arm behaviourally —
-// nothing moved, no forwarding stub, old-page selection skipped, and
-// `trace.evacuation_policy.reason == "low_pause_non_moving"`; an imprecise point
-// vetoes it too (`an_imprecise_point_moves_no_object`). So the losing
-// mode still compiles and still has a test; what stopped existing is the
-// untested *configuration*.
+// The branch it gated has other controllers that ARE exercised.
+// `evacuation_policy_allowed` is false on every budgeted low-pause cycle
+// (`low_pause_non_moving` in `gc_start_budgeted_minor_fallback_cycle_with_snapshot`),
+// which `budgeted_low_pause_minor_does_not_evacuate` asserts behaviourally, and an
+// imprecise point vetoes it too (`an_imprecise_point_moves_no_object`).
 //
 // Per CLAUDE.md's binding GC knob kill-policy: "a mode that still exists is a
 // decision that hasn't been made".
@@ -905,28 +882,17 @@ thread_local! {
 /// nothing. Paired with the nursery cap in `policy::effective_next_arena_trigger`
 /// that is the -69% RSS result quoted on the getter below.
 ///
-/// It does **not** decide whether the alloc-point minor may move, and #7682 is
-/// what that confusion cost. The flag used to gate the `force_full_scan()` on
-/// that arm off, so the shipped default ran an EVACUATING minor at an arbitrary
-/// allocation point — a program point neither root lowering describes — and
-/// values held only in registers were relocated behind their holders' backs.
-/// The guard is now unconditional; see the comment at its site in
-/// `policy::gc_check_trigger` for why no pacing knob can answer the question it
-/// asks.
+/// It does **not** decide whether the alloc-point minor may move: that guard is
+/// unconditional (#7682), because an evacuating minor at an arbitrary allocation point
+/// runs at a program point neither root lowering describes. See the comment at its
+/// site in `policy::gc_check_trigger` for why no pacing knob can answer that question.
 ///
-/// This doc comment previously read "Phase-1 de-risking flag (OFF by default)
-/// … NOT sound as a production default yet". Both halves were false for two
-/// hundred releases, eight lines above a body comment saying "ON BY DEFAULT" —
-/// the #6987 shape CLAUDE.md warns about, and this time the stale half was the
-/// one carrying the soundness argument.
-///
-/// **Kill-policy disposition, stated rather than left implicit — and stated
-/// for the configuration that now ships.** The flag's only production reader is
+/// **Kill-policy disposition.** The flag's only production reader is
 /// the arm condition in `gc_check_trigger`, a three-way disjunction:
 /// `gc_scavenge_enabled() || gc_moving_loop_polls_enabled() ||
 /// registered_root_scanners_block_budgeted_gc()`.
 ///
-///  * **With polls ON (the default since #7682's follow-up)** the second
+///  * **With polls ON (the default)** the second
 ///    disjunct carries the arm, and this flag decides nothing. It is redundant,
 ///    not load-bearing.
 ///  * **With `PERRY_GC_MOVING_LOOP_POLLS=0`** it is the only thing holding the
@@ -936,23 +902,13 @@ thread_local! {
 ///    `gc_incremental_enabled()` (the default) it reduces to "any COPY-ONLY
 ///    scanner", and a compiled program has none — the reasoning
 ///    `tests/parity/gc_matrix_inert_arms.txt` recorded for the `cons_scan_off`
-///    arm, and the thing that made a first attempt at repairing
-///    `generator_attach_prototype` fail for a third distinct reason.
+///    arm.
 ///
-/// So the honest summary is: this knob is now a modifier on the kill switch,
-/// not a mode of its own. By CLAUDE.md's rule that is a candidate for deletion —
-/// fold its behaviour into the polls-off path and stop having two flags whose
-/// interaction nobody exercises. Deliberately NOT done here: this PR already
-/// changes two defaults, and a third would make one bisect answer three
-/// questions. The decision wants the arm condition's three disjuncts measured
-/// on real programs, which is a separate change with a separate A/B.
+/// This knob is a modifier on the kill switch, not a mode of its own. By the
+/// kill-policy that makes it a candidate for deletion: fold its behaviour into the
+/// polls-off path. The decision wants the arm condition's three disjuncts measured
+/// on real programs, in a separate change with its own A/B.
 ///
-/// An earlier draft of this comment claimed the knob was "very close to inert
-/// for a compiled binary" on the strength of the third disjunct holding for
-/// every compiled program. That is wrong under the default incremental stepper,
-/// for the reason above. It is recorded rather than quietly deleted because
-/// this whole PR exists because a stale half of a doc comment kept carrying a
-/// soundness argument after it stopped being true.
     /// Test-only override, consulted BEFORE the process-wide OnceLock so a
     /// single test can pin a pacing mode even though the process default is on.
     /// Same discipline as `GC_MOVING_LOOP_POLLS_TEST_OVERRIDE`.
@@ -1298,10 +1254,6 @@ pub fn gc_init() {
         crate::timer::new_timer_root_scan_state,
         MutableRootScannerSource::RuntimeMutableScanner,
     );
-    // 2026-07-02 audit P0 (ported from be73b4f8d): string-keyed descriptor
-    // tables (defineProperty accessors/attrs) and the proxy registry +
-    // reflect-metadata store were invisible to GC — values swept/moved under
-    // live references, owner keys stale after evacuation.
     // #8067: the descriptor table is weak. Live-object layout scans trace its
     // ordered-keys slot; this scanner only follows existing forwarding records
     // for descriptors and the pointer-keyed slot accelerator after evacuation.
@@ -1800,8 +1752,7 @@ fn emit_gc_time_share_diag() {
 ///   reported separately so a heap-sized pause cannot hide inside the general
 ///   maximum.
 /// * `weak_records` / `weak_max_records_per_step` — FinalizationRegistry
-///   records scanned, and the worst single step's share of them. Before #7903
-///   one registry was one work unit, so this maximum was the whole registry.
+/// records scanned, and the worst single step's share of them (#7903).
 /// * `weak_steps_sliced` — steps that ended PARTWAY THROUGH a registry. **This
 ///   is the subject-was-live counter**: a run reporting zero has not exercised
 ///   the sliced path, whatever else it reports. A NONZERO value proves less
@@ -1840,8 +1791,8 @@ fn emit_step_bounds_diag() {
 /// This is the "assert the subject was live" rule turned on the instrument
 /// itself. A rate-1 run that forced zero collections, or whose every forced
 /// collection was escalated to a non-moving full mark-sweep, has exercised
-/// nothing — and before #7604 it exited 0 and looked exactly like a run that
-/// had. That is the fourth way a gate cannot fail, applied to a debug knob
+/// nothing, and exiting 0 would look exactly like a run that had. That is the fourth
+/// way a gate cannot fail, applied to a debug knob
 /// whose entire purpose is to make a class of bug reproducible.
 ///
 /// Exiting non-zero rather than warning is deliberate. The schedule is never on

@@ -1,9 +1,7 @@
 //! #6559: runtime dynamic-code evaluation for `new Function(p1, …, body)`.
 //!
 //! Perry is AOT-compiled, so a `new Function` body constructed from RUNTIME
-//! data has no compiled form. Historically the runtime threw a clean
-//! TypeError (the honest signal feature-probing libraries like zod rely on).
-//! But the schema-codegen ecosystem — **ajv** compiled validators,
+//! data has no compiled form. The schema-codegen ecosystem — **ajv** compiled validators,
 //! **fast-json-stringify** serializers, **find-my-way** router matchers, i.e.
 //! every fastify-based app — performs mandatory runtime codegen with NO
 //! non-codegen fallback: if `new Function` can't evaluate generated source,
@@ -61,6 +59,8 @@ mod expr;
 pub(crate) mod function_cell;
 mod function_owner;
 mod interp;
+#[cfg(test)]
+mod interp_ns_tests;
 #[cfg(test)]
 mod tests;
 
@@ -132,7 +132,7 @@ const SOURCE_FN_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
 // Read once per process, then a relaxed atomic load on the hot path. 0 =
 // unresolved, 1 = on, 2 = off. Let the SAME compiled binary A/B each win on
 // the real bundle without recompiling: `PERRY_DYN_NO_PARSE_CACHE=1` reverts to
-// re-parse-every-call (the pre-#6693 parse behavior), and `PERRY_DYN_FAST_SCOPE=1`
+// re-parse-every-call, and `PERRY_DYN_FAST_SCOPE=1`
 // enables the lean plain-scope env accessor (the prototype surgical fix).
 static PARSE_CACHE_OFF: AtomicU8 = AtomicU8::new(0);
 static FAST_SCOPE_ON: AtomicU8 = AtomicU8::new(0);
@@ -199,8 +199,7 @@ pub(crate) fn lookup_fn(id: f64) -> Option<Rc<InterpFn>> {
 ///    here.
 ///
 /// So the one rooting domain with no static checker also has no dynamic one.
-/// That is the finding #7803 turned up, independent of what its own root cause
-/// turns out to be: `dyn_eval/mod.rs` claims "interpreter frames hold every
+/// The gap: `dyn_eval/mod.rs` claims "interpreter frames hold every
 /// live JSValue in a rooted thread-local value stack", and nothing in the tree
 /// can currently falsify that sentence.
 ///
@@ -222,9 +221,7 @@ pub(crate) fn lookup_fn(id: f64) -> Option<Rc<InterpFn>> {
 /// flip before the rooting is verified would be trading a quiet bug for a loud
 /// one in someone else's server.
 ///
-/// So it lands as an instrument, and the flip to default-on is a separate,
-/// evidence-gated decision — the same sequencing `PERRY_GC_MOVING_LOOP_POLLS`
-/// had between #7161 and #7721.
+/// Flipping it to default-on is a separate, evidence-gated decision.
 ///
 /// Parsed BY VALUE (`1`/`on`/`true`), never by presence — see #7993.
 #[inline]
@@ -300,6 +297,7 @@ pub(crate) fn interp_restore(savepoint: u64) {
     let depth = (savepoint >> 40) as u32;
     roots_truncate(len);
     CALL_DEPTH.with(|c| c.set(depth));
+    crate::dyn_eval_hooks::interp_words_clear();
 }
 
 /// Run interpreted code entered from outside the interpreter (an
@@ -308,15 +306,17 @@ pub(crate) fn interp_restore(savepoint: u64) {
 /// state and is rethrown to the caller's handler.
 pub(crate) fn interp_entry<R>(f: impl FnOnce() -> R) -> R {
     let saved = interp_savepoint();
-    crate::dyn_eval_hooks::interp_active_enter();
+    // R-INTERP-NS: what the caller was writing or calling is not this code's.
+    let words = crate::dyn_eval_hooks::interp_words_take();
     let r = crate::exception::catch_thrown(f);
-    crate::dyn_eval_hooks::interp_active_leave();
+    crate::dyn_eval_hooks::interp_words_restore(words);
     match r {
         Ok(r) => r,
         Err(err) => {
             // The caught value is unrooted here; nothing below
             // allocates before the rethrow roots it again.
             interp_restore(saved);
+            crate::dyn_eval_hooks::interp_words_restore(words);
             crate::exception::rethrow_caught(err)
         }
     }

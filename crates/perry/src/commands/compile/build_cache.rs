@@ -594,6 +594,20 @@ fn miss(reason: &str) -> BuildCacheStats {
     }
 }
 
+/// Targets whose output is not a native object set, so the object cache cannot serve them.
+pub(super) fn is_non_native_target(target: Option<&str>) -> bool {
+    matches!(
+        target,
+        Some("web-legacy")
+            | Some("ios-widget")
+            | Some("ios-widget-simulator")
+            | Some("watchos-widget")
+            | Some("watchos-widget-simulator")
+            | Some("android-widget")
+            | Some("wearos-tile")
+    )
+}
+
 fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if perry_codegen::fallback_diag::enabled() {
         return Err("fallback-diagnostics".to_string());
@@ -607,17 +621,7 @@ fn eligibility(args: &CompileArgs, project_root: &Path) -> Result<(), String> {
     if args.output_type != "executable" {
         return Err("library-output".to_string());
     }
-    if matches!(
-        args.target.as_deref(),
-        Some("web")
-            | Some("wasm")
-            | Some("ios-widget")
-            | Some("ios-widget-simulator")
-            | Some("watchos-widget")
-            | Some("watchos-widget-simulator")
-            | Some("android-widget")
-            | Some("wearos-tile")
-    ) {
+    if is_non_native_target(args.target.as_deref()) {
         return Err("non-native-target".to_string());
     }
     if args.bundle_extensions.is_some() {

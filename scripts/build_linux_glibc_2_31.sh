@@ -65,6 +65,14 @@ cargo_build=(mbx build)
 wasi_features=()
 if [[ "${PERRY_RELEASE_WASI:-0}" == 1 ]]; then
   wasi_features=(--features perry/target-wasi)
+  # Without these archives perry still builds, and `--target web` would then
+  # need a wasm-ld on the user's machine.
+  for lld in liblldWasm.a liblldCommon.a; do
+    test -s "$LLVM_SYS_221_PREFIX/lib/$lld" || {
+      echo "static lld is missing: $LLVM_SYS_221_PREFIX/lib/$lld" >&2
+      exit 1
+    }
+  done
 fi
 
 "${cargo_build[@]}" --profile prod --target "$target" -p perry "${wasi_features[@]}"

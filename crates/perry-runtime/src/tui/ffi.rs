@@ -54,6 +54,9 @@ fn grid() -> &'static Mutex<Grid> {
 /// Read the current terminal size via TIOCGWINSZ. Falls back to 80x24
 /// when stdout isn't a TTY.
 fn current_term_size() -> (u16, u16) {
+    if let Some(size) = super::headless::size() {
+        return size;
+    }
     #[cfg(unix)]
     unsafe {
         let mut ws: libc::winsize = std::mem::zeroed();
@@ -164,8 +167,7 @@ pub extern "C" fn js_perry_tui_box_add_children_array(parent: i64, children_arra
         // Children are NaN-boxed widget handle OBJECTS (#340/#341). Resolving
         // through the brand rather than by masking off the tag is what keeps a
         // non-widget element — a number, a string, another tui kind — from
-        // addressing a real tree node: the low 48 bits of ANY pointer-tagged
-        // value used to be accepted as a handle.
+        // addressing a real tree node by the low 48 bits of ANY pointer-tagged value.
         let child_handle = super::handle_object::tui_widget_id_from_bits(child_f64.to_bits());
         if child_handle != 0 {
             super::tree::box_add_child(parent, child_handle);
@@ -889,7 +891,15 @@ pub(super) fn paint_root_for_run(root: i64) {
     g.clear_back();
     let rects = super::layout::compute_layout(root, w, h);
     super::tree::paint_with_layout(&mut g, root, &rects);
+    if super::headless::size().is_some() {
+        return;
+    }
     render::flush(&mut g);
+}
+
+/// The headless run's final frame, as plain text.
+pub(super) fn headless_grid_text() -> String {
+    super::headless::grid_text(&grid().lock().unwrap())
 }
 
 /// Initialize the renderer — clear screen and home the cursor.

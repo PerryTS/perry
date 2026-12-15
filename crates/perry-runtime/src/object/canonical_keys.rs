@@ -74,17 +74,15 @@
 //!
 //! A node also holds its list's shape state ([`crate::object::shapes::ListShapes`]):
 //! the FAMILY (every descriptor minted on this list) and, on the node that owns
-//! a backing (`NodeShapes::backing_owner`), the backing's slot index. Both used to
-//! be maps keyed by the keys array's address, an image address for every image
-//! list. Only owned (dictionary) arrays keep address-keyed entries, and those
+//! a backing (`NodeShapes::backing_owner`), the backing's slot index. Only owned
+//! (dictionary) arrays keep address-keyed entries, and those
 //! are heap addresses, fixed by the allocation sequence rather than the link.
 //!
 //! ## Weak, exactly like the transition cache — and that is what bounds it
 //!
-//! #6759 phase 3 made the transition cache's `next_keys` WEAK (rewritten on
-//! move, dropped on death) after strong rooting pinned up to 16,384 keys
-//! arrays and, through them, their descriptors: 786k descriptors on a
-//! workload holding under 400 live objects. This table is weak for the same
+//! The transition cache's `next_keys` is WEAK (rewritten on move, dropped on death, #6759
+//! phase 3): strong rooting pinned up to 16,384 keys arrays and, through them, their
+//! descriptors. This table is weak for the same
 //! reason, through [`prune_dead_canonical_keys`] after full traces. I3 backings are
 //! born old and movement-pinned: minors cannot move or reclaim them.
 //!
@@ -485,8 +483,7 @@ impl CanonicalTable {
         }
     }
 
-    /// Published lists in this table (the count the deleted address index
-    /// used to hold).
+    /// Published lists in this table.
     #[cfg(test)]
     fn published_count(&self) -> usize {
         self.nodes
@@ -600,7 +597,12 @@ impl CanonicalTable {
 
     /// Another arrival reached `id`: its lineage is not unique to one object.
     fn note_reached(&mut self, id: u32) {
-        self.nodes[id as usize].run = 0;
+        // STATICRO1 band guard: an adopted band's node rows are image pages;
+        // a node already off a unique lineage is left unwritten.
+        let node = &mut self.nodes[id as usize];
+        if node.run != 0 {
+            node.run = 0;
+        }
     }
 
     /// Settle the nodes whose arrays did not survive a collection, without
@@ -748,10 +750,15 @@ impl CanonicalTable {
                     node.parent = NO_NODE;
                     node.next = NO_NODE;
                 } else if node.addr != 0 {
-                    node.next = NO_NODE;
+                    // STATICRO1 band guard: relink writes a `next` only when
+                    // it changes, so an unchanged chain leaves the adopted
+                    // band's node pages unwritten.
+                    if node.next != NO_NODE {
+                        node.next = NO_NODE;
+                    }
                     if tail == NO_NODE {
                         *head = cur;
-                    } else {
+                    } else if self.nodes[tail as usize].next != cur {
                         self.nodes[tail as usize].next = cur;
                     }
                     tail = cur;
@@ -836,6 +843,7 @@ static CANON_IN_PLACE_APPENDS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// reports at process exit — so the panic was reachable, and was OBSERVED on
 /// the first measured run before this was written. A table that is gone holds
 /// no canonical arrays, so `None` is not a lost answer; it is the right one.
+#[inline(always)]
 fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
 }
@@ -909,6 +917,7 @@ pub(crate) fn reserve_nodes(nodes: usize) {
 
 /// [`try_with_table`] for a caller that must produce a value. `default` is
 /// what a torn-down table means for that caller, stated at the call site.
+#[inline(always)]
 fn with_table_or<R>(default: R, f: impl FnOnce(&mut CanonicalTable) -> R) -> R {
     try_with_table(f).unwrap_or(default)
 }
@@ -1087,7 +1096,7 @@ impl Appended {
 /// collision, never share a list.
 ///
 /// Out of line, so `Appended::slot_hash`'s string path stays small enough to
-/// inline into every walk, as it did before symbols had their own arm.
+/// inline into every walk.
 ///
 /// # Safety
 /// `v` is a live keys-array slot.
@@ -1103,14 +1112,7 @@ unsafe fn non_string_slot_hash(v: JSValue) -> u64 {
     v.bits() ^ 0x9E37_79B9_7F4A_7C15
 }
 
-#[inline]
-fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
-    if entry == 0 {
-        hash
-    } else {
-        (hash ^ entry.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29)
-    }
-}
+use perry_abi::facts::{edge_entry, edge_hash_with_entry};
 
 /// The one exit of a list from the weak trie (WEAKBAR1). Every lookup that
 /// hands a caller a list the table holds (`probe`, `probe_born_layout`,
@@ -1148,6 +1150,15 @@ fn shade_weak_hit(addr: usize) {
         return;
     }
     crate::gc::gc_weak_read_shade(crate::value::js_nanbox_pointer(addr as i64).to_bits());
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only sabotage: [`canonical_address_is_recycled`] skips its image
+    /// answer, so a host collection retires the image lists' nodes
+    /// (`gc/external_weak_tests.rs` twin).
+    pub(crate) static IMAGE_LIST_RECYCLED_SABOTAGE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -1939,6 +1950,19 @@ pub(crate) unsafe fn empty_backing(_proof: &SharedLayout) -> CanonicalKeys {
     }) {
         return weak_hit(addr, 0, ROOT_NODE);
     }
+    // R-CLASS-KEY-CELL B1: a program whose seed image names its empty list
+    // cell publishes that cell on the root, in every agent, so a keys global
+    // of no keys holds the canonical list from the link on. An image cell is
+    // never collected, so the root owns no backing for it.
+    if let Some(cell) = crate::object::static_shapes::program_empty_list() {
+        debug_assert!(crate::gc::image_cells::is_image_cell(cell as usize));
+        return with_table_or(CanonicalKeys::new(cell, 0, ROOT_NODE), |t| {
+            if !t.nodes[ROOT_NODE as usize].published {
+                t.publish(ROOT_NODE, cell as usize, true);
+            }
+            weak_hit(t.nodes[ROOT_NODE as usize].addr, 0, ROOT_NODE)
+        });
+    }
     let fresh = crate::array::js_array_alloc_canonical_keys(0, true, false);
     stamp_shared(fresh);
     with_table_or(CanonicalKeys::new(fresh, 0, ROOT_NODE), |t| {
@@ -2087,17 +2111,35 @@ pub(crate) fn prune_dead_canonical_keys(is_dead_owner: &dyn Fn(usize) -> bool) {
 
 /// An address is only a keys array while the cell at it still IS an array:
 /// the arena recycles addresses, and a recycled tenant answers "alive" to
-/// `is_dead_owner`. Twin of `shape_keys_address_is_recycled`.
+/// `is_dead_owner`. Twin of `shape_keys_address_is_recycled`. An address the
+/// host's post-trace query does not attribute (an image cell, any cell outside
+/// the host heap) is not recycled: the refusal proves nothing.
 fn canonical_address_is_recycled(addr: usize) -> bool {
+    // An image list (a seed's cell, the program's empty list) is immortal
+    // data: never recycled. Asked first, by range: under a host collection
+    // the header probe below refuses every address the host does not own,
+    // which an image cell never is.
+    #[cfg(test)]
+    let image_answer = !IMAGE_LIST_RECYCLED_SABOTAGE.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    let image_answer = true;
+    if image_answer && crate::gc::image_cells::is_image_cell(addr) {
+        return false;
+    }
+    use crate::value::addr_class::TrackedProbe;
     // SAFETY: a read-only tracked-header probe, which tolerates an address
     // that is no longer a tracked cell.
     unsafe {
-        match crate::value::addr_class::try_read_tracked_gc_header(addr) {
-            Some(gc) => {
+        match crate::value::addr_class::probe_tracked_gc_header(addr) {
+            TrackedProbe::Live(gc) => {
                 let ty = (*gc.as_ptr()).obj_type;
                 crate::gc_type_is_not_array!(ty) && ty != crate::gc::GC_TYPE_LAZY_ARRAY
             }
-            None => true,
+            TrackedProbe::Dead => true,
+            TrackedProbe::Unknown => {
+                crate::value::addr_class::debug_assert_unknown_is_immortal(addr);
+                false
+            }
         }
     }
 }
@@ -2160,3 +2202,12 @@ mod canonical_keys_tests;
 #[cfg(test)]
 #[path = "canonical_keys_backing_tests.rs"]
 mod canonical_keys_backing_tests;
+
+/// RELOADLEAK1 fixture (test only): (published nodes, backings).
+#[cfg(test)]
+pub(crate) fn reloadleak_canon_counts() -> (u64, u64) {
+    (
+        CANON_PUBLISHED.load(std::sync::atomic::Ordering::Relaxed),
+        CANON_BACKINGS.load(std::sync::atomic::Ordering::Relaxed),
+    )
+}

@@ -1,13 +1,5 @@
+use crate::value::value_addr;
 use crate::JSValue;
-
-fn value_addr(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
-}
 
 fn number_arg(value: f64, name: &str) -> Option<f64> {
     let js = JSValue::from_bits(value.to_bits());

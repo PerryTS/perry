@@ -226,8 +226,8 @@ fn inert_value(module: &Module, e: &Expr, at: usize, globals: &mut Win) -> bool 
                         && !c.is_nested
                         && property != "__proto__"
                         && c.methods.iter().any(|m| &m.name == property)
-                        && !c.getters.iter().any(|(n, _)| n == property)
-                        && !c.setters.iter().any(|(n, _)| n == property)
+                        && !c.proto_getters().any(|(n, _)| n == property)
+                        && !c.proto_setters().any(|(n, _)| n == property)
                 }),
                 _ => false,
             },
@@ -325,8 +325,8 @@ fn inert_construct(module: &Module, y: &str, at: usize, w: &mut Win) -> bool {
         let settable = |k: &str| {
             k != "__proto__"
                 && !crate::builtins::members::object_proto_has(k)
-                && !c.getters.iter().any(|(n, _)| n == k)
-                && !c.setters.iter().any(|(n, _)| n == k)
+                && !c.proto_getters().any(|(n, _)| n == k)
+                && !c.proto_setters().any(|(n, _)| n == k)
         };
         let is_param = |id: &u32| ctor.params.iter().any(|p| p.id == *id);
         for st in &ctor.body {

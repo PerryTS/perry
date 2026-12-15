@@ -9,8 +9,8 @@
 //!    macOS apple-first invariant survive a refactor?").
 //!
 //! 2. `setBackend("docker")` etc. round-trips through the FFI without
-//!    crashing on the StringHeader encoding (regression guard for the
-//!    same FFI shape that previously broke `composeUp({...})`).
+//!    crashing on the StringHeader encoding (the FFI shape `composeUp({...})`
+//!    shares).
 //!
 //! 3. `setBackend("notarealbackend")` rejects with a clear error
 //!    message naming the valid options — the user must learn what's

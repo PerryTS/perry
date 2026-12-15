@@ -177,6 +177,11 @@ pub(super) struct SweepTraceStats {
     /// `arena::arena_live_from_space_bytes` for why the block high-water is the
     /// wrong quantity to subtract.
     pub(super) arena_live_from_space_bytes: u64,
+    /// GCCOUNT1: objects this sweep reclaimed one by one (arena walk and
+    /// malloc walk). Objects in wholly dead blocks reclaimed unwalked are not
+    /// visited; their bytes are `dead_block_bytes`.
+    pub(super) dead_objects: u64,
+    pub(super) dead_block_bytes: u64,
 }
 
 pub(super) fn evacuation_policy_initial_decision(
@@ -429,9 +434,6 @@ pub(super) fn evacuation_policy_final_decision(
     // at 256 MB+ of RSS with ANY movable candidate (checked above), refusing
     // to compact because the candidates look small is exactly backwards —
     // the small scattered candidates are what's pinning the blocks.
-    // Previously these gates `return`ed before the RSS checks, so a heap of
-    // sparsely-pinned blocks could sit above the hard threshold forever with
-    // reason `reclaimable_candidate_bytes_below_threshold`.
     let hard_rss_pressure = snapshot.rss_bytes >= gc_rss_hard_pressure_dyn_bytes();
     if hard_rss_pressure {
         decision.enabled = true;
@@ -623,6 +625,8 @@ struct MallocSweepCycleState {
     unvisited: usize,
     visited: usize,
     freed_bytes: u64,
+    /// GCCOUNT1: malloc objects this sweep freed.
+    dead_objects: u64,
 }
 
 impl MallocSweepCycleState {
@@ -632,6 +636,7 @@ impl MallocSweepCycleState {
             unvisited: MALLOC_STATE.with(|s| s.borrow().objects.len()),
             visited: 0,
             freed_bytes: 0,
+            dead_objects: 0,
         }
     }
 
@@ -662,6 +667,7 @@ impl MallocSweepCycleState {
         let obj_type = (*header).obj_type;
         let user_ptr = (header as *mut u8).add(GC_HEADER_SIZE);
         self.freed_bytes = self.freed_bytes.saturating_add(total_size as u64);
+        self.dead_objects += 1;
         layout_clear_for_ptr(user_ptr as usize);
         gc_type_finalize_unmarked_payload(obj_type, user_ptr);
         MALLOC_STATE.with(|s| {
@@ -689,18 +695,13 @@ impl MallocSweepCycleState {
 
 /// Sweep variant that folds the minor-GC age-bump pass into the same arena walk.
 ///
-/// `gc_collect_minor` previously did:
-///   1. arena_walk_objects to update HAS_SURVIVED/TENURED on marked young objects
-///   2. arena_walk_objects_with_block_index in `sweep` to free dead objects and
-///      compute block_has_live
-///
-/// Both walks visit every arena object header. With ~1.6M objects per cycle in
-/// perf-comprehensive, removing the dedicated age-bump walk saves ~10ms/cycle
-/// and avoids touching every header twice. The age-bump update is folded into
-/// the sweep walk's "alive" branches, gated on `block_idx < general_n` so only
-/// general-arena (nursery) objects age — longlived and old-gen are skipped, as
-/// in the original standalone age-bump pass (which used `pointer_in_old_gen`
-/// for the same gate).
+/// A separate age-bump walk would update HAS_SURVIVED/TENURED on marked young objects
+/// in one `arena_walk_objects` pass and free dead objects and compute block_has_live in
+/// `sweep` with `arena_walk_objects_with_block_index`, visiting every arena object
+/// header twice. With ~1.6M objects per cycle in perf-comprehensive, one walk saves
+/// ~10ms/cycle. The age-bump update sits in the sweep walk's "alive" branches, gated on
+/// `block_idx < general_n` so only general-arena (nursery) objects age; longlived and
+/// old-gen objects are skipped.
 #[cfg(test)]
 pub(super) fn sweep_with_age_bump(do_age_bump: bool) -> SweepTraceStats {
     sweep_with_age_bump_and_old_reclaim_targets(do_age_bump, false, None, true)
@@ -813,10 +814,7 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
     let mut retained_forwarded_stub_bytes: usize = 0;
     let mut arena_live_bytes: u64 = 0;
 
-    // Sweep arena objects with per-block live tracking, in ONE walk. (The
-    // "two-phase probe-then-track" strategy this comment used to describe was
-    // replaced by the single walk below; the per-object HashMap it existed to
-    // avoid is gone.)
+    // Sweep arena objects with per-block live tracking, in ONE walk.
     //
     // Per object: live → set `block_has_live[block_idx]` and clear the mark bit
     // inline; dead → zero its payload so stale pointers cannot retain anything
@@ -1144,6 +1142,8 @@ fn legacy_sweep_with_age_bump_and_old_reclaim_targets(
         arena_live_bytes,
         arena_large_live_bytes: 0,
         arena_live_from_space_bytes: 0,
+        dead_objects: 0,
+        dead_block_bytes: 0,
     }
 }
 
@@ -1222,8 +1222,7 @@ impl IncrementalSweepState {
     /// first sweep subphase. See `SweepCycleSubphase::CollectionSideBuffers`.
     /// Buffers and typed arrays left this pattern in #10694: their brand is
     /// their GC type, so the per-object sweep finds a dead one through its
-    /// finalize hook (`BufferSideTables` / `TypedArraySideTables`) instead of a
-    /// registry scan.
+    /// finalize hook (`ByteStore`) instead of a registry scan.
     pub(super) fn with_dead_collection_finalize(
         mut self,
         full_trace: bool,
@@ -1338,6 +1337,11 @@ impl IncrementalSweepState {
                         arena_live_bytes: self.arena.arena_live_bytes,
                         arena_large_live_bytes: self.arena.arena_large_live_bytes,
                         arena_live_from_space_bytes: self.arena.arena_live_from_space_bytes,
+                        dead_objects: self
+                            .malloc
+                            .dead_objects
+                            .saturating_add(self.arena.dead_objects),
+                        dead_block_bytes: self.arena.dead_block_bytes,
                     };
                     self.subphase = SweepCycleSubphase::Done;
                     return true;

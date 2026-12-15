@@ -13,7 +13,7 @@ use perry_base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use perry_hir::ir::Module;
 
 /// DOM widgets shared with the web-runtime loader, without legacy value or state handling.
-pub const UI_DOM_JS: &str = include_str!("ui_dom.js");
+pub const UI_DOM_JS: &str = include_str!("../../perry/src/commands/compile/run_pipeline/ui_dom.js");
 
 // Keep the legacy script's initialization order and bytes, including before minification.
 static WASM_RUNTIME_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {

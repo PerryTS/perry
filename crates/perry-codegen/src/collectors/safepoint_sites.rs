@@ -14,9 +14,8 @@
 //! A safepoint is any call-like expression: a call can re-enter the runtime
 //! and collect. The count is an over-approximation biased toward spilling —
 //! a false positive is a shadow frame on a function that would have been fine
-//! (cheap; the shadow lowering is the pre-#7370 default), while a false
-//! negative would let relocation fan-out reach the optimizer. Nested closures
-//! are NOT counted: each compiles to its own `LlFunction` with its own frame,
+//! (cheap), while a false negative would let relocation fan-out reach the optimizer. Nested
+//! closures are NOT counted: each compiles to its own `LlFunction` with its own frame,
 //! so its safepoints belong to it (`walk_expr_children` does not descend into
 //! a closure's body, only its parameter defaults).
 

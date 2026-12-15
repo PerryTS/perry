@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn js_http_is_default_message_class(class: f64, response: bool) -> bool;
     fn js_node_http_is_server_instance(receiver: f64) -> f64;
     fn js_is_truthy(v: f64) -> i32;
+    fn js_server_install_async_dispose(proto: f64, http: bool);
     fn js_throw_type_error_immutable_write(kind: u32, key: *const u8, len: usize) -> !;
 
 }
@@ -219,4 +220,5 @@ pub(in crate::server) unsafe fn install_prototype(proto: f64) {
         perry_ffi::fn_info!(#[realm("node:http.Server.prototype.setTimeout")] reference export crate::server::server::object::set_timeout, 2; with_flags(perry_ffi::FN_BUILTIN)),
         2,
     );
+    unsafe { js_server_install_async_dispose(proto.get(), true) };
 }

@@ -403,8 +403,26 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // We replace the hoisted-class names in `named_exports` with direct
     // re-exports `export { X }` instead of `export const X = _cjs.X`,
     // so the import resolves to the class declaration directly.
-    let (hoisted_class_block, hoisted_class_names, source_without_hoists) =
-        extract_top_level_class_decls_with_exports(source, &plain_exports);
+    //
+    // R-LITCONST: the hoisted block also declares module-scope copies of the
+    // factory's literal consts its classes and helpers read
+    // (`hoisted_const_names`). The flat emission (#4933 below) runs the body
+    // itself at module scope, where a copy would redeclare the original, so a
+    // module that takes that path is hoisted without the copies; the copies
+    // only ever hoist more, so its default class stays unhoisted either way.
+    let flat_candidate = extract_single_module_exports_assignment(source).filter(|name| {
+        top_level_class_names(source).iter().any(|c| c == name)
+            && !source_has_top_level_return(source)
+    });
+    let (hoisted_class_block, hoisted_class_names, source_without_hoists, hoisted_const_names) = {
+        let hoisted = extract_top_level_class_decls_with_exports(source, &plain_exports, true);
+        match &flat_candidate {
+            Some(name) if !hoisted.1.contains(name) => {
+                extract_top_level_class_decls_with_exports(source, &plain_exports, false)
+            }
+            _ => hoisted,
+        }
+    };
 
     // Issue #665 (third pass): for each spec that has a unique CJS-side alias
     // `var/const/let X = require('Y')`, use X as the import local name instead
@@ -572,6 +590,11 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
             // Don't adopt a function-local alias — keep it lazy (see above).
             continue;
         }
+        if require_target_missing(spec, source_path) {
+            // An adopted alias blanks the `require` call, so a missing module
+            // would never throw. Keep the call: the shim throws at it.
+            continue;
+        }
         if import_local_names.iter().any(|n| n == alias) {
             continue;
         }
@@ -636,7 +659,7 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // initialized binding → the consumer's `const x = require('./m')` lands
     // `undefined`. We blank these body lines (below) so both the require-case
     // return and the body references resolve to the module-scope import via
-    // closure. (Previously this blanking only happened when hoisting classes.)
+    // closure.
     let adopted_alias_strip_ranges: Vec<(usize, usize)> = raw_aliases
         .iter()
         .filter(|(alias, spec, _)| {
@@ -750,20 +773,15 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     );
 
     let uses_deferred_helper = std::cell::Cell::new(false);
-    // An UNRESOLVABLE adopted specifier (`require('@opentelemetry/api')`
-    // with only Next's vendored copy on disk) leaves its hoisted import
-    // binding as the boolean TRUE sentinel at runtime. Returning that from
-    // the shim defeats the ubiquitous try/require-fallback pattern — Node
-    // throws MODULE_NOT_FOUND and the catch loads the vendored copy, but
-    // the shim handed back `true` and the catch never ran. Guard such an
-    // entry with a throw — but ONLY when a call site of that specifier
-    // sits inside a `try` block: a BARE top-level require of a pruned
-    // build-only module (`require('next/dist/compiled/browserslist')` in
-    // get-supported-browsers.js) must keep the silent sentinel, because
-    // Perry initializes every collected module eagerly while Node never
-    // loads that file at all — a throw there kills startup. (A real module
-    // default-exporting a boolean would mis-trip the guard; no such
-    // package shape has been observed.)
+    // An UNRESOLVABLE specifier (`require('@opentelemetry/api')` with only
+    // Next's vendored copy on disk) leaves its hoisted import binding as the
+    // boolean TRUE sentinel at runtime. Node throws MODULE_NOT_FOUND at the
+    // `require` call wherever it is: inside a `try` the catch loads a
+    // fallback, outside one the error ends the program. Returning the
+    // sentinel handed `true` to the program, which then failed far from the
+    // cause. Guard such an entry with a throw, in and out of a `try` alike.
+    // (A real module default-exporting a boolean would mis-trip the guard;
+    // no such package shape has been observed.)
     let require_cases = require_specs
         .iter()
         .zip(import_local_names.iter())
@@ -900,7 +918,10 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
                         "        case '{spec}': if (__perry_cjs_open()) {{ {required_value} }} throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \"Cannot find module '{spec}'\");"
                     )
                 }
-            } else if require_site_in_try(source, spec) && runtime_require.is_none() {
+            } else if (require_site_in_try(source, spec)
+                || require_target_missing(spec, source_path))
+                && runtime_require.is_none()
+            {
                 format!(
                     "        case '{spec}': {{ if (typeof {local} === 'boolean') \
                      throw __perry_cjs_require_error('error', 'MODULE_NOT_FOUND', \
@@ -996,6 +1017,26 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
     // the nearest unmatched `{`, checking whether `try` precedes it.
     // String/comment contexts are not stripped — a false positive only
     // turns the silent sentinel into a (more Node-faithful) throw.
+    /// Does a `require(spec)` from `source_path` name a module that is not on
+    /// disk? Builtins and Perry's native modules are never missing. A false
+    /// "missing" only keeps the call and its sentinel check; the resolver
+    /// (`collect_modules`) still decides what the import binds.
+    fn require_target_missing(spec: &str, source_path: &Path) -> bool {
+        if perry_hir::is_native_module(spec)
+            || perry_hir::is_node_builtin_module(spec.strip_prefix("node:").unwrap_or(spec))
+        {
+            return false;
+        }
+        source_path
+            .parent()
+            .and_then(|dir| {
+                super::super::collect_modules::static_require_transform::resolve_static_require(
+                    dir, spec, None,
+                )
+            })
+            .is_none()
+    }
+
     fn require_site_in_try(source: &str, spec: &str) -> bool {
         let needle_sq = format!("require('{}')", spec);
         let needle_dq = format!("require(\"{}\")", spec);
@@ -1206,9 +1247,11 @@ pub(in crate::commands::compile) fn wrap_commonjs_with_addon_paths(
         if flat_default_class.is_some()
             || builtin_value_global_collision(n)
             || hoisted_class_names.iter().any(|class| class == n)
+            || hoisted_const_names.iter().any(|k| k == n)
         {
             // Flat emission keeps the original bindings at module scope, and
-            // a hoisted class is a module-scope binding of the same name.
+            // a hoisted class or literal-const copy is a module-scope binding
+            // of the same name.
             // Alias all snapshots, including destructuring and multi-declarator
             // bindings the lexical scanner misses. Read the CJS property, which
             // can differ from the same-named original binding.

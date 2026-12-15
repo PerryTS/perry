@@ -9,9 +9,9 @@
 //! old-page defrag (C4b) can relocate it. Every other codegen-emitted
 //! global that holds a movable pointer (string handles, module-var data
 //! tables) is registered via `js_gc_register_global_root` so the evacuation
-//! rewrite pass fixes it up after a move; before #5042 the class-keys global
-//! was not, leaving it dangling after a relocation — a later `new
-//! ClassName()` then built an instance over a forwarded/freed keys array.
+//! rewrite pass fixes it up after a move; left unregistered, the class-keys global
+//! would dangle after a relocation and a later `new ClassName()` would build an
+//! instance over a forwarded/freed keys array.
 //!
 //! A faithful end-to-end *corruption* repro is impractical on a clean tree:
 //! the keys array is allocated at module init and lands on a permanently
@@ -95,6 +95,7 @@ fn entry_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -153,12 +154,40 @@ fn module_with_declared_field_class() -> Module {
     module
 }
 
+/// R-CLASS-KEY-CELL: with image keys (a permanent image) the class keys
+/// global holds the seed unit's immortal list cell from the link on: no
+/// build and nothing to root.
 #[test]
-fn class_keys_global_is_registered_as_gc_root() {
+fn an_imaged_class_keys_global_holds_the_seed_cell_and_is_no_root() {
     let ir = String::from_utf8(
         compile_module(&module_with_declared_field_class(), entry_opts()).unwrap(),
     )
     .expect("LLVM IR should be UTF-8");
+    let global = "@perry_class_keys_class_keys_gc_root_ts__Point";
+    assert!(
+        ir.contains("@perry_seed_list_"),
+        "the keys global holds a seed cell:\n{ir}"
+    );
+    assert!(
+        !ir.contains("call i64 @js_build_class_keys_array("),
+        "no build:\n{ir}"
+    );
+    assert!(
+        !ir.contains(&format!("= ptrtoint ptr {global} to i64")),
+        "an image cell is never rooted:\n{ir}"
+    );
+}
+
+#[test]
+fn class_keys_global_is_registered_as_gc_root() {
+    // Without a permanent image the keys array is built at module init on
+    // the heap, and its global must be a root (#5042).
+    let opts = CompileOptions {
+        unloadable_image: true,
+        ..entry_opts()
+    };
+    let ir = String::from_utf8(compile_module(&module_with_declared_field_class(), opts).unwrap())
+        .expect("LLVM IR should be UTF-8");
 
     // A declared-field class emits a per-class keys global.
     let global = "@perry_class_keys_class_keys_gc_root_ts__Point";

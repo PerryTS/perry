@@ -1,14 +1,13 @@
-//! Regression tests for the 2026-07-02 audit's GC side-table P0s (ported
-//! from the stranded be73b4f8d + the static-field-global rooting fix):
+//! Regression tests for the 2026-07-02 audit's GC side-table P0s:
 //!
 //! - `ACCESSOR_DESCRIPTORS` holds the ONLY reference to
 //!   `Object.defineProperty` getter/setter closures; unscanned, a minor GC
 //!   swept or moved them and the next property read invoked freed memory.
 //! - `PROXIES` holds target/handler for proxies commonly reachable only
 //!   through the registry; unscanned, every trap deref'd freed/stale memory.
-//! - `@perry_static_*` class static-field globals were never registered as
-//!   GC roots (the in-code ROOT comment was aspirational), so an evacuation
-//!   left the global's copy pointing at the old address.
+//! - `@perry_static_*` class static-field globals must be registered as GC
+//!   roots, or an evacuation leaves the global's copy pointing at the old
+//!   address.
 //!
 //! The program churns 20k allocations, runs an explicit gc(), and is
 //! executed with PERRY_GC_FORCE_EVACUATE=1 + PERRY_GC_VERIFY_EVACUATION=1 so

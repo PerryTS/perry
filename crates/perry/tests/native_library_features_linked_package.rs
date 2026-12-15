@@ -1,7 +1,7 @@
 //! `[native-library."<pkg>"] features` in the project's `perry.toml` reaches
 //! cargo whether the package is a directory in `node_modules` or a link to a
 //! tree elsewhere. With a link, the common folder of all compiled modules lies
-//! above the project; the file used to be looked up there and the table was
+//! above the project; the file must not be looked up there, or the table is
 //! skipped without a word.
 
 #![cfg(target_os = "macos")]

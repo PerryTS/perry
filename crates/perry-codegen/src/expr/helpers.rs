@@ -379,8 +379,8 @@ pub(crate) fn lower_js_args_array(
 /// SSO-vulnerable callsites must route through [`unbox_str_handle`].
 /// Issue #214 lineage: `Array.indexOf`, every `String.prototype.*` method,
 /// `arr.join(sep)`, `obj[dynamicKey]`, `string.match(re)`, crypto digest
-/// inputs, `process.env[name]` — all previously segfaulted on SSO operands
-/// before being routed through the safe helper.
+/// inputs, `process.env[name]` — all segfault on SSO operands unless routed through
+/// the safe helper.
 pub(crate) fn unbox_to_i64(blk: &mut LlBlock, boxed: &str) -> String {
     let bits = blk.bitcast_double_to_i64(boxed);
     blk.and(I64, &bits, POINTER_MASK_I64)

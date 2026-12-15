@@ -1479,7 +1479,7 @@ define_class!(
             device_token: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_device_token(
+                perry_ui_apple::system::notifications::dispatch_device_token(
                     device_token as *const _ as *mut AnyObject,
                 );
             }
@@ -1494,7 +1494,7 @@ define_class!(
             error: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_registration_failure(
+                perry_ui_apple::system::notifications::dispatch_registration_failure(
                     error as *const _ as *mut AnyObject,
                 );
             }
@@ -1509,7 +1509,7 @@ define_class!(
             user_info: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_remote_payload(
+                perry_ui_apple::system::notifications::dispatch_remote_payload(
                     user_info as *const _ as *mut AnyObject,
                 );
             }
@@ -1656,7 +1656,20 @@ pub fn register_on_activate(callback: f64) {
 // Multi-Window
 // ============================================
 
-/// Create a new window. Returns 1-based handle.
+static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
+    set_body: crate::perry_ui_window_set_body,
+    show: crate::perry_ui_window_show,
+    hide: crate::perry_ui_window_hide,
+    close: crate::perry_ui_window_close,
+    set_size: crate::perry_ui_window_set_size,
+    on_focus_lost: crate::perry_ui_window_on_focus_lost,
+};
+
+fn window_entry(windows: &[WindowEntry], window_handle: i64) -> Option<&WindowEntry> {
+    windows.get(perry_ui::window::index(window_handle)?)
+}
+
+/// Create a new window. Returns its handle.
 pub fn window_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
     let title = if title_ptr.is_null() {
         "Window".to_owned()
@@ -1690,8 +1703,8 @@ pub fn window_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
         WINDOWS.with(|w| {
             let mut windows = w.borrow_mut();
             windows.push(WindowEntry { window });
-            windows.len() as i64
-        })
+        });
+        perry_ui::window::next_id(&WINDOW_OPS)
     }
 }
 
@@ -1699,10 +1712,9 @@ pub fn window_create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
 pub fn window_set_body(window_handle: i64, widget_handle: i64) {
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
+        if let Some(entry) = window_entry(&windows, window_handle) {
             if let Some(view) = crate::widgets::get_widget(widget_handle) {
-                windows[idx].window.setContentView(Some(&view));
+                entry.window.setContentView(Some(&view));
             }
         }
     });
@@ -1712,10 +1724,9 @@ pub fn window_set_body(window_handle: i64, widget_handle: i64) {
 pub fn window_show(window_handle: i64) {
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            windows[idx].window.center();
-            windows[idx].window.makeKeyAndOrderFront(None);
+        if let Some(entry) = window_entry(&windows, window_handle) {
+            entry.window.center();
+            entry.window.makeKeyAndOrderFront(None);
         }
     });
 }
@@ -1724,9 +1735,8 @@ pub fn window_show(window_handle: i64) {
 pub fn window_close(window_handle: i64) {
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            windows[idx].window.close();
+        if let Some(entry) = window_entry(&windows, window_handle) {
+            entry.window.close();
         }
     });
 }
@@ -1735,9 +1745,8 @@ pub fn window_close(window_handle: i64) {
 pub fn window_hide(window_handle: i64) {
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            windows[idx].window.orderOut(None);
+        if let Some(entry) = window_entry(&windows, window_handle) {
+            entry.window.orderOut(None);
         }
     });
 }
@@ -1767,9 +1776,8 @@ pub fn window_set_size(window_handle: i64, width: f64, height: f64) {
     }
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            let window = &windows[idx].window;
+        if let Some(entry) = window_entry(&windows, window_handle) {
+            let window = &entry.window;
             unsafe {
                 let frame: CGRect = objc2::msg_send![window, frame];
                 let dy = frame.size.height - height;
@@ -1796,9 +1804,8 @@ pub fn window_on_focus_lost(window_handle: i64, callback: f64) {
     }
     WINDOWS.with(|w| {
         let windows = w.borrow();
-        let idx = (window_handle - 1) as usize;
-        if idx < windows.len() {
-            let window = &windows[idx].window;
+        if let Some(entry) = window_entry(&windows, window_handle) {
+            let window = &entry.window;
             WINDOW_FOCUS_LOST_CBS.with(|cbs| {
                 cbs.borrow_mut().insert(window_handle, callback);
             });

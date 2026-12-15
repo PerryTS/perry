@@ -269,14 +269,10 @@ fn validate_create_require_base(filename_or_url: f64) {
     throw_invalid_value("filename", filename_or_url);
 }
 
-/// #6651 (pi wall #5, same family as #6644's wall #3): this used to be a
-/// hand-copied allowlist that drifted from `process.getBuiltinModule`'s and
-/// from the static-import tables — `v8` (and `sea`, `fs/promises`,
-/// `stream/consumers`, `stream/web`, `trace_events`, `test/reporters`) were
-/// implemented and statically importable but rejected here as "package/file".
-/// Both resolvers now share the Node inventory plus Perry's explicit builtin
-/// extensions, including the `node:` normalization and the scheme-only /
-/// `_`-internal carve-outs.
+/// #6651: both resolvers share the Node inventory plus Perry's explicit builtin
+/// extensions, including the `node:` normalization and the scheme-only / `_`-internal
+/// carve-outs, so a builtin that is statically importable is never rejected here as
+/// "package/file".
 fn supported_require_builtin(specifier: &str) -> Option<&str> {
     crate::process::supported_builtin_module_name(specifier)
 }
@@ -363,7 +359,6 @@ fn resolve_file_candidate(path: &std::path::Path) -> Option<std::path::PathBuf> 
             component => normalized.push(component.as_os_str()),
         }
     }
-    path_registry::register_pending_path_inits();
     MODULE_PATH_REGISTRY
         .with(|registry| registry.contains_registered(&normalized.to_string_lossy()))
         .then_some(normalized)
@@ -1054,9 +1049,11 @@ pub extern "C" fn js_module_create_require_devirt(filename_or_url: f64) -> f64 {
 mod package_exports;
 mod path_registry;
 pub(crate) use path_registry::path_registry_census;
-pub use path_registry::{adopt_path_init_image, current_path_init_image, PathInitImage};
+pub use path_registry::{
+    adopt_path_init_image, current_path_init_image, PathInitImage, PathModuleRow,
+};
 
-use path_registry::{PathModuleRequireError, MODULE_PATH_REGISTRY};
+use path_registry::{ModuleRef, PathModuleRequireError, MODULE_PATH_REGISTRY};
 
 crate::perry_thread_local! {
     static PENDING_REQUIRE_PARENT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -1106,56 +1103,55 @@ fn canonical_or_literal_suffix(path: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// The registry key that a run-time module path names. Registered keys are
-/// canonical by construction (see [`js_register_path_init`]), so a spelling
+/// canonical by construction (see [`js_register_path_module_table`]), so a spelling
 /// that IS a key names that module, on the build host and on any other
 /// machine, without touching the filesystem. Any other spelling is
 /// canonicalized first, so it still meets the module's one key.
 fn module_lookup_key(path: &str) -> String {
-    path_registry::register_pending_path_inits();
     if MODULE_PATH_REGISTRY.with(|registry| registry.contains_registered(path)) {
         return path.to_string();
     }
     canonicalize_module_path(path)
 }
 
-/// Codegen FFI: record that `<prefix>__init` (address `init_addr`) initializes
-/// the module whose absolute source path is `path_value`. Emitted once per
-/// Deferred `.next/server/**` module at the top of the executable or app-dylib
-/// entry point. The registry records the address without executing it.
+/// Codegen FFI: make the program's module table this heap's (rule
+/// R-MODULE-INDEX). Each row names a module a runtime `require(absolutePath)`
+/// can load (a Deferred `.next/server/**` module, a `perry.compilePackages`
+/// module, an on-demand CommonJS module) by its baked path and its
+/// `<prefix>__init`. Emitted once at the top of the executable or app-dylib
+/// entry point; no init runs and no record is made here, so startup costs one
+/// call whatever the module count. A row's record is made when the module is
+/// first required or publishes its exports.
 ///
-/// The path is the module's KEY, registered verbatim. The compiler canonicalized
-/// it when it collected the module (`ctx.native_modules` is keyed by
+/// The path is the module's KEY, baked verbatim. The compiler canonicalized it
+/// when it collected the module (`ctx.native_modules` is keyed by
 /// `std::fs::canonicalize` of each source path), and the CommonJS wrapper's
 /// partial/final publications and `__filename` carry the same string, so every
-/// compiler-emitted spelling of a module is its one key. Registration therefore
+/// compiler-emitted spelling of a module is its one key. The table therefore
 /// never touches the filesystem: canonicalizing 6,877 OpenCode paths again at
 /// startup cost 19.7k `readlink` calls and ~50 ms, and on any machine other
 /// than the build host those paths do not exist, so it answered nothing.
 /// Run-time spellings go through [`module_lookup_key`].
-/// # Safety
-/// `path_ptr`/`path_len` describe a valid UTF-8 byte range (a codegen string
-/// constant). `init_addr` is the address of an `extern "C" fn()` module
-/// initializer (from `ptrtoint` of the symbol).
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_path_init(path_ptr: *const u8, path_len: i64, init_addr: i64) {
-    let slice = std::slice::from_raw_parts(path_ptr, path_len as usize);
-    let key = crate::install_root::resolve_bytes(slice, path_ptr).into_owned();
-    if !MODULE_PATH_REGISTRY.with(|r| r.register_init(key.clone(), init_addr as usize)) {
-        eprintln!("perry: rejected duplicate path-module initializer for canonical path {key}");
-    }
-}
-
-/// Codegen FFI: `registrar` (a generated function of `js_register_path_init`
-/// calls) registers its modules' initializers the first time this heap looks
-/// up an initializer it does not have, or hands its table to a worker. The
-/// entry of a program that is not closed passes its on-demand CommonJS
-/// modules here instead of registering each at startup.
 ///
 /// # Safety
-/// `registrar` is a generated `extern "C" fn()` of this program image.
+/// `rows` points at `count` rows of a constant table of this program image,
+/// sorted by path bytes, one row per path; each path is valid UTF-8 and each
+/// `init` the address of an `extern "C" fn()` module initializer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn js_register_path_inits_lazily(registrar: unsafe extern "C" fn()) {
-    path_registry::defer_path_inits(registrar);
+pub unsafe extern "C" fn js_register_path_module_table(rows: *const PathModuleRow, count: i64) {
+    if rows.is_null() || count <= 0 {
+        return;
+    }
+    let rows = std::slice::from_raw_parts(rows, count as usize);
+    MODULE_PATH_REGISTRY.with(|registry| registry.register_table(rows));
+}
+
+/// Run-time registration of one path -> initializer mapping for a path no
+/// program table holds. A second, different initializer for a path is
+/// rejected (an alias can never create a second module initialization).
+#[cfg(test)]
+pub(crate) fn register_path_init_for_test(key: &str, init_addr: usize) -> bool {
+    MODULE_PATH_REGISTRY.with(|registry| registry.register_init(key.to_owned(), init_addr))
 }
 
 /// Codegen FFI: publish a CommonJS module's record before
@@ -1258,8 +1254,8 @@ static MODULE_INIT_SEQUENCE: std::sync::atomic::AtomicU32 = std::sync::atomic::A
 
 /// The evaluation record number kept beside a module's guard byte, assigned on
 /// the guard's first evaluation. It follows the program's evaluation order; the
-/// guard's address follows the link and must not reach the record's key (the
-/// key text is hashed and compared on every module entry).
+/// guard's address follows the link. The number indexes the heap's guarded
+/// records directly: no key text is built, hashed or compared.
 ///
 /// # Safety
 /// `guard_addr` names an emitted eight-byte guard global (`module_init.rs`):
@@ -1288,12 +1284,13 @@ unsafe fn module_init_record_number(guard_addr: i64) -> u32 {
 /// thread-local for worker programs.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_run_module_init_guarded(init_addr: i64, guard_addr: i64) {
-    let key = format!("\0module-init:{:x}", module_init_record_number(guard_addr));
-    let outcome = MODULE_PATH_REGISTRY.with(|registry| {
-        assert!(registry.register_init(key.clone(), init_addr as usize));
-        registry.note_init_guard(&key, guard_addr as usize);
-        registry.require_with(&key, &run_path_initializer)
-    });
+    let module = ModuleRef::Guarded {
+        number: module_init_record_number(guard_addr),
+        init_addr: init_addr as usize,
+        guard: guard_addr as usize,
+    };
+    let outcome =
+        MODULE_PATH_REGISTRY.with(|registry| registry.require_with(module, &run_path_initializer));
     #[cfg(perry_gc_instruments)]
     crate::snap_census::init_guard(init_addr as usize, guard_addr as usize);
     match outcome {
@@ -1366,7 +1363,6 @@ fn run_path_initializer(addr: usize) -> Result<(), crate::exception::Caught> {
 }
 
 fn require_path_key(key: &str) -> Result<Option<u64>, PathModuleRequireError> {
-    path_registry::register_pending_path_inits();
     MODULE_PATH_REGISTRY.with(|r| r.require_with(key, &run_path_initializer))
 }
 

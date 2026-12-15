@@ -16,6 +16,7 @@ members = [
     "crates/perry-runtime-manifest",
     "crates/perry-abi",
     "crates/perry-runtime",
+    "crates/perry-math",
     "crates/perry-intl-data",
     "crates/perry-ffi",
     "crates/perry-tls-session",
@@ -53,6 +54,7 @@ members = [
     "crates/perry-ui-ios",
     "crates/perry-ui-visionos",
     "crates/perry-ui-android",
+    "crates/perry-ui-apple",
     "crates/perry-audio-miniaudio",
     "crates/perry-ui-gtk4",
     "crates/perry-ui-windows",
@@ -312,6 +314,14 @@ opt-level = 1
 [profile.perry-dev.package.perry-runtime]
 opt-level = 1
 codegen-units = 256
+
+# `perry compile` hashes the perry binary and the runtime archives for the
+# link cache on every run; at opt-level 1 SHA-256 is ~40% of its CPU.
+[profile.perry-dev.package.sha2]
+opt-level = 3
+
+[profile.perry-dev.package.memchr]
+opt-level = 3
 
 # Optimized production build. It inherits release/distribution settings and
 # package overrides except for its parallel codegen-unit count, while writing
@@ -607,6 +617,8 @@ perry-codegen = { path = "crates/perry-codegen" }
 perry-dispatch = { path = "crates/perry-dispatch" }
 perry-runtime-manifest = { path = "crates/perry-runtime-manifest" }
 perry-abi = { path = "crates/perry-abi", version = "0.5.1654" }
+# Math.* as Node computes it; perry-runtime adds the C math names (`c-abi`).
+perry-math = { path = "crates/perry-math" }
 perry-component-io = { path = "crates/perry-component-io" }
 # #1112: `perry-ffi` is published for external native wrappers. Its optional
 # `runtime-link` edge supplies runtime symbols to in-tree adapter tests.
@@ -651,6 +663,7 @@ perry-ext-zlib = { path = "crates/perry-ext-zlib" }
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }
 perry-diagnostics = { path = "crates/perry-diagnostics" }
+perry-ui-apple = { path = "crates/perry-ui-apple" }
 perry-ui-model = { path = "crates/perry-ui-model" }
 perry-codegen-js = { path = "crates/perry-codegen-js" }
 perry-codegen-swiftui = { path = "crates/perry-codegen-swiftui" }

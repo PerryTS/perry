@@ -6,8 +6,8 @@
 /// identifier read — so a runtime-created global constructs and a true miss
 /// throws `ReferenceError: <name> is not defined` WITH the identifier. The
 /// `typeof`-guarded browser-API shape is the one Next's `app-page` runtime
-/// carries; it previously lowered to the nameless throw even though the guard
-/// makes the branch dead on a server.
+/// carries; the guard makes the branch dead on a server, so it must not lower to
+/// a nameless throw.
 #[test]
 fn unresolved_new_names_the_identifier_and_defers_to_a_runtime_global_lookup() {
     let source = r#"

@@ -13,6 +13,7 @@ use perry_ffi::{
     RawClosureHeader, StringHeader,
 };
 
+use crate::client_outgoing::pick_trailing_callback;
 use crate::server::request::handle_to_pointer_f64;
 use crate::server::response_cork::{
     queue_connection_cork_tick, throw_unknown_chunked_encoding, writable_length,
@@ -609,9 +610,7 @@ pub extern "C" fn js_node_http_res_get_header_names(handle: i64) -> f64 {
 /// `ERR_HTTP_HEADERS_SENT` if the head was already committed. The runtime's
 /// `js_node_setheaders_entries` returns original Map entries or converted
 /// Headers entries (undefined for an invalid type) without ever
-/// dereferencing a registry handle — the old path JSON-stringified the
-/// `Headers` handle directly, walking its fetch-band id (`0x40000`+) as a heap
-/// `GcHeader` and segfaulting nondeterministically (#4965).
+/// dereferencing a registry handle (#4965).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_http_res_set_headers(handle: i64, headers_value: f64) -> i64 {
     let response_scope = perry_ffi::TransientRootScope::enter();
@@ -1066,29 +1065,6 @@ pub extern "C" fn js_node_http_res_write(handle: i64, chunk: f64) -> i32 {
         heap::mark_header_sent(response_root.get());
     }
     1
-}
-
-/// Return the closure pointer carried by `value_bits` if it is a real callable
-/// (POINTER_TAG + CLOSURE_MAGIC), else 0. Uses `js_value_is_closure` so a
-/// `Buffer`/object chunk — also POINTER_TAG — is never mistaken for a callback.
-pub(crate) fn callback_from_bits(value_bits: i64) -> i64 {
-    if unsafe { js_value_is_closure(value_bits) } != 0 {
-        (value_bits as u64 & PTR_MASK) as i64
-    } else {
-        0
-    }
-}
-
-/// Pick the callback from a `(encoding?, callback?)` trailing arg pair, the
-/// later slot first — mirroring Node's `(chunk, encoding, callback)` rule. A
-/// string encoding is not callable, so it is skipped.
-pub(crate) fn pick_trailing_callback(arg2: i64, arg3: i64) -> i64 {
-    let c3 = callback_from_bits(arg3);
-    if c3 != 0 {
-        c3
-    } else {
-        callback_from_bits(arg2)
-    }
 }
 
 /// `res.write(chunk[, encoding][, callback])` — the full Node surface routed

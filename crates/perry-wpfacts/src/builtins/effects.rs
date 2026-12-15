@@ -57,6 +57,7 @@ use perry_hir::realm_manifest::{
     RealmCloneOf, RealmEffect, RealmEntry, RealmField, RealmFormatArgs, RealmFreshField, RealmKind,
     RealmOperand, RealmOwnValue, RealmPrim, RealmProtocol, RealmSlot, RealmSlotRoot, RealmSlotStep,
 };
+use perry_hir::realm_manifest::{held_key, held_uses, HeldKey};
 use std::borrow::Cow;
 use std::sync::OnceLock;
 

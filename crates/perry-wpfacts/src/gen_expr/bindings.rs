@@ -36,6 +36,11 @@ impl<'a> Gen<'a> {
             Expr::LocalGet(id) => match self.for_binding {
                 Some((m, l, n)) if m == mi && l == *id => n,
                 _ => {
+                    // Rule R-OWNER-CV (`gen/owner_cv.rs`): an evaluation
+                    // owner read after its store holds the evaluated class.
+                    if let Some(n) = self.owner_post_store_read(fx, e) {
+                        return self.region_read(fx, n);
+                    }
                     // Rule WEB: the read's def-use web (`gen/webs.rs`).
                     let n = self.local_read(mi, crate::r#gen::webs::Site::expr(e), *id);
                     self.region_read(fx, n)
@@ -100,15 +105,20 @@ impl<'a> Gen<'a> {
                     .globals
                     .iter()
                     .any(|g| g.id == *id);
-                if *id == 0 && !has_real {
+                // Rule R-DEAD-REGION (C): a global name read in an `if`
+                // arm (the rest after an exiting `if`) holds its values only
+                // once the arm can run (`live_gate`), as a local read does.
+                let n = if *id == 0 && !has_real {
                     let t = self.m.tok(TokKind::Builtin(BuiltinNs::Other));
                     self.tok_node(t)
                 } else {
                     self.global(mi, *id)
-                }
+                };
+                self.live_gate(fx, n)
             }
             Expr::GlobalSet(id, v) => {
                 let vn = self.expr(fx, v);
+                let vn = self.live_gate(fx, vn);
                 let g = self.global(mi, *id);
                 self.m.edge(vn, g);
                 vn

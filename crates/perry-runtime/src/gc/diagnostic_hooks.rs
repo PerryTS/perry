@@ -169,9 +169,10 @@ pub(super) fn collection_log(
     trigger: GcTriggerKind,
     freed_bytes: u64,
     elapsed_us: u64,
+    counts: &super::telemetry::CollectionCounts,
 ) {
     if super::telemetry::gc_log_enabled() {
-        super::telemetry::log_collection(full, trigger, freed_bytes, elapsed_us);
+        super::telemetry::log_collection(full, trigger, freed_bytes, elapsed_us, counts);
     }
 }
 

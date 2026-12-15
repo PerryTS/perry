@@ -564,12 +564,14 @@ fn shallow(e: &Expr, n: &mut usize) -> Expr {
             byte_offset,
             byte_end,
             callee_text,
+            cjs_class_ref,
         } => Expr::NewDynamic {
             callee: Shallow::shallow(callee, n),
             args: Shallow::shallow(args, n),
             byte_offset: byte_offset.clone(),
             byte_end: byte_end.clone(),
             callee_text: callee_text.clone(),
+            cjs_class_ref: cjs_class_ref.clone(),
         },
         Expr::NewDynamicSpread {
             callee,

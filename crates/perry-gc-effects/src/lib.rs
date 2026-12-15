@@ -11,12 +11,15 @@
 
 #[cfg(feature = "analyzer")]
 mod archive;
+mod archive_digest;
 #[cfg(feature = "analyzer")]
 pub mod births;
 #[cfg(feature = "analyzer")]
 pub mod census;
 #[cfg(feature = "analyzer")]
 pub mod effects;
+#[cfg(feature = "analyzer")]
+pub mod held;
 #[cfg(feature = "analyzer")]
 mod graph;
 #[cfg(feature = "analyzer")]

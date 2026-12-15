@@ -176,7 +176,7 @@ fn is_incoming_message_property(name: &str) -> bool {
 }
 
 #[inline]
-unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
+pub(crate) unsafe fn name_str<'a>(ptr: *const u8, len: usize) -> &'a str {
     unsafe {
         if ptr.is_null() || len == 0 {
             ""
@@ -229,8 +229,7 @@ unsafe fn incoming_message_method(handle: i64, name: &str, args: &[f64]) -> Opti
                 handle,
                 args.first()
                     .copied()
-                    .filter(|size| size.is_finite() && *size >= 0.0)
-                    .map(|size| size as usize),
+                    .unwrap_or(f64::from_bits(TAG_UNDEFINED)),
             ),
             "destroy" => crate::client_incoming_read::destroy(
                 handle,

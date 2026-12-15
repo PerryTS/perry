@@ -605,11 +605,9 @@ pub(super) fn compile_closure(
 
     // #10906: a non-arrow closure with its OWN `this` binding (a function
     // expression, or an object-literal method — the closed-shape literal path
-    // lowers every method to exactly this) used to call
-    // a thread-local receiver-cell read at EVERY `this` in its body. Bind the
-    // receiver once instead, at entry, into a rooted `this` slot that every
-    // `Expr::This` loads — what OrdinaryCallBindThis does, and what a class
-    // method gets from `%this_arg`. The sloppy conversion (nullish ->
+    // lowers every method to exactly this) binds the receiver once, at entry, into a rooted
+    // `this` slot that every `Expr::This` loads — what OrdinaryCallBindThis does, and what a
+    // class method gets from `%this_arg`. The sloppy conversion (nullish ->
     // globalThis, primitive -> wrapper) then also runs once, so `this === this`
     // holds for a primitive receiver instead of boxing a fresh wrapper per read.
     //
@@ -1083,8 +1081,7 @@ pub(super) fn compile_closure(
         && !cross_module.local_generator_funcs.contains(&func_id)
         && !cross_module.async_step_closures.contains(&func_id)
     {
-        // The PUBLIC body's variant of the cache above (#9016 follow-up). Each
-        // cached pointer is one load of the capture slot: every closure is
+        // The PUBLIC body's variant of the cache above. Each cached pointer is one load of the capture slot: every closure is
         // born with every cell slot filled (`crate::stmt::binding_cell`), so
         // the layout is the proof and nothing is validated at entry.
         // Admission is deliberately narrow:
@@ -1098,8 +1095,7 @@ pub(super) fn compile_closure(
         //
         // The cell CONTENTS are still loaded per use, so a write through any
         // other closure sharing the cell stays visible; only the pointer — and
-        // the per-read allocation/type probe, formerly 1.45% of the wolf-ecs
-        // entity cycle — is hoisted to entry.
+        // the per-read allocation/type probe — is hoisted to entry.
         let mut boxed_captures: Vec<_> = closure_captures
             .iter()
             .filter(|(id, _)| closure_boxed_vars.contains(id))
@@ -1148,6 +1144,7 @@ pub(super) fn compile_closure(
         program_has_tla: cross_module.program_has_tla,
         program_may_register_loader_hooks: cross_module.program_may_register_loader_hooks,
         performance_now_is_clock: cross_module.performance_now_is_clock,
+        process_stdio_unlinked: cross_module.process_stdio_unlinked,
         program_has_thread_agents: cross_module.program_has_thread_agents,
         func: lf,
         module_slug: crate::expr::native_region_slug(strings.module_prefix()),
@@ -1385,6 +1382,7 @@ pub(super) fn compile_closure(
         held_lens: Vec::new(),
         loop_polls: Default::default(),
         poll_stride_counter_slot: None,
+        poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
         ta_int_cmp_off: false,

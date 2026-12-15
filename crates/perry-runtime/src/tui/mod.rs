@@ -11,7 +11,7 @@
 //!
 //! v0.1 surface (Phase 1):
 //!
-//! - `Box(opts?, children?)` — vertical-stack container (real flexbox lands in Phase 3 with Taffy)
+//! - `Box(opts?, children?)` — container laid out by the Taffy flexbox pass
 //! - `Text(content)` — single-line text node
 //! - `render(root)` — paints one frame to stdout
 //!
@@ -23,20 +23,17 @@
 //! one-shot `render()` already pays the architecture's cost — no
 //! retrofit later.
 //!
-//! Lives inside perry-runtime (rather than a sibling perry-tui crate
-//! the issue originally described) so the FFI symbols `js_perry_tui_*`
+//! Lives inside perry-runtime so the FFI symbols `js_perry_tui_*`
 //! are bundled into libperry_runtime.a unconditionally — no separate
 //! linker flag, no auto-optimize feature gate, just `import { Box,
 //! Text, render } from "perry/tui"` and it works. Architecturally
 //! still one logical module.
-//!
-//! Interactive loop, hooks, and Taffy flexbox layer on top of this in
-//! Phases 2 / 3 / 4.
 
 pub mod cell;
 pub mod color;
 pub mod ffi;
 pub(crate) mod handle_object;
+mod headless;
 pub mod hooks;
 pub mod input;
 pub mod layout;

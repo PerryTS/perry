@@ -1454,10 +1454,9 @@ fn class_capture_value_or_rejects_tag_stripped_fallback() {
 /// when the receiver's `Map` type is erased to `any` (`map.size` dispatched
 /// through `js_object_get_field_by_name`) — reaches the `.size` fast path,
 /// which calls `own_key_present(map, "size")`. A `MapHeader` is not an
-/// `ObjectHeader` and has no `keys_array` field; treating it as one used to
-/// read unrelated bytes and then SIGBUS on the derived GC-type-tag load.
-/// `own_key_present` now answers `false` for a non-`GC_TYPE_OBJECT` receiver,
-/// so the read falls through to the `Map.size` tail.
+/// `ObjectHeader` and has no `keys_array` field; treating it as one would read unrelated
+/// bytes and then SIGBUS on the derived GC-type-tag load. `own_key_present` answers `false`
+/// for a non-`GC_TYPE_OBJECT` receiver, so the read falls through to the `Map.size` tail.
 #[test]
 fn map_size_by_name_does_not_oob_read_keys_array() {
     unsafe {
@@ -1976,3 +1975,94 @@ fn a_missing_method_call_prints_the_callee_text_its_site_passed() {
 }
 
 mod error_tag_collision;
+
+/// R1 NATIVE-NAME-IN-INFO: a builtin static whose body info states its name
+/// and length (`Object.assign`: `with_name("assign"), with_length(2)`) is
+/// born with no props bag on the non-constructing family word, and answers
+/// both as intrinsic own keys with the intrinsic attributes. A later own
+/// definition births the bag holding `length` and `name` first.
+#[test]
+fn builtin_static_named_by_its_info_is_born_without_a_bag() {
+    let _global = crate::gc::global_side_table_test_lock();
+    let global_ptr = js_object_alloc(0, 0);
+    super::global_this::populate_global_this_builtins(global_ptr);
+    let key = |s: &str| crate::string::js_string_from_bytes(s.as_ptr(), s.len() as u32);
+    let key_value = |s: &str| f64::from_bits(JSValue::string_ptr(key(s)).bits());
+    let object = js_object_get_field_by_name(global_ptr, key("Object"));
+    let assign = js_object_get_field_by_name(object.as_pointer::<ObjectHeader>(), key("assign"));
+    let closure = assign.as_pointer::<crate::closure::ClosureHeader>();
+    assert!(!closure.is_null());
+    unsafe {
+        assert!(
+            (*closure).props.is_null(),
+            "Object.assign is born with no props bag"
+        );
+        assert!(
+            (*closure).shape_id == crate::closure::shape::function_non_constructor_shape(),
+            "Object.assign stays on the non-constructing family word"
+        );
+    }
+    let assign_obj = closure as *mut ObjectHeader;
+    assert_eq!(
+        js_string_to_rust(js_object_get_field_by_name(assign_obj, key("name"))),
+        "assign"
+    );
+    assert_eq!(
+        js_object_get_field_by_name(assign_obj, key("length")).as_number(),
+        2.0
+    );
+    let own_names = |value: f64| -> Vec<String> {
+        let names = crate::object::js_object_get_own_property_names(value);
+        let arr = crate::value::js_nanbox_get_pointer(names) as *mut crate::array::ArrayHeader;
+        (0..crate::array::js_array_length(arr))
+            .map(|i| {
+                js_string_to_rust(JSValue::from_bits(
+                    crate::array::js_array_get_f64(arr, i).to_bits(),
+                ))
+            })
+            .collect()
+    };
+    let assign_value = f64::from_bits(assign.bits());
+    assert_eq!(own_names(assign_value), ["length", "name"]);
+    for (k, expected) in [("name", None), ("length", Some(2.0))] {
+        let d = js_object_get_own_property_descriptor(assign_value, key_value(k));
+        let d = crate::value::js_nanbox_get_pointer(d) as *const ObjectHeader;
+        assert!(!d.is_null(), "{k} is an own data property");
+        let field = |f: &str| js_object_get_field_by_name(d, key(f));
+        match expected {
+            Some(n) => assert_eq!(field("value").as_number(), n),
+            None => assert_eq!(js_string_to_rust(field("value")), "assign"),
+        }
+        assert_eq!(
+            field("writable").bits(),
+            crate::value::TAG_FALSE,
+            "{k} writable"
+        );
+        assert_eq!(
+            field("enumerable").bits(),
+            crate::value::TAG_FALSE,
+            "{k} enumerable"
+        );
+        assert_eq!(
+            field("configurable").bits(),
+            crate::value::TAG_TRUE,
+            "{k} configurable"
+        );
+    }
+    // Reading the intrinsics births no bag.
+    assert!(unsafe { (*closure).props.is_null() });
+    js_object_set_field_by_name(assign_obj, key("x"), 1.0);
+    assert!(
+        unsafe { !(*closure).props.is_null() },
+        "an own definition births the bag"
+    );
+    assert_eq!(own_names(assign_value), ["length", "name", "x"]);
+    assert_eq!(
+        js_string_to_rust(js_object_get_field_by_name(assign_obj, key("name"))),
+        "assign"
+    );
+    assert_eq!(
+        js_object_get_field_by_name(assign_obj, key("length")).as_number(),
+        2.0
+    );
+}

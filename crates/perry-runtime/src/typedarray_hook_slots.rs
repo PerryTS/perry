@@ -599,6 +599,8 @@ pub(crate) fn written_buffer_dispatch() -> crate::object::BufferDispatch {
 static BUFFER_DISPATCH: Hook<crate::object::BufferDispatch> = Hook::empty();
 static UINT8_DISPATCH: Hook<Uint8Dispatch> = Hook::empty();
 static TYPED_ARRAY_PROTO: Hook<fn(*mut crate::object::ObjectHeader)> = Hook::empty();
+static TYPED_ARRAY_PROTO_FILL: Hook<fn(crate::object::layout_desc::DeclFill) -> f64> =
+    Hook::empty();
 type Uint8Dispatch = unsafe fn(usize, &str, &[f64]) -> Option<f64>;
 pub(crate) fn buffer_dispatch() -> crate::object::BufferDispatch {
     BUFFER_DISPATCH.installed()
@@ -616,6 +618,21 @@ pub(crate) fn typed_array_proto_methods(proto: *mut crate::object::ObjectHeader)
         install(proto);
     }
 }
+/// Whether `%TypedArray%.prototype` can be born on its declared layout. The
+/// realm defines that layout in programs whose features leave the methods out,
+/// and those keep an ordinary prototype.
+pub(crate) fn typed_array_proto_fill_installed() -> bool {
+    #[cfg(test)]
+    install_byte_dispatch();
+    TYPED_ARRAY_PROTO_FILL.peek().is_some()
+}
+/// The methods of a `%TypedArray%.prototype` born on its declared layout
+/// (R-DECL-FILL); returns `values`, which `@@iterator` is.
+pub(crate) fn typed_array_proto_fill(fill: crate::object::layout_desc::DeclFill) -> f64 {
+    #[cfg(test)]
+    install_byte_dispatch();
+    TYPED_ARRAY_PROTO_FILL.installed()(fill)
+}
 pub(crate) fn install_byte_dispatch() {
     crate::perry_install_once!({
         BUFFER_DISPATCH.set(crate::object::dispatch_installed_buffer_method);
@@ -623,6 +640,8 @@ pub(crate) fn install_byte_dispatch() {
             .set(crate::object::typed_array_proto_thunks::dispatch_installed_uint8_method);
         TYPED_ARRAY_PROTO
             .set(crate::object::typed_array_proto_thunks::install_typed_array_proto_methods);
+        TYPED_ARRAY_PROTO_FILL
+            .set(crate::object::typed_array_proto_thunks::fill_typed_array_proto_methods);
     });
 }
 pub(crate) fn install() {

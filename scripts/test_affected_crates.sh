@@ -62,7 +62,7 @@ run() {
 }
 
 if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
-  run env CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 cargo test --lib -p perry-runtime
+  run cargo test --lib -p perry-runtime
 fi
 
 rest="$(printf '%s\n' "$scope" | sed '/^perry-runtime$/d' | python3 scripts/ci_test_scope.py --with-tests)"
@@ -71,8 +71,8 @@ printf '%s\n' "$rest"
 while IFS= read -r package; do
   [[ -n "$package" ]] || continue
   if printf '%s\n' "$package" | python3 scripts/ci_test_scope.py --has-lib; then
-    run env CARGO_BUILD_JOBS=1 cargo test --lib --bins -p "$package"
+    run cargo test --lib --bins -p "$package"
   else
-    run env CARGO_BUILD_JOBS=1 cargo test --bins -p "$package"
+    run cargo test --bins -p "$package"
   fi
 done <<< "$rest"

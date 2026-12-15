@@ -56,8 +56,17 @@ const fn remembered_map_bytes(words: usize) -> usize {
 /// remembered mapping `rs` points at, when the block has one.
 /// The mark bitmap is in-band, before the block's usable bytes
 /// (`arena::MarkBits`).
-#[derive(Default)]
-pub(crate) struct BlockMeta(Box<[u64]>);
+///
+/// Owned through a raw pointer, not a `Box`: the published `starts` pointer
+/// writes the words while this owner is moved and read, and a `Box` asserts
+/// unique access.
+pub(crate) struct BlockMeta(std::ptr::NonNull<[u64]>);
+
+impl Default for BlockMeta {
+    fn default() -> Self {
+        Self(std::ptr::NonNull::from(&mut []))
+    }
+}
 
 impl BlockMeta {
     /// Metadata of a block of `size` bytes: object starts, no remembered bitmap.
@@ -65,7 +74,7 @@ impl BlockMeta {
         let words = bitmap_words(size);
         let mut meta = vec![0u64; META_HEADER + words].into_boxed_slice();
         meta[0] = words as u64;
-        Self(meta)
+        Self(std::ptr::NonNull::from(Box::leak(meta)))
     }
 
     /// The published `starts` pointer (null when empty).
@@ -74,32 +83,42 @@ impl BlockMeta {
         if self.0.is_empty() {
             std::ptr::null_mut()
         } else {
-            unsafe { (self.0.as_ptr() as *mut u64).add(META_HEADER) }
+            unsafe { self.0.cast::<u64>().as_ptr().add(META_HEADER) }
         }
+    }
+
+    /// Every word, the header included; empty for a default value.
+    #[inline]
+    fn words(&self) -> &[u64] {
+        // SAFETY: the owned allocation, live until `drop`.
+        unsafe { self.0.as_ref() }
     }
 
     /// The object-start words.
     #[inline]
     pub(crate) fn starts(&self) -> &[u64] {
-        self.0.get(META_HEADER..).unwrap_or(&[])
+        self.words().get(META_HEADER..).unwrap_or(&[])
     }
 
     #[inline]
     pub(crate) fn starts_mut(&mut self) -> &mut [u64] {
-        self.0.get_mut(META_HEADER..).unwrap_or(&mut [])
+        // SAFETY: the owned allocation, live until `drop`.
+        unsafe { self.0.as_mut() }
+            .get_mut(META_HEADER..)
+            .unwrap_or(&mut [])
     }
 
     /// Does the block own a remembered bitmap? (It does exactly while old.)
     #[inline]
     pub(crate) fn has_remembered(&self) -> bool {
-        self.0.get(1).is_some_and(|&rs| rs != 0)
+        self.words().get(1).is_some_and(|&rs| rs != 0)
     }
 
     /// Bytes allocated: the metadata plus the remembered mapping (address
     /// space; only its touched pages are resident).
     pub(crate) fn bytes(&self) -> usize {
         let rs = if self.has_remembered() {
-            remembered_map_bytes(self.0[0] as usize)
+            remembered_map_bytes(self.words()[0] as usize)
         } else {
             0
         };
@@ -111,7 +130,11 @@ impl Drop for BlockMeta {
     fn drop(&mut self) {
         let starts = self.starts_ptr();
         if !starts.is_null() {
-            unsafe { release_remembered(starts) };
+            // SAFETY: a non-empty value owns the box `new` leaked.
+            unsafe {
+                release_remembered(starts);
+                drop(Box::from_raw(self.0.as_ptr()));
+            }
         }
     }
 }

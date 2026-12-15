@@ -53,6 +53,7 @@ pub(super) struct LinkInputs {
     pub(super) program_layout_ordinals: std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
     pub(super) program_layouts: std::sync::Arc<perry_codegen::ProgramLayouts>,
     pub(super) program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
+    pub(super) desc_rows: Vec<perry_codegen::layout_ordinals::DescBandRow>,
     pub(super) project_root: PathBuf,
     pub(super) reach_report: Option<super::super::reach_report::Session>,
     pub(super) cteval: Option<super::super::cteval::Session>,
@@ -102,6 +103,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         program_layout_ordinals,
         program_layouts,
         program_static_seeds,
+        desc_rows,
         project_root,
         reach_report,
         cteval,
@@ -152,6 +154,52 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &typed_feedback,
     )?;
 
+    // A WASI link returns below: it reads no atom census, links no stdlib.
+    #[cfg(feature = "target-wasi")]
+    let wasi = target
+        .as_deref()
+        .and_then(super::super::wasi_flavour::Flavour::from_target)
+        .is_some();
+    #[cfg(not(feature = "target-wasi"))]
+    let wasi = false;
+    // Not in the native-browser link set (see the check after the program
+    // providers): whatever archive the search path holds is not linked there.
+    let stdlib_lib_resolved: Option<PathBuf> = if wasi || ctx.native_browser_code_type.is_some() {
+        None
+    } else {
+        find_stdlib_library(target.as_deref())
+    };
+    // SEEDLINK S1: the atom image's slot array is sized by the runtime
+    // archives' atom records (a Geisterhand runtime is built later: no slot
+    // array).
+    // SEEDEXT1: and laid out in their entry layout, so only the archives the
+    // link takes count: the stdlib only when it is linked (the predicate of
+    // `symbol_stubs::generate`).
+    let atom_archives: Vec<PathBuf> = if wasi || ctx.needs_geisterhand {
+        Vec::new()
+    } else {
+        let links_stdlib = ctx.needs_stdlib || is_windows_target(target.as_deref());
+        find_runtime_library(target.as_deref())
+            .ok()
+            .into_iter()
+            .chain(stdlib_lib_resolved.clone().filter(|_| links_stdlib))
+            .collect()
+    };
+    // R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): the atom census of the
+    // program's modules and those archives, read before the seed unit: it
+    // decides the agent's colouring, so the seed unit emits every image row's
+    // colour masks final.
+    let atom_census = if wasi {
+        None
+    } else {
+        static_seeds::begin_atom_census(
+            &args,
+            &obj_paths,
+            program_layout_ordinals.dynamic_layouts,
+            &atom_archives,
+        )
+    };
+
     // Design step 4, WRT step 2: the static shape seed unit (see
     // `perry_codegen::stubs::static_shape_seed_ll`), the seed table the
     // entry's layout image names; empty when the program has no seedable id.
@@ -162,6 +210,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &program_layout_ordinals,
         &program_layouts,
         program_static_seeds,
+        &desc_rows,
+        atom_census.as_ref().and_then(|census| census.row_colours()),
         &target,
         verbose,
     )?;
@@ -189,14 +239,6 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     // Resolved before codegen (design §4.4); a WASI build returned above.
     let optimized_libs: OptimizedLibs =
         optimized_libs.expect("native link set is resolved before codegen");
-
-    // Not in the native-browser link set (see the check after the program
-    // providers): whatever archive the search path holds is not linked there.
-    let stdlib_lib_resolved: Option<PathBuf> = if ctx.native_browser_code_type.is_some() {
-        None
-    } else {
-        find_stdlib_library(target.as_deref())
-    };
 
     // Optional runtime features — and perry-stdlib's, when the stdlib is
     // linked — install through the installers this object registers (see
@@ -229,36 +271,17 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         obj_fingerprints.push(None);
     }
     // R-SEED-IMAGE P2: the atom image covers the key records of every object
-    // the link holds so far (the program's modules, the seed unit, installs).
-    // SEEDLINK S1: its slot array is sized by the runtime archives' atom
-    // records (a Geisterhand runtime is built later: no slot array).
-    // SEEDEXT1: and laid out in their entry layout, so only the archives the
-    // link takes count: the stdlib only when it is linked (the predicate of
-    // `symbol_stubs::generate`).
-    let atom_archives: Vec<PathBuf> = if ctx.needs_geisterhand {
-        Vec::new()
-    } else {
-        let links_stdlib = ctx.needs_stdlib || is_windows_target(target.as_deref());
-        find_runtime_library(target.as_deref())
-            .ok()
-            .into_iter()
-            .chain(stdlib_lib_resolved.clone().filter(|_| links_stdlib))
-            .collect()
-    };
+    // the link holds so far (the program's modules, the seed unit, installs):
+    // the census read before the seed unit takes the objects added since.
     // SEEDEXT1: a linked staticlib keeps the image out of its archive: the
     // runtime's weak image symbol already resolves, so an archive member
     // defining it is never pulled. `staticlib::link` writes it beside the
     // archive for the host to link as an object (`--no-link` delivers it with
     // the other objects).
     let mut staticlib_atom_image = None;
-    if let Some(atom_image) = static_seeds::write_atom_image(
-        &args,
-        &obj_paths,
-        &object_output_dir,
-        program_layout_ordinals.dynamic_layouts,
-        &target,
-        &atom_archives,
-    )? {
+    if let Some(atom_image) =
+        static_seeds::write_atom_image(&args, atom_census, &obj_paths, &object_output_dir, &target)?
+    {
         obj_cleanup_paths.push(atom_image.clone());
         if args.output_type == "staticlib" && !args.no_link {
             staticlib_atom_image = Some(atom_image);
@@ -269,7 +292,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
-    symbol_stubs::generate(
+    // The same scan names the shared-library functions a native glibc link
+    // binds lazily (`link::lazy_imports`).
+    let lazy_import_candidates = symbol_stubs::generate(
         &ctx,
         format,
         &mut obj_cleanup_paths,
@@ -508,8 +533,8 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         || (target.is_none() && cfg!(target_os = "linux"));
     let _is_windows = is_windows_target(target.as_deref());
     // is_watchos / is_tvos are defined below (near the per-platform link step).
-    // The is_cross_* bindings used to live here, but they're now derived
-    // inside `link::build_and_run_link` which is the only consumer.
+    // The is_cross_* bindings are derived inside `link::build_and_run_link`, which is the
+    // only consumer.
 
     // #1088 — staticlib output: bundle the object files into a `.a` / `.lib`
     // archive. Skip runtime / stdlib linking entirely; the Rust/C/C++ host
@@ -638,6 +663,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &target,
         verbose,
         &wasm_host_lib,
+        &lazy_import_candidates,
     )?;
 
     // CTEVAL: the runner's link wraps every `dispatch` entry with the
@@ -669,6 +695,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         format,
         args.debug_symbols,
         verbose,
+        &lazy_import_candidates,
     )?;
     drop(cteval_wrap);
     drop(image_args);
@@ -710,6 +737,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
                 format,
                 args.debug_symbols,
                 verbose,
+                &lazy_import_candidates,
             )?;
         }
         if c.explicit() {

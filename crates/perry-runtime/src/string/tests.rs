@@ -932,11 +932,9 @@ fn string_compare_value_heap_and_sso_mixes() {
 ///
 /// Perry does not validate declared types at runtime, so the codegen's
 /// static string proof (`is_definitely_string_expr`) is a claim about an
-/// ANNOTATION. This helper used to treat an operand it could not decode as
-/// the empty string, which made `"ab" + 42` render as `"ab"` — a silent wrong
-/// answer, and the reason the concat fast path had to be withheld from every
-/// declaration-based proof. Delegating instead is what lets the proof be a
-/// performance decision that cannot change a program's output.
+/// ANNOTATION. This helper delegates an operand it cannot decode to the full dynamic `+`
+/// instead of treating it as the empty string (which would render `"ab" + 42` as `"ab"`),
+/// so the proof is a performance decision that cannot change a program's output.
 #[test]
 fn concat_box_delegates_a_non_string_operand_to_the_dynamic_add() {
     let heap = |s: &str| {
@@ -1082,8 +1080,7 @@ mod concat_chain_no_collect {
     /// The safety premise, asserted rather than assumed: a fast-path chain
     /// reaches ZERO allocation-point GC triggers. If it ever reached one, the
     /// raw part pointers read in the sizing loop could have been moved out
-    /// from under the copy loop — which is precisely the bug the transient
-    /// handles used to prevent.
+    /// from under the copy loop: this path has no transient handles to protect them.
     #[test]
     fn the_unrooted_path_reaches_no_collection_point() {
         // Warm the block so the very first allocation of the test is not the
@@ -1180,8 +1177,7 @@ mod concat_chain_no_collect {
     /// block could not serve the result". Driven on its own thread so filling
     /// the block cannot leak into the rest of the suite.
     ///
-    /// This is the arm that used to be reachable only in production. It has to
-    /// answer identically, because a refusal is not an event — nothing has
+    /// This arm has to answer identically, because a refusal is not an event — nothing has
     /// collected at that point, so the rooted path re-reads its operands from
     /// the same `parts` array and gets the same pointers.
     #[test]
@@ -1629,8 +1625,7 @@ mod split_empty_delimiter_code_units {
     }
 
     /// BMP text, lone surrogates already in the payload, and the empty string
-    /// keep their pre-#9409 answers: the change is confined to 4-byte
-    /// sequences.
+    /// are unaffected by the 4-byte-sequence handling (#9409).
     #[test]
     fn non_astral_payloads_are_unchanged() {
         assert_eq!(

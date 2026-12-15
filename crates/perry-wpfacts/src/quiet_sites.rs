@@ -49,8 +49,8 @@
 //! is no fact at all in an aborted or per-unit solve. Interpreted code is
 //! no gate (owner rule 2026-11-29).
 //!
-//! `PERRY_FACTS_QUIET_SITES=0` exports nothing (and codegen asks nothing:
-//! the walker of before); `PERRY_FACTS_QUIET_STRINGS=0` drops the String
+//! `PERRY_FACTS_QUIET_SITES=0` exports nothing, and codegen asks nothing;
+//! `PERRY_FACTS_QUIET_STRINGS=0` drops the String
 //! rule alone. The negative control `PERRY_FACTS_SABOTAGE=quiet` claims
 //! every site quiet and every value primitive; `quiet-strings` claims the
 //! String rule for every quiet element read. The dump

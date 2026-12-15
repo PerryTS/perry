@@ -345,11 +345,9 @@ function build(paramBox: unknown) {
 
 /// Every object-literal path takes a method as a dynamic-`this` value. A
 /// literal with a computed key, an accessor or a spread (Effect's prototype
-/// literals) used to bind its `this`-reading methods through
+/// literals) must not bind its `this`-reading methods through
 /// `js_object_set_method_by_name` / `js_object_set_property_key_method`,
-/// which patched a reserved `this` capture with the literal, so a call
-/// through any other receiver rebound a cloned closure in the generic
-/// method tower and a detached call saw the literal.
+/// which patch a reserved `this` capture with the literal.
 #[test]
 fn literal_methods_read_their_call_receiver_on_every_path() {
     let source = r#"
