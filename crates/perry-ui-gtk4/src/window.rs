@@ -4,10 +4,18 @@ use std::collections::HashMap;
 
 thread_local! {
     static WINDOWS: RefCell<HashMap<i64, gtk4::Window>> = RefCell::new(HashMap::new());
-    static NEXT_WINDOW_ID: RefCell<i64> = RefCell::new(1);
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
+
+static WINDOW_OPS: perry_ui::window::WindowOps = perry_ui::window::WindowOps {
+    set_body: crate::ffi::app_window::perry_ui_window_set_body,
+    show: crate::ffi::app_window::perry_ui_window_show,
+    hide: crate::ffi::app_window::perry_ui_window_hide,
+    close: crate::ffi::app_window::perry_ui_window_close,
+    set_size: crate::ffi::app_window::perry_ui_window_set_size,
+    on_focus_lost: crate::ffi::app_window::perry_ui_window_on_focus_lost,
+};
 
 /// Create a new window (multi-window support).
 pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
@@ -24,12 +32,7 @@ pub fn create(title_ptr: *const u8, width: f64, height: f64) -> i64 {
         }
     });
 
-    let id = NEXT_WINDOW_ID.with(|id| {
-        let mut id = id.borrow_mut();
-        let current = *id;
-        *id += 1;
-        current
-    });
+    let id = perry_ui::window::next_id(&WINDOW_OPS);
 
     WINDOWS.with(|w| w.borrow_mut().insert(id, window));
     id

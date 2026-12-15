@@ -14,6 +14,7 @@ pub mod styling_matrix;
 pub mod test_mode;
 pub mod webview_navigation;
 pub mod widget;
+pub mod window;
 
 use std::sync::Once;
 

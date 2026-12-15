@@ -21,7 +21,7 @@
 //! |                        | crypto, fastify, UI widgets, timers, …)                          |
 //! | `[0x40000, 0xE0000)`   | Web Fetch family (Request/Response/Headers/Blob), perry-stdlib   |
 //! |                        | `fetch/mod.rs` `FETCH_HANDLE_ID_{START,END}` (#3973/#3974/#4004) |
-//! | `[0xE0000, 0xF0000)`   | unallocated (former zlib ids, now ordinary payload objects)     |
+//! | `[0xE0000, 0xF0000)`   | `perry/ui` window ids (`perry_ui::window`)                       |
 //! | `[0xF0000, 0x100000)`  | reserved former Proxy-id range, never a heap payload   |
 //! |                        | (#2846 crash cluster)                                            |
 //! | `[0x100000, 0x200000)` | Web Streams ids (perry-stdlib `streams.rs`), `POINTER_TAG`-boxed |
@@ -57,6 +57,9 @@ pub const COMMON_HANDLE_BAND_END: usize = 0x40000;
 /// common registry's way).
 pub const FETCH_HANDLE_BAND_START: usize = 0x40000;
 pub const FETCH_HANDLE_BAND_END: usize = 0xE0000;
+
+/// `perry/ui` window ids, allocated by `perry_ui::window`.
+pub use perry_abi::{UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START};
 
 /// Revocable Proxy id band `[PROXY_ID_BAND_START, PROXY_ID_BAND_END)`, owned by
 /// the former proxy registry. Kept reserved at the top of the handle
@@ -717,7 +720,9 @@ mod tests {
     fn band_layout_is_contiguous_and_contained() {
         assert!(COMMON_HANDLE_BAND_END <= FETCH_HANDLE_BAND_START);
         assert!(FETCH_HANDLE_BAND_START < FETCH_HANDLE_BAND_END);
-        assert!(FETCH_HANDLE_BAND_END <= PROXY_ID_BAND_START);
+        assert!(FETCH_HANDLE_BAND_END <= UI_WINDOW_ID_BAND_START);
+        assert!(UI_WINDOW_ID_BAND_START < UI_WINDOW_ID_BAND_END);
+        assert!(UI_WINDOW_ID_BAND_END <= PROXY_ID_BAND_START);
         assert!(PROXY_ID_BAND_START < PROXY_ID_BAND_END);
         assert!(PROXY_ID_BAND_END <= STREAM_ID_BAND_START);
         assert!(STREAM_ID_BAND_END <= HANDLE_BAND_MAX);
