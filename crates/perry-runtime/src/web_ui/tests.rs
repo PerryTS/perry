@@ -429,6 +429,24 @@ fn a_gradient_runs_down_unless_the_direction_says_across() {
 }
 
 #[test]
+fn a_gradient_angle_is_the_css_angle_and_a_non_finite_one_runs_down() {
+    for (angle, line) in [
+        (0.0, "0deg"),
+        (45.0, "45deg"),
+        (-90.0, "-90deg"),
+        (450.0, "450deg"),
+        (f64::NAN, "180deg"),
+        (f64::INFINITY, "180deg"),
+    ] {
+        perry_ui_widget_set_background_gradient_angle(
+            7, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.5, angle,
+        );
+        let css = format!("linear-gradient({line},rgba(255,0,0,1),rgba(0,0,255,0.5))");
+        assert_eq!(OPS.take(), [style(7, "background-image", &css)]);
+    }
+}
+
+#[test]
 fn a_symbol_masks_the_current_colour_with_its_encoded_asset() {
     let symbol = perry_ui_image_create_symbol(str_ptr("a b/\"c"));
     let ops = OPS.take();
