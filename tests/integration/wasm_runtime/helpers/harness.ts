@@ -11,7 +11,7 @@ export function runWasm(source: string): string {
   const html = join(dir, "out.html");
   writeFileSync(input, source);
 
-  execFileSync("cargo", ["run", "-q", "-p", "perry", "--", input, "--target", "wasm", "-o", html], {
+  execFileSync("cargo", ["run", "-q", "-p", "perry", "--", input, "--target", "web-legacy", "-o", html], {
     cwd: root,
     stdio: "pipe",
   });

@@ -92,8 +92,8 @@ tick if the signal hasn't arrived.
 | Windows | `Windows.Media.Playback.MediaPlayer` (WinRT) + `SystemMediaTransportControls` | **Implemented** + Now Playing |
 | watchOS | AVPlayer + AVAudioSession Playback + UIImage artwork | **Implemented** + Now Playing complication |
 | HarmonyOS | `@ohos.multimedia.media.AVPlayer` via napi | **Implemented** (lock-screen via `@ohos.multimedia.avsession` is a follow-up) |
-| Web | `<audio>` element + Media Session API | **Implemented** (`--target web`; `setNowPlaying` populates `navigator.mediaSession.metadata` + wires play / pause / seekto / seekforward / seekbackward action handlers) |
-| `--target web-runtime` | `<audio>` element + Media Session API | **Implemented**; `setNowPlaying` wires play and pause. The browser only starts playback after the user has interacted with the page |
+| `--target web-legacy` | `<audio>` element + Media Session API | **Implemented** (previous backend, removed in the next release; `setNowPlaying` populates `navigator.mediaSession.metadata` + wires play / pause / seekto / seekforward / seekbackward action handlers) |
+| Web (`--target web`) | `<audio>` element + Media Session API | **Implemented**; `setNowPlaying` wires play and pause. The browser only starts playback after the user has interacted with the page |
 
 Stub platforms link cleanly against the same FFI surface — code that
 imports `perry/media` compiles on every target. `createPlayer` returns

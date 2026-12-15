@@ -100,7 +100,7 @@ tableSetFilterText(table, "alice");
 console.log(tableGetFilterText(table));
 ```
 
-With `--target web-runtime` the table is an HTML `<table>` that renders every
+With `--target web` the table is an HTML `<table>` that renders every
 row. A click or the up and down arrow keys select a row; with multiple
 selection, Cmd (Ctrl elsewhere) toggles a row and Shift selects a range. A
 click on a column header calls the sort callback.

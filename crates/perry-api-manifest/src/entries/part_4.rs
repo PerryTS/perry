@@ -374,6 +374,8 @@ pub(crate) const API_MANIFEST_PART_4: &[ApiEntry] = &[
     method("perry/ui", "VStackWithInsets", false, None),
     method("perry/ui", "HStackWithInsets", false, None),
     method("perry/ui", "showToast", false, None),
+    method("perry/ui", "onFrame", false, None),
+    method("perry/ui", "cancelFrame", false, None),
     method("perry/ui", "setText", false, None),
     method("perry/ui", "alert", false, None),
     method("perry/ui", "alertWithButtons", false, None),

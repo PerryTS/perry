@@ -66,8 +66,14 @@ mod session_knobs;
 mod static_shapes;
 use explicit_target::{
     validate_explicit_target, ANDROID_WIDGET_TARGET_NAMES, IOS_WIDGET_TARGET_NAMES,
-    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_TARGET_NAMES,
+    WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_LEGACY_TARGET_NAMES,
 };
+
+/// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
+#[cfg_attr(feature = "target-wasi", allow(dead_code))]
+const WEB_NEEDS_WASI: &str = "--target web needs a Perry build with WASI support (the `target-wasi` feature), \
+and this one has none. Install the npm package (`npm install -g @perryts/perry`), or rebuild with \
+`cargo build --release -p perry --features target-wasi`; `--target web-legacy` is the previous backend.";
 
 /// The CJS wrapper always materializes the evaluated `module.exports` as
 /// the synthetic top-level `_cjs` binding. Keep this structural check here
@@ -90,20 +96,28 @@ pub fn run_with_parse_cache(
     use_color: bool,
     verbose: u8,
 ) -> Result<CompileResult> {
-    // #13953: `wasm32-wasip2` / `wasip2` / `wasm32-wasip1` name Perry's WASI
+    // `wasi`, `wasip2`, the WASI triples and `--wasi-preview` name Perry's WASI
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
     let mut args = args;
-    args.target = super::wasi_flavour::canonical_target(args.target.take())?;
+    if let Some(resolved) = args.target.as_deref().and_then(super::web_target::resolve) {
+        if let Some(warning) = resolved.warning {
+            eprintln!("{warning}");
+        }
+        args.target = Some(resolved.name.into());
+    }
+    args.target = super::resolve_wasi_target(args.target.take(), args.wasi_preview.as_deref())?;
+    // The flag is folded into `target`; the build-cache key hashes the whole args.
+    args.wasi_preview = None;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
     validate_explicit_target(args.target.as_deref())?;
     explicit_target::validate_brotli(args.brotli, args.target.as_deref())?;
-    if args.target.as_deref() == Some(explicit_target::WEB_RUNTIME) {
+    if args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET) {
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
         #[cfg(not(feature = "target-wasi"))]
-        bail!("--target web-runtime requires a Perry build with --features target-wasi");
+        bail!(WEB_NEEDS_WASI);
     }
     compile_target(args, parse_cache, format, use_color, verbose, None)
 }
@@ -117,7 +131,7 @@ fn compile_target(
     web_ui: Option<&mut bool>,
 ) -> Result<CompileResult> {
     #[cfg(feature = "target-wasi")]
-    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_RUNTIME);
+    let web_runtime = args.target.as_deref() == Some(explicit_target::WEB_PAGE_TARGET);
     #[cfg(feature = "target-wasi")]
     if web_runtime {
         args.target = Some(super::wasi_flavour::Flavour::P1.target().into());
@@ -204,7 +218,7 @@ fn compile_target(
     if args
         .target
         .as_deref()
-        .is_some_and(|t| WEB_TARGET_NAMES.contains(&t))
+        .is_some_and(|t| WEB_LEGACY_TARGET_NAMES.contains(&t))
     {
         #[cfg(feature = "backend-wasm")]
         {
@@ -213,7 +227,7 @@ fn compile_target(
         #[cfg(not(feature = "backend-wasm"))]
         {
             anyhow::bail!(backend_disabled_msg(
-                args.target.as_deref().unwrap_or("wasm"),
+                args.target.as_deref().unwrap_or("web-legacy"),
                 "backend-wasm",
             ));
         }

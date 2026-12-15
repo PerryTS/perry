@@ -70,7 +70,9 @@ struct Cli {
 
     /// Restrict the cross-compile phase to just these targets (comma-separated).
     /// Each must still appear in an example's banner `targets:` list —
-    /// this acts as an include-filter on top of the banner.
+    /// this acts as an include-filter on top of the banner. `web` needs a perry
+    /// built with `target-wasi` and is compiled only when asked for here. A banner
+    /// `web` is compiled for each of `web` and `web-legacy` named here.
     #[arg(long, value_delimiter = ',')]
     xcompile_only_target: Vec<String>,
 }
@@ -217,7 +219,14 @@ fn run(cli: &Cli) -> Result<i32> {
         // Cross-compile phase: for each extra target listed in the banner,
         // invoke `perry compile --target <t>` and check exit + artifact. No
         // execution — this catches drift in platform-specific code paths.
-        for target in &ex.targets {
+        let targets = ex
+            .targets
+            .iter()
+            .flat_map(|banner| xcompile_targets(banner, &cli.xcompile_only_target));
+        for target in targets {
+            if web_not_asked(target, &cli.xcompile_only_target) {
+                continue;
+            }
             if !cli.xcompile_only_target.is_empty()
                 && !cli.xcompile_only_target.iter().any(|t| t == target)
             {
@@ -264,6 +273,13 @@ fn run(cli: &Cli) -> Result<i32> {
             }
             results.push(report);
         }
+    }
+
+    if cli.xcompile_only && results.is_empty() {
+        eprintln!(
+            "--xcompile-only selected no examples; check --xcompile-only-target and the banners"
+        );
+        return Ok(1);
     }
 
     let (passed, failed, skipped) = count(&results);
@@ -676,9 +692,26 @@ fn target_buildable_reason(target: &str, host: &str) -> Option<String> {
         "windows" if host != "windows" => Some(format!(
             "windows cross-compile unsupported on host `{host}`"
         )),
-        "linux" | "windows" | "web" | "wasm" => None,
+        "linux" | "windows" | "web" | "web-legacy" => None,
         other => Some(format!("unknown target `{other}`")),
     }
+}
+
+/// A banner `web` stands for each browser target asked for: `web` (the page)
+/// and `web-legacy`, which a host without WASI can still compile.
+fn xcompile_targets<'a>(banner: &'a str, only: &'a [String]) -> Vec<&'a str> {
+    if banner != "web" || only.is_empty() {
+        return vec![banner];
+    }
+    ["web", "web-legacy"]
+        .into_iter()
+        .filter(|name| only.iter().any(|t| t == name))
+        .collect()
+}
+
+/// `web` needs a WASI-enabled perry, so only an explicit `--xcompile-only-target=web` compiles it.
+fn web_not_asked(target: &str, only: &[String]) -> bool {
+    target == "web" && !only.iter().any(|t| t == "web")
 }
 
 fn is_widget_target(target: &str) -> bool {
@@ -716,8 +749,7 @@ fn cross_compile_one(
     // pass `foo.app` as -o, perry links a FILE at `foo.app`, then tries to
     // mkdir at the same path and copy the file into it — ENOTDIR.
     let ext = match target {
-        "web" => ".html",
-        "wasm" => ".wasm",
+        "web-legacy" => ".html",
         "windows" => ".exe",
         "android" => ".apk",
         _ => "",

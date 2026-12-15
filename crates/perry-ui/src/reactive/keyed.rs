@@ -14,6 +14,7 @@ use std::ffi::c_void;
 use perry_ffi::{ArrayHeader, JsValue};
 
 use super::{ops, owner, state_create, state_get, state_set, with_core, UNDEFINED_BITS};
+use std::cell::Cell;
 
 unsafe extern "C" {
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
@@ -30,6 +31,41 @@ unsafe extern "C-unwind" {
 
 const TAG_TRUE: u64 = 0x7FFC_0000_0000_0004;
 const CANONICAL_NAN: u64 = 0x7FF8_0000_0000_0000;
+
+/// How a row's item and index states are made, read, written and dropped.
+/// The default is the core's own cells; a backend with its own state registry
+/// installs its ops with [`register_state_ops`].
+pub struct StateOps {
+    pub create: fn(f64) -> i64,
+    pub get: fn(i64) -> f64,
+    pub set: fn(i64, f64),
+    /// Drop a disposed row's state; a handle a closure still holds reads
+    /// `undefined`.
+    pub release: fn(i64),
+    /// Drop the bindings made under a disposed row's owner (its bits).
+    pub dispose: fn(u64),
+}
+
+static CORE_STATE_OPS: StateOps = StateOps {
+    create: state_create,
+    get: state_get,
+    set: state_set,
+    release: clear_state,
+    dispose: |_| {},
+};
+
+thread_local! {
+    static STATE_OPS: Cell<&'static StateOps> = const { Cell::new(&CORE_STATE_OPS) };
+}
+
+/// Install the calling thread's row-state ops.
+pub fn register_state_ops(ops: &'static StateOps) {
+    STATE_OPS.with(|s| s.set(ops));
+}
+
+fn states() -> &'static StateOps {
+    STATE_OPS.with(Cell::get)
+}
 
 /// A row key. Numbers compare by value (`-0 == 0`, `NaN == NaN`), strings by
 /// content; any other value by its NaN-box bits.
@@ -411,11 +447,12 @@ fn pass(work: &mut Work) {
                 work.new_rows.push(row);
                 let row = &work.new_rows[work.new_rows.len() - 1];
                 let (item_state, index_state, widget) = (row.item, row.index, row.widget);
-                if unsafe { js_jsvalue_same_value_zero(state_get(item_state), item) } == 0 {
-                    state_set(item_state, item);
+                let states = states();
+                if unsafe { js_jsvalue_same_value_zero((states.get)(item_state), item) } == 0 {
+                    (states.set)(item_state, item);
                 }
-                if state_get(index_state) != pos as f64 {
-                    state_set(index_state, pos as f64);
+                if (states.get)(index_state) != pos as f64 {
+                    (states.set)(index_state, pos as f64);
                 }
                 if plan.moved[pos] {
                     let placed = work.new_rows.len() - 1;
@@ -430,12 +467,14 @@ fn pass(work: &mut Work) {
                 };
                 let owner = owner::create(parent);
                 work.creating = Some(owner);
+                let states = states();
                 let (item_state, index_state, result) = owner::with_owner(owner, || {
-                    let item_state = state_create(item);
-                    let index_state = state_create(pos as f64);
+                    let item_state = (states.create)(item);
+                    let index_state = (states.create)(pos as f64);
                     owner::on_cleanup(move || {
-                        clear_state(item_state);
-                        clear_state(index_state);
+                        (states.release)(item_state);
+                        (states.release)(index_state);
+                        (states.dispose)(owner.bits());
                     });
                     let result = unsafe {
                         js_closure_call2(
@@ -508,6 +547,16 @@ pub fn for_each_keyed_init(
             keyed: true,
         },
     );
+}
+
+/// Whether `container` is a live keyed host.
+pub fn has_host(container: i64) -> bool {
+    with_core(|core| core.keyed.contains_key(&container))
+}
+
+/// Ends the keyed host in `container` and its rows, as its creating row's disposal does.
+pub fn forget_host(container: i64) {
+    super::update::forget_container(container, true);
 }
 
 /// Handler for the runtime's keyed `forEach` path: reconcile the host's rows

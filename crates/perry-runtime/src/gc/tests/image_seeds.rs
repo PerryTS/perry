@@ -94,12 +94,6 @@ struct Seed {
     packed: &'static [u8],
 }
 
-/// The `{value, done}` image list cell (its user address).
-pub(in crate::gc) fn value_done_list() -> u64 {
-    let _list = hold_list();
-    image_list([0, 1]) as u64
-}
-
 /// Install the `{value, done}` seed on the image list under fixture content
 /// `content`, for an image object to carry: its layout word.
 pub(in crate::gc) fn install_value_done_seed(content: u32) -> LayoutWord {
@@ -676,6 +670,94 @@ fn a_row_bit_held_by_another_key_is_dropped_at_birth() {
 fn sabotaged_birth_keeping_a_bit_another_key_holds_differs_from_the_computed_record() {
     let (differs, _) = born_seed_record(Some(shapes::SeedRecordSabotage::UnmaskedColours), true);
     assert_eq!(differs, Some("record fields"), "the twin must go red");
+}
+
+/// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): under the driver's colouring a
+/// row's colour masks are final: birth takes them as they are and looks at
+/// no key. The fixture row claims bit 5, which no key of its list holds in
+/// this agent (a row the driver never emits): the born record keeps it, so
+/// it differs from the computed record. On main birth re-checked every row
+/// and dropped the bit.
+#[test]
+fn under_the_drivers_colouring_birth_takes_the_row_masks_as_they_are() {
+    let (differs, _) =
+        crate::object::layout_probe::with_driver_colouring_for_test(Some(false), || {
+            born_seed_record(None, false)
+        });
+    assert_eq!(
+        differs,
+        Some("record fields"),
+        "the row's masks are the born record's, unchecked"
+    );
+}
+
+/// Twin: in verify mode the same row (a mask bit no key holds: a wrong row)
+/// stops birth.
+#[test]
+#[should_panic(expected = "a row's colour masks differ from the agent's colouring")]
+fn sabotaged_row_with_a_wrong_colour_mask_is_caught_by_the_verifier() {
+    crate::object::layout_probe::with_driver_colouring_for_test(Some(true), || {
+        born_seed_record(None, false)
+    });
+}
+
+/// R-ROW-COLOUR-FINAL (driver colouring predicate): this agent adopts a
+/// colouring in which the fixture row's bit 5 is the colour of `done` at its
+/// slot 1 (the row is right), as `seed_colours` adopts the driver's image in
+/// verify mode. Birth takes the row as it is and the verifier compares it.
+fn adopt_done_at_bit_5() {
+    let done = unsafe { &*keys()[1].atom };
+    let bytes = unsafe { crate::object::layout_desc::atom_bytes(done) }.expect("a string atom");
+    crate::object::layout_probe::seed_colours_from(&[(bytes, done.hash, 5, 1, done.string)]);
+    crate::object::layout_probe::adopted_driver_colouring(true);
+}
+
+/// An agent that adopted the driver's colouring in verify mode births the
+/// row under the predicate (unforced) and its record is the computed one.
+#[test]
+fn an_agent_holding_the_drivers_colouring_births_verified_rows() {
+    adopt_done_at_bit_5();
+    assert_eq!(crate::object::layout_probe::driver_colouring(), Some(true));
+    let (differs, _) = born_seed_record(None, false);
+    assert_eq!(differs, None, "the row's bit 5 is the agent's colour of done");
+}
+
+/// Case 3: the predicate is per agent. A worker agent that did not adopt the
+/// table (another agent did) is not under the driver's colouring, so its
+/// birth checks every row bit against its own keys.
+#[test]
+fn an_agent_that_did_not_adopt_the_table_is_not_under_the_drivers_colouring() {
+    std::thread::spawn(adopt_done_at_bit_5).join().unwrap();
+    assert_eq!(crate::object::layout_probe::driver_colouring(), None);
+    let (differs, _) = born_seed_record(None, false);
+    assert_eq!(differs, None, "the unheld bit 5 is dropped at birth");
+}
+
+/// Case 1: an external-gc host reset clears the agent's colour copy, and
+/// with it the driver's colouring: rows born after it keep only the bits
+/// their keys hold (none now), the minted masks. A cleared table with the
+/// row's bit kept is the "born != minted" abort.
+#[cfg(feature = "external-gc")]
+#[test]
+fn an_external_gc_agent_that_resets_colours_births_rows_without_a_mismatch() {
+    adopt_done_at_bit_5();
+    crate::string::reset_native_program_atom_directory();
+    assert_eq!(crate::object::layout_probe::driver_colouring(), None);
+    let (differs, _) = born_seed_record(None, false);
+    assert_eq!(differs, None, "the born masks are the minted ones after the reset");
+}
+
+/// Twin: the same agent kept on the driver's colouring (verify mode) after
+/// the reset keeps the row's bit over a cleared table: the verifier stops.
+#[cfg(feature = "external-gc")]
+#[test]
+#[should_panic(expected = "a row's colour masks differ from the agent's colouring")]
+fn sabotaged_predicate_kept_after_an_external_gc_reset_is_caught_by_the_verifier() {
+    adopt_done_at_bit_5();
+    crate::string::reset_native_program_atom_directory();
+    crate::object::layout_probe::with_driver_colouring_for_test(Some(true), || {
+        born_seed_record(None, false)
+    });
 }
 
 /// SEEDCOLOUR1 (GC liveness of `COLOUR_ATOMS`): a colour entry is compared

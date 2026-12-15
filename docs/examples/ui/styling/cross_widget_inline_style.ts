@@ -5,7 +5,7 @@
 // HIR pass that Button has been using since v0.5.306.
 // docs: docs/src/ui/styling.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, tvos-simulator, watchos-simulator, web, wasm, android
+// targets: ios-simulator, tvos-simulator, watchos-simulator, web, android
 
 import { App, VStack, Text, Toggle, Slider, ProgressView } from "perry/ui"
 

@@ -650,6 +650,15 @@ fn effect(ts: &[Token<'_>]) -> Result<Value, String> {
             )
         }
         "returns" | "throws" => tagged(verb, operand(inner()?)?),
+        // `util_format(rest(N))`: the body formats its arguments from N with
+        // `js_util_format` (console.log).
+        "util_format" => match call(inner()?)? {
+            ("rest", Some(i)) => tagged(
+                "util_format",
+                tagged("rest", index("rest", Some(i))?),
+            ),
+            _ => return Err("util_format(rest(N)) names the first formatted argument".into()),
+        },
         _ => {
             return Err(format!(
                 "unknown effect `{}` (reads, coerce, calls, stores, sets_proto, returns, throws, identity, open, path)",

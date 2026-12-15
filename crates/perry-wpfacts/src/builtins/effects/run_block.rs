@@ -471,6 +471,7 @@ pub(super) fn run_block(
                     Some(i) => crate::host::effects::is(m, value, i),
                     None => value,
                 };
+                held(m, run, dst, &Vals { nodes: vec![value], spread: Vec::new() });
                 if let (RealmSlotRoot::Callee, [], RealmSlotStep::Internal(k)) =
                     (dst.root, inner, st)
                 {
@@ -582,6 +583,7 @@ pub(super) fn run_block(
                     }
                     _ => run.node(m, dst),
                 };
+                held(m, run, dst, &v);
                 if let Some(d) = d {
                     flow(m, &v, d);
                 }
@@ -728,6 +730,83 @@ pub(crate) fn strkey_set(
     let s = m.node_l("native-strkey");
     m.add_prim(s, crate::model::prim::STR);
     Some(Some((key, s)))
+}
+
+/// Rule R-HELD (i): a value a declared body keeps in runtime-held state (a
+/// `pool(..)`, or an internal slot `islot(..)`) that no declaration names
+/// except as a store destination is the runtime's from then on: code no
+/// declaration describes may call it (a cluster dispatch, the event loop).
+/// It escapes, as `escapes(slot)` does (DECISIONS 225: an escaped function
+/// runs with unknown arguments). A key some declaration names (a `calls`
+/// callee, an argument, a read or returned value) is one whose synchronous
+/// runtime callers declare their calls (`perry-gc-effects held`, R-HELD
+/// (ii)), so the model sees them and nothing escapes here.
+fn held(m: &mut Model, run: &Run, dst: &RealmSlot, v: &Vals) {
+    let Some(key) = held_key(dst) else {
+        return;
+    };
+    if held_named(key) {
+        return;
+    }
+    let reason = m.reason(&format!(
+        "{} keeps its {} in runtime-held state no declaration reads",
+        run.name,
+        slot_text(dst)
+    ));
+    for &n in &v.nodes {
+        m.sink_node(n, reason);
+    }
+    if !v.spread.is_empty() {
+        let n = m.node_l("native-held");
+        flow(
+            m,
+            &Vals {
+                nodes: vec![],
+                spread: v.spread.clone(),
+            },
+            n,
+        );
+        m.sink_node(n, reason);
+    }
+}
+
+/// Whether a declaration names held key `key` outside a store destination
+/// (`held_uses`): a runtime realm declaration or a host provider's; every
+/// provider pool counts as named. The solver's own model of host process
+/// events reads `[[ProcessEvent]]` (`Model::process_event`, gen.rs): it
+/// counts as a reader until a declaration describes process event delivery.
+fn held_named(key: HeldKey<'_>) -> bool {
+    use std::collections::HashSet;
+    static RUNTIME: std::sync::OnceLock<HashSet<HeldKey<'static>>> = std::sync::OnceLock::new();
+    if key == HeldKey::Internal("ProcessEvent") {
+        return true;
+    }
+    let runtime = RUNTIME.get_or_init(|| {
+        let mut out = HashSet::new();
+        for e in crate::native_effects::realm() {
+            held_uses(e.effects, &mut |k| {
+                out.insert(k);
+            });
+        }
+        out
+    });
+    if runtime.contains(&key) {
+        return true;
+    }
+    let Some(h) = crate::host::current() else {
+        return false;
+    };
+    // A provider pool (`<provider>:<what>`) is the provider's own state: its
+    // manifest is the declaration of record for every call the provider
+    // makes (HOSTSURF), and no runtime graph exists for `held` to check.
+    if matches!(key, HeldKey::Pool(p) if !perry_hir::realm_manifest::runtime_pool(p)) {
+        return true;
+    }
+    let mut named = false;
+    for e in h.entries() {
+        held_uses(e.effects, &mut |k| named |= k == key);
+    }
+    named
 }
 
 pub(super) fn slot_text(s: &RealmSlot) -> String {

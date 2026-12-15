@@ -1,0 +1,1 @@
+fix(net,http): `setEncoding` on sockets and `node:http` client responses keeps characters split across chunks whole, honours every encoding on sockets, and no longer loses the bytes held at the end of the stream.

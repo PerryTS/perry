@@ -323,6 +323,7 @@ fn build_once(
         type_check: false,
         minify: false,
         brotli: false,
+        wasi_preview: None,
         features: None,
         enable_geisterhand: false,
         geisterhand_port: None,

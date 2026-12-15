@@ -340,6 +340,17 @@ fn streamed_text_decoder_preserves_base64_and_utf16_boundaries() {
             .expect("split UTF-16 code unit must decode when completed");
     assert_eq!(unsafe { extract_string_value(chunk) }.as_deref(), Some("a"));
     assert!(pending.is_empty());
+
+    let mut pending = Vec::new();
+    let mut utf8 = |body: &[u8], end| {
+        client_surface::streaming_body_chunk_value(body, Some("utf8"), &mut pending, end)
+            .and_then(|chunk| unsafe { extract_string_value(chunk) })
+    };
+    assert_eq!(utf8(b"a\xe2", false).as_deref(), Some("a"));
+    assert_eq!(utf8(b"\x82", false), None);
+    assert_eq!(utf8(b"\xacb", false).as_deref(), Some("\u{20ac}b"));
+    assert_eq!(utf8(b"\xf0\x9f", false), None);
+    assert_eq!(utf8(b"", true).as_deref(), Some("\u{fffd}"));
 }
 
 #[test]

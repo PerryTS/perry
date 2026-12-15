@@ -12,6 +12,8 @@ mod bulk_idioms;
 mod counter_bound;
 mod for_loop;
 mod i32_counter;
+#[cfg(test)]
+mod i32_counter_tests;
 mod iterator_record;
 mod length_hoist;
 mod local_mutation;
@@ -77,9 +79,7 @@ pub(super) use packed_range::{
     packed_f64_range_loop_body_collect, packed_f64_range_loop_compound_alias_fold,
     packed_f64_range_loop_compound_alias_fold_all,
 };
-pub(crate) use safepoint::{
-    clear_loop_body_shadow_slots, emit_gc_loop_body_end_safepoint, emit_gc_loop_safepoint,
-};
+pub(crate) use safepoint::{clear_loop_body_shadow_slots, emit_gc_loop_safepoint};
 pub(crate) use while_loop::{lower_do_while, lower_while};
 
 use super::*;

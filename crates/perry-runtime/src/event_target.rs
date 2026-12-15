@@ -1172,9 +1172,13 @@ pub unsafe extern "C" fn js_event_target_dispatch_event(
     )
 }
 
+// R-HELD (ii): it calls the members of these held keys; a realm body that
+// reaches it declares a call of one of them (`perry-gc-effects held`).
+crate::realm_decl! { dispatch = { islot(listeners) | islot(nodelisteners) | islot(onabort) | islot(onmessage) | islot(onmessageerror) } }
 /// Run the listeners of one type in registration order. With an event it is
 /// marked target/dispatched for the run; node-style records get `node_value`
 /// (the event when there is none). A thrown listener error is rethrown after.
+#[inline(never)]
 unsafe fn dispatch_records(
     target: *mut ObjectHeader,
     event_name: *const StringHeader,

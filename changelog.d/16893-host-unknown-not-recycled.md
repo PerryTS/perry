@@ -1,0 +1,1 @@
+- Under an external collector, a post-trace prune keeps an entry whose address the host declines to classify (Unknown) instead of treating it as recycled; debug builds assert such addresses are immortal. (#16893).

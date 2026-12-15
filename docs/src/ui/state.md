@@ -109,8 +109,7 @@ changed:
 - A throw from `key` or `render` reaches the `set` that started the update. A
   throwing `key` leaves the rows as they were; a throwing `render` removes the
   rows, and the next change renders the list afresh.
-- Use the count form for a plain repeat of `n` rows. The keyed form is not
-  available on the web target yet.
+- Use the count form for a plain repeat of `n` rows.
 
 ### Binding lifetime
 

@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 #[path = "external_weak.rs"]
 mod weak_collections;
-pub(crate) use weak_collections::host_weak_key_is_valid;
+pub(crate) use weak_collections::{host_weak_key_is_valid, immortal_weak_key};
 #[path = "external_array.rs"]
 mod array_growth;
 #[path = "external_root_attribution.rs"]

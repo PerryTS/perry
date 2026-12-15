@@ -398,7 +398,17 @@ fn static_shape_seed_ll_impl(
             .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
     )
     .expect("standalone seed plan");
-    static_shape_seed_ll_with_plan(seeds, &plan, allow_constfn, triple, true, None, &[], None)
+    static_shape_seed_ll_with_plan(
+        seeds,
+        &plan,
+        allow_constfn,
+        triple,
+        true,
+        None,
+        &[],
+        None,
+        None,
+    )
 }
 
 /// `%PerryStaticSeedV1` (perry-abi): rep, request, packed names, keys, list,
@@ -425,15 +435,40 @@ fn seed_record_imageable(shape: &crate::BirthShape) -> bool {
         && shape.attrs.is_empty()
 }
 
+/// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): the spellings of the coloured
+/// keys whose colour reaches the linked image, as the driver's census of the
+/// link decided the agent's colouring (`link_stage/static_seeds.rs`
+/// `AtomCensus::colours`), or `None` when the driver did not decide it (the
+/// agent computes its colouring and birth keeps the bits it holds).
+pub type RowColours<'a> = Option<&'a std::collections::BTreeSet<Vec<u8>>>;
+
+/// The colour `(bit, slot)` an image row's key `name` holds in the agent:
+/// the program's colouring of the key ([`crate::layout_desc::colour_of`]),
+/// kept only when the colour reaches the linked image (`row_colours`). A
+/// row's list names each key by the same image string the colour image
+/// names as the bit's atom (`image_record_symbol_of(bytes, false)`), so a
+/// kept colour is the agent's per-key rule (runtime
+/// `layout_probe::agent_key_colour`) and the row's masks are final.
+fn row_colour_of(name: &[u8], row_colours: RowColours) -> Option<(u32, u32)> {
+    let colour = std::str::from_utf8(name)
+        .ok()
+        .and_then(crate::layout_desc::colour_of)?;
+    row_colours
+        .is_none_or(|kept| kept.contains(name))
+        .then_some(colour)
+}
+
 /// SEEDLINK S3: an imaged seed's row facts, by the runtime's own rules
 /// (`perry_abi::facts`): its exact-facts key (its list is born as node
 /// `ordinal + 1`; generation 0, no hole, `Ordinary`, the default prototype,
 /// summary 0, its rep, no integrity) and its colour masks (key position `s`
-/// is storage slot `s`: plain keys keep no slots of their own).
+/// is storage slot `s`: plain keys keep no slots of their own) over the
+/// colours that reach the linked image ([`row_colour_of`]).
 fn seed_record_row(
     shape: &crate::BirthShape,
     ordinal: u32,
     names: &[&[u8]],
+    row_colours: RowColours,
 ) -> (u64, [u64; 2], [u64; 2]) {
     use perry_abi::facts;
     let facts_key = facts::integrity_facts_key(
@@ -453,10 +488,7 @@ fn seed_record_row(
     let mut colour = [0u64; 2];
     let mut store = [0u64; 2];
     for (s, name) in names.iter().enumerate().take(256) {
-        let Some((bit, slot)) = std::str::from_utf8(name)
-            .ok()
-            .and_then(crate::layout_desc::colour_of)
-        else {
+        let Some((bit, slot)) = row_colour_of(name, row_colours) else {
             continue;
         };
         // A later position naming the same key owns the property.
@@ -520,6 +552,7 @@ fn seed_keys_index_listed(names: &[&[u8]]) -> bool {
 pub(crate) fn desc_row_record(
     row: &crate::layout_ordinals::DescBandRow,
     node: u32,
+    row_colours: RowColours,
 ) -> Option<(u32, u32, u64, [u64; 2], [u64; 2])> {
     use perry_abi::facts;
     let names: Vec<Vec<u8>> = row
@@ -580,10 +613,7 @@ pub(crate) fn desc_row_record(
     let mut colour = [0u64; 2];
     let mut store = [0u64; 2];
     for (s, ((_, _, attrs, storage), name)) in row.keys.iter().zip(&names).enumerate().take(256) {
-        let Some((bit, slot)) = std::str::from_utf8(name)
-            .ok()
-            .and_then(crate::layout_desc::colour_of)
-        else {
+        let Some((bit, slot)) = row_colour_of(name, row_colours) else {
             continue;
         };
         // A later position naming the same key owns the property.
@@ -929,6 +959,7 @@ pub fn static_shape_seed_ll_with_plan(
     layouts: Option<&crate::layout_families::ProgramLayouts>,
     desc_rows: &[crate::layout_ordinals::DescBandRow],
     seed_image: Option<bool>,
+    row_colours: RowColours,
 ) -> String {
     assert!(
         allow_constfn || seeds.iter().all(|(_, shape)| shape.constfn.is_empty()),
@@ -1147,10 +1178,11 @@ pub fn static_shape_seed_ll_with_plan(
                     }
                     seed_node = Some((parent, if plain { perry_abi::SEED_KEYS_PLAIN } else { 0 }));
                     if plain && seed_record_imageable(shape) && !shape.constfn.is_empty() {
-                        let (_, colour, store) = seed_record_row(shape, parent, &names);
+                        let (_, colour, store) =
+                            seed_record_row(shape, parent, &names, row_colours);
                         seed_record = Some((0, colour, store));
                     } else if plain && seed_record_imageable(shape) {
-                        let row = seed_record_row(shape, parent, &names);
+                        let row = seed_record_row(shape, parent, &names, row_colours);
                         let on_node = band_on_node.entry(parent).or_default();
                         let in_bucket = band_in_bucket.entry(row.0).or_default();
                         if *on_node < 3 && *in_bucket < 3 {
@@ -1174,7 +1206,7 @@ pub fn static_shape_seed_ll_with_plan(
                         // band holds no word of it.
                         seed_flags |=
                             perry_abi::SEED_RECORD_UNBANDED | perry_abi::SEED_RECORD_INDEX_KEYS;
-                        seed_record = Some(seed_record_row(shape, parent, &names));
+                        seed_record = Some(seed_record_row(shape, parent, &names, row_colours));
                     }
                 }
             }
@@ -1358,7 +1390,7 @@ pub fn static_shape_seed_ll_with_plan(
                         node: parent,
                         first: first_new,
                         end: band_rows.len() as u32,
-                        record: desc_row_record(row, parent + 1),
+                        record: desc_row_record(row, parent + 1, row_colours),
                         class_proto: row.class_proto,
                     });
                 }
@@ -1416,6 +1448,7 @@ pub fn generate_static_shape_seed_object_with_plan(
     layouts: &crate::layout_families::ProgramLayouts,
     desc_rows: &[crate::layout_ordinals::DescBandRow],
     seed_image: Option<bool>,
+    row_colours: RowColours,
 ) -> Result<Vec<u8>> {
     let triple = target.and_then(crate::resolve_target_triple);
     compile_ll_to_object(
@@ -1428,6 +1461,7 @@ pub fn generate_static_shape_seed_object_with_plan(
             Some(layouts),
             desc_rows,
             seed_image,
+            row_colours,
         ),
         triple.as_deref(),
     )
@@ -2165,6 +2199,7 @@ mod tests {
                 None,
                 rows,
                 Some(false),
+                None,
             );
             ll.lines()
                 .find(|line| line.starts_with("@perry_program_static_band = "))
@@ -2228,6 +2263,7 @@ mod tests {
             None,
             &[],
             Some(false),
+            None,
         );
         let line = |prefix: &str| {
             ll.lines()
@@ -2529,6 +2565,7 @@ mod tests {
             None,
             &[],
             Some(false),
+            None,
         );
         let entries = ll
             .lines()
@@ -2555,6 +2592,74 @@ mod tests {
             [P | R, P | R, P | R, P | R | U, R | U | I, 0, 0],
             "{entries}"
         );
+    }
+
+    /// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): a row's colour masks hold
+    /// the bit of a coloured key only when the driver's census keeps the
+    /// key's colour in the linked image (a runtime-named spelling without a
+    /// colour record loses it there); without the driver's decision the row
+    /// carries the program's colouring (birth then keeps what the agent
+    /// holds).
+    #[test]
+    fn row_colour_masks_hold_only_the_colours_the_link_keeps() {
+        let shape = crate::BirthShape {
+            keys: b"kind\0parent\0".to_vec(),
+            key_count: 2,
+            live: 2,
+            proto: crate::BirthProto::Literal,
+            typed: None,
+            rep: 0,
+            constfn: Vec::new(),
+            private: Vec::new(),
+            brands: Vec::new(),
+            attrs: Vec::new(),
+        };
+        let seeds = [(0x1000_0042, shape)];
+        let plan = crate::ProgramLayoutOrdinals::assign(
+            crate::layout_ordinals::native_inputs(),
+            seeds
+                .iter()
+                .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+        )
+        .expect("seed plan");
+        let mut layouts = crate::ProgramLayouts::default();
+        layouts.colored.insert("kind".into(), (3, 0));
+        layouts.colored.insert("parent".into(), (5, 1));
+        layouts.mask_words = 1;
+        let masks = |row_colours: RowColours| {
+            let ll = static_shape_seed_ll_with_plan(
+                &seeds,
+                &plan,
+                true,
+                Some("x86_64-unknown-linux-gnu"),
+                true,
+                Some(&layouts),
+                &[],
+                Some(false),
+                row_colours,
+            );
+            let entries = ll
+                .lines()
+                .find(|line| line.starts_with("@perry_seed_image_entries = "))
+                .unwrap_or_else(|| panic!("{ll}"))
+                .to_string();
+            let mask: Vec<u64> = entries
+                .split("[2 x i64] [i64 ")
+                .skip(1)
+                .map(|rest| rest.split(',').next().unwrap().parse().unwrap())
+                .collect();
+            (mask, entries)
+        };
+        let (computed, entries) = masks(None);
+        assert_eq!(computed, [1 << 3 | 1 << 5, 1 << 3 | 1 << 5], "{entries}");
+        let kept: std::collections::BTreeSet<Vec<u8>> = [b"kind".to_vec()].into();
+        let (finished, entries) = masks(Some(&kept));
+        assert_eq!(
+            finished,
+            [1 << 3, 1 << 3],
+            "parent's colour is not linked: {entries}"
+        );
+        crate::layout_desc::set_colours(&crate::ProgramLayouts::default());
     }
 }
 

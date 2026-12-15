@@ -9,6 +9,7 @@
     "tools:install": "node scripts/soak/external-tools.mts --install-all --shims",
     "test:scripts": "node --test tests/tooling/soak/*.test.mts tests/tooling/publish/*.test.mts",
     "test:web-runtime": "node --test --test-concurrency=1 tests/web-runtime/*.test.mjs",
+    "test:web-doc-examples": "node --test tests/web-doc-examples/*.test.mjs",
     "publish:release": "node scripts/publish/pipeline.mts --publish",
     "publish:nightly": "node scripts/publish/nightly.mts",
     "publish:status": "node scripts/publish/pipeline.mts --status",

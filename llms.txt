@@ -25,7 +25,7 @@ cd perry && cargo build --release
 
 ```bash
 perry hello.ts -o hello && ./hello       # Compile and run
-perry app.ts -o app --target web         # Web target (HTML output)
+perry app.ts -o dist --target web        # Web target (a page directory; needs a perry built with --features target-wasi)
 perry app.ts -o app --target ios-simulator  # iOS cross-compilation
 perry check src/                          # Validate without compiling
 perry doctor                              # Check environment

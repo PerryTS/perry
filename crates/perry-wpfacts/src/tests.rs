@@ -1962,6 +1962,7 @@ mod date_then;
 mod deferred_class_parent;
 mod delsym_walk;
 mod diag_channel_model;
+mod runtime_held;
 mod dyn_src;
 mod elems1;
 mod env1;

@@ -1,8 +1,354 @@
 #![cfg(test)]
 
 use super::*;
+use credentials::{AppleCredentials, AppleSources};
 use std::fs;
 use std::path::Path;
+
+fn args_with_apple_flags() -> PublishArgs {
+    #[derive(clap::Parser)]
+    struct Cli {
+        #[command(flatten)]
+        args: PublishArgs,
+    }
+    use clap::Parser;
+    Cli::try_parse_from([
+        "perry",
+        "--apple-team-id",
+        "TEAM",
+        "--apple-identity",
+        "Developer ID Application: Fixture",
+        "--apple-p8-key",
+        "/fixture/AuthKey.p8",
+        "--apple-key-id",
+        "KEY",
+        "--apple-issuer-id",
+        "ISSUER",
+        "--certificate",
+        "/fixture/cert.p12",
+        "--provisioning-profile",
+        "/fixture/app.mobileprovision",
+    ])
+    .unwrap()
+    .args
+}
+
+fn apple_flags(args: &PublishArgs) -> usize {
+    [
+        args.apple_team_id.is_some(),
+        args.apple_identity.is_some(),
+        args.apple_p8_key.is_some(),
+        args.apple_key_id.is_some(),
+        args.apple_issuer_id.is_some(),
+        args.certificate.is_some(),
+        args.provisioning_profile.is_some(),
+    ]
+    .into_iter()
+    .filter(|set| *set)
+    .count()
+}
+
+const APPLE: [&str; 5] = ["macos", "ios", "visionos", "tvos", "watchos"];
+// An unknown name is what a stale `default_target` in the saved config can carry.
+const NON_APPLE: [&str; 6] = ["web", "linux", "windows", "android", "wearos", "harmonyos"];
+
+#[test]
+fn only_apple_targets_keep_their_apple_flags() {
+    for target in APPLE {
+        let mut args = args_with_apple_flags();
+        assert!(drop_apple_flags(&mut args, target).is_empty(), "{target}");
+        assert_eq!(apple_flags(&args), 7, "{target}");
+    }
+    for target in NON_APPLE {
+        let mut args = args_with_apple_flags();
+        let dropped = drop_apple_flags(&mut args, target);
+        assert_eq!(apple_flags(&args), 0, "{target}");
+        assert_eq!(
+            dropped,
+            [
+                "--apple-team-id",
+                "--apple-identity",
+                "--apple-p8-key",
+                "--apple-key-id",
+                "--apple-issuer-id",
+                "--certificate",
+                "--provisioning-profile",
+            ],
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn a_dropped_flag_is_named_never_its_value() {
+    let mut args = args_with_apple_flags();
+    args.apple_key_id = None;
+    let line = drop_apple_flags(&mut args, "linux").join(" ");
+    assert!(!line.contains("--apple-key-id"));
+    for value in [
+        "TEAM",
+        "Fixture",
+        "AuthKey",
+        "ISSUER",
+        "cert.p12",
+        "mobileprovision",
+    ] {
+        assert!(!line.contains(value), "{value}");
+    }
+}
+
+#[derive(Default)]
+struct Recorder {
+    calls: Vec<String>,
+    /// `(env var, flag value, fallback value)` for each lookup that takes them.
+    seen: Vec<(String, Option<String>, Option<String>)>,
+    keychain: bool,
+}
+
+impl Recorder {
+    fn see(&mut self, env_var: &str, cli: Option<String>, saved: Option<&str>) {
+        self.calls.push(env_var.to_string());
+        self.seen
+            .push((env_var.to_string(), cli, saved.map(str::to_string)));
+    }
+
+    fn saved_for(&self, env_var: &str) -> Option<&str> {
+        let (.., saved) = self.seen.iter().find(|(var, ..)| var == env_var)?;
+        saved.as_deref()
+    }
+}
+
+impl AppleSources for Recorder {
+    fn credential(
+        &mut self,
+        cli: Option<&str>,
+        env_var: &str,
+        saved: Option<&str>,
+        _: &str,
+    ) -> Option<String> {
+        self.see(env_var, cli.map(str::to_string), saved);
+        cli.or(saved)
+            .map(str::to_string)
+            .or_else(|| Some(format!("{env_var}-value")))
+    }
+    fn path(
+        &mut self,
+        cli: Option<&Path>,
+        env_var: &str,
+        saved: Option<&str>,
+        _: &str,
+    ) -> Option<String> {
+        self.see(
+            env_var,
+            cli.map(|p| p.to_string_lossy().into_owned()),
+            saved,
+        );
+        Some(format!("/fixture/{env_var}"))
+    }
+    fn explicit_path(
+        &mut self,
+        cli: Option<&Path>,
+        env_var: &str,
+        saved: Option<&str>,
+    ) -> Option<String> {
+        let cli = cli.map(|p| p.to_string_lossy().into_owned());
+        self.see(env_var, cli.clone(), saved);
+        cli
+    }
+    fn keychain_export(&mut self, _: Option<&str>) -> Option<(String, String)> {
+        self.calls.push("keychain".into());
+        self.keychain
+            .then(|| ("/fixture/exported.p12".into(), "pw".into()))
+    }
+    fn certificate_password(&mut self, _: &str) -> Option<String> {
+        self.calls.push("certificate_password".into());
+        Some("pw".into())
+    }
+}
+
+fn inputs() -> AppleInputs<'static> {
+    AppleInputs {
+        saved: None,
+        is_ios: false,
+        toml_team_id: None,
+        toml_signing_identity: None,
+        macos_signing_identity: None,
+        toml_p8_key_path: None,
+        toml_certificate: None,
+        toml_key_id: None,
+        toml_issuer_id: None,
+    }
+}
+
+fn no_flags() -> PublishArgs {
+    let mut args = args_with_apple_flags();
+    drop_apple_flags(&mut args, "linux");
+    args
+}
+
+#[test]
+fn a_non_apple_target_consults_no_apple_source_and_saves_nothing() {
+    for target in NON_APPLE {
+        let mut sources = Recorder {
+            keychain: true,
+            ..Default::default()
+        };
+        let got = resolve_apple_credentials(target, &no_flags(), &inputs(), &mut sources);
+        assert!(sources.calls.is_empty(), "{target}: {:?}", sources.calls);
+        assert!(got.team_id.is_none() && got.identity.is_none() && got.p8_key_path.is_none());
+        assert!(got.certificate_path.is_none() && got.auto_exported_p12.is_none());
+        assert!(got.key_id.is_none() && got.issuer_id.is_none());
+
+        let mut saved = PerryConfig::default();
+        remember_apple_credentials(
+            &mut saved,
+            target,
+            &AppleCredentials {
+                team_id: Some("TEAM".into()),
+                ..Default::default()
+            },
+        );
+        assert!(saved.apple.is_none(), "{target}");
+    }
+}
+
+#[test]
+fn an_apple_target_consults_the_sources_in_the_same_order() {
+    for target in APPLE {
+        let mut sources = Recorder {
+            keychain: true,
+            ..Default::default()
+        };
+        let got = resolve_apple_credentials(target, &no_flags(), &inputs(), &mut sources);
+        assert_eq!(
+            sources.calls,
+            [
+                "PERRY_APPLE_TEAM_ID",
+                "PERRY_APPLE_IDENTITY",
+                "PERRY_APPLE_P8_KEY",
+                "PERRY_APPLE_CERTIFICATE",
+                "keychain",
+                "PERRY_APPLE_KEY_ID",
+                "PERRY_APPLE_ISSUER_ID",
+            ],
+            "{target}"
+        );
+        assert_eq!(got.auto_exported_p12.unwrap().0, "/fixture/exported.p12");
+
+        let mut saved = PerryConfig::default();
+        let creds = AppleCredentials {
+            team_id: Some("TEAM".into()),
+            key_id: Some("KEY".into()),
+            ..Default::default()
+        };
+        remember_apple_credentials(&mut saved, target, &creds);
+        let apple = saved.apple.unwrap();
+        assert_eq!(apple.team_id.as_deref(), Some("TEAM"));
+        assert_eq!(apple.key_id.as_deref(), Some("KEY"));
+    }
+}
+
+#[test]
+fn the_identity_follows_the_target_and_perry_toml() {
+    let flag = "Developer ID Application: Fixture";
+    let with_macos_identity = || AppleInputs {
+        macos_signing_identity: Some("Developer ID Application: perry.toml macos"),
+        ..inputs()
+    };
+    let mut ios = Recorder::default();
+    let got = resolve_apple_credentials(
+        "ios",
+        &args_with_apple_flags(),
+        &AppleInputs {
+            is_ios: true,
+            ..with_macos_identity()
+        },
+        &mut ios,
+    );
+    assert_eq!(got.identity.as_deref(), Some(flag));
+
+    let mut macos = Recorder::default();
+    let got = resolve_apple_credentials(
+        "macos",
+        &args_with_apple_flags(),
+        &with_macos_identity(),
+        &mut macos,
+    );
+    assert_eq!(
+        got.identity.as_deref(),
+        Some("Developer ID Application: perry.toml macos")
+    );
+
+    let mut plain = Recorder::default();
+    let got = resolve_apple_credentials("macos", &args_with_apple_flags(), &inputs(), &mut plain);
+    assert_eq!(got.identity.as_deref(), Some(flag));
+}
+
+#[test]
+fn perry_toml_wins_over_the_saved_config_and_the_flag_is_passed_through() {
+    let saved = AppleSavedConfig {
+        team_id: Some("SAVED-TEAM".into()),
+        ..Default::default()
+    };
+    let resolve = |toml_team_id| {
+        let mut sources = Recorder::default();
+        resolve_apple_credentials(
+            "macos",
+            &no_flags(),
+            &AppleInputs {
+                saved: Some(&saved),
+                toml_team_id,
+                ..inputs()
+            },
+            &mut sources,
+        );
+        sources
+    };
+    assert_eq!(
+        resolve(Some("TOML-TEAM")).saved_for("PERRY_APPLE_TEAM_ID"),
+        Some("TOML-TEAM")
+    );
+    assert_eq!(
+        resolve(None).saved_for("PERRY_APPLE_TEAM_ID"),
+        Some("SAVED-TEAM")
+    );
+
+    let mut sources = Recorder::default();
+    resolve_apple_credentials("macos", &args_with_apple_flags(), &inputs(), &mut sources);
+    let (_, cli, _) = &sources.seen[0];
+    assert_eq!(cli.as_deref(), Some("TEAM"));
+}
+
+#[test]
+fn an_unknown_target_is_shown_by_its_own_name() {
+    assert_eq!(target_display_name("macos"), "macOS");
+    assert_eq!(target_display_name("watchos"), "watchOS");
+    assert_eq!(target_display_name("harmonyos"), "harmonyos");
+}
+
+#[test]
+fn an_explicit_certificate_skips_the_keychain_and_asks_for_its_password() {
+    let args = args_with_apple_flags();
+    let mut sources = Recorder {
+        keychain: true,
+        ..Default::default()
+    };
+    let got = resolve_apple_credentials("macos", &args, &inputs(), &mut sources);
+    assert_eq!(
+        sources.calls,
+        [
+            "PERRY_APPLE_TEAM_ID",
+            "PERRY_APPLE_IDENTITY",
+            "PERRY_APPLE_P8_KEY",
+            "PERRY_APPLE_CERTIFICATE",
+            "certificate_password",
+            "PERRY_APPLE_KEY_ID",
+            "PERRY_APPLE_ISSUER_ID",
+        ]
+    );
+    assert_eq!(got.certificate_path.as_deref(), Some("/fixture/cert.p12"));
+    assert!(got.auto_exported_p12.is_none());
+}
 
 #[test]
 fn test_perry_config_roundtrip() {
@@ -648,4 +994,25 @@ fn test_resolve_build_march_precedence_and_unset_default() {
         resolve_build_march(Some("  "), Some(&bc(Some(" "), None))),
         None
     );
+}
+
+#[test]
+fn publish_refuses_web_legacy_before_consent_or_upload_and_takes_the_other_spellings() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        publish: PublishArgs,
+    }
+    let args = Cli::parse_from(["perry", "web-legacy"]).publish;
+    let error = refuse_web_legacy(&args).unwrap_err().to_string();
+    assert!(error.contains("perry publish web`"), "{error}");
+    let error = run(args, OutputFormat::Text, false, 0)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, WEB_LEGACY_UNSUPPORTED);
+    for name in ["web", "web-runtime", "wasm"] {
+        let args = Cli::parse_from(["perry", name]).publish;
+        assert!(refuse_web_legacy(&args).is_ok(), "{name}");
+    }
 }

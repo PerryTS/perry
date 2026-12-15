@@ -2,9 +2,9 @@
 """Run Perry's program cases against Node and gate them on per-subject snapshots.
 
     parity.py run [SELECTOR ...] [--suite test-files|node-suite|all] [--filter S]
-                  [--shard N/M] [--jobs N] [--mode fast|auto|web|web-runtime] [--update]
+                  [--shard N/M] [--jobs N] [--mode fast|auto|web|web-legacy] [--update]
                   [--report PATH] [--unpinned-oracle]
-    parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-runtime] [--platform P]
+    parity.py accept REPORT [REPORT ...] [--mode fast|auto|web|web-legacy] [--platform P]
 
 Runnable formats are .ts, .cts, .mts and test_*.cjs in every root. Keep the
 extension to preserve Node's module mode; case ids omit TS-family suffixes
@@ -16,10 +16,11 @@ directory of cases. Every case is compiled, run, and
 compared with Node on merged stdout+stderr and exit status after the `unified`
 profile of scripts/parity_normalize.py.
 
-`--mode web` compiles with `--target web` and runs the emitted page under Node
-through scripts/parity_web_host.cjs; it links no native archive.
-`--mode web-runtime` compiles a page directory with `--target web-runtime`
-and runs its generated perry-host.js under Node against the WASIP1 module.
+`--mode web` compiles a page directory with `--target web` and runs its
+generated perry-host.js under Node against the WASIP1 module (`web-runtime`
+still names this mode).
+`--mode web-legacy` compiles with `--target web-legacy` and runs the emitted
+page under Node through scripts/parity_web_host.cjs; it links no native archive.
 
 A subject's snapshot, tests/parity/snapshots/<platform>-<mode>/<subject>.json,
 lists its cases that do not pass; an unlisted case must pass. The check runs
@@ -56,7 +57,8 @@ SCRIPTS = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 
-MODES = ("fast", "auto", "web", "web-runtime")
+MODES = ("fast", "auto", "web", "web-legacy")
+MODE_ALIASES = {"web-runtime": "web"}
 STATUSES = ("pass", "parity_fail", "compile_fail", "crash", "node_fail", "skipped")
 TRIAGE_FIELDS = ("issue", "added", "category", "reason")
 # One 30s run budget for every case: cases share the machine with parallel
@@ -101,7 +103,7 @@ def auto_optimizes(cid: str, text: str, mode: str) -> bool:
     # A test-files case routed to an ext wrapper cannot be served by one
     # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
     name = cid.rsplit("/", 1)[-1]
-    return mode not in ("web", "web-runtime") and name not in FORCE_NO_AUTO and (
+    return mode not in ("web", "web-legacy") and name not in FORCE_NO_AUTO and (
         mode == "auto" or (bool(EXT_ROUTED.search(text)) and not cid.startswith("node-suite/")))
 
 
@@ -310,21 +312,22 @@ def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: 
                  compile_cmd: list[str], work: Path) -> tuple[list[str] | None, str, str]:
     """Compile into `work`; the program command on success, else None and the verdict."""
     root, mode, name = ctx["root"], ctx["mode"], re.sub(r"\.(m|c)?ts$", "", path.name)
-    env = {**os.environ, **hdr["env"]}
+    # `work` is new for every case, so a cached link has no output to match.
+    env = {**os.environ, "PERRY_NO_LINK_CACHE": "1", **hdr["env"]}
     env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
     if name.startswith("test_parity_") or cid.startswith("node-suite/"):
         env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
-    ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-runtime")
+    ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-legacy")
     auto = auto_optimizes(cid, text, mode)
     if not auto:
         env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
     flags, target = [], ["--target", mode] if web else []
     budget = compile_budget(name, text, auto, ext_routed)
-    if mode == "web-runtime":
+    if mode == "web":
         flags.append("--no-cache")
         output = work / "page"
         program = [ctx["node"], str(output / "perry-host.js")]
-    elif mode == "web":
+    elif mode == "web-legacy":
         output = work / "case.html"
         program = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs"), str(output)]
     else:
@@ -402,7 +405,7 @@ def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tup
             return status, detail
 
         run_env = {**base, "PERRY_STUB_DIAG": "off", **hdr["env"]}
-        if mode == "web-runtime" and not WINDOWS:
+        if mode == "web" and not WINDOWS:
             # Without a grant the host keeps files in memory; cases read the tree.
             run_env.setdefault("PERRY_WEB_PREOPEN", f"{root}:/tmp")
         prefix = process_budget(ctx["jobs"]) + ([*limits, str(path)] if hdr["rlimit"] else [])
@@ -705,7 +708,7 @@ def cmd_accept(args, root: Path) -> int:
         if data.get("oracle_override"):
             raise HarnessError(f"{path} was produced with --unpinned-oracle; it cannot be a baseline")
         plats.add(args.platform or data.get("platform"))
-        modes.add(args.mode or data.get("mode"))
+        modes.add(args.mode or MODE_ALIASES.get(data.get("mode"), data.get("mode")))
         for entry in data.get("results") or []:
             cid, status = entry.get("id"), entry.get("status")
             if not cid or status not in STATUSES:
@@ -729,14 +732,14 @@ def main(argv=None, root: Path = ROOT) -> int:
     run_p.add_argument("--filter", action="append")
     run_p.add_argument("--shard")
     run_p.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
-    run_p.add_argument("--mode", choices=MODES, default="fast",
-                       help="web runs the legacy HTML host; web-runtime runs the generated WASIP1 host under Node")
+    run_p.add_argument("--mode", type=lambda m: MODE_ALIASES.get(m, m), choices=MODES, default="fast",
+                       help="web runs the generated WASIP1 host under Node; web-legacy runs the legacy HTML host")
     run_p.add_argument("--update", action="store_true")
     run_p.add_argument("--report", default=str(root / "tests/parity" / "reports" / "latest.json"))
     run_p.add_argument("--unpinned-oracle", action="store_true")
     acc_p = sub.add_parser("accept")
     acc_p.add_argument("reports", nargs="+")
-    acc_p.add_argument("--mode", choices=MODES)
+    acc_p.add_argument("--mode", type=lambda m: MODE_ALIASES.get(m, m), choices=MODES)
     acc_p.add_argument("--platform", choices=("windows", "macos", "linux", "other"))
     args = parser.parse_args(argv)
     try:

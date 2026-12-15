@@ -412,7 +412,7 @@ class WebMode(Repo):
 import subprocess, sys
 from pathlib import Path
 source, target, mode, output, directory = sys.argv[-5:]
-if (target, mode, output) != ("--target", "web-runtime", "-o"):
+if (target, mode, output) != ("--target", "web", "-o"):
     sys.exit(1)
 page = Path(directory)
 page.mkdir()
@@ -439,7 +439,7 @@ os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *s
         with mock.patch.dict(os.environ, PERRY_BIN=str(compiler), NODE_BIN=str(node)):
             code, data = self.run_cli("--mode", "web-runtime")
         self.assertEqual(code, 1)
-        self.assertEqual(data["mode"], "web-runtime")
+        self.assertEqual(data["mode"], "web")  # `web-runtime` is an old spelling of the mode
         self.assertEqual(self.statuses(data), {
             "test_pass": "pass", "test_exit": "parity_fail", "test_text": "parity_fail",
         })
@@ -448,28 +448,28 @@ os.execv(sys.executable, [sys.executable, {str(FIXTURES / 'fake_node.py')!r}, *s
         self.assertFalse(any(page.exists() for page in outputs))
         self.assertFalse((self.root / "tests/parity/snapshots").exists())
 
-    def test_web_mode_runs_the_page_and_gates_its_own_snapshot(self):
+    def test_web_legacy_mode_runs_the_page_and_gates_its_own_snapshot(self):
         write(self.root / "tests/fixtures/programs/test_pass.ts", "// node-out: hi\n// perry-out: hi\n")
         write(self.root / "tests/fixtures/programs/test_mismatch.ts", "// node-out: hi\n// perry-out: ho\n")
         shutil.rmtree(self.root / "rt")  # a web page links no native archive
-        code, data = self.run_cli("--mode", "web", "--update")
+        code, data = self.run_cli("--mode", "web-legacy", "--update")
         self.assertEqual(code, 0)
-        self.assertEqual(data["mode"], "web")
+        self.assertEqual(data["mode"], "web-legacy")
         self.assertEqual(self.statuses(data), {"test_pass": "pass", "test_mismatch": "parity_fail"})
         snapshots = self.root / "tests/parity/snapshots"
-        tests = json.loads((snapshots / "linux-web/test-files.json").read_text())["tests"]
+        tests = json.loads((snapshots / "linux-web-legacy/test-files.json").read_text())["tests"]
         self.assertEqual(list(tests), ["test_mismatch"])
         self.assertFalse((snapshots / "linux-fast").exists())
-        self.assertEqual(self.run_cli("--mode", "web")[0], 0)
+        self.assertEqual(self.run_cli("--mode", "web-legacy")[0], 0)
 
     def test_accept_takes_a_web_report(self):
         report = self.root / "web.json"
-        report.write_text(json.dumps({"platform": "linux", "mode": "web",
+        report.write_text(json.dumps({"platform": "linux", "mode": "web-legacy",
                                       "results": [{"id": "test_a", "status": "parity_fail"}]}))
         write(self.root / "tests/fixtures/programs/test_a.ts")
         with mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             self.assertEqual(parity.main(["accept", str(report)], root=self.root), 0)
-        snap = self.root / "tests/parity/snapshots/linux-web/test-files.json"
+        snap = self.root / "tests/parity/snapshots/linux-web-legacy/test-files.json"
         self.assertEqual(json.loads(snap.read_text())["tests"]["test_a"]["status"], "parity_fail")
 
 
@@ -737,7 +737,7 @@ class Lanes(unittest.TestCase):
         # The ahead rule follows the auto-optimize rule a compile uses.
         forced = sorted(parity.FORCE_NO_AUTO)[0]
         self.assertTrue(parity.compiles_ahead(forced, 'import http from "node:http";', "fast"))
-        self.assertTrue(parity.compiles_ahead("test_gap_x", zlib, "web-runtime"))
+        self.assertTrue(parity.compiles_ahead("test_gap_x", zlib, "web"))
 
 
 class SerialLane(Repo):

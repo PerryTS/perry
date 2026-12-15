@@ -200,7 +200,7 @@ by the automated suites:
 | **tvOS Simulator** | `perry compile --target tvos-simulator ...`, launch in Simulator | No (Xcode required) |
 | **watchOS Simulator** | `perry compile --target watchos-simulator ...` — requires `rustup toolchain install nightly` + `cargo +nightly -Zbuild-std` | No (Xcode + nightly required) |
 | **Android** | `perry compile --target android examples/widget_demo.ts`; install APK on emulator | No (NDK required) |
-| **Web / WASM** | `perry compile --target web examples/wasm_ui_demo.ts`, open `out.html` in a browser | No |
+| **Web / WASM** | `perry compile --target web docs/examples/ui/counter.ts -o demo/`, serve `demo/` and open it in a browser | No |
 | **Home-screen widgets** | `perry compile --target widgetkit ... && perry publish ios` | No |
 
 Record the manual results in the release issue. These checks supplement CI;

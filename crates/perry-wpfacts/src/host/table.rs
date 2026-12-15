@@ -212,6 +212,11 @@ impl HostTable {
         }
     }
 
+    /// Every host declaration (R-HELD (i): the held keys they name).
+    pub(crate) fn entries(&self) -> &[RealmEntry] {
+        &self.entries
+    }
+
     /// The host declaration `name`, or the extended `%Global%`.
     pub(crate) fn entry(&'static self, name: &str) -> Option<&'static RealmEntry> {
         if name == "%Global%" {

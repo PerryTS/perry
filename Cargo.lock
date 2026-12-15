@@ -5380,7 +5380,6 @@ name = "perry-ext-net"
 version = "0.5.1663"
 dependencies = [
  "libc",
- "perry-base64",
  "perry-ffi",
  "perry-runtime",
  "rustls",
@@ -5680,6 +5679,7 @@ dependencies = [
  "perry-http-server",
  "perry-runtime",
  "perry-stdlib",
+ "perry-ui",
 ]
 
 [[package]]

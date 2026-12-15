@@ -374,8 +374,25 @@ static COLOUR_SLOTS: [std::cell::Cell<u32>; 127] = [const { std::cell::Cell::new
 #[thread_local]
 static COLOUR_BY_HASH: [std::cell::Cell<u8>; 256] = [const { std::cell::Cell::new(0) }; 256];
 
+/// R-ROW-COLOUR-FINAL: does this agent hold the driver's colouring? 0: no
+/// (it computed its colouring, or a reset cleared its copy); 1: it adopted
+/// the program's image at its seed and has not reset since; 2: the same, and
+/// the image asks birth to check it. Per agent, beside the copy it describes:
+/// the program's image is the same in every agent, the copy is not.
+#[thread_local]
+static DRIVER_COLOURED: std::cell::Cell<u8> = std::cell::Cell::new(0);
+
+/// This agent's colouring is the driver's from now on (`check`: verify
+/// mode): [`seed_colours`] after [`adopt_colours`].
+pub(crate) fn adopted_driver_colouring(check: bool) {
+    DRIVER_COLOURED.set(1 + check as u8);
+}
+
 #[cfg(feature = "external-gc")]
 pub(crate) fn reset_native_atom_colours() {
+    // The copy is gone: rows born from here on keep only the bits their keys
+    // hold ([`born_row_colours`]), as the mint gives none.
+    DRIVER_COLOURED.set(0);
     for entry in &COLOUR_ATOMS {
         entry.set(0);
     }
@@ -403,11 +420,15 @@ pub(crate) fn seed_colours() {
     match crate::string::program_colour_image() {
         Some((image, check)) => {
             adopt_colours(image);
+            adopted_driver_colouring(check);
             if check {
                 verify_colours_against_computed();
             }
         }
-        None => seed_colours_from(&crate::object::layout_desc::coloured_atoms()),
+        None => {
+            DRIVER_COLOURED.set(0);
+            seed_colours_from(&crate::object::layout_desc::coloured_atoms());
+        }
     }
 }
 
@@ -656,6 +677,125 @@ pub(crate) unsafe fn agent_list_colours(
         }
     }
     held
+}
+
+/// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): does THIS agent hold the
+/// driver's colouring, and does the image ask birth to check it? `Some` only
+/// while the agent's colour tables are the copy it adopted at its seed
+/// ([`seed_colours`] runs before any row is born): the driver emitted every
+/// image row's colour masks by the per-key rule ([`agent_key_colour`]) over
+/// those atoms. `None`: the agent computed its colouring (a staticlib, a link
+/// whose runtime archive the driver did not read, a unit test) or an
+/// external-gc reset cleared the copy ([`reset_native_atom_colours`]).
+pub(crate) fn driver_colouring() -> Option<bool> {
+    #[cfg(test)]
+    if let Some(forced) = DRIVER_COLOURING_FOR_TEST.with(std::cell::Cell::get) {
+        return forced;
+    }
+    match DRIVER_COLOURED.get() {
+        0 => None,
+        coloured => Some(coloured == 2),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static DRIVER_COLOURING_FOR_TEST: std::cell::Cell<Option<Option<bool>>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Run `f` as an agent whose colouring the driver decided (`Some(check)`)
+/// or computed (`None`).
+#[cfg(test)]
+pub(crate) fn with_driver_colouring_for_test<R>(
+    colouring: Option<bool>,
+    f: impl FnOnce() -> R,
+) -> R {
+    DRIVER_COLOURING_FOR_TEST.with(|c| c.set(Some(colouring)));
+    let out = f();
+    DRIVER_COLOURING_FOR_TEST.with(|c| c.set(None));
+    out
+}
+
+/// Rows whose colour masks verify mode compared, for its one report line.
+#[thread_local]
+static ROW_COLOURS_VERIFIED: std::cell::Cell<u32> = std::cell::Cell::new(0);
+
+/// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): the colour masks `[read, store]`
+/// a record born from an image row keeps, for its key list `list` of `count`
+/// keys (`storage_slots`: the keys keep their own storage slots, a band
+/// descriptor row's list; else position `s` is slot `s`). Under the driver's
+/// colouring the row's masks are final and taken as they are: no key is
+/// looked at ([`verify_row_colours`] checks them in verify mode). Otherwise a
+/// bit stays only for a key the list holds as the bit's agent atom at its
+/// colour slot ([`agent_row_colours`], [`agent_list_colours`]).
+///
+/// # Safety
+/// `list` is a live key list of at least `count` words.
+#[inline]
+pub(crate) unsafe fn born_row_colours(
+    list: *const crate::array::ArrayHeader,
+    count: u32,
+    storage_slots: bool,
+    masks: [[u64; 2]; 2],
+) -> [[u64; 2]; 2] {
+    if driver_colouring().is_some() {
+        return masks;
+    }
+    let held = if storage_slots {
+        agent_list_colours(list, count)
+    } else {
+        agent_row_colours(list, count)
+    };
+    masks.map(|m| [m[0] & held[0], m[1] & held[1]])
+}
+
+/// R-ROW-COLOUR-FINAL verify mode: a record `rec` born from an image row
+/// under the driver's colouring must carry the masks its mint computes
+/// ([`mint_colour_masks`], the per-key rule over this agent's atoms); birth
+/// stops on any difference. Nothing without verify mode.
+///
+/// # Safety
+/// `rec` is a born record whose key list is live.
+#[inline]
+pub(crate) unsafe fn verify_row_colours(rec: &ShapeRecord) {
+    if driver_colouring() == Some(true) {
+        verify_row_colours_cold(rec);
+    }
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn verify_row_colours_cold(rec: &ShapeRecord) {
+    if let Some(what) = row_colours_differ(rec) {
+        crate::object::canonical_keys::broken_seed_image(&format!(
+            "a row's colour masks differ from the agent's colouring: {what}"
+        ));
+    }
+    ROW_COLOURS_VERIFIED.set(ROW_COLOURS_VERIFIED.get() + 1);
+}
+
+/// Do `rec`'s colour masks differ from the ones its mint computes? The
+/// difference, or `None`.
+///
+/// # Safety
+/// `rec` is a born record whose key list is live.
+pub(crate) unsafe fn row_colours_differ(rec: &ShapeRecord) -> Option<String> {
+    let mut minted = *rec;
+    mint_colour_masks(&mut minted);
+    let row = (rec.colour_mask, rec.colour_store_mask);
+    let computed = (minted.colour_mask, minted.colour_store_mask);
+    (row != computed).then(|| format!("row {row:x?}, computed {computed:x?}"))
+}
+
+/// Verify mode's report, once this agent's image rows are born: how many
+/// rows [`born_row_colours`] compared.
+#[cold]
+pub(crate) fn report_row_colours_verified() {
+    let rows = ROW_COLOURS_VERIFIED.get();
+    if rows != 0 {
+        eprintln!("perry-seed-image: row colours verified ({rows} rows)");
+    }
 }
 
 /// Set record `rec`'s colour masks at its mint (slab insert): the record is

@@ -141,7 +141,8 @@ pub use arithmetic::{
 pub use console::{
     js_console_assert, js_console_assert_spread, js_console_clear, js_console_context,
     js_console_count, js_console_count_reset, js_console_count_reset_value, js_console_count_value,
-    js_console_create_task, js_console_dir_with_options, js_console_error_dynamic,
+    js_console_create_task, js_console_debug_spread, js_console_dir_with_options,
+    js_console_dirxml_spread, js_console_error_dynamic, js_console_info_spread,
     js_console_error_i32, js_console_error_number, js_console_error_spread, js_console_group,
     js_console_group_begin, js_console_group_end, js_console_log, js_console_log_as_closure,
     js_console_log_dynamic, js_console_log_i32, js_console_log_i64, js_console_log_number,

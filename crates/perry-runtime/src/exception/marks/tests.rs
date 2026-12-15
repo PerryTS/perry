@@ -433,6 +433,16 @@ pub(super) fn assert_wasm_depth_restore(name: &str, depth: fn() -> usize, push: 
 
 #[test]
 #[cfg(not(windows))]
+fn wasm_checkpoint_restores_the_ui_owner_stack() {
+    assert_wasm_depth_restore(
+        "ui_owner",
+        crate::ui_text_registry::ui_owners_depth,
+        |_, _| crate::ui_text_registry::js_ui_owner_push(1),
+    );
+}
+
+#[test]
+#[cfg(not(windows))]
 fn wasm_checkpoint_restores_new_target_and_shadow_without_an_own_frame() {
     use crate::exception::wasm::{js_wasm_eh_checkpoint_save, js_wasm_eh_pad_enter};
     use crate::gc::{js_shadow_frame_push, shadow_stack_depth};

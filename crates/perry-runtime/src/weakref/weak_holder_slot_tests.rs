@@ -201,3 +201,31 @@ fn weak_holders_inherit_from_their_realm_prototype() {
         assert_eq!(text, format!("[object {name}]"));
     }
 }
+
+/// WEAKIMG1: the standalone collector holds an image cell weakly exactly as
+/// any object: admitted, and a full collection neither clears the WeakRef
+/// nor drops the WeakMap / WeakSet entry.
+#[test]
+fn image_cell_weak_target_survives_a_standalone_full_collection() {
+    let _lock = crate::gc::global_side_table_test_lock();
+    let _ = crate::state::state();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let image = crate::value::addr_class::realm::weak_target_fixture();
+    assert!(is_valid_weak_target(image));
+    let wr = scope.root_raw_mut_ptr(js_weakref_new(image));
+    let map = scope.root_raw_mut_ptr(js_weakmap_new());
+    let set = scope.root_raw_mut_ptr(js_weakset_new());
+    let boxed = |h: &crate::gc::RuntimeHandle<'_>| {
+        js_nanbox_pointer(h.get_raw_mut_ptr::<ObjectHeader>() as i64)
+    };
+    js_weakmap_set(boxed(&map), image, 5.0);
+    js_weakset_add(boxed(&set), image);
+    crate::gc::js_gc_collect();
+    crate::gc::js_gc_collect();
+    assert_eq!(js_weakref_deref(boxed(&wr)).to_bits(), image.to_bits());
+    assert_eq!(js_weakmap_get(boxed(&map), image), 5.0);
+    assert_eq!(
+        js_weakset_has(boxed(&set), image).to_bits(),
+        crate::value::TAG_TRUE
+    );
+}

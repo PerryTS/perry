@@ -504,6 +504,84 @@ pub(crate) unsafe fn try_read_tracked_gc_header(
     tracked_gc_header_admitting(addr, crate::gc::gc_type_is_known)
 }
 
+/// The tracked-header probe's answer for a collector-time caller that must
+/// not read a refused address as an absent one.
+pub(crate) enum TrackedProbe {
+    /// A tracked cell (or an image cell) of a known type.
+    Live(std::ptr::NonNull<GcHeader>),
+    /// Proven: no tracked cell of a known type is at the address.
+    Dead,
+    /// The host's final-liveness query is installed and does not attribute
+    /// the address: no header read is authorized and nothing is proven.
+    /// A prune keeps what it names.
+    #[cfg_attr(not(feature = "external-gc"), allow(dead_code))]
+    Unknown,
+}
+
+#[cfg(all(test, feature = "external-gc"))]
+thread_local! {
+    /// Sabotage switch: answer Unknown as Dead (the pre-HOSTPROBE1 reading).
+    pub(crate) static UNKNOWN_READS_DEAD_SABOTAGE: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(test, feature = "external-gc"))]
+thread_local! {
+    /// Test hosts that decline a mortal, host-owned list on purpose set this;
+    /// the assertion below is otherwise live in every debug test.
+    pub(crate) static UNKNOWN_MORTAL_ALLOWED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// HOSTPROBE1: a prune that keeps an entry on [`TrackedProbe::Unknown`] relies
+/// on the host declining only immortal addresses: an image cell (realm or
+/// program section) or a permanent symbol cell (the leaked symbol space). A
+/// host that declined a mortal address would leave a trie node or memo naming
+/// freed memory. Range tests only, no load; compiled out of release builds.
+#[inline]
+pub(crate) fn debug_assert_unknown_is_immortal(addr: usize) {
+    #[cfg(debug_assertions)]
+    {
+        #[cfg(all(test, feature = "external-gc"))]
+        if UNKNOWN_MORTAL_ALLOWED.with(std::cell::Cell::get) {
+            return;
+        }
+        debug_assert!(
+            crate::gc::image_cells::is_image_cell(addr)
+                || crate::symbol::is_permanent_symbol_space(addr),
+            "host declined a mortal address (neither an image cell nor a permanent symbol): {addr:#x}"
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = addr;
+}
+
+/// [`try_read_tracked_gc_header`] with the refusal kept apart from absence.
+/// Only the host post-trace installs a liveness query, so only a collector-time
+/// caller (a dead-owner prune) can see [`TrackedProbe::Unknown`]; mutator code
+/// keeps the two-way probe.
+///
+/// # Safety
+/// As [`try_read_tracked_gc_header`].
+#[cold]
+pub(crate) unsafe fn probe_tracked_gc_header(addr: usize) -> TrackedProbe {
+    #[cfg(feature = "external-gc")]
+    if matches!(
+        crate::gc::host_classify(addr),
+        Some(crate::gc::HostClass::Unattributed)
+    ) {
+        #[cfg(test)]
+        if UNKNOWN_READS_DEAD_SABOTAGE.with(std::cell::Cell::get) {
+            return TrackedProbe::Dead;
+        }
+        return TrackedProbe::Unknown;
+    }
+    match try_read_tracked_gc_header(addr) {
+        Some(header) => TrackedProbe::Live(header),
+        None => TrackedProbe::Dead,
+    }
+}
+
 /// [`try_read_tracked_gc_header`] for a caller that only accepts one type id:
 /// the type admission is `obj_type == kind` instead of the generic known-type
 /// test, with the same allocator proof and size/arena checks. `kind` must be a

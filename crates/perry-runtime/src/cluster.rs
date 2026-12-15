@@ -609,6 +609,15 @@ pub extern "C" fn js_cluster_setup_primary(settings: f64) -> f64 {
     TAG_UNDEFINED_F64
 }
 
+// R-HELD: the runtime calls the cluster listeners for this worker later,
+// from the event loop (`cluster_internal_message`, the deferred `fork` and
+// `setup` events: `fork`, `setup`, `online`, `listening`, `message`,
+// `disconnect`, `exit`), with the cluster as `this` and the worker and the
+// address, code or message as arguments. It does not go through a program
+// `emit`, so the call is the intrinsic one. The env values and the settings
+// are coerced to strings by code the declaration does not spell out (the
+// settings come from setupPrimary, whose argument escapes).
+crate::realm_decl! { "node:cluster.fork", effects = { escapes(arg(0)); calls(native("node:events.EventEmitter.prototype.emit"), this = namespace("node:cluster.default"), args = [prim(str), unknown, unknown, unknown], throws = host); returns(unknown) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_cluster_fork(env: f64) -> f64 {
     ensure_cluster_runtime();

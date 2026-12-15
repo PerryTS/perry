@@ -17,12 +17,16 @@ mod keyed;
 pub mod owner;
 mod persist;
 mod update;
-pub use keyed::{for_each_keyed_init, foreach_keyed_handler};
+pub use keyed::{
+    for_each_keyed_init, foreach_keyed_handler, forget_host, has_host, register_state_ops, StateOps,
+};
 pub use update::{
     for_each_init, foreach_render_handler, has_deferred_rebuilds, replay_deferred_rebuilds,
     state_set,
 };
 
+#[cfg(test)]
+mod gc_roots_tests;
 #[cfg(test)]
 mod tests;
 

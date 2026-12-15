@@ -118,7 +118,7 @@ fn has_export_star_require_call(source: &str) -> bool {
 /// the follow-on.
 pub fn extract_require_aliases_with_ranges(source: &str) -> Vec<(String, String, (usize, usize))> {
     let re = perry_perex::tooling::Regex::new(
-        r#"(?m)^\s*(?:var|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:;|$)"#,
+        r#"(?m)^[^\S\n]*(?:var|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*(?:;|$)"#,
     )
     .unwrap();
     let bytes = source.as_bytes();

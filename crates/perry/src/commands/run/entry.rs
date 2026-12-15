@@ -77,13 +77,25 @@ fn read_perry_toml_entry(project_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+/// An old spelling of `web`: say so once on stderr, then compile for `web`.
+fn typed_web_name(typed: &str) -> String {
+    let resolved = web_target::resolve(typed).expect("a browser-target name");
+    if let Some(warning) = resolved.warning {
+        eprintln!("{warning}");
+    }
+    resolved.name.to_string()
+}
+
 /// Resolve the compilation target and optional device UDID
 pub fn resolve_target(
     platform: Option<Platform>,
     args: &RunArgs,
 ) -> Result<(Option<String>, Option<String>)> {
     match platform {
-        Some(Platform::Web) => Ok((Some("web".to_string()), None)),
+        Some(Platform::Web) => Ok((Some(web_target::WEB.to_string()), None)),
+        Some(Platform::WebRuntime) => Ok((Some(typed_web_name("web-runtime")), None)),
+        Some(Platform::Wasm) => Ok((Some(typed_web_name("wasm")), None)),
+        Some(Platform::WebLegacy) => Ok((Some(web_target::WEB_LEGACY.to_string()), None)),
         Some(Platform::Android) => {
             let devices = detect_android_devices()?;
             if devices.is_empty() {

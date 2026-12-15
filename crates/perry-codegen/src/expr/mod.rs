@@ -313,6 +313,8 @@ mod index_append_layout_note_tests;
 #[cfg(test)]
 mod index_set_add_tests;
 #[cfg(test)]
+mod index_set_boxed_tests;
+#[cfg(test)]
 mod index_set_barrier_tests;
 #[cfg(test)]
 mod instanceof_imported_rhs_tests;
@@ -1436,6 +1438,8 @@ pub(crate) struct FnCtx<'a> {
     /// the poll contract's tolerance. Holds the counter's i32 slot; set and
     /// cleared by the packed fast-clone lowering.
     pub poll_stride_counter_slot: Option<String>,
+    /// R-POLL-AT-CALL: where a fired latch poll branches (set around the latch poll).
+    pub poll_reenter: Option<String>,
     /// Depth of R-LOOP-NOPOLL-CLONE fast copies being lowered
     /// (`stmt/loops/nopoll_clone.rs`): no loop poll inside one; its emitted
     /// call blocks are cut afterwards.

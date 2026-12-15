@@ -92,11 +92,94 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
   const children = element => Array.from(element.children).filter(
     child => child.tagName !== "LEGEND" && child.tagName !== "SUMMARY");
 
+  const isTitle = child => child.tagName === "LEGEND" || child.tagName === "SUMMARY";
+
+  // The widget of `stack` at `index` among its widgets without `element`, or null past the end. A
+  // title is always first, so the widgets count is known without a scan, and the walk starts from
+  // the nearer end: appending and prepending cost O(1), not a pass over every child.
+  function widgetAt(stack, element, index) {
+    let titles = 0;
+    for (let c = stack.firstElementChild; c && isTitle(c); c = c.nextElementSibling) titles++;
+    const total = stack.childElementCount - titles - (element.parentNode === stack ? 1 : 0);
+    index = Math.max(0, index);
+    if (index >= total) return null;
+    const skip = c => c === element || isTitle(c);
+    if (index < total / 2) {
+      let c = stack.firstElementChild;
+      for (let seen = -1; c; c = c.nextElementSibling) if (!skip(c) && ++seen === index) return c;
+      return null;
+    }
+    let c = stack.lastElementChild;
+    for (let seen = total - 1; c; c = c.previousElementSibling) if (!skip(c) && seen-- === index) return c;
+    return null;
+  }
+
   // What appending to `parent` also does: stack sizing, and one grid cell in a ZStack.
   function adopt(parent, child) {
     uiStackItem(parent, child);
     // Not a stylesheet: a Content-Security-Policy can refuse one.
     if (parent.dataset.perryZstack !== undefined) child.style.setProperty("grid-area", "1 / 1");
+  }
+
+  // WebKit reveals the selection of a reinserted input after a delay no frame count bounds, more
+  // than once, and fires no scroll event on an input to tell. Watches the offset each frame and
+  // puts the kept one back when a reveal moves it. Ends at the first user input, at the next
+  // move of the element, or after 500 ms, so a program that scrolls the input itself is fought
+  // for that long at most.
+  const scrollGuards = new WeakMap();
+  function keepScroll(element, focused, kept, scroll) {
+    const inputs = ["pointerdown", "wheel", "touchstart", "keydown"];
+    const until = performance.now() + 500;
+    let frame = 0;
+    const end = () => {
+      cancelAnimationFrame(frame);
+      for (const type of inputs) window.removeEventListener(type, end, true);
+      scrollGuards.delete(element);
+    };
+    const watch = () => {
+      if (performance.now() >= until) return end();
+      if (focused.scrollLeft !== kept.left || focused.scrollTop !== kept.top) scroll();
+      frame = requestAnimationFrame(watch);
+    };
+    for (const type of inputs) window.addEventListener(type, end, true);
+    scrollGuards.set(element, end);
+    frame = requestAnimationFrame(watch);
+  }
+
+  // Moves `element` before `before` in `stack`, keeping focus, selection and scroll of what it
+  // holds. `moveBefore` leaves them alone; without it a reinsert drops focus, so it is put back
+  // while the page's own focus and blur handlers are kept from seeing the round trip.
+  function moveKeepingFocus(stack, element, before) {
+    scrollGuards.get(element)?.();
+    if (stack.moveBefore) {
+      try { stack.moveBefore(element, before); return; } catch {}
+    }
+    const focused = element.contains(document.activeElement) ? document.activeElement : null;
+    const kept = focused && {
+      start: focused.selectionStart, end: focused.selectionEnd, direction: focused.selectionDirection,
+      left: focused.scrollLeft, top: focused.scrollTop,
+    };
+    const quiet = event => { if (element.contains(event.target)) event.stopImmediatePropagation(); };
+    const events = ["focus", "blur", "focusin", "focusout"];
+    for (const type of events) window.addEventListener(type, quiet, true);
+    try {
+      stack.insertBefore(element, before);
+      if (focused) {
+        focused.focus({ preventScroll: true });
+        if (kept.start !== null) {
+          try { focused.setSelectionRange(kept.start, kept.end, kept.direction); } catch {}
+        }
+        const scroll = () => {
+          void focused.scrollWidth; // lay out first, or the offset clamps to 0
+          focused.scrollLeft = kept.left;
+          focused.scrollTop = kept.top;
+        };
+        scroll();
+        keepScroll(element, focused, kept, scroll);
+      }
+    } finally {
+      for (const type of events) window.removeEventListener(type, quiet, true);
+    }
   }
 
   function addChild(parent, child) {
@@ -602,7 +685,10 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     perry_dom_insert(parent, child, index) {
       const stack = uiGet(parent), element = uiGet(child);
       if (!stack || !element) return;
-      stack.insertBefore(element, children(stack)[Math.max(0, index)] ?? null);
+      // An attached child moves; `index` then counts the children without it.
+      const before = widgetAt(stack, element, index);
+      if (element.parentNode === stack) moveKeepingFocus(stack, element, before);
+      else stack.insertBefore(element, before);
       adopt(stack, element);
     },
     perry_dom_remove(parent, child) {

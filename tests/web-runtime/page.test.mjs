@@ -218,3 +218,19 @@ describe("perry/system", () => {
         });
     });
 });
+
+describe("a browser without JSPI", () => {
+    const root = workspace();
+    const dir = compile(root, program("run-page.ts"));
+
+    eachEngine(({ open }) => {
+        test("names the minimum versions in plain words", async t => {
+            const { page } = await open(t, dir, {
+                init: () => { delete WebAssembly.Suspending; delete WebAssembly.promising; },
+            });
+            assert.equal(await exited(page), "1");
+            const shown = await page.locator("#output").textContent();
+            assert.match(shown, /Chrome or Edge 137 or later, Firefox 153 or later, or Safari 27 or later/);
+        });
+    });
+});

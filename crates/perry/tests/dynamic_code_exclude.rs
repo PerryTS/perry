@@ -43,7 +43,7 @@ fn tool_available(name: &str, var: &str) -> bool {
             .is_ok_and(|out| out.status.success())
 }
 
-/// Compile `PROGRAM` for wasip1 with the given package.json and run it.
+/// Compile `PROGRAM` for WASI preview 1 with the given package.json and run it.
 fn run_with(package_json: &str) -> Option<String> {
     let runtime = runtime_dir()?;
     let sdk_ready = std::env::var_os("WASI_SDK_PATH")
@@ -64,7 +64,9 @@ fn run_with(package_json: &str) -> Option<String> {
             "compile",
             "main.ts",
             "--target",
-            "wasip1",
+            "wasi",
+            "--wasi-preview",
+            "1",
             "--no-cache",
             "-o",
         ])
@@ -125,7 +127,9 @@ fn an_unknown_or_required_group_fails_the_compile_with_the_valid_names() {
                 "compile",
                 "main.ts",
                 "--target",
-                "wasip1",
+                "wasi",
+                "--wasi-preview",
+                "1",
                 "--no-link",
                 "--no-cache",
                 "-o",

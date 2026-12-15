@@ -1,0 +1,1 @@
+A web-runtime program that links perry-ui (a keyed ForEach) no longer extracts perry-stdlib and the ext crates: perry-ui registers its GC scanner without the perry-ffi member that names perry-stdlib, and the web size budget gains a keyed fixture.

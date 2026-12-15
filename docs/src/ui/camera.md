@@ -9,14 +9,14 @@ sampling capabilities.
 
 > **Platform support:** real capture is implemented on **iOS**
 > (AVCaptureSession) and **Android** (Camera2). On **macOS**, **Linux**
-> (GTK4), **Windows**, and the **Web** target the runtime exports no-op
+> (GTK4), **Windows**, and `--target web-legacy` the runtime exports no-op
 > stubs so cross-platform code compiles and links cleanly — `CameraView()`
 > returns handle 0 and `cameraSampleColor` returns `-1`. Wiring real
 > capture on those platforms (AVFoundation on macOS, GStreamer/V4L2 on
 > Linux, Media Foundation on Windows, `getUserMedia` on Web) is tracked as
 > a follow-up.
 >
-> **`--target web-runtime`** captures with `getUserMedia`, preferring the
+> **`--target web`** captures with `getUserMedia`, preferring the
 > rear camera. `cameraStart` makes the browser ask for permission, and the
 > page must be served over HTTPS or from localhost. `cameraSampleColor`
 > returns `-1` until a frame arrives, or if access is refused.

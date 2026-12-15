@@ -379,6 +379,11 @@ pub extern "C" fn js_console_log_i64(value: i64) {
     println!("{}", value);
 }
 
+// R-HELD F1: it publishes its argument array to the `console.log`
+// diagnostics channel before formatting (node's console integration): the
+// subscribers get that array and may change what it holds. Node makes and
+// publishes it only when the channel has a subscriber (`hasSubscribers`).
+crate::realm_decl! { "console.log", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_log_spread(arr_ptr: *const crate::array::ArrayHeader) {
     if arr_ptr.is_null() {
@@ -390,6 +395,11 @@ pub extern "C" fn js_console_log_spread(arr_ptr: *const crate::array::ArrayHeade
     print_console_formatted(arr_ptr, false);
 }
 
+// R-HELD F1: it publishes its argument array to the `console.info`
+// diagnostics channel before formatting (node's console integration): the
+// subscribers get that array and may change what it holds. Node makes and
+// publishes it only when the channel has a subscriber (`hasSubscribers`).
+crate::realm_decl! { "console.info", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_info_spread(arr_ptr: *const crate::array::ArrayHeader) {
     if arr_ptr.is_null() {
@@ -401,6 +411,11 @@ pub extern "C" fn js_console_info_spread(arr_ptr: *const crate::array::ArrayHead
     print_console_formatted(arr_ptr, false);
 }
 
+// R-HELD F1: it publishes its argument array to the `console.debug`
+// diagnostics channel before formatting (node's console integration): the
+// subscribers get that array and may change what it holds. Node makes and
+// publishes it only when the channel has a subscriber (`hasSubscribers`).
+crate::realm_decl! { "console.debug", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_debug_spread(arr_ptr: *const crate::array::ArrayHeader) {
     if arr_ptr.is_null() {
@@ -412,6 +427,11 @@ pub extern "C" fn js_console_debug_spread(arr_ptr: *const crate::array::ArrayHea
     print_console_formatted(arr_ptr, false);
 }
 
+// R-HELD F1: it publishes its argument array to the `console.error`
+// diagnostics channel before formatting (node's console integration): the
+// subscribers get that array and may change what it holds. Node makes and
+// publishes it only when the channel has a subscriber (`hasSubscribers`).
+crate::realm_decl! { "console.error", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 /// Print multiple values to stderr (console.error with spread support)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_error_spread(arr_ptr: *const crate::array::ArrayHeader) {
@@ -424,6 +444,11 @@ pub extern "C" fn js_console_error_spread(arr_ptr: *const crate::array::ArrayHea
     print_console_formatted(arr_ptr, true);
 }
 
+// R-HELD F1: it publishes its argument array to the `console.warn`
+// diagnostics channel before formatting (node's console integration): the
+// subscribers get that array and may change what it holds. Node makes and
+// publishes it only when the channel has a subscriber (`hasSubscribers`).
+crate::realm_decl! { "console.warn", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
 /// Print multiple values to stderr (console.warn with spread support)
 #[unsafe(no_mangle)]
 pub extern "C" fn js_console_warn_spread(arr_ptr: *const crate::array::ArrayHeader) {
@@ -434,6 +459,16 @@ pub extern "C" fn js_console_warn_spread(arr_ptr: *const crate::array::ArrayHead
     }
     crate::node_submodules::diagnostics_channel_publish_console("warn", arr_ptr);
     print_console_formatted(arr_ptr, true);
+}
+
+// R-HELD F1: it publishes its argument array to the `console.log`
+// diagnostics channel before formatting (node's console integration): the
+// subscribers get that array and may change what it holds. Node makes and
+// publishes it only when the channel has a subscriber (`hasSubscribers`).
+crate::realm_decl! { "console.dirxml", effects = { util_format(rest(0)); bind(pool("node:diagnostics_channel:subscribers")); when(local(0), callable, { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [fresh(Array.prototype, elems = [rest(0)]), prim(str)]) }); returns(prim(undefined)) } }
+/// `console.dirxml(...data)`: node's `this.log(...data)`.
+pub fn js_console_dirxml_spread(arr_ptr: *const crate::array::ArrayHeader) {
+    js_console_log_spread(arr_ptr)
 }
 
 fn print_console_formatted(arr_ptr: *const crate::array::ArrayHeader, stderr: bool) {

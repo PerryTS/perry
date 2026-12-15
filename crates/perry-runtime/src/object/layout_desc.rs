@@ -692,7 +692,7 @@ pub(crate) use registration::register_static_layouts_in;
 pub(crate) use registration::verify_skipped_walk;
 #[cfg(test)]
 pub(crate) use registration::walk_leaves_row;
-#[cfg(any(test, debug_assertions))]
+#[cfg(test)]
 pub(crate) use registration::STARTUP_WALK_ROWS;
 
 /// Allocate an object of a registered layout: the header, `slot_count`

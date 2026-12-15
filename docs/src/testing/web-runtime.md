@@ -1,4 +1,4 @@
-# Testing the web-runtime target
+# Testing the web target
 
 Use the Node version in `.node-version` and the repository's locked npm
 dependencies. Set `PERRY_BIN` to the absolute path of the compiler and
@@ -12,16 +12,16 @@ reports=$(mktemp -d)
 python3 -B scripts/parity.py run \
   language/math/test_gap_math_args_extra.ts \
   language/math/test_gap_math_args_missing.ts \
-  --mode web-runtime --jobs 2 --report "$reports/web-runtime.json"
+  --mode web --jobs 2 --report "$reports/web.json"
 ```
 
 Each case compiles into its own temporary directory. Node runs the generated
 `perry-host.js` and its Wasm module. The runner compares normalized, merged
 stdout and stderr and the exit status against the usual Node oracle or
-explicit expectations. Legacy `--mode web` still uses the HTML host.
+explicit expectations. `--mode web-legacy` uses the previous HTML host.
 
 The runner grants each program the repository and `/tmp` through
-`PERRY_WEB_PREOPEN` (see [the filesystem rules](../platforms/wasm.md#filesystem-on---target-web-runtime)),
+`PERRY_WEB_PREOPEN` (see [the filesystem rules](../platforms/wasm.md#filesystem-on---target-web)),
 so fixtures and temporary files are real. The host's confinement rules have their
 own tests, which also run as a `perry` unit test:
 
@@ -29,15 +29,15 @@ own tests, which also run as a `perry` unit test:
 node --test crates/perry/src/commands/compile/run_pipeline/wasi-fs.test.mjs
 ```
 
-The runner reads `tests/parity/snapshots/<platform>-web-runtime/<subject>.json`.
+The runner reads `tests/parity/snapshots/<platform>-web/<subject>.json`.
 A missing snapshot means no known failures, not a skipped check. Exit 0 means
 the selection matches its snapshots, 1 means divergence, and 2 means a harness
 error. Keep reports outside the snapshot tree. Do not use `--update` or
 `accept` to make an exploratory run green.
 
-### Accepted differences from `--mode web`
+### Accepted differences from `--mode web-legacy`
 
-These cases pass on the legacy `--target web` backend and not on web-runtime.
+These cases pass on the legacy `--target web-legacy` backend and not on `--target web`.
 
 | Case | Reason |
 | --- | --- |
@@ -51,7 +51,7 @@ These cases pass on the legacy `--target web` backend and not on web-runtime.
 ## Browser suite
 
 `tests/web-runtime/*.test.mjs` compiles small programs and documentation examples
-with `--target web-runtime`, serves each bundle from `127.0.0.1` and drives it in
+with `--target web`, serves each bundle from `127.0.0.1` and drives it in
 Chromium and WebKit with `playwright-core`. A program's output is read from
 devtools (`page.printed()`), not from the page. It runs under `node --test`, with the
 environment above and `wasmtime` on `PATH` (or `WASMTIME`).
@@ -70,6 +70,7 @@ fetch nothing but its own bundle.
 | File | What it covers |
 | --- | --- |
 | `bundle.test.mjs` | emitted files, the `--brotli` copies, recompile, Node and Wasmtime hosts, event loop handoff, timers and exit status |
+| `run.test.mjs` | `perry run web`: the served page in a browser, the server's methods, types and path rules, interrupt and cleanup |
 | `dom-seam.test.mjs` | the DOM imports with a hand-written guest; needs no compiler |
 | `page.test.mjs` | what the page provides: `fetch`, time zone and locale, devtools output, `localStorage`, `perry/system` |
 | `counter.test.mjs`, `layout.test.mjs`, `styles.test.mjs` | guest callbacks, stacks and spacers, computed styles of documented examples |
@@ -82,6 +83,13 @@ In CI the `web-runtime-browser` job runs the suite against the compiler and
 archive that `wasi-execution-p1` builds. It is part of `pr-gate`: when the plan
 selects it, a failed, cancelled or skipped run fails the gate, and so does a run
 in which no test executed.
+
+The `web-doc-examples` job compiles, without a browser, every `docs/examples`
+file whose `// targets:` banner lists `web` (`npm run test:web-doc-examples`),
+with the same compiler and archive. It is part of `pr-gate` too, and fails when
+no test in its report ran. An example that cannot link yet goes in `cannotLink` in
+`tests/web-doc-examples/web.test.mjs` with its reason; the test fails when a
+listed example starts to compile.
 
 For program parity in CI, provision the compiler, WASIP1 archive, linker and
 pinned Node environment before the job. Start with the two cases above; use
@@ -113,8 +121,8 @@ node --test tests/web-runtime/unicode.test.mjs   # installers and behavior, both
 
 ## Performance harness
 
-`scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web`
-and `--target web-runtime`, serves them from `127.0.0.1` and measures both in
+`scripts/web_runtime_perf.cjs` compiles the same UI programs with `--target web-legacy`
+and `--target web`, serves them from `127.0.0.1` and measures both in
 Chromium and WebKit. It needs the environment above, `python3` and
 `playwright-core` with both browsers. It reports numbers and has no thresholds;
 it is not part of CI.
@@ -136,7 +144,7 @@ p95 across runs; times are milliseconds.
 | `clickP50Ms`, `clickP95Ms` | 200 clicks, each from a fresh frame, to the label's DOM write |
 | `sliderBacklogMs`, `sliderCallbacks` | 200 `input` events in one task: time to the final value, and State writes seen |
 | `wasmMemoryBytes` | linear memory after the interactions |
-| `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `web-runtime` only |
+| `compileStartAtMs`, `compiledAtMs`, `instantiatedAtMs`, `appRunAtMs` | timestamps since navigation, `--target web` only |
 
 `bytes` sums raw, gzip and br over every emitted file, as
 `scripts/web_runtime_size.py` defines them. A browser without JSPI fails the run.
