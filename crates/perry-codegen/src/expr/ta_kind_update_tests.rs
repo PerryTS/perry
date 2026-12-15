@@ -147,14 +147,18 @@ fn a_declared_binding_or_field_update_takes_the_kind_arm_with_its_owner_test() {
     }
 }
 
-/// Uint8Clamped saturates instead of wrapping: `++` keeps 255, `--` keeps 0.
+/// Uint8Clamped saturates instead of wrapping: `++` keeps 255, `--` keeps 0
+/// (the exact sum clamped to [0, 255]).
 #[test]
 fn a_clamped_update_saturates() {
-    for (op, end) in [(BinaryOp::Add, "icmp eq i8 %"), (BinaryOp::Sub, "icmp eq i8 %")] {
+    for op in [BinaryOp::Add, BinaryOp::Sub] {
         let m = binding_module(Type::Any, op, false);
         let out = ir(&m, Some(8));
         let f = body(&out, "up");
-        assert!(f.contains(end) && f.contains("select i1"), "clamped {op:?}: no saturation:\n{f}");
+        assert!(
+            f.contains("icmp slt i64 %") && f.contains("icmp sgt i64 %") && f.contains("select i1"),
+            "clamped {op:?}: no saturation:\n{f}"
+        );
     }
 }
 
