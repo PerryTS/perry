@@ -1,0 +1,1 @@
+Keyed `ForEach(items, key, render)` compiles and runs on `--target web-runtime`, on the same reconcile the native backends use: a kept row keeps its DOM element (focus and input text survive a reorder), only new keys render, and the row's `item`/`index` bindings update without a re-render. A throw out of `render` no longer leaves the dead row as the current owner after the catch.
