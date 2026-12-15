@@ -43,6 +43,12 @@ pub(crate) fn expr_is_known_non_pointer_shadow_value(ctx: &FnCtx<'_>, expr: &Exp
         Expr::Undefined | Expr::Null | Expr::Bool(_) | Expr::Number(_) | Expr::Integer(_) => true,
         // A chunked literal argument: the birth's `undefined` fill.
         Expr::LiteralChunks(_) => true,
+        // A local carried in an i32 slot of a counted loop's integer copy
+        // holds an int32 there (the copy's entry test admits it, each step
+        // stays in range): its read and its `++`/`--` are Numbers.
+        Expr::LocalGet(id) | Expr::Update { id, .. } if ctx.i32_counter_slots.contains_key(id) => {
+            true
+        }
         Expr::PropertyGet {
             object, property, ..
         } if crate::type_analysis::scalar_replaced_field_is_number(ctx, object, property) => true,

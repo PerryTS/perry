@@ -311,6 +311,40 @@ pub(crate) fn try_lower_add(ctx: &mut FnCtx<'_>, left: &Expr, right: &Expr) -> R
     .map(Some)
 }
 
+/// `a - b`, `a * b`, `a / b` over element reads and Numbers: ToNumber
+/// consumers like `+` of two Numbers, so the same split. The hot arms are
+/// one `fsub` / `fmul` / `fdiv` with no tag test; a cold arm's exotic value
+/// (a string, an object, a BigInt) takes `helper` on the raw values, which
+/// runs the complete ToNumeric (a BigInt mix still throws).
+pub(crate) fn try_lower_arith(
+    ctx: &mut FnCtx<'_>,
+    op: BinaryOp,
+    helper: &'static str,
+    left: &Expr,
+    right: &Expr,
+) -> Result<Option<String>> {
+    if !matches!(op, BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div) {
+        return Ok(None);
+    }
+    let Some(sides) = sides(ctx, left, right) else {
+        return Ok(None);
+    };
+    lower_split(
+        ctx,
+        left,
+        right,
+        sides,
+        DOUBLE,
+        move |ctx, l, r| match op {
+            BinaryOp::Sub => ctx.block().fsub(l, r),
+            BinaryOp::Mul => ctx.block().fmul(l, r),
+            _ => ctx.block().fdiv(l, r),
+        },
+        move |ctx, l, r| ctx.block().call(DOUBLE, helper, &[(DOUBLE, l), (DOUBLE, r)]),
+    )
+    .map(Some)
+}
+
 /// `a < b` (`pred` / `helper` name the operator) over element reads and
 /// Numbers: one ordered `fcmp`, an `i1`.
 pub(crate) fn try_lower_relational(
