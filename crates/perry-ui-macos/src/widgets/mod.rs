@@ -5,7 +5,6 @@ pub mod bloomview;
 pub mod bottom_nav;
 pub mod button;
 pub mod calendar;
-pub mod canvas;
 pub mod combobox;
 pub mod command_palette;
 pub mod date_picker;

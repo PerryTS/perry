@@ -164,6 +164,11 @@ path = "tests/native_link.rs"
 harness = false
 
 [[test]]
+name = "native_canvas"
+path = "tests/native_canvas.rs"
+harness = false
+
+[[test]]
 name = "native_chart"
 path = "tests/native_chart.rs"
 harness = false

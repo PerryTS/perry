@@ -16,7 +16,6 @@ pub mod button;
 pub mod calendar;
 #[cfg(not(target_os = "tvos"))]
 pub mod camera;
-pub mod canvas;
 #[cfg(not(target_os = "tvos"))]
 pub mod combobox;
 #[cfg(not(target_os = "tvos"))]

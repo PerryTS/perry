@@ -1,8 +1,6 @@
 //! Line, bar and pie charts drawn with CoreGraphics in `drawRect:`. The view puts
 //! its origin at the top left on every system.
 
-#[cfg(target_os = "macos")]
-use objc2::encode::{Encoding, RefEncode};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, DefinedClass, MainThreadOnly};
@@ -11,6 +9,7 @@ use objc2_foundation::{MainThreadMarker, NSString};
 use std::cell::RefCell;
 use std::ffi::c_void;
 
+use super::graphics::{self, current_context};
 use super::{get_widget, NativeView};
 
 #[derive(Copy, Clone)]
@@ -47,8 +46,6 @@ define_class!(
 );
 
 unsafe extern "C" {
-    #[cfg(not(target_os = "macos"))]
-    fn UIGraphicsGetCurrentContext() -> *mut c_void;
     fn CGContextSetLineWidth(c: *mut c_void, width: CGFloat);
     fn CGContextFillRect(c: *mut c_void, rect: CGRect);
     fn CGContextBeginPath(c: *mut c_void);
@@ -68,42 +65,10 @@ unsafe extern "C" {
     fn CGContextClosePath(c: *mut c_void);
 }
 
-#[cfg(not(target_os = "macos"))]
-unsafe fn current_context() -> *mut c_void {
-    UIGraphicsGetCurrentContext()
-}
-
-/// CoreGraphics' opaque context, typed so that AppKit's `-CGContext` passes a
-/// debug build's message check.
-#[cfg(target_os = "macos")]
-#[repr(C)]
-struct CGContext {
-    _private: [u8; 0],
-}
-
-#[cfg(target_os = "macos")]
-unsafe impl RefEncode for CGContext {
-    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGContext", &[]));
-}
-
-#[cfg(target_os = "macos")]
-unsafe fn current_context() -> *mut c_void {
-    let current: *mut AnyObject = msg_send![class!(NSGraphicsContext), currentContext];
-    if current.is_null() {
-        return std::ptr::null_mut();
-    }
-    let context: *mut CGContext = msg_send![current, CGContext];
-    context.cast()
-}
-
 type Rgb = (CGFloat, CGFloat, CGFloat);
 
-/// An opaque sRGB `NSColor` or `UIColor`.
-unsafe fn color((r, g, b): Rgb) -> Retained<AnyObject> {
-    #[cfg(target_os = "macos")]
-    return msg_send![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64];
-    #[cfg(not(target_os = "macos"))]
-    return msg_send![class!(UIColor), colorWithRed: r, green: g, blue: b, alpha: 1.0f64];
+fn color((r, g, b): Rgb) -> Retained<AnyObject> {
+    graphics::color([r, g, b, 1.0])
 }
 
 unsafe fn set_fill(rgb: Rgb) {
@@ -300,10 +265,7 @@ fn update(handle: i64, change: impl FnOnce(&Chart)) {
         return;
     };
     change(view.ivars());
-    #[cfg(target_os = "macos")]
-    view.setNeedsDisplay(true);
-    #[cfg(not(target_os = "macos"))]
-    view.setNeedsDisplay();
+    graphics::redraw(view);
 }
 
 // shortcut: the label is not drawn, add it to `Chart` with axis labels.
