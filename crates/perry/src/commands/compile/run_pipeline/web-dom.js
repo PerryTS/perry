@@ -731,9 +731,6 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       style.transition = `${property} ${seconds}s ease`;
       requestAnimationFrame(() => style.setProperty(property, target));
     },
-    perry_dom_scroll_into_view(node) {
-      uiGet(node)?.scrollIntoView({ behavior: "smooth" });
-    },
     perry_dom_toast(text, length) {
       showToast(readSlice(text, length));
     },

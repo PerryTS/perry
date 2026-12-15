@@ -64,7 +64,7 @@ describe("groups", () => {
             assert.match(await inline(moved, "transition"), /0\.05s/);
 
             await button(page, "scroll").click();
-            await exact(page, "offset 40").waitFor();
+            await exact(page, "offsets 40,20,30").waitFor();
             await page.locator("[data-perry-toast]", { hasText: "toasted" }).waitFor();
             await page.locator("[aria-live=polite]", { hasText: "spoken" }).waitFor({ state: "attached" });
         });

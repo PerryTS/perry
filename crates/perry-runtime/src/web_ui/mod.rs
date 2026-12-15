@@ -99,7 +99,6 @@ trait Host {
     fn pop_page(node: i64);
     /// Transitions a style from its current value, or `from` when unset.
     fn animate(node: i64, name: &str, from: &str, to: &str, seconds: f64);
-    fn scroll_into_view(node: i64);
     fn toast(message: &[u8]);
     /// Screen readers speak `message`; nothing shows on the page.
     fn announce(message: &[u8]);
@@ -562,18 +561,14 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll: i64) -> f64 {
     Web::property(scroll, "scrollTop")
 }
 
-/// As on the web target, the first coordinate is the vertical offset.
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_scrollview_set_offset(scroll: i64, offset: f64, _unused: f64) {
-    Web::set_property(scroll, "scrollTop", offset);
+pub extern "C" fn perry_ui_scrollview_set_offset(scroll: i64, _x: f64, y: f64) {
+    Web::set_property(scroll, "scrollTop", y);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]
-pub extern "C" fn perry_ui_scrollview_scroll_to(_scroll: i64, child: f64, _unused: f64) {
-    let child = value::js_nanbox_get_pointer(child);
-    if child != 0 {
-        Web::scroll_into_view(child);
-    }
+pub extern "C" fn perry_ui_scrollview_scroll_to(scroll: i64, _x: f64, y: f64) {
+    Web::set_property(scroll, "scrollTop", y);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]

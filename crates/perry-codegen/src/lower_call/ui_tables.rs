@@ -433,6 +433,10 @@ pub fn lower_perry_ui_table_call(
             .chain(args.iter().cloned())
             .collect();
         &synthesised_args[..]
+    } else if sig.runtime == "perry_ui_scrollview_set_offset" && args.len() == 2 {
+        // `(scrollView, y)`, the form that predates `x`.
+        synthesised_args = vec![args[0].clone(), Expr::Integer(0), args[1].clone()];
+        &synthesised_args[..]
     } else if sig.method == "drawImage" {
         match draw_image_args(args) {
             Some(expanded) => {
