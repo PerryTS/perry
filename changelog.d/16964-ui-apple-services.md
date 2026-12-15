@@ -1,0 +1,1 @@
+The Apple backends of `perry/ui` and `perry/system` share one copy of location, geolocation, network status, clipboard, file dialogs, background tasks, WebSocket, menus, drag and drop, camera and screenshots. Menus on tvOS register with Geisterhand.
