@@ -1771,11 +1771,12 @@ jobs:
             # `fetch`) whose extern symbols (`js_fetch_with_options`) live in a
             # separate crate the other test binaries don't link → `undefined
             # reference` at link. Per-package builds keep each crate's
-            # perry-runtime feature set isolated. CARGO_BUILD_JOBS=1 also bounds
-            # the heavy per-binary runtime link so the runner doesn't OOM.
+            # perry-runtime feature set isolated. After perry-runtime, whose
+            # single test binary builds on every core as in the full run above,
+            # CARGO_BUILD_JOBS=1 bounds the heavy per-binary runtime link so the
+            # runner doesn't OOM.
             # `--with-tests` drops crates whose `src/` has no unit tests (their
             # lib test binary would link the runtime for zero tests).
-            export CARGO_BUILD_JOBS=1
             # perry-runtime first; it is a lib-only crate, so filter to --lib.
             # Blaze currently crashes while running low-level unwind tests through
             # Perry's naked ABI trampoline. Keep mbx and the pinned nightly, but use Cargo for
@@ -1783,6 +1784,7 @@ jobs:
             if printf '%s\n' "$scope" | grep -qx 'perry-runtime'; then
               MBX_BLAZE=0 python3 scripts/runtime_test_batches.py --lib
             fi
+            export CARGO_BUILD_JOBS=1
             rest="$(printf '%s\n' "$scope" | grep -vx 'perry-runtime' \
               | python3 scripts/ci_test_scope.py --with-tests || true)"
             echo "Crates with unit tests in scope:"; printf '%s\n' "$rest"

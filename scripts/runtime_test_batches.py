@@ -2,8 +2,9 @@
 """Run every runtime unit test in exact-name batches and check that each one ran.
 
 `panic-abort-tests` (.cargo/config.toml) makes libtest run each test in its own
-process, so a batch uses libtest's default thread count. Full mode also runs the
-integration tests and doctests.
+process, so a batch uses libtest's default thread count. Batches bound the length
+of the command line that names the tests, and the script stops at the first batch
+that fails. Full mode also runs the integration tests and doctests.
 """
 import argparse
 import os
@@ -32,7 +33,20 @@ def inventory(output):
     return names
 
 
-def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=subprocess.run):
+def execute(command, *, echo=False, **kwargs):
+    """`subprocess.run`; `echo` also prints stdout as it arrives, so the log of a
+    run cut off by a timeout shows what had finished and libtest's slow-test notices."""
+    if not echo:
+        return subprocess.run(command, **kwargs)
+    lines = []
+    with subprocess.Popen(command, stdout=subprocess.PIPE, **kwargs) as process:
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            lines.append(line)
+    return subprocess.CompletedProcess(command, process.returncode, "".join(lines))
+
+
+def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=execute):
     if batch_size <= 0:
         raise ValueError("batch size must be positive")
     cargo = ["cargo", "test", "-p", "perry-runtime", *cargo_args]
@@ -51,9 +65,8 @@ def run_batches(cargo_args=(), batch_size=128, lib_only=False, run=subprocess.ru
         # where uncaptured output of parallel tests interleaves. CI sets
         # RUST_TEST_NOCAPTURE for the whole job.
         result = run([*unit, "--", "--exact", "--format", "pretty", "--color", "never", *batch],
-                     cwd=ROOT, text=True, stdout=subprocess.PIPE,
+                     cwd=ROOT, text=True, echo=True,
                      env={**os.environ, "RUST_TEST_NOCAPTURE": "0"})
-        print(result.stdout, flush=True)
         if result.returncode:
             return result.returncode
         # Subprocess fixtures can print child libtest summaries. The parent

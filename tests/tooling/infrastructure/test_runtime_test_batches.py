@@ -1,7 +1,10 @@
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
+import sys
 import unittest
+from unittest import mock
 
 path = Path(__file__).resolve().parents[3] / 'scripts/runtime_test_batches.py'
 spec = importlib.util.spec_from_file_location('runtime_test_batches', path)
@@ -28,6 +31,7 @@ class RuntimeTestBatches(unittest.TestCase):
                 names = command[command.index('never') + 1:]
                 self.assertFalse([a for a in command if a.startswith('--test-threads')])
                 self.assertEqual(kwargs['env']['RUST_TEST_NOCAPTURE'], '0')
+                self.assertTrue(kwargs['echo'])
                 if fail_batch == number:
                     return subprocess.CompletedProcess(command, 101, 'test failed\n')
                 passed = len(names) - 1 if incomplete else len(names)
@@ -60,6 +64,21 @@ class RuntimeTestBatches(unittest.TestCase):
             return result
 
         self.assertEqual(batches.run_batches(batch_size=2, lib_only=True, run=run), 0)
+
+    def test_echo_prints_output_before_the_command_ends(self):
+        child = "import sys; print('first', flush=True); sys.stdin.read(); print('second'); sys.exit(3)"
+        read_end, write_end = os.pipe()
+        seen = []
+
+        def record(text, **_):
+            seen.append(text)
+            if text == 'first\n':
+                os.close(write_end)  # The child waits for this before it ends.
+
+        with mock.patch.object(batches, 'print', record, create=True), os.fdopen(read_end) as stdin:
+            result = batches.execute([sys.executable, '-c', child], echo=True, text=True, stdin=stdin)
+        self.assertEqual(seen, ['first\n', 'second\n'])
+        self.assertEqual((result.returncode, result.stdout), (3, 'first\nsecond\n'))
 
     def test_unit_mode_does_not_add_integration_tests(self):
         calls, run = self.runner()
