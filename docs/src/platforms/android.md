@@ -96,6 +96,24 @@ For full control, provide custom drawable and theme XML files:
 
 See [Project Configuration](../getting-started/project-config.md#splash) for the full config reference.
 
+## Device Check from Native Libraries
+
+A native library linked into the app can refuse a device before any app code runs. An example
+is a GPU engine on a phone without the graphics it needs. The library exports:
+
+```c
+const char *perry_device_unsupported_reason(const char *files_dir, const char *build);
+```
+
+- **NULL:** the app starts.
+- **Anything else:** the reason, as text for the user. The pointer must stay valid for the life
+  of the process. Instead of the app, `PerryActivity` shows the title "<App> can't run on this
+  device", the reason, and a Close button.
+
+`files_dir` is the Activity's files directory and `build` the app's version code, for a library
+that keeps state across starts. Without the symbol, nothing changes. The check runs once, after
+`libperry_app.so` is loaded and before `nativeInit`.
+
 ## Differences from Desktop
 
 - **Touch-only**: No hover events, no right-click context menus
