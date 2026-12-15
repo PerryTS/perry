@@ -217,7 +217,8 @@ export interface StyleProps {
      * degrees: 0 runs bottom to top, 90 left to right, 180 top to bottom, 270 right to
      * left; any finite angle is valid and a non-finite one runs top to bottom. The web
      * draws the exact angle; other targets draw the nearest of those four directions,
-     * and a diagonal (45, 135, 225, 315) takes the next one clockwise.
+     * and a diagonal (45, 135, 225, 315) takes the next one clockwise. `--target web-legacy`
+     * still reads the value as a 0/1 direction.
      */
     gradient?: {
         angle: number;

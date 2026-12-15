@@ -146,13 +146,65 @@ fn a_native_target_reduces_a_runtime_angle_and_keeps_the_direction_function() {
         !ir.contains("perry_ui_widget_set_background_gradient_angle"),
         "{ir}"
     );
-    // The code splits into the direction and the swap of the two stops.
-    assert!(ir.contains("frem double"), "{ir}");
-    let swaps = ir
+    // The code splits into the direction (`frem`, the last argument of the call) and
+    // the swap of the two stops (`fcmp oge` against 2.0 steering eight selects).
+    let line = |needle: &str| {
+        ir.lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no `{needle}` in {ir}"))
+    };
+    let name = |l: &str| l.trim().split(' ').next().unwrap().to_string();
+    let code = name(line("call double @perry_ui_gradient_axis("));
+    let direction = name(line("frem double"));
+    let compare = line("fcmp oge double");
+    assert!(compare.ends_with(&format!("double {code}, 2.0")), "{ir}");
+    let swap = name(compare);
+    let selects: Vec<(String, String, String)> = ir
         .lines()
         .filter(|l| l.contains("select i1") && l.contains(", double "))
-        .count();
-    assert_eq!(swaps, 8, "{ir}");
+        .map(|l| {
+            let (cond, rest) = l.split_once("select i1 ").unwrap();
+            let mut it = rest.split(", double ");
+            let (c, on_true, on_false) =
+                (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+            assert_eq!(c, swap, "{ir}");
+            (name(cond), on_true.to_string(), on_false.to_string())
+        })
+        .collect();
+    assert_eq!(selects.len(), 8, "{ir}");
+    // Stops #ff0000 and #0000ff, channels r, g, b, a: the start takes the second stop
+    // when swapped, the end the first.
+    let first = ["1.0", "0.0", "0.0", "1.0"];
+    let second = ["0.0", "0.0", "1.0", "1.0"];
+    for (channel, (start, end)) in selects.chunks(2).map(|p| (&p[0], &p[1])).enumerate() {
+        assert_eq!(
+            (start.1.as_str(), start.2.as_str()),
+            (second[channel], first[channel]),
+            "start, channel {channel}: {ir}"
+        );
+        assert_eq!(
+            (end.1.as_str(), end.2.as_str()),
+            (first[channel], second[channel]),
+            "end, channel {channel}: {ir}"
+        );
+    }
+    let call = line("call void @perry_ui_widget_set_background_gradient(");
+    let args: Vec<&str> = call
+        .split_once('(')
+        .unwrap()
+        .1
+        .trim_end_matches(')')
+        .split(", ")
+        .map(|a| a.rsplit(' ').next().unwrap())
+        .collect();
+    let starts_then_ends: Vec<&str> = selects
+        .iter()
+        .step_by(2)
+        .chain(selects.iter().skip(1).step_by(2))
+        .map(|s| s.0.as_str())
+        .collect();
+    assert_eq!(&args[1..9], &starts_then_ends[..], "{ir}");
+    assert_eq!(args[9], direction, "{ir}");
 }
 
 #[cfg(feature = "target-wasi")]

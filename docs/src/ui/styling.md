@@ -194,7 +194,8 @@ runs top to bottom, as CSS does without one.
 
 `--target web` draws the exact angle. Every other target draws the nearest of the four
 directions above, and a diagonal (`45`, `135`, `225`, `315`) takes the next direction
-clockwise (`45` → `90`, `135` → `180`, `225` → `270`, `315` → `0`).
+clockwise (`45` → `90`, `135` → `180`, `225` → `270`, `315` → `0`). `--target web-legacy`
+still reads the value as a `0`/`1` direction.
 
 `widgetSetBackgroundGradient` takes a direction, not an angle: below `0.5` the gradient
 runs top to bottom, otherwise left to right.
