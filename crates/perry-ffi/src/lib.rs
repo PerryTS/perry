@@ -416,7 +416,7 @@ mod tests {
 pub use perry_abi::{native_class_ids, RECEIVER_HANDLE_FLOOR};
 
 mod native_handle_record;
-pub use native_handle_record::{NativePayloadRecord, NativePropertyBag};
+pub use native_handle_record::{NativePayloadCell, NativePropertyBag, PayloadRemoval};
 
 /// Runtime-owned static record declarations and allocation.
 pub mod runtime_layouts;

@@ -52,25 +52,31 @@
 //!
 //! # Safety
 //!
+//! Each payload lives in its own [`NativePayloadCell`], shared by `Arc`
+//! between the map and in-flight lookups. A lookup clones the `Arc` and
+//! releases the map's shard lock before any caller code runs, so closures
+//! passed to [`with_handle`] / [`with_handle_mut`] may register, look up,
+//! take and drop handles on any shard; the cell's own lock orders borrows of
+//! the same payload across threads (see [`NativePayloadCell`] for the
+//! same-thread rules).
+//!
 //! [`get_handle`] / [`get_handle_mut`] return `'static` references
-//! by exploiting the fact that DashMap entries are stable while
-//! they exist. The caller must not drop the handle (via
-//! [`take_handle`] / [`drop_handle`]) while a borrow is live.
-//! Single-threaded FFI usage — the typical pattern — has no
-//! aliasing problem; multi-threaded wrappers should use
-//! [`with_handle`] which scopes the borrow under a closure.
+//! into the boxed payload, which does not move while registered. The caller
+//! must not drop the handle (via [`take_handle`] / [`drop_handle`]) while
+//! such a reference is live: nothing tracks it. Multi-threaded wrappers
+//! should use [`with_handle`], whose borrow a removal waits for.
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::{
-    NativeLeaseKind, NativeRegistrationIdentity, NativeRegistrationKind, NativeRegistrationLease,
-    NativeRegistrationRegistry, NativeRegistryDomain,
+    NativeLeaseKind, NativePayloadCell, NativeRegistrationIdentity, NativeRegistrationKind,
+    NativeRegistrationLease, NativeRegistrationRegistry, NativeRegistryDomain, PayloadRemoval,
 };
 use dashmap::DashMap;
 use std::sync::LazyLock as Lazy;
@@ -115,7 +121,7 @@ impl std::hash::Hasher for HandleIdHasher {
 /// Build hasher for maps keyed by a [`Handle`].
 pub type HandleIdBuildHasher = std::hash::BuildHasherDefault<HandleIdHasher>;
 
-static HANDLES: Lazy<DashMap<Handle, crate::NativePayloadRecord, HandleIdBuildHasher>> =
+static HANDLES: Lazy<DashMap<Handle, Arc<NativePayloadCell>, HandleIdBuildHasher>> =
     Lazy::new(|| DashMap::with_hasher(HandleIdBuildHasher::default()));
 const FFI_HANDLE_ID_START: Handle = 1;
 
@@ -214,9 +220,8 @@ fn index_note_registered(type_id: TypeId, handle: Handle) {
     }
 }
 
-fn index_note_removed(payload: &(dyn Any + Send + Sync), handle: Handle) {
-    // `Any::type_id` of the payload itself, not of the box around it.
-    if let Some(slot) = indexed_slot(Any::type_id(payload)) {
+fn index_note_removed(type_id: TypeId, handle: Handle) {
+    if let Some(slot) = indexed_slot(type_id) {
         let mut ids = lock_index(slot);
         if let Some(position) = ids.iter().position(|&id| id == handle) {
             ids.swap_remove(position);
@@ -493,7 +498,7 @@ pub fn register_handle<T: 'static + Send + Sync>(value: T) -> Handle {
     };
     let handle = identity.numeric_id();
     // Pending blocks acquisition/reuse while the payload-map lock is held.
-    let previous = HANDLES.insert(handle, crate::NativePayloadRecord::new(value));
+    let previous = HANDLES.insert(handle, NativePayloadCell::new(value));
     assert!(
         previous.is_none(),
         "pending native id must have an empty payload slot"
@@ -576,87 +581,139 @@ fn park(identity: crate::NativeRegistrationIdentity, deadline: Option<Instant>) 
     }
 }
 
+/// The cell registered under `handle`. The map's shard lock is released when
+/// this returns, so no registry lock is held while caller code runs.
+#[inline]
+fn cell(handle: Handle) -> Option<Arc<NativePayloadCell>> {
+    HANDLES.get(&handle).map(|entry| Arc::clone(entry.value()))
+}
+
 /// Look up a handle and run `f` against the borrowed value.
-/// Recommended over [`get_handle`] — the borrow is scoped, so
-/// concurrent [`take_handle`] / [`drop_handle`] can't dangle it.
+/// Recommended over [`get_handle`]: the borrow is scoped, so a concurrent
+/// [`take_handle`] / [`drop_handle`] on another thread waits for it.
+///
+/// No registry lock is held while `f` runs, so `f` may register, look up,
+/// take and drop handles.
+///
+/// Inside a closure of the same handle on this thread (at any nesting depth):
+/// inside a `with_handle` closure this runs `f` (shared borrows nest); inside
+/// a [`with_handle_mut`] closure it returns `None` without running `f`.
+/// Also `None` when the handle is unknown, holds another type, or was removed.
 pub fn with_handle<T: 'static + Send + Sync, R, F: FnOnce(&T) -> R>(
     handle: Handle,
     f: F,
 ) -> Option<R> {
-    HANDLES
-        .get(&handle)
-        .and_then(|entry| entry.value().downcast_ref::<T>().map(f))
+    NativePayloadCell::with_entry(HANDLES.get(&handle)?, f)
 }
 
-/// Look up a handle and run `f` against a mutable borrow. Same
-/// caveats as [`with_handle`].
+/// Look up a handle and run `f` against a mutable borrow. No registry lock is
+/// held while `f` runs. Another thread's borrow of the handle is waited for.
+///
+/// Inside a [`with_handle`] or `with_handle_mut` closure of the same handle on
+/// this thread (at any nesting depth) this returns `None` without running
+/// `f`: Rust cannot hand out `&mut` while that borrow is live. Also `None`
+/// when the handle is unknown, holds another type, or was removed.
 pub fn with_handle_mut<T: 'static + Send + Sync, R, F: FnOnce(&mut T) -> R>(
     handle: Handle,
     f: F,
 ) -> Option<R> {
     // A mutable borrow may store an edge into a parked payload.
     crate::handle_lifecycle::note_mutable_access(handle);
-    HANDLES
-        .get_mut(&handle)
-        .and_then(|mut entry| entry.value_mut().downcast_mut::<T>().map(f))
+    NativePayloadCell::with_mut_entry(HANDLES.get(&handle)?, f)
 }
 
 /// Borrow the handle's value as `&'static T`. The reference is
-/// only stable as long as the handle is in the registry — drop
+/// only stable as long as the payload is registered: drop
 /// or take it while a borrow is outstanding and you've got a
-/// dangle. Prefer [`with_handle`] when possible.
+/// dangle (a removal inside a [`with_handle`] closure of the same handle
+/// keeps the payload until that closure returns). Prefer [`with_handle`].
+///
+/// Inside a closure of the same handle on this thread it returns the pointer
+/// without waiting; aliasing a live `&mut` is then the caller's to avoid.
 pub fn get_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static T> {
-    // SAFETY: DashMap entries are heap-allocated `Box<dyn Any>`s
-    // whose contents don't move while in the map. The returned
-    // reference points into that Box; it stays valid until the
-    // entry is removed (which is the caller's responsibility to
-    // sequence correctly).
-    HANDLES.get(&handle).and_then(|entry| {
-        let ptr = entry.value().downcast_ref::<T>()? as *const T;
-        Some(unsafe { &*ptr })
-    })
+    // SAFETY: the payload is boxed and does not move while registered; the
+    // caller sequences removals against the returned reference.
+    cell(handle)?.payload_ptr::<T>().map(|ptr| unsafe { &*ptr })
 }
 
-/// Mutable counterpart to [`get_handle`].
+/// Mutable counterpart to [`get_handle`]: waits for other threads' borrows
+/// while forming the pointer; inside a closure of the same handle on this
+/// thread it returns the pointer without waiting (as [`get_handle`]).
 pub fn get_handle_mut<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static mut T> {
     crate::handle_lifecycle::note_mutable_access(handle);
-    HANDLES.get_mut(&handle).and_then(|mut entry| {
-        let ptr = entry.value_mut().downcast_mut::<T>()? as *mut T;
-        Some(unsafe { &mut *ptr })
-    })
+    // SAFETY: as `get_handle`; exclusivity is the caller's contract.
+    cell(handle)?
+        .payload_ptr_mut::<T>()
+        .map(|ptr| unsafe { &mut *ptr })
 }
 
 /// Remove the handle from the registry and return its value if
 /// the type matches. After this, the handle is no longer valid.
+///
+/// Inside a [`with_handle`] / [`with_handle_mut`] closure of the same handle
+/// on this thread (at any nesting depth) the value cannot be moved out: this
+/// returns `None`, removes nothing and the handle stays registered. Another
+/// thread's borrow is waited for.
 pub fn take_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<T> {
+    if cell(handle).is_some_and(|cell| cell.borrowed_here()) {
+        return None;
+    }
     remove_payload(handle, None)
         .and_then(|boxed| boxed.downcast::<T>().ok())
         .map(|boxed| *boxed)
 }
 
 /// Remove the current payload; its native identity outlives retained leases.
+/// Inside a closure borrowing the same handle on this thread, the handle is
+/// removed at once (later lookups return `None`, this returns `true`) and the
+/// payload is dropped when the outermost such closure returns. Another
+/// thread's borrow is waited for.
 pub fn drop_handle(handle: Handle) -> bool {
-    remove_payload(handle, None).is_some()
+    retire_payload(handle, None)
 }
 
 /// Remove the current payload and return whether a payload was removed.
 /// Its id is reused only after a full trace that began at or after `deadline`
 /// proves no value names it; retained leases do not retain the removed payload.
+/// Inside a closure of the same handle it behaves as [`drop_handle`] does.
 pub fn drop_handle_until(handle: Handle, deadline: Instant) -> bool {
-    remove_payload(handle, Some(deadline)).is_some()
+    retire_payload(handle, Some(deadline))
+}
+
+fn retire_payload(handle: Handle, deadline: Option<Instant>) -> bool {
+    let Some(identity) = REGISTRATIONS.begin_retirement(handle, NativeRegistrationKind::Payload)
+    else {
+        return false;
+    };
+    let removal = unpublish(handle);
+    park(identity, deadline);
+    match removal {
+        Some(PayloadRemoval::Taken(payload)) => {
+            drop(payload);
+            true
+        }
+        Some(PayloadRemoval::Deferred) => true,
+        Some(PayloadRemoval::Gone) | None => false,
+    }
 }
 
 fn remove_payload(handle: Handle, deadline: Option<Instant>) -> Option<Box<dyn Any + Send + Sync>> {
     let identity = REGISTRATIONS.begin_retirement(handle, NativeRegistrationKind::Payload)?;
-    // Retiring blocks acquisition/reuse. Neither payload removal nor its later
-    // destructor runs under the registration-state mutex.
-    let removed = HANDLES.remove(&handle).map(|(_, record)| record.payload);
-    // Still retiring, so the id cannot be reused before the index drops it.
-    if let Some(payload) = removed.as_deref() {
-        index_note_removed(payload, handle);
-    }
+    let removal = unpublish(handle);
     park(identity, deadline);
-    removed
+    match removal {
+        Some(PayloadRemoval::Taken(payload)) => Some(payload),
+        _ => None,
+    }
+}
+
+/// Take `handle`'s cell out of the map and its payload out of the cell. The
+/// id is retiring, so it cannot be reused before the index drops it. Neither
+/// this nor the payload's destructor runs under a registry lock.
+fn unpublish(handle: Handle) -> Option<PayloadRemoval> {
+    let (_, cell) = HANDLES.remove(&handle)?;
+    index_note_removed(cell.payload_type_id(), handle);
+    Some(cell.remove())
 }
 
 /// Park a registered payload whose owners are JS values once native code is
@@ -682,26 +739,47 @@ pub fn park_reclaimable_ffi(
 /// [`ParkedPayloadOwner::release`](crate::handle_lifecycle::ParkedPayloadOwner::release):
 /// remove the payload of `identity` and hand the id back at once (the trace
 /// already proved nothing names it; an outstanding lease still defers reuse).
-/// `None` when a concurrent `drop_handle` retired it first. The caller drops
-/// the payload outside every registry lock.
+/// `None` when a concurrent `drop_handle` retired it first, or when this
+/// thread is inside a closure borrowing it (the payload is then dropped when
+/// that closure returns). The caller drops the payload outside every registry
+/// lock.
 pub fn release_reclaimed_payload(
     identity: crate::NativeRegistrationIdentity,
 ) -> Option<Box<dyn Any + Send + Sync>> {
     if !REGISTRATIONS.begin_retirement_of(identity) {
         return None;
     }
-    let handle = identity.numeric_id();
-    let removed = HANDLES.remove(&handle).map(|(_, record)| record.payload);
-    if let Some(payload) = removed.as_deref() {
-        index_note_removed(payload, handle);
-    }
+    let removal = unpublish(identity.numeric_id());
     assert!(REGISTRATIONS.finish_retirement_reusable(identity));
-    removed
+    match removal {
+        Some(PayloadRemoval::Taken(payload)) => Some(payload),
+        _ => None,
+    }
 }
 
 /// True if the handle currently maps to a registered object.
 pub fn handle_exists(handle: Handle) -> bool {
     HANDLES.contains_key(&handle)
+}
+
+/// The registered cells whose payload is a `T`, with their ids, collected so
+/// no shard lock is held while the caller visits them.
+fn cells_of<T: 'static>() -> Vec<(Handle, Arc<NativePayloadCell>)> {
+    if let Some(ids) = indexed_ids_of::<T>() {
+        return ids
+            .into_iter()
+            .filter_map(|id| {
+                cell(id)
+                    .filter(|cell| cell.is::<T>())
+                    .map(|cell| (id, cell))
+            })
+            .collect();
+    }
+    HANDLES
+        .iter()
+        .filter(|entry| entry.value().is::<T>())
+        .map(|entry| (*entry.key(), Arc::clone(entry.value())))
+        .collect()
 }
 
 /// Visit every registered handle whose stored type matches `T`,
@@ -713,6 +791,11 @@ pub fn handle_exists(handle: Handle) -> bool {
 /// `.on(...)` and the dispatch would sweep the closure
 /// (issue #35 pattern in perry-stdlib).
 ///
+/// No registry lock is held while `f` runs. A payload this thread borrows
+/// shared is visited; one it borrows mutably aborts the process (a scan
+/// inside that closure would alias its `&mut`; see
+/// [`NativePayloadCell::scan_mut`]).
+///
 /// Pair with [`gc_register_root_scanner`] to wire the scanner into
 /// perry's GC.
 pub fn iter_handles_of<T, F>(mut f: F)
@@ -720,20 +803,8 @@ where
     T: 'static + Send + Sync,
     F: FnMut(&T),
 {
-    if let Some(ids) = indexed_ids_of::<T>() {
-        for id in ids {
-            if let Some(entry) = HANDLES.get(&id) {
-                if let Some(v) = entry.value().downcast_ref::<T>() {
-                    f(v);
-                }
-            }
-        }
-        return;
-    }
-    for entry in HANDLES.iter() {
-        if let Some(v) = entry.value().downcast_ref::<T>() {
-            f(v);
-        }
+    for (_, cell) in cells_of::<T>() {
+        cell.scan(&mut f);
     }
 }
 
@@ -743,29 +814,17 @@ where
 /// This is the mutable counterpart to [`iter_handles_of`]. It is intended for
 /// mutable GC scanners that need to hand owned fields to
 /// [`GcRootVisitor`], allowing copied-minor GC to rewrite those fields after
-/// evacuation.
-///
-/// The callback runs while the registry entry is borrowed. Do not remove or
-/// re-register handles from inside `f`.
+/// evacuation. Each payload is locked only while `f` visits it, so `f` may
+/// register or remove handles. Other threads' borrows are waited for; a
+/// payload this thread is borrowing at all aborts the process (see
+/// [`NativePayloadCell::scan_mut`]).
 pub fn iter_handles_of_mut<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,
     F: FnMut(&mut T),
 {
-    if let Some(ids) = indexed_ids_of::<T>() {
-        for id in ids {
-            if let Some(mut entry) = HANDLES.get_mut(&id) {
-                if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-                    f(v);
-                }
-            }
-        }
-        return;
-    }
-    for mut entry in HANDLES.iter_mut() {
-        if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-            f(v);
-        }
+    for (_, cell) in cells_of::<T>() {
+        cell.scan_mut(&mut f);
     }
 }
 
@@ -777,21 +836,8 @@ where
     T: 'static + Send + Sync,
     F: FnMut(Handle, &mut T),
 {
-    if let Some(ids) = indexed_ids_of::<T>() {
-        for id in ids {
-            if let Some(mut entry) = HANDLES.get_mut(&id) {
-                if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-                    f(id, v);
-                }
-            }
-        }
-        return;
-    }
-    for mut entry in HANDLES.iter_mut() {
-        let id = *entry.key();
-        if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-            f(id, v);
-        }
+    for (id, cell) in cells_of::<T>() {
+        cell.scan_mut(|value| f(id, value));
     }
 }
 
@@ -802,13 +848,8 @@ where
 /// handle id rather than a borrow. Useful when the callback needs
 /// to perform operations that can't be expressed against `&T`
 /// (e.g. methods on `T` that need `&mut T`, or sites that must
-/// drop / re-register the handle).
-///
-/// Caller is responsible for not removing the handle while the
-/// iteration is in progress — the underlying `DashMap` iterator
-/// holds shards but doesn't pin entire entries. The recommended
-/// pattern is to snapshot ids into a `Vec` first, then act on each
-/// id outside the iteration.
+/// drop / re-register the handle). The ids are collected first, so `f` may
+/// do anything with the registry.
 ///
 /// perry-ext-http's main-thread pump walks every registered
 /// HttpServer / HttpsServer / Http2SecureServer handle each tick to
@@ -818,21 +859,19 @@ where
     T: 'static + Send + Sync,
     F: FnMut(Handle),
 {
-    if let Some(ids) = indexed_ids_of::<T>() {
-        for id in ids {
-            let is_t = HANDLES
-                .get(&id)
-                .is_some_and(|entry| entry.value().is::<T>());
-            if is_t {
-                f(id);
-            }
-        }
-        return;
-    }
-    for entry in HANDLES.iter() {
-        if entry.value().downcast_ref::<T>().is_some() {
-            f(*entry.key());
-        }
+    let ids: Vec<Handle> = match indexed_ids_of::<T>() {
+        Some(ids) => ids
+            .into_iter()
+            .filter(|id| HANDLES.get(id).is_some_and(|entry| entry.value().is::<T>()))
+            .collect(),
+        None => HANDLES
+            .iter()
+            .filter(|entry| entry.value().is::<T>())
+            .map(|entry| *entry.key())
+            .collect(),
+    };
+    for id in ids {
+        f(id);
     }
 }
 
@@ -1896,6 +1935,10 @@ mod registration_tests;
 #[path = "handle_reclaim_tests.rs"]
 mod reclaim_tests;
 
+#[cfg(test)]
+#[path = "handle_reentry_tests.rs"]
+mod reentry_tests;
+
 /// Access the current mutator's bag on an existing native payload record.
 /// No caller may retain a reference into the registry across a GC operation.
 pub fn native_handle_props(handle: Handle) -> Option<u64> {
@@ -1905,8 +1948,8 @@ pub fn native_handle_props(handle: Handle) -> Option<u64> {
 pub fn set_native_handle_props(handle: Handle, bits: u64) -> bool {
     crate::handle_lifecycle::note_mutable_access(handle);
     let stored = HANDLES
-        .get_mut(&handle)
-        .is_some_and(|mut entry| entry.set_props(bits));
+        .get(&handle)
+        .is_some_and(|entry| entry.set_props(bits));
     if stored && bits != 0 {
         gc_register_mutable_root_scanner_named("ffi:native-payloads", scan_native_payload_roots);
     }
@@ -1915,20 +1958,19 @@ pub fn set_native_handle_props(handle: Handle, bits: u64) -> bool {
 fn scan_native_payload_roots(visitor: &mut GcRootVisitor<'_>) {
     // Full marks reach the bags of old parked payloads through the id's
     // owner (`ParkedPayloadOwner::edges`); minors and relocation scans
-    // rewrite every bag.
+    // rewrite every bag. The bags have their own lock and the visitor runs no
+    // registry code, so the shard read locks may stay held.
     let full_mark = visitor.is_full_mark();
-    for mut entry in HANDLES.iter_mut() {
+    for entry in HANDLES.iter() {
         if full_mark && !crate::handle_lifecycle::payload_edges_are_rooted(*entry.key()) {
             continue;
         }
-        if let Some(slot) = entry.props_slot() {
-            visitor.visit_nanbox_u64_slot(slot);
-        }
+        entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
     }
 }
 /// Called by the host's existing allocation-range teardown hook.
 pub fn clear_native_handle_props_in_ranges(contains: impl Fn(usize) -> bool) {
-    for mut entry in HANDLES.iter_mut() {
+    for entry in HANDLES.iter() {
         entry.clear_props_if(&contains);
     }
 }

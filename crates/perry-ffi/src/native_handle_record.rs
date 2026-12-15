@@ -3,7 +3,11 @@
 //! references, so only that mutator reads, writes or scans it. Another thread
 //! that sets a property on the same handle gets its own bag, as it did when the
 //! bags lived in per-thread tables.
-use std::any::Any;
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell, UnsafeCell};
+use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use std::thread::ThreadId;
 
 /// Property storage belonging to one native owner, one bag per mutator.
@@ -49,50 +53,571 @@ impl NativePropertyBag {
             .retain(|&(_, bits)| !freed((bits & 0x0000_ffff_ffff_ffff) as usize));
     }
 }
-/// A registered native payload with its own JavaScript property storage.
-pub struct NativePayloadRecord {
-    /// The typed native payload; removal preserves its existing downcast API.
-    pub payload: Box<dyn Any + Send + Sync>,
-    props: NativePropertyBag,
+/// One registered native payload and its JavaScript property bags.
+///
+/// A registry map holds each cell behind an [`Arc`]. Lookups clone the `Arc`
+/// and release the map's shard lock before any caller code runs, so a closure
+/// may register, look up, take or drop handles (on any shard) without
+/// deadlocking. The payload has its own reader/writer lock:
+///
+/// - [`with`](Self::with) borrows it shared and [`with_mut`](Self::with_mut)
+///   exclusively; borrows on other threads wait for each other as they did
+///   under the shard lock.
+/// - On one thread, at any nesting depth (every borrow is recorded), a
+///   shared borrow nested in a shared borrow of the same cell runs; any other nested borrow of the same cell (a shared one under an
+///   exclusive one, an exclusive one under any) returns `None`, since Rust
+///   cannot hand out that alias.
+/// - [`remove`](Self::remove) waits for other threads' borrows, then moves the
+///   payload out. Called on a thread that borrows the cell, it defers: the
+///   payload is dropped when that thread's outermost borrow ends.
+/// - Once removed, every later borrow returns `None`.
+///
+/// The property bags have their own mutex and never run caller code.
+pub struct NativePayloadCell {
+    type_id: TypeId,
+    lock: RwLock<()>,
+    /// Written only under `lock`'s write side, read under either side.
+    payload: UnsafeCell<Option<Box<dyn Any + Send + Sync>>>,
+    removed: AtomicBool,
+    /// The thread (its [`thread_token`]) whose removal left the drop to the
+    /// end of its outermost borrow; zero when none.
+    deferred_by: AtomicUsize,
+    /// While a removal is deferred, the cell keeps itself alive: the map's
+    /// `Arc` is gone and the fast borrow path holds none.
+    keepalive: Mutex<Option<Arc<NativePayloadCell>>>,
+    props: Mutex<NativePropertyBag>,
 }
-impl NativePayloadRecord {
-    /// Wrap a native payload with an initially empty property bag.
-    pub fn new<T: Any + Send + Sync>(payload: T) -> Self {
+
+// SAFETY: `payload` is read under `lock` (or under a borrow the same thread
+// already holds) and written only under its write side; the payload itself is
+// `Send + Sync`.
+unsafe impl Sync for NativePayloadCell {}
+
+/// What [`NativePayloadCell::remove`] did with the payload.
+pub enum PayloadRemoval {
+    /// The payload, moved out; the caller drops or downcasts it.
+    Taken(Box<dyn Any + Send + Sync>),
+    /// This thread is borrowing the cell: the payload is dropped when its
+    /// outermost borrow ends.
+    Deferred,
+    /// An earlier removal already took it.
+    Gone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Access {
+    Shared,
+    Exclusive,
+}
+
+/// Borrows one thread keeps inline; deeper nesting spills into a growable
+/// list, so every borrow at any depth is recorded.
+const INLINE_BORROWS: usize = 16;
+
+/// The cells this thread is borrowing, innermost last: the cell's address with
+/// the low bit set for an exclusive borrow. The first [`INLINE_BORROWS`] sit
+/// in plain `Cell`s with no destructor, so the common access is a bare
+/// thread-local load; the rest go to [`DEEP_BORROWS`].
+struct BorrowStack {
+    len: Cell<usize>,
+    entries: [Cell<usize>; INLINE_BORROWS],
+}
+
+fn access_of(entry: usize) -> Access {
+    if entry & 1 == 1 {
+        Access::Exclusive
+    } else {
+        Access::Shared
+    }
+}
+
+impl BorrowStack {
+    fn held(&self, key: usize) -> Option<Access> {
+        let len = self.len.get();
+        let mut held = None;
+        for entry in &self.entries[..len.min(INLINE_BORROWS)] {
+            let entry = entry.get();
+            if entry & !1 == key {
+                if access_of(entry) == Access::Exclusive {
+                    return Some(Access::Exclusive);
+                }
+                held = Some(Access::Shared);
+            }
+        }
+        if len > INLINE_BORROWS {
+            let deep = DEEP_BORROWS
+                .try_with(|deep| {
+                    let mut held = None;
+                    for &entry in deep.borrow().iter() {
+                        if entry & !1 == key {
+                            if access_of(entry) == Access::Exclusive {
+                                return Some(Access::Exclusive);
+                            }
+                            held = Some(Access::Shared);
+                        }
+                    }
+                    held
+                })
+                .unwrap_or_else(|_| borrow_tracking_abort());
+            if deep.is_some() {
+                held = held.max(deep);
+            }
+        }
+        held
+    }
+
+    /// Record a borrow. Every borrow is recorded at any depth; if the deep
+    /// list is already torn down (thread exit) the process aborts rather than
+    /// lose a record.
+    fn push(&self, key: usize, access: Access) -> bool {
+        let len = self.len.get();
+        let entry = key | (access == Access::Exclusive) as usize;
+        if len < INLINE_BORROWS {
+            self.entries[len].set(entry);
+        } else if DEEP_BORROWS
+            .try_with(|deep| deep.borrow_mut().push(entry))
+            .is_err()
+        {
+            borrow_tracking_abort();
+        }
+        self.len.set(len + 1);
+        true
+    }
+
+    fn pop(&self) {
+        let len = self.len.get() - 1;
+        if len >= INLINE_BORROWS {
+            let _ = DEEP_BORROWS.try_with(|deep| deep.borrow_mut().pop());
+        }
+        self.len.set(len);
+    }
+}
+
+thread_local! {
+    static BORROWS: BorrowStack = const {
+        BorrowStack {
+            len: Cell::new(0),
+            entries: [const { Cell::new(0) }; INLINE_BORROWS],
+        }
+    };
+    /// This thread's borrows past the first [`INLINE_BORROWS`], innermost last.
+    static DEEP_BORROWS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Stop the process: a GC scan reached a payload this thread is borrowing
+/// (see [`NativePayloadCell::scan_mut`]), or this thread's borrows can no
+/// longer be tracked exactly. Release builds too: continuing would alias a
+/// live reference or let a borrow wait on itself.
+#[cold]
+fn scan_in_borrow_abort(what: &str) -> ! {
+    eprintln!(
+        "perry-ffi: PERRY_FFI_SCAN_IN_BORROW: {what}; a native handle closure \
+         reached a garbage collection while borrowing the payload it scans"
+    );
+    std::process::abort()
+}
+
+#[cold]
+fn borrow_tracking_abort() -> ! {
+    eprintln!(
+        "perry-ffi: PERRY_FFI_BORROW_TRACKING_LOST: a native handle borrow could not be \
+         recorded (thread-locals torn down)"
+    );
+    std::process::abort()
+}
+
+/// Identifies the current thread while it lives; zero during TLS teardown.
+fn thread_token() -> usize {
+    BORROWS
+        .try_with(|borrows| borrows as *const BorrowStack as usize)
+        .unwrap_or(0)
+}
+
+/// The strongest access this thread holds on the cell at `key`.
+fn held_here(key: usize) -> Option<Access> {
+    BORROWS
+        .try_with(|borrows| borrows.held(key))
+        .unwrap_or_else(|_| borrow_tracking_abort())
+}
+
+/// One borrow of a cell by this thread; the outermost one on this thread also
+/// owns the cell's lock guard. Dropped on unwind too.
+struct Borrow<'a, G> {
+    cell: &'a NativePayloadCell,
+    guard: Option<G>,
+    recorded: bool,
+}
+
+impl<'a, G> Borrow<'a, G> {
+    /// Record a borrow whose lock was just taken.
+    fn record(cell: &'a NativePayloadCell, access: Access, guard: G) -> Self {
+        let recorded = BORROWS
+            .try_with(|borrows| borrows.push(cell.key(), access))
+            .unwrap_or_else(|_| borrow_tracking_abort());
         Self {
-            payload: Box::new(payload),
-            props: Default::default(),
+            cell,
+            guard: Some(guard),
+            recorded,
         }
     }
+
+    /// Check this thread's hold on `cell` and record the new borrow in one
+    /// thread-local access. `Err` when `allowed` refuses the current hold.
+    fn enter(
+        cell: &'a NativePayloadCell,
+        access: Access,
+        allowed: impl FnOnce(Option<Access>) -> bool,
+        lock: impl FnOnce(Option<Access>) -> Option<G>,
+    ) -> Option<Self> {
+        let key = cell.key();
+        let (held, recorded) = BORROWS
+            .try_with(|borrows| {
+                let held = borrows.held(key);
+                if !allowed(held) {
+                    return (Err(()), false);
+                }
+                (Ok(held), borrows.push(key, access))
+            })
+            .unwrap_or_else(|_| borrow_tracking_abort());
+        let held = held.ok()?;
+        Some(Self {
+            cell,
+            guard: lock(held),
+            recorded,
+        })
+    }
+}
+
+impl<G> Drop for Borrow<'_, G> {
+    fn drop(&mut self) {
+        if self.recorded {
+            let _ = BORROWS.try_with(BorrowStack::pop);
+        }
+        let Some(guard) = self.guard.take() else {
+            return;
+        };
+        // The outermost borrow on this thread. While its lock is held the cell
+        // is alive; a removal this thread deferred hands over the keepalive.
+        let mut deferred = None;
+        if self.cell.deferred_by.load(Ordering::Acquire) != 0 && !self.cell.borrowed_here() {
+            let me = thread_token();
+            if me != 0
+                && self
+                    .cell
+                    .deferred_by
+                    .compare_exchange(me, 0, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+            {
+                deferred = lock_ignoring_poison(&self.cell.keepalive).take();
+            }
+        }
+        drop(guard);
+        // From here the cell may be freed unless `deferred` holds it.
+        if let Some(cell) = deferred {
+            drop(cell.take_payload());
+        }
+    }
+}
+
+fn lock_ignoring_poison<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A non-blocking lock attempt: `Some` on success, poisoning ignored.
+fn try_acquire<G>(result: Result<G, TryLockError<G>>) -> Option<G> {
+    match result {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
+impl NativePayloadCell {
+    /// Wrap a native payload with initially empty property bags.
+    pub fn new<T: Any + Send + Sync>(payload: T) -> Arc<Self> {
+        Arc::new(Self {
+            type_id: TypeId::of::<T>(),
+            lock: RwLock::new(()),
+            payload: UnsafeCell::new(Some(Box::new(payload))),
+            removed: AtomicBool::new(false),
+            deferred_by: AtomicUsize::new(0),
+            keepalive: Mutex::new(None),
+            props: Mutex::new(NativePropertyBag::default()),
+        })
+    }
+
+    fn key(&self) -> usize {
+        self as *const Self as usize
+    }
+
+    /// Whether the payload was registered as a `T` (no lock taken).
+    #[inline]
+    pub fn is<T: Any>(&self) -> bool {
+        self.type_id == TypeId::of::<T>()
+    }
+
+    /// The `TypeId` the payload was registered with.
+    pub fn payload_type_id(&self) -> TypeId {
+        self.type_id
+    }
+
+    /// Whether this thread is inside a borrow of this cell.
+    pub fn borrowed_here(&self) -> bool {
+        held_here(self.key()).is_some()
+    }
+
+    /// The payload as a `T`, if it is still there.
+    ///
+    /// # Safety
+    /// The caller holds a borrow that keeps writers out, and the returned
+    /// reference does not outlive it.
+    unsafe fn payload_ref<T: Any>(&self) -> Option<&T> {
+        unsafe { (*self.payload.get()).as_deref() }?.downcast_ref::<T>()
+    }
+
+    /// # Safety
+    /// As [`payload_ref`](Self::payload_ref), and the borrow is exclusive.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn payload_mut<T: Any>(&self) -> Option<&mut T> {
+        unsafe { (*self.payload.get()).as_deref_mut() }?.downcast_mut::<T>()
+    }
+
+    fn read_lock(&self) -> RwLockReadGuard<'_, ()> {
+        self.lock
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write_lock(&self) -> RwLockWriteGuard<'_, ()> {
+        self.lock
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// [`with`](Self::with) for a cell found through a registry map: `entry`
+    /// is the map's guard, released before `f` runs. When the cell's lock is
+    /// free this takes no `Arc` reference.
+    pub fn with_entry<G, T, R>(entry: G, f: impl FnOnce(&T) -> R) -> Option<R>
+    where
+        G: Deref<Target = Arc<Self>>,
+        T: Any,
+    {
+        if !entry.is::<T>() {
+            return None;
+        }
+        // SAFETY: the cell outlives this borrow without an `Arc` of ours:
+        // freeing it needs its last `Arc`, and the map's goes to a remover,
+        // which waits in `take_payload` for our lock; a removal on this thread
+        // stores a keepalive that the outermost borrow drops after unlocking.
+        let cell: &Self = unsafe { &*Arc::as_ptr(&entry) };
+        let Some(guard) = try_acquire(cell.lock.try_read()) else {
+            // Contended, or this thread holds it exclusively.
+            let cell = Arc::clone(&entry);
+            drop(entry);
+            return cell.with(f);
+        };
+        drop(entry);
+        // No writer anywhere, so this thread holds no exclusive borrow.
+        let _borrow = Borrow::record(cell, Access::Shared, guard);
+        if cell.removed.load(Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: our read lock is held for the life of `_borrow`.
+        unsafe { cell.payload_ref::<T>() }.map(f)
+    }
+
+    /// [`with_mut`](Self::with_mut) for a cell found through a registry map;
+    /// see [`with_entry`](Self::with_entry).
+    pub fn with_mut_entry<G, T, R>(entry: G, f: impl FnOnce(&mut T) -> R) -> Option<R>
+    where
+        G: Deref<Target = Arc<Self>>,
+        T: Any,
+    {
+        if !entry.is::<T>() {
+            return None;
+        }
+        // SAFETY: as `with_entry`.
+        let cell: &Self = unsafe { &*Arc::as_ptr(&entry) };
+        let Some(guard) = try_acquire(cell.lock.try_write()) else {
+            // Contended, or this thread borrows it already.
+            let cell = Arc::clone(&entry);
+            drop(entry);
+            return cell.with_mut(f);
+        };
+        drop(entry);
+        // No other borrow anywhere, this thread's included.
+        let _borrow = Borrow::record(cell, Access::Exclusive, guard);
+        if cell.removed.load(Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: our write lock is held for the life of `_borrow`.
+        unsafe { cell.payload_mut::<T>() }.map(f)
+    }
+
+    /// Run `f` on a shared borrow of the payload. `None` when it is not a `T`,
+    /// was removed, or this thread holds it exclusively.
+    pub fn with<T: Any, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        if !self.is::<T>() {
+            return None;
+        }
+        let _borrow = Borrow::enter(
+            self,
+            Access::Shared,
+            |held| held != Some(Access::Exclusive),
+            |held| held.is_none().then(|| self.read_lock()),
+        )?;
+        if self.removed.load(Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: the read lock (ours or an outer one on this thread) is held
+        // for the life of `_borrow`, which outlives `f`.
+        unsafe { self.payload_ref::<T>() }.map(f)
+    }
+
+    /// Run `f` on an exclusive borrow of the payload. `None` when it is not a
+    /// `T`, was removed, or this thread already borrows it.
+    pub fn with_mut<T: Any, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        if !self.is::<T>() {
+            return None;
+        }
+        let _borrow = Borrow::enter(
+            self,
+            Access::Exclusive,
+            |held| held.is_none(),
+            |_| Some(self.write_lock()),
+        )?;
+        if self.removed.load(Ordering::Acquire) {
+            return None;
+        }
+        // SAFETY: the write lock is held for the life of `_borrow`.
+        unsafe { self.payload_mut::<T>() }.map(f)
+    }
+
+    /// Visit the payload exclusively for a GC root scan (which may rewrite its
+    /// slots), waiting for other threads' borrows.
+    ///
+    /// Aborts the process when this thread is inside any borrow of the cell: a
+    /// collection that started inside that handle's closure would alias the
+    /// closure's reference, and a `&mut` is `noalias`, so the closure may keep
+    /// a JS value in a register across the allocating call or delay a store
+    /// past it. A rewrite under it would be lost: a use after free.
+    pub fn scan_mut<T: Any, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        if !self.is::<T>() {
+            return None;
+        }
+        if self.borrowed_here() {
+            scan_in_borrow_abort("an exclusive GC scan inside a borrow of the same handle");
+        }
+        let _guard = self.write_lock();
+        // SAFETY: the write lock excludes every other borrow, this thread's
+        // included (checked above).
+        unsafe { self.payload_mut::<T>() }.map(f)
+    }
+
+    /// [`scan_mut`](Self::scan_mut) over the type-erased payload; aborts on the
+    /// same condition.
+    pub fn scan_any_mut<R>(&self, f: impl FnOnce(&mut (dyn Any + Send + Sync)) -> R) -> Option<R> {
+        if self.borrowed_here() {
+            scan_in_borrow_abort("an exclusive GC scan inside a borrow of the same handle");
+        }
+        let _guard = self.write_lock();
+        // SAFETY: as `scan_mut`.
+        unsafe { (*self.payload.get()).as_deref_mut() }.map(f)
+    }
+
+    /// Shared counterpart of [`scan_mut`](Self::scan_mut). Under a shared
+    /// borrow of the cell on this thread it reads without relocking (shared
+    /// references may alias); under an exclusive one it aborts, as
+    /// [`scan_mut`](Self::scan_mut) does.
+    pub fn scan<T: Any, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
+        if !self.is::<T>() {
+            return None;
+        }
+        let _guard = match held_here(self.key()) {
+            Some(Access::Exclusive) => {
+                scan_in_borrow_abort("a GC scan inside a mutable borrow of the same handle")
+            }
+            Some(Access::Shared) => None,
+            None => Some(self.read_lock()),
+        };
+        // SAFETY: writers are kept out by our read lock or by this thread's
+        // own shared borrow.
+        unsafe { self.payload_ref::<T>() }.map(f)
+    }
+
+    /// A pointer to the payload for the legacy `'static` accessors. Stable
+    /// until the payload is dropped by a removal; the caller sequences that.
+    pub fn payload_ptr<T: Any>(&self) -> Option<*const T> {
+        if !self.is::<T>() {
+            return None;
+        }
+        let _guard = (!self.borrowed_here()).then(|| self.read_lock());
+        // SAFETY: reading the slot under the read lock or this thread's borrow.
+        unsafe { self.payload_ref::<T>() }.map(|payload| payload as *const T)
+    }
+
+    /// Mutable counterpart of [`payload_ptr`](Self::payload_ptr), taken
+    /// under the write lock (waiting for other threads' borrows).
+    pub fn payload_ptr_mut<T: Any>(&self) -> Option<*mut T> {
+        if !self.is::<T>() {
+            return None;
+        }
+        let _guard = (!self.borrowed_here()).then(|| self.write_lock());
+        // SAFETY: the write lock, or this thread's own borrow, keeps other
+        // threads out while the pointer is formed.
+        unsafe { self.payload_mut::<T>() }.map(|payload| payload as *mut T)
+    }
+
+    fn take_payload(&self) -> Option<Box<dyn Any + Send + Sync>> {
+        let _guard = self.write_lock();
+        // SAFETY: the write lock excludes every other borrow.
+        unsafe { (*self.payload.get()).take() }
+    }
+
+    /// Remove the payload: later borrows see nothing. Waits for other threads'
+    /// borrows; on a thread that borrows this cell itself, defers the drop to
+    /// the end of its outermost borrow.
+    pub fn remove(self: &Arc<Self>) -> PayloadRemoval {
+        if self.removed.swap(true, Ordering::AcqRel) {
+            return PayloadRemoval::Gone;
+        }
+        if self.borrowed_here() {
+            *lock_ignoring_poison(&self.keepalive) = Some(Arc::clone(self));
+            self.deferred_by.store(thread_token(), Ordering::Release);
+            return PayloadRemoval::Deferred;
+        }
+        match self.take_payload() {
+            Some(payload) => PayloadRemoval::Taken(payload),
+            None => PayloadRemoval::Gone,
+        }
+    }
+
     /// Read the current mutator's property bag bits.
     pub fn props(&self) -> Option<u64> {
-        self.props.get()
+        self.lock_props().get()
     }
+
     /// Replace this mutator's bag bits.
-    pub fn set_props(&mut self, bits: u64) -> bool {
-        self.props.set(bits)
+    pub fn set_props(&self, bits: u64) -> bool {
+        self.lock_props().set(bits)
     }
-    /// Return this mutator's nonempty bag slot for the existing owner scanner.
-    pub fn props_slot(&mut self) -> Option<&mut u64> {
-        self.props.slot()
+
+    /// Visit this mutator's nonempty bag slot (GC tracing and rewriting).
+    pub fn with_props_slot<R>(&self, f: impl FnOnce(&mut u64) -> R) -> Option<R> {
+        self.lock_props().slot().map(f)
     }
+
     /// Clear the bags whose allocations belong to the retiring mutator.
-    pub fn clear_props_if(&mut self, freed: impl FnMut(usize) -> bool) {
-        self.props.clear_if(freed);
+    pub fn clear_props_if(&self, freed: impl FnMut(usize) -> bool) {
+        self.lock_props().clear_if(freed);
     }
-    /// Borrow the underlying typed native payload.
-    pub fn as_mut(&mut self) -> &mut (dyn Any + Send + Sync) {
-        self.payload.as_mut()
-    }
-}
-impl std::ops::Deref for NativePayloadRecord {
-    type Target = dyn Any + Send + Sync;
-    fn deref(&self) -> &Self::Target {
-        self.payload.as_ref()
-    }
-}
-impl std::ops::DerefMut for NativePayloadRecord {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        self.payload.as_mut()
+
+    fn lock_props(&self) -> std::sync::MutexGuard<'_, NativePropertyBag> {
+        self.props
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
