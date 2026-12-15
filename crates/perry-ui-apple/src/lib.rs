@@ -9,12 +9,16 @@
 
 pub mod crash_log;
 pub mod device;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod exports;
 mod ffi;
 mod gc;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod input;
 pub mod log;
 pub mod media;
+#[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+pub mod state;
 pub mod system;
 #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
 pub mod uikit;

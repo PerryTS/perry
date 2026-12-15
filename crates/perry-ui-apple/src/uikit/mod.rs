@@ -68,6 +68,7 @@ pub mod vstack;
 pub mod webview;
 #[cfg(not(target_os = "tvos"))]
 pub mod wheel_picker;
+pub mod window;
 pub mod zstack;
 
 use objc2::rc::Retained;
@@ -212,6 +213,7 @@ fn release_widget(handle: i64) {
         }
     });
     DOUBLE_CLICK_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
+    scrollview::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }
 

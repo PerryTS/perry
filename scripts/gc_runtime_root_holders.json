@@ -1525,42 +1525,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-ios/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
       "file": "crates/perry-ui-apple/src/uikit/bottom_nav.rs",
       "name": "DELEGATE_TO_HANDLE",
       "verdict": "not_a_gc_pointer",
@@ -1825,82 +1789,10 @@
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-tvos/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
-    },
-    {
       "file": "crates/perry-ui-visionos/src/app.rs",
       "name": "PENDING_CONFIG",
       "verdict": "not_a_gc_pointer",
       "why": "AppConfig is pre-launch native UI configuration: Rust strings, dimensions, flags, and widget handles; it retains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "MULTI_TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "MultiTextBinding contains a widget handle and TextPart values made only of Rust strings or numeric state ids."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "SLIDER_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "SliderBinding stores only the native slider widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "TEXTFIELD_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextFieldBinding stores a native text-field handle and a Rust reentrancy flag; no JavaScript value is retained."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "TEXT_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "TextBinding stores widget handles plus Rust prefix/suffix strings; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "TOGGLE_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "ToggleBinding stores only the native toggle widget handle used for two-way updates."
-    },
-    {
-      "file": "crates/perry-ui-visionos/src/state.rs",
-      "name": "VISIBILITY_BINDINGS",
-      "verdict": "not_a_gc_pointer",
-      "why": "VisibilityBinding contains only numeric widget handles to show or hide."
     },
     {
       "file": "crates/perry-ui-apple/src/uikit/visionos/picker.rs",

@@ -20,16 +20,44 @@ unsafe extern "C" {
     );
 }
 
-unsafe extern "C" fn refresh_callback_trampoline(context: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let closure_f64 = f64::from_bits(context as u64);
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
+/// Queue `deliver` for the next main-queue turn. It gets the scroll view's handle and
+/// reads the callback itself: a GC before that turn may move the closure.
+fn deliver_later(scroll_handle: i64, deliver: unsafe extern "C" fn(*mut std::ffi::c_void)) {
+    unsafe {
+        dispatch_async_f(
+            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
+            scroll_handle as *mut std::ffi::c_void,
+            deliver,
+        );
+    }
+}
+
+unsafe extern "C" fn deliver_refresh(scroll_handle: *mut std::ffi::c_void) {
+    call(REFRESH_CALLBACKS.with_borrow(|c| c.get(&(scroll_handle as i64)).copied()));
+}
+
+unsafe extern "C" fn deliver_scroll_end(scroll_handle: *mut std::ffi::c_void) {
+    call(SCROLL_END_STATES.with_borrow(|s| Some(s.get(&(scroll_handle as i64))?.closure)));
+}
+
+fn call(callback: Option<f64>) {
+    let Some(callback) = callback else {
+        return;
+    };
+    let _ = std::panic::catch_unwind(|| unsafe {
+        let closure = js_nanbox_get_pointer(callback) as *const u8;
+        js_closure_call0(closure, perry_ffi::JsThis::UNDEFINED);
     });
 }
 
+/// Drop the callbacks of a scroll view that goes away.
+pub(super) fn release(scroll_handle: i64) {
+    REFRESH_CALLBACKS.with_borrow_mut(|c| c.remove(&scroll_handle));
+    SCROLL_END_STATES.with_borrow_mut(|s| s.remove(&scroll_handle));
+}
+
 thread_local! {
-    static REFRESH_CALLBACKS: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
+    static REFRESH_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
 }
 
 pub fn scan_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
@@ -46,7 +74,7 @@ pub fn scan_scrollview_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
 }
 
 pub struct PerryRefreshTargetIvars {
-    callback_key: std::cell::Cell<usize>,
+    scroll_handle: i64,
 }
 
 define_class!(
@@ -58,27 +86,14 @@ define_class!(
     impl PerryRefreshTarget {
         #[unsafe(method(handleRefresh:))]
         fn handle_refresh(&self, _sender: &AnyObject) {
-            let key = self.ivars().callback_key.get();
-            REFRESH_CALLBACKS.with(|cbs| {
-                if let Some(&closure_f64) = cbs.borrow().get(&key) {
-                    unsafe {
-                        dispatch_async_f(
-                            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                            closure_f64.to_bits() as *mut std::ffi::c_void,
-                            refresh_callback_trampoline,
-                        );
-                    }
-                }
-            });
+            deliver_later(self.ivars().scroll_handle, deliver_refresh);
         }
     }
 );
 
 impl PerryRefreshTarget {
-    fn new() -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PerryRefreshTargetIvars {
-            callback_key: std::cell::Cell::new(0),
-        });
+    fn new(scroll_handle: i64) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(PerryRefreshTargetIvars { scroll_handle });
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -207,21 +222,23 @@ pub fn set_offset(scroll_handle: i64, x: f64, y: f64) {
 pub fn set_refresh_control(scroll_handle: i64, callback: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
-            let target = PerryRefreshTarget::new();
-            let target_addr = Retained::as_ptr(&target) as usize;
-            target.ivars().callback_key.set(target_addr);
-            REFRESH_CALLBACKS.with(|cbs| {
-                cbs.borrow_mut().insert(target_addr, callback);
-            });
+            let target = PerryRefreshTarget::new(scroll_handle);
+            REFRESH_CALLBACKS.with_borrow_mut(|c| c.insert(scroll_handle, callback));
 
             let sel = Sel::register(c"handleRefresh:");
             let rc_cls = objc2::runtime::AnyClass::get(c"UIRefreshControl").unwrap();
-            let rc: *mut AnyObject = msg_send![rc_cls, new];
+            let rc: Retained<AnyObject> = msg_send![rc_cls, new];
             let _: () =
-                msg_send![rc, addTarget: &*target, action: sel, forControlEvents: 1u64 << 12]; // UIControlEventValueChanged
-            let _: () = msg_send![&*scroll_view, setRefreshControl: rc];
+                msg_send![&*rc, addTarget: &*target, action: sel, forControlEvents: 1u64 << 12]; // UIControlEventValueChanged
+            let _: () = msg_send![&*scroll_view, setRefreshControl: &*rc];
 
-            std::mem::forget(target); // keep alive
+            // A control does not retain its targets.
+            objc2::ffi::objc_setAssociatedObject(
+                Retained::as_ptr(&rc) as *mut AnyObject,
+                &REFRESH_TARGET_ASSOCIATION_KEY as *const u8 as *const std::ffi::c_void,
+                Retained::as_ptr(&target) as *mut AnyObject,
+                objc2::ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC,
+            );
         }
     }
 }
@@ -260,6 +277,7 @@ thread_local! {
 }
 
 static SCROLL_DELEGATE_ASSOCIATION_KEY: u8 = 0;
+static REFRESH_TARGET_ASSOCIATION_KEY: u8 = 0;
 
 fn begin_touch_scroll(handle: i64) {
     if handle != 0 {
@@ -337,12 +355,7 @@ define_class!(
                     }
                 });
                 if should_fire {
-                    let pkg = closure.to_bits();
-                    dispatch_async_f(
-                        &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                        pkg as *mut std::ffi::c_void,
-                        refresh_callback_trampoline,
-                    );
+                    deliver_later(handle, deliver_scroll_end);
                 }
             }
         }

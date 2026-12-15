@@ -17,6 +17,7 @@ geisterhand = []
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 perry-ffi.workspace = true
+perry-base64.workspace = true
 perry-ui = { path = "../perry-ui" }
 block2 = "0.6"
 libc.workspace = true

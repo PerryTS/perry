@@ -135,11 +135,11 @@ pub extern "C" fn perry_ui_toggle_create(label_ptr: i64, on_change: f64) -> i64 
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, initial: f64, on_change: f64) -> i64 {
+pub extern "C" fn perry_ui_slider_create(min: f64, max: f64, on_change: f64) -> i64 {
     let mut node = NodeData::new(NodeKind::Slider);
     node.slider_min = min;
     node.slider_max = max;
-    node.slider_value = initial;
+    node.slider_value = min;
     node.on_change_closure = Some(on_change);
     tree::register_node(node)
 }
