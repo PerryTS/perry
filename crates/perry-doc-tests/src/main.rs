@@ -71,8 +71,8 @@ struct Cli {
     /// Restrict the cross-compile phase to just these targets (comma-separated).
     /// Each must still appear in an example's banner `targets:` list —
     /// this acts as an include-filter on top of the banner. `web` needs a perry
-    /// built with `target-wasi` and is compiled only when asked for here;
-    /// `web-legacy` compiles the examples whose banner says `web` with the previous backend.
+    /// built with `target-wasi` and is compiled only when asked for here. A banner
+    /// `web` is compiled for each of `web` and `web-legacy` named here.
     #[arg(long, value_delimiter = ',')]
     xcompile_only_target: Vec<String>,
 }
@@ -219,8 +219,11 @@ fn run(cli: &Cli) -> Result<i32> {
         // Cross-compile phase: for each extra target listed in the banner,
         // invoke `perry compile --target <t>` and check exit + artifact. No
         // execution — this catches drift in platform-specific code paths.
-        for banner_target in &ex.targets {
-            let target = xcompile_target(banner_target, &cli.xcompile_only_target);
+        let targets = ex
+            .targets
+            .iter()
+            .flat_map(|banner| xcompile_targets(banner, &cli.xcompile_only_target));
+        for target in targets {
             if web_not_asked(target, &cli.xcompile_only_target) {
                 continue;
             }
@@ -694,15 +697,16 @@ fn target_buildable_reason(target: &str, host: &str) -> Option<String> {
     }
 }
 
-/// An example whose banner says `web` is compiled with the previous backend
-/// when only `web-legacy` is asked for, so a host without WASI still checks it.
-fn xcompile_target<'a>(banner: &'a str, only: &[String]) -> &'a str {
-    let asks = |name: &str| only.iter().any(|t| t == name);
-    if banner == "web" && asks("web-legacy") && !asks("web") {
-        "web-legacy"
-    } else {
-        banner
+/// A banner `web` stands for each browser target asked for: `web` (the page)
+/// and `web-legacy`, which a host without WASI can still compile.
+fn xcompile_targets<'a>(banner: &'a str, only: &'a [String]) -> Vec<&'a str> {
+    if banner != "web" || only.is_empty() {
+        return vec![banner];
     }
+    ["web", "web-legacy"]
+        .into_iter()
+        .filter(|name| only.iter().any(|t| t == name))
+        .collect()
 }
 
 /// `web` needs a WASI-enabled perry, so only an explicit `--xcompile-only-target=web` compiles it.
