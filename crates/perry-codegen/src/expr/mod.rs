@@ -4116,10 +4116,10 @@ fn lower_numeric_binary_value(
     if !numeric_binary_has_native_form(ctx, op, left, right) {
         return Ok(None);
     }
-    let Some(left) = crate::try_lower!(ctx, lower_numeric_operand_value(ctx, left))? else {
+    let Some(lowered) = crate::try_lower!(ctx, lower_numeric_operand_value(ctx, left))? else {
         return Ok(None);
     };
-    finish_numeric_binary(ctx, op, left, right).map(Some)
+    finish_numeric_binary(ctx, op, left, lowered, right).map(Some)
 }
 
 /// The static half of [`lower_numeric_binary_value`]: whether `left <op>
@@ -4180,17 +4180,21 @@ fn numeric_binary_has_native_form(
 /// The rest of [`lower_numeric_binary_value`] once `left` is emitted: it
 /// always produces the value. Both operands are proven Numbers (not
 /// declared-only, [`numeric_binary_has_native_form`]), so a JS value of
-/// either is its f64.
+/// either is its f64, or `undefined` for an element read past the end.
 fn finish_numeric_binary(
     ctx: &mut FnCtx<'_>,
     op: BinaryOp,
+    left_expr: &Expr,
     left: LoweredValue,
     right: &Expr,
 ) -> Result<LoweredValue> {
-    let left_value = proven_number_f64(ctx, left);
+    let left_value = proven_number_f64(ctx, left_expr, left);
     let right_value = match crate::try_lower!(ctx, lower_numeric_operand_value(ctx, right))? {
-        Some(right) => proven_number_f64(ctx, right),
-        None => lower_expr(ctx, right)?,
+        Some(lowered) => proven_number_f64(ctx, right, lowered),
+        None => {
+            let value = lower_expr(ctx, right)?;
+            oob_nan::number_or_undefined_f64(ctx, right, value)
+        }
     };
 
     let value = match op {
@@ -4247,13 +4251,17 @@ fn lower_numeric_operand_value(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Optio
     lower_expr_value(ctx, expr)
 }
 
-/// The f64 of an operand proven a Number whose native value is already
+/// The f64 of the operand `e` proven a Number whose native value is already
 /// emitted: the native conversion, else its JS value (a Number's JS value is
-/// its f64).
-fn proven_number_f64(ctx: &mut FnCtx<'_>, lowered: LoweredValue) -> String {
+/// its f64; an element read that may find no element converts its
+/// `undefined`, [`oob_nan::number_or_undefined_f64`]).
+fn proven_number_f64(ctx: &mut FnCtx<'_>, e: &Expr, lowered: LoweredValue) -> String {
     match native_number_to_f64(ctx, &lowered) {
         Some(value) => value,
-        None => materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi),
+        None => {
+            let value = materialize_js_value(ctx, lowered, MaterializationReason::RuntimeApi);
+            oob_nan::number_or_undefined_f64(ctx, e, value)
+        }
     }
 }
 

@@ -72,6 +72,72 @@ fn is_read(ctx: &FnCtx<'_>, e: &Expr) -> bool {
     read_parts(e).is_some_and(|(_, object, index)| ta_element_read::applies(ctx, object, index))
 }
 
+/// The element read `e` (any receiver, any HIR spelling) may yield
+/// `undefined`: no proof puts its index below the receiver's length.
+///
+/// A typed-array kind, a num-array fact or an element type says what an
+/// element IS, not that there is one: past the end (or at a hole) the read is
+/// `undefined`. Its box is a NaN, and an IEEE operation carries a NaN
+/// operand's payload through, so a consumer that takes a proven Number's JS
+/// value as its f64 must convert such a read first (ToNumber(`undefined`) is
+/// NaN): `1000 + ta[99]` printed `undefined`. A proven in-bounds read (a loop
+/// region's guard, a masked window, `i < a.length`, a static range below the
+/// allocation, a flat-const table, a present at-rest slot) answers `false`
+/// and stays one load. `a || b` / `a && b` / `a ?? b` pass one operand's
+/// value through.
+pub(crate) fn element_read_may_be_undefined(ctx: &FnCtx<'_>, e: &Expr) -> bool {
+    match e {
+        Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. } => {
+            !ta_element_read::byte_read_is_in_bounds(ctx, e)
+        }
+        Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
+            !(crate::stmt::stable_packed_loop::has_numeric_index_fact(ctx, e)
+                || super::rest_elems::number_read(ctx, e)
+                || super::flat_const_index_get_target(ctx, object, index).is_some()
+                || element_index_in_bounds(ctx, object, index))
+        }
+        Expr::Logical { left, right, .. } => {
+            element_read_may_be_undefined(ctx, left) || element_read_may_be_undefined(ctx, right)
+        }
+        _ => false,
+    }
+}
+
+/// The local receiver `object`'s length bounds `index` (see
+/// [`element_read_may_be_undefined`]).
+fn element_index_in_bounds(ctx: &FnCtx<'_>, object: &Expr, index: &Expr) -> bool {
+    let Expr::LocalGet(id) = object else {
+        return false;
+    };
+    if super::masked_window_fact_for_index(ctx, *id, index).is_some() {
+        return true;
+    }
+    if matches!(index, Expr::LocalGet(i) if ctx.receiver_descriptors.has_bounded_index(*id, *i)) {
+        return true;
+    }
+    if ctx.native_facts.num_array_local(*id).is_some_and(|fact| {
+        super::ptr_numarray_access::num_array_index_statically_in_bounds(ctx, fact, index)
+    }) {
+        return true;
+    }
+    !ctx.disable_buffer_fast_path
+        && ctx.receiver_descriptors.buffer_view(id).is_some()
+        && super::bounds_for_buffer_access_width(ctx, *id, index, 1).allows_inbounds()
+}
+
+/// ToNumber of `value`, the JS value of the operand `e` whose every value is
+/// a Number or (an [`element_read_may_be_undefined`] read) `undefined`: one
+/// compare and one select, no call. Any other operand is its own f64.
+pub(crate) fn number_or_undefined_f64(ctx: &mut FnCtx<'_>, e: &Expr, value: String) -> String {
+    if !element_read_may_be_undefined(ctx, e) {
+        return value;
+    }
+    let blk = ctx.block();
+    let bits = blk.bitcast_double_to_i64(&value);
+    let is_undef = blk.icmp_eq(I64, &bits, crate::nanbox::TAG_UNDEFINED_I64);
+    blk.select(I1, &is_undef, DOUBLE, "0x7FF8000000000000", &value)
+}
+
 /// An operand of an R-OOB-NAN consumer.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
