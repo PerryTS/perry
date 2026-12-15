@@ -202,10 +202,12 @@ and 1.1 MB as `.br`, and the flag adds about 5 s of CPU time to the build. A
 module that links every engine is 12.7 MB, 3.5 MB as `.br`, and adds about 20 s.
 The flag is an error for any other `--target`.
 
-A build without `--brotli` deletes the `.br` files of the previous build, so a
-server never sends an older program than the page beside it. A failed build
-deletes them too. If you edit a file after the build, recompress it or delete its
-`.br` copy.
+A `.br` file never outlives or differs from the file it copies. A build that
+reaches publication deletes the old `.br` files first, whether or not it passes
+`--brotli`, and writes new ones only after it has published. A build that fails
+before publication, such as a compile error, leaves the plain files and their
+`.br` copies as they were. If you edit a file after the build, recompress it or
+delete its `.br` copy.
 
 A static host must send the `.br` file only to a request that accepts Brotli: its
 `Accept-Encoding` lists `br` with a quality other than `0` (`br;q=0` refuses it).
