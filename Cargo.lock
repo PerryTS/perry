@@ -5827,6 +5827,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-ui-kit",
+ "perry-base64",
  "perry-ffi",
  "perry-ui",
 ]

@@ -260,13 +260,11 @@ pub fn app_run(_app_handle: i64) {
             );
         }
         unsafe {
-            perry_geisterhand_register_state_set(crate::ffi_core::perry_ui_state_set);
+            perry_geisterhand_register_state_set(crate::perry_ui_state_set);
             perry_geisterhand_register_screenshot_capture(
                 crate::screenshot::perry_ui_screenshot_capture,
             );
-            perry_geisterhand_register_textfield_set_string(
-                crate::ffi_focus_menu::perry_ui_textfield_set_string,
-            );
+            perry_geisterhand_register_textfield_set_string(crate::perry_ui_textfield_set_string);
             perry_geisterhand_register_scroll_set(
                 crate::widgets::scrollview::perry_ui_scroll_set_offset,
             );

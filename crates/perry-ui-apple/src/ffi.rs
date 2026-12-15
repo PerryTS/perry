@@ -4,6 +4,8 @@ use std::ffi::c_void;
 
 unsafe extern "C" {
     pub(crate) fn js_nanbox_get_pointer(value: f64) -> i64;
+    #[cfg(any(target_os = "ios", target_os = "tvos", target_os = "visionos"))]
+    pub(crate) fn js_get_string_pointer_unified(value: f64) -> i64;
     pub(crate) fn js_run_stdlib_pump();
     pub(crate) fn js_promise_run_microtasks() -> i32;
     /// The runtime returns a `*mut StringHeader`; the UI ABI carries it as `i64`.

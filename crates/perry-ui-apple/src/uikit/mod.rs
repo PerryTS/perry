@@ -68,6 +68,7 @@ pub mod vstack;
 pub mod webview;
 #[cfg(not(target_os = "tvos"))]
 pub mod wheel_picker;
+pub mod window;
 pub mod zstack;
 
 use objc2::rc::Retained;
