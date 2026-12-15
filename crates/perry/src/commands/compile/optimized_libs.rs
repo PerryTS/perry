@@ -105,6 +105,8 @@ const WEB_DOM_FUNCTIONS: &[&str] = &[
     "navstackPush",
     "navstackPop",
     "lazyvstackUpdate",
+    "lazyvstackSetRowHeight",
+    "lazyvstackSetScrollEndCallback",
     "widgetAnimateOpacity",
     "widgetAnimatePosition",
     "widgetSetAccessibilityLabel",

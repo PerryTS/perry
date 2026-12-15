@@ -188,6 +188,37 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     if (stack && element) adopt(stack, element);
   }
 
+  // Reports which part of `element` can be seen, as `"<from> <to>"` in pixels below its top. The
+  // ancestors clip it too: a list can be taller than the window and scroll with the page.
+  const visibleReports = new WeakMap();
+  function watchVisible(element, send) {
+    let queued = false;
+    const report = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        if (send.pending()) return report();
+        let top = 0, bottom = innerHeight;
+        for (let clip = element.parentElement; clip; clip = clip.parentElement) {
+          if (getComputedStyle(clip).overflowY === "visible") continue;
+          const box = clip.getBoundingClientRect();
+          top = Math.max(top, box.top);
+          bottom = Math.min(bottom, box.bottom);
+        }
+        const start = element.getBoundingClientRect().top;
+        send(`${top - start} ${bottom - start}`);
+      });
+    };
+    visibleReports.set(element, report);
+    const sizes = new ResizeObserver(report);
+    sizes.observe(element);
+    sizes.observe(element.parentElement);
+    addEventListener("resize", report);
+    document.addEventListener("scroll", event => { if (event.target.contains(element)) report(); },
+      { capture: true, passive: true });
+  }
+
   const appleKeys = /Mac|iP/.test(globalThis.navigator?.platform ?? "");
 
   function listen(listener, widget) {
@@ -946,6 +977,13 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
       });
       // A shift-click would otherwise select the text of the rows.
       element.addEventListener("mousedown", event => { if (event.shiftKey) event.preventDefault(); });
+    },
+    perry_dom_on_visible(node, listener) {
+      const element = uiGet(node);
+      if (!element) return;
+      const report = visibleReports.get(element);
+      if (report) report();
+      else watchVisible(element, listen(listener, "List"));
     },
     perry_dom_camera(node, action) {
       const video = uiGet(node);

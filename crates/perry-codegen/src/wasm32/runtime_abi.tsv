@@ -5723,6 +5723,8 @@ perry_ui_image_set_tint	void	i64,f64,f64,f64,f64
 perry_ui_is_key_down	i64	f64
 perry_ui_label_create	i64	i64,i64
 perry_ui_lazyvstack_create	i64	f64,f64
+perry_ui_lazyvstack_set_row_height	void	i64,f64
+perry_ui_lazyvstack_set_scroll_end_callback	void	i64,f64,i64
 perry_ui_lazyvstack_update	void	i64,i64
 perry_ui_link_create	i64	i64,i64
 perry_ui_load_image	i64	i64

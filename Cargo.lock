@@ -5641,6 +5641,7 @@ dependencies = [
  "perry-parser",
  "perry-runtime",
  "perry-runtime-manifest",
+ "perry-ui-model",
  "perry-wasm-host-native",
  "potential_utf",
  "rand 0.10.4",

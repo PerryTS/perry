@@ -35,10 +35,12 @@ describe("groups", () => {
             await exact(page, "Home").waitFor();
             assert.equal(await exact(page, "Details").count(), 0);
 
-            assert.deepEqual(await parentTexts(page, "lazy 0"), ["lazy 0", "lazy 1"]);
+            const lazy = page.getByText(/^lazy \d$/);
+            await exact(page, "lazy 1").waitFor();
+            assert.deepEqual(await lazy.allTextContents(), ["lazy 0", "lazy 1"]);
             await button(page, "grow").click();
             await exact(page, "lazy 2").waitFor();
-            assert.deepEqual(await parentTexts(page, "lazy 0"), ["lazy 0", "lazy 1", "lazy 2"]);
+            assert.deepEqual(await lazy.allTextContents(), ["lazy 0", "lazy 1", "lazy 2"]);
 
             const [left, right] = [await exact(page, "left").boundingBox(), await exact(page, "right").boundingBox()];
             assert.ok(left.x + left.width <= right.x, "split children sit side by side");
@@ -102,7 +104,7 @@ const examples = {
         assert.equal(await inline(exact(page, "Fading text"), "opacity"), "1");
     },
     async "layout/snippets"(page) {
-        await exact(page, "Row 999").waitFor({ state: "attached" });
+        assert.equal(await exact(page, "Row 999").count(), 0);
         assert.equal(await exact(page, "temporary").count(), 0);
         assert.equal(await exact(page, "prepended").count(), 0);
         await assertStyles(exact(page, "Full width banner"), { display: "block" });

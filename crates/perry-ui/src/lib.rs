@@ -6,7 +6,6 @@ pub mod key_dispatch;
 pub mod keys;
 pub mod link;
 pub mod reactive;
-pub mod scroll_end;
 pub mod slots;
 pub mod sound_level;
 pub mod state;
@@ -23,6 +22,7 @@ use perry_ffi::{
 };
 
 pub use keys::{KeyCode, KEY_TABLE};
+pub use perry_ui_model::scroll_end;
 pub use state::StateId;
 pub use widget::{WidgetHandle, WidgetKind};
 
