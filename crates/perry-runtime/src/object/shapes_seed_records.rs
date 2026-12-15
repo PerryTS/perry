@@ -16,7 +16,8 @@ use crate::codegen_abi::{PerrySeedImageEntryV2, PerryStaticSeedV1};
 pub(crate) enum SeedRecordSabotage {
     /// The born record is not entered in the exact-facts index.
     SkipFactsIndex,
-    /// The row's colour masks are kept whole, unseeded bits included.
+    /// The row's colour masks are kept whole, bits no key of the list holds
+    /// in this agent included.
     UnmaskedColours,
     /// The record is indexed under another facts key than its own.
     WrongFactsKey,
@@ -74,9 +75,6 @@ pub(crate) unsafe fn birth_seed_records(
     };
     use crate::object::canonical_keys as ck;
     debug_assert!(crate::gc::gc_is_suppressed());
-    // The colour bits this agent gave the image atoms themselves: a row's
-    // bit for a key whose agent atom is a run-time one is not this agent's.
-    let seeded = crate::object::layout_probe::seeded_colours();
     let templates = ShapeRecord::plain_seed_list_templates();
     #[cfg(debug_assertions)]
     let slow_template = ShapeRecord::plain_seed_template();
@@ -131,12 +129,19 @@ pub(crate) unsafe fn birth_seed_records(
         #[cfg(debug_assertions)]
         debug_assert_row_keys_are_image_strings(seed.list, n);
         let node = keys.node();
+        // A row bit stays only for a key of the list that is the bit's agent
+        // atom at its colour slot, the per-key rule the mint applies: the
+        // driver's row names the program's colouring, and a key whose
+        // coloured atom lost the link (a runtime-named spelling) or whose bit
+        // another image's colouring holds is no colour of this record.
+        let held =
+            crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
         let unmasked = sabotaged(SeedRecordSabotage::UnmaskedColours);
         let mask = |m: [u64; 2]| {
             if unmasked {
                 m
             } else {
-                [m[0] & seeded[0], m[1] & seeded[1]]
+                [m[0] & held[0], m[1] & held[1]]
             }
         };
         let record = templates[usize::from(n <= seed.live)].with_plain_row(
@@ -224,7 +229,7 @@ pub(crate) unsafe fn birth_seed_records(
             ck::broken_seed_image("the adopted band's facts or families differ");
         }
     }
-    count + birth_constfn_rows(seeds, entries, born, seeded, &templates)
+    count + birth_constfn_rows(seeds, entries, born, &templates)
 }
 
 /// R-STATIC-BAND S2: birth the record of every imaged ConstFn row, after the
@@ -245,7 +250,6 @@ unsafe fn birth_constfn_rows(
     seeds: &[PerryStaticSeedV1],
     entries: &[PerrySeedImageEntryV2],
     born: &mut [u64],
-    seeded: [u64; 2],
     templates: &[ShapeRecord; 2],
 ) -> u32 {
     use crate::codegen_abi::{
@@ -314,7 +318,11 @@ unsafe fn birth_constfn_rows(
         #[cfg(debug_assertions)]
         debug_assert_row_keys_are_image_strings(seed.list, n);
         let node = keys.node();
-        let mask = |m: [u64; 2]| [m[0] & seeded[0], m[1] & seeded[1]];
+        // As a plain row: a bit stays only for a key the list holds as the
+        // bit's agent atom at its colour slot.
+        let held =
+            crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
+        let mask = |m: [u64; 2]| [m[0] & held[0], m[1] & held[1]];
         let record = templates[usize::from(n <= live)]
             .with_plain_row(
                 list,
