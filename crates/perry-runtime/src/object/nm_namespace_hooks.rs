@@ -112,6 +112,7 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
         std::str::from_utf8(module).ok()?,
         std::str::from_utf8(name).ok()?,
     );
+    interp_refuse_nm_member(ptr as usize, module, name, true);
     match (ops.member)(module, name) {
         Some(member) if !member.configurable() => return Some(0),
         None if name == "__module__"
@@ -123,6 +124,33 @@ pub(crate) unsafe fn nm_delete_member(obj: f64, key: f64) -> Option<i32> {
     }
     super::native_module::native_namespace_prop_override_delete(module, name);
     None
+}
+
+/// R-INTERP-NS: interpreted code writing namespace `obj` (`dyn_eval_hooks::
+/// interp_writes`) replaces or deletes no member module `module`'s tables
+/// describe (what it has before any override); `console` keeps today's
+/// treatment (CWN Q2). It may add members.
+pub(crate) fn interp_refuse_nm_member(obj: usize, module: &str, name: &str, delete: bool) {
+    if !crate::dyn_eval_hooks::interp_writes(obj)
+        || module.strip_suffix(".default").unwrap_or(module) == "console"
+    {
+        return;
+    }
+    let Some(ops) = nm_namespace_ops() else {
+        return;
+    };
+    if (ops.member)(module, name).is_none() {
+        return;
+    }
+    let member = format!(".{name}");
+    let violation = if delete {
+        super::builtin_proto::Violation::Delete(member)
+    } else {
+        super::builtin_proto::Violation::Replace(member)
+    };
+    // The default-export spelling (`util.default`) is the module's own name.
+    let object = module.strip_suffix(".default").unwrap_or(module);
+    super::builtin_proto::throw_interp_violation(object, &violation)
 }
 
 static NM_NAMESPACE_OPS: AtomicPtr<NmNamespaceOps> = AtomicPtr::new(std::ptr::null_mut());

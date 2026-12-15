@@ -1199,9 +1199,13 @@ fn integer_magnitude_bits_inner(ctx: &FnCtx<'_>, e: &Expr, allow_i64_locals: boo
     match e {
         Expr::Integer(v) => Some(crate::collectors::ceil_log2_abs(*v)),
         // A byte value — #7700: only with a numeric key. A property read has no
-        // magnitude bound at all.
+        // magnitude bound at all. R-OOB-NAN: and only in bounds: out of range
+        // the read is `undefined` (NaN under `%`, `+`), and the `%` fast path's
+        // `fptosi` of it read INT_MIN (`u8[7] % 3` printed -2).
         Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. } => {
-            crate::expr::ta_element_read::byte_read_is_numeric(ctx, e).then_some(8)
+            (crate::expr::ta_element_read::byte_read_is_numeric(ctx, e)
+                && crate::expr::ta_element_read::byte_read_is_in_bounds(ctx, e))
+            .then_some(8)
         }
         Expr::LocalGet(id) | Expr::Update { id, .. } => {
             if ctx.integer_locals.contains(id) {

@@ -148,12 +148,13 @@ fn global_any_key_store(s: &PatchedBuiltins) -> bool {
 pub const NS_ESCAPED: &str = "$escaped";
 
 /// Global functions a bare call binds straight to the runtime (`setTimeout(…)`
-/// lowers to the timer entry, `queueMicrotask(…)` to `Expr::QueueMicrotask`),
-/// without reading the global binding. A program store to one of these keys
-/// of the global object (`globalThis.setTimeout = f`, a bare `setTimeout = f`,
-/// `Object.assign(globalThis, { setTimeout })`) is recorded as
-/// `(GLOBAL_FUNCTION, name)`, and the bare call reads the binding instead
-/// ([`global_function_patched`]).
+/// lowers to the timer entry, `queueMicrotask(…)` to `Expr::QueueMicrotask`,
+/// `btoa(…)` to `Expr::Btoa`), without reading the global binding, or whose
+/// bare `typeof` folds to "function" (`fetch`). A program store to one of
+/// these keys of the global object (`globalThis.setTimeout = f`, a bare
+/// `setTimeout = f`, `Object.assign(globalThis, { setTimeout })`) is recorded
+/// as `(GLOBAL_FUNCTION, name)`, and the bare call and `typeof` read the
+/// binding instead ([`global_function_patched`]).
 const GLOBAL_FUNCTIONS: &[&str] = &[
     "setTimeout",
     "setInterval",
@@ -162,6 +163,10 @@ const GLOBAL_FUNCTIONS: &[&str] = &[
     "clearInterval",
     "clearImmediate",
     "queueMicrotask",
+    "fetch",
+    "structuredClone",
+    "atob",
+    "btoa",
 ];
 
 /// Pseudo-namespace of a store into a [`GLOBAL_FUNCTIONS`] binding.

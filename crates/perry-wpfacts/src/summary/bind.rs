@@ -453,7 +453,14 @@ impl Model {
     /// walked site (`site_fns`), the maker's among them, are on the chain
     /// too; walking the runs alone skipped the maker, and a recursion through
     /// a for-in body made a new site per level without end (vscode-textmate
-    /// `cloneObj`). The chain holds each function at most once, so the runs
+    /// `cloneObj`). A run keyed by an object (a method's run for one
+    /// receiver, a constructor's run for one birth: `Inst::lay` names the
+    /// object) stands likewise at the site of the run that birthed that
+    /// object (`lay_birth_site`): walking stopped there, and a recursion
+    /// through a callback a timer calls with the Timer it births as `this`
+    /// (undici `timers.js`: `onTick` -> `refreshTimeout` ->
+    /// `setTimeout(onTick)`) made a new site, a new Timer and a new receiver
+    /// run per level without end. The chain holds each function at most once, so the runs
     /// are at most the acyclic call paths, times the closures of the
     /// callee at a site. (Folding by token alone let a recursion that
     /// reaches every closure of one function run each permutation of them:
@@ -475,10 +482,14 @@ impl Model {
         let f = self.tok_fn(ft);
         loop {
             let it = &self.sum.insts[cur as usize];
-            let site = it.lay & LAY_MASK;
-            if it.lay & !LAY_MASK != LAY_SITE {
-                break;
-            }
+            let site = if it.lay & !LAY_MASK == LAY_SITE {
+                it.lay & LAY_MASK
+            } else {
+                match self.lay_birth_site(it.lay) {
+                    Some(s) => s,
+                    None => break,
+                }
+            };
             if it.f == f || self.sum.site_fns.contains(&(site, f)) {
                 return Some(site);
             }

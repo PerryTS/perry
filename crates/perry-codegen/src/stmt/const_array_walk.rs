@@ -53,6 +53,7 @@ use perry_hir::{CompareOp, Expr, Stmt, UpdateOp};
 
 use super::*;
 use crate::codegen::{FactsArrRep, FactsElemRep, FactsRep};
+use crate::expr::index_get::branch;
 use crate::nanbox::POINTER_MASK_I64;
 use crate::types::{I1, I32, I64, I8, PTR};
 
@@ -529,13 +530,4 @@ fn witness(
     ctx.block().unreachable();
     ctx.current_block = next;
     Ok(())
-}
-
-/// `cond` goes on to a new block `name`, else to `other`; the new block is
-/// current.
-fn branch(ctx: &mut FnCtx<'_>, cond: &str, name: &str, other: &str) {
-    let on = ctx.new_block(name);
-    let on_l = ctx.block_label(on);
-    ctx.block().cond_br(cond, &on_l, other);
-    ctx.current_block = on;
 }

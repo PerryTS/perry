@@ -42,7 +42,8 @@ pub(crate) use perry_abi::intrinsic_serials::{
     INTRINSIC_SERIAL_OUTGOING_MESSAGE_PROTOTYPE, INTRINSIC_SERIAL_PASSTHROUGH_PROTOTYPE,
     INTRINSIC_SERIAL_READABLE_PROTOTYPE, INTRINSIC_SERIAL_READABLE_STATE,
     INTRINSIC_SERIAL_SERVER_RESPONSE_PROTOTYPE, INTRINSIC_SERIAL_STREAM_PROTOTYPE,
-    INTRINSIC_SERIAL_TIMEOUT, INTRINSIC_SERIAL_TRANSFORM_PROTOTYPE, INTRINSIC_SERIAL_URL,
+    INTRINSIC_SERIAL_TIMEOUT, INTRINSIC_SERIAL_TRANSFORM_PROTOTYPE,
+    INTRINSIC_SERIAL_TYPED_ARRAY_PROTOTYPE, INTRINSIC_SERIAL_URL,
     INTRINSIC_SERIAL_URL_SEARCH_PARAMS, INTRINSIC_SERIAL_WRITABLE_PROTOTYPE,
     INTRINSIC_SERIAL_WRITABLE_STATE,
 };
@@ -127,7 +128,7 @@ pub(crate) const fn family_lists_prototype(index: u32) -> bool {
 /// resolved bound layouts, and 8 the sticky class-constructor layout.
 pub(crate) fn intrinsic_shapes() -> impl Iterator<Item = (u32, ShapeObjectKind, u64, u8)> {
     use ShapeObjectKind::*;
-    [
+    let rows: [(ShapeObjectKind, u64); crate::codegen_abi::FUNCTION_FAMILY_ROWS as usize] = [
         (Function, INTRINSIC_SERIAL_FUNCTION),
         (Function, INTRINSIC_SERIAL_ASYNC_FUNCTION),
         (Function, INTRINSIC_SERIAL_GENERATOR_FUNCTION),
@@ -142,10 +143,10 @@ pub(crate) fn intrinsic_shapes() -> impl Iterator<Item = (u32, ShapeObjectKind, 
         ),
         // 9: plain bodies that cannot construct (no `prototype`).
         (Function, INTRINSIC_SERIAL_FUNCTION),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (kind, proto))| (base_slot(index), kind, proto, function_shape_summary(kind)))
+    ];
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, (kind, proto))| (base_slot(index), kind, proto, function_shape_summary(kind)))
 }
 
 #[inline(always)]

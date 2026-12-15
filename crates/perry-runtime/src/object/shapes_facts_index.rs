@@ -69,6 +69,14 @@ impl FactsIndex {
         }
     }
 
+    /// A heap table sized for `buckets` entries within the band load, so
+    /// filling it to `buckets` never rehashes.
+    pub(super) fn with_capacity(buckets: usize) -> Self {
+        let mut table = Self::new();
+        table.grow(buckets);
+        table
+    }
+
     /// Adopt the band's exact-facts array in place. Refused (`false`, nothing
     /// changed) unless the array is a power of two within the band load.
     /// Buckets this table already holds (the agent's native records, indexed

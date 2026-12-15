@@ -1,7 +1,9 @@
 //! Lowering of destructuring assignment statements (e.g. `[a, b] = expr` as a statement).
 
 use super::array_fast::{self, ArraySource};
+use super::pattern_binding::runtime_iterator_call;
 use super::*;
+use crate::tdz_check::extern_call;
 use swc_common::Spanned;
 
 #[derive(Clone)]
@@ -19,32 +21,6 @@ fn fresh_destruct_local(ctx: &mut LoweringContext, prefix: &str, ty: Type) -> (L
     let name = format!("__{}_{}", prefix, id);
     ctx.locals.push((name.clone(), id, ty));
     (id, name)
-}
-
-fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
-    Expr::NativeMethodCall {
-        byte_offset,
-        module: "__perry_runtime".to_string(),
-        class_name: None,
-        object: None,
-        method: method.to_string(),
-        args,
-    }
-}
-
-fn extern_call(name: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
-    Expr::Call {
-        byte_end: 0,
-        callee: Box::new(Expr::ExternFuncRef {
-            name: name.to_string(),
-            param_types: Vec::new(),
-            return_type: Type::Any,
-        }),
-        args,
-        type_args: Vec::new(),
-        byte_offset,
-        callee_text: None,
-    }
 }
 
 pub(crate) fn lower_destructuring_assignment_stmt(

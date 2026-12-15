@@ -15,7 +15,9 @@
 //! descent in one match (which the compiler enforces) closes that bug class.
 //!
 //! `stmt_any_expr` provides exhaustive statement descent for expression
-//! predicates, leaving expression and closure traversal to the caller.
+//! predicates, leaving expression and closure traversal to the caller; a
+//! predicate that always returns `false` visits every expression.
+//! `stmt_for_each_child` visits a statement's direct child statements.
 //!
 //! ## What this walker does (and doesn't)
 //!
@@ -72,7 +74,7 @@ pub use expr_mut::walk_expr_children_mut;
 pub use expr_ref::walk_expr_children;
 
 mod stmt_ref;
-pub use stmt_ref::stmt_any_expr;
+pub use stmt_ref::{stmt_any_expr, stmt_for_each_child};
 
 mod module_ref;
 pub use module_ref::module_for_each_expr;

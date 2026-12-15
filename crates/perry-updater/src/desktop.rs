@@ -7,27 +7,8 @@
 //! (callers should gate updater code with `os.platform()` since update
 //! delivery on iOS/Android goes through the OS store anyway).
 
-use perry_runtime::{js_string_from_bytes, StringHeader};
-
-/// Extract a Rust String from a raw `*const StringHeader` pointer (passed as
-/// `i64` over the FFI). The codegen extracts the heap pointer via
-/// `js_get_string_pointer_unified` for `UiArgKind::Str` args.
-unsafe fn extract_str(ptr_val: i64) -> Option<String> {
-    unsafe {
-        if ptr_val == 0 || (ptr_val as usize) < 0x1000 {
-            return None;
-        }
-        let ptr = ptr_val as *const StringHeader;
-        let len = (*ptr).byte_len as usize;
-        let data = (ptr as *const u8).add(std::mem::size_of::<StringHeader>());
-        let bytes = std::slice::from_raw_parts(data, len);
-        std::str::from_utf8(bytes).ok().map(|s| s.to_string())
-    }
-}
-
-fn alloc_string(s: &str) -> *mut StringHeader {
-    js_string_from_bytes(s.as_ptr(), s.len() as u32)
-}
+use crate::core::{alloc_string, extract_str};
+use perry_runtime::StringHeader;
 
 // ============================================================================
 // Path resolution

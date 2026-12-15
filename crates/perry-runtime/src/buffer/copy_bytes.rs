@@ -1,17 +1,8 @@
 use super::*;
 
-use crate::value::JSValue;
+use crate::value::{value_addr, JSValue};
 
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
-
-fn value_addr(value: f64) -> usize {
-    let bits = value.to_bits();
-    if (bits >> 48) >= 0x7FF8 {
-        (bits & 0x0000_FFFF_FFFF_FFFF) as usize
-    } else {
-        bits as usize
-    }
-}
 
 fn optional_index(value: f64, name: &str) -> Option<usize> {
     let js_value = JSValue::from_bits(value.to_bits());

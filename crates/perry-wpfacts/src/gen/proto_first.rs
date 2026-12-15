@@ -16,6 +16,7 @@
 //! not taken (its statics run per evaluation).
 
 use super::*;
+use crate::born_with::literal;
 use perry_hir::{Expr, Function, Stmt};
 
 /// The key of `C.prototype.K = lit` (`C` the class's name or `this`): a
@@ -65,19 +66,6 @@ fn prototype_of(e: &Expr, class: &str) -> bool {
             Expr::ClassRef(n) => n == class,
             _ => false,
         }
-}
-
-/// A literal: evaluating it runs no code.
-fn literal(e: &Expr) -> bool {
-    matches!(
-        e,
-        Expr::Undefined
-            | Expr::Null
-            | Expr::Bool(_)
-            | Expr::Number(_)
-            | Expr::Integer(_)
-            | Expr::String(_)
-    )
 }
 
 /// The rule 3 statements of class `c`: (static block id, statement

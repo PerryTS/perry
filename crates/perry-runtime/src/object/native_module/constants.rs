@@ -626,6 +626,12 @@ pub(crate) unsafe fn selected_normalized_constant(
             // #2133: `fs.promises` — populated `fs_promises` singleton so
             // `const { open } = fs.promises` (and FileHandle dispatch) work.
             "promises" => Some(crate::node_submodules::commonjs_value("fs_promises")),
+            // Platform-gated, so absent from the static callable table; the
+            // bound callable dispatches through the `fs` bucket.
+            "lchmod" | "lchmodSync" if crate::fs::lchmod_is_callable_on_this_platform() => {
+                super::super::native_module_registry::js_nm_install_fs();
+                Some(bound_native_callable_export_value("fs", property))
+            }
             _ => fs_const(property).or_else(|| fs_const_tail(property)),
         },
         "fs.constants" => fs_const(property).or_else(|| fs_const_tail(property)),

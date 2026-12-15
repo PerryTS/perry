@@ -6,6 +6,8 @@
 use perry_hir::ir::*;
 use std::fmt::Write;
 
+use crate::emit::kotlin_default_value;
+
 /// Emit the JNI bridge Kotlin class for the native provider (Wear OS tile)
 pub fn emit_bridge(widget: &WidgetDecl, name: &str, package: &str) -> String {
     let mut out = String::new();
@@ -102,15 +104,4 @@ pub fn emit_bridge(widget: &WidgetDecl, name: &str, package: &str) -> String {
 
     writeln!(out, "}}").unwrap();
     out
-}
-
-fn kotlin_default_value(field_type: &WidgetFieldType) -> String {
-    match field_type {
-        WidgetFieldType::String => "\"\"".to_string(),
-        WidgetFieldType::Number => "0.0".to_string(),
-        WidgetFieldType::Boolean => "false".to_string(),
-        WidgetFieldType::Array(_) => "emptyList()".to_string(),
-        WidgetFieldType::Optional(_) => "null".to_string(),
-        WidgetFieldType::Object(_) => "emptyMap()".to_string(),
-    }
 }

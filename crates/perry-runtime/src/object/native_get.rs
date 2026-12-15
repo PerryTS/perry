@@ -85,7 +85,8 @@ pub(crate) unsafe fn try_data_lookup_by_name(
 /// ([`super::native_call_method::class_holder::class_instance_inherited_read`]).
 /// `None` leaves the read to the
 /// generic path, which owns every other receiver and every accessor.
-#[inline]
+/// The first step of `js_object_get_field_by_name`: always inlined there.
+#[inline(always)]
 pub(crate) unsafe fn try_settled_get_by_name(
     object: *const ObjectHeader,
     key: *const crate::StringHeader,

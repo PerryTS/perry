@@ -44,7 +44,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -78,11 +78,12 @@ EXT_ROUTED = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(http|https|http2|net|ws|zlib|events)["']""")
 WASM = re.compile(r"WebAssembly|\.wasm\b")
 # Port binding, process spawning and timer ordering are corrupted by sharing
-# the machine, so these cases run one at a time after the parallel pool.
+# the machine, so these cases run one at a time after the parallel pool. Their
+# compiles share nothing, so `compiles_ahead` batches run in the pool first.
 SERIAL_MODULES = (
     "http", "http2", "https", "net", "dgram", "tls", "cluster", "dns", "async_hooks",
-    "stream", "child_process", "worker_threads", "inspector", "inspector-promises",
-    "repl", "diagnostics_channel", "timers", "perf_hooks", "fetch", "v8", "trace_events",
+    "child_process", "worker_threads", "inspector", "inspector-promises",
+    "repl", "timers", "fetch",
 )
 SERIAL_IMPORT = re.compile(
     r"""(from|import|require\()\s*\(?["'](node:)?(%s)(/[\w/]+)?["']""" % "|".join(SERIAL_MODULES))
@@ -94,6 +95,20 @@ def runs_serially(cid: str, text: str, mode: str) -> bool:
     # Fast mode builds an ext-routed case's runtime with auto-optimize; one at a
     # time, so concurrent cases never rebuild the same feature set together.
     return bool(SERIAL_IMPORT.search(text)) or (mode == "fast" and bool(EXT_ROUTED.search(text)))
+
+
+def auto_optimizes(cid: str, text: str, mode: str) -> bool:
+    # A test-files case routed to an ext wrapper cannot be served by one
+    # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
+    name = cid.rsplit("/", 1)[-1]
+    return mode not in ("web", "web-runtime") and name not in FORCE_NO_AUTO and (
+        mode == "auto" or (bool(EXT_ROUTED.search(text)) and not cid.startswith("node-suite/")))
+
+
+def compiles_ahead(cid: str, text: str, mode: str) -> bool:
+    # An auto-optimize compile may rebuild a runtime, which only one case may do
+    # at a time; auto mode warms each subject's runtime before the pool starts.
+    return mode != "fast" or not auto_optimizes(cid, text, mode)
 
 
 def compile_budget(name: str, text: str, auto: bool, ext_routed: bool) -> int:
@@ -291,7 +306,62 @@ def process_budget(jobs: int = 1) -> list[str]:
             f'{{ echo "{FORK_CAP_FAILED}" >&2; exit 125; }}; exec "$@"', "_"]
 
 
-def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
+def compile_case(ctx: dict, cid: str, path: Path, text: str, hdr: dict, source: Path,
+                 compile_cmd: list[str], work: Path) -> tuple[list[str] | None, str, str]:
+    """Compile into `work`; the program command on success, else None and the verdict."""
+    root, mode, name = ctx["root"], ctx["mode"], re.sub(r"\.(m|c)?ts$", "", path.name)
+    env = {**os.environ, **hdr["env"]}
+    env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
+    if name.startswith("test_parity_") or cid.startswith("node-suite/"):
+        env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
+    ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-runtime")
+    auto = auto_optimizes(cid, text, mode)
+    if not auto:
+        env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
+    flags, target = [], ["--target", mode] if web else []
+    budget = compile_budget(name, text, auto, ext_routed)
+    if mode == "web-runtime":
+        flags.append("--no-cache")
+        output = work / "page"
+        program = [ctx["node"], str(output / "perry-host.js")]
+    elif mode == "web":
+        output = work / "case.html"
+        program = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs"), str(output)]
+    else:
+        if re.match(r"node-suite/[^/]+/.*(webassembly|wasm)", cid):
+            flags.append("--enable-wasm-runtime")
+        output = work / f"case{EXE}"
+        program = [str(output)]
+    compile_line = [ctx["perry"], *compile_cmd, *flags, str(source), *target, "-o", str(output)]
+    code = run(compile_line, budget, root, env, work / "compile")
+    if code != 0 and not web and "perry-jsruntime" in read_capped(work / "compile"):
+        compile_line.insert(-3, "--enable-js-runtime")
+        code = run(compile_line, budget, root, env, work / "compile")
+    if code != 0:
+        tail = "".join(f"\n       {line}" for line in read_capped(work / "compile").splitlines()[-3:])
+        # A compiler that dies or hangs is a crash, which no snapshot accepts.
+        if abnormal(code):
+            return None, "crash", f"compiler exit {code}" + tail
+        return None, "compile_fail", "compile error" + tail
+    return program, "", ""
+
+
+def precompile(ctx: dict, cid: str, path: Path) -> tuple | None:
+    """Compile a serial-lane case in the pool; `run_case` takes the result as `built`."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    hdr = parse_headers(text)
+    if hdr["skip"] or re.sub(r"\.(m|c)?ts$", "", path.name) in SKIP_TESTS:
+        return None
+    work = Path(tempfile.mkdtemp(prefix="perry-parity-"))
+    try:
+        compile_cmd = ["compile"] if path.suffix == ".cjs" else []
+        return work, path, compile_case(ctx, cid, path, text, hdr, path, compile_cmd, work)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
+
+
+def run_case(ctx: dict, cid: str, path: Path, built: tuple | None = None) -> tuple[str, str]:
     root, mode = ctx["root"], ctx["mode"]
     text = path.read_text(encoding="utf-8", errors="replace")
     name = re.sub(r"\.(m|c)?ts$", "", path.name)
@@ -300,13 +370,12 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
         return "skipped", hdr["skip"]
     if name in SKIP_TESTS:
         return "skipped", "suite skip list"
-    limits = [sys.executable, "-B", str(SCRIPTS / "parity_fixture_limits.py")]
-    if hdr["rlimit"] and subprocess.run([*limits, "--print-limit", str(path)],
-                                        capture_output=True).returncode != 0:
-        raise HarnessError(f"{cid}: invalid parity-rlimit-as-mb header")
-
-    work = Path(tempfile.mkdtemp(prefix="perry-parity-"))
+    work = built[0] if built else Path(tempfile.mkdtemp(prefix="perry-parity-"))
     try:
+        limits = [sys.executable, "-B", str(SCRIPTS / "parity_fixture_limits.py")]
+        if hdr["rlimit"] and subprocess.run([*limits, "--print-limit", str(path)],
+                                            capture_output=True).returncode != 0:
+            raise HarnessError(f"{cid}: invalid parity-rlimit-as-mb header")
         base = dict(os.environ)
         node_env = {**base, "FORCE_COLOR": "0", "NO_COLOR": "1", "NODE_DISABLE_COLORS": "1"}
         source, compile_cmd = path, ["compile"] if path.suffix == ".cjs" else []
@@ -324,42 +393,13 @@ def run_case(ctx: dict, cid: str, path: Path) -> tuple[str, str]:
             return "node_fail", f"Node exit {node_exit}"
         node_out = read_capped(work / "node")
 
-        env = {**base, **hdr["env"]}
-        env.pop("PERRY_NO_AUTO_OPTIMIZE", None)
-        if name.startswith("test_parity_") or cid.startswith("node-suite/"):
-            env["PERRY_ALLOW_UNIMPLEMENTED"] = "1"
-        ext_routed, web = bool(EXT_ROUTED.search(text)), mode in ("web", "web-runtime")
-        # A test-files case routed to an ext wrapper cannot be served by one
-        # prebuilt stdlib, so fast mode lets auto-optimize build a coherent set.
-        auto = not web and name not in FORCE_NO_AUTO and (
-            mode == "auto" or (ext_routed and not cid.startswith("node-suite/")))
-        if not auto:
-            env["PERRY_NO_AUTO_OPTIMIZE"] = "1"
-        flags, target = [], ["--target", mode] if web else []
-        budget = compile_budget(name, text, auto, ext_routed)
-        if mode == "web-runtime":
-            flags.append("--no-cache")
-            output = work / "page"
-            program = [ctx["node"], str(output / "perry-host.js")]
-        elif mode == "web":
-            output = work / "case.html"
-            program = [ctx["node"], str(SCRIPTS / "parity_web_host.cjs"), str(output)]
+        # The ahead compile used the case file; a CommonJS retry compiles its copy.
+        if built and built[1] == source:
+            program, status, detail = built[2]
         else:
-            if re.match(r"node-suite/[^/]+/.*(webassembly|wasm)", cid):
-                flags.append("--enable-wasm-runtime")
-            output = work / f"case{EXE}"
-            program = [str(output)]
-        compile_line = [ctx["perry"], *compile_cmd, *flags, str(source), *target, "-o", str(output)]
-        code = run(compile_line, budget, root, env, work / "compile")
-        if code != 0 and not web and "perry-jsruntime" in read_capped(work / "compile"):
-            compile_line.insert(-3, "--enable-js-runtime")
-            code = run(compile_line, budget, root, env, work / "compile")
-        if code != 0:
-            tail = "".join(f"\n       {line}" for line in read_capped(work / "compile").splitlines()[-3:])
-            # A compiler that dies or hangs is a crash, which no snapshot accepts.
-            if abnormal(code):
-                return "crash", f"compiler exit {code}" + tail
-            return "compile_fail", "compile error" + tail
+            program, status, detail = compile_case(ctx, cid, path, text, hdr, source, compile_cmd, work)
+        if program is None:
+            return status, detail
 
         run_env = {**base, "PERRY_STUB_DIAG": "off", **hdr["env"]}
         if mode == "web-runtime" and not WINDOWS:
@@ -596,9 +636,11 @@ def cmd_run(args, root: Path) -> int:
             with tempfile.TemporaryDirectory(prefix="perry-parity-warm-") as td:
                 run([perry, str(path), "-o", str(Path(td) / f"o{EXE}")], TOOLCHAIN_TIMEOUT, root,
                     dict(os.environ), Path(td) / "log")
-    serial = [c for c in cases if runs_serially(
-        c[0], c[1].read_text(encoding="utf-8", errors="replace"), args.mode)]
+    texts = {cid: path.read_text(encoding="utf-8", errors="replace") for cid, path in cases}
+    serial = [c for c in cases if runs_serially(c[0], texts[c[0]], args.mode)]
     parallel = [c for c in cases if c not in serial]
+    # Batches bound the compiled binaries kept on disk while the lane drains.
+    batch = 4 * max(1, args.jobs)
     results, done = {}, 0
 
     def record(cid, status, detail):
@@ -614,8 +656,29 @@ def cmd_run(args, root: Path) -> int:
             futures = {pool.submit(run_case, ctx, cid, path): cid for cid, path in parallel}
             for future in as_completed(futures):
                 record(futures[future], *future.result())
-        for cid, path in serial:
-            record(cid, *run_case(ctx, cid, path))
+            # A whole batch compiles before any of its cases runs, so a serial
+            # run never shares the machine with a compile.
+            for start in range(0, len(serial), batch):
+                chunk = serial[start:start + batch]
+                ahead = {cid: pool.submit(precompile, ctx, cid, path) for cid, path in chunk
+                         if compiles_ahead(cid, texts[cid], args.mode)}
+                consumed = set()
+                try:
+                    # The whole batch settles before any case runs, and a
+                    # failed or interrupted batch still removes every build.
+                    wait(ahead.values())
+                    for future in ahead.values():
+                        future.result()
+                    for cid, path in chunk:
+                        consumed.add(cid)
+                        record(cid, *run_case(ctx, cid, path, ahead[cid].result() if cid in ahead else None))
+                finally:
+                    for cid, future in ahead.items():
+                        future.cancel()
+                        if cid in consumed or future.cancelled() or future.exception() is not None:
+                            continue
+                        if future.result():
+                            shutil.rmtree(future.result()[0], ignore_errors=True)
     finally:
         for proc in companions:
             proc.kill()

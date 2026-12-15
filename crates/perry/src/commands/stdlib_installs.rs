@@ -257,6 +257,7 @@ pub(crate) const RUNTIME_INSTALLS: &[(&str, &[&str])] = &[
     ("js_runtime_install_date", &["date"]),
     ("js_runtime_install_perf_hooks", &["perf-hooks"]),
     ("js_runtime_install_os", &["os"]),
+    ("js_runtime_install_process_stdio", &["process-stdio"]),
     ("js_runtime_install_messaging", &["messaging"]),
     ("js_runtime_install_event_target", &["event-target"]),
     ("js_runtime_install_navigator", &["navigator"]),

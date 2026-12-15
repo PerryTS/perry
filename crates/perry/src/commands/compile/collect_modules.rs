@@ -51,6 +51,7 @@ mod source_prep_tests;
 pub(super) mod static_require_transform;
 #[cfg(test)]
 mod tests;
+mod unresolved;
 mod walk;
 mod wasm_asset;
 mod worker;
@@ -1422,6 +1423,9 @@ fn collect_module_one(
         });
     }
 
+    // Static imports that did not resolve; judged after the loop, once the
+    // module's value references can be read (`unresolved::elided`).
+    let mut unresolved_static: Vec<perry_hir::Import> = Vec::new();
     // Process imports and update their resolved paths and module kinds
     for import in &mut hir_module.imports {
         // The CommonJS support module: written by the walk once the graph is
@@ -2016,15 +2020,41 @@ fn collect_module_one(
                 ));
             }
             if !import.is_native && known_node_submodule_key(&import.source).is_none() {
-                match format {
-                    OutputFormat::Text => {
-                        println!(
-                            "  Warning: Could not resolve import '{}' from {}",
-                            import.source, filename
-                        );
+                // A static ESM import of a missing module fails the compile:
+                // Node refuses to start the program. A require or `import()`
+                // fails only when it runs, so it keeps the warning.
+                if unresolved::must_resolve(import, was_cjs_wrapped) {
+                    unresolved_static.push(import.clone());
+                } else {
+                    match format {
+                        OutputFormat::Text => {
+                            println!(
+                                "  Warning: Could not resolve import '{}' from {}",
+                                import.source, filename
+                            );
+                        }
+                        OutputFormat::Json => {}
                     }
-                    OutputFormat::Json => {}
                 }
+            }
+        }
+    }
+
+    if !unresolved_static.is_empty() {
+        let values = perry_hir::is_typescript_source(&canonical)
+            .then(|| super::bootstrap::named_exports::value_reference_names(&hir_module));
+        for import in unresolved_static {
+            if unresolved::elided(&import, values.as_ref()) {
+                if matches!(format, OutputFormat::Text) {
+                    println!(
+                        "  Warning: Could not resolve import '{}' from {} (its bindings are \
+                         used only as types, so TypeScript drops it)",
+                        import.source, filename
+                    );
+                }
+            } else {
+                ctx.unresolved_imports
+                    .insert(unresolved::describe(&import.source, &canonical));
             }
         }
     }

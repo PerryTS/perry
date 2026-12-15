@@ -372,7 +372,7 @@ fn static_named_edges(ctx: &CompilationContext) -> Vec<(PathBuf, String, String,
 /// `Expr`, so a type-position-only import never appears here. A reference
 /// form missing from this list only means that import is not pre-checked and
 /// falls back to the linker, never that a valid program is rejected.
-pub(super) fn value_reference_names(module: &Module) -> HashSet<String> {
+pub(in crate::commands::compile) fn value_reference_names(module: &Module) -> HashSet<String> {
     collect_refs(module).values
 }
 

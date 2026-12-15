@@ -1,0 +1,1 @@
+`fs.lchmod` and `fs.lchmodSync` are functions on macOS (and the BSDs), as in Node, instead of `undefined`; a call with a non-string path throws `ERR_INVALID_ARG_TYPE`. On Linux and Windows they stay `undefined`, as in Node.

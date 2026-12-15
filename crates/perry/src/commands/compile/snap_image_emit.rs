@@ -262,8 +262,7 @@ fn classify(words: &[Word], st: &Symtab, data_start: u64) -> Classified {
 
 /// Whether a path names a static the module-path replay record covers.
 fn covered_by_record(path: &str) -> bool {
-    path.split("::")
-        .any(|s| s == "MODULE_PATH_REGISTRY" || s == "PATH_MODULE_INIT_ADDRS")
+    path.split("::").any(|s| s == "MODULE_PATH_REGISTRY")
 }
 
 /// One static as the judge sees it: every changed word of one symbol.

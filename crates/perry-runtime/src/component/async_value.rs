@@ -21,7 +21,7 @@ fn get(fields: f64, index: u32) -> f64 {
 fn set(fields: f64, index: u32, value: f64) {
     crate::array::js_array_set_f64(array_pointer(fields).unwrap(), index, value);
 }
-fn text(bytes: &[u8]) -> f64 {
+pub(super) fn text(bytes: &[u8]) -> f64 {
     crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
         bytes.as_ptr(),
         bytes.len() as u32,

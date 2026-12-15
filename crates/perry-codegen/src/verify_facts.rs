@@ -85,6 +85,55 @@ pub fn register_site_claims(claims: impl IntoIterator<Item = SiteClaim>) {
     }
 }
 
+/// A site the facts judge dead traps when it is reached: the report and exit
+/// of a known-inactive body entry, with verdict `Dead`. A dead site inside a
+/// region that never runs (R-DEAD-REGION) is reached only when the region
+/// does run, so a wrong region verdict stops here.
+pub(crate) fn dead_site(ctx: &mut FnCtx<'_>, e: &Expr) {
+    if !enabled() {
+        return;
+    }
+    let (offset, key) = match e {
+        Expr::PropertyGet {
+            property,
+            byte_offset,
+            ..
+        } => (*byte_offset, property.clone()),
+        Expr::Call {
+            callee,
+            byte_offset,
+            ..
+        } => match callee.as_ref() {
+            Expr::PropertyGet { property, .. } => (*byte_offset, property.clone()),
+            _ => (*byte_offset, "()".to_owned()),
+        },
+        Expr::NativeMethodCall {
+            object: Some(_),
+            method,
+            byte_offset,
+            ..
+        } => (*byte_offset, method.clone()),
+        _ => return,
+    };
+    if offset == 0 {
+        return;
+    }
+    if !ctx.wpfacts.dead_sites.contains(&(offset, key.clone())) {
+        return;
+    }
+    let site = raw_site(
+        ctx,
+        "Dead",
+        Some(&key),
+        &[],
+        "dead site: no value reaches it, it never runs",
+    );
+    ctx.block().call_void(
+        "perry_verify_facts_entry",
+        &[(I64, &site.pointer), (I64, site.len.as_deref().unwrap())],
+    );
+}
+
 use perry_hir::Expr;
 
 use crate::expr::FnCtx;

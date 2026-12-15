@@ -87,7 +87,7 @@ pub(in crate::commands::compile) fn absent_hook_object(
     )?;
     std::fs::create_dir_all(dir)?;
     let path = dir.join("perry_absent_lazy_hook.o");
-    std::fs::write(&path, object)?;
+    super::function_layout::write_atomically(&path, object)?;
     Ok(Some(path))
 }
 
@@ -140,6 +140,55 @@ mod tests {
                 .unwrap()
                 .is_none());
         }
+    }
+
+    /// Concurrent compiles of one project share the cache directory: a link
+    /// never reads the object while another compile, or thread, rewrites it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_rewrite_never_exposes_a_partial_object() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Stop<'a>(&'a AtomicBool);
+        impl Drop for Stop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = absent_hook_object(true, None, &[], dir.path())
+            .unwrap()
+            .unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                let mut short = 0;
+                while !done.load(Ordering::Relaxed) {
+                    if std::fs::read(&path).map_or(0, |b| b.len() as u64) != size {
+                        short += 1;
+                    }
+                }
+                short
+            });
+            let writers: Vec<_> = (0..2)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (0..100)
+                            .map(|_| absent_hook_object(true, None, &[], dir.path()).map(|_| ()))
+                            .collect::<anyhow::Result<Vec<_>>>()
+                    })
+                })
+                .collect();
+            let stop = Stop(&done);
+            let written: Vec<_> = writers.into_iter().map(|w| w.join().unwrap()).collect();
+            drop(stop);
+            assert_eq!(reader.join().unwrap(), 0);
+            for result in written {
+                result.unwrap();
+            }
+        });
+        let stray: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(stray.len(), 1, "{stray:?}");
     }
 
     /// The Mach-O proof: a weak reference to the hook links without `-U` and

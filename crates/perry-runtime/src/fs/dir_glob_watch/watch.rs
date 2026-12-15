@@ -1,4 +1,5 @@
 use super::*;
+use crate::iter_result::iterator_result;
 // Disambiguate from the private `crate::fs::string_value` pulled in by the
 // `use crate::fs::*` glob below — this module wants the trunk's
 // `(&[u8]) -> f64` helper.
@@ -548,15 +549,6 @@ fn close_promise_watcher_return(id: usize) -> Vec<*mut crate::promise::Promise> 
     drop(state.backend);
     remove_abort_listener(state.signal, state.abort_listener);
     state.pending.into_iter().collect()
-}
-
-fn iterator_result(value: f64, done: bool) -> f64 {
-    unsafe {
-        crate::iter_result::make_iter_result(
-            crate::value::JSValue::from_bits(value.to_bits()),
-            done,
-        )
-    }
 }
 
 fn set_named_field(obj: *mut crate::object::ObjectHeader, name: &[u8], value: f64) {

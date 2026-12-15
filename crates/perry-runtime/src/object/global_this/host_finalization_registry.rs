@@ -14,7 +14,7 @@
 //! registry for its newly collected cells' holdings
 //! ([`perry_host_finalization_registry_take_cleared_v1`]) and calls the
 //! cleanup callback with each, reporting exceptions like any task callback.
-use super::host_core_intrinsics::{completion, define_data, factory_function, protected};
+use super::host_core_intrinsics::{completion, define_data, factory_function, protected, text};
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
     gc::RuntimeHandleScope,
@@ -54,12 +54,6 @@ fn undefined() -> f64 {
 }
 fn type_error(message: &str) -> ! {
     crate::object::throw_object_type_error(message.as_bytes())
-}
-fn text(value: &str) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        value.as_ptr(),
-        value.len() as u32,
-    ) as i64)
 }
 fn field(object: f64, index: u32) -> f64 {
     f64::from_bits(

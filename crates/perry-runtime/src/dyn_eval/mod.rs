@@ -62,6 +62,8 @@ pub(crate) mod function_cell;
 mod function_owner;
 mod interp;
 #[cfg(test)]
+mod interp_ns_tests;
+#[cfg(test)]
 mod tests;
 
 /// One parsed interpreted function: the (possibly nested) function AST plus
@@ -300,6 +302,7 @@ pub(crate) fn interp_restore(savepoint: u64) {
     let depth = (savepoint >> 40) as u32;
     roots_truncate(len);
     CALL_DEPTH.with(|c| c.set(depth));
+    crate::dyn_eval_hooks::interp_words_clear();
 }
 
 /// Run interpreted code entered from outside the interpreter (an
@@ -308,15 +311,17 @@ pub(crate) fn interp_restore(savepoint: u64) {
 /// state and is rethrown to the caller's handler.
 pub(crate) fn interp_entry<R>(f: impl FnOnce() -> R) -> R {
     let saved = interp_savepoint();
-    crate::dyn_eval_hooks::interp_active_enter();
+    // R-INTERP-NS: what the caller was writing or calling is not this code's.
+    let words = crate::dyn_eval_hooks::interp_words_take();
     let r = crate::exception::catch_thrown(f);
-    crate::dyn_eval_hooks::interp_active_leave();
+    crate::dyn_eval_hooks::interp_words_restore(words);
     match r {
         Ok(r) => r,
         Err(err) => {
             // The caught value is unrooted here; nothing below
             // allocates before the rethrow roots it again.
             interp_restore(saved);
+            crate::dyn_eval_hooks::interp_words_restore(words);
             crate::exception::rethrow_caught(err)
         }
     }

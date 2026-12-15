@@ -138,8 +138,11 @@ pub(crate) fn lower_set(
     value: &Expr,
     strict: bool,
 ) -> Result<String> {
-    let barrier_needed =
-        !crate::expr::helpers::expr_produces_non_pointer_bits_by_construction(ctx, value);
+    // The receiver may already hold the key (an overwrite): a non-pointer
+    // value still drops the slot's old word (the SATB arm).
+    let stored = crate::expr::StoredValue::of_value(
+        crate::expr::helpers::expr_produces_non_pointer_bits_by_construction(ctx, value),
+    );
     crate::rooting::with_operands_rooted(ctx, &[object, value], |ctx, vals| {
         let (recv_box, val_double) = (vals[0].clone(), vals[1].clone());
         let (obj_bits, obj_handle, obj_ptr) = {
@@ -163,15 +166,16 @@ pub(crate) fn lower_set(
                 let slot_addr = blk.ptrtoint(&slot_ptr, I64);
                 (slot_ptr, slot_addr)
             };
-            crate::expr::write_barrier::emit_jsvalue_slot_store_pointer_tested(
+            crate::expr::write_barrier::emit_jsvalue_slot_store_value_tested(
                 ctx,
                 &slot_ptr,
                 &val_double,
                 &obj_handle,
                 &obj_bits,
                 &slot_addr,
-                barrier_needed,
+                true,
                 "family_set",
+                stored,
             );
             let blk = ctx.block();
             let word_ptr = blk.gep(I8, &obj_ptr, &[(I64, "4")]);
@@ -199,15 +203,16 @@ pub(crate) fn lower_set(
             let slot_addr = blk.ptrtoint(&slot_ptr, I64);
             (slot_ptr, slot_addr)
         };
-        crate::expr::write_barrier::emit_jsvalue_slot_store_pointer_tested(
+        crate::expr::write_barrier::emit_jsvalue_slot_store_value_tested(
             ctx,
             &slot_ptr,
             &val_double,
             &obj_handle,
             &obj_bits,
             &slot_addr,
-            barrier_needed,
+            true,
             "family_set",
+            stored,
         );
         {
             let blk = ctx.block();

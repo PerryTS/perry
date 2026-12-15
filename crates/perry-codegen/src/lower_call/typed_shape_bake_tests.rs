@@ -100,6 +100,7 @@ fn ir_opts() -> CompileOptions {
         program_has_tla: false,
         program_may_register_loader_hooks: false,
         performance_now_is_clock: false,
+        process_stdio_unlinked: false,
         module_graph_has_tla: false,
         is_dynamic_import_target: false,
         namespace_adopts_cjs_exports: false,
@@ -701,7 +702,7 @@ fn imported_stub_mints_with_the_drivers_static_id_and_registers_no_slots() {
             .find(|l| l.contains("call i32 @js_object_layout_for_class_keys_static("))
             .unwrap_or_else(|| panic!("the stub must mint with its static id:\n{ir}"));
         assert!(
-            mint.contains("i32 55,") && mint.ends_with(", i64 0)"),
+            mint.contains("i32 55,") && mint.contains(", i64 0, i32 "),
             "the mint must carry the class id and the stub's all-Any rep:\n{mint}"
         );
         assert!(
@@ -716,7 +717,7 @@ fn imported_stub_mints_with_the_drivers_static_id_and_registers_no_slots() {
         );
         let requested = [own, def_id]
             .into_iter()
-            .find(|id| mint.contains(&format!("ptr @perry_layout_request_{id}, i64 0)")))
+            .find(|id| mint.contains(&format!("ptr @perry_layout_request_{id}, i64 0, i32 ")))
             .unwrap_or_else(|| panic!("the mint requests neither {own} nor {def_id}:\n{mint}"));
         (requested, own, def_id)
     };

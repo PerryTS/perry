@@ -543,6 +543,10 @@ pub struct Gen<'a> {
     /// BOOLVAL (`gen/bool_value.rs`): the operand node of the `typeof`
     /// `expr` walked last; a compare of it with "undefined" takes it.
     pub(crate) typeof_operand: Option<NodeId>,
+    /// R-DEAD-REGION (B): the test of the `if` statement walked last
+    /// (`Gen::if_stmt`): its node, the then and else tests, and whether it
+    /// is a plain-async step arm. `Gen::stmts` takes it after an `if`.
+    pub(crate) last_if_test: Option<(NodeId, u8, u8, bool)>,
     /// The compound `o.k op= v` read being walked (13.15.3 step 2): the
     /// PropertySet's value's `PropertyGet` of the same key at the store's
     /// offset. It is the compound's `UpdateGet` site, not a read site.
@@ -1045,6 +1049,7 @@ impl<'a> Gen<'a> {
             conv_here: false,
             conv_wrap: false,
             typeof_operand: None,
+            last_if_test: None,
             compound_get: None,
             leaving_write_sabotage: false,
             jumps: 0,
@@ -1610,8 +1615,13 @@ impl<'a> Gen<'a> {
         let module = self.modules[mi as usize].1;
         let tm = self.m.tmpls.len() as TmplId;
         let display = format!("{}:{}", self.mods[mi as usize].path_short(), c.name);
+        // The instance's accessor keys: those of the prototype. A static
+        // accessor is an own property of the class object (ECMA-262 15.7.14
+        // ClassDefinitionEvaluation: static elements are defined on F), a key
+        // of another object: it never intercepts an instance's [[Get]] or
+        // [[Set]] (R-STATICNAME). Its holder is the class object below.
         let mut accessor_keys = Vec::new();
-        for (n, _) in c.getters.iter().chain(c.setters.iter()) {
+        for (n, _) in c.proto_getters().chain(c.proto_setters()) {
             let a = self.accessor_atom(mi, c, n);
             if !accessor_keys.contains(&a) {
                 accessor_keys.push(a);
@@ -1622,8 +1632,10 @@ impl<'a> Gen<'a> {
             .iter()
             .map(|cm| self.named_computed(mi, cm))
             .collect();
-        for &(a, _) in named.iter().flatten() {
-            push_unique(&mut accessor_keys, a);
+        for (cm, n) in c.computed_members.iter().zip(&named) {
+            if let (false, Some((a, _))) = (cm.is_static, n) {
+                push_unique(&mut accessor_keys, *a);
+            }
         }
         // A method under a computed key that names one property key
         // (`*[Symbol.iterator]()`, `["k"]()`) is defined under exactly that
@@ -1654,8 +1666,11 @@ impl<'a> Gen<'a> {
                 }
             }
             // A literal has no own `constructor`: it reads
-            // `Object.prototype`'s, which a store into ⊤ may replace.
-            if !c.is_literal_shape() {
+            // `Object.prototype`'s, which a store into ⊤ may replace. Nor
+            // has a declared-keys record (rule CJS-NULLPROTO-CTOR: the
+            // program's `require.cache` is a plain runtime allocation with
+            // exactly its declared keys).
+            if !c.is_literal_shape() && !c.is_declared_keys_record() {
                 let a = self.m.atom("constructor");
                 push_unique(&mut v, a);
             }
@@ -1665,7 +1680,9 @@ impl<'a> Gen<'a> {
         // property key stands under a key not known (`STAR_KEY`), on the
         // template as on its home object (`Gen::class_methods`).
         if c.computed_members.iter().zip(&named).any(|(cm, n)| {
-            n.is_none() && !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method)
+            !cm.is_static
+                && n.is_none()
+                && !matches!(cm.kind, perry_hir::ClassComputedMemberKind::Method)
         }) {
             let star = self.m.atom(crate::STAR_KEY);
             push_unique(&mut accessor_keys, star);
@@ -1766,8 +1783,9 @@ impl<'a> Gen<'a> {
         let cobj = self.m.tok(TokKind::ClassObj(tm));
         // An object literal's layout is no class: its `constructor` is
         // Object's, found up the chain; nothing reaches its class object
-        // (decision 17).
-        if !c.is_literal_shape() {
+        // (decision 17). Nor is a declared-keys record's (rule
+        // CJS-NULLPROTO-CTOR): nothing makes a class object of it.
+        if !c.is_literal_shape() && !c.is_declared_keys_record() {
             let pa = self.m.atom("prototype");
             let pf = self.m.field_r(cobj, pa);
             self.m.add_tok(pf, proto);

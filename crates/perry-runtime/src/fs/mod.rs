@@ -865,6 +865,12 @@ fn mkdir_mode_from_options(options_value: f64, field_name: &str) -> Option<u32> 
         return parse_file_mode(options_value, "mode");
     }
     let mode = unsafe { options_field_value(options_value, b"mode") }?;
+    // `mkdirSync`/`mkdir` call `parseFileMode(options.mode, 'options.mode')`
+    // without a default, so `null` coalesces to `undefined` and throws;
+    // `fs.promises.mkdir` passes `0o777` and keeps the default.
+    if mode.is_null() && field_name == "options.mode" {
+        crate::validators::validate_uint32(f64::from_bits(crate::value::TAG_UNDEFINED), field_name);
+    }
     parse_file_mode(f64::from_bits(mode.bits()), field_name)
 }
 

@@ -50,7 +50,7 @@ impl<'a> Gen<'a> {
         r: u32,
         accessor: bool,
         own: [Option<NodeId>; 2],
-        kn: Option<NodeId>,
+        kn: Option<(NodeId, bool)>,
         hidden: bool,
     ) {
         // The key `o` gains (`STAR_KEY`: a computed one), for the chain keys
@@ -59,7 +59,7 @@ impl<'a> Gen<'a> {
         self.m.define_on.insert((o, dk, !accessor));
         // GLOBK3: a computed key `kn` decides at the solve, by receiver and
         // key (`Cons::DefineAnyKey`, `Model::define_computed_key`).
-        if let (None, Some(kn)) = (&key, kn) {
+        if let (None, Some((kn, sym))) = (&key, kn) {
             let [v, dget, dset] = self.descriptor_reads(desc);
             let [get, set] = [(dget, own[0]), (dset, own[1])].map(|(r, own)| own.unwrap_or(r));
             let site = match accessor {
@@ -88,7 +88,12 @@ impl<'a> Gen<'a> {
             // its getter returns (10.1.8.1 step 7). A copy reads enumerable
             // keys only (7.3.25, 20.1.2.1, 20.1.2.3.1): a define with
             // `enumerable: false` records none.
-            if !(hidden && !accessor) && crate::builtins::object_statics::u8own_rule() {
+            // Rule R-SYM-DEFINE: a key expression that is a Symbol of known
+            // identity is never the String "__proto__" (ToPropertyKey keeps
+            // a Symbol, ECMA-262 7.1.19), so its record (which acts only for
+            // a key that may be "__proto__", `key_may_be_proto`) is none.
+            let sym_key = sym && !self.m.symdef_off;
+            if !(hidden && !accessor) && !sym_key && crate::builtins::object_statics::u8own_rule() {
                 // An accessor's getter runs when a copy Gets the key, with
                 // `this` = the copied object (`Cons::OwnComputedKey`).
                 let (val, this) = match accessor {

@@ -1,0 +1,12 @@
+TypeError: Cannot replace built-in member JSON.stringify: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+TypeError: Cannot delete built-in member Math.max: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+TypeError: Cannot redefine built-in member Reflect.get: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+TypeError: Cannot replace built-in member globalThis.Promise: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+TypeError: Cannot change the prototype of built-in Math: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+TypeError: Cannot replace built-in member util.format: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+TypeError: Cannot replace built-in member process.nextTick: interpreted code (eval, new Function, vm) does not change built-in objects in a compiled program (adding a new member is allowed)
+{"a":1} function function function
+util!
+2
+ok
+compiled

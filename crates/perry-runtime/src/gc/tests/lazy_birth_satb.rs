@@ -53,6 +53,10 @@ fn layout_of(identity: Id) -> (*const crate::object::layout_desc::PerryLayoutDes
             rl::EVENT_TARGET_PROTOTYPE::desc(),
             rl::EVENT_TARGET_PROTOTYPE::WORD,
         ),
+        Id::Int32Array => (
+            rl::INT32_ARRAY_PROTOTYPE::desc(),
+            rl::INT32_ARRAY_PROTOTYPE::WORD,
+        ),
         _ => unreachable!(),
     }
 }
@@ -203,6 +207,10 @@ fn lazy_birth_during_full(identity: Id, when: When, sabotaged: bool) -> bool {
                 super::super::barrier::set_birth_extra_flags(0);
                 SATB_LOG_SABOTAGED.with(|s| s.set(true));
             }
+            // %TypedArray%.prototype before the ask: born by realm setup
+            // (an old object the snapshot reaches) or by this ask (born black).
+            let ta_before = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR
+                .load(std::sync::atomic::Ordering::Acquire) as usize;
             let proto = if event_target {
                 let _ = crate::object::js_get_global_this();
                 crate::array::intrinsic_prototype_addr_if_bound(identity)
@@ -226,6 +234,36 @@ fn lazy_birth_during_full(identity: Id, when: When, sabotaged: bool) -> bool {
                 values.iter().all(|&b| b != crate::value::TAG_HOLE),
                 "every declared slot is filled at birth"
             );
+            // DECLBIRTH1: a kind prototype is born linked to
+            // `%TypedArray%.prototype`, itself born on its declared layout
+            // (by this ask, or before it by the realm): both are checked.
+            let ta_proto = if identity == Id::Int32Array {
+                let ta = crate::object::TYPED_ARRAY_INTRINSIC_PROTO_PTR.load(std::sync::atomic::Ordering::Acquire) as usize;
+                assert_ne!(ta, 0, "premise: %TypedArray%.prototype is born");
+                assert_eq!(
+                    (*(ta as *mut crate::object::ObjectHeader)).parent_class_id,
+                    rl::TYPED_ARRAY_PROTOTYPE::WORD,
+                    "premise: %TypedArray%.prototype born on its declared layout"
+                );
+                let ta_values = filled_slots(ta, rl::TYPED_ARRAY_PROTOTYPE::desc());
+                assert!(ta_values.iter().all(|&b| b != crate::value::TAG_HOLE), "every %TypedArray%.prototype slot is filled");
+                // Born by this ask: born black with its fills. Born before the
+                // cycle: reached through the snapshot, marked once the mark is
+                // complete (AfterRemark); its survival is checked after the
+                // cycle either way.
+                if !sabotaged && (ta_before == 0 || when == When::AfterRemark) {
+                    assert!(ta_before == 0 || ta_before == ta, "%TypedArray%.prototype was replaced");
+                    assert!(is_marked(ta), "%TypedArray%.prototype is marked");
+                    for (pos, &b) in ta_values.iter().enumerate() {
+                        if let Some(p) = pointer_of(b) {
+                            assert!(is_marked(p), "a %TypedArray%.prototype fill value is marked (pos {pos})");
+                        }
+                    }
+                }
+                Some(ta)
+            } else {
+                None
+            };
             if !sabotaged {
                 assert!(is_marked(proto), "the prototype is born marked");
                 for (pos, &b) in values.iter().enumerate() {
@@ -267,6 +305,15 @@ fn lazy_birth_during_full(identity: Id, when: When, sabotaged: bool) -> bool {
                     assert!(heap_objects().contains(&p), "a filled value was freed ({b:#x})");
                 }
             }
+            if let Some(ta) = ta_proto {
+                assert!(heap_objects().contains(&ta), "%TypedArray%.prototype was freed");
+                for b in filled_slots(ta, rl::TYPED_ARRAY_PROTOTYPE::desc()) {
+                    assert_ne!(b, crate::value::TAG_HOLE, "a %TypedArray%.prototype slot reads a hole");
+                    if let Some(p) = pointer_of(b) {
+                        assert!(heap_objects().contains(&p), "a %TypedArray%.prototype fill value was freed ({b:#x})");
+                    }
+                }
+            }
             let stats = verify_old_to_young_edges_covered();
             assert_eq!(stats.missing_edges, 0, "an old-to-young fill edge is unremembered");
             drop(Box::from_raw(chain_root));
@@ -293,6 +340,24 @@ fn a_map_born_by_an_ask_after_the_final_remark_keeps_its_prototype_and_fills() {
 }
 
 #[test]
+fn an_int32_array_born_by_an_ask_after_its_constructor_was_traced_keeps_its_prototypes_and_fills() {
+    assert!(lazy_birth_during_full(
+        Id::Int32Array,
+        When::AfterHolderTraced,
+        false
+    ));
+}
+
+#[test]
+fn an_int32_array_born_by_an_ask_after_the_final_remark_keeps_its_prototypes_and_fills() {
+    assert!(lazy_birth_during_full(
+        Id::Int32Array,
+        When::AfterRemark,
+        false
+    ));
+}
+
+#[test]
 fn an_event_target_born_by_realm_setup_after_the_roots_were_traced_keeps_its_prototype_and_fills() {
     assert!(lazy_birth_during_full(
         Id::EventTarget,
@@ -306,5 +371,13 @@ fn with_the_birth_colour_and_log_sabotaged_a_post_remark_lazy_birth_is_lost() {
     assert!(
         !lazy_birth_during_full(Id::Map, When::AfterRemark, true),
         "with no black birth and no log nothing keeps a prototype born after the last root observation"
+    );
+}
+
+#[test]
+fn with_the_birth_colour_and_log_sabotaged_a_post_remark_int32_array_birth_is_lost() {
+    assert!(
+        !lazy_birth_during_full(Id::Int32Array, When::AfterRemark, true),
+        "with no black birth and no log nothing keeps a kind prototype born after the last root observation"
     );
 }

@@ -257,13 +257,26 @@ fn a_local_class_declaration_is_its_static_record() {
         .lines()
         .find(|l| l.starts_with("@__perry_class_decl_42 = "))
         .expect("declaration constant");
-    assert!(decl.ends_with("i32 2, i32 0 }"), "length 2 in the record: {decl}");
+    // Length, then the instance key list fields (none: no instance keys).
+    assert!(
+        decl.ends_with("i32 2, i32 0, ptr null, i64 0, ptr null }"),
+        "length 2 in the record: {decl}"
+    );
     let values = decl.split(" } { ").nth(1).expect("constant value");
-    let flags: u32 = values.split(", ").nth(3).unwrap().trim_start_matches("i32 ").parse().unwrap();
+    let flags: u32 = values
+        .split(", ")
+        .nth(3)
+        .unwrap()
+        .trim_start_matches("i32 ")
+        .parse()
+        .unwrap();
     assert_ne!(flags & 64, 0, "record flag: {decl}");
     let members = ir
         .lines()
         .find(|l| l.starts_with("@__perry_class_decl_members_42 = "))
         .expect("member records");
-    assert!(members.contains("i32 900, i32 2, i8 0, i8 4, i16 1 }"), "spec length 1: {members}");
+    assert!(
+        members.contains("i32 900, i32 2, i8 0, i8 4, i16 1 }"),
+        "spec length 1: {members}"
+    );
 }

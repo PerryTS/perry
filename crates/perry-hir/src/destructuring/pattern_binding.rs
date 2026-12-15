@@ -78,9 +78,8 @@ fn single_name_target(pat: &ast::Pat) -> Option<String> {
     }
 }
 
-/// Build a call into the runtime iterator-protocol helpers (same dispatch the
-/// assignment-destructuring path uses).
-fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
+/// Build a call into the runtime iterator-protocol helpers.
+pub(super) fn runtime_iterator_call(method: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
     Expr::NativeMethodCall {
         byte_offset,
         module: "__perry_runtime".to_string(),

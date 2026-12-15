@@ -86,12 +86,12 @@ pub(crate) fn declare_data_stores(module: &mut LlModule) {
     module.declare_function(
         "js_crypto_create_cipheriv",
         DOUBLE,
-        &[I64, I64, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     module.declare_function(
         "js_crypto_create_decipheriv",
         DOUBLE,
-        &[I64, I64, I64, DOUBLE],
+        &[DOUBLE, DOUBLE, DOUBLE, DOUBLE],
     );
     // crypto.createSign(alg) / createVerify(alg) -> SignHandle (NaN-boxed).
     module.declare_function("js_crypto_create_sign", DOUBLE, &[I64]);

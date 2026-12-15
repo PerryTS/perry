@@ -470,7 +470,7 @@ unsafe fn strings_equal(a: *const StringHeader, b: *const StringHeader) -> bool 
 /// Extract a string pointer from a value that might be NaN-boxed with various tags.
 /// Does NOT handle SHORT_STRING_TAG (SSO) — those don't carry a heap pointer;
 /// use `string_view_from_bits` for representation-agnostic content access.
-fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
+pub(crate) fn extract_string_ptr_from_value(bits: u64) -> *const StringHeader {
     let upper = bits >> 48;
     match upper {
         0x7FFF => (bits & 0x0000_FFFF_FFFF_FFFF) as *const StringHeader, // STRING_TAG

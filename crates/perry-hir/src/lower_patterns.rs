@@ -614,7 +614,7 @@ fn simple_assign_target_ident_name(target: &ast::AssignTarget) -> Option<&str> {
     }
 }
 
-fn expr_ident_name(expr: &ast::Expr) -> Option<&str> {
+pub(crate) fn expr_ident_name(expr: &ast::Expr) -> Option<&str> {
     match expr {
         ast::Expr::Ident(ident) => Some(ident.sym.as_ref()),
         ast::Expr::Paren(paren) => expr_ident_name(paren.expr.as_ref()),

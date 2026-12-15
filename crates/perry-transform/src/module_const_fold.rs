@@ -240,89 +240,10 @@ fn collect_written_in_stmts(stmts: &[Stmt], written: &mut HashSet<LocalId>) {
 }
 
 fn walk_stmt_exprs(stmt: &Stmt, f: &mut dyn FnMut(&Expr)) {
-    match stmt {
-        Stmt::Let { init: Some(e), .. }
-        | Stmt::Expr(e)
-        | Stmt::Throw(e)
-        | Stmt::Return(Some(e), _) => f(e),
-        Stmt::If {
-            condition,
-            then_branch,
-            else_branch,
-        } => {
-            f(condition);
-            for s in then_branch {
-                walk_stmt_exprs(s, f);
-            }
-            if let Some(e) = else_branch {
-                for s in e {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-        }
-        Stmt::While { condition, body } | Stmt::DoWhile { body, condition } => {
-            f(condition);
-            for s in body {
-                walk_stmt_exprs(s, f);
-            }
-        }
-        Stmt::For {
-            init,
-            condition,
-            update,
-            body,
-        } => {
-            if let Some(s) = init {
-                walk_stmt_exprs(s, f);
-            }
-            if let Some(e) = condition {
-                f(e);
-            }
-            if let Some(e) = update {
-                f(e);
-            }
-            for s in body {
-                walk_stmt_exprs(s, f);
-            }
-        }
-        Stmt::Switch {
-            discriminant,
-            cases,
-            ..
-        } => {
-            f(discriminant);
-            for case in cases {
-                if let Some(t) = &case.test {
-                    f(t);
-                }
-                for s in &case.body {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-        }
-        Stmt::Try {
-            body,
-            catch,
-            finally,
-            ..
-        } => {
-            for s in body {
-                walk_stmt_exprs(s, f);
-            }
-            if let Some(c) = catch {
-                for s in &c.body {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-            if let Some(fin) = finally {
-                for s in fin {
-                    walk_stmt_exprs(s, f);
-                }
-            }
-        }
-        Stmt::Labeled { body, .. } => walk_stmt_exprs(body, f),
-        _ => {}
-    }
+    perry_hir::walker::stmt_any_expr(stmt, &mut |expr| {
+        f(expr);
+        false
+    });
 }
 
 fn fold_stmts(stmts: &mut Vec<Stmt>, consts: &HashMap<LocalId, Expr>) {

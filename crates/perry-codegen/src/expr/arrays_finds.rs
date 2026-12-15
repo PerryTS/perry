@@ -1001,14 +1001,13 @@ pub(crate) fn lower(
                             ctx, &vals[0], &vals[1], false, Some(&access),
                         ));
                     }
-                    let a = vals[0].clone();
-                    let key = vals[1].clone();
-                    let blk = ctx.block();
-                    let handle = unbox_to_i64(blk, &a);
-                    Ok(blk.call(
-                        DOUBLE,
-                        "js_typed_array_index_get_dynamic",
-                        &[(I64, &handle), (DOUBLE, &key)],
+                    // A key without an integer-index proof (`lengthCosts[len]`
+                    // with a double loop counter, `extra[tLen[i]]`) still reads
+                    // inline: header test, Number key in [0, 2^32) and integral,
+                    // live-length bounds, byte load. Misses take the complete
+                    // `[[Get]]` (ta_element_read's exits).
+                    Ok(super::ta_element_read::emit_get_any_key(
+                        ctx, &vals[0], &vals[1], 1,
                     ))
                 });
             }

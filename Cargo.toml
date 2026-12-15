@@ -313,6 +313,14 @@ opt-level = 1
 opt-level = 1
 codegen-units = 256
 
+# `perry compile` hashes the perry binary and the runtime archives for the
+# link cache on every run; at opt-level 1 SHA-256 is ~40% of its CPU.
+[profile.perry-dev.package.sha2]
+opt-level = 3
+
+[profile.perry-dev.package.memchr]
+opt-level = 3
+
 # Optimized production build. It inherits release/distribution settings and
 # package overrides except for its parallel codegen-unit count, while writing
 # to target/prod/ to keep artifacts distinct. Official release workflows and

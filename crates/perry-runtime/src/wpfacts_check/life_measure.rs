@@ -26,6 +26,12 @@
 //! caught outside a measured `try`). Their boundaries are probed then and
 //! counted `late` (survival exact, death "dead by then").
 //!
+//! A hook's frame (`fp`, its last argument) is the compiled body's own frame
+//! address (`llvm.frameaddress(0)`, codegen `verify_facts/life_measure.rs`):
+//! LLVM keeps a frame pointer in a function that takes it, on every target,
+//! so no frame-pointer walk is needed (x86-64 Linux code keeps none: reading
+//! `[rbp]` in the hook followed garbage).
+//!
 //! The run writes `PERRY_LIFE_MEASURE=<path>` (run time) at each turn end:
 //! one row per (site, boundary). `PERRY_FACTS_SABOTAGE=lifekeep` (negative
 //! control): every sample is also stored in a global root.
@@ -168,29 +174,6 @@ fn rate_one() -> bool {
 fn keep() -> bool {
     static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *K.get_or_init(|| knob("PERRY_FACTS_SABOTAGE").as_deref() == Some("lifekeep"))
-}
-
-/// The frame pointer of the compiled body that called the hook calling
-/// this (`#[inline(always)]`: read in the hook's own frame).
-#[inline(always)]
-fn caller_fp() -> usize {
-    let fp: usize;
-    #[cfg(target_arch = "aarch64")]
-    unsafe {
-        std::arch::asm!("mov {}, x29", out(reg) fp, options(nomem, nostack, preserves_flags));
-    }
-    #[cfg(target_arch = "x86_64")]
-    unsafe {
-        std::arch::asm!("mov {}, rbp", out(reg) fp, options(nomem, nostack, preserves_flags));
-    }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    {
-        fp = 0;
-    }
-    if fp == 0 {
-        return 0;
-    }
-    unsafe { *(fp as *const usize) }
 }
 
 impl Measure {
@@ -749,8 +732,7 @@ pub(super) fn full_marked() {
 
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
-    let fp = caller_fp();
+pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64, fp: usize) {
     if crate::arena::alloc_life::on() {
         crate::arena::alloc_life::birth(bits as u64);
     }
@@ -884,8 +866,7 @@ pub extern "C" fn perry_life_birth(bits: i64, site: i64, loop_id: i64) {
 
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_enter(body: i64) {
-    let fp = caller_fp();
+pub extern "C" fn perry_life_enter(body: i64, fp: usize) {
     if super::life_regions::on() {
         super::life_regions::enter(body as u64, fp);
     }
@@ -905,8 +886,7 @@ pub extern "C" fn perry_life_enter(body: i64) {
 
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_return() {
-    let fp = caller_fp();
+pub extern "C" fn perry_life_return(fp: usize) {
     if super::life_regions::on() {
         super::life_regions::ret(fp);
     }
@@ -930,8 +910,7 @@ pub extern "C" fn perry_life_depth() -> i64 {
 /// Never collects.
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_loop(id: i64) {
-    let fp = caller_fp();
+pub extern "C" fn perry_life_loop(id: i64, fp: usize) {
     if super::life_regions::on() {
         super::life_regions::loop_start(id as u64, fp);
     }
@@ -953,11 +932,11 @@ pub extern "C" fn perry_life_loop(id: i64) {
 /// frame, so the frame pointer alone cannot tell these apart).
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_catch(depth: i64) {
+pub extern "C" fn perry_life_catch(depth: i64, fp: usize) {
     let loops = (depth as u64 >> 32) as usize;
     let depth = (depth as u64 & 0xFFFF_FFFF) as usize;
     if super::life_regions::on() {
-        super::life_regions::catch(depth, loops, caller_fp());
+        super::life_regions::catch(depth, loops, fp);
     }
     while table(|t| t.measure.acts.len() > depth) == Some(true) {
         let _ = table(|t| late(t, 2));
@@ -969,8 +948,7 @@ pub extern "C" fn perry_life_catch(depth: i64) {
 
 #[unsafe(no_mangle)]
 #[inline(never)]
-pub extern "C" fn perry_life_iter(loop_id: i64) {
-    let fp = caller_fp();
+pub extern "C" fn perry_life_iter(loop_id: i64, fp: usize) {
     if super::life_regions::on() {
         super::life_regions::iter(loop_id as u64, fp);
     }
