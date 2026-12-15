@@ -1955,6 +1955,7 @@ pub(super) fn compile_function(
                 continue;
             }
             let object = perry_hir::Expr::LocalGet(param.id);
+            crate::lower_call::dataview_intrinsic::install_param_proof(&mut ctx, &f.body, param.id);
             if crate::expr::u8_buffer_read::loop_param_is_accessed(&f.body, param.id) {
                 if let Some(kind) = crate::expr::ta_element_read::receiver_kind(&ctx, &object) {
                     if let Some(slot) = ctx.locals.get(&param.id).cloned() {
