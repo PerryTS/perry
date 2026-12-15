@@ -204,8 +204,8 @@ perry --format json run web-runtime app.ts
 `127.0.0.1` at a free port, prints the URL and runs until Ctrl-C, which stops the
 server and removes the directory (on Windows, Ctrl-C leaves the directory under the
 system temp directory). The server answers GET and HEAD only, serves files below
-that directory only (a path with `..`, an encoded `..`, a backslash or a drive letter
-is refused, and so is a symlink that leads out), and checks that the `Host` header
+that directory only (a path with `..`, an encoded `..`, and on Windows a backslash or a drive letter
+are refused, and so is a symlink that leads out), and checks that the `Host` header
 names the loopback address and port. `.wasm` is served as `application/wasm`, so the
 page compiles its module while it downloads. A program that fetches a relative URL
 gets the files of the page directory, as on a static host; to ship other assets, build
