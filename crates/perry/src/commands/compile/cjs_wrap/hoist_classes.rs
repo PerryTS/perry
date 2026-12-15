@@ -221,15 +221,22 @@ pub fn rewrite_module_exports_class_expression(source: &str) -> Option<String> {
 #[cfg(test)]
 pub fn extract_top_level_class_decls(source: &str) -> (String, Vec<String>, String) {
     let exported_names = super::extract_exports::extract_exports_from_source(source);
-    extract_top_level_class_decls_with_exports(source, &exported_names)
+    let (block, names, rest, _) =
+        extract_top_level_class_decls_with_exports(source, &exported_names, true);
+    (block, names, rest)
 }
 
 /// `exported_names`: `extract_exports_from_source(source)`, which the caller
-/// already computed for its own use.
+/// already computed for its own use. `copy_literal_consts`: apply
+/// R-LITCONST ([`collect_literal_consts`]); the flat emission, whose body runs
+/// at module scope next to the hoisted block, passes `false`. The fourth
+/// result names the literal consts the hoisted block declares at module
+/// scope.
 pub fn extract_top_level_class_decls_with_exports(
     source: &str,
     exported_names: &[String],
-) -> (String, Vec<String>, String) {
+    copy_literal_consts: bool,
+) -> (String, Vec<String>, String, Vec<String>) {
     let bytes = source.as_bytes();
 
     // A top-level `class` candidate discovered by the brace-balanced scan.
@@ -249,10 +256,11 @@ pub fn extract_top_level_class_decls_with_exports(
         extends_parent: Option<String>,
         line_start: usize,
         end: usize,
-        // True iff the class body / extends-head textually references an
-        // IIFE-local binding (#2310 / #5251). Such a class genuinely cannot
-        // be hoisted out of the IIFE.
-        references_iife_local: bool,
+        // The class body (from its opening `{`) and the `extends` head;
+        // whether either textually references an IIFE-local binding
+        // (#2310 / #5251) is decided once every IIFE-local is known.
+        body_text: &'a str,
+        extends_head: &'a str,
     }
     let mut candidates: Vec<ClassCand> = Vec::new();
 
@@ -292,37 +300,6 @@ pub fn extract_top_level_class_decls_with_exports(
     // any IIFE binding, sibling helper, or class cannot be duplicated safely;
     // add only those unsafe names to `iife_locals`, which keeps their dependent
     // classes inside the wrapper.
-    let stripped_source = super::detect::strip_comments_and_strings(source);
-    let function_decls = collect_top_level_function_decls(source, &stripped_source);
-    let function_names: Vec<String> = function_decls.iter().map(|f| f.name.clone()).collect();
-    let class_names = top_level_class_names(source);
-    let mut unsafe_function_names = Vec::new();
-    for decl in &function_decls {
-        let mut blockers = iife_locals.clone();
-        blockers.extend(class_names.iter().cloned());
-        blockers.extend(
-            function_names
-                .iter()
-                .filter(|name| *name != &decl.name)
-                .cloned(),
-        );
-        let unsafe_to_duplicate = class_body_references_any(&decl.block_text, &blockers)
-            || super::extract_requires::identifier_is_reassigned(source, &decl.name)
-            || identifier_used_as_value_outside(
-                &stripped_source,
-                &decl.name,
-                decl.source_start,
-                decl.source_end,
-            )
-            || exported_names.contains(&decl.name);
-        if unsafe_to_duplicate {
-            unsafe_function_names.push(decl.name.clone());
-            if !iife_locals.contains(&decl.name) {
-                iife_locals.push(decl.name.clone());
-            }
-        }
-    }
-
     let mut i = 0usize;
     while i < bytes.len() {
         // Anchor on a `class` keyword at the start of a line (after only
@@ -454,9 +431,6 @@ pub fn extract_top_level_class_decls_with_exports(
                         // keep the class inside the IIFE at its source position.
                         let extends_head =
                             std::str::from_utf8(&bytes[name_end..body_start]).unwrap_or("");
-                        let references_iife_local =
-                            class_body_references_any(body_text, &iife_locals)
-                                || class_body_references_any(extends_head, &iife_locals);
                         let extends_parent = parse_extends_parent(extends_head);
                         if !candidates.iter().any(|c| c.name == class_name) {
                             candidates.push(ClassCand {
@@ -465,7 +439,8 @@ pub fn extract_top_level_class_decls_with_exports(
                                 extends_parent,
                                 line_start,
                                 end: r,
-                                references_iife_local,
+                                body_text,
+                                extends_head,
                             });
                         }
                         i = r;
@@ -481,6 +456,57 @@ pub fn extract_top_level_class_decls_with_exports(
         i += 1;
     }
 
+    // R-LITCONST: a top-level `const K = <literal>` holds the same value in
+    // every evaluation of the factory, so a module-scope copy is the binding
+    // a hoisted class or helper reads; K then stops keeping its readers in
+    // the factory. See `collect_literal_consts` for the admission rule.
+    let stripped_source = super::detect::strip_comments_and_strings(source);
+    let function_decls = collect_top_level_function_decls(source, &stripped_source);
+    let literal_consts = if copy_literal_consts {
+        let classes: Vec<(usize, &str, &str)> = candidates
+            .iter()
+            .map(|c| (c.line_start, c.name.as_str(), c.block_text))
+            .collect();
+        collect_literal_consts(
+            source,
+            &stripped_source,
+            &iife_locals,
+            &classes,
+            &function_decls,
+        )
+    } else {
+        Vec::new()
+    };
+    iife_locals.retain(|n| !literal_consts.iter().any(|k| &k.name == n));
+    let function_names: Vec<String> = function_decls.iter().map(|f| f.name.clone()).collect();
+    let class_names = top_level_class_names(source);
+    let mut unsafe_function_names = Vec::new();
+    for decl in &function_decls {
+        let mut blockers = iife_locals.clone();
+        blockers.extend(class_names.iter().cloned());
+        blockers.extend(
+            function_names
+                .iter()
+                .filter(|name| *name != &decl.name)
+                .cloned(),
+        );
+        let unsafe_to_duplicate = class_body_references_any(&decl.block_text, &blockers)
+            || super::extract_requires::identifier_is_reassigned(source, &decl.name)
+            || identifier_used_as_value_outside(
+                &stripped_source,
+                &decl.name,
+                decl.source_start,
+                decl.source_end,
+            )
+            || exported_names.contains(&decl.name);
+        if unsafe_to_duplicate {
+            unsafe_function_names.push(decl.name.clone());
+            if !iife_locals.contains(&decl.name) {
+                iife_locals.push(decl.name.clone());
+            }
+        }
+    }
+
     // Chain-aware keep decision. Start by keeping every class that directly
     // references an IIFE-local; then iterate to a fixpoint, additionally
     // keeping any class whose `extends` parent is a same-module sibling that
@@ -491,7 +517,15 @@ pub fn extract_top_level_class_decls_with_exports(
     // never force-keep here.
     let cand_names: std::collections::HashSet<&str> =
         candidates.iter().map(|c| c.name.as_str()).collect();
-    let mut kept: Vec<bool> = candidates.iter().map(|c| c.references_iife_local).collect();
+    // A class whose body or extends head references an IIFE-local binding
+    // genuinely cannot be hoisted out of the IIFE.
+    let mut kept: Vec<bool> = candidates
+        .iter()
+        .map(|c| {
+            class_body_references_any(c.body_text, &iife_locals)
+                || class_body_references_any(c.extends_head, &iife_locals)
+        })
+        .collect();
     loop {
         let mut changed = false;
         let kept_names: Vec<String> = candidates
@@ -567,8 +601,23 @@ pub fn extract_top_level_class_decls_with_exports(
         out_source.replace_range(*start..*end, &blanked);
     }
 
-    let hoisted_block = hoisted_blocks.join("\n");
-    (hoisted_block, hoisted_names, out_source)
+    // The module-scope copies come first: hoisted classes and helpers read
+    // them, and a static field initializer runs when its class is defined.
+    // Only a copy some hoisted block reads is declared.
+    let mut copied_const_names: Vec<String> = Vec::new();
+    let mut copies: Vec<String> = Vec::new();
+    for k in &literal_consts {
+        if hoisted_blocks
+            .iter()
+            .any(|block| class_body_references_any(block, std::slice::from_ref(&k.name)))
+        {
+            copies.push(format!("const {} = {};", k.name, k.literal));
+            copied_const_names.push(k.name.clone());
+        }
+    }
+    copies.extend(hoisted_blocks);
+    let hoisted_block = copies.join("\n");
+    (hoisted_block, hoisted_names, out_source, copied_const_names)
 }
 
 /// Issue #2310 — scan the source for **top-level** `let`/`const`/`var`
@@ -914,6 +963,456 @@ fn collect_top_level_let_const_var_names(source: &str) -> Vec<String> {
     }
 
     names
+}
+
+/// A top-level `const` of a CommonJS source admitted by R-LITCONST.
+struct LiteralConst {
+    name: String,
+    /// The value as JavaScript source: the string literal as written,
+    /// `true` / `false` / `null` / `undefined`, or the number the
+    /// initializer computes.
+    literal: String,
+}
+
+/// R-LITCONST (CJSGAP C1). A top-level `const K = <init>` of a CommonJS
+/// source holds the same value in every evaluation of the factory when `init`
+/// is
+///   (a) a number, string, boolean or `null` literal, `undefined`, or an
+///       expression of numeric literals, unary `+`/`-`, `+ - * / %`,
+///       parentheses and earlier such numeric consts (`MAXNONBACKPREDS =
+///       (32 * 1024)`, `GOOD_VOXEL_SIZE = PROXIMITY_RADIUS * 2`), whose
+///       value is a finite number;
+/// and K is
+///   (b) a plain (not destructuring), single-declarator binding that nothing
+///       writes;
+///   (c) declared, in source order, before every top-level class and
+///       function declaration whose text reads K, and before every class
+///       reading a function declaration that reads K. A class is in its
+///       temporal dead zone until its line, so no hoisted class (nor a helper
+///       it calls) can run before K's line would have run in Node; a function
+///       declaration is callable from the top, so one that reads K must come
+///       after K too.
+/// Such a K is copied to module scope (the original stays in the factory, so
+/// a factory read before its line still throws), and stops keeping the
+/// classes and helpers that read it inside the factory. This is the #6585
+/// capture-free helper copy applied to literal consts: the value does not
+/// depend on which evaluation of the factory runs, so open programs and
+/// reloads (`delete require.cache[...]`) see the same value. A factory that
+/// uses direct `eval`, or a `with` statement outside its class bodies (class
+/// code is strict, so `with` there is a method name: SOM's `static with`),
+/// admits nothing: the binding a name means is
+/// then not decided by the source text.
+fn collect_literal_consts(
+    source: &str,
+    stripped: &str,
+    iife_locals: &[String],
+    classes: &[(usize, &str, &str)],
+    functions: &[TopLevelFunctionDecl],
+) -> Vec<LiteralConst> {
+    let class_ranges: Vec<(usize, usize)> = classes
+        .iter()
+        .map(|(start, _, text)| (*start, start + text.len()))
+        .collect();
+    if source_has_direct_eval_or_with(stripped, &class_ranges) {
+        return Vec::new();
+    }
+    let undefined_declared = iife_locals.iter().any(|n| n == "undefined")
+        || functions.iter().any(|f| f.name == "undefined")
+        || classes.iter().any(|(_, name, _)| *name == "undefined");
+    let bytes = stripped.as_bytes();
+    let mut numbers: Vec<(String, f64)> = Vec::new();
+    let mut admitted: Vec<LiteralConst> = Vec::new();
+    let mut depth: i32 = 0;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let at_line_start = i == 0 || bytes[i - 1] == b'\n';
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
+        }
+        if !at_line_start || depth != 0 || !matches!(bytes[i], b'c' | b' ' | b'\t') {
+            i += 1;
+            continue;
+        }
+        let decl_start = i;
+        let Some((name, init_start, init_end, next)) = parse_single_const_decl(bytes, i) else {
+            i += 1;
+            continue;
+        };
+        i = next;
+        let Some(literal) = literal_const_value(
+            &source[init_start..init_end],
+            &stripped[init_start..init_end],
+            &numbers,
+            undefined_declared,
+        ) else {
+            continue;
+        };
+        if let LiteralValue::Number(value) = &literal {
+            numbers.push((name.clone(), *value));
+        }
+        let reserved = name.starts_with("_req_")
+            || name.starts_with("__perry")
+            || name.starts_with("__cjsexp_")
+            || matches!(name.as_str(), "_cjs" | "module" | "exports" | "require");
+        if reserved || super::extract_requires::identifier_is_reassigned(source, &name) {
+            continue;
+        }
+        let me = std::slice::from_ref(&name);
+        let reading_functions: Vec<&TopLevelFunctionDecl> = functions
+            .iter()
+            .filter(|f| class_body_references_any(&f.block_text, me))
+            .collect();
+        let reading_function_names: Vec<String> =
+            reading_functions.iter().map(|f| f.name.clone()).collect();
+        let precedes_readers = reading_functions
+            .iter()
+            .all(|f| decl_start < f.source_start)
+            && classes.iter().all(|(start, _, text)| {
+                decl_start < *start
+                    || !(class_body_references_any(text, me)
+                        || class_body_references_any(text, &reading_function_names))
+            });
+        if !precedes_readers {
+            continue;
+        }
+        admitted.push(LiteralConst {
+            name,
+            literal: literal.into_source(),
+        });
+    }
+    admitted
+}
+
+enum LiteralValue<'a> {
+    Number(f64),
+    Source(&'a str),
+}
+
+impl LiteralValue<'_> {
+    fn into_source(self) -> String {
+        match self {
+            // `f64`'s `Display` is the shortest text that reads back as the
+            // same value, and never an exponent JavaScript would not accept.
+            LiteralValue::Number(value) => format!("{value}"),
+            LiteralValue::Source(text) => text.to_string(),
+        }
+    }
+}
+
+/// `const NAME = <init>` starting at line start `i` of the masked source, one
+/// declarator, ended by `;` or by a newline after which the next token starts
+/// a new statement (an identifier; any other token could continue the
+/// expression, so the declaration is not taken). Returns the name, the init
+/// range and the index to resume the scan at.
+fn parse_single_const_decl(bytes: &[u8], i: usize) -> Option<(String, usize, usize, usize)> {
+    fn is_ident_byte(b: u8) -> bool {
+        b == b'_' || b == b'$' || b.is_ascii_alphanumeric()
+    }
+    let mut p = i;
+    while p < bytes.len() && matches!(bytes[p], b' ' | b'\t') {
+        p += 1;
+    }
+    if !bytes[p..].starts_with(b"const")
+        || !bytes.get(p + 5).is_some_and(|b| matches!(b, b' ' | b'\t'))
+    {
+        return None;
+    }
+    p += 5;
+    while p < bytes.len() && matches!(bytes[p], b' ' | b'\t') {
+        p += 1;
+    }
+    let name_start = p;
+    if bytes.get(p).is_none_or(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    while p < bytes.len() && is_ident_byte(bytes[p]) {
+        p += 1;
+    }
+    if p == name_start {
+        return None;
+    }
+    let name = std::str::from_utf8(&bytes[name_start..p]).ok()?.to_string();
+    while p < bytes.len() && matches!(bytes[p], b' ' | b'\t') {
+        p += 1;
+    }
+    if bytes.get(p) != Some(&b'=') || matches!(bytes.get(p + 1), Some(b'=' | b'>')) {
+        return None;
+    }
+    let init_start = p + 1;
+    let mut nest: i32 = 0;
+    let mut q = init_start;
+    while q < bytes.len() {
+        match bytes[q] {
+            b'(' | b'[' | b'{' => nest += 1,
+            b')' | b']' | b'}' => nest -= 1,
+            b',' if nest == 0 => return None,
+            b';' if nest == 0 => return Some((name, init_start, q, q + 1)),
+            b'\n' if nest == 0 => {
+                let next = bytes[q..].iter().find(|b| !b.is_ascii_whitespace());
+                return match next {
+                    None => Some((name, init_start, q, q)),
+                    Some(b) if is_ident_byte(*b) && !b.is_ascii_digit() => {
+                        Some((name, init_start, q, q))
+                    }
+                    Some(_) => None,
+                };
+            }
+            _ => {}
+        }
+        if nest < 0 {
+            return None;
+        }
+        q += 1;
+    }
+    Some((name, init_start, q, q))
+}
+
+/// The value of a literal const initializer (rule (a) of
+/// [`collect_literal_consts`]), or `None`. `raw` is the initializer as
+/// written, `masked` the same range with strings and comments blanked.
+fn literal_const_value<'a>(
+    raw: &'a str,
+    masked: &str,
+    numbers: &[(String, f64)],
+    undefined_declared: bool,
+) -> Option<LiteralValue<'a>> {
+    let code = masked.trim();
+    if code.is_empty() {
+        // Only strings / comments / a regex: admit exactly one string literal.
+        let lit = raw.trim_start();
+        let offset = raw.len() - lit.len();
+        let bytes = lit.as_bytes();
+        let quote = *bytes.first()?;
+        if quote != b'\'' && quote != b'"' {
+            return None;
+        }
+        let mut j = 1;
+        while j < bytes.len() && bytes[j] != quote {
+            if bytes[j] == b'\n' {
+                return None;
+            }
+            j += if bytes[j] == b'\\' { 2 } else { 1 };
+        }
+        if j >= bytes.len() {
+            return None;
+        }
+        // Anything after the closing quote must be a comment or blank.
+        if !masked[offset + j + 1..].trim().is_empty() {
+            return None;
+        }
+        return Some(LiteralValue::Source(&lit[..=j]));
+    }
+    match code {
+        "true" => return Some(LiteralValue::Source("true")),
+        "false" => return Some(LiteralValue::Source("false")),
+        "null" => return Some(LiteralValue::Source("null")),
+        "undefined" if !undefined_declared => return Some(LiteralValue::Source("undefined")),
+        _ => {}
+    }
+    // A numeric expression is code only: a string, regex or comment (masked
+    // to blanks) could change or hide what the expression computes.
+    if raw
+        .bytes()
+        .zip(masked.bytes())
+        .any(|(r, m)| m == b' ' && !r.is_ascii_whitespace())
+    {
+        return None;
+    }
+    let mut parser = NumericExpr {
+        bytes: code.as_bytes(),
+        pos: 0,
+        numbers,
+    };
+    let value = parser.expr()?;
+    parser.skip_space();
+    if parser.pos != parser.bytes.len() || !value.is_finite() {
+        return None;
+    }
+    Some(LiteralValue::Number(value))
+}
+
+/// Recursive-descent evaluation of rule (a)'s numeric expressions, in IEEE
+/// double arithmetic as JavaScript computes them (`%` is `fmod`, as Rust's
+/// `f64 %`).
+struct NumericExpr<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+    numbers: &'a [(String, f64)],
+}
+
+impl NumericExpr<'_> {
+    fn skip_space(&mut self) {
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|b| b.is_ascii_whitespace())
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_space();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expr(&mut self) -> Option<f64> {
+        let mut value = self.term()?;
+        while let Some(op @ (b'+' | b'-')) = self.peek() {
+            self.pos += 1;
+            let rhs = self.term()?;
+            value = if op == b'+' { value + rhs } else { value - rhs };
+        }
+        Some(value)
+    }
+
+    fn term(&mut self) -> Option<f64> {
+        let mut value = self.unary()?;
+        while let Some(op @ (b'*' | b'/' | b'%')) = self.peek() {
+            self.pos += 1;
+            let rhs = self.unary()?;
+            value = match op {
+                b'*' => value * rhs,
+                b'/' => value / rhs,
+                _ => value % rhs,
+            };
+        }
+        Some(value)
+    }
+
+    fn unary(&mut self) -> Option<f64> {
+        match self.peek()? {
+            // `--x` / `++x` are updates, not two signs.
+            b'-' if self.bytes.get(self.pos + 1) != Some(&b'-') => {
+                self.pos += 1;
+                Some(-self.unary()?)
+            }
+            b'+' if self.bytes.get(self.pos + 1) != Some(&b'+') => {
+                self.pos += 1;
+                self.unary()
+            }
+            _ => self.primary(),
+        }
+    }
+
+    fn primary(&mut self) -> Option<f64> {
+        fn is_ident_byte(b: u8) -> bool {
+            b == b'_' || b == b'$' || b.is_ascii_alphanumeric()
+        }
+        let c = self.peek()?;
+        if c == b'(' {
+            self.pos += 1;
+            let value = self.expr()?;
+            if self.peek()? != b')' {
+                return None;
+            }
+            self.pos += 1;
+            return Some(value);
+        }
+        let start = self.pos;
+        while self
+            .bytes
+            .get(self.pos)
+            .is_some_and(|b| is_ident_byte(*b) || *b == b'.')
+        {
+            // An exponent sign belongs to the literal: `1e-7`.
+            if matches!(self.bytes[self.pos], b'e' | b'E')
+                && self.bytes[start].is_ascii_digit()
+                && !self.bytes[start..self.pos].starts_with(b"0x")
+                && !self.bytes[start..self.pos].starts_with(b"0X")
+                && matches!(self.bytes.get(self.pos + 1), Some(b'+' | b'-'))
+            {
+                self.pos += 1;
+            }
+            self.pos += 1;
+        }
+        let token = std::str::from_utf8(&self.bytes[start..self.pos]).ok()?;
+        if token.is_empty() {
+            return None;
+        }
+        if token.as_bytes()[0].is_ascii_digit() || token.as_bytes()[0] == b'.' {
+            return parse_js_number(token);
+        }
+        self.numbers
+            .iter()
+            .rev()
+            .find(|(name, _)| name == token)
+            .map(|(_, value)| *value)
+    }
+}
+
+/// A JavaScript numeric literal token: decimal (with fraction / exponent),
+/// `0x` / `0o` / `0b`, `_` separators. A legacy octal (`017`), a BigInt
+/// (`10n`) or anything else is `None`.
+fn parse_js_number(token: &str) -> Option<f64> {
+    if token.contains("__") || token.ends_with('_') || token.contains("_.") || token.contains("._")
+    {
+        return None;
+    }
+    let text = token.replace('_', "");
+    let radix = |prefix: &[&str], radix: u32| -> Option<Option<f64>> {
+        let digits = prefix.iter().find_map(|p| text.strip_prefix(p))?;
+        Some(
+            (!digits.is_empty())
+                .then(|| u128::from_str_radix(digits, radix).ok().map(|v| v as f64))
+                .flatten(),
+        )
+    };
+    if let Some(v) = radix(&["0x", "0X"], 16) {
+        return v;
+    }
+    if let Some(v) = radix(&["0o", "0O"], 8) {
+        return v;
+    }
+    if let Some(v) = radix(&["0b", "0B"], 2) {
+        return v;
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() > 1 && bytes[0] == b'0' && bytes[1].is_ascii_digit() {
+        return None;
+    }
+    if !text
+        .bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'e' | b'E' | b'+' | b'-'))
+    {
+        return None;
+    }
+    text.parse::<f64>().ok()
+}
+
+/// A reference to `eval` anywhere in the masked source, or `with (` outside
+/// `class_ranges` (a member `.eval` / `.with` is a property, not either).
+fn source_has_direct_eval_or_with(stripped: &str, class_ranges: &[(usize, usize)]) -> bool {
+    fn is_ident_byte(b: u8) -> bool {
+        b == b'_' || b == b'$' || b.is_ascii_alphanumeric()
+    }
+    let bytes = stripped.as_bytes();
+    for word in ["eval", "with"] {
+        let mut from = 0;
+        while let Some(rel) = stripped[from..].find(word) {
+            let at = from + rel;
+            let end = at + word.len();
+            from = end;
+            let mut before = at;
+            while before > 0 && bytes[before - 1].is_ascii_whitespace() {
+                before -= 1;
+            }
+            let bounded = (at == 0 || !is_ident_byte(bytes[at - 1]))
+                && bytes.get(end).is_none_or(|b| !is_ident_byte(*b))
+                && !(before > 0 && bytes[before - 1] == b'.');
+            if !bounded {
+                continue;
+            }
+            let next = bytes[end..].iter().find(|b| !b.is_ascii_whitespace());
+            let in_class = class_ranges.iter().any(|(s, e)| *s <= at && at < *e);
+            if word == "eval" || (next == Some(&b'(') && !in_class) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 struct TopLevelFunctionDecl {

@@ -102,20 +102,20 @@ pub(super) fn collect_js_module_imports(file_path: &std::path::Path, source: &st
     // `import ... from "spec"` — matches default/named/namespace forms.
     let import_re = IMPORT_RE.get_or_init(|| {
         perry_perex::tooling::Regex::new(
-            r#"(?m)^\s*import\s+(?:[^'"]+?\s+from\s+)?['"]([^'"]+)['"]"#,
+            r#"(?m)^[^\S\n]*import\s+(?:[^'"]+?\s+from\s+)?['"]([^'"]+)['"]"#,
         )
         .expect("import regex")
     });
     // Bare side-effect import: `import "./foo.js";`
     let bare_re = BARE_IMPORT_RE.get_or_init(|| {
-        perry_perex::tooling::Regex::new(r#"(?m)^\s*import\s+['"]([^'"]+)['"]"#)
+        perry_perex::tooling::Regex::new(r#"(?m)^[^\S\n]*import\s+['"]([^'"]+)['"]"#)
             .expect("bare import regex")
     });
     // `export ... from "spec"` — covers `export *`, `export * as ns`,
     // `export { a, b }`. Captures the specifier.
     let export_re = EXPORT_FROM_RE.get_or_init(|| {
         perry_perex::tooling::Regex::new(
-            r#"(?m)^\s*export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]"#,
+            r#"(?m)^[^\S\n]*export\s+(?:\*(?:\s+as\s+\w+)?|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]"#,
         )
         .expect("export from regex")
     });
