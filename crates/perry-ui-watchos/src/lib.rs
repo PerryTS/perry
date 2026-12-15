@@ -10,7 +10,6 @@ pub mod app;
 pub mod background;
 mod gc;
 pub mod haptics;
-pub mod notifications;
 pub mod state;
 pub mod system;
 pub mod tree;
@@ -1557,70 +1556,6 @@ pub extern "C" fn perry_system_is_dark_mode() -> i64 {
 // perry_system_preferences_* / perry_system_keychain_* /
 // perry_system_get_locale live in `system.rs` (real NSUserDefaults /
 // SecItem / NSLocale implementations, ported from iOS).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_send(title: i64, body: i64) {
-    notifications::send(title as *const u8, body as *const u8);
-}
-// Remote push (register/receive/background-receive) has no watchOS equivalent —
-// there is no `UIApplication registerForRemoteNotifications` on watchOS — so
-// these stay no-op stubs. Local notifications below are fully implemented.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_register_remote(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_receive(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_background_receive(_callback: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_interval(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    seconds: f64,
-    repeats: f64,
-) {
-    notifications::schedule_interval(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        seconds,
-        repeats,
-    );
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_calendar(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    timestamp_ms: f64,
-) {
-    notifications::schedule_calendar(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        timestamp_ms,
-    );
-}
-// `UNLocationNotificationTrigger` (geofencing) is iOS-only — no CoreLocation
-// region monitoring on watchOS — so location-triggered notifications stay a
-// no-op stub.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_location(
-    _id_ptr: i64,
-    _title_ptr: i64,
-    _body_ptr: i64,
-    _lat: f64,
-    _lon: f64,
-    _radius: f64,
-) {
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_cancel(id_ptr: i64) {
-    notifications::cancel(id_ptr as *const u8);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_tap(callback: f64) {
-    notifications::set_on_tap(callback);
-}
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_get_screen_width() -> f64 {
     198.0

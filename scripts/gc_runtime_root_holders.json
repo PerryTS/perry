@@ -1495,13 +1495,13 @@
       "why": "Retained Network.framework monitor block captures only native monitor state; JavaScript listeners are held in and rewritten through LISTENERS."
     },
     {
-      "file": "crates/perry-ui-ios/src/notifications.rs",
+      "file": "crates/perry-ui-ios/src/notifications/background_push.rs",
       "name": "NEXT_COMPLETION_HANDLE",
       "verdict": "not_a_gc_pointer",
       "why": "NEXT_COMPLETION_HANDLE is a monotonic numeric id/counter used to address native or callback-registry state; it is never a NaN-boxed JavaScript value."
     },
     {
-      "file": "crates/perry-ui-ios/src/notifications.rs",
+      "file": "crates/perry-ui-ios/src/notifications/background_push.rs",
       "name": "PENDING_COMPLETIONS",
       "verdict": "not_a_gc_pointer",
       "why": "The table owns OS-provided notification completion blocks with integer arguments, not JavaScript closures."

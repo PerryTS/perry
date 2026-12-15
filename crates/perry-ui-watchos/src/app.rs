@@ -22,7 +22,7 @@ pub fn app_create(_title_ptr: *const u8, _width: f64, _height: f64) -> i64 {
     // starts, so the permission dialog fires at launch rather than on the first
     // `notificationSend`. Keeping it Rust-side avoids editing the fixed
     // PerryWatchApp.swift template.
-    crate::notifications::request_authorization();
+    perry_ui_apple::system::notifications::request_authorization();
     1
 }
 

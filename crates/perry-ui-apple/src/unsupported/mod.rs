@@ -8,3 +8,4 @@ mod deep_links;
 mod drag_drop;
 mod location_and_photos;
 mod network;
+mod notifications;

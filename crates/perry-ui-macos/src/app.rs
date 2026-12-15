@@ -1479,7 +1479,7 @@ define_class!(
             device_token: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_device_token(
+                perry_ui_apple::system::notifications::dispatch_device_token(
                     device_token as *const _ as *mut AnyObject,
                 );
             }
@@ -1494,7 +1494,7 @@ define_class!(
             error: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_registration_failure(
+                perry_ui_apple::system::notifications::dispatch_registration_failure(
                     error as *const _ as *mut AnyObject,
                 );
             }
@@ -1509,7 +1509,7 @@ define_class!(
             user_info: &AnyObject,
         ) {
             unsafe {
-                crate::notifications::dispatch_remote_payload(
+                perry_ui_apple::system::notifications::dispatch_remote_payload(
                     user_info as *const _ as *mut AnyObject,
                 );
             }
