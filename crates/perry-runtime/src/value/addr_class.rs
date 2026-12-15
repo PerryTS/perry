@@ -22,8 +22,7 @@
 //! | `[0x40000, 0xE0000)`   | Web Fetch family (Request/Response/Headers/Blob), perry-stdlib   |
 //! |                        | `fetch/mod.rs` `FETCH_HANDLE_ID_{START,END}` (#3973/#3974/#4004) |
 //! | `[0xE0000, 0xF0000)`   | `perry/ui` window ids (`perry_ui::window`)                       |
-//! | `[0xF0000, 0x100000)`  | reserved former Proxy-id range, never a heap payload   |
-//! |                        | (#2846 crash cluster)                                            |
+//! | `[0xF0000, 0x100000)`  | `perry/ui` state ids (`perry_ui::reactive`, `web_state`)         |
 //! | `[0x100000, 0x200000)` | Web Streams ids (perry-stdlib `streams.rs`), `POINTER_TAG`-boxed |
 //! |                        | like every other registry handle (#1545). A number is always a   |
 //! |                        | Number; only the tag says "handle".                              |
@@ -58,15 +57,11 @@ pub const COMMON_HANDLE_BAND_END: usize = 0x40000;
 pub const FETCH_HANDLE_BAND_START: usize = 0x40000;
 pub const FETCH_HANDLE_BAND_END: usize = 0xE0000;
 
-/// `perry/ui` window ids, allocated by `perry_ui::window`.
-pub use perry_abi::{UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START};
-
-/// Revocable Proxy id band `[PROXY_ID_BAND_START, PROXY_ID_BAND_END)`, owned by
-/// the former proxy registry. Kept reserved at the top of the handle
-/// band so fetch ids below never collide with a proxy id (#2846).
-pub const PROXY_ID_BAND_START: usize = 0xF0000;
-/// Exclusive end of the revocable Proxy id band; the Web Streams band follows.
-pub const PROXY_ID_BAND_END: usize = 0x100000;
+/// `perry/ui` window ids (`perry_ui::window`) and state ids (`perry_ui::reactive`, and
+/// `web_state` on the web).
+pub use perry_abi::{
+    UI_STATE_ID_BAND_END, UI_STATE_ID_BAND_START, UI_WINDOW_ID_BAND_END, UI_WINDOW_ID_BAND_START,
+};
 
 /// Web Streams id band `[STREAM_ID_BAND_START, STREAM_ID_BAND_END)`, owned by
 /// perry-stdlib `streams.rs`: the top sub-band of the pointer-tagged handle
@@ -124,6 +119,11 @@ pub fn is_proxy_cell(addr: usize) -> bool {
         && crate::proxy_hooks::is_proxy_header(unsafe { &*((addr - GC_HEADER_SIZE) as *const GcHeader) })
 }
 
+/// True for the id of a `perry/ui` window or state.
+pub fn is_ui_object_band(id: usize) -> bool {
+    (UI_WINDOW_ID_BAND_START..UI_STATE_ID_BAND_END).contains(&id)
+}
+
 /// True when `id` is in the Web Streams sub-band of the handle band. Only a
 /// `POINTER_TAG` payload can be a stream id; callers classify the tag first
 /// (see `object::stream_handle_id`). No GC allocation lives in this band (it
@@ -132,7 +132,7 @@ pub fn is_proxy_cell(addr: usize) -> bool {
 pub fn is_stream_id_band(id: usize) -> bool {
     (STREAM_ID_BAND_START..STREAM_ID_BAND_END).contains(&id)
 }
-const _: () = assert!(PROXY_ID_BAND_END == STREAM_ID_BAND_START);
+const _: () = assert!(UI_STATE_ID_BAND_END == STREAM_ID_BAND_START);
 const _: () = assert!(HANDLE_BAND_MAX == STREAM_ID_BAND_END);
 
 /// Check if a pointer is a valid heap object (safe to dereference GcHeader).
@@ -722,9 +722,9 @@ mod tests {
         assert!(FETCH_HANDLE_BAND_START < FETCH_HANDLE_BAND_END);
         assert!(FETCH_HANDLE_BAND_END <= UI_WINDOW_ID_BAND_START);
         assert!(UI_WINDOW_ID_BAND_START < UI_WINDOW_ID_BAND_END);
-        assert!(UI_WINDOW_ID_BAND_END <= PROXY_ID_BAND_START);
-        assert!(PROXY_ID_BAND_START < PROXY_ID_BAND_END);
-        assert!(PROXY_ID_BAND_END <= STREAM_ID_BAND_START);
+        assert!(UI_WINDOW_ID_BAND_END <= UI_STATE_ID_BAND_START);
+        assert!(UI_STATE_ID_BAND_START < UI_STATE_ID_BAND_END);
+        assert!(UI_STATE_ID_BAND_END <= STREAM_ID_BAND_START);
         assert!(STREAM_ID_BAND_END <= HANDLE_BAND_MAX);
     }
 
@@ -895,7 +895,7 @@ mod tests {
         for (start, end) in [
             (1, COMMON_HANDLE_BAND_END),
             (FETCH_HANDLE_BAND_START, FETCH_HANDLE_BAND_END),
-            (PROXY_ID_BAND_START, PROXY_ID_BAND_END),
+            (UI_STATE_ID_BAND_START, UI_STATE_ID_BAND_END),
             (STREAM_ID_BAND_START, STREAM_ID_BAND_END),
         ] {
             ids.extend([start, start + 8, ((start + end) / 2) & !7, end - 8, end - 1]);
@@ -931,7 +931,7 @@ mod tests {
     fn stream_id_band_is_the_top_of_the_handle_band() {
         assert!(is_stream_id_band(STREAM_ID_BAND_START));
         assert!(is_stream_id_band(HANDLE_BAND_MAX - 1));
-        assert!(!is_stream_id_band(PROXY_ID_BAND_END - 1));
+        assert!(!is_stream_id_band(UI_STATE_ID_BAND_END - 1));
         assert!(is_handle_band(STREAM_ID_BAND_START));
         assert!(is_small_handle(STREAM_ID_BAND_START));
         assert!(!is_proxy_cell(STREAM_ID_BAND_START));

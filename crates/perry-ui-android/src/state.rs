@@ -28,6 +28,7 @@ pub(crate) fn ready() {
 }
 
 pub fn state_create(initial: f64) -> i64 {
+    ready();
     reactive::state_create(initial)
 }
 

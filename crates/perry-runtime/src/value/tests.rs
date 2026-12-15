@@ -252,12 +252,12 @@ fn an_array_hole_stringifies_as_undefined() {
 #[test]
 fn native_handle_tag_is_distinct_from_heap_and_v8() {
     use crate::value::addr_class::{
-        FETCH_HANDLE_BAND_START, HANDLE_BAND_MAX, PROXY_ID_BAND_START, STREAM_ID_BAND_START,
+        FETCH_HANDLE_BAND_START, HANDLE_BAND_MAX, STREAM_ID_BAND_START, UI_STATE_ID_BAND_START,
     };
     for id in [
         1,
         FETCH_HANDLE_BAND_START,
-        PROXY_ID_BAND_START + 1,
+        UI_STATE_ID_BAND_START + 1,
         STREAM_ID_BAND_START,
         HANDLE_BAND_MAX - 1,
     ] {
