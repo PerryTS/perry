@@ -192,6 +192,32 @@ is no longer in control when a wait ends, the pending wake does not run another 
 Programs proven synchronous omit these exports. Use a matching Preview 1
 runtime archive.
 
+### perry run web-runtime
+
+```bash
+perry run web-runtime app.ts          # compile, serve, open the browser
+perry run web-runtime app.ts --no-open
+perry --format json run web-runtime app.ts
+```
+
+`perry run web-runtime` compiles the page into a scratch directory, serves it on
+`127.0.0.1` at a free port, prints the URL and runs until Ctrl-C, which stops the
+server and removes the directory (on Windows, Ctrl-C leaves the directory under the
+system temp directory). The server answers GET and HEAD only, serves files below
+that directory only (a path with `..`, an encoded `..`, a backslash or a drive letter
+is refused, and so is a symlink that leads out), and checks that the `Host` header
+names the loopback address and port. `.wasm` is served as `application/wasm`, so the
+page compiles its module while it downloads. A program that fetches a relative URL
+gets the files of the page directory, as on a static host; to ship other assets, build
+with `perry compile --target web-runtime -o dist/` and host `dist/` yourself.
+
+A browser is opened unless `--no-open` is given, `--format json` is used, `CI` is set,
+or a Linux session has neither `DISPLAY` nor `WAYLAND_DISPLAY`. With `--format json`
+the command prints the compile record, then one line
+`{"target":"web-runtime","url":"http://127.0.0.1:PORT/","directory":"..."}` and keeps
+serving; a script reads that line, drives the URL, then sends SIGINT. `--remote` is
+refused: the page is always built locally.
+
 ### Precompressed output
 
 `--brotli` also writes `index.html.br`, `perry-host.js.br` and `app.wasm.br`

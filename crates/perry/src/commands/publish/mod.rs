@@ -52,7 +52,12 @@ use resolve::{resolve_bundle_id, resolve_entry};
 pub(crate) use server_api::auto_register_license;
 use server_api::{BuildManifest, BuildResponse, CredentialsPayload, ServerMessage};
 
+const WEB_RUNTIME_UNSUPPORTED: &str = "`perry publish web-runtime` is not available: the build hub has no web-runtime target yet. Build the page with `perry compile --target web-runtime -o dist/` and host the directory yourself.";
+
 pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u8) -> Result<()> {
+    if matches!(args.platform, Some(Platform::WebRuntime)) {
+        bail!(WEB_RUNTIME_UNSUPPORTED);
+    }
     if !check_beta_consent("publish") {
         bail!("Aborted.");
     }
@@ -160,6 +165,7 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
             Platform::Linux => "linux".to_string(),
             Platform::Windows => "windows".to_string(),
             Platform::Web => "web".to_string(),
+            Platform::WebRuntime => bail!(WEB_RUNTIME_UNSUPPORTED),
         }
     } else if let Some(ref t) = saved.default_target {
         // Have a saved default — use it (user can change via prompt below)

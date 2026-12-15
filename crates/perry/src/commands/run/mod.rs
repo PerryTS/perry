@@ -18,6 +18,8 @@ mod launch;
 mod metadata;
 mod remote;
 mod resign;
+mod static_server;
+mod web_runtime;
 
 pub use android::{build_and_run_android, build_and_run_wearos, install_and_launch_android};
 pub use devices::{
@@ -39,7 +41,7 @@ pub use resign::{
 #[derive(Args, Debug)]
 pub struct RunArgs {
     /// Positional args: [platform] [input]. Platform is one of: macos, ios,
-    /// visionos, watchos, tvos, android, wearos, linux, windows, web. If the first arg is not a
+    /// visionos, watchos, tvos, android, wearos, linux, windows, web, web-runtime. If the first arg is not a
     /// known platform it is treated as the input file/directory.
     pub positional: Vec<String>,
 
@@ -82,6 +84,12 @@ pub struct RunArgs {
     #[arg(long)]
     pub geisterhand_port: Option<u16>,
 
+    /// With `web-runtime`: serve the page but do not open a browser. Also the
+    /// default for `--format json`, on CI (`CI` set) and on a Linux session
+    /// without a display.
+    #[arg(long)]
+    pub no_open: bool,
+
     /// Arguments passed to the compiled program
     #[arg(last = true)]
     pub program_args: Vec<String>,
@@ -121,6 +129,7 @@ pub fn parse_platform(s: &str) -> Option<Platform> {
         "linux" => Some(Platform::Linux),
         "windows" => Some(Platform::Windows),
         "web" => Some(Platform::Web),
+        "web-runtime" => Some(Platform::WebRuntime),
         _ => None,
     }
 }
@@ -134,6 +143,11 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
 
     // 2. Resolve target and device
     let (target, device_udid) = resolve_target(platform, &args)?;
+
+    let web_runtime = target.as_deref() == Some(web_runtime::TARGET);
+    if web_runtime && args.remote {
+        bail!("web-runtime builds locally only; drop --remote");
+    }
 
     // 3. Decide local vs remote compilation
     let needs_cross = matches!(
@@ -191,6 +205,18 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
     let project_root = find_project_root(&project_dir);
     let (app_name, bundle_id) = read_app_metadata(&project_root, &input);
 
+    // A page is a directory that only exists to be served, so it lives in a
+    // scratch directory that goes away with the command.
+    let page_dir = if web_runtime {
+        Some(
+            tempfile::Builder::new()
+                .prefix("perry-run-web-runtime-")
+                .tempdir()?,
+        )
+    } else {
+        None
+    };
+
     // Local compile path
     let compile_args = CompileArgs {
         define: Vec::new(),
@@ -198,7 +224,10 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         source_root_target: None,
         macro_import_stack: Vec::new(),
         input: input.clone(),
-        output: Some(PathBuf::from(&app_name)),
+        output: Some(match &page_dir {
+            Some(dir) => dir.path().to_path_buf(),
+            None => PathBuf::from(&app_name),
+        }),
         keep_intermediates: false,
         print_hir: false,
         no_link: false,
@@ -284,6 +313,10 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
             let config = super::publish::load_config();
             resign_for_development(&result.output_path, &config, udid, format)?;
         }
+    }
+
+    if web_runtime {
+        return web_runtime::serve(&result.output_path, args.no_open, format);
     }
 
     launch(&result, device_udid.as_deref(), &args.program_args, format)
