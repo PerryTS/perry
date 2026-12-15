@@ -80,12 +80,10 @@ unsafe fn dispatch_handle_own_method(
     ))
 }
 
-/// Whether `handle_id` is a `perry/ui` window that has no method `method_name`. Its
-/// methods answer `undefined`, so the result of the call cannot tell.
-unsafe fn is_missing_window_method(handle_id: usize, method_name: &str) -> bool {
-    (crate::value::addr_class::UI_WINDOW_ID_BAND_START
-        ..crate::value::addr_class::UI_WINDOW_ID_BAND_END)
-        .contains(&handle_id)
+/// Whether `handle_id` is a `perry/ui` window or state that has no method `method_name`.
+/// Their methods can answer `undefined`, so the result of the call cannot tell.
+unsafe fn is_missing_ui_method(handle_id: usize, method_name: &str) -> bool {
+    crate::value::addr_class::is_ui_object_band(handle_id)
         && crate::object::handle_property_dispatch().is_some_and(|read| {
             read(handle_id as i64, method_name.as_ptr(), method_name.len()).to_bits()
                 == crate::value::TAG_UNDEFINED
@@ -125,7 +123,7 @@ unsafe fn dispatch_handle_native_method(
             {
                 return v;
             }
-            if is_missing_window_method(raw_ptr, method_name) {
+            if is_missing_ui_method(raw_ptr, method_name) {
                 crate::error::js_throw_type_error_not_a_function(
                     std::ptr::null(),
                     0,

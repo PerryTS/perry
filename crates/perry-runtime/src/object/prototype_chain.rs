@@ -1360,7 +1360,7 @@ fn default_owner_prototype_rejects_handles_and_keeps_ordinary_objects() {
         COMMON_HANDLE_BAND_END - 1,
         FETCH_HANDLE_BAND_START,
         FETCH_HANDLE_BAND_END - 1,
-        PROXY_ID_BAND_START,
+        UI_STATE_ID_BAND_START,
         STREAM_ID_BAND_START,
         HANDLE_BAND_MAX - 1,
     ] {

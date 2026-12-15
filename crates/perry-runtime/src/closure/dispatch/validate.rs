@@ -127,8 +127,7 @@ pub fn get_valid_func_ptr(closure: *const ClosureHeader) -> *const u8 {
 ///
 /// #6320. The `js_closure_callN` entry points take a RAW `*const ClosureHeader`
 /// — codegen has already stripped the NaN-box tag (`js_closure_unbox_callee_
-/// checked`) — so a proxy callee arrives here as its bare registry id
-/// (`PROXY_ID_BAND_START + id`). The compiler emits a `ProxyApply` node only
+/// checked`) — so a proxy callee arrives here as its bare registry id. The compiler emits a `ProxyApply` node only
 /// when it can statically prove the callee is a proxy; a proxy read out of a
 /// dynamically-typed slot (`const g = obj.m` / `arr[0]` / `map.get(k)`)
 /// reaches this generic path with
