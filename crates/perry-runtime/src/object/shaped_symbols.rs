@@ -78,6 +78,16 @@ pub(crate) unsafe fn own_private(obj: *const ObjectHeader, symbol: usize) -> Opt
     (value != crate::value::TAG_HOLE).then_some(value)
 }
 
+/// The inline storage slot `obj`'s key list gives `symbol`, present or not.
+///
+/// # Safety
+/// `obj` is a live ordinary object.
+pub(crate) unsafe fn listed_slot(obj: *const ObjectHeader, symbol: usize) -> Option<u32> {
+    let (keys, _) = object_keys_and_live_slot_count(obj);
+    let slot = keys.storage_slot(position_in(keys, symbol)?);
+    (slot < object_inline_capacity(obj)).then_some(slot)
+}
+
 /// Fill the hole of `symbol` on an object whose layout lists it: the key is
 /// listed optional with `entry` (so the hole is its absence), its slot is
 /// inline and still the hole, and no later symbol key is present (filling it

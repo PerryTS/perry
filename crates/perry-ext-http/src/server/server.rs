@@ -265,6 +265,10 @@ pub struct HttpPendingRequest {
     /// Parked on the server, which visits it; a dispatcher roots its copy
     /// before running JS and writes the fresh word back before parking.
     pub response: f64,
+    /// A `node:http` server object's exchange is queued with the connection's
+    /// socket in `response` and the route here: its dispatch constructs the
+    /// response.
+    pub(crate) route: Option<crate::server::response::ResponseRoute>,
     pub skip_default_response: bool,
     pub h2_stream_handle: i64,
     pub h2_stream_headers: Vec<(String, String)>,
@@ -1500,6 +1504,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         object_handle(owner.get()),
         req_root.get(),
         res_root.get(),
+        pending.route.take(),
     ));
 
     if typed {

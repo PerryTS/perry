@@ -1225,8 +1225,10 @@ pub(crate) fn incoming_set<K: LayoutKey>(receiver: f64, name: &'static [u8], val
 }
 
 /// Store `value` as `name` (key `K` of runtime layout `word`): a present
-/// data key of the layout is one slot store, anything else the ordinary
-/// [[Set]]. The value has the key's declared type.
+/// data key of the layout is one slot store, an absent one on an extensible
+/// object whose chain intercepts none of the layout's keys is created in its
+/// slot, anything else is the ordinary [[Set]]. The value has the key's
+/// declared type.
 fn layout_set<K: LayoutKey>(word: u32, receiver: f64, name: &'static [u8], value: K::Value) {
     let (slot, value) = (K::SLOT, value.bits());
     if layout_field(receiver, word, slot).is_some() {
@@ -1235,6 +1237,12 @@ fn layout_set<K: LayoutKey>(word: u32, receiver: f64, name: &'static [u8], value
         // SAFETY: the key is present plain data in its slot.
         unsafe { crate::object::store_object_field_slot(obj, slot as usize, value.to_bits()) };
         return;
+    }
+    if let Some(obj) = crate::object::field_get_set::runtime_read_site::object_receiver(receiver) {
+        // SAFETY: a live object.
+        if unsafe { crate::node_stream::instance_birth::create_absent(obj, word, slot, value) } {
+            return;
+        }
     }
     // SAFETY: `receiver` is a live value.
     unsafe {

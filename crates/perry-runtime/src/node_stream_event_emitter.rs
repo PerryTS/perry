@@ -2034,9 +2034,9 @@ pub(super) extern "C" fn ns_capture_rejection(
 }
 
 /// [[Set]] of runtime symbol `atom` on an object born on its instance layout,
-/// done in its slot: an own writable data property is overwritten; a listed
-/// hole is filled when the layout's sealed chain has no setter or read-only
-/// property for it. `false`, having changed nothing, for anything else.
+/// done in its slot: an own writable data property is overwritten; an absent
+/// key of the layout is created (`create_absent`). `false`, having changed
+/// nothing, for anything else.
 fn layout_symbol_set(
     target: f64,
     atom: &'static crate::object::layout_desc::StaticAtom,
@@ -2057,8 +2057,9 @@ fn layout_symbol_set(
         };
         let obj = obj as *mut crate::object::ObjectHeader;
         sym::store_own_data(obj, symbol, value.to_bits(), false)
-            || (super::instance_birth::on_layout_with_plain_chain(obj, (*layout).layout_id)
-                && sym::fill_listed_hole(obj, symbol, value.to_bits(), 0))
+            || sym::listed_slot(obj, symbol).is_some_and(|slot| {
+                super::instance_birth::create_absent(obj, (*layout).layout_id, slot, value)
+            })
     }
 }
 

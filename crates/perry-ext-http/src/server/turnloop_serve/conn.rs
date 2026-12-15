@@ -27,7 +27,9 @@ use turnloop_http::http1;
 use super::wire::{self, Framing};
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
 use crate::server::request::{alloc_incoming_message, incoming_socket_assign, IncomingMessage};
-use crate::server::response::{alloc_http1_server_response_for_turnloop, ResponseShape};
+use crate::server::response::{
+    alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
+};
 use crate::server::server::{with_base_server, with_base_server_mut, HttpPendingRequest};
 
 /// The request being decoded, before it becomes an `IncomingMessage`.
@@ -657,9 +659,9 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
             }
             Some(Step::Dispatch(mut request, message, send_continue)) => {
                 net::deadline_park(id.value());
-                // The response is born here, outside the connection borrow:
-                // the birth allocates. Nothing allocates between the birth
-                // and the queue, where the server's scanner reaches it.
+                // The messages are born outside the connection borrow: a
+                // birth allocates. Nothing allocates between the last one
+                // and the queue, where the server's scanner reaches them.
                 let seq = with_conn(id, |c| c.active.as_ref().map(|a| a.seq))
                     .flatten()
                     .unwrap_or(0);
@@ -675,7 +677,7 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                     ServerOwner::Http(_) => {
                         let owner = roots
                             .root_nanbox(crate::server::server::object::value(server.address()));
-                        Some(crate::server::server::object::message_class(&owner, false))
+                        crate::server::server::object::message_class(&owner, false)
                     }
                     ServerOwner::Legacy(id) => {
                         with_base_server(id, |s| s.request_class).filter(|value| {
@@ -690,12 +692,20 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                         request_class,
                     )
                 });
-                let response = alloc_http1_server_response_for_turnloop(
-                    id.value(),
-                    seq,
-                    req.get(),
-                    max_requests,
-                );
+                let response = match server {
+                    // The dispatch constructs `server[kServerResponse]` once,
+                    // from the socket and the route.
+                    ServerOwner::Http(_) => {
+                        request.route = response_route(id.value(), seq);
+                        id.value()
+                    }
+                    ServerOwner::Legacy(_) => alloc_http1_server_response_for_turnloop(
+                        id.value(),
+                        seq,
+                        req.get(),
+                        max_requests,
+                    ),
+                };
                 request.server_handle = server.address();
                 request.request = req.get();
                 request.response = response;
@@ -796,9 +806,9 @@ fn finish_request(
 ) -> (HttpPendingRequest, Box<IncomingMessage>, bool) {
     let mut im = IncomingMessage::new(
         building.method.clone(),
-        building.url.clone(),
-        building.headers_lower.clone(),
-        building.raw_headers.clone(),
+        building.url,
+        building.headers_lower,
+        building.raw_headers,
         building.body,
         c.peer_address.clone(),
         c.peer_port,
@@ -846,6 +856,7 @@ fn finish_request(
             // Both born by the dispatch step, outside this connection borrow.
             request: f64::from_bits(JsValue::UNDEFINED.bits()),
             response: f64::from_bits(JsValue::UNDEFINED.bits()),
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),

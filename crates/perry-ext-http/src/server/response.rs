@@ -878,9 +878,10 @@ fn heap_implicit_head(handle: i64) {
 }
 
 /// `this._header = head` for a heap response whose implicit head is encoded
-/// now: the one place an implicit head becomes the object's `_header`.
+/// now: the one place an implicit head becomes the object's `_header`. A head
+/// `writeHead` committed is already there ([`finish_heap_head`]).
 fn store_encoded_head(handle: i64) {
-    if !heap::is_response(handle) {
+    if !heap::is_response(handle) || response_state(handle).is_some_and(|sr| sr.header_committed) {
         return;
     }
     let scope = perry_ffi::TransientRootScope::enter();
@@ -1895,7 +1896,7 @@ pub(crate) fn _force_link_helpers(v: f64) -> bool {
 mod turnloop_shape;
 pub(crate) use turnloop_shape::{
     alloc_http1_server_response_for_turnloop, alloc_server_response_for_turnloop,
-    exchange_response, req_handle_of, stream_receiver_gone,
+    exchange_response, req_handle_of, response_route, stream_receiver_gone, ResponseRoute,
 };
 
 #[cfg(test)]

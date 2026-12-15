@@ -49,6 +49,19 @@ pub extern "C" fn js_http_server_message_class(server: f64, response: bool) -> f
     unsafe { super::property_ops::reflect::js_reflect_get(server, key, server) }
 }
 
+/// Whether `class` is the realm's own `http.ServerResponse` (or
+/// `http.IncomingMessage`), whose construct is the message's native birth.
+#[unsafe(no_mangle)]
+pub extern "C" fn js_http_is_default_message_class(class: f64, response: bool) -> bool {
+    let name = if response {
+        "ServerResponse"
+    } else {
+        "IncomingMessage"
+    };
+    unsafe { super::native_module::bound_native_callable_module_and_method(class) }
+        .is_some_and(|(module, method)| module == "http" && method == name)
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn js_http_default_incoming_message() -> f64 {
     super::bound_native_callable_export_value("http", "IncomingMessage")
