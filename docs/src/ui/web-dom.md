@@ -136,7 +136,7 @@ The window options of `App`, `appSetMinSize` and `appSetMaxSize` do nothing:
 the browser owns the frame. So do the `tray*` calls.
 
 The shared source is
-`crates/perry-codegen-wasm/src/ui_dom.js`. Each `// @dom` section occupies the
+`crates/perry/src/commands/compile/run_pipeline/ui_dom.js`. Each `// @dom` section occupies the
 matching slot in `wasm_runtime.js` before minification. Keep the two sets of
 markers in the same order. The legacy `__perryUiDispatch` table and
 `callWasmClosure` still handle legacy values.

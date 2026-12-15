@@ -11,7 +11,7 @@ source, not from running it, and may be incomplete.
 
 Paths are relative to `crates/`. `<p>` stands for a platform, as in
 `perry-ui-<p>/src/state.rs`. "Web" means the DOM code shared by `--target web`
-and `web-runtime`, in `perry-codegen-wasm/src/ui_dom.js`.
+and `web-runtime`, in `perry/src/commands/compile/run_pipeline/ui_dom.js`.
 
 | Rule | Canonical behaviour | Source | Known deviations (to be fixed) |
 |---|---|---|---|
