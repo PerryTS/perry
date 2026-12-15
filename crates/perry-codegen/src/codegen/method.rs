@@ -896,6 +896,7 @@ pub(super) fn compile_method(
         poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
+        ta_held: Default::default(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -1795,6 +1796,9 @@ pub(super) fn compile_method(
     if !method.is_async && !method.is_generator {
         ctx.method_home_local = crate::expr::super_method::elided_method_home(&ctx, method_body);
     }
+    // R-TA-HOLD: never in an async/generator method or its generator owner.
+    let resumable = method.is_async || method.is_generator || generator_owner;
+    crate::expr::ta_hold::install(&mut ctx, &method.params, method_body, resumable);
     if ctor_no_super_throw {
         ctx.block()
             .call(DOUBLE, "js_throw_reference_error_this_before_super", &[]);
