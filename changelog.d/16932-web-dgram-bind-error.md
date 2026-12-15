@@ -1,0 +1,1 @@
+- fix(runtime): on `--target web`, a `dgram` bind or send now fails with `EADDRNOTAVAIL` (the code `listen` reports on a page) from a later tick instead of `EIO` from inside the call, so `events.once(socket, "listening")` rejects instead of hanging; an `'error'` with no listener is thrown as in Node, on every target (#16932)
