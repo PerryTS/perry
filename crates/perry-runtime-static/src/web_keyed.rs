@@ -4,11 +4,11 @@
 use perry_runtime::ui_text_registry::{
     js_foreach_keyed_register, js_register_foreach_keyed_handler,
 };
-use perry_runtime::web_dom::{insert_child, remove_child};
+use perry_runtime::web_dom::{insert_child, owners, remove_child};
 use perry_runtime::web_state;
 use perry_ui::reactive::{
-    foreach_keyed_handler, nanboxed_child_handle, nanboxed_closure_ptr, register_ops,
-    register_state_ops, NativeOps, StateOps, TextfieldSync,
+    foreach_keyed_handler, forget_host, has_host, nanboxed_child_handle, nanboxed_closure_ptr,
+    register_ops, register_state_ops, NativeOps, StateOps, TextfieldSync,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -53,10 +53,17 @@ static STATES: StateOps = StateOps {
     get: get_state,
     set: set_state,
     release: release_state,
+    dispose: owners::dispose,
 };
 
+/// A host first painted inside a count-form row ends with that row; perry-ui's own owners
+/// cover one painted inside a keyed row.
 extern "C" fn handler(container: i64, key: f64, render: f64, items: f64) {
+    let first = !has_host(container);
     foreach_keyed_handler(container, key, render, items);
+    if first {
+        owners::on_cleanup(Box::new(move || forget_host(container)));
+    }
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);

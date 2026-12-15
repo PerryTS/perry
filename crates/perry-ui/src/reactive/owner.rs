@@ -41,13 +41,21 @@ unsafe extern "C" {
     fn js_ui_owner_current() -> u64;
 }
 
+/// Set on the ids the web runtime issues for its own count-form owners; none of them is in this
+/// arena, so they read as no owner.
+const RUNTIME_OWNED: u64 = 1 << 63;
+
 impl OwnerId {
-    /// Nonzero encoding; 0 is "no owner".
-    fn bits(self) -> u64 {
+    /// The id as the runtime's owner stack holds it: nonzero, 0 is "no owner".
+    pub fn bits(self) -> u64 {
         (u64::from(self.generation) << 32) | (u64::from(self.index) + 1)
     }
 
-    fn from_bits(bits: u64) -> Option<Self> {
+    /// The owner the runtime's owner stack names by `bits`.
+    pub fn from_bits(bits: u64) -> Option<Self> {
+        if bits & RUNTIME_OWNED != 0 {
+            return None;
+        }
         let index = (bits as u32).checked_sub(1)?;
         Some(Self {
             index,

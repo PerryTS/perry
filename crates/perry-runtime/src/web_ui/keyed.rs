@@ -1,5 +1,6 @@
 //! DOM operations the keyed `ForEach` moves rows with, exported for the
 //! crate that links perry-ui's reconcile (perry-runtime cannot depend on it).
+pub use super::owners;
 use super::{Host, Web};
 
 /// Inserts `child`, or moves it when attached; `at` counts the host's children without `child`.
