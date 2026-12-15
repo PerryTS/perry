@@ -16,6 +16,7 @@ mod apple_info_plist;
 mod asset_manifest;
 mod asset_modules;
 mod audit_manifest;
+mod cache_files;
 mod bootstrap;
 mod build_cache;
 mod bundle_apple;

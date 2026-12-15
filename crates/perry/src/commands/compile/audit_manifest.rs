@@ -29,10 +29,10 @@ fn write_audit_manifest(ctx: &CompilationContext) -> std::io::Result<()> {
         manifest.modules.push(record);
     }
     let dir = &ctx.cache_dir;
-    fs::create_dir_all(dir)?;
+    super::cache_files::create_dir_all(dir)?;
     let path = dir.join("audit.json");
     let json = serde_json::to_string_pretty(&manifest).map_err(|e| std::io::Error::other(e))?;
-    fs::write(&path, json)?;
+    super::cache_files::write_atomic(&path, json)?;
     Ok(())
 }
 

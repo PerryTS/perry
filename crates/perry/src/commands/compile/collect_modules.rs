@@ -159,7 +159,7 @@ pub(super) fn cjs_support_path(ctx: &mut CompilationContext) -> PathBuf {
     // Canonical, like every collected module's key: the file itself is
     // written only after the walk, so its directory is canonicalized.
     let dir = ctx.cache_dir.join("synthetic-modules");
-    let _ = std::fs::create_dir_all(&dir);
+    let _ = super::cache_files::create_dir_all(&dir);
     let dir = dir.canonicalize().unwrap_or(dir);
     let path = dir.join(format!("perry-cjs-{:016x}.mjs", hasher.finish()));
     // Compiler-generated code: compiled natively wherever the cache dir is
