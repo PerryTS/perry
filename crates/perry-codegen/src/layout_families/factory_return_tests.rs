@@ -112,6 +112,7 @@ fn new(class: &str) -> Expr {
 
 fn dynamic(callee: Expr) -> Expr {
     Expr::NewDynamic {
+        cjs_class_ref: None,
         byte_end: 0,
         callee: Box::new(callee),
         args: vec![],

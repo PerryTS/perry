@@ -316,6 +316,16 @@ pub struct LoweringContext {
     /// module/value resolution table — do not use it for anything requiring
     /// runtime-accurate native-module semantics.
     pub(crate) require_destructured_native_locals: HashMap<String, String>,
+    /// R-CLASS-REF-NEW: the import source of a compiled CommonJS module's
+    /// static edge record (`import { __perry_cjs_record as __perry_cjs_rec_N }
+    /// from S`, keyed by `__perry_cjs_rec_N`) and of a default import from a
+    /// JS module (keyed by its local): what the `require` syntax of a wrapped
+    /// module names. Lowering state only; no fact reads it.
+    pub(crate) cjs_import_sources: HashMap<String, String>,
+    /// R-CLASS-REF-NEW: a const bound from a static require edge: `const { K:
+    /// x } = __perry_require_static_N()` gives `x -> (S, Some(K))`, `const ns
+    /// = __perry_require_static_N()` gives `ns -> (S, None)`.
+    pub(crate) cjs_required_locals: HashMap<LocalId, (String, Option<String>)>,
     /// Built-in module aliases from require(): local_name -> module_name (e.g., "myFs" -> "fs")
     pub(crate) builtin_module_aliases: Vec<(String, String)>,
     /// Stack of type parameter scopes (for nested generics)

@@ -407,6 +407,9 @@ pub(crate) fn lower_module_decl(
                                 ctx.register_imported_func(local.clone(), local.clone());
                             }
                         }
+                        if crate::ir::is_cjs_record_export(&imported) {
+                            ctx.cjs_import_sources.insert(local.clone(), source.clone());
+                        }
                         specifiers.push(ImportSpecifier::Named { imported, local });
                     }
                     ast::ImportSpecifier::Default(default) => {
@@ -506,6 +509,7 @@ pub(crate) fn lower_module_decl(
                             if source == "react" && !whole_decl_type_only {
                                 ctx.react_default_import_local = Some(local.clone());
                             }
+                            ctx.cjs_import_sources.insert(local.clone(), source.clone());
                         }
                         specifiers.push(ImportSpecifier::Default { local });
                     }

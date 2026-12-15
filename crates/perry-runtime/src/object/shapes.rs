@@ -7261,6 +7261,38 @@ pub(crate) unsafe fn published_static_request(
     Some(word)
 }
 
+/// STATICKEYS (read by a debug assertion only): the record a reused static word names holds the
+/// keys the request publishes, in order. Its keys array is the canonical list
+/// (the address is the content identity); a request's list may be a class's
+/// own array of the same content, so keys equal by value count too.
+///
+/// # Safety
+/// `keys` is a live keys array of at least `count` entries.
+pub(crate) unsafe fn published_word_keys_match(
+    word: u32,
+    keys: *const ArrayHeader,
+    count: u32,
+) -> bool {
+    let Some(record) =
+        ShapeSlab::agent_record_for_word_present(crate::codegen_abi::LayoutWord(word))
+    else {
+        return false;
+    };
+    let published = (*record).keys as usize as *const ArrayHeader;
+    if published == keys {
+        return true;
+    }
+    if published.is_null() || keys.is_null() {
+        return count == 0;
+    }
+    let a = crate::array::array_elements_ptr(published) as *const f64;
+    let b = crate::array::array_elements_ptr(keys) as *const f64;
+    (0..count as usize).all(|i| {
+        let (x, y) = (*a.add(i), *b.add(i));
+        x.to_bits() == y.to_bits() || crate::string::js_string_equals_value(x, y) != 0
+    })
+}
+
 fn identity_of_published_word(word: LayoutWord) -> u32 {
     shape_record_for_word(word).map_or(0, |r| unsafe { ((*r.0.as_ptr()).shape_id).0 })
 }

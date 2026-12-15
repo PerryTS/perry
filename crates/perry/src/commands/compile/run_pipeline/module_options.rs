@@ -7,6 +7,7 @@ use super::imported_classes::{
 };
 use super::*;
 
+mod cjs_class_refs;
 mod class_closure;
 mod compile_options;
 mod import_routes;
@@ -91,6 +92,7 @@ pub(super) fn prepare_module(
     let is_entry = path == entry_path;
     let init = init_inputs::collect(env, path, hir_module, is_entry);
     let mut routes = import_routes::collect(env, hir_module)?;
+    cjs_class_refs::add(env, hir_module, &mut routes.imported_classes);
 
     class_closure::close(env, &mut routes.imported_classes);
 

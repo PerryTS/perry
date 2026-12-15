@@ -513,6 +513,7 @@ mod tests {
         };
         let new = |callee: Expr| {
             Stmt::Expr(Expr::NewDynamic {
+                cjs_class_ref: None,
                 callee: Box::new(callee),
                 args: Vec::new(),
                 byte_offset: 0,

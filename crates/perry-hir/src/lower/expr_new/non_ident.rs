@@ -68,6 +68,7 @@ pub(crate) fn lower_new_non_ident(
                 .transpose()?
                 .unwrap_or_default();
             return Ok(Expr::NewDynamic {
+                cjs_class_ref: None,
                 callee: Box::new(class_value),
                 args,
                 byte_offset: new_byte_offset,
@@ -248,6 +249,7 @@ pub(crate) fn lower_new_non_ident(
         }
     }
     Ok(Expr::NewDynamic {
+        cjs_class_ref: None,
         byte_end: 0,
         callee,
         args,

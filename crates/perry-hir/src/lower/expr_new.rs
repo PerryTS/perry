@@ -126,6 +126,7 @@ fn lower_module_export_new(
         })
     } else {
         Ok(Expr::NewDynamic {
+            cjs_class_ref: None,
             callee,
             args: lower_optional_args(ctx, Some(args))?,
             byte_offset,
@@ -325,6 +326,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             .is_some_and(|args| args.iter().any(|arg| arg.spread.is_some()));
         if is_stream_constructor_value && !has_spread_arg {
             return Ok(Expr::NewDynamic {
+                cjs_class_ref: None,
                 byte_end: 0,
                 callee: Box::new(Expr::PropertyGet {
                     byte_end: 0,
@@ -442,6 +444,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     crate::lower_decl::fresh_class_decl_self_binding(ctx, source_class_name)
                 {
                     return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
                         byte_end: 0,
                         callee: Box::new(Expr::LocalGet(self_id)),
                         args: lower_optional_args(ctx, new_expr.args.as_deref())?,
@@ -716,6 +719,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             if let Some((module_name, method_name)) = repl_constructor {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
@@ -748,6 +752,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             if let Some(export) = http_class_export {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
@@ -803,6 +808,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             if let Some(export) = v8_class {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
@@ -1648,6 +1654,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 let callee = lower_expr(ctx, &new_expr.callee)?;
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(callee),
                     args,
@@ -1735,6 +1742,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 .unwrap_or_default();
             if let Some(func_id) = callee_func_at_entry {
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::FuncRef(func_id)),
                     args,
@@ -1824,6 +1832,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }
                     None => {
                         return Ok(Expr::NewDynamic {
+                            cjs_class_ref: None,
                             byte_end: 0,
                             callee: Box::new(Expr::LocalGet(local_id)),
                             args,
@@ -1861,6 +1870,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }
                 }) {
                     return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
                         byte_end: 0,
                         callee: Box::new(Expr::LocalGet(local_id)),
                         args,
@@ -1925,6 +1935,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         .is_some_and(|first| !first.is_uppercase())
                 {
                     return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
                         byte_end: 0,
                         callee: Box::new(Expr::PropertyGet {
                             byte_end: 0,
@@ -2030,6 +2041,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     );
                 }
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(super::unresolved_global_get_expr(
                         source_class_name.to_string(),
@@ -2081,6 +2093,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     .any(|cid| !ctx.locals.id_set().contains(cid))
             {
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(super::unresolved_global_get_expr(
                         source_class_name.to_string(),
