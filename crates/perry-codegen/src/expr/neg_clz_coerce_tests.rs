@@ -17,7 +17,6 @@ use perry_hir::types::Type;
 use perry_hir::{BinaryOp, Expr, Function, Module, Param, Stmt, UnaryOp};
 
 const A: u32 = 1;
-const B: u32 = 2;
 const C: u32 = 3;
 
 fn param(id: u32, ty: Type) -> Param {

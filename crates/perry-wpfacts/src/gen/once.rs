@@ -167,7 +167,6 @@ pub(crate) fn once_closures(module: &Module) -> FxHashMap<u32, Once> {
         out: &mut out,
         lets: FxHashMap::default(),
         wrappers: &wrappers,
-        at_most,
         single: FxHashSet::default(),
     };
     w.body(&module.init, Kind::Ordered { reload: false });
@@ -231,7 +230,6 @@ struct Walk<'r, 'a> {
     lets: FxHashMap<u32, &'a Expr>,
     /// Rule ONCE call form: wrapper binding -> the position of its callback.
     wrappers: &'r FxHashMap<u32, usize>,
-    at_most: bool,
     /// Locals declared at the top level of a body that runs at most once:
     /// one binding instance (rule ONCE region form).
     single: FxHashSet<u32>,

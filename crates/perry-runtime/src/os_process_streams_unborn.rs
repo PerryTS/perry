@@ -69,8 +69,8 @@ pub(crate) fn stdout_write_is_builtin() -> bool {
     }
 }
 
-/// Test-only switch: drop the rooting of [`js_process_stdout_write_call`]
-/// (the sabotage twin of the stdout-write birth test: the arguments only).
+// Test-only switch: drop the rooting of [`js_process_stdout_write_call`]
+// (the sabotage twin of the stdout-write birth test: the arguments only).
 #[cfg(test)]
 thread_local! {
     pub(crate) static SABOTAGE_UNROOTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

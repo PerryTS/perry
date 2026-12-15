@@ -83,6 +83,7 @@ impl<T: Copy> BandVec<T> {
     }
 
     /// Is the storage still the adopted band array?
+    #[cfg(test)]
     pub(super) fn is_image(&self) -> bool {
         !self.heap
     }
@@ -153,6 +154,10 @@ impl<T: Copy> BandColumn<T> {
     }
 
     /// Does the column's first chunk hold the adopted band array?
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn is_image(&self) -> bool {
         self.band_cap != 0
     }
@@ -163,6 +168,7 @@ impl<T: Copy> BandColumn<T> {
     }
 
     /// Rows in the heap chunk.
+    #[cfg(test)]
     pub(super) fn heap_rows(&self) -> usize {
         self.heap.len()
     }
@@ -170,11 +176,6 @@ impl<T: Copy> BandColumn<T> {
     #[inline(always)]
     pub(super) fn len(&self) -> usize {
         self.band_len + self.heap.len()
-    }
-
-    #[inline(always)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 
     #[inline(always)]
@@ -187,6 +188,10 @@ impl<T: Copy> BandColumn<T> {
         }
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     #[inline(always)]
     pub(super) fn get_mut(&mut self, id: usize) -> Option<&mut T> {
         if id < self.band_len {
@@ -218,6 +223,10 @@ impl<T: Copy> BandColumn<T> {
         }
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn clear(&mut self) {
         self.band_len = 0;
         self.heap.clear();
@@ -351,6 +360,10 @@ impl EdgeIndex {
         i
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn insert(&mut self, key: (u32, u64), head: u32) {
         *self.head_mut(key) = head;
     }
@@ -427,6 +440,10 @@ impl EdgeIndex {
             .map(|slot| ((slot.parent, slot.edge_hash), slot.head))
     }
 
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+    ))]
     pub(super) fn clear(&mut self) {
         self.slots.fill(PerryBandEdgeV1::EMPTY);
         self.len = 0;
@@ -445,6 +462,7 @@ impl EdgeIndex {
     }
 
     /// Is the storage still the adopted band array?
+    #[cfg(test)]
     pub(super) fn is_image(&self) -> bool {
         self.slots.is_image()
     }
@@ -643,6 +661,7 @@ pub(crate) fn band_nodes() -> u32 {
 
 /// Is the node column's first chunk the band array (`.0`) / is the edge
 /// index still the band array (`.1`)?
+#[cfg(test)]
 pub(crate) fn band_storage_is_image() -> (bool, bool) {
     with_table_or((false, false), |t| (t.nodes.is_image(), t.edges.is_image()))
 }
