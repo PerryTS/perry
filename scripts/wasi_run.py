@@ -127,6 +127,11 @@ def run_case(perry: Path, wasmtime: str, source: Path, output: Path,
             peer = subprocess.Popen([sys.executable, str(source.parent / "_helpers" / config["peer"])],
                                     stdout=subprocess.PIPE, text=True)
             peer_args = peer.stdout.readline().split()
+            if not peer_args:
+                peer.kill()
+                peer.wait()
+                result["detail"] = f"peer {config['peer']} exited with {peer.returncode} before printing its ports"
+                return result
         try:
             executed = subprocess.run(
                 [wasmtime, "run", *WASMTIME_FLAGS[flavour], *config.get("wasmtime_args", []), str(wasm),
