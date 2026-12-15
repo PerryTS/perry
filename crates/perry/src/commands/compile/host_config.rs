@@ -111,6 +111,27 @@ fn should_report_wildcard_expansion(
     !auto_default || added > 0 || skipped_native > 0
 }
 
+/// Targets with no host to load a prebuilt Node-API sidecar.
+pub(super) fn native_addons_unsupported(target: &str) -> bool {
+    matches!(
+        target,
+        "web-legacy"
+            | "android"
+            | "android-arm64"
+            | "android-x64"
+            | "harmonyos"
+            | "harmonyos-simulator"
+            | "ios"
+            | "ios-simulator"
+            | "tvos"
+            | "tvos-simulator"
+            | "watchos"
+            | "watchos-simulator"
+            | "visionos"
+            | "visionos-simulator"
+    )
+}
+
 pub(super) fn apply_pkg_and_toml_config(
     args: &CompileArgs,
     project_root: &Path,
@@ -1410,25 +1431,7 @@ pub(super) fn apply_pkg_and_toml_config(
 
     if !ctx.native_addon_packages.is_empty() || !ctx.native_addon_paths.is_empty() {
         let target = args.target.as_deref().unwrap_or("native");
-        let unsupported = matches!(
-            target,
-            "web"
-                | "wasm"
-                | "android"
-                | "android-arm64"
-                | "android-x64"
-                | "harmonyos"
-                | "harmonyos-simulator"
-                | "ios"
-                | "ios-simulator"
-                | "tvos"
-                | "tvos-simulator"
-                | "watchos"
-                | "watchos-simulator"
-                | "visionos"
-                | "visionos-simulator"
-        );
-        if unsupported {
+        if native_addons_unsupported(target) {
             anyhow::bail!(
                 "`perry.nativeAddons` / `perry.nativeAddonPaths` are unavailable for target `{target}`; prebuilt Node-API sidecars are supported only on desktop/server targets"
             );

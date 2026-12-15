@@ -102,9 +102,14 @@ pub enum Platform {
     Wearos,
     Linux,
     Windows,
+    /// A page directory: a Preview 1 module plus `perry-host.js`.
     Web,
-    /// The Preview 1 module plus `perry-host.js` page; `perry run` only.
+    /// The previous name of `web`; still accepted, with a warning.
     WebRuntime,
+    /// The previous name of `web`; still accepted, with a warning.
+    Wasm,
+    /// The previous browser backend; goes away in the next release. `perry run` only.
+    WebLegacy,
 }
 
 #[derive(Subcommand, Debug)]

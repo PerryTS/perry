@@ -52,18 +52,31 @@ use resolve::{resolve_bundle_id, resolve_entry};
 pub(crate) use server_api::auto_register_license;
 use server_api::{BuildManifest, BuildResponse, CredentialsPayload, ServerMessage};
 
-const WEB_RUNTIME_UNSUPPORTED: &str = "`perry publish web-runtime` is not available: the build hub has no web-runtime target yet. Build the page with `perry compile main.ts --target web-runtime -o dist/` and host the directory yourself.";
+const WEB_LEGACY_UNSUPPORTED: &str = "`perry publish web-legacy` is not available: the build hub has no target by that name. Publish with `perry publish web`, or build the previous backend locally with `perry compile main.ts --target web-legacy -o app.html`.";
 
 /// Checked before consent, credentials or any upload.
-fn refuse_web_runtime(args: &PublishArgs) -> Result<()> {
-    if matches!(args.platform, Some(Platform::WebRuntime)) {
-        bail!(WEB_RUNTIME_UNSUPPORTED);
+fn refuse_web_legacy(args: &PublishArgs) -> Result<()> {
+    if matches!(args.platform, Some(Platform::WebLegacy)) {
+        bail!(WEB_LEGACY_UNSUPPORTED);
     }
     Ok(())
 }
 
+/// `web-runtime` and `wasm` are old spellings of `web`; say so once.
+fn warn_old_web_spelling(args: &PublishArgs) {
+    let typed = match args.platform {
+        Some(Platform::WebRuntime) => "web-runtime",
+        Some(Platform::Wasm) => "wasm",
+        _ => return,
+    };
+    if let Some(warning) = super::compile::web_target::resolve(typed).and_then(|r| r.warning) {
+        eprintln!("{warning}");
+    }
+}
+
 pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u8) -> Result<()> {
-    refuse_web_runtime(&args)?;
+    refuse_web_legacy(&args)?;
+    warn_old_web_spelling(&args);
     if !check_beta_consent("publish") {
         bail!("Aborted.");
     }
@@ -74,7 +87,7 @@ pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u
         Some(Platform::Android) | Some(Platform::Wearos) => Some("android"),
         Some(Platform::Linux) => Some("linux"),
         Some(Platform::Windows) => Some("windows"),
-        Some(Platform::Web) => Some("web"),
+        Some(Platform::Web | Platform::WebRuntime | Platform::Wasm) => Some("web"),
         _ => Some("macos"),
     };
 
@@ -170,8 +183,8 @@ fn run_async(args: PublishArgs, format: OutputFormat, _use_color: bool) -> Resul
             Platform::Wearos => "android".to_string(),
             Platform::Linux => "linux".to_string(),
             Platform::Windows => "windows".to_string(),
-            Platform::Web => "web".to_string(),
-            Platform::WebRuntime => bail!(WEB_RUNTIME_UNSUPPORTED),
+            Platform::Web | Platform::WebRuntime | Platform::Wasm => "web".to_string(),
+            Platform::WebLegacy => bail!(WEB_LEGACY_UNSUPPORTED),
         }
     } else if let Some(ref t) = saved.default_target {
         // Have a saved default — use it (user can change via prompt below)

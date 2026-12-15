@@ -126,10 +126,10 @@ describe("brotli copies of the bundle", () => {
 
     test("--brotli is an error for any other target", () => {
         copyFileSync(program("console.ts"), join(root, "other.ts"));
-        const result = spawnSync(compiler, ["compile", "other.ts", "--target", "web", "--brotli", "-o", "other"],
+        const result = spawnSync(compiler, ["compile", "other.ts", "--target", "web-legacy", "--brotli", "-o", "other"],
             { cwd: root, encoding: "utf8", timeout: 30000 });
         assert.notEqual(result.status, 0);
-        assert.match(result.stderr, /--brotli only applies to --target web-runtime/);
+        assert.match(result.stderr, /--brotli only applies to --target web,/);
         assert.deepEqual(readdirSync(root).filter(name => name.startsWith("other")), ["other.ts"]);
     });
 });

@@ -651,21 +651,22 @@ fn test_resolve_build_march_precedence_and_unset_default() {
 }
 
 #[test]
-fn publish_refuses_web_runtime_before_consent_or_upload() {
+fn publish_refuses_web_legacy_before_consent_or_upload_and_takes_the_other_spellings() {
     use clap::Parser;
     #[derive(Parser)]
     struct Cli {
         #[command(flatten)]
         publish: PublishArgs,
     }
-    let args = Cli::parse_from(["perry", "web-runtime"]).publish;
-    let error = refuse_web_runtime(&args).unwrap_err().to_string();
-    assert!(
-        error.contains("perry compile main.ts --target web-runtime -o dist/"),
-        "{error}"
-    );
+    let args = Cli::parse_from(["perry", "web-legacy"]).publish;
+    let error = refuse_web_legacy(&args).unwrap_err().to_string();
+    assert!(error.contains("perry publish web`"), "{error}");
     let error = run(args, OutputFormat::Text, false, 0)
         .unwrap_err()
         .to_string();
-    assert_eq!(error, WEB_RUNTIME_UNSUPPORTED);
+    assert_eq!(error, WEB_LEGACY_UNSUPPORTED);
+    for name in ["web", "web-runtime", "wasm"] {
+        let args = Cli::parse_from(["perry", name]).publish;
+        assert!(refuse_web_legacy(&args).is_ok(), "{name}");
+    }
 }

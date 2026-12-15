@@ -166,7 +166,7 @@ fn derive_target_key(target: Option<&str>) -> String {
         Some("visionos-simulator") => "visionos-simulator".to_string(),
         Some("harmonyos") => "harmonyos".to_string(),
         Some("harmonyos-simulator") => "harmonyos-simulator".to_string(),
-        Some("web") => "web".to_string(),
+        Some("web") | Some("web-legacy") => "web".to_string(),
         Some(other) => other.to_string(),
     }
 }

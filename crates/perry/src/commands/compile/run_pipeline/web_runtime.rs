@@ -73,7 +73,7 @@ fn check_destination<'a>(dir: &Path, wasm: &str, host: &'a str) -> Result<Destin
             || fs::read(&path)? != expected.as_bytes()
         {
             bail!(
-                "web-runtime will not overwrite {}; choose an empty output directory",
+                "--target web will not overwrite {}; choose an empty output directory",
                 path.display()
             );
         }
@@ -83,7 +83,7 @@ fn check_destination<'a>(dir: &Path, wasm: &str, host: &'a str) -> Result<Destin
     let module = match module.symlink_metadata() {
         Ok(meta) if meta.is_file() && matching_host => Module::Replace(fingerprint(&module)?),
         Ok(meta) if meta.is_file() && dir.join("index.html").try_exists()? => Module::Unowned,
-        Ok(_) => bail!("web-runtime will not overwrite {}", module.display()),
+        Ok(_) => bail!("--target web will not overwrite {}", module.display()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Module::Missing,
         Err(e) => return Err(e.into()),
     };
@@ -128,7 +128,7 @@ fn rollback(file: &fs::File, module: &Path, expected: [u8; 32]) -> Result<()> {
     }
     if fingerprint(module)? != expected {
         bail!(
-            "web-runtime output changed during rollback: {}",
+            "--target web output changed during rollback: {}",
             module.display()
         );
     }
@@ -140,7 +140,7 @@ fn rollback(file: &fs::File, module: &Path, expected: [u8; 32]) -> Result<()> {
     let result = (|| {
         if !same_file(file, &saved) || !fingerprint(&saved).is_ok_and(|hash| hash == expected) {
             bail!(
-                "web-runtime output changed during rollback: {}",
+                "--target web output changed during rollback: {}",
                 module.display()
             );
         }
@@ -200,7 +200,7 @@ fn replace_file(
     let compiled = fingerprint(source)?;
     if !module.symlink_metadata()?.is_file() || fingerprint(module)? != expected {
         bail!(
-            "web-runtime output changed during compilation: {}",
+            "--target web output changed during compilation: {}",
             module.display()
         );
     }
@@ -317,13 +317,13 @@ fn publish(
     let _publishing = publication_lock(dir)?;
     if check_destination(dir, wasm, initial.host.unwrap_or(host))? != initial {
         bail!(
-            "web-runtime output changed during compilation: {}",
+            "--target web output changed during compilation: {}",
             module.display()
         );
     }
     if initial.module == Module::Unowned && fingerprint(&module)? != fingerprint(&source)? {
         bail!(
-            "web-runtime will not overwrite {}; choose an empty output directory",
+            "--target web will not overwrite {}; choose an empty output directory",
             module.display()
         );
     }
@@ -363,7 +363,7 @@ fn publish(
         }
         let current = check_destination(dir, wasm, host)?.module;
         if !dir.join("perry-host.js").try_exists()? || !dir.join("index.html").try_exists()? {
-            bail!("web-runtime output changed during publication");
+            bail!("--target web output changed during publication");
         }
         match initial.module {
             Module::Missing => publish_new(&source, &module)
@@ -378,7 +378,7 @@ fn publish(
                 Ok(())
             }
             _ => bail!(
-                "web-runtime output changed during publication: {}",
+                "--target web output changed during publication: {}",
                 module.display()
             ),
         }
@@ -444,7 +444,7 @@ fn restore_host(
         let expected: [u8; 32] = Sha256::digest(contents).into();
         if !path.symlink_metadata()?.is_file() || fingerprint(path)? != expected {
             bail!(
-                "web-runtime output changed during rollback: {}",
+                "--target web output changed during rollback: {}",
                 path.display()
             );
         }
@@ -481,6 +481,33 @@ fn finish_publication(
     Err(failure)
 }
 
+/// `-o` names the page directory. Anything that looks like a file is refused
+/// before a directory of that name can be created, and so is an existing file.
+fn check_output(dir: &Path) -> Result<()> {
+    match dir.extension().and_then(|e| e.to_str()) {
+        Some("html" | "htm") => bail!(
+            "--target web writes a directory, not a file: {} \n  \
+             Use -o <directory> (for example -o dist); open its index.html or serve it over HTTP.",
+            dir.display()
+        ),
+        Some("wasm") => bail!(
+            "--target web writes a directory, not a .wasm file: {} \n  \
+             For a page, use -o <directory> (for example -o dist).\n  \
+             For a standalone module, use --target wasip1.\n  \
+             For the previous raw module during this release, use --target web-legacy -o app.wasm.",
+            dir.display()
+        ),
+        _ => {}
+    }
+    if dir.exists() && !dir.is_dir() {
+        bail!(
+            "--target web writes a directory, but {} is a file; choose another -o, or remove it.",
+            dir.display()
+        );
+    }
+    Ok(())
+}
+
 pub(super) fn compile(
     mut args: CompileArgs,
     parse_cache: Option<&mut ParseCache>,
@@ -489,19 +516,25 @@ pub(super) fn compile(
     verbose: u8,
 ) -> Result<CompileResult> {
     if args.no_link || args.output_type != "executable" {
-        bail!("--target web-runtime requires a linked executable");
+        bail!("--target web requires a linked executable");
     }
     let brotli = args.brotli;
+    if args.minify {
+        eprintln!(
+            "warning: --minify has no effect for --target web; the host script is written as is."
+        );
+    }
     let dir = args.output.take().unwrap_or_else(|| "dist".into());
+    check_output(&dir)?;
     let stem = args
         .input
         .file_stem()
         .and_then(|s| s.to_str())
-        .context("web-runtime requires a UTF-8 input filename")?;
+        .context("--target web requires a UTF-8 input filename")?;
     let wasm = format!("{stem}.wasm");
     let host = HOST.replacen("__PERRY_WASM_FILE__", &serde_json::to_string(&wasm)?, 1);
     fs::create_dir_all(&dir)
-        .with_context(|| format!("creating web-runtime output directory {}", dir.display()))?;
+        .with_context(|| format!("creating web output directory {}", dir.display()))?;
     let dom_host = std::cell::LazyCell::new(|| with_dom(&host));
     let initial = check_destination(&dir, &wasm, &host)
         .or_else(|_| check_destination(&dir, &wasm, &dom_host))?;
@@ -527,7 +560,7 @@ pub(super) fn compile(
     result.target = WEB_RUNTIME.into();
     result.output_path = dir.join("index.html");
     match format {
-        OutputFormat::Text => println!("Wrote web-runtime page: {}", result.output_path.display()),
+        OutputFormat::Text => println!("Wrote web page: {}", result.output_path.display()),
         OutputFormat::Json => println!(
             "{}",
             serde_json::json!({
@@ -541,6 +574,36 @@ pub(super) fn compile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_is_a_directory_and_a_file_name_is_refused_before_anything_is_made() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["x.html", "x.htm", "x.wasm"] {
+            let path = root.path().join(name);
+            let error = check_output(&path).unwrap_err().to_string();
+            assert!(error.contains("-o <directory>"), "{error}");
+            assert!(!path.exists(), "{name} must not be created");
+        }
+        let wasm = check_output(&root.path().join("app.wasm"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            wasm.contains("--target wasip1") && wasm.contains("--target web-legacy -o app.wasm"),
+            "{wasm}"
+        );
+    }
+
+    #[test]
+    fn an_existing_file_is_never_replaced_by_the_page_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("app");
+        fs::write(&binary, b"native").unwrap();
+        let error = check_output(&binary).unwrap_err().to_string();
+        assert!(error.contains("is a file"), "{error}");
+        assert_eq!(fs::read(&binary).unwrap(), b"native");
+        assert!(check_output(&root.path().join("fresh")).is_ok());
+        assert!(check_output(root.path()).is_ok());
+    }
 
     #[test]
     fn the_web_host_filesystem_never_leaves_a_granted_directory() {

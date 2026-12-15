@@ -7,24 +7,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::static_server::StaticServer;
+use super::web_target;
 use crate::OutputFormat;
 
 /// The `--target` name `perry run web-runtime` compiles for.
-pub(super) const TARGET: &str = "web-runtime";
+pub(super) const TARGET: &str = web_target::WEB;
 
 /// Flags only a page understands, and the ones it cannot honour.
 pub(super) fn check_args(args: &super::RunArgs, web_runtime: bool) -> Result<()> {
     if !web_runtime {
         if args.no_open {
-            anyhow::bail!("--no-open only applies to `perry run web-runtime`");
+            anyhow::bail!("--no-open only applies to `perry run web`");
         }
         return Ok(());
     }
     if args.remote {
-        anyhow::bail!("web-runtime builds locally only; drop --remote");
+        anyhow::bail!("a web page builds locally only; drop --remote");
     }
     if !args.program_args.is_empty() {
-        anyhow::bail!("a web-runtime page has no command line; drop the arguments after `--`");
+        anyhow::bail!("a web page has no command line; drop the arguments after `--`");
     }
     Ok(())
 }
@@ -113,7 +114,7 @@ fn wait_until_stopped(
 pub(super) fn serve(index: &Path, no_open: bool, format: OutputFormat) -> Result<()> {
     let dir = index
         .parent()
-        .ok_or_else(|| anyhow!("web-runtime output {} has no directory", index.display()))?;
+        .ok_or_else(|| anyhow!("web output {} has no directory", index.display()))?;
     let server = StaticServer::start(dir).context("start the local web server")?;
     let url = server.url();
     stop_on_interrupt();
@@ -173,12 +174,16 @@ mod tests {
     }
 
     #[test]
-    fn web_keeps_the_legacy_target_and_web_runtime_is_its_own() {
+    fn web_is_the_page_and_the_old_spellings_and_the_legacy_backend_resolve() {
         use super::super::{parse_platform, resolve_target};
         let target = |name| resolve_target(parse_platform(name), &args()).unwrap().0;
-        assert_eq!(target("web").as_deref(), Some("web"));
-        assert_eq!(target("web-runtime").as_deref(), Some(TARGET));
-        assert_eq!(target("Web-Runtime").as_deref(), Some(TARGET));
+        for name in ["web", "web-runtime", "Web-Runtime", "wasm"] {
+            assert_eq!(target(name).as_deref(), Some(TARGET), "{name}");
+        }
+        assert_eq!(
+            target("web-legacy").as_deref(),
+            Some(web_target::WEB_LEGACY)
+        );
     }
 
     #[test]

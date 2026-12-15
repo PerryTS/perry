@@ -1,4 +1,4 @@
-// `perry run web-runtime`: compile, serve on loopback, and run in a browser until interrupted.
+// `perry run web`: compile, serve on loopback, and run in a browser until interrupted.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { copyFileSync, existsSync } from "node:fs";
@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { compiler, eachEngine, program, until, workspace } from "./harness.mjs";
 
-/** Starts `perry run web-runtime` on a copy of `source`; resolves with the child and its serving record. */
+/** Starts `perry run web` on a copy of `source`; resolves with the child and its serving record. */
 async function run(root, source, flags = []) {
     copyFileSync(program(source), join(root, source));
-    const child = spawn(compiler, ["--format", "json", "run", "web-runtime", source, ...flags], {
+    const child = spawn(compiler, ["--format", "json", "run", "web", source, ...flags], {
         cwd: root, stdio: ["ignore", "pipe", "pipe"],
     });
     let text = "", errors = "";

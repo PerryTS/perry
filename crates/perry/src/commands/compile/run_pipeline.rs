@@ -69,6 +69,12 @@ use explicit_target::{
     WATCHOS_WIDGET_TARGET_NAMES, WEAROS_TILE_TARGET_NAMES, WEB_TARGET_NAMES,
 };
 
+/// What a perry built without `target-wasi` says for `--target web`; it never falls back to the previous backend.
+#[cfg_attr(feature = "target-wasi", allow(dead_code))]
+const WEB_NEEDS_WASI: &str = "--target web needs a Perry build with WASI support (the `target-wasi` feature), \
+and this one has none. Install the npm package (`npm install -g @perryts/perry`), or rebuild with \
+`cargo build --release -p perry --features target-wasi`; `--target web-legacy` is the previous backend.";
+
 /// The CJS wrapper always materializes the evaluated `module.exports` as
 /// the synthetic top-level `_cjs` binding. Keep this structural check here
 /// (rather than keying on `.cjs`) because CommonJS packages commonly use
@@ -94,6 +100,12 @@ pub fn run_with_parse_cache(
     // targets; fold them first so every later `args.target` read sees one name.
     let _strip_tmp = super::strip_dedup::StripTmpGuard;
     let mut args = args;
+    if let Some(resolved) = args.target.as_deref().and_then(super::web_target::resolve) {
+        if let Some(warning) = resolved.warning {
+            eprintln!("{warning}");
+        }
+        args.target = Some(resolved.name.into());
+    }
     args.target = super::wasi_flavour::canonical_target(args.target.take())?;
     // #13717: fail an unrecognized explicit `--target` up-front, before any
     // object is emitted for the host triple.
@@ -103,7 +115,7 @@ pub fn run_with_parse_cache(
         #[cfg(feature = "target-wasi")]
         return web_runtime::compile(args, parse_cache, format, use_color, verbose);
         #[cfg(not(feature = "target-wasi"))]
-        bail!("--target web-runtime requires a Perry build with --features target-wasi");
+        bail!(WEB_NEEDS_WASI);
     }
     compile_target(args, parse_cache, format, use_color, verbose, None)
 }
@@ -213,7 +225,7 @@ fn compile_target(
         #[cfg(not(feature = "backend-wasm"))]
         {
             anyhow::bail!(backend_disabled_msg(
-                args.target.as_deref().unwrap_or("wasm"),
+                args.target.as_deref().unwrap_or("web-legacy"),
                 "backend-wasm",
             ));
         }

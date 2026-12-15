@@ -90,7 +90,7 @@ pub struct CompileArgs {
     /// Input TypeScript file
     pub input: PathBuf,
 
-    /// Output executable name, or a directory for web-runtime (default: dist)
+    /// Output executable name, or a directory for `--target web` (default: dist)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
@@ -146,8 +146,8 @@ pub struct CompileArgs {
 
     /// Target platform: ios-simulator, ios, visionos-simulator, visionos,
     /// android, android-x86_64, ios-widget, ios-widget-simulator, watchos-widget,
-    /// watchos-widget-simulator, android-widget, wearos-tile, web, wasm, web-runtime,
-    /// windows, windows-x86_64, windows-aarch64, linux (default: native host).
+    /// watchos-widget-simulator, android-widget, wearos-tile, web, web-legacy
+    /// (`web-runtime` and `wasm` still mean `web`), windows, windows-x86_64, windows-aarch64, linux (default: native host).
     /// See docs/src/cli/flags.md
     /// for the full target table.
     #[arg(long)]
@@ -308,12 +308,12 @@ pub struct CompileArgs {
     pub type_check: bool,
 
     /// Minify and obfuscate JavaScript output (name mangling + whitespace removal).
-    /// Automatically enabled for --target web.
+    /// Automatically enabled for --target web-legacy; no effect for --target web.
     #[arg(long)]
     pub minify: bool,
 
     /// Also write a Brotli copy (`<file>.br`, quality 11) of each file of a
-    /// `--target web-runtime` page, for a host that serves precompressed files.
+    /// `--target web` page, for a host that serves precompressed files.
     /// Slow: seconds to tens of seconds per build.
     #[arg(long)]
     pub brotli: bool,
@@ -853,9 +853,9 @@ pub struct CompilationContext {
     /// destructive Phase-2 ArkUI harvest (see `harmonyos_index_ets`) — UI
     /// is rendered declaratively from the emitted `.ets`, not via FFIs.
     pub needs_ui: bool,
-    /// Only a complete web-runtime HIR proof may discharge UI as a pattern producer.
+    /// Only a complete web HIR proof may discharge UI as a pattern producer.
     pub(crate) web_dom_is_closed: bool,
-    /// `--target web-runtime` program that calls a `declare function`.
+    /// `--target web` program that calls a `declare function`.
     #[cfg_attr(not(feature = "target-wasi"), allow(dead_code))]
     pub(crate) web_ffi: bool,
     /// HarmonyOS Phase 2: ArkUI source harvested from the entry module's

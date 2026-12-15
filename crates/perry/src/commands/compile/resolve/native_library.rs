@@ -72,7 +72,7 @@ pub(super) fn native_manifest_target_key(target: Option<&str>) -> &'static str {
         | Some("linux-musl")
         | Some("linux-x86_64-musl")
         | Some("linux-aarch64-musl") => "linux",
-        Some("web") => "web",
+        Some("web") | Some("web-legacy") => "web",
         Some("macos") => "macos",
         None if cfg!(target_os = "linux") => "linux",
         None if cfg!(target_os = "windows") => "windows",
@@ -1668,6 +1668,12 @@ fn host_arch_token() -> &'static str {
 #[cfg(test)]
 mod android_target_tests {
     use super::{arch_for_target_key, native_manifest_target_key};
+
+    #[test]
+    fn the_web_manifest_key_stays_and_names_the_previous_backend() {
+        assert_eq!(native_manifest_target_key(Some("web-legacy")), "web");
+        assert_eq!(native_manifest_target_key(Some("web")), "web");
+    }
 
     #[test]
     fn x86_64_android_uses_android_manifest_and_x64_override() {

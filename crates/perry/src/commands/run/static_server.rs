@@ -1,4 +1,4 @@
-//! A loopback static-file server for `perry run web-runtime`.
+//! A loopback static-file server for `perry run web`.
 //!
 //! Only `127.0.0.1`, only GET and HEAD, and only files whose canonical path
 //! lies under the served directory. The `Host` header must name the loopback
