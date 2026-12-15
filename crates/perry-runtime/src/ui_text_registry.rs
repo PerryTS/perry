@@ -678,6 +678,18 @@ pub extern "C" fn js_ui_owner_current() -> u64 {
     UI_OWNERS.with(|s| s.borrow().last().copied().unwrap_or(0))
 }
 
+/// How many owner scopes the running frames hold.
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
+pub(crate) fn ui_owners_depth() -> usize {
+    UI_OWNERS.with(|s| s.borrow().len())
+}
+
+/// Landing pad of a wasm lexical handler: keep the first `depth` scopes.
+#[cfg(any(target_os = "wasi", all(test, not(windows))))]
+pub(crate) fn ui_owners_restore_depth(depth: usize) {
+    UI_OWNERS.with(|s| s.borrow_mut().restore_depth(depth));
+}
+
 /// Landing pad at stack pointer `sp`: drop the scopes of abandoned frames.
 pub(crate) fn ui_owners_unwind_to(sp: usize) {
     UI_OWNERS.with(|s| {
