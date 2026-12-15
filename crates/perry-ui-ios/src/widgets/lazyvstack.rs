@@ -3,12 +3,13 @@
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
-use objc2::{define_class, msg_send, AnyThread, DefinedClass};
+use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;
-use objc2_ui_kit::UIView;
+use objc2_ui_kit::{UITableViewCell, UIView};
 use perry_ui::reactive::owner::{self, OwnerId};
-use std::cell::RefCell;
+use perry_ui::scroll_end::ScrollEnd;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::panic::AssertUnwindSafe;
@@ -27,22 +28,13 @@ unsafe extern "C" {
 
 const DEFAULT_ROW_HEIGHT: f64 = 44.0;
 
-struct ScrollEnd {
-    closure: f64,
-    threshold_items: i64,
-    /// Cleared when the callback fires, set again once the user scrolls back up.
-    armed: bool,
-}
-
 struct Entry {
     row_count: i64,
     row_height: f64,
     render_closure: f64,
-    scroll_end: Option<ScrollEnd>,
+    scroll_end: Option<(f64, ScrollEnd)>,
     /// Owner the rows are created under: the one current at `create`.
     parent_owner: Option<OwnerId>,
-    /// Live cell to the owner of everything its render created.
-    rows: HashMap<usize, OwnerId>,
     /// The table holds its data source and delegate weakly.
     _delegate: Retained<PerryLazyVStackDelegate>,
 }
@@ -55,15 +47,58 @@ pub(crate) fn scan_lazyvstack_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_
     LISTS.with_borrow_mut(|lists| {
         for entry in lists.values_mut() {
             visitor.visit_nanbox_f64_slot(&mut entry.render_closure);
-            if let Some(scroll_end) = &mut entry.scroll_end {
-                visitor.visit_nanbox_f64_slot(&mut scroll_end.closure);
+            if let Some((closure, _)) = &mut entry.scroll_end {
+                visitor.visit_nanbox_f64_slot(closure);
             }
         }
     });
 }
 
+/// Owner of everything a row's render created.
+#[derive(Default)]
+pub struct RowOwner(Cell<Option<OwnerId>>);
+
+impl RowOwner {
+    fn release(&self) {
+        if let Some(owner) = self.0.take() {
+            owner::dispose(owner);
+        }
+    }
+}
+
+/// UIKit may ask for a cell and drop it without ever displaying it.
+impl Drop for RowOwner {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+define_class!(
+    #[unsafe(super(UITableViewCell))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PerryLazyVStackCell"]
+    #[ivars = RowOwner]
+    pub struct PerryLazyVStackCell;
+);
+
+impl PerryLazyVStackCell {
+    fn new() -> Retained<Self> {
+        let mtm = MainThreadMarker::new().expect("UIKit calls the list on the main thread");
+        let this = Self::alloc(mtm).set_ivars(RowOwner::default());
+        unsafe {
+            let cell: Retained<Self> = msg_send![super(this), init];
+            // UITableViewCellSelectionStyleNone = 0
+            let _: () = msg_send![&*cell, setSelectionStyle: 0i64];
+            let clear: Retained<AnyObject> =
+                msg_send![AnyClass::get(c"UIColor").unwrap(), clearColor];
+            let _: () = msg_send![&*cell, setBackgroundColor: &*clear];
+            cell
+        }
+    }
+}
+
 pub struct PerryLazyVStackDelegateIvars {
-    handle: std::cell::Cell<i64>,
+    handle: Cell<i64>,
 }
 
 define_class!(
@@ -79,9 +114,9 @@ define_class!(
         }
 
         #[unsafe(method_id(tableView:cellForRowAtIndexPath:))]
-        fn cell_for_row(&self, _table: &AnyObject, index_path: &AnyObject) -> Retained<AnyObject> {
+        fn cell_for_row(&self, _table: &AnyObject, index_path: &AnyObject) -> Retained<PerryLazyVStackCell> {
             let row: i64 = unsafe { msg_send![index_path, row] };
-            let cell = new_cell();
+            let cell = PerryLazyVStackCell::new();
             crate::catch_callback_panic(
                 "LazyVStack row",
                 AssertUnwindSafe(|| render_row(self.ivars().handle.get(), row, &cell)),
@@ -91,14 +126,18 @@ define_class!(
 
         /// A row scrolled out or was reloaded: release what its render created.
         #[unsafe(method(tableView:didEndDisplayingCell:forRowAtIndexPath:))]
-        fn did_end_displaying(&self, _table: &AnyObject, cell: &AnyObject, _path: &AnyObject) {
-            let key = cell as *const AnyObject as usize;
-            let row_owner = LISTS.with_borrow_mut(|l| {
-                l.get_mut(&self.ivars().handle.get())?.rows.remove(&key)
-            });
-            if let Some(row_owner) = row_owner {
-                owner::dispose(row_owner);
-            }
+        fn did_end_displaying(&self, _: &AnyObject, cell: &PerryLazyVStackCell, _: &AnyObject) {
+            cell.ivars().release();
+        }
+
+        /// A focusable cell takes the remote's focus from the controls inside it. A row
+        /// without controls keeps it, or the remote could not scroll the list.
+        #[cfg(target_os = "tvos")]
+        #[unsafe(method(tableView:canFocusRowAtIndexPath:))]
+        fn can_focus_row(&self, table: &AnyObject, index_path: &AnyObject) -> bool {
+            let cell: Option<Retained<UITableViewCell>> =
+                unsafe { msg_send![table, cellForRowAtIndexPath: index_path] };
+            !cell.is_some_and(|cell| has_focusable(&cell.contentView()))
         }
 
         #[unsafe(method(scrollViewDidScroll:))]
@@ -113,12 +152,9 @@ define_class!(
             };
             let fire = LISTS.with_borrow_mut(|l| {
                 let entry = l.get_mut(&handle)?;
-                let scroll_end = entry.scroll_end.as_mut()?;
-                let threshold = scroll_end.threshold_items as f64 * entry.row_height;
-                let in_zone = offset.y + bounds.size.height >= size.height - threshold;
-                let fire = in_zone && scroll_end.armed;
-                scroll_end.armed = !in_zone;
-                Some(fire)
+                let (_, scroll_end) = entry.scroll_end.as_mut()?;
+                let below = size.height - offset.y - bounds.size.height;
+                Some(scroll_end.scrolled(below, entry.row_height))
             });
             // UIKit reports the scroll during layout, where the callback must not reload rows.
             if fire == Some(true) {
@@ -133,7 +169,7 @@ define_class!(
 impl PerryLazyVStackDelegate {
     fn new() -> Retained<Self> {
         let this = Self::alloc().set_ivars(PerryLazyVStackDelegateIvars {
-            handle: std::cell::Cell::new(0),
+            handle: Cell::new(0),
         });
         unsafe { msg_send![super(this), init] }
     }
@@ -141,7 +177,7 @@ impl PerryLazyVStackDelegate {
 
 unsafe extern "C" fn scroll_ended(context: *mut c_void) {
     let handle = context as i64;
-    let closure = LISTS.with_borrow(|l| Some(l.get(&handle)?.scroll_end.as_ref()?.closure));
+    let closure = LISTS.with_borrow(|l| Some(l.get(&handle)?.scroll_end.as_ref()?.0));
     if let Some(closure) = closure {
         crate::catch_callback_panic("LazyVStack scroll end", || unsafe {
             let closure = js_nanbox_get_pointer(closure) as *const u8;
@@ -150,27 +186,24 @@ unsafe extern "C" fn scroll_ended(context: *mut c_void) {
     }
 }
 
-fn new_cell() -> Retained<AnyObject> {
-    unsafe {
-        let cell: Retained<AnyObject> = msg_send![AnyClass::get(c"UITableViewCell").unwrap(), new];
-        // UITableViewCellSelectionStyleNone = 0
-        let _: () = msg_send![&*cell, setSelectionStyle: 0i64];
-        let clear: Retained<AnyObject> = msg_send![AnyClass::get(c"UIColor").unwrap(), clearColor];
-        let _: () = msg_send![&*cell, setBackgroundColor: &*clear];
-        cell
-    }
+#[cfg(target_os = "tvos")]
+fn has_focusable(view: &UIView) -> bool {
+    view.subviews()
+        .iter()
+        .any(|v| unsafe { msg_send![&*v, canBecomeFocused] } || has_focusable(&v))
 }
 
 /// Runs the render closure for `row` and fills `cell` with the widget it returns.
-fn render_row(handle: i64, row: i64, cell: &AnyObject) {
-    let Some((render_closure, parent)) =
-        LISTS.with_borrow(|l| l.get(&handle).map(|e| (e.render_closure, e.parent_owner)))
-    else {
+fn render_row(handle: i64, row: i64, cell: &PerryLazyVStackCell) {
+    // The layout that precedes a reload can still ask for a row past the new end.
+    let Some((render_closure, parent)) = LISTS.with_borrow(|l| {
+        let entry = l.get(&handle).filter(|e| row < e.row_count)?;
+        Some((entry.render_closure, entry.parent_owner))
+    }) else {
         return;
     };
     let row_owner = owner::create(parent);
-    let key = cell as *const AnyObject as usize;
-    LISTS.with_borrow_mut(|l| l.get_mut(&handle).map(|e| e.rows.insert(key, row_owner)));
+    cell.ivars().0.set(Some(row_owner));
     let child = owner::with_owner(row_owner, || unsafe {
         let closure = js_nanbox_get_pointer(render_closure) as *const u8;
         js_closure_call1(closure, perry_ffi::JsThis::UNDEFINED, row as f64)
@@ -222,7 +255,6 @@ pub fn create(count: i64, render_closure: f64) -> i64 {
                     render_closure,
                     scroll_end: None,
                     parent_owner: owner::current(),
-                    rows: HashMap::new(),
                     _delegate: delegate.clone(),
                 },
             )
@@ -239,24 +271,19 @@ pub fn create(count: i64, render_closure: f64) -> i64 {
 
 /// Changes a list's entry, then has the table ask for its visible rows again.
 fn change(handle: i64, f: impl FnOnce(&mut Entry)) {
-    let table = super::get_widget(handle);
-    if let Some(table) = &table {
-        // `reloadData` keeps the position of the last layout, so a jump still waiting for
-        // its layout would be undone. UIKit warns about a layout outside a window.
-        unsafe {
-            let window: Option<Retained<AnyObject>> = msg_send![&**table, window];
-            if window.is_some() {
-                let _: () = msg_send![&**table, layoutIfNeeded];
-            }
-        }
-    }
     let height = LISTS.with_borrow_mut(|l| {
         let entry = l.get_mut(&handle)?;
         f(entry);
         Some(entry.row_height)
     });
-    if let (Some(table), Some(height)) = (table, height) {
+    if let (Some(table), Some(height)) = (super::get_widget(handle), height) {
         unsafe {
+            // `reloadData` keeps the position of the last layout, so a jump still waiting
+            // for its layout would be undone. UIKit warns about a layout outside a window.
+            let window: Option<Retained<AnyObject>> = msg_send![&*table, window];
+            if window.is_some() {
+                let _: () = msg_send![&*table, layoutIfNeeded];
+            }
             let _: () = msg_send![&*table, setRowHeight: height];
             let _: () = msg_send![&*table, reloadData];
         }
@@ -264,7 +291,17 @@ fn change(handle: i64, f: impl FnOnce(&mut Entry)) {
 }
 
 pub fn update_count(handle: i64, count: i64) {
-    change(handle, |entry| entry.row_count = count.max(0));
+    change(handle, |entry| {
+        let count = count.max(0);
+        if let Some((_, scroll_end)) = entry
+            .scroll_end
+            .as_mut()
+            .filter(|_| count > entry.row_count)
+        {
+            scroll_end.grew();
+        }
+        entry.row_count = count;
+    });
 }
 
 /// Set the height of every row; 0 or less restores the default.
@@ -279,19 +316,11 @@ pub fn set_row_height(handle: i64, height: f64) {
 }
 
 /// Fire `callback` once when the user scrolls within `threshold_items` rows of the end
-/// (0 or less: 5). It can fire again after the user scrolls back past the threshold.
+/// (0 or less: 5). It can fire again after the user scrolls back or the list grows.
 pub fn set_scroll_end_callback(handle: i64, callback: f64, threshold_items: i64) {
     LISTS.with_borrow_mut(|l| {
         if let Some(entry) = l.get_mut(&handle) {
-            entry.scroll_end = Some(ScrollEnd {
-                closure: callback,
-                threshold_items: if threshold_items > 0 {
-                    threshold_items
-                } else {
-                    5
-                },
-                armed: true,
-            });
+            entry.scroll_end = Some((callback, ScrollEnd::new(threshold_items)));
         }
     });
 }
