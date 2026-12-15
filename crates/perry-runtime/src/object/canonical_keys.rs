@@ -600,7 +600,12 @@ impl CanonicalTable {
 
     /// Another arrival reached `id`: its lineage is not unique to one object.
     fn note_reached(&mut self, id: u32) {
-        self.nodes[id as usize].run = 0;
+        // STATICRO1 band guard: an adopted band's node rows are image pages;
+        // a node already off a unique lineage is left unwritten.
+        let node = &mut self.nodes[id as usize];
+        if node.run != 0 {
+            node.run = 0;
+        }
     }
 
     /// Settle the nodes whose arrays did not survive a collection, without
@@ -748,10 +753,15 @@ impl CanonicalTable {
                     node.parent = NO_NODE;
                     node.next = NO_NODE;
                 } else if node.addr != 0 {
-                    node.next = NO_NODE;
+                    // STATICRO1 band guard: relink writes a `next` only when
+                    // it changes, so an unchanged chain leaves the adopted
+                    // band's node pages unwritten.
+                    if node.next != NO_NODE {
+                        node.next = NO_NODE;
+                    }
                     if tail == NO_NODE {
                         *head = cur;
-                    } else {
+                    } else if self.nodes[tail as usize].next != cur {
                         self.nodes[tail as usize].next = cur;
                     }
                     tail = cur;

@@ -507,6 +507,7 @@ fn emit_static_band(
     seeds: usize,
     desc_nodes: u32,
     desc_rows: &[(String, u32, u32, u32)],
+    complete: bool,
 ) {
     use perry_abi::facts::NO_NODE;
     const NODE_TY: &str = "{ ptr, i64, i32, i32, i32, i32, i32, i8, i8, i8, i8 }";
@@ -692,13 +693,14 @@ fn emit_static_band(
         "@perry_static_band_desc_rows".to_owned()
     };
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table} }}, align 8",
+        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table}, i32 {}, i32 0 }}, align 8",
         perry_abi::PROGRAM_STATIC_BAND_SYMBOL,
         perry_abi::static_band_fingerprint() as i64,
         items.len(),
         heads.len(),
         buckets.len(),
-        desc_rows.len()
+        desc_rows.len(),
+        u32::from(complete)
     ));
 }
 
@@ -1081,10 +1083,15 @@ pub fn static_shape_seed_ll_with_plan(
             // links them computed, as before.
             let mut desc_band: Vec<(String, u32, u32, u32)> = Vec::new();
             let image_nodes = band_rows.len();
-            if image_keys && !triple.contains("windows") {
+            let lays_rows = image_keys && !triple.contains("windows");
+            // S4.1 (R-BAND-COMPLETE): the band is complete when no startup
+            // descriptor is walked and every row candidate is laid out here.
+            let complete =
+                !desc_rows.iter().any(|row| row.walked) && (lays_rows || desc_rows.is_empty());
+            if lays_rows {
                 let mut desc_trie: std::collections::HashMap<(u32, String, u64), u32> =
                     Default::default();
-                for row in desc_rows {
+                for row in desc_rows.iter().filter(|row| !row.walked) {
                     let mapped = row
                         .keys
                         .iter()
@@ -1131,6 +1138,7 @@ pub fn static_shape_seed_ll_with_plan(
                 entries.len(),
                 (band_rows.len() - image_nodes) as u32,
                 &desc_band,
+                complete,
             );
         }
     }
@@ -1617,6 +1625,61 @@ mod tests {
             let fields: Vec<&str> = init.split(", ").take(6).collect();
             assert_eq!(fields[4], fields[5], "length == capacity: {line}");
         }
+    }
+
+    /// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): the band header is complete
+    /// unless the pre-pass reported a startup descriptor the walk installs
+    /// without a row.
+    #[test]
+    fn a_walked_descriptor_clears_the_band_complete_flag() {
+        let shape = crate::BirthShape {
+            keys: b"u\0v\0".to_vec(),
+            key_count: 2,
+            live: 2,
+            proto: crate::BirthProto::Literal,
+            typed: None,
+            rep: 0,
+            constfn: Vec::new(),
+            private: Vec::new(),
+            brands: Vec::new(),
+            attrs: Vec::new(),
+        };
+        let seeds = vec![(0x1000_0042, shape)];
+        let plan = crate::ProgramLayoutOrdinals::assign(
+            crate::layout_ordinals::native_inputs(),
+            seeds
+                .iter()
+                .map(|(id, shape)| crate::layout_ordinals::identity_input(shape, *id)),
+        )
+        .expect("seed plan");
+        let header = |rows: &[crate::layout_ordinals::DescBandRow]| {
+            let ll = static_shape_seed_ll_with_plan(
+                &seeds,
+                &plan,
+                true,
+                Some("x86_64-unknown-linux-gnu"),
+                true,
+                None,
+                rows,
+                Some(false),
+            );
+            ll.lines()
+                .find(|line| line.starts_with("@perry_program_static_band = "))
+                .unwrap_or_else(|| panic!("no band header: {ll}"))
+                .to_string()
+        };
+        let complete = header(&[]);
+        assert!(complete.ends_with("i32 1, i32 0 }, align 8"), "{complete}");
+        let walked = header(&[crate::layout_ordinals::DescBandRow {
+            symbol: "perry_layout_m_proto_image".to_owned(),
+            keys: Vec::new(),
+            walked: true,
+        }]);
+        assert!(walked.ends_with("i32 0, i32 0 }, align 8"), "{walked}");
+        assert!(
+            walked.contains("i32 0, ptr null, i32 0, i32 0 }"),
+            "no row: {walked}"
+        );
     }
 
     /// R-SEED-IMAGE P3: the seed image holds each key-sequence prefix once,

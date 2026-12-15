@@ -619,6 +619,7 @@ fn print_static_request(path: &str, requested: u32, got: u32) {
 pub extern "C" fn js_shape_run_static_seed() {
     // SAFETY: a valid layout image names the program's table (never null).
     let program = unsafe { &*super::class_image::layout_image().program };
+    let walk_skipped;
     {
         // SEEDLINK S3 order (GC review): trace and evacuation decode an
         // object's slots from its record, so no collection runs in this agent
@@ -645,17 +646,48 @@ pub extern "C" fn js_shape_run_static_seed() {
         // R-STATIC-BAND S3 (R-DESC-ROW): the adopted band's descriptor rows
         // install from their band nodes; the walk below returns early for
         // each of them.
-        if let (true, Some(band)) = (adopted, band) {
-            // SAFETY: this agent's adopted band, before the walk.
-            unsafe { super::layout_desc::birth_band_desc_rows(program, band) };
-        }
+        walk_skipped = match (adopted, band) {
+            (true, Some(band)) => {
+                // SAFETY: this agent's adopted band, before the walk.
+                let born = unsafe { super::layout_desc::birth_band_desc_rows(program, band) };
+                band_completes_the_walk(program, band, born)
+            }
+            _ => false,
+        };
     }
     // The function family records take their info keys before any closure is
     // observed; no closure exists before the seeds are in.
     crate::state::state().shapes.key_function_families();
-    // Object model step 0: atoms and compiler-owned layouts, after the
-    // hash-band seeds (a by-facts hit keeps their ids).
-    super::layout_desc::register_static_layouts_in(program);
+    run_startup_walk(program, walk_skipped);
+}
+
+/// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): the startup walk has nothing left
+/// to do in the primary agent that adopted `band` and installed `born` of
+/// its descriptor rows: the driver marked the band complete (every other
+/// descriptor of the walked section is one the walk leaves unchanged), the
+/// program has no lazy span (whose walk goes around it), and every row is
+/// installed (a row left out is the walk's to compute).
+fn band_completes_the_walk(
+    program: &crate::codegen_abi::PerryProgramTableV1,
+    band: &crate::codegen_abi::PerryStaticBandV1,
+    born: u32,
+) -> bool {
+    band.complete != 0 && program.lazy_count == 0 && born == band.desc_row_count
+}
+
+/// Object model step 0: atoms and compiler-owned layouts, after the
+/// hash-band seeds (a by-facts hit keeps their ids). Skipped as a whole when
+/// [`band_completes_the_walk`] (never row by row: a walk row that returns
+/// without installing still pays its descriptor reads). Under
+/// `PERRY_SEED_IMAGE_VERIFY` a skipped walk is checked: every row must be one
+/// the walk leaves unchanged.
+#[inline(always)]
+fn run_startup_walk(program: &crate::codegen_abi::PerryProgramTableV1, walk_skipped: bool) {
+    if !walk_skipped {
+        super::layout_desc::register_static_layouts_in(program);
+    } else if super::canonical_keys::seed_image_verifies() {
+        super::layout_desc::verify_skipped_walk();
+    }
 }
 
 #[cfg(debug_assertions)]

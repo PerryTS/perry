@@ -758,10 +758,14 @@ struct ModulePlan {
 /// R-STATIC-BAND S3 (R-DESC-ROW): a startup descriptor's key list as the
 /// births pre-pass reports it to the seed unit: the descriptor symbol and
 /// its image list's key tuples `(atom symbol, string hash, attrs, slot)`.
+/// S4.1 (R-BAND-COMPLETE): `walked` reports a descriptor of the startup
+/// section that the walk installs but that has no row (no keys): one such
+/// descriptor anywhere in the program keeps the band from being complete.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DescBandRow {
     pub symbol: String,
     pub keys: Vec<(String, u64, u8, u32)>,
+    pub walked: bool,
 }
 
 /// The pre-pass reports a band row candidate (see `layout_desc`); outside the
