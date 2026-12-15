@@ -3,7 +3,7 @@
 //! On by default; `PERRY_CTEVAL=0` turns it off and `PERRY_CTEVAL=1` asks
 //! for it explicitly (perry-codegen `cteval::Mode`). `start` installs the
 //! codegen collector for a plain host program (no Worker, no top-level await,
-//! no `--target`, Linux x86_64, the runner archives installed). After
+//! no `--target`, Linux x86_64 glibc, the runner archives installed). After
 //! codegen, `runner_object` solves the candidate set (perry-codegen
 //! `cteval`), writes the verdicts (`<exe>.cteval.tsv`) and the runner object
 //! the link adds. After the link, `run` runs the program with
@@ -147,11 +147,15 @@ pub(super) fn start(
         return Ok(None);
     }
     let tla = ctx.native_modules.values().any(|m| m.has_top_level_await);
-    let host = cfg!(all(target_os = "linux", target_arch = "x86_64"));
+    let host = cfg!(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        target_env = "gnu"
+    ));
     let off = [
         (tla, "the program has top-level await"),
         (target.is_some(), "a --target build"),
-        (!host, "the host is not Linux x86_64"),
+        (!host, "the host is not Linux x86_64 glibc"),
         (!output_is_executable, "the output is not an executable"),
         (
             ctx.needs_geisterhand,
