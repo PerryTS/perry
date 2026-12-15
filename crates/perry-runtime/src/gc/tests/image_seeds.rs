@@ -1164,7 +1164,7 @@ fn band_for(
         desc_row_count: 0,
         desc_rows: std::ptr::null(),
         complete: 0,
-        _pad: 0,
+        builtins: 0,
     }))
 }
 

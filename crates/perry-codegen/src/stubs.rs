@@ -815,11 +815,44 @@ fn emit_static_band(
             )
         })
         .collect();
+    // R-STATIC-BAND S4.6: the built-in records' keyless buckets
+    // (`perry_abi::builtin_records`), entered behind the seeds' words as the
+    // runtime's re-entry would leave them (no repeated word). A bucket that
+    // would pass the inline three leaves the built-ins to the runtime.
+    let builtins = {
+        let mut merged = buckets.clone();
+        let mut merged_of = bucket_of.clone();
+        for row in &perry_abi::builtin_records::BUILTIN_RECORDS {
+            match merged_of.get(&row.facts) {
+                Some(&b) => {
+                    if !merged[b].1.contains(&row.word) {
+                        merged[b].1.push(row.word);
+                    }
+                }
+                None => {
+                    merged_of.insert(row.facts, merged.len());
+                    merged.push((row.facts, vec![row.word]));
+                }
+            }
+        }
+        if merged.iter().all(|(_, ids)| ids.len() <= 3) {
+            buckets = merged;
+            true
+        } else {
+            false
+        }
+    };
     // Room for every bucket startup enters before its first growth check
-    // matters: the imaged seeds' (`buckets`), the computed seeds' (at most
-    // one each) and the native function records' (indexed at table creation).
-    let startup =
-        buckets.len() + (seeds - records.len()) + perry_abi::FUNCTION_FAMILY_ROWS as usize;
+    // matters: the imaged seeds' and the built-in records' (`buckets`), the
+    // computed seeds' (at most one each) and the keyed family records'.
+    let startup = buckets.len()
+        + (seeds - records.len())
+        + perry_abi::builtin_records::BUILTIN_KEYED_BUCKETS
+        + if builtins {
+            0
+        } else {
+            perry_abi::builtin_records::BUILTIN_FACTS_BUCKETS
+        };
     let facts_cap = perry_abi::band_table_cap(startup);
     let mut facts_slots: Vec<Option<usize>> = vec![None; facts_cap];
     for (b, (key, ids)) in buckets.iter().enumerate() {
@@ -933,14 +966,19 @@ fn emit_static_band(
         "@perry_static_band_desc_rows".to_owned()
     };
     llmod.add_raw_global(format!(
-        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table}, i32 {}, i32 0 }}, align 8",
+        "@{} = constant {{ i64, i32, i32, i32, i32, i64, ptr, ptr, ptr, i32, i32, ptr, i32, i32, ptr, i32, i32 }} {{ i64 {}, i32 {}, i32 {cap}, i32 {}, i32 {count}, i64 {words}, ptr @perry_static_band_nodes, ptr @perry_static_band_edges, ptr @perry_static_band_node_shapes, i32 {facts_cap}, i32 {}, ptr @perry_static_band_facts, i32 {desc_nodes}, i32 {}, ptr {desc_table}, i32 {}, i32 {} }}, align 8",
         perry_abi::PROGRAM_STATIC_BAND_SYMBOL,
         perry_abi::static_band_fingerprint() as i64,
         items.len(),
         heads.len(),
         buckets.len(),
         desc_rows.len(),
-        u32::from(complete)
+        u32::from(complete),
+        if builtins {
+            perry_abi::builtin_records::BUILTIN_RECORD_COUNT
+        } else {
+            0
+        }
     ));
 }
 
@@ -2225,8 +2263,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("no band header: {ll}"))
                 .to_string()
         };
+        // The last field: the driver wrote the built-in records' buckets
+        // (R-STATIC-BAND S4.6).
+        let builtins = perry_abi::builtin_records::BUILTIN_RECORD_COUNT;
         let complete = header(&[]);
-        assert!(complete.ends_with("i32 1, i32 0 }, align 8"), "{complete}");
+        assert!(
+            complete.ends_with(&format!("i32 1, i32 {builtins} }}, align 8")),
+            "{complete}"
+        );
         let walked = header(&[crate::layout_ordinals::DescBandRow {
             symbol: "perry_layout_m_proto_image".to_owned(),
             keys: Vec::new(),
@@ -2235,9 +2279,12 @@ mod tests {
             rep: 0,
             class_proto: 0,
         }]);
-        assert!(walked.ends_with("i32 0, i32 0 }, align 8"), "{walked}");
         assert!(
-            walked.contains("i32 0, ptr null, i32 0, i32 0 }"),
+            walked.ends_with(&format!("i32 0, i32 {builtins} }}, align 8")),
+            "{walked}"
+        );
+        assert!(
+            walked.contains(&format!("i32 0, ptr null, i32 0, i32 {builtins} }}")),
             "no row: {walked}"
         );
     }

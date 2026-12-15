@@ -836,7 +836,11 @@ pub struct PerryStaticBandV1 {
     /// publishes). The primary agent that installed every row then skips the
     /// walk as a whole.
     pub complete: u32,
-    pub _pad: u32,
+    /// R-STATIC-BAND S4.6: [`crate::builtin_records::BUILTIN_RECORD_COUNT`]
+    /// when the driver wrote the built-in records' exact-facts buckets into
+    /// `facts` (behind the seeds' words, as the runtime would re-enter them);
+    /// 0 when it left them to the runtime.
+    pub builtins: u32,
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
@@ -988,7 +992,7 @@ impl PerryStaticBandV1 {
         desc_row_count: 0,
         desc_rows: core::ptr::null(),
         complete: 0,
-        _pad: 0,
+        builtins: 0,
     };
 
     /// # Safety

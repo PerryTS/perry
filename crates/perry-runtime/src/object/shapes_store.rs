@@ -686,6 +686,13 @@ impl ShapeRecord {
         self
     }
 
+    /// R-STATIC-BAND S4.6 verify: this record with no extras box (two
+    /// records' boxes are separate allocations; their brands compare apart).
+    pub(in crate::object) fn without_extras(mut self) -> ShapeRecord {
+        self.extras = 0;
+        self
+    }
+
     /// SEEDLINK S3: [`Self::plain_seed_template`] carrying one imaged seed:
     /// its image list `keys` (proved plain, `ListFacts::PLAIN`) on `node`,
     /// `count` keys, `live` inline slots, `rep`, the static `id` and `word`
@@ -1384,14 +1391,9 @@ fn fold_constfn_infos(mut h: u64, infos: &[ConstFnSlotInfo]) -> u64 {
 /// no shape carries a brand, and the hash runs on every intern.
 #[cold]
 #[inline(never)]
-fn fold_brands(mut h: u64, brands: &[u64]) -> u64 {
-    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-    let fold = |acc: u64, word: u64| (acc ^ word).wrapping_mul(FNV_PRIME);
-    h = fold(h, 0x8_4252_4e44);
-    for &brand in brands {
-        h = fold(h, brand);
-    }
-    h
+fn fold_brands(h: u64, brands: &[u64]) -> u64 {
+    // One fold with the built-in table's keys (`perry_abi::builtin_records`).
+    perry_abi::builtin_records::fold_brands(h, brands)
 }
 
 /// Records per chunk. Ids are minted far faster than they survive — the
