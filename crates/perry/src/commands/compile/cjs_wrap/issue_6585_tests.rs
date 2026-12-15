@@ -42,7 +42,7 @@ exports.CodeGen = CodeGen;
 
 #[test]
 fn class_stays_wrapped_when_later_function_captures_local() {
-    let src = r#"const prefix = "local:";
+    let src = r#"const prefix = String("local:");
 class Formatter {
   run(value) { return format(value); }
 }

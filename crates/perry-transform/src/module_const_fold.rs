@@ -22,7 +22,9 @@
 //! bodies), the fold changes no inlining decision and only what codegen sees.
 //!
 //! Admission: a top-level `module.init` `let` that is immutable, whose
-//! initializer is a number, integer, string or boolean literal, and that no
+//! initializer is a number, integer, string, boolean, `null` or `undefined`
+//! literal (R-FOLD-NULL: `x === NO_TASK` over `const NO_TASK = null` then
+//! compares against the literal), and that no
 //! `LocalSet` / `Update` in the module writes (a `const` cannot be, but the
 //! scan is cheap and keeps the pass honest against synthesized bindings).
 //! Reads are folded in every function, method, accessor and constructor
@@ -193,7 +195,12 @@ fn known_string(expr: &Expr, known: &HashMap<LocalId, String>) -> Option<String>
 fn is_foldable_literal(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Integer(_) | Expr::Number(_) | Expr::String(_) | Expr::Bool(_)
+        Expr::Integer(_)
+            | Expr::Number(_)
+            | Expr::String(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::Undefined
     )
 }
 
@@ -744,6 +751,34 @@ mod tests {
                 &m.functions[0].body[0],
                 Stmt::Return(Some(Expr::Compare { right, .. }), _)
                     if matches!(right.as_ref(), Expr::Integer(1023))
+            ),
+            "{:?}",
+            m.functions[0].body[0]
+        );
+    }
+
+    /// R-FOLD-NULL: `const NO_TASK = null` (Richards) and `const N =
+    /// undefined` fold like any other literal, each to its own value.
+    #[test]
+    fn a_null_or_undefined_module_binding_folds_to_that_literal() {
+        let mut m = module_with_const(false, Expr::Null);
+        run(&mut m);
+        assert!(
+            matches!(
+                &m.functions[0].body[0],
+                Stmt::Return(Some(Expr::Compare { right, .. }), _)
+                    if matches!(right.as_ref(), Expr::Null)
+            ),
+            "{:?}",
+            m.functions[0].body[0]
+        );
+        let mut m = module_with_const(false, Expr::Undefined);
+        run(&mut m);
+        assert!(
+            matches!(
+                &m.functions[0].body[0],
+                Stmt::Return(Some(Expr::Compare { right, .. }), _)
+                    if matches!(right.as_ref(), Expr::Undefined)
             ),
             "{:?}",
             m.functions[0].body[0]

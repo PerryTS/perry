@@ -15,7 +15,7 @@ pub fn extract_single_module_exports_assignment(source: &str) -> Option<String> 
     // dot form. A genuinely dynamic `module[k] = X` (non-string-literal key)
     // is NOT matched and stays on the runtime `_cjs` path.
     let re = perry_perex::tooling::Regex::new(
-        r#"(?m)^\s*module(?:\.exports|\[\s*'exports'\s*\]|\[\s*"exports"\s*\])\s*=\s*([^;\n]+?)\s*;?\s*$"#,
+        r#"(?m)^[^\S\n]*module(?:\.exports|\[\s*'exports'\s*\]|\[\s*"exports"\s*\])\s*=\s*([^;\n]+?)\s*;?\s*$"#,
     )
     .ok()?;
     let ident_re = perry_perex::tooling::Regex::new(r#"^[A-Za-z_$][A-Za-z0-9_$]*$"#).ok()?;
@@ -132,14 +132,14 @@ pub fn module_reexport_specs(source: &str) -> Vec<String> {
 /// Skips `__esModule` (the Babel/tsc interop marker; never user-meaningful).
 pub fn extract_named_exports_from_require(source: &str) -> Vec<(String, String)> {
     let require_re = perry_perex::tooling::Regex::new(
-        r#"(?m)^\s*(?:module\.)?exports\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*;?\s*$"#,
+        r#"(?m)^[^\S\n]*(?:module\.)?exports\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*;?\s*$"#,
     )
     .unwrap();
     // Any non-require assignment to the same `exports.X` should disqualify
     // the direct-reexport: the file is doing something more interesting and
     // we'd be skipping that runtime value if we routed through the import.
     let other_re = perry_perex::tooling::Regex::new(
-        r#"(?m)^\s*(?:module\.)?exports\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(.+?)\s*;?\s*$"#,
+        r#"(?m)^[^\S\n]*(?:module\.)?exports\.([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(.+?)\s*;?\s*$"#,
     )
     .unwrap();
 
@@ -215,7 +215,7 @@ pub fn extract_object_literal_exports_from_require(source: &str) -> Vec<(String,
     // reassigns the whole exports object). Anchored at start-of-line. We use
     // `rfind`-style behavior because later assignments win at runtime.
     let header_re =
-        perry_perex::tooling::Regex::new(r#"(?m)^\s*(?:module\.exports|exports)\s*=\s*\{"#)
+        perry_perex::tooling::Regex::new(r#"(?m)^[^\S\n]*(?:module\.exports|exports)\s*=\s*\{"#)
             .unwrap();
     let last_match = header_re.find_iter(source).last();
     let m = match last_match {
@@ -289,7 +289,7 @@ pub fn extract_object_literal_exports_from_require(source: &str) -> Vec<(String,
 
     // Build alias -> spec map from `const|let|var X = require('Y')` bindings.
     let alias_re = perry_perex::tooling::Regex::new(
-        r#"(?m)^\s*(?:var|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*;?"#,
+        r#"(?m)^[^\S\n]*(?:var|const|let)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)\s*;?"#,
     )
     .unwrap();
     let mut alias_to_spec: std::collections::HashMap<String, String> =
