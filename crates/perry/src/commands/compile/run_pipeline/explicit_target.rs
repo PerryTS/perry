@@ -135,7 +135,7 @@ mod explicit_target_validation_tests {
     }
 
     // The gate sees resolved names; every name `web_target` knows must resolve
-    // to one the gate accepts, and the old spellings are gone from the gate itself.
+    // to one the gate accepts.
     #[test]
     fn every_browser_spelling_resolves_to_a_name_the_gate_accepts() {
         for typed in ["web", "web-runtime", "wasm", "web-legacy"] {

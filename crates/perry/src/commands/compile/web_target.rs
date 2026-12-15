@@ -2,7 +2,7 @@
 
 /// The page target: a directory holding `index.html`, `perry-host.js` and the module.
 pub const WEB: &str = "web";
-/// The previous backend, reachable for one more release.
+/// The deprecated previous backend, removed in the next release.
 pub const WEB_LEGACY: &str = "web-legacy";
 
 /// A browser-target name as the compiler understands it.
@@ -68,9 +68,8 @@ mod tests {
         }
     }
 
-    // The opt-outs that used to be keyed on the old `web` name: the previous
-    // backend keeps them, and a page (compiled as the WASI target it is
-    // rewritten to) is never opted out by accident.
+    // Name-keyed opt-outs apply to the previous backend only: a page is
+    // compiled as the WASI target it is rewritten to, so none of them match it.
     #[test]
     fn name_keyed_opt_outs_follow_the_previous_backend_only() {
         use super::super::{build_cache, host_config, typed_feedback_profile};

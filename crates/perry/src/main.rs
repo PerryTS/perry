@@ -104,9 +104,9 @@ pub enum Platform {
     Windows,
     /// A page directory: a Preview 1 module plus `perry-host.js`.
     Web,
-    /// The previous name of `web`; still accepted, with a warning.
+    /// A deprecated spelling of `web`, accepted with a warning.
     WebRuntime,
-    /// The previous name of `web`; still accepted, with a warning.
+    /// A deprecated spelling of `web`, accepted with a warning.
     Wasm,
     /// The previous browser backend; goes away in the next release. `perry run` only.
     WebLegacy,
