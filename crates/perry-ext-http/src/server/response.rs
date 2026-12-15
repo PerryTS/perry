@@ -5,6 +5,7 @@
 //! (`turnloop_route`).
 
 use super::response_payload::{self as heap, Key as ResponseKey};
+use perry_ext_net::native_transport as net;
 use std::collections::HashMap;
 
 use perry_ffi::{
@@ -1239,7 +1240,11 @@ pub(crate) fn finalize_buffered_end(
     });
     let socket = response_socket(response_root.get());
     let socket_destroyed = JsValue::from_bits(socket.to_bits()).is_pointer()
-        && heap::truthy(unsafe { perry_ffi::runtime_get(socket, b"destroyed") });
+        && heap::truthy(if net::socket_link(socket).is_ok() {
+            net::record_get(net::state(socket), "destroyed")
+        } else {
+            unsafe { perry_ffi::runtime_get(socket, b"destroyed") }
+        });
     let sr = response_state_mut(response_root.get())?;
     if sr.writable_ended {
         return None;

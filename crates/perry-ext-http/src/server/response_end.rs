@@ -507,6 +507,9 @@ fn closure_array(
     scope: &perry_ffi::TransientRootScope,
     callbacks: &[perry_ffi::TransientRootedAddr],
 ) -> perry_ffi::TransientRootedNanbox {
+    if callbacks.is_empty() {
+        return scope.root_nanbox(f64::from_bits(TAG_UNDEFINED));
+    }
     // SAFETY: each allocation result is rooted before the next one; every
     // callback is re-read from its root at the moment it is pushed.
     unsafe {
@@ -523,10 +526,11 @@ fn closure_array(
 }
 
 fn array_addrs(array: f64) -> Vec<i64> {
-    let array = JsValue::from_bits(array.to_bits()).as_pointer::<ArrayHeader>();
-    if array.is_null() {
+    let array = JsValue::from_bits(array.to_bits());
+    if !array.is_pointer() {
         return Vec::new();
     }
+    let array = array.as_pointer::<ArrayHeader>();
     // SAFETY: the array is a capture of the running closure, so it is live.
     unsafe {
         (0..perry_ffi::js_array_length(array))
@@ -635,14 +639,12 @@ pub(crate) fn render_head(handle: i64) -> Option<Vec<u8>> {
     let method = sr.standalone_req_method.as_deref().unwrap_or("GET");
     let framing = wire::framing_for(&headers, sr.status_code, method, 1, None, false);
     wire::align_headers(&mut headers, framing, false);
-    wire::encode_head(
-        sr.status_code,
-        sr.status_message.as_deref(),
-        &headers,
-        framing,
-    )
-    .ok()
-    .map(|head| head.bytes)
+    let message = sr.status_message.as_deref();
+    wire::plain_head(sr.status_code, message, &headers, framing).or_else(|| {
+        wire::encode_head(sr.status_code, message, &headers, framing)
+            .ok()
+            .map(|head| head.bytes)
+    })
 }
 
 /// Call a closure pointer with no args, ignoring the result.

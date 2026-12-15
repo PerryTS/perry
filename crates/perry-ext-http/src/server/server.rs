@@ -320,9 +320,8 @@ pub(crate) fn take_server_pending(server_handle: i64) -> Option<HttpPendingReque
     let mut request = with_base_server_mut(server_handle, |s| s.pending.pop_front())??;
     if let Some(slot) = request.exchange_slot.take() {
         let owner = object::value(server_handle);
-        (request.request, request.response) = exchanges::values(owner, slot);
+        (request.request, request.response) = exchanges::take(owner, slot);
         request.server_handle = server_handle;
-        exchanges::release(owner, slot);
     }
     Some(request)
 }

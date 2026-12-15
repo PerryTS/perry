@@ -1933,6 +1933,7 @@ js_http_incoming_message_req	f64	i64
 js_http_incoming_message_set_encoding	i64	i64,ptr
 js_http_incoming_message_socket	f64	i64
 js_http_invalid_arg_type	void	f64,ptr,usize,ptr,usize
+js_http_is_default_message_class	bool	f64,bool
 js_http_is_incoming_message	i32s	i64
 js_http_on	i64	i64,ptr,i64
 js_http_once	i64	i64,ptr,i64
@@ -1979,6 +1980,7 @@ js_http_server_construct_with_this	f64	f64,f64,f64
 js_http_server_create	i64	f64
 js_http_server_handle_constructor	f64	i8u
 js_http_server_incoming_key	f64	
+js_http_server_message_class	f64	f64,bool
 js_http_server_optimize_key	f64	
 js_http_server_response_key	f64	
 js_http_server_unique_key	f64	
@@ -2600,6 +2602,7 @@ js_node_http_res_write_with_cb	i32s	i64,f64,i64
 js_node_http_response_clear_send_date	void	f64
 js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
+js_node_http_response_first_finish_listener	bool	f64,f64
 js_node_http_response_layout_receiver	i32s	f64
 js_node_http_response_mark_destroyed	void	f64,bool
 js_node_http_response_mark_ended	void	f64
@@ -2633,7 +2636,7 @@ js_node_http_server_ref	i64	i64
 js_node_http_server_remove_all_listeners	f64	i64,ptr
 js_node_http_server_remove_listener	f64	i64,ptr,i64
 js_node_http_server_request_timeout	f64	i64
-js_node_http_server_response_birth	f64	f64,f64
+js_node_http_server_response_create	f64	f64
 js_node_http_server_response_init	void	f64,f64
 js_node_http_server_response_standalone_new	i64	f64
 js_node_http_server_set_headers_timeout	f64	i64,f64

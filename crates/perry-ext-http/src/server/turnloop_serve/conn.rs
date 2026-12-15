@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::receive_timeout::Clock;
 
@@ -307,7 +307,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
             )
         };
         match received {
-            Some((socket, Some(Some(step)))) => deliver_feed(&socket, bytes, step),
+            Some((socket, Some(Some(turn)))) => deliver_feed(&socket, bytes, turn),
             Some((socket, None)) => net::receive_tls(socket.value(), bytes),
             _ => {}
         }
@@ -468,35 +468,35 @@ fn is_websocket(id: &RootedSocket) -> bool {
     with_conn(id, |c| c.websocket).unwrap_or(false)
 }
 
-fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Step> {
+fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
     if c.websocket {
         return None;
     }
     if c.closing || c.destroyed {
-        return Some(Step::Idle);
+        return Some(turn_of(c, Step::Idle));
     }
     if c.handshaking {
         c.clock = Clock::Receiving(Instant::now());
         c.handshaking = false;
     }
     if c.active.is_none() && !c.paused && !bytes.is_empty() {
-        c.clock.receiving(Instant::now());
+        c.clock.receiving(Instant::now);
     }
     c.input.extend_from_slice(bytes);
-    Some(decode_step(c))
+    Some(decode_turn(c))
 }
 
-fn deliver_feed(id: &RootedSocket, bytes: &[u8], step: Option<Step>) {
-    match step {
-        Some(step) => decode_after(id, Some(step)),
+fn deliver_feed(id: &RootedSocket, bytes: &[u8], turn: Option<Turn>) {
+    match turn {
+        Some(turn) => decode_after(id, Some(turn)),
         // End the HTTP borrow before WebSocket callbacks can close/reopen.
         None => perry_ext_ws::native_socket::on_data(id.value(), bytes),
     }
 }
 
 fn feed(id: &RootedSocket, bytes: &[u8]) {
-    if let Some(step) = with_conn(id, |c| feed_step(c, bytes)) {
-        deliver_feed(id, bytes, step);
+    if let Some(turn) = with_conn(id, |c| feed_step(c, bytes)) {
+        deliver_feed(id, bytes, turn);
     }
 }
 
@@ -523,13 +523,42 @@ enum Step {
     Failed(turnloop_http::Error),
 }
 
+/// One decode step and what acting on it needs from the connection, taken in
+/// the borrow that decoded: nothing between the two can change it.
+struct Turn {
+    step: Step,
+    clock: Clock,
+    remaining: Option<Duration>,
+    gone: bool,
+    server: ServerOwner,
+    /// The request being answered, 0 for none.
+    seq: u64,
+}
+
+fn turn_of(c: &Conn, step: Step) -> Turn {
+    let (clock, remaining) = conn_deadline(c);
+    Turn {
+        step,
+        clock,
+        remaining,
+        gone: c.closing || c.destroyed,
+        server: c.server,
+        seq: c.active.as_ref().map_or(0, |a| a.seq),
+    }
+}
+
+fn decode_turn(c: &mut Conn) -> Turn {
+    let step = decode_step(c);
+    turn_of(c, step)
+}
+
 fn decode_step(c: &mut Conn) -> Step {
     loop {
         if c.destroyed || c.paused || c.handshaking {
             return Step::Idle;
         }
         if !c.input.is_empty() && c.active.is_none() {
-            c.clock.receiving(Instant::now());
+            c.clock.receiving(Instant::now);
         }
         let step = match c.decoder.receive(&c.input) {
             Ok(step) => step,
@@ -636,42 +665,32 @@ fn decode_step(c: &mut Conn) -> Step {
     }
 }
 
-fn decode(id: &RootedSocket) {
-    decode_after(id, None);
-}
-
-fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
+fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
     loop {
         // Head/body/trailer steps do not run JS or allocate GC objects.
         // Keep the same proven parser until an externally visible action.
-        let step = initial.take().or_else(|| with_conn(id, decode_step));
-        refresh_deadline(id);
-        if with_conn(id, |c| c.closing || c.destroyed).unwrap_or(true) {
+        let Some(turn) = initial.take().or_else(|| with_conn(id, decode_turn)) else {
+            return;
+        };
+        let fired = apply_deadline(id, turn.clock, turn.remaining);
+        if turn.gone || fired && with_conn(id, |c| c.closing || c.destroyed).unwrap_or(true) {
             return;
         }
-        match step {
-            None | Some(Step::Idle) => return,
-            Some(Step::Again) => continue,
-            Some(Step::Continue) => {
+        let (server, seq) = (turn.server, turn.seq);
+        match turn.step {
+            Step::Idle => return,
+            Step::Again => continue,
+            Step::Continue => {
                 write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 continue;
             }
-            Some(Step::Dispatch(mut request, message, send_continue)) => {
+            Step::Dispatch(mut request, message, send_continue) => {
                 net::deadline_park(id.value());
                 // The messages are born outside the connection borrow: a
                 // birth allocates. Nothing allocates between the last one
                 // and the queue, where the server's scanner reaches them.
-                let seq = with_conn(id, |c| c.active.as_ref().map(|a| a.seq))
-                    .flatten()
-                    .unwrap_or(0);
-                let max_requests = with_conn(id, |c| c.server.address())
-                    .and_then(|server| with_base_server(server, |s| s.max_requests_per_socket))
-                    .unwrap_or(0.0);
                 // node's `new server[kIncomingMessage](socket)`.
                 let roots = perry_ffi::TransientRootScope::enter();
-                let Some(server) = with_conn(id, |c| c.server) else {
-                    return;
-                };
                 let request_class = match server {
                     ServerOwner::Http(_) => {
                         let owner = roots
@@ -698,11 +717,11 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                         request.route = response_route(id.value(), seq);
                         id.value()
                     }
-                    ServerOwner::Legacy(_) => alloc_http1_server_response_for_turnloop(
+                    ServerOwner::Legacy(server) => alloc_http1_server_response_for_turnloop(
                         id.value(),
                         seq,
                         req.get(),
-                        max_requests,
+                        with_base_server(server, |s| s.max_requests_per_socket).unwrap_or(0.0),
                     ),
                 };
                 request.server_handle = server.address();
@@ -716,17 +735,17 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                 }
                 return;
             }
-            Some(Step::Upgrade(building)) => {
+            Step::Upgrade(building) => {
                 cancel_deadline(id);
                 on_upgrade(id, building);
                 return;
             }
-            Some(Step::WebSocket(building)) => {
+            Step::WebSocket(building) => {
                 cancel_deadline(id);
                 on_websocket(id, building);
                 return;
             }
-            Some(Step::Failed(error)) => {
+            Step::Failed(error) => {
                 bad_request(id, error);
                 return;
             }
@@ -964,12 +983,20 @@ pub(crate) fn send_response_notified(
             }
         }
         wire::align_headers(&mut shape.headers, framing, shape.auto_content_length);
-        let head = match wire::encode_head(
-            shape.status,
-            shape.status_message.as_deref(),
-            &shape.headers,
-            framing,
-        ) {
+        let message = shape.status_message.as_deref();
+        // A sized body that is whole follows its head as it is.
+        if framing == Framing::Sized(body.len() as u64)
+            && shape.trailers.is_empty()
+            && let Some(mut out) = wire::plain_head(shape.status, message, &shape.headers, framing)
+        {
+            out.extend_from_slice(&body);
+            if let Some(active) = c.active.as_mut() {
+                active.head_sent = true;
+                active.framing = framing;
+            }
+            return Some((out, framing));
+        }
+        let head = match wire::encode_head(shape.status, message, &shape.headers, framing) {
             Ok(head) => head,
             // A response the encoder refuses (a header the handler set that is
             // not a valid field, a declared length that contradicts the body)
@@ -1206,18 +1233,15 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
             // response headers alone would leave the next request parsed
             // against a decoder that never restarted.
             && c.decoder.reset().is_ok();
-        if reuse {
+        Some(reuse.then(|| {
             c.clock = Clock::KeepAlive(Instant::now());
-        }
-        Some(reuse)
+            // A pipelined request may already be buffered.
+            decode_turn(c)
+        }))
     });
     match decision {
-        Some(Some(true)) => {
-            refresh_deadline(conn_id);
-            // A pipelined request may already be buffered.
-            decode(conn_id);
-        }
-        Some(Some(false)) => finish_and_close(conn_id),
+        Some(Some(Some(turn))) => decode_after(conn_id, Some(turn)),
+        Some(Some(None)) => finish_and_close(conn_id),
         _ => {}
     }
 }
@@ -1525,8 +1549,7 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
-    let state = deadline_state(id);
-    match state {
+    match with_conn(id, |c| conn_deadline(c)) {
         Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
             with_conn(id, |c| {
                 c.paused = true;
@@ -1587,34 +1610,41 @@ unsafe extern "C" fn secure_ready(
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-fn deadline_state(id: &RootedSocket) -> Option<(Clock, Option<std::time::Duration>)> {
-    with_conn(id, |c| {
-        if c.handshaking || c.closing || c.websocket {
-            return (Clock::Off, None);
-        }
-        let (request, headers) = with_base_server(c.server.address(), |server| {
+fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
+    if c.handshaking || c.closing || c.websocket || matches!(c.clock, Clock::Off) {
+        return (Clock::Off, None);
+    }
+    // The idle limit is the connection's own; only receipt asks the server.
+    let (request, headers) = match c.clock {
+        Clock::Receiving(_) => with_base_server(c.server.address(), |server| {
             (server.request_timeout, server.headers_timeout)
         })
-        .unwrap_or((300_000.0, 60_000.0));
-        (
-            c.clock,
-            c.clock.remaining(
-                c.building.is_some(),
-                request,
-                headers,
-                c.idle_close_ms,
-                Instant::now(),
-            ),
-        )
-    })
+        .unwrap_or((300_000.0, 60_000.0)),
+        _ => (0.0, 0.0),
+    };
+    let remaining = c.clock.remaining(
+        c.building.is_some(),
+        request,
+        headers,
+        c.idle_close_ms,
+        Instant::now(),
+    );
+    (c.clock, remaining)
 }
 
 fn refresh_deadline(id: &RootedSocket) {
-    let Some((clock, remaining)) = deadline_state(id) else {
-        return;
-    };
+    if let Some((clock, remaining)) = with_conn(id, |c| conn_deadline(c)) {
+        apply_deadline(id, clock, remaining);
+    }
+}
+
+/// Arm, park or run the deadline; whether it ran, and may have closed `id`.
+fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) -> bool {
     match remaining {
-        Some(left) if left.is_zero() => on_timer(id),
+        Some(left) if left.is_zero() => {
+            on_timer(id);
+            return true;
+        }
         Some(left) => {
             let ms = u64::try_from(left.as_millis())
                 .unwrap_or(u64::MAX)
@@ -1625,6 +1655,7 @@ fn refresh_deadline(id: &RootedSocket) {
         None if !matches!(clock, Clock::Off) => net::deadline_park(id.value()),
         None => {}
     }
+    false
 }
 
 fn cancel_deadline(id: &RootedSocket) {

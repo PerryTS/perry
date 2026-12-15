@@ -15,7 +15,7 @@ unsafe extern "C" {
     fn js_node_http_response_state_get(owner: f64) -> f64;
     fn js_node_http_response_state_set(owner: f64, state: f64);
     fn js_array_from_jsvalue(elements: *const u64, count: u32) -> *mut perry_ffi::ArrayHeader;
-    fn js_node_http_server_response_birth(proto: f64, req: f64) -> f64;
+    fn js_node_http_server_response_create(proto: f64) -> f64;
     fn js_node_http_server_response_init(this: f64, req: f64);
     fn js_node_http_response_set_status(response: f64, code: f64, message: f64);
     fn js_node_http_response_store_header(response: f64, head: f64);
@@ -44,19 +44,19 @@ pub(crate) unsafe fn state(handle: i64) -> Option<&'static mut ResponseState> {
         payload::get_attached(value(handle), &VTABLE)
     }
 }
-/// `new ServerResponse(req)`: born on node's response layout with node's
-/// constructor fields (`js_node_http_server_response_birth`), then the
-/// native state attached.
+/// `new ServerResponse(req)`: born on node's response layout, the native state
+/// attached (its key is the layout's first), then node's constructor fields.
 pub(crate) unsafe fn alloc(state: ResponseState, req: f64) -> i64 {
     unsafe {
         let scope = TransientRootScope::enter();
         let req = scope.root_nanbox(req);
         let proto = payload::prototype(&FAMILY, "http");
-        let owner = scope.root_nanbox(js_node_http_server_response_birth(proto, req.get()));
+        let owner = scope.root_nanbox(js_node_http_server_response_create(proto));
         let bytes = retained_bytes(&state);
         if !payload::attach(owner.get(), &FAMILY, state, bytes) {
             return 0;
         }
+        js_node_http_server_response_init(owner.get(), req.get());
         (owner.get().to_bits() & PTR_MASK) as i64
     }
 }
@@ -381,6 +381,12 @@ pub(crate) fn listen_res_on_finish(handle: i64) {
     let listener = perry_ffi::alloc_closure(perry_ffi::js_function_info!(res_on_finish, 0), 1);
     unsafe { perry_ffi::set_closure_capture_f64(listener, 0, owner.get()) };
     let listener = roots.root_nanbox(f64::from_bits(JsValue::from_object_ptr(listener).bits()));
+    unsafe extern "C" {
+        fn js_node_http_response_first_finish_listener(response: f64, listener: f64) -> bool;
+    }
+    if unsafe { js_node_http_response_first_finish_listener(owner.get(), listener.get()) } {
+        return;
+    }
     let event = roots.root_nanbox(string_value("finish"));
     unsafe { perry_ffi::runtime_call(owner.get(), b"on", &[event.get(), listener.get()]) };
 }

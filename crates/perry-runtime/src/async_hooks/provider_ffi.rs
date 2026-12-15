@@ -217,6 +217,20 @@ pub unsafe extern "C" fn js_async_hooks_provider_init(type_ptr: *const u8, type_
         return 0;
     }
     let type_name = std::str::from_utf8_unchecked(std::slice::from_raw_parts(type_ptr, type_len));
+    if !super::hooks_active() {
+        // No `init` hook receives the resource: `resource_state::resource`
+        // makes it for the first `executionAsyncResource()` that asks.
+        let id = super::init_resource_metadata(
+            type_name,
+            f64::from_bits(crate::value::TAG_HOLE),
+            true,
+            super::execution_async_id_u64(),
+            super::resource_state::Owner::Scheduler,
+        )
+        .async_id;
+        super::resource_state::acquire_native_lease(id, super::TAG_UNDEFINED_F64);
+        return id;
+    }
     let resource = crate::object::js_object_alloc_null_proto(0, 0);
     let id = init_resource(
         type_name,

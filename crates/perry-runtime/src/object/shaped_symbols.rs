@@ -38,11 +38,13 @@ pub(crate) unsafe fn position(obj: *const ObjectHeader, symbol: usize) -> Option
     position_in(object_keys(obj), symbol)
 }
 
-/// [`position`] in the receiver's already resolved `keys`.
+/// [`position`] in the receiver's already resolved `keys`. A layout lists its
+/// symbols after its strings, so the scan runs from the end.
 pub(crate) unsafe fn position_in(keys: ObjectKeys, symbol: usize) -> Option<u32> {
     let bits = crate::value::POINTER_TAG | symbol as u64;
     let (slots, count) = keys.dense_slots();
     (0..count)
+        .rev()
         .find(|&i| (*slots.add(i)).to_bits() == bits)
         .map(|i| i as u32)
 }

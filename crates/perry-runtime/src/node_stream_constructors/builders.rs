@@ -36,7 +36,10 @@ fn user_hook(value: f64) -> Option<f64> {
 }
 
 /// The value of `name` on the receiver's chain, when it is a user hook.
-fn subclass_hook(this: f64, name: crate::runtime_state_key::NamedStateKey) -> Option<f64> {
+pub(super) fn subclass_hook(
+    this: f64,
+    name: crate::runtime_state_key::NamedStateKey,
+) -> Option<f64> {
     user_hook(name.read_value(this))
 }
 

@@ -35,10 +35,10 @@ pub extern "C" fn js_http_server_message_class(server: f64, response: bool) -> f
         layouts::bound_runtime_symbol(atom),
         crate::native_payload::any_object(server),
     ) {
-        // SAFETY: `any_object` proved a live, unforwarded object; an object on
-        // an instance layout keeps its attributes in its key list.
+        // SAFETY: `any_object` proved a live, unforwarded object; a server on
+        // its layout keeps its attributes in its key list.
         unsafe {
-            if super::native_instance_layout::instance_layout(obj).is_some() {
+            if (*obj).parent_class_id == layouts::HTTP_SERVER::WORD {
                 if let Some(bits) = super::shaped_symbols::own_data_value(obj, symbol) {
                     return f64::from_bits(bits);
                 }
@@ -153,4 +153,31 @@ pub extern "C" fn js_http_default_should_upgrade() -> f64 {
         }
     })] export crate::object::node_http_server::should_upgrade, 0);
     crate::value::js_nanbox_pointer(crate::closure::js_closure_alloc(info, 0) as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symbol_sets_and_private_children_keep_the_server_on_its_layout() {
+        crate::gc::initialize_runtime_fixture();
+        let scope = crate::gc::RuntimeHandleScope::new();
+        let server = scope.root_nanbox_f64(js_node_http_server_birth());
+        for (atom, value) in [
+            (&layouts::NP_SYMBOL_HTTP_INCOMING_MESSAGE, 7.0),
+            (&layouts::NP_SYMBOL_HTTP_SERVER_RESPONSE, 8.0),
+        ] {
+            let (this, key) = (server.get_nanbox_f64(), layouts::runtime_symbol_value(atom));
+            crate::proxy::js_put_value_set(this, key, value, this, 1);
+        }
+        unsafe {
+            crate::native_payload_abi::js_node_http_server_state_create(server.get_nanbox_f64());
+            let obj = crate::native_payload::any_object(server.get_nanbox_f64()).unwrap();
+            assert_eq!((*obj).parent_class_id, layouts::HTTP_SERVER::WORD);
+        }
+        let this = server.get_nanbox_f64();
+        assert_eq!(js_http_server_message_class(this, false), 7.0);
+        assert_eq!(js_http_server_message_class(this, true), 8.0);
+    }
 }

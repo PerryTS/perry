@@ -112,11 +112,19 @@ pub(in crate::server) fn values(owner: f64, slot: usize) -> (f64, f64) {
 }
 
 pub(in crate::server) fn release(owner: f64, slot: usize) {
+    take(owner, slot);
+}
+
+/// The words of `slot`, which is free again.
+pub(in crate::server) fn take(owner: f64, slot: usize) -> (f64, f64) {
     let exchanges = array_of(net::record_get(object::child(owner), EXCHANGES));
     // SAFETY: `save` created both elements: each clear is one element store.
-    unsafe {
-        perry_ffi::js_array_set(exchanges, 2 * slot as u32, JsValue::UNDEFINED);
-        perry_ffi::js_array_set(exchanges, 2 * slot as u32 + 1, JsValue::UNDEFINED);
-    }
+    let word = |index: usize| unsafe {
+        let word = f64::from_bits(perry_ffi::js_array_get(exchanges, index as u32).bits());
+        perry_ffi::js_array_set(exchanges, index as u32, JsValue::UNDEFINED);
+        word
+    };
+    let words = (word(2 * slot), word(2 * slot + 1));
     with_base_server_mut(object_handle(owner), |s| s.free_exchange_slots.push(slot));
+    words
 }

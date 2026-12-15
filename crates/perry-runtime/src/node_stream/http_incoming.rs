@@ -237,9 +237,16 @@ extern "C" fn im_destroy(
         None => get(r(), name),
     };
     let socket = scope.root_nanbox_f64(own(s::SOCKET, b"socket"));
-    let live = JSValue::from_bits(socket.get_nanbox_u64()).is_pointer()
-        && !truthy(get(socket.get_nanbox_f64(), b"destroyed"));
-    if live && truthy(own(s::ABORTED, b"aborted")) {
+    let has_socket = JSValue::from_bits(socket.get_nanbox_u64()).is_pointer();
+    let live = || !truthy(get(socket.get_nanbox_f64(), b"destroyed"));
+    // A pristine request's `aborted` is data, so reading it first is
+    // unobservable and spares a completed request the socket's getter.
+    let abort_socket = if pristine(r()).is_some() {
+        has_socket && truthy(own(s::ABORTED, b"aborted")) && live()
+    } else {
+        has_socket && live() && truthy(own(s::ABORTED, b"aborted"))
+    };
+    if abort_socket {
         call(socket.get_nanbox_f64(), b"destroy", &[err.get_nanbox_f64()]);
         // `finished(socket, ...)` on a destroyed socket: its callback runs on
         // the next tick, with `'error'` swallowed meanwhile (eos's `nop`).
@@ -389,9 +396,14 @@ pub(crate) fn dump_unread(receiver: f64) {
             return;
         }
         let state = scope.root_nanbox_f64(state);
-        if JSValue::from_bits(state.get_nanbox_u64()).is_pointer()
-            && truthy(get(state.get_nanbox_f64(), b"resumeScheduled"))
-        {
+        // The request's own state view answers from the request's record.
+        let scheduled = if state_view::is_view_of(state.get_nanbox_f64(), r()) {
+            has_truthy_hidden(r(), Slot::ReadableResumeScheduled)
+        } else {
+            JSValue::from_bits(state.get_nanbox_u64()).is_pointer()
+                && truthy(get(state.get_nanbox_f64(), b"resumeScheduled"))
+        };
+        if scheduled {
             return;
         }
         if pristine(r()).is_some() {

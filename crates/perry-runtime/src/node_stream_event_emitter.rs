@@ -730,12 +730,14 @@ pub(super) fn keeps_removed_keys(target: f64) -> bool {
 
 pub(crate) fn set_shape_mode(target: f64, on: bool) {
     use crate::object::runtime_layouts::{
-        runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE,
+        emitter_slot, runtime_symbol_value, EVENT_EMITTER, NP_SYMBOL_SHAPE_MODE,
     };
     use crate::object::slot_value::{Bool, LayoutKey, SlotValue};
     let value: <EVENT_EMITTER::NP_SYMBOL_SHAPE_MODE as LayoutKey>::Value = Bool(on);
     let value = value.bits();
-    if layout_symbol_set(target, &NP_SYMBOL_SHAPE_MODE, value) {
+    if create_emitter_slot(target, emitter_slot::SHAPE_MODE, value)
+        || layout_symbol_set(target, &NP_SYMBOL_SHAPE_MODE, value)
+    {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();
@@ -1779,10 +1781,12 @@ pub(super) fn remove_all_stream_listeners(stream: f64, event: f64, all: bool) {
         return;
     };
     let events = scope.root_nanbox_f64(events);
-    if is_undefined(get_event_named(
-        events.get_nanbox_f64(),
-        crate::runtime_state_key!(b"removeListener"),
-    )) {
+    if lacks_meta_event(events.get_nanbox_f64(), b"removeListener")
+        || is_undefined(get_event_named(
+            events.get_nanbox_f64(),
+            crate::runtime_state_key!(b"removeListener"),
+        ))
+    {
         if all {
             reset_events(target.get_nanbox_f64());
         } else if !is_undefined(get_key(events.get_nanbox_f64(), event.get_nanbox_f64())) {
@@ -2038,6 +2042,18 @@ pub(super) extern "C" fn ns_capture_rejection(
     undefined_value()
 }
 
+/// [[Set]] of the emitter key in `slot`, absent from an object on its own
+/// instance layout (`create_absent`): every such layout holds an emitter's
+/// keys at [`emitter_slot`]. `false`, having changed nothing, otherwise.
+///
+/// [`emitter_slot`]: crate::object::runtime_layouts::emitter_slot
+fn create_emitter_slot(target: f64, slot: u32, value: f64) -> bool {
+    crate::object::field_get_set::runtime_read_site::object_receiver(target).is_some_and(|obj| {
+        // SAFETY: a live ordinary object; the word names the layout checked.
+        unsafe { super::instance_birth::create_absent(obj, (*obj).parent_class_id, slot, value) }
+    })
+}
+
 /// [[Set]] of runtime symbol `atom` on an object born on its instance layout,
 /// done in its slot: an own writable data property is overwritten; an absent
 /// key of the layout is created (`create_absent`). `false`, having changed
@@ -2072,10 +2088,12 @@ fn write_capture(
     target: f64,
     value: <crate::object::runtime_layouts::EVENT_EMITTER::NP_SYMBOL_K_CAPTURE as crate::object::slot_value::LayoutKey>::Value,
 ) {
-    use crate::object::runtime_layouts::{runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
+    use crate::object::runtime_layouts::{emitter_slot, runtime_symbol_value, NP_SYMBOL_K_CAPTURE};
     use crate::object::slot_value::SlotValue;
     let value = value.bits();
-    if layout_symbol_set(target, &NP_SYMBOL_K_CAPTURE, value) {
+    if create_emitter_slot(target, emitter_slot::CAPTURE, value)
+        || layout_symbol_set(target, &NP_SYMBOL_K_CAPTURE, value)
+    {
         return;
     }
     let scope = crate::gc::RuntimeHandleScope::new();

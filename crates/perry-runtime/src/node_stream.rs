@@ -1903,8 +1903,8 @@ use compose_live::*;
 
 #[path = "node_stream_state_view.rs"]
 mod state_view;
-pub(crate) use state_view::set_reading_more_on_sealed_state;
 use state_view::*;
+pub(crate) use state_view::{birth_high_water_mark, set_reading_more_on_sealed_state};
 
 #[path = "node_stream_json.rs"]
 mod json_stream;
@@ -1912,7 +1912,7 @@ pub(crate) use json_stream::*;
 
 #[path = "node_stream_constructors.rs"]
 mod constructors;
-pub(crate) use constructors::{init_readable_native, note_birth_carriers};
+pub(crate) use constructors::{init_readable_in_slots, init_readable_native, note_birth_carriers};
 pub(crate) mod http_incoming;
 pub use constructors::*;
 

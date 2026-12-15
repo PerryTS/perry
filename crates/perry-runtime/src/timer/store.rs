@@ -732,6 +732,10 @@ impl AgentTimers {
         self.insert_timer(entry);
     }
 
+    pub(super) fn has_timers(&self) -> bool {
+        !self.refed.is_empty() || !self.unrefed.is_empty()
+    }
+
     pub(super) fn refed_timers(&self) -> usize {
         self.refed.len()
     }
@@ -763,7 +767,7 @@ impl AgentTimers {
     /// Any entry at all, including unref'd ones: the "is a timer phase worth
     /// running" predicate.
     pub(super) fn any_pending(&self) -> bool {
-        !self.refed.is_empty() || !self.unrefed.is_empty() || self.check_pending()
+        self.has_timers() || self.check_pending()
     }
 
     /// Ref'd check-phase and poll-phase entries: the keep-alive contribution of
