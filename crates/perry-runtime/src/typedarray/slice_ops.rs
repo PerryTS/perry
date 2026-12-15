@@ -25,17 +25,18 @@ pub extern "C" fn js_typed_array_join(
             return js_string_from_bytes(ptr::null(), 0);
         }
         let kind = crate::typedarray::element_kind(ta);
+        // Owned: a BigInt element read allocates, and the separator has no root.
         let sep_str = if separator.is_null() {
-            ","
+            ",".to_owned()
         } else {
             let sep_len = (*separator).byte_len as usize;
             let sep_data = (separator as *const u8).add(std::mem::size_of::<StringHeader>());
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(sep_data, sep_len))
+            std::str::from_utf8_unchecked(std::slice::from_raw_parts(sep_data, sep_len)).to_owned()
         };
         let mut result = String::new();
         for i in 0..len {
             if i > 0 {
-                result.push_str(sep_str);
+                result.push_str(&sep_str);
             }
             result.push_str(&super::format::format_typed_value(
                 kind,
@@ -133,6 +134,16 @@ pub extern "C" fn js_typed_array_reverse(ta: *mut TypedArrayHeader) -> *mut Type
         }
         let mut i = 0usize;
         let mut j = len - 1;
+        if bigint::is_bigint_kind(crate::typedarray::element_kind(ta)) {
+            while i < j {
+                let a = bigint::load_lane(ta, i);
+                bigint::store_lane(ta, i, bigint::load_lane(ta, j));
+                bigint::store_lane(ta, j, a);
+                i += 1;
+                j -= 1;
+            }
+            return ta;
+        }
         while i < j {
             let a = load_at(ta, i);
             let b = load_at(ta, j);

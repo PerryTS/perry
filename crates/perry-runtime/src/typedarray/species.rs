@@ -301,6 +301,10 @@ pub(crate) unsafe fn copy_range_into(
     let Some(addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {
         return;
     };
+    // Each BigInt element read allocates.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    scope.root_nanbox_f64(result);
+    scope.root_raw_const_ptr(src);
     for i in 0..count {
         let v = load_at(src, from + i);
         crate::typedarray_props::species_result_store(addr, i, v);

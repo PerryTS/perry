@@ -190,9 +190,8 @@ impl Host for Dom {
         }
     }
 
-    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], horizontal: bool) {
-        let side = if horizontal { "right" } else { "bottom" };
-        let gradient = format!("linear-gradient(to {side},{},{})", rgba(from), rgba(to));
+    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], direction: &str) {
+        let gradient = format!("linear-gradient({direction},{},{})", rgba(from), rgba(to));
         // Not the `background` shorthand, which would drop the background colour.
         Self::set_style(node, "background-image", &gradient);
     }

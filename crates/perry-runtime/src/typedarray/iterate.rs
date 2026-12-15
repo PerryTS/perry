@@ -241,12 +241,20 @@ pub(crate) fn typed_array_filter_this(
         // 23.2.3.10: the callback runs for every element FIRST (collecting the
         // kept values), THEN A = TypedArraySpeciesCreate(O, « captured »). The
         // @@species getter is therefore observed after all callbacks.
-        let mut kept: Vec<f64> = Vec::new();
+        // A kept BigInt waits as its raw lane: the callback can collect, and a
+        // Rust buffer of boxed values is no root.
+        let is_bigint = bigint::is_bigint_kind(kind);
+        let mut kept: Vec<u64> = Vec::new();
         for i in 0..len {
             let v = load_at(ta, i);
+            let bits = if is_bigint {
+                bigint::bigint_slot_bits(v)
+            } else {
+                v.to_bits()
+            };
             let r = calls.call3(&cb_site, v, i);
             if crate::value::js_is_truthy(r) != 0 {
-                kept.push(v);
+                kept.push(bits);
             }
         }
         let choice = species::species_constructor(ta as usize, kind);
@@ -254,7 +262,13 @@ pub(crate) fn typed_array_filter_this(
         let Some(result_addr) = crate::typedarray_props::typed_array_addr_from_value(result) else {
             return species::result_as_ptr(result);
         };
-        for (i, v) in kept.into_iter().enumerate() {
+        calls.keep(result);
+        for (i, bits) in kept.into_iter().enumerate() {
+            let v = if is_bigint {
+                bigint::box_lane(kind, bits)
+            } else {
+                f64::from_bits(bits)
+            };
             crate::typedarray_props::species_result_store(result_addr, i, v);
         }
         species::result_as_ptr(result)
@@ -398,11 +412,13 @@ pub(crate) fn typed_array_find_this(
         // fixed closure (see closure/dispatch/direct.rs), and this loop calls
         // exactly one.
         let cb_site = crate::closure::DirectCall3::resolve(callback);
+        // A BigInt element is a fresh heap value the callback can move.
+        let found = scope.root_nanbox_f64(f64::from_bits(crate::value::TAG_UNDEFINED));
         for i in 0..len {
-            let v = load_at(ta, i);
-            let r = calls.call3(&cb_site, v, i);
+            found.set_nanbox_f64(load_at(ta, i));
+            let r = calls.call3(&cb_site, found.get_nanbox_f64(), i);
             if crate::value::js_is_truthy(r) != 0 {
-                return v;
+                return found.get_nanbox_f64();
             }
         }
         f64::from_bits(crate::value::TAG_UNDEFINED)

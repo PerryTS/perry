@@ -2114,8 +2114,8 @@ pub fn set_background_gradient(
     {
         let c1 = rgb_to_colorref(r1, g1, b1);
         let c2 = rgb_to_colorref(r2, g2, b2);
-        // direction: 0 = horizontal (left to right), 1 = vertical (top to bottom)
-        let vertical = _direction != 0.0;
+        // Below 0.5 the gradient runs top to bottom, otherwise left to right.
+        let vertical = _direction < 0.5;
 
         // Store gradient info in GRADIENT_MAP keyed by HWND
         if let Some(hwnd) = get_hwnd_safe(handle) {
