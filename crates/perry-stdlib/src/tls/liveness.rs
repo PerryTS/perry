@@ -1,8 +1,8 @@
 //! turnloop P0: O(1) TLS keep-alive.
 //!
 //! `js_tls_has_active_handles` runs on every event-loop turn once the stdlib
-//! pump is registered. It used to walk every TLS server and socket under their
-//! locks. `KEEPALIVE` now counts exactly the records that walk would have found:
+//! pump is registered, so it must not walk every TLS server and socket under
+//! their locks. `KEEPALIVE` counts exactly the records that walk would find:
 //! servers that are listening or draining connections after `close()`, and
 //! server-side sockets with a live turnloop transport. Every state change a record
 //! makes is bracketed by `keeps_alive` before and after, under that record's

@@ -134,10 +134,8 @@ pub(super) fn try_listen_on_turnloop(
         Err(err) if err.no_loop => None,
         Err(err) => {
             // Node emits `'error'` on the server object, asynchronously, with
-            // `code` / `errno` / `syscall` / `address` / `port`. This used to
-            // `eprintln!` and return, so a failed bind was invisible to the
-            // program: `server.on('error', ...)` never fired and a script that
-            // waited on it hung. Reported once, to JS, where Node reports it.
+            // `code` / `errno` / `syscall` / `address` / `port`. Reported once, to
+            // JS, where Node reports it.
             super::queue_listen_error_parts(
                 server_handle,
                 host,

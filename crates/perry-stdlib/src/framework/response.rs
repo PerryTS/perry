@@ -239,8 +239,7 @@ pub unsafe extern "C" fn js_http_respond_error(
 }
 
 /// Set a response header (for building response incrementally)
-/// Note: This requires a different approach - building response then sending
-/// For now, use the respond_with_headers function for custom headers.
+/// Not implemented: use the respond_with_headers function for custom headers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_http_respond_status_text(status: f64) -> *mut StringHeader {
     let text = match status as u16 {

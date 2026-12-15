@@ -414,13 +414,9 @@ mod tests {
 
     #[test]
     fn test_docker_run_with_security_argv_when_option_value_equals_image() {
-        // Regression: the image slot used to be located by string value,
-        // so a container name equal to the image reference matched the
-        // `--name` VALUE first and the security flags were spliced
-        // between `--name` and its value:
-        //   run --name --security-opt seccomp=default alpine alpine
-        // which corrupts both the name and the command. The image is now
-        // located by construction, so duplicate values are harmless.
+        // The image slot is located by construction, not by string value: a
+        // container name equal to the image reference must not split `--name`
+        // from its value when the security flags are spliced in.
         let proto = DockerProtocol;
         let spec = ContainerSpec {
             image: "alpine".into(),

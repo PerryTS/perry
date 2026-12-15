@@ -30,7 +30,7 @@
 //!   - `*_show` presents from the key window's root view controller and
 //!     resolves on a successful present. Accurate `dismissed` reporting
 //!     needs a `GADFullScreenContentDelegate` (an objc2 `define_class!`
-//!     delegate) — that's a follow-up; for now `dismissed` is reported
+//!     delegate); without it `dismissed` is reported
 //!     `false` with no error on a successful present.
 
 use std::cell::RefCell;

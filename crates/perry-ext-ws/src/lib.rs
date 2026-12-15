@@ -95,15 +95,6 @@ const POINTER_TAG: u64 = 0x7FFD_0000_0000_0000;
 const TAG_MASK: u64 = 0xFFFF_0000_0000_0000;
 const POINTER_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 
-/// #6117 is no longer this crate's problem, and the call that used to be here
-/// is gone rather than kept "just in case".
-///
-/// rustls panics resolving the *process-level* default `CryptoProvider` when
-/// both `ring` and `aws-lc-rs` are feature-unified into one link, so this crate
-/// used to install one before its first `wss://` handshake. `turnloop_tls`'s
-/// `ClientOptions` names its provider explicitly (`turnloop_io::tls_config`),
-/// so no default is ever resolved on this path and installing one would only
-/// be a claim on a process-wide slot another binding may legitimately want.
 unsafe fn read_str(ptr: *const StringHeader) -> Option<String> {
     unsafe {
         if ptr.is_null() {
@@ -251,8 +242,7 @@ enum PendingWsEvent {
     Connection(Handle, usize),
     Message(usize, WsPayload),
     /// `ws.on('ping' | 'pong', data)`. The codec answers a ping itself; these
-    /// are the JS-visible notifications, which did not exist before — an
-    /// inbound control frame used to hit a catch-all and vanish.
+    /// are the JS-visible notifications.
     Ping(usize, Vec<u8>),
     Pong(usize, Vec<u8>),
     Close(usize, u16, String),
@@ -997,8 +987,7 @@ fn js_string_of(value: JsValue) -> Option<String> {
 /// Read a `ws.send(data)` argument.
 ///
 /// `ws` sends a string as a text frame and anything buffer-shaped as a binary
-/// frame; everything else is stringified. Perry used to take only a
-/// `StringHeader`, so a `Buffer` argument could not be sent at all.
+/// frame; everything else is stringified.
 pub(crate) fn outgoing_from_value(value: f64) -> Option<WsOutgoing> {
     let value = JsValue::from_bits(value.to_bits());
     if value.is_undefined() || value.is_null() {
@@ -1111,15 +1100,12 @@ pub extern "C" fn js_ws_close(handle: i64) {
 
 /// `ws.close(code, reason)`.
 ///
-/// Both arguments reach the wire now. They used to be dropped entirely — the
-/// FFI took none and the frame was always `Close(None)` — so a peer could never
-/// observe an application close code.
+/// Both arguments reach the wire.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ws_close_with(handle: i64, code: f64, reason: f64) {
     if get_handle_mut::<WsServerHandle>(handle).is_some() {
         // `wss.close([cb])`. The first argument is a callback, not a close
-        // code: a server has no close frame. It used to be dropped, so
-        // `wss.close(() => …)` never ran and a program that awaited it hung.
+        // code: a server has no close frame.
         js_ws_server_close_with(handle, code);
         return;
     }
@@ -1468,9 +1454,9 @@ pub extern "C" fn js_ws_server_close(handle: i64) {
 /// exists to catch — and that queue's freedom from JS values is what lets it
 /// have no scanner at all.
 ///
-/// The handle is NOT taken here. It used to be, which destroyed the listener
-/// map and the `clients` Set before anything could fire `'close'`; the drain
-/// takes it after the listeners have run.
+/// The handle is NOT taken here: that would destroy the listener map and the
+/// `clients` Set before `'close'` fires. The drain takes it after the
+/// listeners have run.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_ws_server_close_with(handle: i64, callback: f64) {
     let callback_ptr = {
@@ -1711,10 +1697,8 @@ pub extern "C" fn js_ws_process_pending() -> i32 {
                 };
                 // `ws` hands a text frame to JS as a string and a binary frame
                 // as a Buffer, and passes `isBinary` as the second argument.
-                // Perry used to deliver every frame as a string, with a binary
-                // payload run through `String::from_utf8_lossy` — which is not
-                // a representation choice but data loss: every non-UTF-8 byte
-                // became U+FFFD and could not be recovered.
+                // A binary payload must not go through `String::from_utf8_lossy`:
+                // every non-UTF-8 byte would become U+FFFD.
                 let is_binary = matches!(payload, WsPayload::Binary(_));
                 let message = scope.root_nanbox(payload_value(&payload));
                 let binary_f64 = f64::from_bits(JsValue::from_bool(is_binary).bits());
@@ -1802,10 +1786,7 @@ pub extern "C" fn js_ws_process_pending() -> i32 {
                     None
                 };
                 if !listeners.is_empty() {
-                    // `ws.on('close', (code, reason) => ...)`. Both arguments
-                    // used to be `undefined`: the queue carried them and the
-                    // drain destructured them into `_code`/`_reason` and called
-                    // the listener with no arguments at all.
+                    // `ws.on('close', (code, reason) => ...)`.
                     let code_f64 = f64::from_bits(JsValue::from_number(code as f64).bits());
                     let reason_string = alloc_string(&reason);
                     let reason_value = scope.root_nanbox(f64::from_bits(

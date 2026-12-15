@@ -13,8 +13,8 @@ use crate::*;
 /// cheap.
 ///
 /// AVSession lock-screen integration is deferred — the now-playing
-/// drain pulls the metadata but only calls `console.info(...)` on it
-/// for now. Full AVSession plumbing requires the user's hap manifest
+/// drain pulls the metadata but only calls `console.info(...)` on it.
+/// Full AVSession plumbing requires the user's hap manifest
 /// to declare `ohos.permission.AVSESSION` and is tracked as a follow-up
 /// to #369.
 pub(crate) fn media_glue() -> (String, String, String, String) {

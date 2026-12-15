@@ -86,7 +86,7 @@ pub struct ApiEntry {
     /// backfilled — emit code falls back to `(...args: any[])` in that
     /// case so editors don't reject working calls. Auto-derived from
     /// `NATIVE_MODULE_TABLE` for module-level (no-receiver, no
-    /// class_filter) rows; instance methods stay loose for now since
+    /// class_filter) rows; instance methods stay loose since
     /// the receiver-binding shape varies per dispatch path.
     pub params: &'static [ParamSpec],
     /// Declared return type. [`TypeSpec::Any`] means "fall back to the
@@ -458,9 +458,7 @@ fn is_node_core_private_named_export(module: &str, name: &str) -> bool {
 }
 
 /// True if `path` resolves to a Perry-implemented native module.
-/// Strips `node:` prefix. This is the migrated home of the
-/// `is_native_module` check that previously lived in
-/// `perry-hir::ir`.
+/// Strips `node:` prefix.
 pub fn is_known_module(path: &str) -> bool {
     let normalized = path.strip_prefix("node:").unwrap_or(path);
     NATIVE_MODULES.contains(&normalized) || NODE_SUBMODULES.contains(&normalized)

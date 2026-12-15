@@ -339,7 +339,7 @@ pub unsafe extern "C" fn js_sharp_to_buffer(handle: Handle) -> *mut Promise {
             .image
             .write_to(&mut buffer, sharp.format)
             .map_err(|e| format!("Failed to encode image: {}", e))?;
-        // Return as base64 for now
+        // Returned as base64.
         Ok(perry_base64::Engine::encode(
             &perry_base64::engine::general_purpose::STANDARD,
             buffer.into_inner(),

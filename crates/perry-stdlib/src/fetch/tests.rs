@@ -16,10 +16,9 @@ fn fetch_json_preserves_document_key_order() {
     );
 }
 
-/// The turnloop client engine is the only transport `fetch` has, and it
-/// hardcoded `RedirectMode::Follow` before this change — so a `RequestInit`
-/// that carries a mode is not by itself evidence the mode is honoured. This
-/// pins the engine translation, whose three arms are easy to swap silently.
+/// A `RequestInit` that carries a mode is not by itself evidence the mode is
+/// honoured. This pins the engine translation, whose three arms are easy to
+/// swap silently.
 #[test]
 fn fetch_redirect_mode_maps_onto_the_engines_redirect_mode() {
     let _band = crate::fetch::handle_band_test_lock();
@@ -372,8 +371,8 @@ fn request_reads_release_the_registry_guard() {
         );
     }
 
-    // The untyped dispatcher's string arms are the twelve sites that used to
-    // allocate under the guard; walk every one.
+    // The untyped dispatcher's string arms must not allocate under the guard;
+    // walk every one.
     for prop in [
         "url",
         "method",

@@ -1822,9 +1822,8 @@ pub(super) fn closure_arg(value: Option<f64>) -> i64 {
     if tag != 0x7FFD {
         return 0;
     }
-    // #4909 — a Buffer chunk is POINTER_TAG too; `end(buf, cb)` used to
-    // treat the buffer as the `end(cb)` callback form, drop the chunk, and
-    // then call the buffer ("TypeError: value is not a function").
+    // #4909 — a Buffer chunk is POINTER_TAG too, so the tag alone does not
+    // tell `end(buf, cb)` from the `end(cb)` callback form.
     if unsafe { crate::server::types::js_value_is_closure(bits as i64) } == 0 {
         return 0;
     }

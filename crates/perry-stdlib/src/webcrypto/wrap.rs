@@ -731,8 +731,6 @@ mod tests {
         // browser WebCrypto spec only lists 128 / 256. We support it via
         // the typed `AesGcm<Aes192, U12>` alias to match Node parity
         // (see `tests/parity/node-suite/crypto/webcrypto/aes-gcm-192.ts`).
-        // This test was previously asserting rejection of 24-byte keys —
-        // now it asserts a clean encrypt + decrypt round-trip instead.
         let key = [0u8; 24];
         let iv = [0u8; 12];
         let aad = b"aad";

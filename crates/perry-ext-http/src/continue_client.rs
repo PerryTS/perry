@@ -2,13 +2,12 @@
 //! body is withheld until the server's interim `100 Continue`, which fires
 //! `'continue'`.
 //!
-//! This used to be a raw tokio `TcpStream` bypass, because reqwest consumed the
-//! interim response. The exchange itself now runs in `client_turnloop`
+//! The exchange itself runs in `client_turnloop`
 //! (`Mode::Continue`), where the codec hands the `100` back as
 //! `Event::Informational`; this module keeps the Node-facing half — deciding
 //! *when* the head is flushed, and handing the body over at `end()`.
 //!
-//! The head keeps the bypass's framing: `Transfer-Encoding: chunked` unless the
+//! The head is framed as `Transfer-Encoding: chunked` unless the
 //! caller pinned a `Content-Length` / `Transfer-Encoding`, and
 //! `Connection: close`. Since the exchange runs on the same transport as every
 //! other request, `https:` gets `'continue'` too — Node emits it for both.

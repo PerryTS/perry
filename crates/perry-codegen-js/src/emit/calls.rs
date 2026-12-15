@@ -285,11 +285,7 @@ impl JsEmitter {
             "setFont" | "canvas_set_font" => "perry_ui_canvas_set_font",
             "drawImage" | "canvas_draw_image" => "perry_ui_canvas_draw_image",
             // Hone IDE camelCase free-function imports.
-            // #853: `"textSetColor"` previously had two arms — the first
-            // mapped to `perry_ui_set_foreground` (which has never existed
-            // as an FFI symbol), shadowing the correct mapping below. The
-            // dead first arm was deleted; the canonical mapping lives later
-            // in this block alongside the other `text*` entries.
+            // `"textSetColor"` is mapped later, with the other `text*` entries.
             "textSetFontSize" => "perry_ui_set_font_size",
             "textSetFontWeight" => "perry_ui_set_font_weight",
             "textSetFontFamily" => "perry_ui_set_font_family",

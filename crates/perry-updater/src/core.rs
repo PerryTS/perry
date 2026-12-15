@@ -13,12 +13,10 @@ use sha2::{Digest, Sha256};
 /// Verify an Ed25519 signature over `payload` in-crate via `ed25519-dalek`
 /// (a direct dependency of this crate).
 ///
-/// This used to extern-call perry-stdlib's `js_crypto_ed25519_verify`, but
-/// the `perry` CLI links perry-updater WITHOUT perry-stdlib: MSVC `link.exe`
-/// rejects the unresolved extern (LNK2019) even though GNU/Mach-O linkers
-/// dead-strip the reference — which is how the Windows CLI build broke while
-/// Unix builds stayed green. Verifying in-crate removes the cross-crate
-/// link-time coupling. Semantics match the stdlib primitive exactly:
+/// In-crate rather than an extern call to perry-stdlib's
+/// `js_crypto_ed25519_verify`: the `perry` CLI links perry-updater WITHOUT
+/// perry-stdlib, and MSVC `link.exe` rejects the unresolved extern (LNK2019)
+/// that GNU/Mach-O linkers dead-strip. Semantics match the stdlib primitive exactly:
 /// non-strict `Verifier::verify`, 64-byte signature, 32-byte public key.
 fn verify_ed25519(payload: &[u8], sig_bytes: &[u8], pk_bytes: &[u8]) -> bool {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};

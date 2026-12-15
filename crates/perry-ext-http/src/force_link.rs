@@ -7,10 +7,8 @@
 // in the *user* program — never by this crate's Rust. Under LTO / staticlib
 // emission they can therefore be dead-stripped, and the final link then
 // fails with `Undefined symbols: _js_node_http_create_server` for any
-// program that does `import { createServer } from 'node:http'` (the failure
-// originally tracked at #589, reopened as #1652). Anchoring their addresses
-// in a `#[used]` table makes the retention explicit so it can't silently
-// regress when nobody's npm import happens to reference a given symbol.
+// program that does `import { createServer } from 'node:http'`. Anchoring
+// their addresses in a `#[used]` table makes the retention explicit.
 //
 // Resolution is by symbol name (C ABI): the `()` signatures below are only
 // ever used to take the function's address, never to call it, so they need

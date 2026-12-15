@@ -77,9 +77,8 @@ pub fn raw_net() -> Option<&'static RawNetVtable> {
 /// Readiness callback for raw-mode sockets.
 ///
 /// [`RawNetVtable::poll_read`] only answers "what is buffered now". Without a
-/// push, a consumer can learn that bytes arrived only by polling, which is
-/// what the `createConnection` exchange used to do from a tokio task on a 1 ms
-/// sleep. The `net` backend calls [`raw_net_notify`] whenever a raw-mode
+/// push, a consumer can learn that bytes arrived only by polling. The `net`
+/// backend calls [`raw_net_notify`] whenever a raw-mode
 /// socket gains buffered bytes or reaches a terminal state (EOF, error,
 /// destroy), so the consumer can drain it then.
 ///

@@ -306,15 +306,11 @@ fn form_data_bound_method_value(form_id: usize, method_name: &'static str) -> f6
 
 /// `instanceof` kind-probe for fetch handles (registered with the runtime at
 /// init via `js_register_fetch_handle_kind_probe`). Returns 0 = none,
-/// 1 = Response, 2 = Request, 4 = Blob, 5 = File, 6 = FormData (3 was the
-/// Headers handle; a Headers is an ordinary object now).
+/// 1 = Response, 2 = Request, 4 = Blob, 5 = File, 6 = FormData (3 is unused:
+/// a Headers is an ordinary object).
 /// Lets `x instanceof Response` (etc.) resolve for the pointer-tagged
-/// small-integer handles these types use instead of heap objects. #10555
-/// additionally reuses this for `Object.prototype.toString` /
-/// `Symbol.toStringTag`; FormData (kind 6) is new here -- nothing previously
-/// needed to tell it apart from the other fetch-family handles by id alone.
-/// Lives here (not `mod.rs`) to keep that file under the 2,000-line lint
-/// gate.
+/// small-integer handles these types use instead of heap objects.
+/// `Object.prototype.toString` / `Symbol.toStringTag` use it too (#10555).
 #[unsafe(no_mangle)]
 pub extern "C" fn js_fetch_handle_kind(id: usize) -> u8 {
     if FETCH_RESPONSES.lock().unwrap().contains_key(&id) {
@@ -396,10 +392,9 @@ pub fn dispatch_request_property(req_id: usize, prop: &str) -> Option<f64> {
             js_class_method_bind(handle_to_f64(req_id), name.as_ptr(), name.len())
         });
     }
-    // #8163: every string arm here used to call `js_string_from_bytes` WHILE
-    // holding the `REQUEST_REGISTRY` guard. The Fetch root scanner takes that
-    // same lock during a collection on this thread, so any `request.url` read
-    // whose allocation triggered one would self-deadlock. Snapshot the bytes
+    // #8163: never allocate a JS string WHILE holding the `REQUEST_REGISTRY`
+    // guard. The Fetch root scanner takes that same lock during a collection on
+    // this thread, so it would self-deadlock. Snapshot the bytes
     // under the guard, release it, and allocate after. Arms that answer
     // without allocating (`bodyUsed`, `keepalive`, `signal`) still return
     // directly. See `fetch::gc`.

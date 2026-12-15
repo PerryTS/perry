@@ -349,7 +349,7 @@ fn client_has_pending() -> bool {
 pub(crate) fn push_event(ev: PendingHttpEvent) {
     // The issuing request owns the callback, including transport completions
     // produced on another thread. Idle expiry belongs to the socket payload
-    // and no longer creates a PendingHttpEvent.
+    // and creates no PendingHttpEvent.
     let owner =
         with_handle_mut::<ClientRequestHandle, _, _>(pending_request_handle(&ev), |request| {
             request.owner_agent
@@ -1367,8 +1367,8 @@ pub unsafe extern "C" fn js_http_client_request_write(handle: Handle, body_f64: 
 
 unsafe fn client_request_write_impl(handle: Handle, body_f64: f64) -> Handle {
     unsafe {
-        // #4909 — Buffer chunks used to be misread as StringHeaders (and
-        // dropped); route through the buffer-aware chunk reader.
+        // #4909 — a Buffer is not a StringHeader: route through the
+        // buffer-aware chunk reader.
         if let Some(body) = client_outgoing::chunk_to_bytes(body_f64) {
             with_handle_mut::<ClientRequestHandle, _, _>(handle, |req| {
                 req.body.extend_from_slice(&body);
