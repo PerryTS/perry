@@ -51,8 +51,10 @@ function zoneOffset(data) {
 // other request is refused, as on a host with no channel at all. The environment
 // carries `TZ` only when the host set it.
 function createNodeHost() {
-    // Node cannot resolve a relative URL: declined, the program rejects it as Node does.
-    const fetching = createFetch(url => URL.canParse(url));
+    // Node's own fetch serves these. A relative URL or any other scheme is declined,
+    // and the program rejects it as Node does.
+    const served = ["http:", "https:", "data:", "blob:"];
+    const fetching = createFetch(url => URL.canParse(url) && served.includes(new URL(url).protocol));
     const operations = {
         1: zoneOffset,
         19: () => new TextEncoder().encode(zoneName()),
@@ -64,6 +66,7 @@ function createNodeHost() {
         pending: fetching.pending,
         queued: fetching.queued,
         arrival: fetching.arrival,
+        dispose: fetching.dispose,
     };
 }
 
@@ -156,7 +159,19 @@ function createFetch(resolves, onEvent) {
         },
         pending: () => requests.size > 0 || events.length > 0,
         queued: () => events.length > 0,
-        arrival: () => new Promise(resolve => waiting.push(resolve)),
+        // Resolves at the next event; `cancel` withdraws a wait that ended another way.
+        arrival() {
+            let wake;
+            const promise = new Promise(resolve => { wake = resolve; });
+            waiting.push(wake);
+            return { promise, cancel: () => waiting.includes(wake) && waiting.splice(waiting.indexOf(wake), 1) };
+        },
+        // The program is over: end what it started.
+        dispose() {
+            for (const controller of requests.values()) controller.abort();
+            requests.clear();
+            events = [];
+        },
     };
 }
 
@@ -233,6 +248,7 @@ function createPageHost() {
         pending: fetching.pending,
         queued: fetching.queued,
         arrival: fetching.arrival,
+        dispose: fetching.dispose,
     };
     return host;
 }

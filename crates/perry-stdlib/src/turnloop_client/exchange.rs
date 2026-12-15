@@ -431,7 +431,7 @@ fn flush(engine: &mut Engine, conn_id: i64) {
 /// are `&'static str`s from one table, so this is a lookup rather than a leak;
 /// an unrecognized one degrades to the generic socket error the same way
 /// `map_error`'s own fallback does.
-pub(super) fn intern_code(code: Option<&str>) -> &'static str {
+fn intern_code(code: Option<&str>) -> &'static str {
     const CODES: &[&str] = &[
         "EACCES",
         "EADDRINUSE",
@@ -475,7 +475,7 @@ pub(super) fn intern_code(code: Option<&str>) -> &'static str {
         .unwrap_or("UND_ERR_SOCKET")
 }
 
-pub(super) fn intern_syscall(syscall: Option<&str>) -> &'static str {
+fn intern_syscall(syscall: Option<&str>) -> &'static str {
     const SYSCALLS: &[&str] = &[
         "accept",
         "read",

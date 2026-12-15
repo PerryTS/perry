@@ -15,7 +15,7 @@ describe("fetch", () => {
     eachEngine(({ open }) => {
         test("goes through the page without stopping timers", async t => {
             let sent;
-            const { page } = await open(t, local, { routes: {
+            const { page } = await open(t, local, { tolerate: /access control checks/, routes: {
                 "**/data.json": route => {
                     const request = route.request();
                     sent = [request.method(), request.headers()["x-perry"], request.postData()];
@@ -25,8 +25,10 @@ describe("fetch", () => {
                 "**/never": () => {},
                 "**/offline": route => route.abort(),
             } });
-            await until(page.printed,
-                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed ERR_WEB_FETCH\ninline\n");
+            // The engine reports an unsupported scheme on the console by itself.
+            const own = () => page.printed().split("\n").filter(line => !/perry-custom|Cross origin/.test(line)).join("\n");
+            await until(own,
+                "timer while fetching\n200 true application/json\nperry\nAbortError\nfetch failed ERR_WEB_FETCH\ninline\nbad port undefined\nERR_WEB_FETCH\n");
             assert.deepEqual(sent, ["POST", "yes", "ping"]);
             assert.equal(await exited(page), "0");
         });

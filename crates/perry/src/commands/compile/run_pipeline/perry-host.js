@@ -23,11 +23,14 @@ function now(id) {
     return id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.floor(performance.now() * 1e6));
 }
 
-// Resolves after `ms`, or with `true` as soon as `early` settles.
+// Resolves after `ms`, or with `true` as soon as `early` (an `arrival`) settles.
 function sleep(ms, early) {
     return new Promise(resolve => {
-        const timer = setTimeout(resolve, ms);
-        if (early) early.then(() => {
+        const timer = setTimeout(() => {
+            if (early) early.cancel();
+            resolve(false);
+        }, ms);
+        if (early) early.promise.then(() => {
             clearTimeout(timer);
             resolve(true);
         });
@@ -176,7 +179,7 @@ async function run() {
     async function poll(input, events, count, written) {
         if (!count) return INVAL;
         const view = memory();
-        let wait = Infinity, token, kind;
+        let wait = Infinity, token, kind, slack = 0n;
         for (let i = 0; i < count; ++i) {
             const p = input + 48 * i;
             const tag = view.getUint8(p + 8);
@@ -191,12 +194,14 @@ async function run() {
                 wait = ms;
                 token = view.getBigUint64(p, true);
                 kind = tag;
+                slack = view.getBigUint64(p + 32, true);
             }
         }
         while (wait > 0) {
             const delay = Math.min(wait, 2147483647);
-            // A response from the host cuts an idle wait short.
-            if (await sleep(delay, answers.pending() && answers.arrival())) break;
+            // A response cuts the event loop's park short; the guest parks with a
+            // nonzero clock precision. A sleep (zero precision) lasts its full time.
+            if (await sleep(delay, slack !== 0n && answers.pending() && answers.arrival())) break;
             wait -= delay;
         }
         const result = memory();
@@ -310,6 +315,7 @@ async function run() {
         throw error;
     } finally {
         dom?.stop();
+        answers.dispose();
         if (browser) for (const fd of [1, 2]) log(fd, decoders[fd].decode(), true);
     }
 }

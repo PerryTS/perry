@@ -83,12 +83,16 @@ and WebAssembly's baseline has no such instruction, so
 `test_gap_math_exp_node_exact` differs on an arm64 host.
 
 A failed `fetch` in a page is `TypeError: fetch failed` with `cause.code`
-`ERR_WEB_FETCH`: a browser does not say why it failed. A page is not a terminal,
+`ERR_WEB_FETCH`: a browser does not say why it failed. An http(s) request Node
+refuses to build (credentials in the URL, a forbidden method, a blocked port) is
+refused as Node refuses it, before the page sees it; any other URL is the
+browser's to answer. A page is not a terminal,
 so `process.stdout.isTTY` is unset and `console.clear()` writes nothing.
 
 Under Node and Wasmtime there is no page: output goes to stdio, `localStorage` is
-in memory and `perry/system` sees no page. Under Node `fetch` is Node's own, with
-its system error codes, standard streams are terminals only when Node says so,
+in memory and `perry/system` sees no page. Under Node `fetch` is Node's own for
+http, https, data and blob URLs, with its system error codes, and any other scheme
+is refused as in Node; standard streams are terminals only when Node says so,
 local time follows Node's time zone, and `process.env` holds `TZ` only when the
 host set it. Under Wasmtime `fetch` rejects and local time is UTC.
 

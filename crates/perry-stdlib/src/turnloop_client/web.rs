@@ -3,14 +3,12 @@
 //! proxies, cookies, decompression and CORS.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use perry_runtime::web_host::{self, put, take, take_string};
 use turnloop_http::client::RedirectMode;
 
-use super::{
-    exchange, port_policy, tlc, ClientError, Declined, Outcome, RequestSpec, ResponseOut, Sink,
-};
+use super::{port_policy, tlc, ClientError, Declined, Outcome, RequestSpec, ResponseOut, Sink};
 
 struct Request {
     sink: Sink,
@@ -22,17 +20,14 @@ thread_local! {
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
 }
 
-/// Refuse what Node refuses to build. A relative URL and the `data:` and `blob:`
-/// schemes are the host's to resolve.
+/// Refuse an http(s) request Node refuses to build. A relative URL and every other
+/// scheme are the host's to resolve.
 pub(super) fn check(spec: &RequestSpec) -> Result<(), Declined> {
-    let host_scheme = spec.url.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("data") || scheme.eq_ignore_ascii_case("blob")
-    });
-    let refused = tlc::Request::new(&spec.url, &spec.method)
-        .and_then(|request| port_policy::check(&request.url));
-    match refused {
-        Err(error) if error.message != "invalid URL" && !host_scheme => {
-            Err(Declined::Unsupported(error))
+    match url::Url::parse(&spec.url) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => {
+            tlc::Request::new(&spec.url, &spec.method)
+                .and_then(|request| port_policy::check(&request.url))
+                .map_err(Declined::Unsupported)
         }
         _ => Ok(()),
     }
@@ -131,10 +126,29 @@ fn deliver(event: &[u8]) {
 fn failure(mut data: &[u8]) -> ClientError {
     let code = take_string(&mut data).filter(|code| !code.is_empty());
     let syscall = take_string(&mut data).filter(|syscall| !syscall.is_empty());
-    let code = code.map_or("ERR_WEB_FETCH", |code| exchange::intern_code(Some(&code)));
-    let mut error = ClientError::new(code, String::from_utf8_lossy(data));
-    error.syscall = syscall.map(|syscall| exchange::intern_syscall(Some(&syscall)));
+    let mut error = ClientError::new(
+        code.map_or("ERR_WEB_FETCH", |code| intern(&code)),
+        String::from_utf8_lossy(data),
+    );
+    error.syscall = syscall.map(|syscall| intern(&syscall));
     error
+}
+
+/// A name the host reported, kept as the `&'static str` an error carries. The
+/// host's codes are a small fixed set, so each is leaked once.
+fn intern(name: &str) -> &'static str {
+    thread_local! {
+        static NAMES: RefCell<HashSet<&'static str>> = RefCell::new(HashSet::new());
+    }
+    NAMES.with(|names| {
+        let mut names = names.borrow_mut();
+        if let Some(known) = names.get(name) {
+            return *known;
+        }
+        let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
+        names.insert(leaked);
+        leaked
+    })
 }
 
 fn empty_response() -> ResponseOut {
