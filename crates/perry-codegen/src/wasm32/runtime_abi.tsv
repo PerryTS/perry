@@ -388,8 +388,10 @@ js_async_hooks_execution_async_resource	f64
 js_async_hooks_owned_provider_destroy	void	f64
 js_async_hooks_owned_provider_emit_init	void	f64
 js_async_hooks_owned_provider_new	f64	ptr,usize,i64
+js_async_hooks_provider_begin	i64	ptr,usize
 js_async_hooks_provider_defer_destroy	void	i64,i32u
 js_async_hooks_provider_destroy	void	i64
+js_async_hooks_provider_end	void	i64
 js_async_hooks_provider_enter	void	i64
 js_async_hooks_provider_init	i64	ptr,usize
 js_async_hooks_provider_init_with_trigger	i64	ptr,usize,i64
@@ -2557,6 +2559,9 @@ js_node_http_is_server_instance	f64	f64
 js_node_http_method_fallback	f64	ptr,i64,f64,f64,f64
 js_node_http_outgoing_message_init	void	f64
 js_node_http_outgoing_message_new	i64	
+js_node_http_plain_fields	i32s	f64,ptr,i32u
+js_node_http_request_lean_flags	f64	f64
+js_node_http_request_set_lean_flags	void	f64,f64
 js_node_http_res_add_trailers	void	i64,f64
 js_node_http_res_append_header	i64	i64,ptr,f64
 js_node_http_res_assign_socket	void	i64,f64
@@ -2603,7 +2608,9 @@ js_node_http_response_clear_send_date	void	f64
 js_node_http_response_copy_request_limit	void	f64,f64
 js_node_http_response_enter_shape_mode	void	f64
 js_node_http_response_first_finish_listener	bool	f64,f64
+js_node_http_response_head_fields	bool	f64,ptr
 js_node_http_response_layout_receiver	i32s	f64
+js_node_http_response_lean_state	f64	f64
 js_node_http_response_mark_destroyed	void	f64,bool
 js_node_http_response_mark_ended	void	f64
 js_node_http_response_mark_header_sent	void	f64
