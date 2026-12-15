@@ -2030,6 +2030,7 @@ mod notunit7;
 mod notunit9;
 mod nsprim;
 mod object_prototype_method_calls;
+mod once_removal;
 mod onchange1;
 mod onchg2;
 mod oproto_red;

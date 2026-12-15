@@ -115,6 +115,9 @@ pub struct OnceWrap {
     pub ty: NodeId,
     pub listener: NodeId,
     pub key: Key,
+    /// The call that removes the wrapper, and the key it removes it under
+    /// (`builtins::once_removal`).
+    pub removal: Option<(CallId, Key)>,
 }
 
 /// The parts `Cons::EventsPart` keeps (rule EE-ADD).
