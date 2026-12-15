@@ -209,6 +209,47 @@ pub static perry_realm_fixture_info: crate::closure::JsFunctionInfo =
         realm_fixture_body as crate::codegen_abi::JsBody0<crate::closure::ClosureHeader>,
     );
 
+/// A pointer-free function cell in the realm image (WEAKIMG1): an immortal
+/// object, as `Object.prototype` is in a compiled program, for the weak-target
+/// tests. Nothing else holds or writes it.
+#[cfg(test)]
+#[repr(C, align(8))]
+struct WeakTargetCell {
+    gc: GcHeader,
+    closure: crate::closure::ClosureHeader,
+}
+
+#[cfg(test)]
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__perry_realm"))]
+#[cfg_attr(target_os = "windows", unsafe(link_section = ".perryrealm$m"))]
+#[cfg_attr(
+    not(any(target_vendor = "apple", target_os = "windows")),
+    unsafe(link_section = "perry_realm")
+)]
+static mut WEAK_TARGET_CELL: WeakTargetCell = WeakTargetCell {
+    gc: GcHeader {
+        obj_type: crate::gc::GC_TYPE_CLOSURE,
+        gc_flags: IMAGE_CELL_FLAGS,
+        _reserved: crate::gc::GC_LAYOUT_POINTER_FREE,
+        size: (GC_HEADER_SIZE + std::mem::size_of::<crate::closure::ClosureHeader>()) as u32,
+    },
+    closure: crate::closure::ClosureHeader {
+        capture_count: 0,
+        shape_id: crate::codegen_abi::LayoutWord(crate::codegen_abi::FUNCTION_LAYOUT_WORD),
+        info: &perry_realm_fixture_info,
+        props: std::ptr::null_mut(),
+    },
+};
+
+/// The NaN-boxed image function cell of [`WEAK_TARGET_CELL`].
+#[cfg(test)]
+pub(crate) fn weak_target_fixture() -> f64 {
+    let user = unsafe { std::ptr::addr_of_mut!(WEAK_TARGET_CELL.closure) };
+    assert!(is_image_object(user as usize));
+    crate::value::js_nanbox_pointer(user as i64)
+}
+
 /// Install the shape of the fixture object's layout (`ITERATOR_RESULT`) in
 /// this agent. A runtime layout's shape is installed by its first birth
 /// (`layout_desc::layout_word_for_birth`, #13345); an image cell is born by

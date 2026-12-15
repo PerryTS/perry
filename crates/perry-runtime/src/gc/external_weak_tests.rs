@@ -208,7 +208,7 @@ fn collect_from(roots: &[usize]) -> u32 {
         });
         for payload in weak {
             let (rc, count) = clear(payload);
-            assert_eq!(rc, 1);
+            assert_eq!(rc, 1, "the host weak pass stopped (protocol error)");
             removed += count;
         }
     });
@@ -522,4 +522,89 @@ fn version_2_host_refuses_weak_collections() {
         crate::object::js_object_alloc(0, 0)
     )));
     crate::weakref::require_host_weak_collections();
+}
+
+/// WEAKIMG1: an immortal weak key (an image cell, as `Object.prototype` is in
+/// a compiled program, and a permanent symbol) under a weak-clearing host. The
+/// test host cannot attribute either (its query answers Unknown), so the
+/// runtime decides both Live before it asks: admitted as WeakRef target,
+/// WeakMap key, WeakSet member and FinalizationRegistry target and token;
+/// never cleared, never finalized, and no weak pass stops, across host fulls.
+fn immortal_keys_through_host_fulls() {
+    install(3);
+    let image = crate::value::addr_class::realm::weak_target_fixture();
+    let symbol = boxed(crate::symbol::persistent_symbol("perry.weakimg1"));
+    let keys = [image, symbol];
+    for key in keys {
+        assert!(
+            crate::weakref::is_valid_weak_target(key),
+            "an immortal key was refused as a weak target"
+        );
+    }
+    extern "C" fn cleanup(
+        _: *const crate::closure::ClosureHeader,
+        _: crate::closure::JsThis,
+        _: f64,
+    ) -> f64 {
+        panic!("a FinalizationRegistry callback ran for an immortal target")
+    }
+    let callback = crate::closure::js_closure_alloc(crate::fn_info!(cleanup, 1), 0);
+    let registry = crate::weakref::js_finreg_new(boxed(callback));
+    let refs = keys.map(crate::weakref::js_weakref_new);
+    let map = crate::weakref::js_weakmap_new();
+    let set = crate::weakref::js_weakset_new();
+    for (index, key) in keys.iter().enumerate() {
+        crate::weakref::js_weakmap_set(boxed(map), *key, index as f64);
+        crate::weakref::js_weakset_add(boxed(set), *key);
+        crate::weakref::js_finreg_register(boxed(registry), *key, 7.0 + index as f64, *key);
+    }
+    let jobs = crate::weakref::pending_finalization_jobs_count();
+    let before = perry_gc_weak_entries_cleared_epoch_v1();
+    let roots = [
+        registry as usize,
+        map as usize,
+        set as usize,
+        refs[0] as usize,
+        refs[1] as usize,
+    ];
+    for _ in 0..3 {
+        assert_eq!(collect_from(&roots), 0);
+    }
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(
+            crate::weakref::js_weakref_deref(boxed(refs[index])).to_bits(),
+            key.to_bits()
+        );
+        assert!(truthy(crate::weakref::js_weakmap_has(boxed(map), *key)));
+        assert_eq!(
+            crate::weakref::js_weakmap_get(boxed(map), *key),
+            index as f64
+        );
+        assert!(truthy(crate::weakref::js_weakset_has(boxed(set), *key)));
+    }
+    assert_eq!(perry_gc_weak_entries_cleared_epoch_v1(), before);
+    assert_eq!(crate::weakref::pending_finalization_jobs_count(), jobs);
+}
+
+#[test]
+fn immortal_weak_keys_stay_live_through_host_fulls() {
+    immortal_keys_through_host_fulls();
+}
+
+/// Sabotage twin 1 (base): an image cell is no immortal key, so a host that
+/// clears weaks refuses it at admission (the TypeError).
+#[test]
+#[should_panic(expected = "an immortal key was refused as a weak target")]
+fn sabotaged_image_key_is_refused_at_admission() {
+    IMMORTAL_KEY_SABOTAGE.with(|s| s.set(1));
+    immortal_keys_through_host_fulls();
+}
+
+/// Sabotage twin 2: an image cell admitted but treated as a host key; the
+/// weak pass asks the host, which cannot attribute it: protocol stop.
+#[test]
+#[should_panic(expected = "the host weak pass stopped")]
+fn sabotaged_image_key_asking_the_host_stops_the_weak_pass() {
+    IMMORTAL_KEY_SABOTAGE.with(|s| s.set(2));
+    immortal_keys_through_host_fulls();
 }
