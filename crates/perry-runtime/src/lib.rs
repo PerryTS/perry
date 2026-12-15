@@ -415,7 +415,7 @@ mod wasm_instance_state;
 mod web_audio;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 mod web_button;
-#[cfg(all(target_os = "wasi", target_env = "p1"))]
+#[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 mod web_ffi;
 #[cfg(target_os = "wasi")]
 pub mod web_host;

@@ -44,7 +44,7 @@ describe("lazy list", () => {
             assert.deepEqual(order, order.toSorted((a, b) => a - b));
 
             await button(page, "tall").click();
-            await until(async () => (await exact(page, "row 1").locator("..").boundingBox()).height, 110);
+            await until(async () => (await exact(page, "row 1").locator("..").boundingBox())?.height, 110);
             await button(page, "three").click();
             await until(() => rows(page, "row"), [0, 1, 2]);
         });

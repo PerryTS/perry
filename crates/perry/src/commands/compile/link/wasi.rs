@@ -433,6 +433,13 @@ pub(crate) fn link_wasi(
             "perry_web_ffi_reserve",
             "perry_web_ffi_string",
             "perry_web_ffi_throw",
+            "perry_web_ffi_arguments",
+            "perry_web_ffi_argument",
+            "perry_web_ffi_call",
+            "perry_web_ffi_status",
+            "perry_web_ffi_closure",
+            "perry_web_ffi_release",
+            "js_process_pending_exit_code",
         ] {
             args.push(format!("--export={symbol}"));
         }
