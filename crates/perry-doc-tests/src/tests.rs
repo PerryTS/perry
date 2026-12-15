@@ -53,3 +53,13 @@ fn a_web_banner_is_compiled_with_the_previous_backend_only_when_asked_for_it() {
     );
     assert!(target_buildable_reason("web-legacy", "windows").is_none());
 }
+
+#[test]
+fn web_is_compiled_only_when_asked_for() {
+    let only = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert!(web_not_asked("web", &only(&[])));
+    assert!(web_not_asked("web", &only(&["ios-simulator"])));
+    assert!(!web_not_asked("web", &only(&["web"])));
+    assert!(!web_not_asked("android", &only(&[])));
+    assert!(!web_not_asked("web-legacy", &only(&["web-legacy"])));
+}

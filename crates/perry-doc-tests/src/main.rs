@@ -70,7 +70,9 @@ struct Cli {
 
     /// Restrict the cross-compile phase to just these targets (comma-separated).
     /// Each must still appear in an example's banner `targets:` list —
-    /// this acts as an include-filter on top of the banner.
+    /// this acts as an include-filter on top of the banner. `web` needs a perry
+    /// built with `target-wasi` and is compiled only when asked for here;
+    /// `web-legacy` compiles the examples whose banner says `web` with the previous backend.
     #[arg(long, value_delimiter = ',')]
     xcompile_only_target: Vec<String>,
 }
@@ -219,6 +221,9 @@ fn run(cli: &Cli) -> Result<i32> {
         // execution — this catches drift in platform-specific code paths.
         for banner_target in &ex.targets {
             let target = xcompile_target(banner_target, &cli.xcompile_only_target);
+            if web_not_asked(target, &cli.xcompile_only_target) {
+                continue;
+            }
             if !cli.xcompile_only_target.is_empty()
                 && !cli.xcompile_only_target.iter().any(|t| t == target)
             {
@@ -691,6 +696,11 @@ fn xcompile_target<'a>(banner: &'a str, only: &[String]) -> &'a str {
     } else {
         banner
     }
+}
+
+/// `web` needs a WASI-enabled perry, so only an explicit `--xcompile-only-target=web` compiles it.
+fn web_not_asked(target: &str, only: &[String]) -> bool {
+    target == "web" && !only.iter().any(|t| t == "web")
 }
 
 fn is_widget_target(target: &str) -> bool {
