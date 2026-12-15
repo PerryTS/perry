@@ -141,8 +141,14 @@ fn admitted_byte_loop_has_no_runtime_arm() {
         fast.contains("load i8") && fast.contains("store i8"),
         "{fast}"
     );
-    // The refused receiver keeps the runtime accessors.
-    assert!(slow.contains("@js_uint8array_get") && slow.contains("@js_uint8array_set"));
+    // The refused receiver keeps the runtime accessors. Its read feeds `+`
+    // with no bounds proof, so it is the value read (`undefined` out of
+    // range), not the i32 byte accessor.
+    assert!(
+        (slow.contains("@js_uint8array_get") || slow.contains("@js_uint8array_index_get_value"))
+            && slow.contains("@js_uint8array_set"),
+        "{slow}"
+    );
     // One admission: the receiver proof and the named-length flag, before
     // the branch to the fast copy.
     let preheader = &ir[..ir.find("\nfor.byte_view.fast.preheader").unwrap()];
