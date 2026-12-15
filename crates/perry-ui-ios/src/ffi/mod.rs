@@ -6,7 +6,7 @@
 
 pub mod comms;
 pub mod dialogs_lifecycle;
-pub mod security_notifications;
+pub mod notifications;
 pub mod system;
 pub mod widgets_advanced;
 pub mod widgets_basic;

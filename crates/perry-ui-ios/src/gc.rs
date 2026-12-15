@@ -13,7 +13,6 @@ pub(crate) fn ensure_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::adaptive_layout::scan_adaptive_layout_gc_roots(visitor);
-    crate::deeplinks::scan_deeplinks_gc_roots(visitor);
     crate::image_picker::scan_image_picker_gc_roots(visitor);
-    crate::notifications::scan_notifications_gc_roots(visitor);
+    crate::notifications::scan_background_push_gc_roots(visitor);
 }

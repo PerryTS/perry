@@ -158,25 +158,6 @@ pub extern "C" fn perry_system_keychain_delete(key_ptr: i64) {
 // Notifications (perry/system)
 // =============================================================================
 
-/// Send a local notification.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_send(title_ptr: i64, body_ptr: i64) {
-    crate::notifications::send(title_ptr as *const u8, body_ptr as *const u8);
-}
-
-/// Register for remote (APNs) notifications. `callback` is invoked once with
-/// the device token hex string when iOS/macOS negotiates one.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_register_remote(callback: f64) {
-    crate::notifications::register_remote(callback);
-}
-
-/// Register a handler for foreground remote-notification payloads.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_receive(callback: f64) {
-    crate::notifications::on_receive(callback);
-}
-
 /// Background-receive (#98) — no-op on macOS. Desktop apps don't have an
 /// equivalent of `application:didReceiveRemoteNotification:fetchCompletionHandler:`;
 /// the foreground delegate fires for both foregrounded and background app
@@ -187,63 +168,18 @@ pub extern "C" fn perry_system_notification_on_receive(callback: f64) {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_on_background_receive(_callback: f64) {}
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_interval(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    seconds: f64,
-    repeats: f64,
-) {
-    crate::notifications::schedule_interval(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        seconds,
-        repeats,
-    );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_schedule_calendar(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    timestamp_ms: f64,
-) {
-    crate::notifications::schedule_calendar(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        timestamp_ms,
-    );
-}
-
+/// `UNLocationNotificationTrigger` is iOS-only.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_system_notification_schedule_location(
-    id_ptr: i64,
-    title_ptr: i64,
-    body_ptr: i64,
-    lat: f64,
-    lon: f64,
-    radius: f64,
+    _id_ptr: i64,
+    _title_ptr: i64,
+    _body_ptr: i64,
+    _lat: f64,
+    _lon: f64,
+    _radius: f64,
 ) {
-    crate::notifications::schedule_location(
-        id_ptr as *const u8,
-        title_ptr as *const u8,
-        body_ptr as *const u8,
-        lat,
-        lon,
-        radius,
+    eprintln!(
+        "[perry] notificationSchedule: trigger.type=\"location\" is iOS-only; \
+         macOS has no UNLocationNotificationTrigger equivalent."
     );
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_cancel(id_ptr: i64) {
-    crate::notifications::cancel(id_ptr as *const u8);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_notification_on_tap(callback: f64) {
-    crate::notifications::set_on_tap(callback);
 }

@@ -83,18 +83,6 @@ pub extern "C" fn perry_system_network_stop_on_change(id: f64) {
     network::stop_on_change(id);
 }
 
-// ---- Deep links (issue #583) ----
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_on_open_url(callback: f64) {
-    deeplinks::set_handler(callback);
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_app_get_launch_url() -> i64 {
-    let s = deeplinks::launch_url();
-    let bytes = s.as_bytes();
-    unsafe { js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32) as i64 }
-}
-
 // ---- perry/background (issue #538) — NSBackgroundActivityScheduler ----
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_background_register_task(identifier_ptr: i64, handler: f64) {

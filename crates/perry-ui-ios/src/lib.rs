@@ -26,7 +26,7 @@ mod ffi;
 
 pub use ffi::comms::*;
 pub use ffi::dialogs_lifecycle::*;
-pub use ffi::security_notifications::*;
+pub use ffi::notifications::*;
 pub use ffi::system::*;
 pub use ffi::widgets_advanced::*;
 pub use ffi::widgets_basic::*;

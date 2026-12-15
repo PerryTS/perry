@@ -16,7 +16,6 @@ pub mod image_picker;
 pub mod keychain;
 pub mod memory_pressure;
 pub mod menu;
-pub mod notifications;
 pub mod pointer;
 pub mod srgb;
 pub mod state;
