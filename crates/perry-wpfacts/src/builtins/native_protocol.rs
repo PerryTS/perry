@@ -1932,23 +1932,26 @@ fn feed_answered(m: &mut Model, entry: (Tok, Option<Atom>), value: WriteValue) {
     });
 }
 
+/// May a write that stored a value no record names have written native
+/// prototype `np`'s key `a`?
+fn opaque_reaches(m: &Model, np: Tok, a: Atom) -> bool {
+    let (top, own) = written_by(m, np, a, false, &|w| w.opaque);
+    top || own
+}
+
 /// The values the writes that may have written native prototype `np`'s key
 /// `a` stored, and whether one of them removed it (a delete): `None` when
 /// one of those writes stored a value no record names (opaque).
 fn stored_values(m: &Model, np: Tok, a: Atom) -> Option<(Vec<NodeId>, bool)> {
-    let (top, own) = written_by(m, np, a, false, &|w| w.opaque);
-    if top || own {
+    if opaque_reaches(m, np, a) {
         return None;
     }
     let mut out: Vec<NodeId> = Vec::new();
+    let mut seen: crate::pts::FxHashSet<NodeId> = Default::default();
     let mut absent = false;
     for e in written_entries(m, np, a, false) {
         let w = &m.native_writes[&e];
-        for &n in &w.stored {
-            if !out.contains(&n) {
-                out.push(n);
-            }
-        }
+        out.extend(w.stored.iter().copied().filter(|&n| seen.insert(n)));
         absent |= w.absent;
     }
     Some((out, absent))
@@ -1980,18 +1983,24 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
     ) {
         return false;
     }
-    let Some((stored, absent)) = stored_values(m, np, a) else {
+    if opaque_reaches(m, np, a) {
         return false;
-    };
+    }
     if m.native_answered.contains_key(&(np, a, miss)) {
         return true;
     }
+    // The key's node takes the stored values once, here; every later write
+    // feeds it (`feed_answered`, `replay_native_by`), so a lookup that finds
+    // it made only reads it.
     let w = match m.native_answer_nodes.get(&(np, a)) {
         Some(&w) => w,
         None => {
             let w = m.node_l("written-value");
             m.native_answer_nodes.insert((np, a), w);
             m.native_answer_keys.insert((a, np), w);
+            if let Some((stored, absent)) = stored_values(m, np, a) {
+                fill_stored(m, w, &stored, absent);
+            }
             w
         }
     };
@@ -2024,7 +2033,6 @@ pub(super) fn answer_stored(m: &mut Model, np: Tok, a: Atom, miss: NativeMiss) -
         }
         _ => unreachable!(),
     }
-    fill_stored(m, w, &stored, absent);
     m.native_answered.insert((np, a, miss), w);
     true
 }

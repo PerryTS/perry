@@ -482,13 +482,6 @@ per_test_global! {
         Mutex::new(None);
 }
 
-/// GC root scanner for cross-platform UI state values and `ForEach` render
-/// callbacks held in Rust registries outside the managed heap.
-pub fn scan_ui_text_registry_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_ui_text_registry_roots_mut(&mut visitor);
-}
-
 pub fn scan_ui_text_registry_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     {
         let mut guard = crate::gc::lock_gc_root_registry(&STATE_VALUES);

@@ -1,7 +1,8 @@
+use perry_ui::styling_matrix::{drift, Platform};
 use perry_ui_test::{Support, FEATURES};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Extract `perry_ui_*` / `perry_system_*` FFI symbols from Rust source.
 /// Matches: `pub extern "C" fn perry_...(` across one or more lines.
@@ -22,12 +23,17 @@ fn extract_ffi_symbols(source: &str) -> HashSet<String> {
     symbols
 }
 
+fn backend_sources(platform: Platform) -> Vec<PathBuf> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    drift::backend_sources(platform, &workspace)
+}
+
 /// Extract native FFI symbols from a platform crate's whole `src` tree.
 ///
 /// The native UI crates now split linker-visible `#[unsafe(no_mangle)]` FFI exports
 /// across topical modules under `src/ffi*/` or `src/lib_ffi/`, so scanning
 /// only `lib.rs` misses the actual exported surface.
-fn extract_native_crate_symbols(src_dir: &Path) -> HashSet<String> {
+fn extract_native_crate_symbols(platform: Platform) -> HashSet<String> {
     fn visit(path: &Path, symbols: &mut HashSet<String>) {
         if path.is_dir() {
             let Ok(entries) = fs::read_dir(path) else {
@@ -50,7 +56,9 @@ fn extract_native_crate_symbols(src_dir: &Path) -> HashSet<String> {
     }
 
     let mut symbols = HashSet::new();
-    visit(src_dir, &mut symbols);
+    for source in backend_sources(platform) {
+        visit(&source, &mut symbols);
+    }
     symbols
 }
 
@@ -197,7 +205,7 @@ fn extract_ffi_signatures(source: &str) -> Vec<(String, AbiSignature)> {
     signatures
 }
 
-fn extract_native_crate_signatures(src_dir: &Path) -> HashMap<String, AbiSignature> {
+fn extract_native_crate_signatures(platform: Platform) -> HashMap<String, AbiSignature> {
     fn visit(path: &Path, signatures: &mut HashMap<String, AbiSignature>) {
         if path.is_dir() {
             let Ok(entries) = fs::read_dir(path) else {
@@ -225,7 +233,9 @@ fn extract_native_crate_signatures(src_dir: &Path) -> HashMap<String, AbiSignatu
     }
 
     let mut signatures = HashMap::new();
-    visit(src_dir, &mut signatures);
+    for source in backend_sources(platform) {
+        visit(&source, &mut signatures);
+    }
     signatures
 }
 
@@ -358,21 +368,20 @@ pub extern "C" fn perry_ui_real(
 // ── Platform Tests ───────────────────────────────────────────────────────────
 
 macro_rules! native_platform_test {
-    ($test_name:ident, $platform_name:expr_2021, $src_path:expr_2021, $field:ident) => {
+    ($test_name:ident, $platform_name:expr_2021, $platform:expr_2021, $field:ident) => {
         #[test]
         fn $test_name() {
-            let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-            let symbols = extract_native_crate_symbols(&manifest_dir.join($src_path));
+            let symbols = extract_native_crate_symbols($platform);
             check_platform($platform_name, &symbols, |f| f.$field, |f| f.name);
         }
     };
 }
 
-native_platform_test!(test_macos, "macOS", "../perry-ui-macos/src", macos);
-native_platform_test!(test_ios, "iOS", "../perry-ui-ios/src", ios);
-native_platform_test!(test_android, "Android", "../perry-ui-android/src", android);
-native_platform_test!(test_gtk4, "GTK4", "../perry-ui-gtk4/src", gtk4);
-native_platform_test!(test_windows, "Windows", "../perry-ui-windows/src", windows);
+native_platform_test!(test_macos, "macOS", Platform::MacOS, macos);
+native_platform_test!(test_ios, "iOS", Platform::IOS, ios);
+native_platform_test!(test_android, "Android", Platform::Android, android);
+native_platform_test!(test_gtk4, "GTK4", Platform::Gtk4, gtk4);
+native_platform_test!(test_windows, "Windows", Platform::Windows, windows);
 
 /// Styling handles use the integer widget ABI, independently of floating-point
 /// color/font/layout arguments. Mixing those register classes shifts every value.
@@ -397,8 +406,7 @@ fn test_android_styling_codegen_ffi_signatures() {
         "perry_ui_button_set_bordered",
         "perry_ui_button_set_text_color",
     ];
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let native = extract_native_crate_signatures(&root.join("../perry-ui-android/src"));
+    let native = extract_native_crate_signatures(Platform::Android);
     let mut mismatches = Vec::new();
     for name in symbols {
         let row = perry_dispatch::PERRY_UI_TABLE
@@ -420,8 +428,7 @@ fn test_android_styling_codegen_ffi_signatures() {
 /// return integer indices. Check every Android Table entry against codegen.
 #[test]
 fn test_android_table_codegen_ffi_signatures() {
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let native = extract_native_crate_signatures(&manifest_dir.join("../perry-ui-android/src"));
+    let native = extract_native_crate_signatures(Platform::Android);
     let mut checked = 0;
     for row in perry_dispatch::PERRY_UI_TABLE {
         if !row.runtime.starts_with("perry_ui_table_") {
@@ -450,8 +457,7 @@ fn test_android_table_codegen_ffi_signatures() {
 fn test_windows_codegen_ffi_signatures() {
     use perry_dispatch::{PERRY_UI_INSTANCE_TABLE, PERRY_UI_TABLE};
 
-    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let native = extract_native_crate_signatures(&manifest_dir.join("../perry-ui-windows/src"));
+    let native = extract_native_crate_signatures(Platform::Windows);
     let mut expected: BTreeMap<&str, AbiSignature> = BTreeMap::new();
 
     for (table, has_receiver) in [(PERRY_UI_TABLE, false), (PERRY_UI_INSTANCE_TABLE, true)] {
@@ -511,15 +517,20 @@ fn test_dark_mode_codegen_ffi_signatures() {
         .find(|row| row.method == "isDarkMode")
         .unwrap();
     let expected = codegen_signature(row, false);
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for platform in [
-        "android", "macos", "ios", "tvos", "watchos", "visionos", "gtk4", "windows",
-    ] {
-        let native =
-            extract_native_crate_signatures(&root.join(format!("../perry-ui-{platform}/src")));
+    for platform in Platform::ALL
+        .iter()
+        .copied()
+        .filter(|p| *p != Platform::Web)
+    {
+        let native = extract_native_crate_signatures(platform);
         let actual = native
             .get(row.runtime)
-            .unwrap_or_else(|| panic!("missing predicate on {platform}"));
-        assert_eq!(actual, &expected, "isDarkMode ABI mismatch on {platform}");
+            .unwrap_or_else(|| panic!("missing predicate on {}", platform.name()));
+        assert_eq!(
+            actual,
+            &expected,
+            "isDarkMode ABI mismatch on {}",
+            platform.name()
+        );
     }
 }

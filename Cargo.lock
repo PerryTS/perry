@@ -5824,7 +5824,10 @@ dependencies = [
  "block2",
  "libc",
  "objc2",
+ "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-ui-kit",
+ "perry-base64",
  "perry-ffi",
  "perry-ui",
 ]
@@ -5906,6 +5909,7 @@ name = "perry-ui-test"
 version = "0.1.0"
 dependencies = [
  "perry-dispatch",
+ "perry-ui",
 ]
 
 [[package]]

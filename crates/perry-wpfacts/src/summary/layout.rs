@@ -54,6 +54,7 @@ impl Model {
         while let TokKind::Obj(_, c) = self.toks[x as usize] {
             // The walk is solve work: the bound covers a chain that grows.
             self.charge_work(1);
+            let c = self.proxy_nt_born(x, c);
             match self.made_entry(c) {
                 Some((s, _)) if s == site => return c,
                 Some((_, Maker::Obj(m, _))) => x = m,

@@ -622,6 +622,8 @@ pub(super) fn mark_stack_roots_for_decision(
 /// Handles BOTH NaN-boxed pointers (POINTER_TAG/STRING_TAG/BIGINT_TAG) AND raw I64 pointers.
 /// Raw I64 pointers arise from Perry's `is_array`/`is_string`/`is_pointer`/`is_closure` local
 /// variables — codegen stores these as raw I64 words (not NaN-boxed) in registers and on stack.
+// The scan reads every stack word, AddressSanitizer's redzones included.
+#[cfg_attr(sanitize = "address", sanitize(address = "off"))]
 pub(super) fn mark_stack_roots_unchecked(
     valid_ptrs: &ValidPointerSet,
     pin_only_old: bool,
@@ -1107,25 +1109,6 @@ impl<'a> RuntimeRootVisitor<'a> {
         }
     }
 
-    /// Visit a raw `u64` slot address when the owner cannot hand out a
-    /// Rust `&mut u64`.
-    ///
-    /// # Safety
-    /// `slot` must be valid for a read and, in rewrite mode, a write.
-    pub unsafe fn visit_nanbox_u64_raw_slot(&mut self, slot: *mut u64) -> bool {
-        if slot.is_null() {
-            return false;
-        }
-        self.record_source_scan_bits(*slot);
-        if let Some(new_bits) = self.visit_nanbox_bits(*slot) {
-            *slot = new_bits;
-            self.record_source_rewrite();
-            true
-        } else {
-            false
-        }
-    }
-
     /// Visit a `Cell<f64>` that stores a NaN-boxed JSValue.
     pub fn visit_cell_f64_slot(&mut self, slot: &Cell<f64>) -> bool {
         let bits = slot.get().to_bits();
@@ -1313,22 +1296,6 @@ impl<'a> RuntimeRootVisitor<'a> {
         let addr = (bits & POINTER_MASK) as usize;
         if let Some(new_addr) = self.visit_metadata_raw_addr(addr) {
             *slot = f64::from_bits(tag | (new_addr as u64 & POINTER_MASK));
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Visit a raw metadata-only `usize` slot address.
-    ///
-    /// # Safety
-    /// `slot` must be valid for a read and, in rewrite mode, a write.
-    pub unsafe fn visit_metadata_usize_raw_slot(&mut self, slot: *mut usize) -> bool {
-        if slot.is_null() {
-            return false;
-        }
-        if let Some(new_addr) = self.visit_metadata_raw_addr(*slot) {
-            *slot = new_addr;
             true
         } else {
             false

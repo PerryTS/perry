@@ -2,7 +2,7 @@
 
 /// macOS programs keep their stderr; the other systems discard it, so their
 /// messages go to a file.
-pub(crate) fn write(message: std::fmt::Arguments<'_>) {
+pub fn write(message: std::fmt::Arguments<'_>) {
     #[cfg(target_os = "macos")]
     eprintln!("{message}");
     #[cfg(not(target_os = "macos"))]
@@ -18,7 +18,8 @@ pub(crate) fn write(message: std::fmt::Arguments<'_>) {
     }
 }
 
-macro_rules! apple_log {
+/// Log one formatted line.
+#[macro_export]
+macro_rules! ws_log {
     ($($arg:tt)*) => { $crate::log::write(format_args!($($arg)*)) };
 }
-pub(crate) use apple_log;

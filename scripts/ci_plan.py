@@ -269,9 +269,8 @@ def _workspace_closure(roots: tuple[str, ...]) -> list[str]:
     return sorted(seen)
 
 
-# What the UIKit backends compile from: their workspace dependency closure
-# (tvOS, visionOS and watchOS also take sources from perry-ui-ios through
-# `#[path]`), the toolchain, and the job's own definition.
+# What the UIKit backends compile from: their workspace dependency closure, the
+# toolchain, and the job's own definition.
 APPLE_UI_GLOBS = tuple(f"{c}/**" for c in _workspace_closure(UIKIT_CRATES)) + (
     "Cargo.lock",
     "Cargo.toml",
@@ -507,7 +506,7 @@ def _self_test() -> int:
     check("UIKit closure follows path deps", {"crates/perry-runtime", "crates/perry-ffi", "crates/perry-abi"} <= set(closure))
     check("UIKit closure skips unrelated crates", "crates/perry-codegen" not in closure and "crates/perry-ui-macos" not in closure)
     check("closure follows paths outside crates/", any(c.startswith("third_party/") for c in _workspace_closure(("perry-wasm-host-native",))))
-    uikit = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-ios/src/geisterhand_style.rs"])
+    uikit = plan("pull_request", "refs/pull/1/merge", changed=["crates/perry-ui-apple/src/uikit/geisterhand_style.rs"])
     check("UIKit PR: apple-ui-check on", uikit["jobs"]["apple_ui_check"])
     check("UIKit PR: rest of the PR tier on", uikit["jobs"]["gap_suite"])
     for path in ("Cargo.lock", "Cargo.toml", ".cargo/config.toml", "rust-toolchain.toml", ".github/workflows/test.yml"):

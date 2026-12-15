@@ -40,7 +40,7 @@ Native Executable
 | `perry-stdlib` | Runtime-coupled Node.js and Perry standard-library implementations |
 | `perry-ext-*` | Independently linked native bindings selected per program |
 | `perry-ui` / `perry-ui-model` | Shared UI interface and public model metadata |
-| `perry-ui-apple` | Code shared by the macOS, iOS, tvOS, visionOS and watchOS backends, such as media playback, sounds and microphone capture |
+| `perry-ui-apple` | Code shared by the macOS, iOS, tvOS, visionOS and watchOS backends, such as the UIKit widgets, menus and pointer input, system services, media playback and microphone capture |
 | `perry-ui-macos` | macOS UI (AppKit) |
 | `perry-ui-ios` | iOS UI (UIKit) |
 

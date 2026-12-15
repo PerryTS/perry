@@ -1,7 +1,7 @@
 //! Microphone capture (`perry/system` audio*): level metering, a waveform ring
 //! buffer and WAV recording, fed by an AVAudioEngine input tap.
 
-use crate::log::apple_log;
+use crate::ws_log;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -81,12 +81,12 @@ const SESSION_CATEGORY: &str = "AVAudioSessionCategoryRecord";
 #[cfg(not(target_os = "macos"))]
 unsafe fn prepare_session() -> bool {
     let Some(session_cls) = AnyClass::get(c"AVAudioSession") else {
-        apple_log!("[audio] AVAudioSession not found");
+        ws_log!("[audio] AVAudioSession not found");
         return false;
     };
     let session: *mut AnyObject = msg_send![session_cls, sharedInstance];
     if session.is_null() {
-        apple_log!("[audio] sharedInstance is null");
+        ws_log!("[audio] sharedInstance is null");
         return false;
     }
 
@@ -104,7 +104,7 @@ unsafe fn prepare_session() -> bool {
         error: &mut error,
     ];
     if !category_set {
-        apple_log!("[audio] failed to set audio session category/mode");
+        ws_log!("[audio] failed to set audio session category/mode");
         // A watch can refuse the category and still capture.
         if !cfg!(target_os = "watchos") {
             return false;
@@ -139,11 +139,11 @@ unsafe fn prepare_session() -> bool {
     match permission {
         GRANTED => true,
         DENIED => {
-            apple_log!("[audio] microphone permission denied");
+            ws_log!("[audio] microphone permission denied");
             false
         }
         _ => {
-            apple_log!("[audio] requesting microphone permission");
+            ws_log!("[audio] requesting microphone permission");
             false
         }
     }
@@ -166,7 +166,7 @@ pub fn start() -> i64 {
         let engine_cls = match AnyClass::get(c"AVAudioEngine") {
             Some(cls) => cls,
             None => {
-                apple_log!("[audio] AVAudioEngine not found");
+                ws_log!("[audio] AVAudioEngine not found");
                 return 0;
             }
         };
@@ -175,24 +175,24 @@ pub fn start() -> i64 {
         // Get input node
         let input_node: *mut AnyObject = msg_send![&*engine, inputNode];
         if input_node.is_null() {
-            apple_log!("[audio] inputNode is null");
+            ws_log!("[audio] inputNode is null");
             return 0;
         }
 
         // Get format
         let format: *mut AnyObject = msg_send![input_node, outputFormatForBus: INPUT_BUS];
         if format.is_null() {
-            apple_log!("[audio] could not get input format");
+            ws_log!("[audio] could not get input format");
             return 0;
         }
 
         let sample_rate: f64 = msg_send![format, sampleRate];
         // Installing a tap with a 0 Hz format raises an Objective-C exception.
         if sample_rate <= 0.0 {
-            apple_log!("[audio] no input device");
+            ws_log!("[audio] no input device");
             return 0;
         }
-        apple_log!("[audio] input format: {}Hz", sample_rate);
+        ws_log!("[audio] input format: {}Hz", sample_rate);
 
         // Create tap block
         let tap_block =
@@ -214,12 +214,12 @@ pub fn start() -> i64 {
         let mut error: *mut AnyObject = std::ptr::null_mut();
         let started: bool = msg_send![&*engine, startAndReturnError: &mut error];
         if !started {
-            apple_log!("[audio] failed to start engine: {}", describe(error));
+            ws_log!("[audio] failed to start engine: {}", describe(error));
             let _: () = msg_send![input_node, removeTapOnBus: INPUT_BUS];
             return 0;
         }
 
-        apple_log!("[audio] engine started successfully");
+        ws_log!("[audio] engine started successfully");
         ENGINE.with(|e| {
             *e.borrow_mut() = Some(engine);
         });
@@ -246,7 +246,7 @@ pub fn stop() {
                 }
                 let _: () = msg_send![&*engine, stop];
             }
-            apple_log!("[audio] engine stopped");
+            ws_log!("[audio] engine stopped");
         }
     });
 }
