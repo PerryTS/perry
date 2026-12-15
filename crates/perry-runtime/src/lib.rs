@@ -293,6 +293,7 @@ pub mod net_validate;
 pub mod node_api_host;
 mod param_type_guard;
 pub(crate) mod runtime_state_key;
+mod startup_knobs;
 mod startup_memory_profile;
 /// wpfacts slice 2: run-time witness of each elided field access.
 pub mod wpfacts_check;

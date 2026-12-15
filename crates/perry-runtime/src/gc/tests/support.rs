@@ -309,7 +309,7 @@ pub(super) struct ScopedRootScannerRegistryGuard {
     /// The thread's mutable scanner registry is taken whole (not just length-
     /// recorded) so a prior test's lazy `ensure_gc_initialized` registration
     /// can't leak into this test's controlled root set. Restored on drop.
-    saved_mutable_roots: Vec<MutableRootScannerEntry>,
+    saved_mutable_roots: crate::gc::roots::MutableRootScannerList,
     ffi_roots_len: usize,
     ffi_mutable_roots_len: usize,
     prev_auto_init_suppressed: bool,
