@@ -489,6 +489,7 @@ pub mod native_class_ids;
 /// every other target. See module docs for the harvest-model story.
 #[cfg(feature = "ohos-napi")]
 mod ui_harmonyos_stubs;
+pub mod ui_gradient;
 /// Cross-platform showToast / setText handler registry (Phase 2 v3.3).
 /// Always compiled — provides `perry_arkts_*` stubs on non-harmonyos
 /// builds so the codegen at lower_call/native.rs links cleanly without

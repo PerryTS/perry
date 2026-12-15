@@ -5713,6 +5713,7 @@ perry_ui_focus_widget	void	i64
 perry_ui_for_each_init	void	i64,i64,f64
 perry_ui_frame_split_add_child	void	i64,i64
 perry_ui_frame_split_create	i64	f64
+perry_ui_gradient_axis	f64	f64
 perry_ui_hstack_create_with_insets	i64	f64,f64,f64,f64,f64
 perry_ui_image_create_file	i64	i64
 perry_ui_image_create_symbol	i64	i64
@@ -5863,6 +5864,7 @@ perry_ui_widget_set_accessibility_label	void	i64,i64
 perry_ui_widget_set_accessibility_role	void	i64,i64
 perry_ui_widget_set_accessibility_value	void	i64,i64
 perry_ui_widget_set_background_gradient	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
+perry_ui_widget_set_background_gradient_angle	void	i64,f64,f64,f64,f64,f64,f64,f64,f64,f64
 perry_ui_widget_set_context_menu	void	i64,i64
 perry_ui_widget_set_control_size	void	i64,i64
 perry_ui_widget_set_dynamic_background_color	void	i64,f64,f64,f64,f64,f64,f64,f64,f64

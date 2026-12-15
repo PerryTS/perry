@@ -212,7 +212,13 @@ export interface StyleProps {
     /** Text decoration. Maps to `textSetDecoration`. */
     textDecoration?: "none" | "underline" | "strikethrough";
 
-    /** Linear gradient. Maps to `widgetSetBackgroundGradient`. */
+    /**
+     * Linear gradient. Maps to `widgetSetBackgroundGradient`. `angle` is a CSS angle in
+     * degrees: 0 runs bottom to top, 90 left to right, 180 top to bottom, 270 right to
+     * left; any finite angle is valid and a non-finite one runs top to bottom. The web
+     * draws the exact angle; other targets draw the nearest of those four directions,
+     * and a diagonal (45, 135, 225, 315) takes the next one clockwise.
+     */
     gradient?: {
         angle: number;
         stops: Array<string | PerryColor>;
@@ -965,11 +971,12 @@ export function widgetSetHidden(widget: Widget, hidden: number): void;
 export function widgetMatchParentWidth(widget: Widget): void;
 export function widgetMatchParentHeight(widget: Widget): void;
 export function widgetSetBackgroundColor(widget: Widget, r: number, g: number, b: number, a: number): void;
+/** `direction` below 0.5 runs the gradient top to bottom, otherwise left to right. */
 export function widgetSetBackgroundGradient(
     widget: Widget,
     r1: number, g1: number, b1: number, a1: number,
     r2: number, g2: number, b2: number, a2: number,
-    angle: number,
+    direction: number,
 ): void;
 export function widgetSetOpacity(widget: Widget, opacity: number): void;
 export function widgetSetEnabled(widget: Widget, enabled: number): void;

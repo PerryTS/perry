@@ -72,7 +72,8 @@ trait Host {
     /// Fixes the node's size on one axis.
     fn set_size(node: i64, axis: Axis, points: f64);
     /// Colours are RGBA in `0..=1`.
-    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], horizontal: bool);
+    /// `direction` is the CSS gradient line: `to bottom`, `to right` or `<n>deg`.
+    fn set_gradient(node: i64, from: [f64; 4], to: [f64; 4], direction: &str);
     fn set_bordered(node: i64, bordered: bool);
     /// 1 underlines, 2 strikes through, anything else clears.
     fn set_decoration(node: i64, decoration: i64);
@@ -296,7 +297,31 @@ pub extern "C" fn perry_ui_widget_set_background_gradient(
     a2: f64,
     direction: f64,
 ) {
-    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], direction >= 0.5);
+    let line = if direction >= 0.5 {
+        "to right"
+    } else {
+        "to bottom"
+    };
+    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], line);
+}
+
+/// `gradient.angle`: the CSS angle itself, 0 bottom to top, 90 left to right.
+#[cfg_attr(not(test), unsafe(no_mangle))]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn perry_ui_widget_set_background_gradient_angle(
+    widget: i64,
+    r1: f64,
+    g1: f64,
+    b1: f64,
+    a1: f64,
+    r2: f64,
+    g2: f64,
+    b2: f64,
+    a2: f64,
+    angle: f64,
+) {
+    let line = format!("{}deg", crate::ui_gradient::css_angle(angle));
+    Web::set_gradient(widget, [r1, g1, b1, a1], [r2, g2, b2, a2], &line);
 }
 
 #[cfg_attr(not(test), unsafe(no_mangle))]

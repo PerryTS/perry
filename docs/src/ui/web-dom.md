@@ -108,7 +108,7 @@ As on `--target web-legacy`, the appearance colour setters, `buttonSetImage`,
 
 `--target web-legacy` differs in three of them: its `ZStack` places the children side
 by side, its gradient runs left to right only for a direction of exactly `1`,
-and its fixed height can shrink. `--target web` follows the shared semantics.
+and its fixed height can shrink. `--target web` follows the shared semantics, and draws a `gradient` style's `angle` as the CSS angle.
 
 It also implements [events](events.md) and the clipboard:
 
