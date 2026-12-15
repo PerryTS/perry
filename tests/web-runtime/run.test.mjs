@@ -1,7 +1,7 @@
 // `perry run web`: compile, serve on loopback, and run in a browser until interrupted.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -90,5 +90,19 @@ describe("perry run web-runtime", () => {
         child.kill("SIGINT");
         assert.deepEqual(await exited, { code: 0, signal: null });
         assert.equal(existsSync(record.directory), false);
+    });
+
+    test("an interrupt while the page compiles removes the directory and ends by the signal", { skip: process.platform === "win32" }, async () => {
+        const scratch = join(root, "scratch");
+        mkdirSync(scratch);
+        const pages = () => readdirSync(scratch).filter(name => name.startsWith("perry-run-web-runtime-"));
+        const child = spawn(compiler, ["--format", "json", "run", "web", "run-page.ts"], {
+            cwd: root, stdio: "ignore", env: { ...process.env, TMPDIR: scratch },
+        });
+        const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+        await until(() => pages().length, 1);
+        child.kill("SIGINT");
+        assert.deepEqual(await exited, { code: null, signal: "SIGINT" });
+        assert.deepEqual(pages(), []);
     });
 });

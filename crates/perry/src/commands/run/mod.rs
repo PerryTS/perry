@@ -308,7 +308,11 @@ pub fn run(args: RunArgs, format: OutputFormat, use_color: bool, verbose: u8) ->
         focus: None,
     };
 
+    let compiling = page_dir
+        .as_ref()
+        .map(|dir| web_runtime::guard_compile(dir.path()));
     let result = super::compile::run(compile_args, format, use_color, verbose)?;
+    drop(compiling);
 
     // Local iOS device builds need code signing before install
     if matches!(target.as_deref(), Some("ios") | Some("visionos")) {
