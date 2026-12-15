@@ -130,7 +130,8 @@ fn check(body: &str) -> Report {
                     clean.insert(slot.to_owned());
                 }
             }
-            if let Some((reg, _)) = defined {
+            // A phi takes its state from the edge that entered the block.
+            if let Some((reg, _)) = defined.filter(|(_, rhs)| !rhs.starts_with("phi")) {
                 stale.remove(&reg);
             }
         }
@@ -139,18 +140,20 @@ fn check(body: &str) -> Report {
             .flat_map(|l| l.split("label %").skip(1))
             .filter_map(|t| index.get(t.split([',', ' ', ']']).next().unwrap()));
         for &next in targets {
-            let mut stale = stale.clone();
+            let leaving = &stale;
+            let mut stale = leaving.clone();
+            let edge = format!(", %{label} ]");
             for (reg, rhs) in blocks[next].1.iter().filter_map(|l| define(l)) {
-                let edge = format!(", %{label} ]");
-                let incoming = rhs.strip_prefix("phi ").and_then(|phi| {
-                    phi.split('[')
-                        .find(|arm| arm.contains(&edge))
-                        .map(str::to_owned)
-                });
+                let Some(phi) = rhs.strip_prefix("phi ") else {
+                    continue;
+                };
+                let incoming = phi.split('[').find(|arm| arm.contains(&edge));
                 if incoming.is_some_and(|arm| {
-                    registers(arm.split(',').next().unwrap()).any(|r| stale.contains(&r))
+                    registers(arm.split(',').next().unwrap()).any(|r| leaving.contains(&r))
                 }) {
                     stale.insert(reg);
+                } else {
+                    stale.remove(&reg);
                 }
             }
             let seen = entry[next].get_or_insert_with(|| {
@@ -288,6 +291,36 @@ fn the_call_edge_check_detects_both_planted_violations() {
             "{name}: an address held across a call must be detected"
         );
     }
+}
+
+#[test]
+fn the_call_edge_check_follows_an_address_through_a_phi() {
+    let held = "define void @held() {
+entry:
+  ; bytes.hoist.roots receiver=r owner_raw=o data=d state=s
+  %old = load i64, ptr %d
+  call void @planted_collect()
+  br label %next
+next:
+  %p = phi i64 [ %old, %entry ]
+  %q = inttoptr i64 %p to ptr
+  ret void";
+    assert_eq!(
+        check(held).violations,
+        ["I2 next: %q = inttoptr i64 %p to ptr"]
+    );
+    let reloaded = "define void @reloaded() {
+entry:
+  ; bytes.hoist.roots receiver=r owner_raw=o data=d state=s
+  %a = load i64, ptr %d
+  br label %loop
+loop:
+  %p = phi i64 [ %a, %entry ], [ %b, %loop ]
+  %q = inttoptr i64 %p to ptr
+  call void @planted_collect()
+  %b = load i64, ptr %d
+  br label %loop";
+    assert_eq!(check(reloaded).violations, Vec::<String>::new());
 }
 
 /// The dirty store is the proof's whole cost at a call. A lifetime use would
