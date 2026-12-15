@@ -213,6 +213,7 @@ fn release_widget(handle: i64) {
         }
     });
     DOUBLE_CLICK_CALLBACKS.with(|c| c.borrow_mut().remove(&handle));
+    scrollview::release(handle);
     let _ = Retained::autorelease_ptr(view);
 }
 
