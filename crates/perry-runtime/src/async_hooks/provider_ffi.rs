@@ -426,3 +426,25 @@ pub(crate) fn provider_enter_at(mark: usize, async_id: u64) {
         crate::exception::rethrow_caught(error);
     }
 }
+
+/// Create a provider whose whole life is one scope, and enter that scope.
+/// Without an enabled hook it gets ids only: a state cell is old from birth,
+/// so one per request would fill the old generation.
+pub(crate) unsafe fn provider_begin_at(mark: usize, type_ptr: *const u8, type_len: usize) -> u64 {
+    if super::hooks_active() {
+        let id = js_async_hooks_provider_init(type_ptr, type_len);
+        provider_enter_at(mark, id);
+        return id;
+    }
+    let ids = super::reserve_resource_ids(super::execution_async_id_u64());
+    if let Err(error) = super::scopes::try_enter_unobserved_scope_at(mark, ids) {
+        crate::exception::rethrow_caught(error);
+    }
+    ids.async_id
+}
+
+/// Leave and destroy a provider made by [`provider_begin_at`].
+pub extern "C" fn js_async_hooks_provider_end(async_id: u64) {
+    js_async_hooks_provider_leave(async_id);
+    super::destroy_scheduled(async_id);
+}

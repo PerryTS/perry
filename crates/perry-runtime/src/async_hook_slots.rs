@@ -27,6 +27,31 @@ pub extern "C" fn js_async_hooks_provider_enter(async_id: u64) {
         enter(mark, async_id);
     }
 }
+static PROVIDER_BEGIN_AT: Hook<unsafe fn(usize, *const u8, usize) -> u64> = Hook::empty();
+/// Create a provider whose whole life is one scope owned by the caller's
+/// frame, and enter it; [`js_async_hooks_provider_end`] leaves and destroys it.
+///
+/// # Safety
+/// `type_ptr` and `type_len` name static UTF-8 text.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub unsafe extern "C" fn js_async_hooks_provider_begin(
+    type_ptr: *const u8,
+    type_len: usize,
+) -> u64 {
+    let mark = crate::exception::frame_mark();
+    match PROVIDER_BEGIN_AT.get() {
+        Some(begin) => unsafe { begin(mark, type_ptr, type_len) },
+        None => 0,
+    }
+}
+static JS_ASYNC_HOOKS_PROVIDER_END: Hook<extern "C" fn(u64)> = Hook::empty();
+#[unsafe(no_mangle)]
+pub extern "C" fn js_async_hooks_provider_end(async_id: u64) {
+    if let Some(end) = JS_ASYNC_HOOKS_PROVIDER_END.get() {
+        end(async_id);
+    }
+}
 fn callback_without_hooks(
     receiver: Option<f64>,
     callback: unsafe extern "C" fn(*mut std::ffi::c_void) -> f64,
@@ -813,6 +838,9 @@ pub(crate) fn install() {
             .set(crate::async_hooks::slots_bridge::run_resource_scope_catching);
         RUN_WITH_CONTEXT_SNAPSHOT.set(crate::async_hooks::slots_bridge::run_with_context_snapshot);
         PROVIDER_ENTER_AT.set(crate::async_hooks::provider_ffi::provider_enter_at);
+        PROVIDER_BEGIN_AT.set(crate::async_hooks::provider_ffi::provider_begin_at);
+        JS_ASYNC_HOOKS_PROVIDER_END
+            .set(crate::async_hooks::provider_ffi::js_async_hooks_provider_end);
         resource_state::install();
         REGISTER_ROOTS.set(crate::async_hooks::register_roots);
     });

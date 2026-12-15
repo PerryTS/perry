@@ -1465,14 +1465,11 @@ fn process_pending(mut pending: HttpPendingRequest) {
     let req_root = exchange_roots.root_nanbox(pending.request);
     let res_root = exchange_roots.root_nanbox(pending.response);
     let incoming_async_id = unsafe {
-        crate::js_async_hooks_provider_init(
+        crate::js_async_hooks_provider_begin(
             b"HTTPINCOMINGMESSAGE".as_ptr(),
             b"HTTPINCOMINGMESSAGE".len(),
         )
     };
-    if incoming_async_id != 0 {
-        unsafe { crate::js_async_hooks_provider_enter(incoming_async_id) };
-    }
 
     // #6710: this handler is about to run on a possibly-RECYCLED handle id —
     // perry-ffi's bounded freelist hands a freed `IncomingMessage` /
@@ -1527,10 +1524,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         pending.response = res_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
-            unsafe {
-                crate::js_async_hooks_provider_leave(incoming_async_id);
-                crate::js_async_hooks_provider_destroy(incoming_async_id);
-            }
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
         }
         return;
     }
@@ -1599,10 +1593,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
         pending.request = req_root.get();
         finalize_or_park_request(&pending);
         if incoming_async_id != 0 {
-            unsafe {
-                crate::js_async_hooks_provider_leave(incoming_async_id);
-                crate::js_async_hooks_provider_destroy(incoming_async_id);
-            }
+            unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
         }
         return;
     }
@@ -1673,10 +1664,7 @@ fn process_pending(mut pending: HttpPendingRequest) {
     pending.request = req_root.get();
     finalize_or_park_request(&pending);
     if incoming_async_id != 0 {
-        unsafe {
-            crate::js_async_hooks_provider_leave(incoming_async_id);
-            crate::js_async_hooks_provider_destroy(incoming_async_id);
-        }
+        unsafe { crate::js_async_hooks_provider_end(incoming_async_id) };
     }
 }
 

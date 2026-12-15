@@ -57,14 +57,32 @@ pub fn try_enter_resource_scope_at(
     let context = super::resource_state::get(ids.async_id)
         .map(|meta| unsafe { (*meta).context.clone() })
         .unwrap_or_default();
-    try_enter_scope_at(mark, ids, context, false)
+    try_enter_scope_at(mark, ids, context, Entered::Resource)
+}
+
+/// Enter, in the current context, a one-shot scope that has only public ids:
+/// no hook was enabled when it was made. Its resource is made by the first
+/// `executionAsyncResource()` that asks.
+pub(super) fn try_enter_unobserved_scope_at(
+    mark: usize,
+    ids: AsyncResourceIds,
+) -> Result<(), crate::exception::Caught> {
+    let context = crate::async_context::capture_context();
+    try_enter_scope_at(mark, ids, context, Entered::Unobserved)
+}
+
+#[derive(Clone, Copy)]
+enum Entered {
+    Resource,
+    Promise,
+    Unobserved,
 }
 
 fn try_enter_scope_at(
     mark: usize,
     ids: AsyncResourceIds,
     context: crate::async_context::AsyncContextSnapshot,
-    promise: bool,
+    entered: Entered,
 ) -> Result<(), crate::exception::Caught> {
     let previous = crate::async_context::enter_context(&context);
     drop(context);
@@ -77,10 +95,14 @@ fn try_enter_scope_at(
         crate::async_context::ContextGuardAction::RestoreExecutionIds,
     );
     let outcome = crate::exception::catch_thrown(|| {
-        if promise {
-            super::before_promise(ids.async_id, ids.trigger_async_id);
-        } else {
-            before(ids.async_id, ids.trigger_async_id);
+        match entered {
+            Entered::Promise => super::before_promise(ids.async_id, ids.trigger_async_id),
+            Entered::Resource => before(ids.async_id, ids.trigger_async_id),
+            Entered::Unobserved => super::before_scheduled(
+                ids.async_id,
+                ids.trigger_async_id,
+                f64::from_bits(crate::value::TAG_HOLE),
+            ),
         }
         TAG_UNDEFINED_F64
     });
@@ -188,7 +210,12 @@ pub(crate) fn try_run_captured_promise_scope(
     context: crate::async_context::AsyncContextSnapshot,
     completion: impl FnOnce() -> f64,
 ) -> Result<f64, crate::exception::Caught> {
-    try_enter_scope_at(crate::exception::frame_mark(), ids, context, true)?;
+    try_enter_scope_at(
+        crate::exception::frame_mark(),
+        ids,
+        context,
+        Entered::Promise,
+    )?;
     try_run_entered_scope(ids, true, completion)
 }
 
