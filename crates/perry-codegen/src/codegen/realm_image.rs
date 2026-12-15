@@ -752,7 +752,12 @@ pub(crate) fn define_tag_fixup_function(module: &mut LlModule, name: &str, fixup
     let done = done.label.clone();
     let blk = func.block_mut(1).unwrap();
     let index = blk.load(I64, &next);
-    let entry = blk.gep(row, &format!("@{name}_slots"), &[(I64, index.as_str())]);
+    // A row spelled as an array: the native reader has no struct types.
+    let entry = blk.gep(
+        "[2 x i64]",
+        &format!("@{name}_slots"),
+        &[(I64, index.as_str())],
+    );
     let slot = blk.load(PTR, &entry);
     let tag = blk.gep(I8, &entry, &[(I64, "8")]);
     let tag = blk.load(I64, &tag);
@@ -846,6 +851,8 @@ mod tests {
             tag,
         };
         let mut module = LlModule::new("aarch64-apple-darwin");
+        module.add_raw_global("@a = external global i64".into());
+        module.add_raw_global("@b = external global i64".into());
         define_tag_fixup_function(
             &mut module,
             "tags",
@@ -865,6 +872,9 @@ mod tests {
         );
         assert!(ir.contains("define internal void @tags()"), "{ir}");
         assert!(ir.contains("icmp ult i64") && ir.contains(", 2\n"), "{ir}");
+        // Split modules build this function with the native reader.
+        let native = crate::dialect::tests::reader_module_print(&ir);
+        assert!(native.contains("define internal void @tags()"), "{native}");
     }
 
     /// A key longer than the spelled-name limit names its image string
