@@ -992,7 +992,7 @@ fn compile_target(
         #[cfg(feature = "target-wasi")]
         web_runtime,
         #[cfg(feature = "target-wasi")]
-        web_loop: web_runtime && (ctx.needs_ui || !program_is_synchronous),
+        web_loop: web_runtime && (ctx.needs_ui || ctx.web_ffi || !program_is_synchronous),
         native_class_receipt,
         build_cache_probe,
         build_cache_stats,

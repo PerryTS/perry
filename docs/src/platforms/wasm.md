@@ -246,7 +246,8 @@ the host starts itself.
 | Value | Perry to page | Page to Perry |
 | --- | --- | --- |
 | number, boolean, `null`, `undefined`, string | the same value | the same value |
-| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))` | |
+| object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))`, except that functions stay | |
+| function of the program, alone or in an object or array | a JavaScript function that calls it | the program's own function |
 | any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
 
 A handle's properties cannot be read, but the page answers for it where the program converts
@@ -255,10 +256,52 @@ gives the page's JSON, also for a handle nested in an object of the program. `aw
 `Promise.resolve` or `Promise.all`) of a page promise waits for it while the program's timers
 keep running; a rejection arrives as the error a call would throw.
 
-Unlike `--target web-legacy`, the page cannot change the program's objects, a function of
-the program arrives as `null`, and a `bigint` throws a `TypeError`. A `: void` function
-returns `undefined`. Names starting with `js_` or `perry_` and `perry.nativeLibrary` symbols
-are linked, not imported, and only calls in the declaring module reach the page.
+Unlike `--target web-legacy`, the page cannot change the program's objects, and a
+`bigint` throws a `TypeError`.
+
+#### Program functions on the page
+
+The page calls a function of the program like any other: `items.map(fn)`,
+`button.addEventListener("click", fn)`, `setTimeout(fn)`. Its `this` and arguments
+cross to the program as a page function's return value does, and its result crosses
+back as the program's values cross to the page. `length` is the declared
+parameter count. One closure is one function: handing the same closure out
+twice gives the page the same function, so `removeEventListener` works, and the page
+passing it back gives the program its own closure.
+
+An `Error` the function throws reaches the page as a new error of the same class
+(`TypeError`, `RangeError`, ...) with the same `name` and `message`; any other value it
+throws is thrown as that value. An error from a page function the program called and
+did not catch therefore reaches the page with its class and message.
+
+When the page may call in. web-runtime runs the program under JavaScript Promise
+Integration (JSPI), and a guest stack that is suspended cannot be re-entered:
+
+- **During a `declare function` call** the program made, the page calls in at once,
+  on the same stack, and gets the result: `map`, `sort`, a React render the program
+  started, an event the call dispatched.
+- **From the page's event loop or a microtask**, while no guest stack is suspended,
+  the page calls in at once and gets the result. Timers, promise reactions and other
+  work the function schedules run on the program's next turn, which the call requests.
+- **While a guest stack is suspended** in a host call that waits (a timer sleep in the
+  program's entry, a clipboard read), the call is queued, returns `undefined`, and runs
+  once the stack has resumed and returned or suspended again; an error it throws is
+  reported with `reportError`.
+
+A function the page calls runs synchronously: it must not make a host call that
+suspends. Once a function has crossed, the program's entry returns after its main body
+and the host drives its event loop, as for `perry/ui`, so the program outlives its
+main body while the page holds its functions. The exit status is reported when the
+loop first goes idle; `beforeExit` and `exit` listeners do not run.
+
+The program keeps each closure alive while the page can reach the function. When the
+page's garbage collector frees it, a `FinalizationRegistry` releases the closure; there
+is nothing to release by hand. Page objects passed to a program function are handles,
+which, as above, are never released.
+
+A `: void` function returns `undefined`. Names starting
+with `js_` or `perry_` and `perry.nativeLibrary` symbols are linked, not imported, and only
+calls in the declaring module reach the page.
 
 ## Module-Level Constants
 

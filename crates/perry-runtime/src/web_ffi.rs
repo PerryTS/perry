@@ -2,17 +2,68 @@
 //!
 //! `perry-host.js` decodes numbers and tags from the raw word itself. It asks these
 //! exports for what lives in linear memory, and copies it out before the next call.
+//!
+//! A function of the program reaches the page inside that JSON as a marker string,
+//! [`MARK`] then `<id>,<length>`, and the host makes a JavaScript function of it that
+//! calls [`perry_web_ffi_call`]. The id roots the closure until the host releases it.
+//! A program string that starts with [`MARK`] gains one more, which the host removes.
 
+use crate::closure::{ClosureHeader, JsThis};
 use crate::gc::{self, RuntimeHandleScope};
 use crate::promise::{js_promise_new, js_promise_reject, js_promise_resolve, Promise};
 use crate::value::{js_nanbox_get_pointer, js_nanbox_pointer, JSValue, SHORT_STRING_MAX_LEN};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
+#[cfg(test)]
+mod tests;
+
+/// U+FDD0, a noncharacter: no text a program means to show starts with it.
+const MARK: &[u8] = "\u{FDD0}".as_bytes();
+
+#[derive(Default)]
+struct Functions {
+    last_id: i32,
+    /// The closures handed out, by id, and the id of each closure by its bits.
+    live: HashMap<i32, f64>,
+    ids: HashMap<u64, i32>,
+    /// One frame of `this` and arguments per call in progress, innermost last.
+    frames: Vec<Vec<f64>>,
+}
 
 crate::perry_thread_local! {
     static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The program's promise for each page promise it awaits, by the id the host knows.
     static AWAITED: RefCell<Vec<(u32, f64)>> = const { RefCell::new(Vec::new()) };
     static NEXT_ID: Cell<u32> = const { Cell::new(0) };
+    static FUNCTIONS: RefCell<Functions> = RefCell::default();
+    static STATUS: Cell<i32> = const { Cell::new(0) };
+}
+
+fn scan(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
+    FUNCTIONS.with(|functions| {
+        let functions = &mut *functions.borrow_mut();
+        let mut moved = false;
+        for closure in functions.live.values_mut() {
+            moved |= visitor.visit_nanbox_f64_slot(closure);
+        }
+        if moved {
+            functions.ids = functions
+                .live
+                .iter()
+                .map(|(id, closure)| (closure.to_bits(), *id))
+                .collect();
+        }
+        for frame in &mut functions.frames {
+            for word in frame {
+                visitor.visit_nanbox_f64_slot(word);
+            }
+        }
+    });
+}
+
+fn register() {
+    crate::gc::gc_register_mutable_root_scanner_named_once("crate::web_ffi::scan", scan);
 }
 
 // `perry-host.js` documents each reply. A page error is thrown into the program.
@@ -60,7 +111,7 @@ extern "C" fn adopt(value: f64) -> f64 {
         return value;
     }
     NEXT_ID.with(|next| next.set(id.wrapping_add(1)));
-    gc::gc_register_mutable_root_scanner_named_once("crate::web_ffi::scan", scan);
+    gc::gc_register_mutable_root_scanner_named_once("crate::web_ffi::scan_awaited", scan_awaited);
     crate::stdlib_pump::js_register_aux_pump(settle);
     crate::stdlib_pump::js_register_aux_has_active(has_awaited);
     let promise = js_nanbox_pointer(js_promise_new() as i64);
@@ -68,7 +119,7 @@ extern "C" fn adopt(value: f64) -> f64 {
     promise
 }
 
-fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
+fn scan_awaited(visitor: &mut gc::RuntimeRootVisitor<'_>) {
     AWAITED.with(|awaited| {
         for (_, promise) in awaited.borrow_mut().iter_mut() {
             visitor.visit_nanbox_f64_slot(promise);
@@ -145,7 +196,8 @@ pub unsafe extern "C" fn perry_web_ffi_text(bits: u64) -> u64 {
     }
     // The host already holds the words of the later arguments, so nothing may move.
     crate::gc::gc_suppress();
-    let json = crate::json::js_json_stringify(value, 0);
+    let replacer = crate::closure::js_closure_alloc(crate::fn_info!(mark_functions, 2), 0);
+    let json = crate::json::js_json_stringify_with_replacer(value, 0, replacer as i64);
     let held = if json.is_null() {
         0
     } else {
@@ -160,6 +212,186 @@ pub unsafe extern "C" fn perry_web_ffi_text(bits: u64) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_text_failed() {
     crate::gc::gc_unsuppress();
+}
+
+extern "C" fn mark_functions(_: *const ClosureHeader, _: JsThis, _key: f64, value: f64) -> f64 {
+    let marked = if crate::web_state::is_callback(value) {
+        hand_out(value).map(|(id, length)| {
+            let mut text = MARK.to_vec();
+            text.extend_from_slice(format!("{id},{length}").as_bytes());
+            text
+        })
+    } else {
+        crate::string::with_string_value_bytes(value, |bytes| {
+            bytes.starts_with(MARK).then(|| [MARK, bytes].concat())
+        })
+        .flatten()
+    };
+    match marked {
+        Some(text) => crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
+            text.as_ptr(),
+            text.len() as u32,
+        ) as i64),
+        None => value,
+    }
+}
+
+/// The id the page knows `callback` by, and its `length`. One closure keeps one id
+/// while it is handed out, so the page sees the same function each time.
+fn hand_out(callback: f64) -> Option<(i32, u32)> {
+    let ptr = crate::value::js_nanbox_get_pointer(callback) as *const ClosureHeader;
+    let length = crate::closure::closure_length(ptr).unwrap_or(0);
+    register();
+    let (id, new) = FUNCTIONS.with(|functions| {
+        let functions = &mut *functions.borrow_mut();
+        if let Some(&id) = functions.ids.get(&callback.to_bits()) {
+            return Some((id, false));
+        }
+        let id = functions.last_id.checked_add(1)?;
+        functions.last_id = id;
+        functions.live.insert(id, callback);
+        functions.ids.insert(callback.to_bits(), id);
+        Some((id, true))
+    })?;
+    if !new {
+        return Some((id, length));
+    }
+    // The page can call in from now on, so the program must not end with its entry.
+    #[cfg(not(test))]
+    crate::event_pump::js_set_event_loop_host_driven(1);
+    Some((id, length))
+}
+
+/// Unroots the closure behind `id`, once the page holds no function for it.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_release(id: i32) -> i32 {
+    FUNCTIONS.with(|functions| {
+        let functions = &mut *functions.borrow_mut();
+        let Some(closure) = functions.live.remove(&id) else {
+            return 0;
+        };
+        functions.ids.remove(&closure.to_bits());
+        1
+    })
+}
+
+/// The closure behind `id`, for a function the page passes back; `undefined` once released.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_closure(id: i32) -> u64 {
+    closure(id).map_or(crate::value::TAG_UNDEFINED, f64::to_bits)
+}
+
+fn closure(id: i32) -> Option<f64> {
+    FUNCTIONS.with(|functions| functions.borrow().live.get(&id).copied())
+}
+
+/// Opens the frame of the next [`perry_web_ffi_call`]: its `this`, then its arguments,
+/// each pushed with [`perry_web_ffi_argument`].
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_arguments() {
+    register();
+    FUNCTIONS.with(|functions| functions.borrow_mut().frames.push(Vec::new()));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_argument(word: u64) {
+    FUNCTIONS.with(|functions| {
+        if let Some(frame) = functions.borrow_mut().frames.last_mut() {
+            frame.push(f64::from_bits(word));
+        }
+    });
+}
+
+/// Calls the closure behind `id` with the open frame, and closes it. The result is
+/// [`perry_web_ffi_status`]: 0 its return value, 1 the value it threw, 2 the
+/// `address << 32 | length` of `{"name", "message"}` of the error it threw, 3 an
+/// `id` that was released.
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_call(id: i32) -> u64 {
+    let (status, word) = call(id);
+    FUNCTIONS.with(|functions| functions.borrow_mut().frames.pop());
+    STATUS.with(|cell| cell.set(status));
+    word
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_web_ffi_status() -> i32 {
+    STATUS.with(Cell::get)
+}
+
+fn call(id: i32) -> (i32, u64) {
+    let Some(callback) = closure(id) else {
+        return (3, crate::value::TAG_UNDEFINED);
+    };
+    // The frame stays rooted, and in place, while the body reads it.
+    let (args, count) = FUNCTIONS.with(|functions| {
+        let functions = functions.borrow();
+        let frame = functions.frames.last().map_or(&[][..], Vec::as_slice);
+        (frame.as_ptr(), frame.len())
+    });
+    let outcome = crate::exception::catch_js_throw(|| unsafe {
+        let this = if count == 0 {
+            JsThis::UNDEFINED
+        } else {
+            JsThis::from_f64(*args)
+        };
+        let ptr = crate::value::js_nanbox_get_pointer(callback);
+        crate::closure::js_closure_call_array(
+            ptr,
+            this,
+            args.add(count.min(1)),
+            count.saturating_sub(1) as i64,
+        )
+    });
+    match outcome {
+        Ok(value) => (0, value.to_bits()),
+        Err(thrown) if crate::error::is_error_like(thrown) => (2, hold(&describe(thrown))),
+        Err(thrown) => (1, thrown.to_bits()),
+    }
+}
+
+/// `{"name":…,"message":…}` of an error, which the page rebuilds as its own class.
+fn describe(error: f64) -> Vec<u8> {
+    let mut json = b"{".to_vec();
+    for (index, key) in ["name", "message"].into_iter().enumerate() {
+        let text = crate::exception::catch_js_throw(|| unsafe {
+            let value = crate::value::js_get_property(error, key.as_ptr() as i64, key.len() as i64);
+            let text = crate::value::js_jsvalue_to_string(value);
+            crate::string::string_as_str(text).to_owned()
+        })
+        .unwrap_or_default();
+        if index > 0 {
+            json.push(b',');
+        }
+        json.extend_from_slice(format!("\"{key}\":").as_bytes());
+        quote(&text, &mut json);
+    }
+    json.push(b'}');
+    json
+}
+
+fn quote(text: &str, json: &mut Vec<u8>) {
+    json.push(b'"');
+    for c in text.chars() {
+        match c {
+            '"' => json.extend_from_slice(b"\\\""),
+            '\\' => json.extend_from_slice(b"\\\\"),
+            c if (c as u32) < 0x20 => {
+                json.extend_from_slice(format!("\\u{:04x}", c as u32).as_bytes())
+            }
+            c => json.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes()),
+        }
+    }
+    json.push(b'"');
+}
+
+/// Forgets every function handed out; the page's copies then report a released id.
+pub(crate) fn dispose() {
+    FUNCTIONS.with(|functions| {
+        let functions = &mut *functions.borrow_mut();
+        functions.live.clear();
+        functions.ids.clear();
+    });
 }
 
 /// The argument count of a spread call, whose arguments arrive as one array.
