@@ -65,3 +65,47 @@ fill(owned, 4);
 const moved = owned.buffer.transfer();
 writeAt(owned, 0, 5);
 console.log(readAt(owned, 0), owned.length, new Uint8Array(moved)[0]);
+
+// GC-safety: a valueOf that allocates (~1 MB of small objects) runs between
+// the receiver load and the store, on a young receiver. The byte and the
+// length must be intact afterwards (Uint8Array and Buffer).
+function churn(): number {
+  const keep: object[] = [];
+  for (let k = 0; k < 16384; k++) keep.push({ k, s: "x" + k });
+  return keep.length === 16384 ? 7 : 0;
+}
+function gcStore(d: Uint8Array, i: number): void {
+  d[i] = { valueOf() { return churn(); } } as any;
+}
+// Same store through a binding only ever given a `new Uint8Array` owner:
+// the proven path must survive the GC inside valueOf.
+function gcStoreOwned(d: Uint8Array, i: number, v: any): void {
+  d[i] = v;
+}
+const young = new Uint8Array(32);
+gcStore(young, 3);
+const young2 = new Uint8Array(32);
+gcStoreOwned(young2, 6, { valueOf() { return churn(); } });
+console.log(young2[6], young2.length, young2[5]);
+const yb = Buffer.alloc(32);
+gcStore(yb, 5);
+console.log(young[3], young.length, yb[5], yb.length, young[2], yb[4]);
+
+// Proven-site loop whose body allocates: the poll in the loop can move the
+// young receiver; every access after it must use the moved object.
+function allocLoop(d: Uint8Array, n: number): number {
+  let s = 0;
+  const trash: object[] = [];
+  for (let i = 0; i < n; i++) {
+    d[i] = (i * 7 + 3) & 0xff;
+    trash.push({ i, a: [i, i + 1] });
+    if (trash.length > 512) trash.length = 0;
+    s = (s + d[i] * (i + 1)) >>> 0;
+  }
+  return s;
+}
+const big = new Uint8Array(20000);
+const cs = allocLoop(big, big.length);
+let tot = 0;
+for (let i = 0; i < big.length; i++) tot = (tot + big[i]) >>> 0;
+console.log(cs, tot, big.length);
