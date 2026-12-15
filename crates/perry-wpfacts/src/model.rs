@@ -1861,6 +1861,12 @@ node_flags! {
     /// The result node of a run: what it returns of no parameter of the
     /// run leaves through it as one marker (MRK, `Model::crosses`).
     22 result set_result;
+    /// Rule R-GATE-RANGE: a gate relay (DEADARM `live-read`, R2
+    /// `guard-read`, `gen_expr/regions.rs`). Once its gate opens it holds
+    /// its one source's values unchanged, so it holds its source's interval:
+    /// a delivery grows it like a rule result (`solve::grow_rule_range`), with
+    /// no widening of its own. The source widens where a cycle needs it.
+    23 relay set_relay;
 }
 
 /// A store site: where, and whether it is a construction-phase writer for
