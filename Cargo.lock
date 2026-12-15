@@ -5497,6 +5497,7 @@ dependencies = [
  "perry-api-manifest",
  "perry-diagnostics",
  "perry-dispatch",
+ "perry-math",
  "perry-parser",
  "perry-runtime-manifest",
  "perry-ui-model",
@@ -5543,6 +5544,13 @@ dependencies = [
  "icu_locale_fallback",
  "icu_provider",
  "zerovec",
+]
+
+[[package]]
+name = "perry-math"
+version = "0.5.1663"
+dependencies = [
+ "libm 0.2.16 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -5626,6 +5634,7 @@ dependencies = [
  "perry-dispatch",
  "perry-hex",
  "perry-intl-data",
+ "perry-math",
  "perry-parser",
  "perry-runtime",
  "perry-runtime-manifest",

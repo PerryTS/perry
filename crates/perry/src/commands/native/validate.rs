@@ -232,10 +232,7 @@ fn locate_staticlib(root: &Path, crate_name: &str) -> Result<PathBuf> {
 
 fn read_exported_symbols(staticlib: &Path) -> Result<Vec<String>> {
     use std::process::Command;
-    // `nm -gP` works for .a, .dylib, .so on macOS + Linux. Windows
-    // path uses dumpbin /symbols but we can fall back to letting
-    // the Windows user pass a custom invocation in a follow-up; for
-    // now we only support unix-style nm.
+    // `nm -gP` works for .a, .dylib, .so on macOS + Linux. Only unix-style nm is supported.
     let out = Command::new("nm")
         .arg("-gP")
         .arg(staticlib)

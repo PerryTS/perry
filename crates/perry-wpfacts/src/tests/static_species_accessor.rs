@@ -3,9 +3,6 @@
 //! (ECMA-262 15.4.4 MethodDefinitionEvaluation: DefinePropertyOrThrow of
 //! the home object, the class object for `static`, under ToPropertyKey of
 //! the key). A well-known symbol names one key (`@@__perry_wk_<name>`).
-//! Next.js: `class ex extends Promise { static get [Symbol.species]() {
-//! return Promise } }` ran as unknown code on base, escaped, and gave the
-//! class object's any-key field ⊤ (escaped_beside_top, the first ⊤).
 use crate::model::TokKind;
 
 struct Solved {

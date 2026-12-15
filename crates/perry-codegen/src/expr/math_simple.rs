@@ -594,13 +594,13 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             let new_handle = with_rooted_group(ctx, 2, |ctx, group| {
                 group.lower(ctx, map, key_collects || value_collects)?;
                 group.lower(ctx, key, value_collects)?;
-                // Unbox eagerly only on the unprotected path, so its IR — including
-                // register numbering — is exactly what it was before this change.
+                // Unbox eagerly only on the unprotected path, so its IR — including register numbering —
+                // is that of a plain eager unbox.
                 // On the protected path the handle has to come from the *re-read*
                 // box, so it is derived after `value` is lowered instead.
                 //
                 // `reread` of an UNROOTED operand emits nothing and hands the
-                // original register back, so this is the same eager unbox it was:
+                // original register back, so this is a plain eager unbox:
                 // a Map receiver is never `Expr::String`, the only expression
                 // `operand_is_reloadable` would re-lower here.
                 // A fused `set` checks its receiver only on the arm that calls

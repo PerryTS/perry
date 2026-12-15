@@ -414,9 +414,8 @@ mod walk {
 mod walk {
     use super::MAX_CAPTURED_FRAMES;
 
-    /// Windows and the non-frame-pointer targets keep the pre-#9486 behavior
-    /// (a single `<anonymous>` frame) rather than guess at a chain shape the
-    /// ABI does not guarantee.
+    /// Windows and the non-frame-pointer targets capture a single `<anonymous>` frame, rather
+    /// than guess at a chain shape the ABI does not guarantee.
     pub(super) fn capture(_out: &mut [usize; MAX_CAPTURED_FRAMES]) -> usize {
         0
     }
@@ -814,7 +813,7 @@ fn name_for_ip(
 /// elides its own internal frames the same way, and the frames this drops are
 /// exactly the runtime's: `js_error_new_with_message`, `alloc_error`, the
 /// builtin that invoked a callback. A capture in which nothing resolves
-/// returns `None` so the caller can fall back to the pre-#9486 single line
+/// returns `None` so the caller can fall back to a single line
 /// instead of producing a headed stack with no frames at all.
 pub(crate) fn render_frames(blob: &[u8], limit: usize) -> Option<String> {
     #[cfg(test)]

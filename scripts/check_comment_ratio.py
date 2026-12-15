@@ -4,7 +4,8 @@
 Counts the non-blank lines a diff adds to crates/*.rs: a line whose first
 non-space characters are `//` (including `///` and `//!`) is a comment, any
 other is code. The gate fails when comments exceed MAX_SHARE of the added
-lines, once the diff adds at least MIN_LINES of them.
+lines, once the diff adds at least MIN_LINES of them. A diff that adds no code
+and removes more comment lines than it adds is a cleanup and passes.
 
   python3 scripts/check_comment_ratio.py --vs <base-sha>   # diff <base-sha>..HEAD
   python3 scripts/check_comment_ratio.py --self-test
@@ -19,14 +20,16 @@ MIN_LINES = 20
 
 
 def measure(diff_text):
-    """Return (comment, code, per-file comment counts) for the lines a unified diff adds."""
-    comment = code = 0
+    """Return (comment, code, per-file comment counts, removed comments) for a unified diff."""
+    comment = code = removed = 0
     per_file = collections.Counter()
     path = None
     for line in diff_text.splitlines():
         if line.startswith("+++ "):
             path = line[6:] if line.startswith("+++ b/") else None
             continue
+        if path is not None and line.startswith("-") and line[1:].lstrip().startswith("//"):
+            removed += 1
         if path is None or not line.startswith("+"):
             continue
         text = line[1:].strip()
@@ -37,20 +40,22 @@ def measure(diff_text):
             per_file[path] += 1
         else:
             code += 1
-    return comment, code, per_file
+    return comment, code, per_file, removed
 
 
-def verdict(comment, code):
+def verdict(comment, code, removed=0):
     total = comment + code
+    if code == 0 and comment < removed:
+        return True
     return total < MIN_LINES or comment / total <= MAX_SHARE
 
 
-def report(comment, code, per_file):
+def report(comment, code, per_file, removed):
     total = comment + code
     share = comment / total if total else 0.0
-    print(f"check_comment_ratio: {comment} comment / {code} code lines added under crates/ "
-          f"({share:.0%}, limit {MAX_SHARE:.0%} once {MIN_LINES}+ lines are added)")
-    if verdict(comment, code):
+    print(f"check_comment_ratio: {comment} comment / {code} code lines added, {removed} comment lines removed "
+          f"under crates/ ({share:.0%}, limit {MAX_SHARE:.0%} once {MIN_LINES}+ lines are added)")
+    if verdict(comment, code, removed):
         return 0
     print("::error::Comments exceed the added-line limit. AGENTS.md \"Comments\": a comment earns its lines "
           "only by saying what the code cannot. Keep the invariant, delete the narration.")
@@ -72,6 +77,17 @@ def self_test():
     assert verdict(*measure(small)[:2]), "diffs under MIN_LINES never fail"
     removed = "--- a/crates/x/src/a.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n" + "-// gone\n" * 30
     assert measure(removed)[:2] == (0, 0), "deleted lines are not added lines"
+    def rewrite(added, gone, code=0):
+        return (diff("crates/x/src/a.rs", ["// why"] * added + ["x();"] * code)
+                + "-    /// gone\n" * gone)
+
+    def passes(text):
+        comment, code, _, gone = measure(text)
+        return verdict(comment, code, gone)
+
+    assert passes(rewrite(30, 31)), "a comment-only diff that shrinks comments passes"
+    assert not passes(rewrite(30, 30)), "a comment-only diff that does not shrink them fails"
+    assert not passes(rewrite(30, 90, code=1)), "a diff that adds code gets no credit for removals"
     assert measure(heavy)[2] == {"crates/x/src/a.rs": 8}
     print("check_comment_ratio: self-test ok")
     return 0

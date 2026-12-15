@@ -412,11 +412,17 @@ impl AtomTable {
     /// `slots` or `hidden` changed: refresh what lookups and the probe read
     /// (the agent's table published the probe's view at its birth).
     fn sync_probe(&mut self) {
-        let seen: &[AtomEntry] = if self.hidden { &[] } else { &self.slots };
+        // Derived from the buffer, not from `&self.slots`: the next insert
+        // writes a slot in place, which ends any borrow of the slice.
+        let seen: *const [AtomEntry] = match &mut self.slots {
+            _ if self.hidden => &[],
+            AtomSlots::Heap(v) => std::ptr::slice_from_raw_parts(v.as_mut_ptr(), v.len()),
+            AtomSlots::Image(s) => &raw const **s,
+        };
         self.seen = seen;
         (self.probe.slots, self.probe.mask) = match seen.len() {
             0 => (std::ptr::null(), 0),
-            len => (seen.as_ptr(), len - 1),
+            len => (seen.cast(), len - 1),
         };
     }
 }

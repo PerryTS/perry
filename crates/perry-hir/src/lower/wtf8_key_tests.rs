@@ -1,6 +1,6 @@
 // A lone-surrogate string key (`{ "\uD800": 1 }`) keeps its value: it lowers
-// as a computed WTF-8 key, never as the empty static key "" (the lossy
-// `as_str().unwrap_or("")` the static-key paths used to take).
+// as a computed WTF-8 key, never as the empty static key "" (what a lossy
+// `as_str().unwrap_or("")` would produce).
 
 fn lowered(source: &str) -> String {
     let parsed = perry_parser::parse_typescript(source, "wtf8_key.ts").unwrap();

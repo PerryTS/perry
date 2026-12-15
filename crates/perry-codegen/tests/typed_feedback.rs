@@ -245,14 +245,11 @@ fn module(name: &str, params: Vec<Param>, return_type: Type, body: Vec<Stmt>) ->
 
 /// #9459: the same module with `probe` (and module init) STRICT.
 ///
-/// `module_with_classes` hard-codes `is_strict: false`, which used to be
-/// invisible: `Expr::PropertySet` carried no strictness and every store took one
-/// lowering. It now takes the assignment's own `Throw` flag from
-/// `FnCtx::is_strict_fn`, and only the STRICT store tail carries the
-/// typed-feedback `PropertySet` site -- the sloppy tail is
-/// `js_put_value_set(..., 0)`, so a rejected sloppy `[[Set]]` stays a silent
-/// no-op. A test whose subject is that site has to ask for the lane it lives on,
-/// the same expectation move #9458 made when `Module::init_is_strict` landed.
+/// `module_with_classes` hard-codes `is_strict: false`. `Expr::PropertySet` takes the
+/// assignment's own `Throw` flag from `FnCtx::is_strict_fn`, and only the STRICT store
+/// tail carries the typed-feedback `PropertySet` site -- the sloppy tail is
+/// `js_put_value_set(..., 0)`, so a rejected sloppy `[[Set]]` stays a silent no-op. A
+/// test whose subject is that site has to ask for the lane it lives on.
 fn strict_module(name: &str, params: Vec<Param>, return_type: Type, body: Vec<Stmt>) -> Module {
     let mut module = module_with_classes(name, Vec::new(), params, return_type, body);
     module.init_is_strict = true;
@@ -607,11 +604,10 @@ fn sloppy_property_set_uses_strictness_aware_put_value() {
 /// The negative twin of the test above, and the whole of #7480 step 4's second
 /// half: a DEFAULT build emits none of the pure-recording helpers.
 ///
-/// Every one of them early-returns unless the runtime env is set, so in a
-/// default build each was a cross-crate call that answered "no" — 22.3% of
-/// `churn_read_big.ts` between `observe_property` and `record_guard_pass`. The
-/// registration call has been compile-gated on the same env since #5093's
-/// follow-up; this extends that gate to the recording it registers for.
+/// Every one of them early-returns unless the runtime env is set, so in a default build
+/// each would be a cross-crate call that answers "no" (22.3% of `churn_read_big.ts`
+/// between `observe_property` and `record_guard_pass`). The registration call and the
+/// recording it registers for are compile-gated on the same env.
 ///
 /// Asserted as a census over the whole emitted module rather than one site,
 /// because the point is that NO path emits them — the generic-get diamond, the
@@ -1165,8 +1161,8 @@ fn typed_feedback_guards_direct_class_method_specialization() {
         .expect("the probe is emitted");
     let probe = &ir[probe_start..probe_start + ir[probe_start..].find("\n}\n").unwrap()];
     assert!(!probe.contains("call double @js_class_field_add("));
-    // The generic arm of the direct method site is the id-keyed dynamic call.
-    assert!(ir.contains("call double @js_native_call_method"));
+    // The generic arm of the direct method site is the by-name dispatch.
+    assert!(probe.contains("call double @js_method_call_slow("));
 }
 
 #[test]
@@ -1297,7 +1293,7 @@ fn synthetic_arguments_only_method_uses_shape_guarded_direct_call() {
         "a length-only direct call must not allocate or fill an argument bundle:\n{probe_ir}"
     );
     assert!(
-        probe_ir.contains("call double @js_native_call_method_by_id")
+        probe_ir.contains("call double @js_method_call_slow(")
             && !probe_ir.contains("call double @js_object_get_own_field_or_undef"),
         "a guard miss should preserve dynamic override dispatch without an eager own-property scan:\n{probe_ir}"
     );

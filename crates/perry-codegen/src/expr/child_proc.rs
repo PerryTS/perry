@@ -6,23 +6,18 @@
 //!
 //! Every entry point here has the same skeleton — an ordered argument list with
 //! optional slots, a run of setup-time validators, a run of
-//! [`unbox_to_i64`] strips, and one consuming `js_child_process_*` call — and
-//! before this slice each arm re-implemented that skeleton by hand. Three of the
-//! eight rooted unconditionally through `expr::temp_root`; the other five rooted
-//! nothing at all while holding **raw heap pointers** across arbitrary user
-//! lowerings. [`lower_cp_args`] is the skeleton, and every arm is now an
-//! argument list plus a consuming call.
+//! [`unbox_to_i64`] strips, and one consuming `js_child_process_*` call.
+//! [`lower_cp_args`] is the skeleton, and every arm is an argument list plus a consuming
+//! call, so no arm holds a **raw heap pointer** unrooted across arbitrary user lowerings.
 //!
 //! Two properties are worth stating because they are decisions rather than
 //! mechanics:
 //!
-//! * **Validators run below the whole argument list.** They used to be
-//!   interleaved — lower `command`, validate it, lower `options` — which throws
-//!   `ERR_INVALID_ARG_TYPE` *before* evaluating the later arguments. JS
-//!   evaluates a call's whole argument list before the callee is entered, so
-//!   node runs those side effects and only then throws. The relative order of
-//!   the validators among themselves is unchanged (`file`, then `args`, then
-//!   `options`), which is node's own order in `normalizeSpawnArguments`.
+//! * **Validators run below the whole argument list.** Interleaving them (lower `command`,
+//!   validate it, lower `options`) would throw `ERR_INVALID_ARG_TYPE` *before* evaluating
+//!   the later arguments. JS evaluates a call's whole argument list before the callee is
+//!   entered, so node runs those side effects and only then throws. The validators run in
+//!   node's own order (`file`, then `args`, then `options`, as in `normalizeSpawnArguments`).
 //! * **The validators get their own re-read.** Each arm re-reads its operands
 //!   once for the validators and again for the unbox + consuming call.
 //!   `js_child_process_validate_options` reads a dozen own properties off a user

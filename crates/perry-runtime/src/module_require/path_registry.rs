@@ -62,6 +62,7 @@ impl PathModuleEntry {
         }
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     fn status_code(&self) -> u8 {
         match self.status {
             PathModuleStatus::Registered => 0,
@@ -140,6 +141,11 @@ impl PathModuleTable {
     }
 
     /// The run-time path of `row` (the inverse of [`Self::find`]).
+    #[cfg(any(
+        test,
+        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        all(perry_gc_instruments, target_os = "linux", target_arch = "x86_64")
+    ))]
     fn key(&self, row: usize) -> String {
         crate::install_root::resolve_bytes(self.rows[row].path(), self.rows.as_ptr().cast())
             .into_owned()
@@ -350,6 +356,7 @@ impl PathModuleState {
     }
 
     /// Unlink and release the record `module` names, if any.
+    #[cfg(test)]
     fn remove(&mut self, module: ModuleRef<'_>) {
         let record = match module {
             ModuleRef::Guarded { number, .. } => self

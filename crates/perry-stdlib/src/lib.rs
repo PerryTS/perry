@@ -88,9 +88,8 @@ pub mod framework;
 pub use framework::*;
 
 // === Fastify ===
-// The npm `fastify` binding was removed (#466): `import 'fastify'` now
-// compiles the real npm package from source, same as any other package
-// under the wildcard resolution.
+// `import 'fastify'` compiles the real npm package from source, same as any
+// other package under the wildcard resolution.
 
 // === turnloop P6: the shared client TLS session ===
 // Driven by the outbound HTTP engine below (`turnloop_client`). The SMTP
@@ -183,7 +182,7 @@ pub use streams::*;
 // as empty markers the CLI's feature table still names.
 
 // === TLS: the `node:tls` module surface, server and TLSSocket ===
-// Desktop only; iOS/Android stdlib are stubs for now.
+// Desktop only; the iOS/Android stdlib has stubs.
 #[cfg(all(
     feature = "tls-runtime",
     not(target_os = "ios"),
@@ -198,16 +197,8 @@ pub mod tls;
 pub use tls::*;
 
 // === Databases ===
-// The bundled `pg` / `mysql2` / `ioredis` / `mongodb` modules were deleted in
-// turnloop P8 group H. `pg`, `mysql2`, `ioredis`, `redis`, `iovalkey` and
-// `mongodb` compile the real npm package from source. Only sqlite remains
-// in-stdlib.
-// Both in-tree database wrappers that lived here are gone: the `pg`
-// module + `bundled-pg` feature (#10677) and the `mysql2` module +
-// `bundled-mysql2` feature (#10680), the pre-#466 native
-// reimplementations of the `pg` and `mysql2` npm packages. Perry now
-// compiles both real packages from source instead of shipping bundled
-// reimplementations.
+// `pg`, `mysql2`, `ioredis`, `redis`, `iovalkey` and `mongodb` compile the
+// real npm package from source. Only sqlite is in-stdlib.
 
 #[cfg(feature = "database-sqlite")]
 pub mod sqlite;
@@ -297,13 +288,10 @@ pub mod sharp;
 pub use sharp::*;
 
 // === Scheduler ===
-// The native `cron` binding (perry-ext-cron / perry-stdlib's own
-// `cron.rs`) was removed — real `cron` npm source compiles via
-// `perry.compilePackages` instead. These two symbols stay unconditional:
+// `cron` compiles from its npm source. These two symbols stay unconditional:
 // the CLI event loop in `module_init.rs` calls `js_cron_timer_tick` /
-// `js_cron_timer_has_pending` every iteration regardless of whether a
-// program uses cron at all, so they must always resolve to something —
-// now always this 0-returning stub.
+// `js_cron_timer_has_pending` every iteration whether or not a program uses
+// cron, so they must always resolve.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_cron_timer_tick() -> i32 {
     0

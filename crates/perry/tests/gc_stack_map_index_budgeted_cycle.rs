@@ -1,11 +1,11 @@
 //! Regression test for #9234: a budgeted GC cycle must not reach the native
 //! root scan with an unbuilt stack-map index.
 //!
-//! #9191 made the stack-map index lazy — built on first collection instead of
-//! at startup — and wired the four `gc_collect_*` entry points by hand. #9231
-//! then found that BUDGETED cycles construct `GcCycleState` directly and enter
-//! through none of them, so the first root-scan step hit #9182's fail-closed
-//! guard and aborted; #9233 wired those two sites, by hand again.
+//! The stack-map index is lazy (#9191): built on first collection, not at startup. The
+//! four `gc_collect_*` entry points build it, but BUDGETED cycles construct
+//! `GcCycleState` directly and enter through none of them (#9231), so the first root-scan
+//! step would hit #9182's fail-closed guard and abort unless those two sites build
+//! it too (#9233).
 //!
 //! What this pins is the observable, not the wiring: an allocating program
 //! under `PERRY_GC_HEAP_LIMIT=8 PERRY_GC_FORCE_EVACUATE=1` runs to completion
@@ -17,7 +17,7 @@
 //! test that only compared stdout would pass against the broken build. The
 //! status and an empty stderr are what distinguish the two worlds.
 //!
-//! The guard now also runs inside `GcCycleState::new_full` /
+//! The guard also runs inside `GcCycleState::new_full` /
 //! `new_minor_fallback`, which every cycle passes through, so a future entry
 //! point is correct by construction rather than by remembering. Verified to
 //! discriminate: with that constructor call removed AND the two `policy.rs`

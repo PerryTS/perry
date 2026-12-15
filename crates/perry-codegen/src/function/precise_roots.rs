@@ -552,9 +552,8 @@ mod tests {
         use crate::types::{I32, I64, PTR, VOID};
         module.declare_function("js_shadow_slot_bind", VOID, &[I32, PTR]);
         module.declare_function("js_closure_get_capture_bits", I64, &[I64, I32]);
-        // `js_closure_set_capture_bits` used to be the setter here; the
-        // generated table proves it can flush a deferred collection (#11523),
-        // so the leaf setter probed is the i32 box store.
+        // The setter probed here is the i32 box store, not `js_closure_set_capture_bits`: the
+        // generated table proves that one can flush a deferred collection (#11523).
         module.declare_function("js_i32_box_set", VOID, &[I64, I32]);
         module.declare_function("js_box_alloc_bits", I64, &[I64]);
         module.declare_function("js_box_set_bits", VOID, &[I64, I64]);

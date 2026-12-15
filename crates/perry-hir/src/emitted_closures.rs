@@ -113,36 +113,26 @@ pub fn collect_closure_refs_in_expr<'a>(
     // Step 2 — recurse into every direct sub-expression by delegating to
     // the centralized exhaustive walker.
     //
-    // This replaces a long ad-hoc match (with a `_ => {}` catch-all) that
-    // historically dropped closures hidden inside variants like
-    // `Expr::NetCreateServer { connection_listener }`,
-    // `Expr::ProxyNew { handler }` / `Expr::ProxyApply { args }`, the
-    // Reflect.* family, and many others — producing
-    // "use of undefined value @perry_closure_*" link errors at clang time
-    // (issue #318, recurrence of the v0.5.323 / v0.5.388 / v0.5.396 /
-    // v0.5.405 walker bug class).
+    // A hand-written match with a `_ => {}` catch-all drops closures hidden inside variants
+    // such as `Expr::NetCreateServer { connection_listener }`, `Expr::ProxyNew { handler }`,
+    // `Expr::ProxyApply { args }` and the Reflect.* family, which shows up as "use of
+    // undefined value @perry_closure_*" link errors at clang time (#318).
     //
     // Delegating to `walk_expr_children` gives us compile-time
     // enforcement: any new HIR variant added to `ir.rs` becomes a
     // `non-exhaustive match` error in `walker.rs` until it's listed
-    // there, exactly the property the v0.5.329 Tier 1.1 fix introduced
-    // for the four other walker consumers (`substitute_locals`,
-    // `find_max_local_id`, `collect_local_refs_expr`,
-    // `remap_local_ids_in_expr`).
+    // there, as for the four other walker consumers (`substitute_locals`,
+    // `find_max_local_id`, `collect_local_refs_expr`, `remap_local_ids_in_expr`).
     crate::walker::walk_expr_children(e, &mut |sub| {
         collect_closure_refs_in_expr(sub, seen, out);
     });
 }
 
-// NOTE: `collect_extern_func_refs_in_*` previously lived here as a
-// pre-walker that scanned the HIR for cross-module Call sites and
-// added a `declare` for each one to the LLVM module. It missed any
-// Expr::ExternFuncRef hidden inside an Expr variant the walker didn't
-// recurse into (Closure body, ArrayMap callback, Stmt::Try, etc.),
-// which produced clang "use of undefined value @perry_fn_*" errors.
-// Replaced by lazy declares emitted from `lower_call.rs` directly via
-// `FnCtx.pending_declares`, drained back into the module after each
-// compile_function/method/closure/static call returns.
+// Cross-module `declare`s are not collected by a pre-walker scan: it would miss any
+// `Expr::ExternFuncRef` hidden in a variant the walker doesn't recurse into (Closure body,
+// ArrayMap callback, Stmt::Try, etc.) and clang would report "use of undefined value
+// @perry_fn_*". They are emitted lazily from `lower_call.rs` via `FnCtx.pending_declares`,
+// drained back into the module after each compile_function/method/closure/static call.
 
 /// The one definition emitted for each closure FuncId. Creation expressions
 /// may be copied, but their body is emitted once in this stable order.

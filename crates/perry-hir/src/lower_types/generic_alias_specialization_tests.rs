@@ -9,7 +9,7 @@
 //!   `extract_ts_type_with_ctx(t, Some(ctx))`, which **expands type aliases**.
 //!   Monomorphization keys the specialization on those (`Registry$fn_num`).
 //! * `lower_types.rs`'s `infer_type_from_expr` builds the binding's INFERRED
-//!   declared type. It used to call the context-free `extract_ts_type(t)`,
+//!   declared type. It must not call the context-free `extract_ts_type(t)`,
 //!   which leaves an alias as `Type::Named("Stage")`.
 //!
 //! Codegen re-derives the specialization from the declared type
@@ -33,7 +33,7 @@
 //! `generate_specialized_name` derives from the binding's declared type MUST
 //! equal the class the `New` was rewritten to. That is checked directly, so a
 //! future change to `mangle_type` or to the specialization naming scheme
-//! cannot make the tests pass while the two sides drift apart again.
+//! cannot make the tests pass while the two sides drift apart.
 //!
 //! Every alias ARM is covered, not a sample of spellings — the four that were
 //! broken (primitive / function / object-literal / union aliases) and the two

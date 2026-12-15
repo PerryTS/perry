@@ -12,10 +12,8 @@
 //! `expr::index_get::numeric_index_has_integer_array_index_proof` needs to let
 //! `sieve[j]` lower to the inline guarded array diamond instead of the fully
 //! opaque `js_array_get_index_or_string` /
-//! `js_typed_feedback_array_set_index_or_string` runtime-key helpers. Before
-//! #7286 only the `i++`-with-integer-literal-start shape produced a fact, so
-//! `for (let j = i * i; j < LIMIT; j = j + i)` — the inner loop of
-//! `11_prime_sieve`, ~2.12M stores in its timed region — was demoted.
+//! `js_typed_feedback_array_set_index_or_string` runtime-key helpers, for shapes such as
+//! `for (let j = i * i; j < LIMIT; j = j + i)`, the inner loop of `11_prime_sieve`.
 //!
 //! **Non-negativity plus an upper bound is the whole proof obligation.** Being
 //! an `i32` is neither necessary nor sufficient: `(i * size + k) | 0` is a

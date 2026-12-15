@@ -6,7 +6,7 @@
 //! (`js_native_abi_check_*`: a TypeError, never ToNumber / ToString), so no
 //! program `valueOf` / `toString` runs; the call returns the descriptor's
 //! kind. An extern the driver did not list (no manifest entry, or an object /
-//! closure descriptor) stays unknown code as before.
+//! closure descriptor) stays unknown code.
 use super::*;
 use crate::NativeResult;
 
@@ -101,7 +101,7 @@ console.log(z);
 #[test]
 fn w3e_keep_empty_list_is_today() {
     // The knob off (`PERRY_FACTS_NATIVE_EXTERN=0`, an empty list): the loop
-    // calls are unknown code again. Re-baselined under R-GLOBAL step 3
+    // calls are unknown code. Under R-GLOBAL step 3
     // (owner 2026-11-18; closed world 2026-11-14): that code replaces no
     // intrinsic namespace member, so `console.log(p)` is the realm's and
     // `p.v` stays proven.

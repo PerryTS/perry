@@ -20,6 +20,7 @@ fn emitted_roots() -> Vec<u64> {
 fn worker_listener_admission_preserves_received_values_and_web_null() {
     std::thread::spawn(|| {
         let owner = enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         let scope = RuntimeHandleScope::new();
         let id = thread_exit_probe::insert_worker_for_test(
@@ -99,6 +100,7 @@ fn worker_listener_admission_preserves_received_values_and_web_null() {
 fn worker_scanner_keeps_owner_roots_and_excludes_another_agents_heap() {
     std::thread::spawn(|| {
         let owner = enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         let scope = RuntimeHandleScope::new();
         let object = perry_runtime::object::js_object_alloc(0, 0);
@@ -117,6 +119,7 @@ fn worker_scanner_keeps_owner_roots_and_excludes_another_agents_heap() {
         let owned = emitted_roots();
         let (foreign, other_agent) = std::thread::spawn(|| {
             let agent = enter_worker_agent();
+            crate::test_runtime::install();
             perry_runtime::gc::gc_init();
             (agent, emitted_roots())
         })
@@ -154,6 +157,7 @@ fn worker_scanner_keeps_owner_roots_and_excludes_another_agents_heap() {
 fn process_notification_callback_retains_its_worker_on_the_creating_threads_tick_queue() {
     std::thread::spawn(|| {
         enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         let (callback_bits, worker_bits) = {
             let scope = RuntimeHandleScope::new();
@@ -189,6 +193,7 @@ fn process_notification_callback_retains_its_worker_on_the_creating_threads_tick
         );
         let foreign = std::thread::spawn(|| {
             enter_worker_agent();
+            crate::test_runtime::install();
             perry_runtime::gc::gc_init();
             let mut roots = Vec::new();
             perry_runtime::builtins::scan_queued_microtask_roots(&mut |value| {
@@ -209,6 +214,7 @@ fn process_notification_callback_retains_its_worker_on_the_creating_threads_tick
 fn termination_requests_all_resolve_with_the_observed_exit_code() {
     std::thread::spawn(|| {
         enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         let scope = RuntimeHandleScope::new();
         let object = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
@@ -245,6 +251,7 @@ fn termination_requests_all_resolve_with_the_observed_exit_code() {
 fn terminating_an_exited_worker_resolves_undefined() {
     std::thread::spawn(|| {
         enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         let scope = RuntimeHandleScope::new();
         let object = scope.root_raw_mut_ptr(perry_runtime::object::js_object_alloc(0, 0));
@@ -277,6 +284,7 @@ fn terminating_an_exited_worker_resolves_undefined() {
 fn installed_async_dispose_awaits_the_existing_exit_pump() {
     std::thread::spawn(|| {
         enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         let scope = RuntimeHandleScope::new();
         let worker = thread_exit_probe::insert_worker_for_test(

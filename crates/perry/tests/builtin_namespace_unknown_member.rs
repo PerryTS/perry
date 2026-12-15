@@ -3,10 +3,9 @@
 //! `undefined`, not the number `0`.
 //!
 //! The codegen value-read fall-through for a `GlobalGet` receiver
-//! (`property_get.rs`) previously lowered any unrecognized member to `0.0`, so
-//! `typeof Math.bogus === "number"` and `Reflect.enumerate === undefined` was
-//! `false` — breaking feature-detection. test262:
-//! `built-ins/Reflect/enumerate/undefined.js`. Issue #5347.
+//! (`property_get.rs`) must not lower an unrecognized member to `0.0`: `typeof Math.bogus`
+//! would be `"number"` and `Reflect.enumerate === undefined` would be false, breaking
+//! feature-detection. test262: `built-ins/Reflect/enumerate/undefined.js`. Issue #5347.
 //!
 //! Uses a `.js` fixture (not `.ts`) so a bare unknown-member access like
 //! `Math.bogus` is valid source — it exercises the statically-typed

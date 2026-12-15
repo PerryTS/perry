@@ -132,10 +132,9 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     }
 
     // #1663: make `--debug-symbols` retain a symbol table on every native
-    // target, not just emit a PDB on Windows. Previously the flag was a no-op
-    // on Linux/macOS, so a SIGSEGV in a compiled service (e.g. the Fastify +
-    // @perryts/mysql crash reported in #1663) symbolized to an unreadable wall
-    // of `??`, making runtime crashes nearly impossible to report. The
+    // target, not just emit a PDB on Windows: without a symbol table a SIGSEGV in a
+    // compiled service (e.g. the Fastify + @perryts/mysql crash reported in #1663)
+    // symbolizes to an unreadable wall of `??`, making crashes hard to report. The
     // canonical knob for "keep symbols" is the PERRY_DEBUG_SYMBOLS env var,
     // which the codegen (`-g`/DWARF), the object-cache key, and the final
     // `strip` step already all honor. Promote the flag to that env var here —
@@ -290,10 +289,8 @@ pub(super) fn configure(args: &mut CompileArgs, format: OutputFormat) -> Result<
     // records each function.
     //
     // `PERRY_STATEPOINT_REPORT` is written here and read by the rayon module
-    // workers; it is NOT a user-facing knob. It used to be accepted from the
-    // environment as a second spelling of `--statepoint-report`, which made it
-    // a fifth GC env knob with no CI arm — deleted under CLAUDE.md's kill
-    // policy (#7314 review item), leaving the flag as the single entry point.
+    // workers; it is NOT a user-facing knob. The flag is the single entry point: an env
+    // spelling would be a GC env knob with no CI arm (CLAUDE.md's kill policy).
     // `--opt-report` keeps its env spelling because that one is not a GC knob.
     let statepoint_report_format = args.statepoint_report;
     // Written unconditionally — set when the flag is present, REMOVED when it is

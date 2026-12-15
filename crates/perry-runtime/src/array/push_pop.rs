@@ -1043,7 +1043,7 @@ fn object_backed_push_fast(arr: *mut ArrayHeader, value: f64) -> bool {
 #[inline]
 unsafe fn js_array_push_f64_resolved(arr: *mut ArrayHeader, value: f64) -> *mut ArrayHeader {
     // One resolved header word answers every policy/layout question below.
-    // Re-entering the public helpers here used to run `clean_arr_ptr` (and its
+    // Re-entering the public helpers here would run `clean_arr_ptr` (and its
     // allocator-ownership proof) once for each individual bit test.
     // SAFETY: `clean_arr_ptr_mut` just returned this live head and no
     // allocation or safepoint intervenes before the read.
@@ -1692,11 +1692,9 @@ pub extern "C" fn js_array_set_length_strict(arr: *mut ArrayHeader, new_length: 
         return;
     }
     if cleaned.is_null() {
-        // #7574: `a.length = n` on a `class X extends Array` instance reached
-        // here through the `is_array_expr`-keyed `property_set` lowering and
-        // wrote the first `ObjectHeader` word (`class_id` since #8113 — i.e.
-        // the write corrupts class identity, not an inert tag). Perform the
-        // Array-exotic
+        // #7574: `a.length = n` on a `class X extends Array` instance reaches here through the
+        // `is_array_expr`-keyed `property_set` lowering. Writing the first `ObjectHeader` word
+        // (`class_id`) would corrupt class identity, so perform the Array-exotic
         // `Set(O, "length", n, true)` on the object instead.
         if let Some(recv) = crate::array::subclass::array_object_receiver(arr) {
             crate::array::subclass::array_object_set_length(recv, new_length);

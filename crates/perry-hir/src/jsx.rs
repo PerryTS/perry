@@ -293,7 +293,7 @@ pub(crate) fn lower_jsx_element_name(
             })
         }
         ast::JSXElementName::JSXNamespacedName(ns) => {
-            // e.g. svg:circle → treated as a plain string for now
+            // e.g. svg:circle → treated as a plain string
             Ok(Expr::String(format!("{}:{}", ns.ns.sym, ns.name.sym)))
         }
     }
@@ -380,8 +380,8 @@ pub(crate) fn lower_jsx_child(
 /// non-first lines, trailing only on non-last lines, tabs become spaces, and
 /// non-empty lines are joined with a single space. Crucially a single-line
 /// text node is preserved verbatim — so the trailing space in
-/// `<h1>hello, {name}</h1>` and the gap in `{"x"} {"y"}` survive (a blanket
-/// `trim()` used to drop them, giving `hello,Perry` / `xy`) — #1653.
+/// `<h1>hello, {name}</h1>` and the gap in `{"x"} {"y"}` survive (a blanket `trim()` would
+/// drop them, giving `hello,Perry` / `xy`) — #1653.
 pub(crate) fn normalize_jsx_text(text: &str) -> String {
     let lines: Vec<&str> = text.split(['\r', '\n']).collect();
     // Index of the last line containing a non-whitespace char (Babel seeds

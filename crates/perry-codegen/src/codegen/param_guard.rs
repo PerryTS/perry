@@ -1443,13 +1443,9 @@ mod tests {
         let array = Type::Array(Box::new(Type::Number));
         assert!(declaration_guard_for(array.clone(), &HashMap::new()).is_none());
 
-        // The refusal is now unconditional. A loop in the body used to lift
-        // it, on the theory that array reducers amortize validation over their
-        // own traversal; measurement contradicts that (the guarded arm loses
-        // 4-43%, by MORE the longer the array), so the body is no longer an
-        // input to this decision at all — `declaration_guards` does not take
-        // one. That makes the old behavior unexpressible rather than merely
-        // untested.
+        // The refusal is unconditional: array reducers do not amortize validation over their
+        // own traversal (the guarded arm loses 4-43%, by MORE the longer the array), and
+        // `declaration_guards` takes no body.
         let _ = &array;
 
         let recursive_aliases = HashMap::from([object_alias(

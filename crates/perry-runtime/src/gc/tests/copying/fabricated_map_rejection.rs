@@ -193,8 +193,7 @@ fn test_classify_arena_rejects_interior_pointer_as_map() {
 
     // The address "array_ptr + 8" would have the fabricated header at
     // "array_ptr" (i.e., addr - 8 = array_ptr). If the array is in a
-    // registered arena range, classify_arena would previously accept
-    // this as a Map. After the fix, it must reject it because
+    // registered arena range, classify_arena must reject it as a Map because
     // size=1024 != 24.
     let fabricated_user_addr = unsafe { (array_ptr as *mut u8).add(8) } as usize;
     let result = ptrs.classify_arena(fabricated_user_addr);

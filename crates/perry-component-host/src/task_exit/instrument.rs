@@ -1,5 +1,5 @@
 //! Append callback interposition without rewriting original indices or code.
-//! Imported/nested function implementations are left untracked for now.
+//! Imported/nested function implementations are left untracked.
 use anyhow::{ensure, Result};
 use std::collections::{BTreeMap, BTreeSet};
 use wasm_encoder::{

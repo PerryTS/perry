@@ -42,7 +42,7 @@
 //! and writes through the runtime's complete operations, which decode and
 //! encode through the accessor, so no unproven reader sees an I32 word.
 //!
-//! `PERRY_REST_FIELDS=0` (also `off`, `false`) admits nothing: main's facts.
+//! `PERRY_REST_FIELDS=0` (also `off`, `false`) admits nothing.
 //! Negative control `PERRY_FACTS_SABOTAGE=restlane`: a field whose rep is
 //! F64 (it holds a Number past int32) is admitted as an I32 lane too; check
 //! mode's witness at the proven store (`perry-codegen` `expr::rest_fields`)

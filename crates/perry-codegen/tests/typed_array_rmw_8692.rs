@@ -264,7 +264,7 @@ fn specialized_uint32_dynamic_index_rmw_has_a_call_free_fast_arm_and_fallback() 
                 && specialized.contains("js_packed_arraylike_index_get")),
         "guard failure must retain the semantic get fallback:\n{fallback}\n{specialized}"
     );
-    // Since #9157 the fallback's `+` is itself lowered as a guarded diamond,
+    // The fallback's `+` is itself lowered as a guarded diamond (#9157),
     // so the dynamic helper sits in that diamond's cold arm rather than in
     // this block's own text. Either shape satisfies what this pins: on guard
     // failure the add still reaches JavaScript `+` semantics.

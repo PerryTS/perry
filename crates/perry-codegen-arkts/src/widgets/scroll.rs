@@ -157,13 +157,13 @@ pub(crate) fn emit_scrollview(
     )
 }
 
-/// `LazyVStack(children)` → for now just emit `Column({space: 8}) { ... }`.
+/// `LazyVStack(children)` → `Column({space: 8}) { ... }`.
 /// Real lazy rendering needs ArkUI's `LazyForEach` + a custom `IDataSource`
 /// implementation, which doesn't fit the static-tree harvest model — the
 /// children would have to be a function `(index) => Widget` evaluated per
 /// row, which isn't expressible in the harvest pass without a runtime
-/// callback bridge. Deferred to a future Phase 2 v5; today users write the
-/// expanded children list explicitly and pay the eager-render cost.
+/// callback bridge. Users write the expanded children list explicitly and
+/// pay the eager-render cost.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_lazy_vstack(
     args: &[Expr],

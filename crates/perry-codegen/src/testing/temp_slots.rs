@@ -821,7 +821,7 @@ entry.0:
         }
     }
 
-    /// The pre-#6951 shape: the accumulator threaded through an SSA register.
+    /// The unrooted shape: the accumulator threaded through an SSA register.
     /// This is the sabotage the positive assertion has to catch, and the
     /// spelling-based `ir.contains("…temp_root_push")` catches it only by
     /// accident — it would also "catch" a module that rooted something else.

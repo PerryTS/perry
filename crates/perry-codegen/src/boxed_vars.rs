@@ -175,8 +175,7 @@ fn collect_prealloc_box_ids_in_stmts(stmts: &[perry_hir::Stmt], out: &mut HashSe
             //
             // The fail-safe direction is the right one: if a released id were
             // somehow absent from `boxed_vars`, `emit_release_boxes` skips it
-            // and the cell simply stays live — the pre-#8208 behaviour — rather
-            // than releasing a cell codegen never boxed.
+            // and the cell simply stays live rather than releasing a cell codegen never boxed.
             Stmt::ReleaseBoxes(_) => {}
             Stmt::If {
                 then_branch,

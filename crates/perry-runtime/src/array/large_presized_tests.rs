@@ -4,8 +4,7 @@
 
 use super::*;
 
-// #9201: named properties used to live in a side table keyed by the array
-// allocation, which growth had to rekey. They now travel WITH the array
+// #9201: named properties travel WITH the array
 // (`named_props.rs`): growth re-reserves the front slot and carries the pairs
 // pointer, so the property must survive a grow without any rekey.
 #[test]

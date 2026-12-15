@@ -44,9 +44,7 @@
 //!   [`pin_object`], and equally on an allowlist entry that no longer matches
 //!   anything. It deliberately matches both the named-constant form
 //!   (`gc_flags |= GC_FLAG_PINNED`) and the raw-byte form
-//!   (`*gc_flags_ptr |= 0x04`) — two of the six pin sites that existed when
-//!   this landed used the raw byte and are invisible to a
-//!   `grep GC_FLAG_PINNED`.
+//!   (`*gc_flags_ptr |= 0x04`), which a `grep GC_FLAG_PINNED` does not find.
 //! * **Dynamically, at the moment it would matter.** `move_young` checks the
 //!   pinned bit on the flags byte it has already loaded, and aborts if a
 //!   *preflight-skipped* cycle is about to relocate a pinned object. That is
@@ -59,18 +57,17 @@
 //! # Why the latch is monotone
 //!
 //! A decrementing counter would recover the fast path after a transient pin
-//! (a settled `fetch` promise, say). It was rejected for this change because
-//! it adds a *second* completeness obligation of the same severity: every
-//! unpin site must also be complete, and a spurious or double decrement is
-//! silently unsound in exactly the same use-after-move way. Monotone needs one
-//! proof. A process that has ever pinned young pays the walk forever, which is
+//! (a settled `fetch` promise, say) but would add a *second* completeness
+//! obligation of the same severity: every unpin site must also be complete, and a spurious or
+//! double decrement is silently unsound in exactly the same use-after-move way. Monotone needs
+//! one proof. A process that has ever pinned young pays the walk forever, which is
 //! the conservative direction.
 //!
 //! Concretely, the pin sites that arm the latch in production are the
 //! Eden-resident ones — `js_promise_new()` promises pinned for native
 //! resolution (`perry-stdlib`'s `async_bridge`, i.e. fetch/zlib/ws/bcrypt),
-//! `Atomics.waitAsync`, and the AppKit text reads. Programs that use them get
-//! today's behaviour; compute- and JSON-shaped programs get the walk removed.
+//! `Atomics.waitAsync`, and the AppKit text reads. Programs that use them keep the
+//! walk; compute- and JSON-shaped programs skip it.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -84,7 +81,7 @@ crate::perry_thread_local! {
 
 /// RAII label for the walk that is about to call into `move_young`.
 ///
-/// The pin-latch abort used to print only the garbage header. On #7803/#7990
+/// The pin-latch abort prints this label next to the garbage header. On #7803/#7990
 /// that header is *incoherent* (INTERNED on a Map, a 2 GiB nursery size), so
 /// the interesting fact is which walk followed the stale slot. Set around
 /// each mark/rewrite walk in `copying.rs`; read by
@@ -219,11 +216,10 @@ pub unsafe fn pin_object(header: *mut GcHeader) {
 /// load-bearing for a reason that has nothing to do with the GC: the
 /// `perry-ext-*` crates link a **feature-stripped** runtime through
 /// `perry-ffi`'s `runtime-link` and are built with `-Wl,-dead_strip`.
-/// Introducing this call from `thread.rs` / `string/format.rs` kept a reference
-/// chain alive that the stripper had previously removed, and five ext crates
-/// stopped linking with `Undefined symbols: _js_blob_new,
-/// _js_fetch_with_options, _js_fetch_notify_signal_aborted` (#7650, bisected to
-/// that commit against a clean parent). `cargo-test` scopes per-PR runs to the
+/// Calling it from `thread.rs` / `string/format.rs` keeps a reference chain alive that
+/// the stripper otherwise removes, and five ext crates then stop linking with
+/// `Undefined symbols: _js_blob_new, _js_fetch_with_options,
+/// _js_fetch_notify_signal_aborted` (#7650). `cargo-test` scopes per-PR runs to the
 /// changed crates' reverse-dependency closure and the FULL workspace is
 /// tag/nightly-only, so no per-PR gate could have seen it.
 ///
@@ -639,8 +635,7 @@ fn flag_names(flags: u8) -> String {
 
 /// `extern "C"` form of [`pin_object`] taking the **user** pointer, for crates
 /// that reach the runtime through FFI declarations rather than a Rust
-/// dependency edge (`perry-ui-macos`, which used to open-code
-/// `*(ptr - 8 + 1) |= 0x04`).
+/// dependency edge (`perry-ui-macos`).
 ///
 /// # Safety
 ///

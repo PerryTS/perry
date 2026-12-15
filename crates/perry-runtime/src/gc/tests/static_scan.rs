@@ -30,7 +30,7 @@ static EMPTY_INDEX: [u32; 1] = [u32::MAX];
 )]
 static mut STATIC_SCAN_LAYOUT: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
-    shape_id: 0,
+    shape_id: std::sync::atomic::AtomicU32::new(0),
     gc_plan: crate::codegen_abi::layout_gc_plan(FIELDS as u32, 0),
     family: 0x41574203,
     variant: 0,

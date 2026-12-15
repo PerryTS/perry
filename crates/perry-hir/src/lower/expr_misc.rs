@@ -71,12 +71,10 @@ pub(super) fn lower_super_prop(
     //
     // Ident form (`super.foo`) routes through Expr::SuperPropertyGet so
     // codegen can do an explicit parent-class vtable lookup (issue
-    // #774). The previous `this.<prop>` approximation silently
-    // returned the child override when the child shadowed the
-    // property; strict JS resolves through the parent prototype.
+    // #774); strict JS resolves through the parent prototype.
     //
     // Computed form (`super[expr]`) is kept on the `this[expr]`
-    // fallback for now — computed super needs a runtime dispatch
+    // fallback — computed super needs a runtime dispatch
     // that's out of scope for #774 (the dominant PR #754 rxjs /
     // NestJS patterns are all ident-form method calls, which go
     // through SuperMethodCall anyway).
@@ -180,8 +178,7 @@ pub(super) fn lower_update(ctx: &mut LoweringContext, update: &ast::UpdateExpr) 
     // Unwrap compile-time-only wrappers: `obj.x!++` (TS non-null assertion),
     // `(obj.x)++` (parenthesized) and the TS casts (`(x as any)++`,
     // `(<any>x)++`, `(x satisfies number)++`) are all transparent to
-    // update-expression lowering (#6300 — the cast forms previously fell
-    // through to the "only identifiers and member expressions" error).
+    // update-expression lowering (#6300).
     let mut arg = update.arg.as_ref();
     loop {
         match arg {

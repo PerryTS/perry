@@ -3,8 +3,7 @@
 //! HIR lowers `{ a: 1, m() { … this.a … } }` to
 //! `new __AnonShape_<hash>(1, <dynamic-this closure>)`. These pin the two
 //! halves of the fix: the closure binds its receiver ONCE at entry into a
-//! rooted `this` slot (it used to read a thread-local receiver cell at every
-//! `this`; it now stores its `%js_this` parameter), and `this.field` nominates the literal's shape class for the
+//! rooted `this` slot, and `this.field` nominates the literal's shape class for the
 //! guarded class-field path instead of the generic per-site IC.
 
 use crate::{compile_module, CompileOptions};

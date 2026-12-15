@@ -58,13 +58,13 @@
 //! leave the loop blind.
 //!
 //! The loop is always on. The occupancy rule's result is capped at
-//! [`OCCUPANCY_MAX_SURVIVALS`] (3): a small influx no longer climbs the
+//! [`OCCUPANCY_MAX_SURVIVALS`] (3): a small influx does not climb the
 //! ladder to 4 (see that constant for the measurement). The
 //! survival-rate lock and the sweep seed are not capped and still reach 1.
-//! `PERRY_GC_TENURING_SURVIVALS_MAX=4` restores the old climb (whose neutral
+//! `PERRY_GC_TENURING_SURVIVALS_MAX=4` lifts the cap (the neutral
 //! state — influx below `desired`, survivor cohorts that die in place —
-//! computes S=4, the previous fixed behaviour); the unit tests that pin the
-//! climb run under that setting, so both states stay exercised.
+//! computes S=4); the unit tests that pin the climb run under that setting, so both states stay
+//! exercised.
 //!
 //! ## Seeding the lock from a non-copying collection (#7598)
 //!
@@ -218,7 +218,7 @@ pub(super) const OCCUPANCY_MIN_SURVIVALS: u8 = 2;
 ///
 /// `PERRY_GC_TENURING_SURVIVALS_MAX=<n>` (clamped to
 /// `OCCUPANCY_MIN_SURVIVALS..=GC_TENURING_SURVIVALS_MAX`) changes the cap;
-/// `=4` is the previous climb.
+/// `=4` is the uncapped climb.
 pub(super) const OCCUPANCY_MAX_SURVIVALS: u8 = 3;
 const _: () = assert!(OCCUPANCY_MIN_SURVIVALS <= OCCUPANCY_MAX_SURVIVALS);
 const _: () = assert!(OCCUPANCY_MAX_SURVIVALS <= GC_TENURING_SURVIVALS_MAX);
@@ -792,7 +792,7 @@ fn ladder_nursery_cap_bytes_at(scale: u8) -> usize {
 /// in bytes — `(copied + promoted) bytes / (copied + promoted) objects`.
 ///
 /// Seeded at [`NURSERY_CAP_REFERENCE_OBJECT_BYTES`] so a process that has never
-/// completed a copying minor paces bit-identically to the pre-#7929 collector.
+/// completed a copying minor gets the unscaled band.
 pub(super) fn mean_surviving_object_bytes() -> usize {
     MEAN_SURVIVING_OBJECT_BYTES.with(TriggerInput::get)
 }
@@ -830,14 +830,11 @@ const NURSERY_CAP_OBJECT_SCALE_MIN_PERMILLE: usize = 500;
 ///   whose survivors are dominated by large allocations — `push_num`'s mean is
 ///   **3600 B** because it survives arrays, not objects (the documented blocker
 ///   on #7929). One-sided clamping turns that from a ×50 cap explosion into
-///   exactly today's behaviour.
+///   an unchanged band.
 /// * The corpus response to the cap is threshold-dominated (which cycle *kinds*
 ///   fire), so *raising* a cap is the risky direction: it is how a program
-///   lands in a #7909 budgeted stall. (Until #10928 this also named
-///   `GC_OLD_GEN_RECLAIM_THRESHOLD_BYTES` as a crossing a program could be
-///   pushed over; that threshold no longer gates anything - the live input
-///   is `gc_old_reclaim_growth_band_bytes`.) Every program at or above the reference — `retain_wide`,
-///   `retain_wide1`, `push_num`, `shapes` — is left bit-identical.
+///   lands in a #7909 budgeted stall. Every program at or above the reference —
+///   `retain_wide`, `retain_wide1`, `push_num`, `shapes` — is left bit-identical.
 pub(super) fn nursery_cap_object_scale_permille(mean_surviving_object_bytes: usize) -> usize {
     if mean_surviving_object_bytes == 0 {
         return 1000;
@@ -1205,8 +1202,8 @@ pub(super) fn retune_after_scavenge(
 /// from the floor to 16 MB where the current reading justified 8 MB, and then
 /// stayed there (+16% RSS). So the scale lands exactly where one-step moves would have settled —
 /// the steady-state sizes are unchanged — without paying two minors per step
-/// to get there. With the floor two steps below the old base, one-step
-/// climbing cost a survivor-heavy program up to eight extra minors, each
+/// to get there. With the floor two steps below the base, one-step
+/// climbing would cost a survivor-heavy program up to eight extra minors, each
 /// copying a cohort that a big enough Eden would have let die (measured on the
 /// 12_large_live_set ratchet probe: 9 minors and +3% instructions against
 /// main's 5). A steady influx cannot oscillate: a growth ends above 2% of the
@@ -1240,10 +1237,9 @@ pub(super) fn retune_after_scavenge(
 /// shorter than the window. Measured on AWFY Storage: its young bytes are a
 /// sawtooth that rises about 20 KB per 4 MB allocated to about 410 KB and
 /// wraps. EK's phase mean grew to 16 MB on the rising half (+24% RSS). Judging
-/// the run since the edge was crossed (GCL T1) fixed that, but its far-side
-/// restart cut the cycle at every wrap: T1 shrank on a two-reading trough
-/// fragment (0.01% and 0.47%, while the cycle's mean at 2/4 is 2.52%) and
-/// then held every grow at 1/4, where the cycle's mean is 5.05%.
+/// the run since the edge was crossed (GCL T1) is not enough: its far-side restart
+/// cuts the cycle at every wrap, so it judges trough fragments (0.01% and 0.47%)
+/// instead of the cycle's mean (2.52% at 2/4, 5.05% at 1/4).
 ///
 /// So while every reading since the move had its previous cohort followed
 /// and dead, the level is the mean of the phase's whole cycles: its readings

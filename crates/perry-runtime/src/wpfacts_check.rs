@@ -239,10 +239,14 @@ macro_rules! check_field {
     };
     // The receiver is a proven class by its class id, or by its layout word:
     // a literal family keeps its late keys and names class 0, so its objects
-    // carry the family descriptor word of the proven class instead.
-    let admitted = ids
-        .iter()
-        .any(|&c| c == cid || crate::object::layout_desc::word_is_class_family_layout(word, c));
+    // carry the family descriptor word of the proven class instead, or, after
+    // an out-of-order optional fill, a sibling of it (the same keys at the
+    // same slots in another order).
+    let admitted = ids.iter().any(|&c| {
+        c == cid
+            || crate::object::layout_desc::word_is_class_family_layout(word, c)
+            || crate::object::layout_desc::word_is_class_family_sibling(word, c)
+    });
     if !admitted {
         field_failure!(site, key, key_name,
             "F4 receiver set",

@@ -458,14 +458,11 @@ pub(super) fn constant<'ctx>(
 /// semantics: LLVM reads the literal at arbitrary precision, then sign-extends
 /// (negative) or zero-extends (non-negative) and truncates it to the width.
 ///
-/// `IntType::const_int` takes ONE 64-bit word, and this used to hand it
-/// `v as u64` for every width — so an `i128` operand kept only its low word.
-/// `NativeRep::SmallBigInt` lowers every BigInt literal that fits in `i128`
-/// to exactly such an operand (`trunc i128 1180591620717411303424 to i64`,
-/// `ashr i128 …, 64`), and this reader is the default only for split modules:
-/// in a split module `2n ** 70n` stopped equalling the literal `2n ** 70n`,
-/// which read back as `0n`, while every single-unit build was right (#10545).
-/// Widths above 64 now build the full two's-complement words.
+/// `IntType::const_int` takes ONE 64-bit word, so an `i128` operand must not be built from
+/// `v as u64`, which keeps only its low word. `NativeRep::SmallBigInt` lowers every BigInt
+/// literal that fits in `i128` to such an operand (`trunc i128 1180591620717411303424 to
+/// i64`), and this reader is the default only for split modules (#10545). Widths above 64
+/// build the full two's-complement words.
 fn int_constant<'ctx>(t: IntType<'ctx>, tok: &str) -> Result<BasicValueEnum<'ctx>> {
     let bad = || anyhow!("bad integer `{tok}`");
     // (low word, high word, negative). A non-negative literal may use the

@@ -26,6 +26,8 @@ pub use update::{
 };
 
 #[cfg(test)]
+mod gc_roots_tests;
+#[cfg(test)]
 mod tests;
 
 /// How a backend writes into its native widgets.

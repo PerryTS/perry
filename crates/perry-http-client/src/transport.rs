@@ -14,8 +14,7 @@
 //! * the `perry` CLI, which is a compiler driver and has no JS agent at all;
 //! * the `perry-ext-*` HTTP bindings, whose requests already run inside
 //!   `perry_ffi::spawn_blocking` — a pool thread that is not an agent, never
-//!   parks on `js_*`, and previously blocked on a tokio runtime in exactly the
-//!   same place.
+//!   parks on `js_*`.
 //!
 //! So the loop here is private to one thread that is doing nothing else, and
 //! it is turned to completion before the call returns. Linking this into a

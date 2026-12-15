@@ -372,7 +372,7 @@ fn collect_module_var_binding_names(ast_module: &ast::Module) -> HashSet<String>
 /// (`module_assigned_bindings`), which also sees stores from blocks and
 /// nested functions. A top-level class reassigned from a block or a nested
 /// function is not seen here (beyond the closure scan below), so that store
-/// is still dropped, as before #5833.
+/// is still dropped.
 fn collect_direct_top_level_reassigned_identifiers(ast_module: &ast::Module) -> HashSet<String> {
     fn target_name(target: &ast::AssignTarget) -> Option<&str> {
         match target {
@@ -1003,8 +1003,8 @@ pub fn lower_module_full_with_browser_context(
                 // archive defines `require`; an FFI call to it can never link).
                 // Registering it as an imported func makes every require guard
                 // see a shadowing binding (`require_is_shadowed_by_local`,
-                // `try_require_literal`), which since #8343 lowered
-                // `require("node:fs")` to a call to that nonexistent symbol.
+                // `try_require_literal`), so `require("node:fs")` would lower to a call to that
+                // nonexistent symbol.
                 // A `function require(...)` WITH a body (e.g. the CJS wrap's
                 // synthetic require) still shadows via `register_func` below.
                 if super::ambient::fn_decl_types_the_loader(fn_decl) {

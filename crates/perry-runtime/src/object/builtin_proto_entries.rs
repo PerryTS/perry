@@ -37,9 +37,9 @@ use crate::string::{
     js_string_concat, js_string_ends_with, js_string_ends_with_at, js_string_index_of,
     js_string_index_of_from, js_string_last_index_of, js_string_last_index_of_from,
     js_string_locale_compare, js_string_normalize, js_string_pad_end, js_string_pad_start,
-    js_string_repeat, js_string_slice, js_string_starts_with, js_string_starts_with_at,
-    js_string_substr, js_string_substring, js_string_to_lower_case, js_string_to_upper_case,
-    js_string_trim, js_string_trim_end, js_string_trim_start,
+    js_string_repeat, js_string_slice_value, js_string_starts_with, js_string_starts_with_at,
+    js_string_substr_value, js_string_substring_value, js_string_to_lower_case,
+    js_string_to_upper_case, js_string_trim, js_string_trim_end, js_string_trim_start,
 };
 use crate::value::js_get_string_pointer_unified;
 
@@ -311,11 +311,11 @@ unsafe fn slice_fast(
         other => opt_index(other, len),
     }?;
     let start_index = opt_index(start, 0)?;
-    Some(boxed(if substring {
-        js_string_substring(h, start_index, end_index)
+    Some(if substring {
+        js_string_substring_value(h, start_index, end_index)
     } else {
-        js_string_slice(h, start_index, end_index)
-    }))
+        js_string_slice_value(h, start_index, end_index)
+    })
 }
 
 #[inline(always)]
@@ -431,10 +431,10 @@ string_entries! {
     js_string_m_substring1 / js_string_b_substring1 = b"substring", own, recv(a) => slice_fast(recv, Some(a), None, true);
     js_string_m_substring2 / js_string_b_substring2 = b"substring", own, recv(a, b) => slice_fast(recv, Some(a), Some(b), true);
     js_string_m_substr1 / js_string_b_substr1 = b"substr", own, recv(a) => {
-        numbers_or_undefined(&[a]).and_then(|()| Some(boxed(js_string_substr(fast_recv(recv)?, a, UNDEFINED))))
+        numbers_or_undefined(&[a]).and_then(|()| Some(js_string_substr_value(fast_recv(recv)?, a, UNDEFINED)))
     };
     js_string_m_substr2 / js_string_b_substr2 = b"substr", own, recv(a, b) => {
-        numbers_or_undefined(&[a, b]).and_then(|()| Some(boxed(js_string_substr(fast_recv(recv)?, a, b))))
+        numbers_or_undefined(&[a, b]).and_then(|()| Some(js_string_substr_value(fast_recv(recv)?, a, b)))
     };
     js_string_m_indexOf0 / js_string_b_indexOf0 = b"indexOf", own, recv() => None;
     js_string_m_indexOf1 / js_string_b_indexOf1 = b"indexOf", own, recv(a) => index_of_fast(recv, a, None);

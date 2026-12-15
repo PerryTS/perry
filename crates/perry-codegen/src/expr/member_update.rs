@@ -376,12 +376,9 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
 
         // -------- arr[idx]++ / arr[idx]-- / ++arr[idx] / --arr[idx] --------
         //
-        // Issue #957: lodash's `countBy` uses `++result[key]` which previously
-        // bailed `expression IndexUpdate not yet supported` and stubbed the
-        // entire module, leaving `import _ from "lodash"` resolving to
-        // undefined. Lower as a tag-aware read through `js_dyn_index_get`, then
-        // write through strict-aware `js_put_value_set`; both work for arrays,
-        // plain objects, and TypedArrays without static type knowledge.
+        // Issue #957: lodash's `countBy` uses `++result[key]`. Lower as a tag-aware read through
+        // `js_dyn_index_get`, then write through strict-aware `js_put_value_set`; both work for
+        // arrays, plain objects, and TypedArrays without static type knowledge.
         // `object` and `index` lower once into SSA registers so side effects are
         // not re-evaluated.
         Expr::IndexUpdate {

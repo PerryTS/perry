@@ -1605,8 +1605,7 @@ fn cjs_cache_slot_holds_its_own_record() {
 /// store on what such a read returns (the loader's `child.parent = module`)
 /// is then a store on a record, not on a builtin (E20), and a call of it is
 /// no `Function(...)` call (E14). With `Object.prototype` as the prototype
-/// (`__perry_declared_keys_object`) the same read reaches the builtins: a
-/// store of `__proto__` relinks one and the value's members escape (E6); a
+/// (`__perry_declared_keys_object`) the same read reaches the builtins, and a
 /// store under a key the realm does not read back (`name`, `parent`) is
 /// their own field (rule R1, `realm_reads_store`).
 fn null_proto_read(births: &str, key: &str) -> Option<String> {
@@ -1635,9 +1634,8 @@ fn a_computed_read_of_a_null_prototype_record_stops_at_the_record() {
         null_proto_read("__perry_declared_keys_object", "name"),
         None
     );
-    // The runtime reads by name only (owner 2026-11-24 #1, E20 dropped; DEC
-    // 250): a `__proto__` store into an Object-prototype record escapes
-    // nothing (was E6).
+    // The runtime reads by name only (owner 2026-11-24 #1; DEC 250): a
+    // `__proto__` store into an Object-prototype record escapes nothing.
     assert_eq!(
         null_proto_read("__perry_declared_keys_object", "__proto__"),
         None

@@ -227,7 +227,7 @@ impl Model {
         // the program stored onto a built-in object under a name the runtime
         // reads at run time (E20) escapes too, and only it: the runtime acts
         // on it per its builtin contract and does not write intrinsics (owner
-        // 2026-11-24: the E20 realm hold is dropped).
+        // 2026-11-24).
         // PREMISE (owner-approved 2026-11-19): unknown code handed a value
         // never writes or replaces a member of an intrinsic it reaches along
         // that value's chain (`Array.from.k = v` through
@@ -265,7 +265,7 @@ impl Model {
         // which never calls it: holding it runs nothing. Per unit, another
         // unit's code may call it; an unseen module is outside the closed
         // world. (R-GLOBAL, owner 2026-11-18: only program stores write a
-        // global; interpreted code that runs writes any.)
+        // global; interpreted code that runs writes any program global.)
         if matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Function))
             && (self.unit_mode || self.unseen_module_runs)
         {
@@ -424,8 +424,8 @@ impl Model {
         // no write of the global object under any key: whole program, the
         // unknown code that holds it is program code, whose stores into ⊤
         // those are, or the runtime's own operations, which write no global
-        // by an arbitrary name. Dynamic code records its own any-key write
-        // (`interpreted_code_runs`), as does an unseen module.
+        // by an arbitrary name. Dynamic code records its own write of the
+        // program's globals (`interpreted_code_runs`); an unseen module, an any-key one.
         // Owner decision 2026-11-18 (R-GLOBAL, under the 2026-11-14 closed
         // world: no eval or dynamic code): no built-in or native operation
         // writes an arbitrary global name.

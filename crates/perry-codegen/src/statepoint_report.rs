@@ -299,27 +299,11 @@ mod tests {
 
     /// Every counter this report prints must have a writer.
     ///
-    /// Two rounds of this have now been needed, and the second is the reason
-    /// the first was not enough.
-    ///
-    /// **Round one.** `plain_stack_maps`, `stack_map_operands`,
-    /// `statepoint_fallbacks` and `fallbacks_by_callee` were declared, summed
-    /// and rendered with no mutator writing them, ever. The report printed
-    /// "0 statepoint parser fallback(s)" as reassurance and a test asserted
-    /// that zero, above a comment saying the structural zero "is the point".
-    ///
-    /// **Round two, which this test originally missed.** `statepoints`,
-    /// `relocations`, `max_live_roots` and the skip counters *did* have
-    /// mutators — and #7348 deleted their only production callers along with
-    /// the explicit bridge. The methods survived, so the invariant below still
-    /// passed: the test called them itself. Meanwhile every real compile
-    /// printed `0 statepoints emitted` while its binary carried thousands.
-    ///
-    /// The lesson is that "has a writer" is weaker than "is written". The
-    /// structural fix is not a bigger assertion here — it is that the numbers
-    /// now come from exactly one place (`note_gc_map`, fed by the compact-map
-    /// rewrite) and that their absence renders as an explicit UNAVAILABLE
-    /// notice rather than a zero. See `absent_map_counts_say_so_instead_of_zero`.
+    /// "Has a writer" is weaker than "is written": a method that only this test calls passes
+    /// the invariant while no real compile writes it. The numbers come from exactly one
+    /// place (`note_gc_map`, fed by the compact-map rewrite) and their absence renders as an
+    /// explicit UNAVAILABLE notice rather than a zero. See
+    /// `absent_map_counts_say_so_instead_of_zero`.
     #[test]
     fn every_rendered_counter_has_a_writer() {
         let json = render_json_with(

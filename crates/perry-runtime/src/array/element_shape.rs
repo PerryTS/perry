@@ -202,13 +202,10 @@ per_test_global! {
 
 /// A shared serialization guard for the element-shape test files.
 ///
-/// **Since #7946 this is belt-and-braces, not the defence.** The counters above
-/// are `per_test_global!` and `ELEMENT_SHAPES` was already thread-local, so a
-/// concurrent test cannot reach this test's state at all — which is the point,
-/// because the lock never covered the mutators that actually broke these tests
-/// (a prototype write anywhere in the crate). It is kept only so a case that
-/// spans several mutations still reads as ordered, and it is deliberately
-/// poison-tolerant (#7492): a panicking test must not cascade into every other
+/// This is belt-and-braces, not the defence: the counters above are `per_test_global!` and
+/// `ELEMENT_SHAPES` is thread-local, so a concurrent test cannot reach this test's state at
+/// all. It is kept only so a case that spans several mutations still reads as ordered, and it
+/// is deliberately poison-tolerant (#7492): a panicking test must not cascade into every other
 /// one.
 #[cfg(test)]
 pub(crate) static ELEMENT_SHAPE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

@@ -298,9 +298,8 @@ impl PerryLayoutImageV1 {
     }
 }
 
-/// One static literal seed of the program (WRT step 2): the facts
-/// `js_layout_seed_plain` used to take, plus the seed's canonical key list
-/// as image data. When every key is an image atom, `keys` names the atoms
+/// One static literal seed of the program (WRT step 2): the seed's facts plus
+/// its canonical key list as image data. When every key is an image atom, `keys` names the atoms
 /// (`PerryLayoutKey` records of the runtime, `key_count` of them) and `list`
 /// is the user address of a canonical key list cell in `perry_realm` holding
 /// their strings; the runtime links that cell into the agent's key-list trie

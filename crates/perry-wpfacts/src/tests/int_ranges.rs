@@ -489,6 +489,6 @@ fn a_binding_assigned_a_product_past_2_60_is_unbounded() {
     // A `let` multiplied by itself is its own operand: the binding holds
     // 46340 and 2147395600, so the rule also covers 2147395600 squared and
     // the interval has no bound (the statement running once is not a fact
-    // of a binding). The empty interval used to end that growth.
+    // of a binding).
     assert!(unbounded(&r, "j"), "j: {:?}", r["j"]);
 }

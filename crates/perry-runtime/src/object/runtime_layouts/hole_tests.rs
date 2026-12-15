@@ -105,7 +105,7 @@ runtime_layout!(
 )]
 static mut CLASS_HOLEY: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
-    shape_id: 0,
+    shape_id: std::sync::atomic::AtomicU32::new(0),
     gc_plan: 0,
     family: 0x41574203,
     variant: 0,
@@ -162,7 +162,7 @@ runtime_layout!(
 )]
 static mut LITERAL_FAMILY: PerryLayoutDesc = PerryLayoutDesc {
     image_keys: std::ptr::null_mut(),
-    shape_id: 0,
+    shape_id: std::sync::atomic::AtomicU32::new(0),
     gc_plan: 0,
     family: 0x7f000016,
     variant: 0,
@@ -907,7 +907,7 @@ mod first_birth {
     )]
     static mut LITERAL: PerryLayoutDesc = PerryLayoutDesc {
         image_keys: std::ptr::null_mut(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         family: 0x7f000015,
         variant: 0,
@@ -935,10 +935,7 @@ mod first_birth {
         let desc = std::ptr::addr_of!(LITERAL);
         unsafe {
             assert_eq!(
-                std::sync::atomic::AtomicU32::from_ptr(
-                    std::ptr::addr_of!((*desc).shape_id).cast_mut(),
-                )
-                .load(std::sync::atomic::Ordering::Acquire),
+                (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
                 0,
                 "ordinary startup must not publish an unused literal identity"
             );
@@ -953,7 +950,7 @@ mod first_birth {
             assert_eq!(crate::object::layout_desc::load_layout_id(desc), id);
             assert_ne!(
                 id,
-                (*desc).shape_id,
+                (*desc).shape_id.load(std::sync::atomic::Ordering::Acquire),
                 "DPA row and ShapeId identity stay separate"
             );
             obj.with_mut_ptr(|p: *mut ObjectHeader| {
@@ -1161,6 +1158,58 @@ fn a_literal_family_object_is_its_proven_class_by_the_layout_word() {
     assert!(
         !crate::object::layout_desc::word_is_class_family_layout(other, CLASS),
         "an ordinary classless layout is not the class's family"
+    );
+}
+
+/// An out-of-order fill moves a literal family object off the family word
+/// to its fill-last sibling (`shapes::fill_last`): the object is still the
+/// proven class, told by the fill-last edges from the family word.
+#[test]
+fn a_literal_family_object_on_its_fill_last_sibling_is_its_proven_class() {
+    const CLASS: u32 = 60_302;
+    crate::gc::initialize_runtime_fixture();
+    let _lock = crate::gc::global_side_table_test_lock();
+    let scope = crate::gc::RuntimeHandleScope::new();
+    unsafe {
+        crate::object::class_registry::declarations::js_register_class_declaration(
+            CLASS,
+            &LITERAL_FAMILY_DECLARATION,
+        )
+    };
+    let literal = scope.root_raw_mut_ptr(unsafe {
+        crate::object::layout_desc::perry_alloc_literal_layout(std::ptr::addr_of!(LITERAL_FAMILY))
+    });
+    let ordinary = scope.root_raw_mut_ptr(unsafe {
+        crate::object::layout_desc::perry_alloc_layout(std::ptr::addr_of!(LITERAL_OPTIONAL))
+    });
+    let (own, word) = literal.with_mut_ptr(|obj: *mut ObjectHeader| unsafe {
+        let own = (*obj).parent_class_id;
+        // Fills out of the key order: d past the holes a..c, then b with d present.
+        js_object_set_field_by_name(obj, H_D.string, 4.0);
+        js_object_set_field_by_name(obj, H_B.string, 2.0);
+        assert_eq!(get(obj, &H_B), 2.0f64.to_bits());
+        (own, (*obj).parent_class_id)
+    });
+    assert_ne!(word, own, "the out-of-order fill steps to the sibling");
+    assert!(!crate::object::layout_desc::word_is_class_family_layout(
+        word, CLASS
+    ));
+    assert!(crate::object::layout_desc::word_is_class_family_sibling(
+        word, CLASS
+    ));
+    assert!(
+        !crate::object::layout_desc::word_is_class_family_sibling(word, CLASS + 1),
+        "a class without that declaration"
+    );
+    assert!(
+        !crate::object::layout_desc::word_is_class_family_sibling(own, CLASS),
+        "the family word itself is the layout check's"
+    );
+    let other =
+        ordinary.with_const_ptr(|obj: *const ObjectHeader| unsafe { (*obj).parent_class_id });
+    assert!(
+        !crate::object::layout_desc::word_is_class_family_sibling(other, CLASS),
+        "an ordinary layout of the same geometry is no step of the family"
     );
 }
 

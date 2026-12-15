@@ -736,10 +736,9 @@ fn trace_one_worklist_header<const DIAGNOSTICS: bool, const REMEMBER: bool>(
         // liveness to its target instead of tracing as zero-children. The
         // deforestation pass manufactures exactly such a stale pointer as
         // the ONLY reference (direct-call `var b = build(n)`), and without
-        // this hop the live post-growth array was swept: length 0 / NaN
-        // reads past 32 MiB. Mirrors the (previously dead-code) trace_array
-        // path, plus MARKING the target — worklist membership alone does
-        // not protect it from the sweep.
+        // this hop the live post-growth array would be swept: length 0 / NaN
+        // reads past 32 MiB. Mirrors the trace_array path, plus MARKING the target — worklist
+        // membership alone does not protect it from the sweep.
         if (*header).gc_flags & GC_FLAG_FORWARDED != 0 {
             let new_user = forwarding_address(header) as usize;
             if new_user >= 0x1000 && valid_ptrs.contains(&new_user) {

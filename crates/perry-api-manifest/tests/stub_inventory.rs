@@ -2,9 +2,8 @@
 //!
 //! The manifest's `ApiEntry.stub` flag is the single source of truth for
 //! "this API is registered and callable, but no-op / fake / silently
-//! wrong / partial". Before #4918 the flag existed but was never set, so
-//! every doc surface (`.d.ts`, `reference.md`, `--print-api-manifest`)
-//! presented stubs as fully supported.
+//! wrong / partial". Every doc surface (`.d.ts`, `reference.md`,
+//! `--print-api-manifest`) reads it.
 //!
 //! These tests pin the exact stub inventory so a new lie cannot ship
 //! silently: adding or removing a `.stub()`/`.stub_note()` annotation
@@ -60,21 +59,20 @@ fn stub_inventory_matches_known_clusters() {
     // means an API silently changed honesty state.
     let expected: &[(&str, usize)] = &[
         // #4911 (dns/dns/promises resolution + dgram UDP) intentionally absent:
-        // real `getaddrinfo`/DNS/UDP I/O landed; the in-process loopback mode is
-        // now opt-in behind `PERRY_DETERMINISTIC_NET=1`, not a silent stub.
+        // `getaddrinfo`/DNS/UDP I/O is real; the in-process loopback mode is
+        // opt-in behind `PERRY_DETERMINISTIC_NET=1`, not a silent stub.
         // #4912 (child_process.spawn) intentionally absent: spawn is real
-        // since #1780 (Expr::ChildProcessSpawn codegen). The audit's
-        // "returns null" premise was stale; only exec() timing remains.
+        // (Expr::ChildProcessSpawn codegen).
         // #4914 (cluster port sharing) intentionally absent: workers share a
         // listening port via SO_REUSEPORT binds + a fork-IPC 'listening'
         // round-trip; SCHED_RR fd-passing + shared ephemeral `listen(0)`
         // port are tracked in #4962 and are policy fidelity, not lies.
         // #4915 (BYOB readers + ByteLengthQueuingStrategy) intentionally
         // absent: read(view), controller.byobRequest respond/
-        // respondWithNewView, and real byteLength desiredSize accounting
-        // landed (perry-stdlib/src/streams/byob.rs).
+        // respondWithNewView, and byteLength desiredSize accounting are real
+        // (perry-stdlib/src/streams/byob.rs).
         // #4916 (v8 get/writeHeapSnapshot) heap snapshots intentionally
-        // absent: real object graph from the GC heap walk landed
+        // absent: they emit the object graph of the GC heap walk
         // (perry-runtime/src/gc/heap_snapshot.rs). The remaining #4916
         // entries are documented approximations/fakes from the same
         // diagnostics audit: v8 heap-stats provenance(3) +
@@ -147,9 +145,8 @@ fn keystone_apis_are_flagged() {
     }
 
     // The inverse: APIs implemented for real must NOT stay flagged.
-    // v8 heap snapshots emit a real GC-walk object graph since #4916.
-    // backOff honors its options, and worker ref/unref drive the
-    // event-loop refcount since #4917.
+    // v8 heap snapshots emit a real GC-walk object graph, backOff honors its
+    // options, and worker ref/unref drive the event-loop refcount.
     let must_not_be_stub: &[(&str, &str)] = &[
         ("v8", "getHeapSnapshot"),
         ("v8", "writeHeapSnapshot"),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Qualify wasm32-wasip1 programs under the reference host (Unix only).
 
-Every fixture in cases/ is compiled with `--target wasip1`, must import nothing
+Every fixture in cases/ is compiled with `--target wasi --wasi-preview 1`, must import nothing
 but `wasi_snapshot_preview1` (a case built with `PERRY_WASM_NET=1` may also
 import `perry_net`, and must; one built with `PERRY_WASM_DISCARD=1` may also
 import `perry_host.discard_pages`, and must), and runs under the host in this directory with a
@@ -436,7 +436,7 @@ def compile_case(perry: Path, source: Path, wasm: Path, log: Path, net: bool,
     if discard:
         env["PERRY_WASM_DISCARD"] = "1"
     done = subprocess.run(
-        [str(perry), "compile", str(source), "--target", "wasip1", "-o", str(wasm)],
+        [str(perry), "compile", str(source), "--target", "wasi", "--wasi-preview", "1", "-o", str(wasm)],
         env=env, capture_output=True, timeout=600)
     log.write_bytes(done.stdout + done.stderr)
     if done.returncode or not wasm.is_file():

@@ -93,14 +93,9 @@ pub(crate) fn computed_field_key_initializers_with_order(
 /// interleaving without matching by name (a computed-key field's `name` is
 /// only a synthetic placeholder, see `ClassField::key_expr`).
 ///
-/// Callers (module-level class decls, function-nested class decls, and
-/// `var C = class { ... }`) previously emitted ALL static-field-init
-/// statements before ANY static-block-call statement, so `static x = 1;
-/// static { blockRan = true }; static y = 2;` ran block after both fields
-/// instead of between them — test262
-/// language/statements/class/static-init-sequence.js and
-/// static-init-abrupt.js (a throw inside an earlier block must also skip
-/// this now-later-positioned field).
+/// test262 language/statements/class/static-init-sequence.js and
+/// static-init-abrupt.js cover this (a throw inside an earlier block must also skip
+/// the later-positioned field).
 pub(crate) fn build_interleaved_static_init_stmts(
     class_body: &[ast::ClassMember],
     class_name: &str,

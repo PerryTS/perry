@@ -158,7 +158,7 @@ pub(super) fn apply_pkg_and_toml_config(
 
     // #2309: tree-shaking opt-in via env var (checked unconditionally, even
     // with no host package.json). `perry.experiments.treeShake: true` in the
-    // package.json is OR'd in below. Default off ⇒ byte-identical to pre-#2309.
+    // package.json is OR'd in below. Default off.
     if let Ok(v) = std::env::var("PERRY_TREE_SHAKE") {
         let v = v.trim().to_ascii_lowercase();
         if !matches!(v.as_str(), "" | "0" | "off" | "false" | "no") {

@@ -410,6 +410,44 @@ fn encoding_tag(name: &str) -> i32 {
     }
 }
 
+/// How many leading bytes decode to `units` characters, a partial character or
+/// group counting whole; more than there are when the bytes fall short.
+pub(crate) fn bytes_of_text(bytes: &[u8], encoding: &str, units: usize) -> usize {
+    match encoding_tag(encoding) {
+        0 => {
+            let (mut at, mut seen) = (0, 0);
+            for chunk in bytes.utf8_chunks() {
+                for c in chunk.valid().chars() {
+                    if seen >= units {
+                        return at;
+                    }
+                    at += c.len_utf8();
+                    seen += c.len_utf16();
+                }
+                if seen >= units {
+                    return at;
+                }
+                let invalid = chunk.invalid();
+                let unfinished = at + invalid.len() == bytes.len()
+                    && std::str::from_utf8(invalid).is_err_and(|e| e.error_len().is_none());
+                if !invalid.is_empty() && !unfinished {
+                    at += invalid.len();
+                    seen += 1;
+                }
+            }
+            if seen >= units {
+                at
+            } else {
+                bytes.len() + 1
+            }
+        }
+        1 => units.div_ceil(2),
+        2 | 3 => units.div_ceil(4).saturating_mul(3),
+        6 => units.saturating_mul(2),
+        _ => units,
+    }
+}
+
 /// [`perry_ffi::take_decodable`] by encoding name.
 pub(crate) fn take_decodable<'a>(
     pending: &mut Vec<u8>,

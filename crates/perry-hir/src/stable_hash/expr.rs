@@ -98,7 +98,7 @@ impl SH for Expr {
             // #5253: `byte_offset` is diagnostic-only — excluded from the hash
             // for the same reason as `Call.byte_offset` (see #5247 above).
             Expr::New { class_name, args, type_args, .. } => { tag(h, 42); class_name.hash(h); args.hash(h); type_args.hash(h); }
-            Expr::NewDynamic { callee, args, callee_text, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
+            Expr::NewDynamic { callee, args, callee_text, cjs_class_ref, .. } => { tag(h, 43); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); cjs_class_ref.hash(h); }
             Expr::NewDynamicSpread { callee, args, callee_text, .. } => { tag(h, 12507); callee.as_ref().hash(h); args.hash(h); callee_text.hash(h); }
             Expr::PrivateLexicalBrand(value) => { tag(h, 12403); value.hash(h); }
             Expr::PrivateLexicalBrandPush(value) => { tag(h, 12404); value.hash(h); }

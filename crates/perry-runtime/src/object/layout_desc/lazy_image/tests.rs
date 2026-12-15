@@ -35,7 +35,7 @@ const fn row(index: u32, kind: ShapeObjectKind, proto: *const PerryProtoFamily) 
         class_id: 0,
         parent_class_id: 0,
         methods: std::ptr::null(),
-        shape_id: 0,
+        shape_id: std::sync::atomic::AtomicU32::new(0),
         gc_plan: 0,
         image_keys: std::ptr::null_mut(),
         gc_header_word: crate::object::layout_desc::layout_gc_header_word(0),

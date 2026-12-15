@@ -2,7 +2,7 @@
 //! lowering a member read / write / `in` check got, per function.
 //!
 //! These have to be verdict tests rather than output tests. `js_proxy_get` on a
-//! non-proxy answers `undefined` instead of throwing, so the pre-#7775 bug was
+//! non-proxy answers `undefined` instead of throwing, so a mis-keyed lookup is
 //! silent: a program could keep printing plausible numbers while every read
 //! through a mis-keyed receiver returned nothing. Byte-comparing output against
 //! node covers the behaviour (`tests/parity/language/object/test_gap_proxy_local_name_collision_7775.ts`);

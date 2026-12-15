@@ -34,6 +34,7 @@ pub(in crate::emit) fn typed_array_new(kind: u8, arg: Option<&Expr>) -> Option<E
         property: name.to_string(),
     };
     Some(Expr::NewDynamic {
+        cjs_class_ref: None,
         callee: Box::new(callee),
         args: arg.into_iter().cloned().collect(),
         byte_offset: 0,

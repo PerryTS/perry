@@ -1,0 +1,20 @@
+[package]
+name = "perry-math"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Math.* as Node computes it (V8 fdlibm, glibc pow) and the C math names for native Linux executables"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[features]
+# Define the C library's math names (sin, log, pow, ...): perry-runtime only,
+# so native glibc executables need no libm.so.
+c-abi = []
+
+[dependencies]
+libm = "0.2.16"

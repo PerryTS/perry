@@ -61,10 +61,6 @@ impl Span {
         (self.a.0 as usize..=self.a.1 as usize)
             .flat_map(move |x| (b0..=b1).map(move |y| (x.min(y), x.max(y))))
     }
-    /// The number of pairs.
-    pub(crate) fn pairs(&self) -> u64 {
-        (self.a.1 - self.a.0 + 1) as u64 * (self.b.1 - self.b.0 + 1) as u64
-    }
 }
 
 /// Positions `p` of `s` where a member starting at `p` with at least `l`

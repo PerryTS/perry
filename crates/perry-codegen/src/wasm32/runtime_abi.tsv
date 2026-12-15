@@ -2531,7 +2531,7 @@ js_node_http_im_pause_self	i64	i64
 js_node_http_im_raw_body	f64	i64
 js_node_http_im_raw_headers_json	ptr	i64
 js_node_http_im_raw_trailers_json	ptr	i64
-js_node_http_im_read	f64	i64
+js_node_http_im_read	f64	i64,f64
 js_node_http_im_readable	i32s	i64
 js_node_http_im_remote_address	ptr	i64
 js_node_http_im_remote_port	f64	i64
@@ -3868,6 +3868,7 @@ js_segments_view_next	f64	f64
 js_segments_view_open	f64	f64,f64
 js_segments_view_regexp_test	f64	f64,f64
 js_segments_view_segment	f64	f64
+js_server_install_async_dispose	void	f64,bool
 js_set_add	ptr	ptr,f64
 js_set_add_bool	ptr	ptr,i32s
 js_set_add_f32	ptr	ptr,f32

@@ -525,11 +525,8 @@ pub fn run(args: CheckArgs, format: OutputFormat, use_color: bool, verbose: u8) 
 
             let errors = all_diagnostics.error_count();
             let warnings = all_diagnostics.warning_count();
-            // Named "compilation_guaranteed" historically, but the check
-            // does not run codegen — only parse, HIR lowering, and
-            // dependency checks. Kept under the same key for JSON
-            // backcompat, though a more accurate name would be
-            // `frontend_checks_passed`.
+            // Key `compilation_guaranteed`: the check runs only parse, HIR lowering, and
+            // dependency checks, not codegen. The name is part of the JSON output contract.
             let compilation_guaranteed =
                 args.check_deps && errors == 0 && (warnings == 0 || !args.strict);
 
@@ -637,8 +634,7 @@ fn extract_requires_from_stmt(
     _file_path: &PathBuf,
     _dep_resolver: &mut DependencyResolver,
 ) {
-    // For now, we focus on ES module imports
-    // require() support can be added later if needed
+    // Only ES module imports are checked; require() calls are not.
 }
 
 /// Returns true when the requested compile target stubs out
@@ -766,9 +762,8 @@ mod tests {
         assert!(!is_checkable_ts_file(Path::new("src/no_extension")));
     }
 
-    /// `perry check src/main.mts` must check exactly that file — a file
-    /// input previously fell back to walking its parent directory because
-    /// `run` handed `collect_ts_files` the project root instead of the file.
+    /// `perry check src/main.mts` must check exactly that file; a file input must not
+    /// fall back to walking its parent directory.
     #[test]
     fn file_input_collects_only_that_file() {
         let dir = tempfile::tempdir().expect("tempdir");

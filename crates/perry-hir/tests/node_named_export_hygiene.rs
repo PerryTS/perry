@@ -237,14 +237,11 @@ fn bundled_package_named_reexports_lower_to_synthetic_native_imports() {
 /// Node builtin) whose manifest rows cover `hash`/`compare`, the sync forms
 /// and `genSalt`/`genSaltSync` — real `bcrypt` also exports `getRounds`,
 /// which is not in the manifest at all, so
-/// `module_has_public_named_export("bcrypt", "getRounds")` is `false`. Before
-/// this fix, `is_native_module` gated straight into that existence check for
-/// every native module (not just node-core ones), so this exact re-export
-/// hit `lower_bail!` and failed to compile even though `bcrypt.getRounds` is
-/// a real export. Scoping the existence check to `is_node_core_module` — this
-/// PR's only remaining delta from what `origin/main`'s independent #11044
-/// fix (b8c2457e4) already landed — skips that check for `bcrypt` and falls
-/// through to the same permissive synthetic-import treatment `hash` gets.
+/// `module_has_public_named_export("bcrypt", "getRounds")` is `false`. The existence
+/// check is scoped to `is_node_core_module`: gating every native module through it
+/// would make this re-export hit `lower_bail!` and fail to compile even though
+/// `bcrypt.getRounds` is a real export. For `bcrypt` the check is skipped and the
+/// re-export gets the same permissive synthetic-import treatment `hash` gets.
 #[test]
 fn native_npm_package_export_missing_from_manifest_reexports_lower_to_synthetic_import() {
     let module = lower_result(r#"export { getRounds } from "bcrypt";"#).expect(

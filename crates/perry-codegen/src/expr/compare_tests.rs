@@ -311,8 +311,8 @@ fn a_reassigned_symbol_constructor_local_keeps_js_eq() {
 /// `makeLeft() === makeRight()` has to keep the first call result alive while
 /// the second call runs. Object literals give the IR test the same two
 /// allocating, pointer-valued temporaries without depending on call lowering:
-/// before #7979, `js_eq`'s left operand traces back to the FIRST allocation;
-/// after the fix it traces back to a root re-read below the second one.
+/// the left operand of `js_eq` must trace back to a root re-read below the second one, not
+/// to the FIRST allocation (#7979).
 ///
 /// Follow the full pure-op chain instead of checking the `bitcast` handed to
 /// `js_eq`: that bitcast is emitted below both allocations even when its input

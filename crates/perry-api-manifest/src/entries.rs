@@ -189,9 +189,7 @@ pub const NODE_SUBMODULES: &[&str] = &[
 /// Internal manifest keys used by dispatch/property gates but not importable
 /// module specifiers. `fetch` covers the built-in Web Fetch API's value-typed
 /// dispatch tag (`Response`/`Headers`/`Request`/`Blob`/`FormData` + the bare
-/// global `fetch()` call) — real fetch/HTTP-client I/O, distinct from the
-/// removed bare-name `"fetch"` alias for the `node-fetch` npm package that
-/// used to double as its NATIVE_MODULES entry (see well_known_bindings.toml).
+/// global `fetch()` call) — real fetch/HTTP-client I/O, distinct from the npm `node-fetch` package.
 #[cfg(test)]
 pub(crate) const INTERNAL_MODULE_KEYS: &[&str] = &["inspector.Network", "punycode.ucs2", "fetch"];
 
@@ -477,7 +475,7 @@ const ZLIB_STREAM_OPTS: &[ParamSpec] = &[ParamSpec::Named {
     optional: true,
 }];
 /// `zlib.gzip(buffer[, options], callback)` and the other callback-form
-/// one-shot codecs: the dispatch table takes three slots since #10309.
+/// one-shot codecs: the dispatch table takes three slots.
 /// `callback` is optional here only so the emitted `.d.ts` stays valid
 /// TypeScript (a required parameter may not follow an optional one); both
 /// `gzip(buf, cb)` and `gzip(buf, opts, cb)` type-check against it.

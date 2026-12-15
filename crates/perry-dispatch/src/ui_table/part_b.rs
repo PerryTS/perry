@@ -874,13 +874,6 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
         args: &[ArgKind::Widget, ArgKind::Str],
         ret: ReturnKind::Void,
     },
-    // ---- (#391: removed the 1-arg `scrollviewSetOffset(scrollView, y)`
-    // legacy alias here — the 2-arg `(x, y)` form is now declared
-    // alongside `scrollviewGetOffset` / `scrollviewScrollTo` above and
-    // matches the type stub. Old code calling
-    // `scrollviewSetOffset(sv, y)` will need to migrate to
-    // `scrollviewSetOffset(sv, 0, y)` or
-    // `scrollviewScrollTo(sv, 0, y)`.) ----
     // ---- Table (issue #192) ----
     // NSTableView-backed scrollable table. Real implementation lives in
     // `perry-ui-macos`; iOS / Android / GTK4 / Windows / tvOS / visionOS /
@@ -1044,7 +1037,7 @@ pub(crate) const PERRY_UI_TABLE_PART_B: &[MethodRow] = &[
         args: &[ArgKind::F64, ArgKind::F64],
         ret: ReturnKind::Widget,
     },
-    // Canonical name since #5519 — platform-neutral now that the handle is an
+    // Canonical, platform-neutral name: the handle is an
     // NSView*/UIView*/GtkWidget*/ANativeWindow*, not only an HWND.
     MethodRow {
         method: "bloomViewGetNativeHandle",

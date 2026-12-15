@@ -94,11 +94,9 @@ fn field_with_init(name: &str, init: Expr) -> ClassField {
     }
 }
 
-// `h = async () => await 1` as an INSTANCE field: before #5854's collect
-// extension the scan skipped `class.fields`, so this closure's FuncId never
-// entered `async_step_closures`, the rewrite pass (which filters on that
-// set) skipped it, and it stayed a raw block-waiting async fn. It must now
-// be BOTH collected and CPS-rewritten to a generator.
+// `h = async () => await 1` as an INSTANCE field: the collect scan covers `class.fields`
+// (#5854), so this closure's FuncId enters `async_step_closures`. It must be BOTH
+// collected and CPS-rewritten to a generator.
 #[test]
 fn async_closure_in_instance_field_is_collected_and_rewritten() {
     let mut module = Module::new("test");
@@ -130,7 +128,7 @@ fn async_closure_in_instance_field_is_collected_and_rewritten() {
 }
 
 // Companion: a STATIC field initializer is a separate container the collect
-// scan also skipped pre-#5854.
+// scan must also cover (#5854).
 #[test]
 fn async_closure_in_static_field_is_collected() {
     let mut module = Module::new("test");

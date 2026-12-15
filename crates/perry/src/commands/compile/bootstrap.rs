@@ -1,21 +1,18 @@
 //! Per-phase sub-routines extracted from `run_with_parse_cache`.
 //!
-//! Each helper is a pure refactor — a linear block lifted verbatim from the
-//! orchestrator with the signature pared down to only the references the
-//! original inline form already touched. The orchestrator stays the single
-//! owner of mutable state; these wrappers just keep phase boundaries
-//! visible in the file outline and let the orchestrator stay short.
+//! Each helper is a linear block that takes only the references it touches. The
+//! orchestrator stays the single owner of mutable state; these wrappers keep phase
+//! boundaries visible in the file outline and keep the orchestrator short.
 //!
 //! Group A — pre-collect bootstrap (`maybe_init_type_checker`,
 //! `bundle_extensions_into_ctx`, `rerun_collect_with_class_field_types`,
-//! `apply_geisterhand_args`). Issue #1105 (PR 1) was the original split.
+//! `apply_geisterhand_args`).
 //!
 //! Group B — post-collect preflight (`enforce_js_runtime_gate`,
 //! `recompute_common_project_root`, `enforce_capability_policy`,
 //! `enforce_egress_policy`, `enforce_lockdown_policy`,
 //! `validate_min_windows_version`). All run after `collect_modules` and
-//! before the platform-specific early-return targets; together they used to
-//! occupy ~350 lines of `run_with_parse_cache`.
+//! before the platform-specific early-return targets.
 //!
 //! Group C — native-instance fixups + HarmonyOS harvest + i18n apply +
 //! print_hir (`run_native_instance_fixups`, `harvest_harmonyos_index_ets`,
@@ -410,11 +407,10 @@ pub(super) fn apply_geisterhand_args(args: &CompileArgs, ctx: &mut CompilationCo
 // ============================================================================
 
 /// Refuse any build that reaches a JavaScript module the resolver can
-/// only evaluate through a runtime JS engine. Perry no longer ships a
-/// runtime JS runtime (`perry-jsruntime`, V8 via `deno_core`, was
-/// removed) — these binaries are V8-free and compile TypeScript
-/// ahead-of-time only. The check fires after dep collection so the
-/// diagnostic can name every file that introduced the dependency.
+/// only evaluate through a runtime JS engine. Perry ships no runtime JS engine:
+/// these binaries are V8-free and compile TypeScript ahead-of-time only. The
+/// check fires after dep collection so the diagnostic can name every file that introduced the
+/// dependency.
 pub(super) fn enforce_js_runtime_gate(ctx: &CompilationContext) -> Result<()> {
     let importers = &ctx.js_runtime_importers;
     if importers.is_empty() {
@@ -1157,10 +1153,7 @@ pub(super) fn run_post_collect_preflight(
 // Group C: native-instance fixups + HarmonyOS harvest + i18n + print_hir
 // ============================================================================
 
-/// Fix local native instances (parallel, per-module). Earlier revisions
-/// also ran a `transform_js_imports` pass here, gated on
-/// `needs_js_runtime`; that step went away when runtime JS (V8) support
-/// was removed, leaving only the native-instance fixup.
+/// Fix local native instances (parallel, per-module).
 pub(super) fn run_native_instance_fixups(ctx: &mut CompilationContext) {
     use rayon::prelude::*;
     ctx.native_modules

@@ -370,11 +370,10 @@ pub fn closure_props_offset_bytes(_target_triple: &str) -> u64 {
 ///   `slot < max(live_inline_slot_count, INLINE_SLOT_FLOOR)`. A codegen value
 ///   LARGER than the runtime's would under-allocate for those admitted slots.
 ///
-/// So codegen must be exactly equal, not conservatively either way. (Emitted IR
-/// no longer materializes this bound itself: #8067 moved the PIC hit path onto
-/// an exact ShapeId match, and `expr/property_get/tests.rs`'s
-/// `cached_slot_bound_comes_from_the_shape_descriptor_match` asserts it stays
-/// off. #8113 then deleted the `field_count` word it used to reload.)
+/// So codegen must be exactly equal, not conservatively either way. Emitted IR does not
+/// materialize this bound itself: the PIC hit path is an exact ShapeId match, and
+/// `expr/property_get/tests.rs`'s `cached_slot_bound_comes_from_the_shape_descriptor_match`
+/// asserts it stays off.
 pub const INLINE_SLOT_FLOOR: u64 = 2;
 
 /// `INLINE_SLOT_FLOOR` as the string literal the IR emitters splice in.

@@ -188,8 +188,7 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         method: "setTimeout",
         class_filter: Some("ClientRequest"),
         // #4909: the callback arg registers as a `'timeout'` listener and a
-        // real timer is armed (previously the delay was only stored, so
-        // `req.setTimeout(n, cb)` on a never-responding server hung forever).
+        // real timer is armed.
         runtime: "js_http_set_timeout_full",
         args: &[NA_F64, NA_JSV],
         ret: NR_HANDLE_ID,
@@ -397,9 +396,7 @@ pub(super) const HTTP_CLIENT_ROWS: &[NativeModSig] = &[
         args: &[NA_F64],
         ret: NR_STR,
     },
-    // #2154: real `destroy()` flips the `destroyed` flag (no-op
-    // pre-#2154 — the agent had nothing to destroy because it owned no
-    // sockets). Still chainable: returns the receiver handle.
+    // #2154: `destroy()` flips the `destroyed` flag. Chainable: returns the receiver handle.
     NativeModSig {
         module: "http",
         has_receiver: true,

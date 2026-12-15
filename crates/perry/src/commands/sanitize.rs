@@ -331,8 +331,7 @@ mod tests {
     #[test]
     fn ld64_response_file_directive_classes() {
         // ld64-specific quirks that #467 surfaced and #500 generalises.
-        // Each entry is a string that historically caused ld64 to do
-        // something unexpected.
+        // Each entry is a string that makes ld64 to do something unexpected.
         for evil in ["@/etc/passwd", "@-foo", "@@@", "@", "@-Wl,foo", "@\nfoo"] {
             let out = sanitize_for_linker_argv(evil);
             assert!(

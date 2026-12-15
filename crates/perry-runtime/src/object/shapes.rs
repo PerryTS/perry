@@ -85,7 +85,7 @@ mod shapes_fill_last;
 pub(super) mod shapes_last_key_rollback;
 #[path = "shapes_runtime_base.rs"]
 mod shapes_runtime_base;
-pub(crate) use shapes_fill_last::fill_last;
+pub(crate) use shapes_fill_last::{fill_last, fill_last_reaches};
 pub(crate) use shapes_last_key_rollback::{
     note_last_key_parent, publish_object_shape_last_key_rollback,
 };
@@ -128,9 +128,13 @@ pub(crate) use shapes_prototype::{
     identity_prototype_word, identity_word_slot, identity_word_slot_in, note_full_trace_begin,
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
-pub(crate) use shapes_seed_records::{birth_seed_records, birth_unbanded_row};
+pub(crate) use shapes_seed_records::{
+    birth_seed_records, birth_unbanded_row, copied_records_verified,
+};
 #[cfg(test)]
-pub(crate) use shapes_seed_records::{born_constfn_record_differs, born_seed_record_differs};
+pub(crate) use shapes_seed_records::{
+    born_constfn_record_differs, born_seed_record_differs, seed_record_mint_differs,
+};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{with_seed_record_sabotage, SeedRecordSabotage};
 #[path = "shapes_store_kind.rs"]
@@ -7259,6 +7263,38 @@ pub(crate) unsafe fn published_static_request(
         "static layout request {word:#x} republished with other facts"
     );
     Some(word)
+}
+
+/// STATICKEYS (read by a debug assertion only): the record a reused static word names holds the
+/// keys the request publishes, in order. Its keys array is the canonical list
+/// (the address is the content identity); a request's list may be a class's
+/// own array of the same content, so keys equal by value count too.
+///
+/// # Safety
+/// `keys` is a live keys array of at least `count` entries.
+pub(crate) unsafe fn published_word_keys_match(
+    word: u32,
+    keys: *const ArrayHeader,
+    count: u32,
+) -> bool {
+    let Some(record) =
+        ShapeSlab::agent_record_for_word_present(crate::codegen_abi::LayoutWord(word))
+    else {
+        return false;
+    };
+    let published = (*record).keys as usize as *const ArrayHeader;
+    if published == keys {
+        return true;
+    }
+    if published.is_null() || keys.is_null() {
+        return count == 0;
+    }
+    let a = crate::array::array_elements_ptr(published) as *const f64;
+    let b = crate::array::array_elements_ptr(keys) as *const f64;
+    (0..count as usize).all(|i| {
+        let (x, y) = (*a.add(i), *b.add(i));
+        x.to_bits() == y.to_bits() || crate::string::js_string_equals_value(x, y) != 0
+    })
 }
 
 fn identity_of_published_word(word: LayoutWord) -> u32 {

@@ -147,7 +147,9 @@ pub struct CompileArgs {
     /// Target platform: ios-simulator, ios, visionos-simulator, visionos,
     /// android, android-x86_64, ios-widget, ios-widget-simulator, watchos-widget,
     /// watchos-widget-simulator, android-widget, wearos-tile, web, web-legacy
-    /// (`web-runtime` and `wasm` still mean `web`), windows, windows-x86_64, windows-aarch64, linux (default: native host).
+    /// (`web-runtime` and `wasm` still mean `web`), wasi (WASI 0.2; with
+    /// `--wasi-preview 1` a preview 1 module; `wasip1` is a deprecated spelling
+    /// of that), windows, windows-x86_64, windows-aarch64, linux (default: native host).
     /// See docs/src/cli/flags.md
     /// for the full target table.
     #[arg(long)]
@@ -312,6 +314,11 @@ pub struct CompileArgs {
     #[arg(long)]
     pub minify: bool,
 
+    /// The WASI preview `--target wasi` builds: `2` (default) is a WASI 0.2
+    /// component, `1` a preview 1 core module.
+    #[arg(long, value_name = "1|2", value_parser = ["1", "2"])]
+    pub wasi_preview: Option<String>,
+
     /// Also write a Brotli copy (`<file>.br`, quality 11) of each file of a
     /// `--target web` page, for a host that serves precompressed files.
     /// Slow: seconds to tens of seconds per build.
@@ -335,7 +342,7 @@ pub struct CompileArgs {
     pub geisterhand_port: Option<u16>,
 
     /// Backward-compat alias — auto-optimization is on by default and
-    /// already does what this flag used to do (and more). Setting it has
+    /// already does everything this flag would (and more). Setting it has
     /// no effect on the resulting binary; kept so existing scripts don't
     /// break.
     #[arg(long, hide = true)]
@@ -562,10 +569,10 @@ pub struct CompileArgs {
 
     /// #5245 — strict-unimplemented mode. Fail the build at compile time if any
     /// recognized-but-unimplemented node/stdlib API is referenced (the
-    /// historical `#463` behavior). By default such a reference is instead
+    /// `#463` behavior). By default such a reference is instead
     /// compiled to a value that throws a descriptive `Error` only if reached
     /// (so a `try/catch`-guarded probe — e.g. `safer-buffer`'s
-    /// `process.binding('buffer')` — no longer blocks the build), and is listed
+    /// `process.binding('buffer')` — does not block the build), and is listed
     /// in the same end-of-build notice as deferred eval / dynamic-import sites.
     /// Also settable via the broad `"perry": { "strict": true }` in
     /// package.json or perry.toml. `PERRY_ALLOW_UNIMPLEMENTED=1` forces this off.
@@ -1368,8 +1375,7 @@ pub struct CompilationContext {
     pub allow_dynamic_stdlib_packages: HashSet<String>,
     /// Source files that imported a JavaScript module the resolver can
     /// only evaluate through a runtime JS engine. This Perry build is
-    /// V8-free — the `perry-jsruntime` runtime was removed — so a
-    /// non-empty list fails the build with a diagnostic naming the
+    /// V8-free, so a non-empty list fails the build with a diagnostic naming the
     /// offending file(s). Records canonical paths; the owning package
     /// name (for `node_modules/<pkg>/...` files) is derived at
     /// diagnostic-emission time. Empty until `collect_modules` runs.
@@ -1466,8 +1472,7 @@ pub struct CompilationContext {
     /// binary" surface a two-key opt-in.
     pub allow_compile_packages: Vec<String>,
     /// #2309: tree-shaking / dead-code elimination enabled for this build.
-    /// Off (default) ⇒ behaviour is byte-identical to pre-#2309: no refusal
-    /// deferral, no reachability prune, no `process.env` define-folding.
+    /// Off (default): no refusal deferral, no reachability prune, no `process.env` define-folding.
     /// Sources (any enables): `PERRY_TREE_SHAKE=1` env, or
     /// `perry.experiments.treeShake: true` in the host `package.json`.
     pub tree_shake: bool,

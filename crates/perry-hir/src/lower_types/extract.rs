@@ -247,7 +247,7 @@ pub(crate) fn extract_ts_type_with_ctx(
                     })
                 }
                 ast::TsFnOrConstructorType::TsConstructorType(_) => {
-                    // Constructor types are complex - treat as Any for now
+                    // Constructor types are complex - treated as Any
                     Type::Any
                 }
             }

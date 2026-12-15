@@ -1,18 +1,14 @@
 //! `.length` of an array handle, split into a GC-leaf fast path and a
 //! collecting slow path (#11522).
 //!
-//! `js_array_length` used to be classified allocate-but-never-reenter, so under
-//! the safepoint-only contract every call was a `gc-leaf-function` and the
-//! caller's live GC values were not relocated across it. That was false: its
-//! Proxy arm runs the user's `get` trap (#5135, immer drafts) and its
-//! array-like-object arm runs getters plus `valueOf`/`Symbol.toPrimitive`
-//! coercion. A collection inside any of them left the caller holding
-//! from-space pointers.
+//! `js_array_length` is not allocate-but-never-reenter: its Proxy arm runs the user's `get`
+//! trap (#5135, immer drafts) and its array-like-object arm runs getters plus
+//! `valueOf`/`Symbol.toPrimitive` coercion, so a collection can happen inside it.
 //!
-//! The fix keeps the plain-array fast lane statepoint-free without lying about
+//! The plain-array fast lane stays statepoint-free without lying about
 //! the rest: `js_array_length_leaf` (header reads only, `CannotCollect`)
 //! answers the length or `-1`, and only a `-1` takes the ordinary
-//! `js_array_length` call, which is now `Unknown` and so gets a real
+//! `js_array_length` call, which is `Unknown` and so gets a real
 //! statepoint and root reloads.
 
 use crate::expr::FnCtx;

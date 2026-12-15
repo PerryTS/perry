@@ -16,14 +16,12 @@ use std::path::Path;
 ///
 /// * `ets/entryability/EntryAbility.ets` — UIAbility subclass that runs
 ///   the Perry TS entry once in `onCreate`. Further ArkTS lifecycle hooks
-///   (background, destroy) are left as no-ops; a future version can
-///   forward them into TS callbacks.
+///   (background, destroy) are left as no-ops.
 ///
 /// * `ets/pages/Index.ets` — the landing page referenced by
 ///   `windowStage.loadContent`. Minimal: a single centered `Text` that
-///   confirms the TS code ran. The HAP bundler (PR B.3) will be the first
-///   consumer of this file; for now we emit a valid ArkUI component so
-///   DevEco Studio or `hvigor check` won't reject the shim.
+///   confirms the TS code ran. It is a valid ArkUI component, so DevEco Studio or
+///   `hvigor check` won't reject the shim.
 ///
 /// `so_filename` is templated into Index.ets's `import` so the `dlopen`
 /// name matches whatever the user passed to `-o` (defaults to

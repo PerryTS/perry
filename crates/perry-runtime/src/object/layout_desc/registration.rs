@@ -105,12 +105,11 @@ unsafe fn walk_skips_row(desc: *const PerryLayoutDesc) -> bool {
 
 /// A row [`register_bound`] returns from unchanged at startup.
 pub(crate) unsafe fn walk_leaves_row(desc: *const PerryLayoutDesc) -> bool {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::Ordering;
     if (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR {
         return true;
     }
-    let id = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut())
-        .load(Ordering::Acquire);
+    let id = (*desc).shape_id.load(Ordering::Acquire);
     id != 0
         && (binding_symbol_keys(&*desc) != 0
             || super::super::shapes::shape_descriptor_by_id(ShapeId(id)).is_some())
@@ -301,8 +300,8 @@ pub(super) unsafe fn register_bound(
     function_proto: Option<u64>,
     lazy: bool,
 ) -> u32 {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let word = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    use std::sync::atomic::Ordering;
+    let word = &(*desc).shape_id;
     let function = (*desc).variant == crate::codegen_abi::LAYOUT_VARIANT_FUNCTION_CONSTRUCTOR;
     if function && function_proto.is_none() {
         return 0;
@@ -544,7 +543,6 @@ pub(super) unsafe fn register_bound(
     } else {
         super::super::shapes::allocate_declared_layout_id(proto_id).0
     };
-    // End the descriptor borrow before the startup-only id publication.
     let id = if let Some(id) = existing {
         id
     } else {
@@ -708,7 +706,7 @@ unsafe fn birth_desc_row(
     row: &crate::codegen_abi::PerryBandDescRowV1,
 ) -> Option<bool> {
     let node = row.node;
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::Ordering;
     let d = &*desc;
     if d.family == SENTINEL_FAMILY
         || d.keys.is_null()
@@ -723,7 +721,7 @@ unsafe fn birth_desc_row(
     let Some(requested) = layout_id_of_index(index) else {
         return None;
     };
-    let word = AtomicU32::from_ptr(std::ptr::addr_of!((*desc).shape_id).cast_mut());
+    let word = &(*desc).shape_id;
     if requested >= super::super::shapes::STATIC_SHAPE_ID_END || word.load(Ordering::Acquire) != 0 {
         return None;
     }

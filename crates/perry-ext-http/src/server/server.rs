@@ -788,8 +788,7 @@ pub(super) unsafe fn listen_http_server(
 ) -> i64 {
     unsafe {
         // Returns `server_handle` so `createServer(...).listen(...).on(...)` chains
-        // correctly. Pre-#2129 this was `-> ()` and chained sites broke at runtime
-        // with `undefined.on is not a function`.
+        // as in Node.
         let crate::server::types::ListenTarget { port, host } = parsed.settle(
             |callback| {
                 if let Some(s) = get_handle_mut::<HttpServer>(server_handle) {
@@ -1205,20 +1204,13 @@ pub unsafe extern "C" fn js_node_http_server_remove_listener(
 // ============================================================================
 // Issue #604/#9696 — main-thread pump registered with perry-runtime.
 //
-// Pre-#604, `js_node_http_server_listen` ended in `event_loop(...)` —
-// an infinite blocking loop on the main TS thread that drained pending
-// requests and upgrades synchronously. That blocked `await new
-// Promise(r => server.listen(port, r))` from ever returning, so any
-// code after `listen()` (e.g. `axios.get(...)`, `server.close()`)
-// never ran.
-//
-// Replacement: `listen()` returns immediately after starting to accept
-// on the agent's turnloop loop. The new
+// `listen()` returns immediately after starting to accept on the agent's
+// turnloop loop, so code after it (`await new Promise(r =>
+// server.listen(port, r))`, `server.close()`) runs. The
 // `js_node_http_server_has_active` and `js_node_http_server_process_pending`
 // callbacks are registered with the runtime when this extension initializes.
 // The codegen-emitted main loop invokes the registry each tick, so requests +
-// upgrades are dispatched on the same main thread as before — just driven
-// from the outer event loop instead of an inner blocking one.
+// upgrades are dispatched on the main thread from the outer event loop.
 //
 // The request pump walks the handle registry via `iter_handles_of`
 // (covers HTTP/1, HTTPS, and HTTP/2 — HTTPS / HTTP/2 wrap an
@@ -1426,9 +1418,8 @@ fn try_recv_upgrade(server_handle: i64) -> Option<HttpPendingUpgrade> {
     q.remove(index)
 }
 
-/// Non-blocking try_recv. Unlike the pre-#604 `try_recv_pending` which
-/// spun for up to 10ms waiting for a message, this returns
-/// immediately so the pump can move on to the next server / next tick.
+/// Non-blocking try_recv: returns immediately so the pump can move on to
+/// the next server / next tick.
 /// The codegen-emitted main loop's `js_wait_for_event` provides the
 /// blocking wait at the outer level via condvar, so we don't need to
 /// spin here.
@@ -1503,7 +1494,11 @@ fn process_pending(mut pending: HttpPendingRequest) {
     ));
 
     if typed {
-        let event = if pending.is_check_continue {
+        let event = if pending.is_check_continue
+            && crate::server::turnloop_serve::has_listener(
+                object_handle(owner.get()),
+                "checkContinue",
+            ) {
             "checkContinue"
         } else {
             "request"
@@ -1604,11 +1599,9 @@ fn process_pending(mut pending: HttpPendingRequest) {
     }
 
     // The createServer handler is the first registered request listener.
-    // Per the issue #604 architectural change documented
-    // on `js_node_http_server_process_pending`, we no longer
-    // synchronously block on the handler's returned Promise — that
-    // would re-introduce the listen()-blocks-main-thread problem at
-    // a per-request granularity. The handler is expected to call
+    // As documented on `js_node_http_server_process_pending`, this does not
+    // block on the handler's returned Promise: that would block the main
+    // thread for each request. The handler is expected to call
     // `res.end(...)` itself; subsequent microtasks fire via the next
     // tick of the codegen-emitted main loop. The response remains parked until it is explicitly ended or its
     // transport is destroyed, even when that asynchronous work is long-lived.

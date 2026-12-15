@@ -3,8 +3,8 @@
 //!
 //! The child runs on a fresh PTY so `setRawMode(true)` exercises the production
 //! stdin reader.  We cover the two loop schedules that exposed the defect:
-//! with no other timer the old code delivered bare ESC at the 1 s idle cap,
-//! while an unrelated 50 ms interval made it arrive after about 50 ms.  Node's
+//! with no other timer a bare ESC must not arrive at the 1 s idle cap, nor after
+//! about 50 ms under an unrelated 50 ms interval.  Node's
 //! default is 500 ms in both cases.
 
 #![cfg(unix)]

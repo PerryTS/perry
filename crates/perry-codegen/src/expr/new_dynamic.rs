@@ -605,6 +605,7 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             } = callee.as_ref()
             {
                 let then_synth = Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: *byte_end,
                     callee: then_expr.clone(),
                     args: args.clone(),
@@ -612,6 +613,7 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                     callee_text: ctx.strings.pending_callee_text(),
                 };
                 let else_synth = Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: *byte_end,
                     callee: else_expr.clone(),
                     args: args.clone(),
@@ -665,6 +667,18 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // closure value, which `js_new_function_construct` handles exactly
             // like a `LocalGet` callee (and still falls back to the class_id=0
             // empty object if the value turns out non-callable).
+            // R-CLASS-REF-NEW: `new X(args)` where X reads `require(S).K` of a
+            // compiled CommonJS module that exports a class under K.
+            if let Some((class_key, class_id)) = cjs_class_ref_target(ctx, expr) {
+                return lower_cjs_class_ref_new(
+                    ctx,
+                    callee,
+                    args,
+                    new_byte_offset,
+                    &class_key,
+                    class_id,
+                );
+            }
             let routes_through_function_construct = matches!(
                 callee.as_ref(),
                 Expr::FuncRef(_)
@@ -691,13 +705,9 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 // #7803: the CALLEE has to outlive the arguments.
                 //
-                // This arm used to lower `callee` into a bare register, lower
-                // every argument, build the argument array — each of which can
-                // allocate and therefore evacuate — and only then pass the
-                // original register to the helper. Under the shipping
-                // (statepoint) lowering that register is in no live bundle, so
-                // nothing marks it and nothing relocates it, and the constructor
-                // handed to `js_new_function_construct` is a pre-move address.
+                // A callee held in a bare register across the argument lowering and the argument array
+                // build would reach `js_new_function_construct` as a pre-move address: under the shipping
+                // (statepoint) lowering that register is in no live bundle.
                 //
                 // It is the largest single population the dependency-scale
                 // corpus reports: 21 `unrooted:global` hazards in
@@ -713,20 +723,15 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // `operand_is_reloadable` refuses module globals, and the
                 // group's `operand_protection` answers it the same way here.
                 //
-                // #8159: the window is COMPUTED, not assumed. #8084 hardcoded
-                // `true`, which buys a slot, a re-read and a release at every
-                // call site whether or not anything between an operand and its
-                // consumer can collect — 3.9% of `pipeline`'s instructions,
-                // enough to swallow another PR's entire win on that row.
-                // `operand_protection` already answers "root, re-derive or
-                // reuse?", and its `Reuse` arm keeps the pre-#8084 IR byte for
-                // byte; all it was missing was the truthful window.
+                // #8159: the window is COMPUTED, not assumed: a hardcoded `true` buys a slot, a re-read and
+                // a release at every call site (3.9% of `pipeline`'s instructions). `operand_protection`
+                // answers "root, re-derive or reuse?" from the truthful window.
                 //
                 // The callee's window is every argument; argument `i`'s is the
                 // arguments after it. Neither reaches a collection point of its
                 // own: `lower_js_args_array` is an entry alloca plus stores,
                 // and `emit_call_location_at` emits nothing at all in a default
-                // build. So `new C(a, b)` over plain locals is back to emitting
+                // build. So `new C(a, b)` over plain locals emits
                 // no rooting — the shape `operand_needs_root`'s doc already
                 // claims for it — while `new C(mk(), x)` still roots.
                 //
@@ -840,6 +845,98 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     }
 }
 
+/// The class `require(source).key` names here ([`crate::cjs_class_ref_key`]),
+/// when the driver registered it for this module, with its class id.
+fn cjs_class_ref_target(ctx: &FnCtx<'_>, expr: &Expr) -> Option<(String, u32)> {
+    let Expr::NewDynamic {
+        cjs_class_ref: Some(class_ref),
+        ..
+    } = expr
+    else {
+        return None;
+    };
+    let key = crate::cjs_class_ref_key(&class_ref.0, &class_ref.1);
+    let class_id = *ctx.class_ids.get(&key)?;
+    ctx.classes.contains_key(&key).then_some((key, class_id))
+}
+
+/// R-CLASS-REF-NEW (DESIGN-BIRTHSETB §3-§5): the callee is lowered once; when
+/// its bits are the class's shared class object (`emit_class_value_cached`,
+/// the declaration's first evaluation, pinned), the class is constructed
+/// directly, as an ESM import of it is; any other value (a replaced export, a
+/// later evaluation after a reload, a Proxy, a subclass) takes the construct
+/// site as before. Each arm lowers the arguments once. The callee is rooted
+/// across the class value's first materialization and the miss arm's
+/// arguments (#7803); comparing a value read before a collection is still
+/// exact, as the class object never moves.
+fn lower_cjs_class_ref_new(
+    ctx: &mut FnCtx<'_>,
+    callee: &Expr,
+    args: &[Expr],
+    new_byte_offset: u32,
+    class_key: &str,
+    class_id: u32,
+) -> Result<String> {
+    downgrade_buffer_aliases_in_expr(ctx, callee, MaterializationReason::UnknownCallEscape);
+    for arg in args {
+        downgrade_buffer_aliases_in_expr(ctx, arg, MaterializationReason::UnknownCallEscape);
+    }
+    crate::rooting::with_rooted_group(ctx, args.len() + 1, |ctx, g| {
+        let func_double = lower_expr(ctx, callee)?;
+        let callee_root = g.adopt(ctx, callee, &func_double, true);
+        let shared = super::emit_class_value_cached(ctx, class_id);
+        let func_double = g.reread(ctx, callee_root)?;
+        let callee_bits = ctx.block().bitcast_double_to_i64(&func_double);
+        let shared_bits = ctx.block().bitcast_double_to_i64(&shared);
+        let same = ctx.block().icmp_eq(I64, &callee_bits, &shared_bits);
+        let hit_idx = ctx.new_block("cjsclass.hit");
+        let miss_idx = ctx.new_block("cjsclass.miss");
+        let join_idx = ctx.new_block("cjsclass.join");
+        let hit_l = ctx.block_label(hit_idx);
+        let miss_l = ctx.block_label(miss_idx);
+        let join_l = ctx.block_label(join_idx);
+        ctx.block().cond_br(&same, &hit_l, &miss_l);
+
+        ctx.current_block = hit_idx;
+        let born = crate::lower_call::lower_new_member_captured(ctx, class_key, args)?;
+        let hit_end = ctx.block_label(ctx.current_block);
+        ctx.block().br(&join_l);
+
+        ctx.current_block = miss_idx;
+        let mut arg_ids = Vec::with_capacity(args.len());
+        for (i, a) in args.iter().enumerate() {
+            let value = lower_expr(ctx, a)?;
+            let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
+            arg_ids.push(g.adopt(ctx, a, &value, collects));
+        }
+        let lowered_args: Vec<String> = arg_ids
+            .iter()
+            .map(|i| g.reread(ctx, *i))
+            .collect::<Result<Vec<_>>>()?;
+        let (args_ptr, args_len) = lower_js_args_array(ctx, &lowered_args);
+        crate::expr::calls::emit_call_location_at(ctx, new_byte_offset);
+        let func_double = g.reread(ctx, callee_root)?;
+        let site = construct_site(ctx);
+        let constructed = crate::lower_call::call_naming_callee(
+            ctx,
+            "js_new_function_construct_site",
+            &[
+                (DOUBLE, &func_double),
+                (PTR, &args_ptr),
+                (I64, &args_len),
+                (PTR, &site),
+            ],
+        );
+        let miss_end = ctx.block_label(ctx.current_block);
+        ctx.block().br(&join_l);
+
+        ctx.current_block = join_idx;
+        Ok(ctx
+            .block()
+            .phi(DOUBLE, &[(&born, &hit_end), (&constructed, &miss_end)]))
+    })
+}
+
 pub(crate) fn construct_site(ctx: &mut FnCtx<'_>) -> String {
     let site_id = ctx.ic_site_counter;
     ctx.ic_site_counter += 1;
@@ -865,6 +962,7 @@ mod tests {
         use perry_hir::{Expr, Module, Stmt};
         let mut module = Module::new("thread_construct_site.ts");
         module.init.push(Stmt::Expr(Expr::NewDynamic {
+            cjs_class_ref: None,
             byte_end: 0,
             callee: Box::new(Expr::GlobalGet(100)),
             args: vec![],
@@ -936,6 +1034,7 @@ mod tests {
         use perry_hir::{Expr, Module, Stmt};
         let mut module = Module::new("construct_site.ts");
         module.init.push(Stmt::Expr(Expr::NewDynamic {
+            cjs_class_ref: None,
             byte_end: 0,
             callee: Box::new(Expr::GlobalGet(100)),
             args: vec![],
@@ -978,6 +1077,7 @@ mod tests {
         ] {
             let mut module = Module::new("v8_serde_install.ts");
             module.init.push(Stmt::Expr(Expr::NewDynamic {
+                cjs_class_ref: None,
                 byte_end: 0,
                 callee: Box::new(Expr::PropertyGet {
                     object: Box::new(Expr::NativeModuleRef("v8".into())),

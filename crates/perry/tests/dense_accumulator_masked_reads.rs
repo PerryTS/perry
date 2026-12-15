@@ -1,14 +1,14 @@
 //! A float accumulator over masked reads earns the dense range clone.
 //!
 //! `sum = sum * x[i & 63] + x[(i * 7) & 63]` (the `17_loop_data_dependent`
-//! shape) was rejected by the dense range tier while `sum = sum * x[i & 63]`
-//! was admitted — the discriminator was the accumulator's static numeric
-//! proof. `+` can be concatenation, so the per-statement proof demands both
+//! shape) is admitted by the dense range tier like `sum = sum * x[i & 63]`; the
+//! discriminator is the accumulator's static numeric proof. `+` can be
+//! concatenation, so the per-statement proof demands both
 //! operands numeric; a reassigned accumulator has no such proof, because its
 //! own writes read the guarded array, whose element proof only exists once
-//! the guard has run. Chicken-and-egg, broken previously only for `*`.
+//! the guard has run: a chicken-and-egg.
 //!
-//! The matcher now peels the accumulator: it retries the proof with the
+//! The matcher peels the accumulator: it retries the proof with the
 //! `LocalSet` target treated as numeric BY CONTRACT, then verifies every such
 //! pending local with the same collector the lowering runs. The contract is
 //! enforced at run time twice over: the clone's entry emits a genuine-double

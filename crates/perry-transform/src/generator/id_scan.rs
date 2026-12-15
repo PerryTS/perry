@@ -290,12 +290,9 @@ pub fn scan_stmt_for_max_local(stmt: &Stmt, max_id: &mut LocalId) {
 /// Per-variant handling below covers only the LocalId fields an Expr owns
 /// directly; descent into sub-expressions is delegated to
 /// `perry_hir::walker::walk_expr_children` (exhaustively matched, so a new
-/// Expr variant that forgets the walker is a compile error). Pre-#4851 this
-/// fn carried its own ad-hoc child walker with a `_ => {}` catch-all, which
-/// silently skipped any variant without an explicit arm — `Expr::ObjectAssign`
-/// (`Object.assign(p, { a: () => 1, b: () => 2 })`) hid its sources' closures
-/// from the scan, the transform minted colliding ids, and codegen (one LLVM
-/// function per id) compiled the wrong body for the async-step closure.
+/// Expr variant that forgets the walker is a compile error). A hand-written child
+/// walker with a `_ => {}` catch-all hides closures nested in variants such as
+/// `Expr::ObjectAssign` (#4851), so the transform would mint colliding ids.
 pub fn scan_expr_for_max_local(expr: &Expr, max_id: &mut LocalId) {
     match expr {
         Expr::LocalGet(id) | Expr::LocalSet(id, _) | Expr::ScopedTemp { id, .. } => {
@@ -498,19 +495,12 @@ pub fn scan_stmt_for_max_func(stmt: &Stmt, max_id: &mut FuncId) {
 /// Per-variant handling below covers only the FuncId fields an Expr owns
 /// directly; descent into sub-expressions is delegated to
 /// `perry_hir::walker::walk_expr_children` (exhaustively matched, so a new
-/// Expr variant that forgets the walker is a compile error). Pre-#4851 this
-/// fn carried its own ad-hoc child walker with a `_ => {}` catch-all that
-/// silently skipped any variant without an explicit arm. The catch-all bit
-/// repeatedly (#393, #531, #1824 each added one more arm); #4851 was the
-/// same class: `Object.assign(promise, { a: () => 1, b: () => 2 })` lowers
-/// to `ObjectAssign { sources: [New { __AnonShape, args: [Closure, ...] }] }`,
-/// no `ObjectAssign` arm existed, so the literal's closures were invisible
-/// here. `transform_generators` then minted the SAME FuncId for the
-/// `__async_step` closure of a caller awaiting that function, codegen (one
-/// LLVM function per FuncId) compiled the arrow body in place of the step
-/// closure, and the await's continuation was silently dropped — `await
-/// makeReq()` never resumed (the Stripe SDK's auto-pagination
-/// `Object.assign` hit exactly this).
+/// Expr variant that forgets the walker is a compile error). A hand-written child
+/// walker with a `_ => {}` catch-all hides closures nested in variants such as
+/// `Expr::ObjectAssign` (#4851): `Object.assign(promise, { a: () => 1 })` lowers to
+/// `ObjectAssign { sources: [New { __AnonShape, args: [Closure, ...] }] }`, and a missed
+/// closure lets `transform_generators` mint the SAME FuncId for an `__async_step`
+/// closure, so codegen compiles the wrong body.
 pub fn scan_expr_for_max_func(expr: &Expr, max_id: &mut FuncId) {
     match expr {
         Expr::FuncRef(id) => *max_id = (*max_id).max(*id),
@@ -533,12 +523,7 @@ mod tests {
 
     /// #4851: `Object.assign(p, { a: () => 1, b: () => 2 })` lowers to
     /// `ObjectAssign { sources: [New { __AnonShape, args: [Closure, ...] }] }`.
-    /// The pre-#4851 ad-hoc scanners had no `ObjectAssign` arm, so the
-    /// literal's closures were invisible to the max-id scans —
-    /// `transform_generators` minted the same FuncId for its synthesized
-    /// `__async_step` closure and codegen compiled the arrow body in its
-    /// place, silently dropping the await continuation of any caller that
-    /// awaited the function directly. The scans now recurse through
+    /// The max-id scans recurse through
     /// `perry_hir::walker::walk_expr_children`, so ANY variant that nests a
     /// closure keeps its ids visible.
     #[test]

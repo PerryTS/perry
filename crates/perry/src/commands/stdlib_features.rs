@@ -266,10 +266,9 @@ mod tests {
 
     #[test]
     fn bundled_database_copies_map_to_no_stdlib_features() {
-        // turnloop P8 group H deleted perry-stdlib's bundled pg / mysql2 /
-        // mongodb modules. Naming a feature here would ask cargo
-        // for a gate that no longer exists. Their wrappers are gone too
-        // (#10677 / #10680 / #11337), so all three compile the npm package.
+        // perry-stdlib has no bundled pg / mysql2 / mongodb modules. Naming a feature here would
+        // ask cargo for a gate that does not exist. Their wrappers are gone too (#10677 /
+        // #10680 / #11337), so all three compile the npm package.
         for module in ["pg", "mysql2", "mysql2/promise", "mongodb", "node:mongodb"] {
             assert_eq!(
                 module_to_features(module),

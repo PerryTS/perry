@@ -678,8 +678,8 @@ fn statically_reachable_trusted_js_package_is_aot_compiled_without_route_entry()
     .expect("write package entry");
 
     // Model a host that retains a small explicit compilePackages list while
-    // trusting the reachable dependency graph. Before #8518, the wildcard
-    // allow was ignored for routing and reachable-js landed in js_modules.
+    // trusting the reachable dependency graph. The wildcard allow must apply to
+    // routing: reachable-js is compiled, not placed in js_modules.
     let ctx = collect_with_package_policy(root, &entry, &["some-eager-package"], &["*"])
         .expect("collect trusted reachable JS");
     let canonical_entry = package_entry.canonicalize().unwrap();

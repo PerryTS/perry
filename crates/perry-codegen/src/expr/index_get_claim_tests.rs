@@ -294,15 +294,9 @@ const DYNAMIC_INDEX_SITE_BLOCKS: &[&str] = &[
 /// elements-backed Array-subclass load — and routes everything else through
 /// ONE runtime call.
 ///
-/// This replaces `unknown_numeric_read_guards_dense_subclass_families_and_
-/// spilled_length`, which pinned the tower those arms used to be inlined
-/// into (eight typed-array kind arms behind a seven-block kind dispatch, the
-/// dense-tail family-token tier, the spilled-`length` and spilled-element
-/// tiers, the elements-backed subclass probe and the lazy-JSON-array probe —
-/// ~50 blocks and ~316 pre-RS4GC instructions per site, 55% of all IR on
-/// `prettier/plugins/flow.mjs`). Each of those was an acceleration of a
-/// decision `js_packed_arraylike_index_get` already makes, so the answer did
-/// not move.
+/// The tower is not emitted: each of its arms accelerates a decision
+/// `js_packed_arraylike_index_get` already makes, so the answer does not move (~50 blocks
+/// and ~316 pre-RS4GC instructions per site, 55% of all IR on `prettier/plugins/flow.mjs`).
 #[test]
 fn unknown_numeric_read_is_one_inline_hit_and_one_out_of_line_exit() {
     let ir = ir_for(

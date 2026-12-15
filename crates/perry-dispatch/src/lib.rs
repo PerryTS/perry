@@ -1,15 +1,9 @@
 //! Shared dispatch tables for Perry's three codegen backends.
 //!
-//! Adding a new perry/ui, perry/system, or perry/i18n function used to
-//! require synchronized edits in **four** files (LLVM `lower_call.rs`'s
-//! tables, JS `emit.rs`'s `emit_ui_method_call` match arm, WASM
-//! `emit.rs`'s `map_ui_method` match arm, plus runtime stubs). Drift was
-//! silent — a missing JS arm produced an `unknown function` only when a
-//! user compiled for that target (issue #191 CameraView is the canonical
-//! example). This crate centralises the (TS-name → runtime-symbol)
-//! mapping so the JS and WASM backends can derive their dispatch from
-//! the same table the LLVM backend uses, and a drift test can fail CI
-//! when an LLVM row lacks JS/WASM coverage.
+//! The (TS-name → runtime-symbol) mapping lives here, so the JS and WASM
+//! backends look up the table the LLVM backend uses for any method they do not
+//! hand-code. A test checks that both emitters call that lookup; it does not
+//! compare their hand-coded arms with the table.
 //!
 //! ## Tables exported
 //!
@@ -35,8 +29,7 @@
 //! extras, so a new row resolves on every target with no further edits.
 //!
 //! `NATIVE_MODULE_TABLE` (a different shape — has `module`,
-//! `has_receiver`, `class_filter`) lives in `perry-codegen` for now;
-//! moving it here is a follow-up.
+//! `has_receiver`, `class_filter`) lives in `perry-codegen`.
 
 /// How a perry/ui FFI function expects each argument to be passed.
 /// Used by the LLVM backend for ABI-correct call emission. The JS and

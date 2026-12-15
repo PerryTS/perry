@@ -156,10 +156,8 @@ pub unsafe extern "C" fn js_node_https_create_server(mut opts_f64: f64, mut hand
         let has_tls_material = has_pem_material(&key_pem, &cert_pem);
         if !has_tls_material {
             // `https.createServer()` with no key/cert — Node constructs and
-            // listens fine; the handshake fails per-connection instead. A
-            // `None` config here used to make `listen()` refuse outright
-            // ("tls config unavailable"), so the 'listening' callback never
-            // fired (#4974).
+            // listens fine; the handshake fails per-connection instead, so a
+            // `None` config must not refuse `listen()` (#4974).
             let mut tls_config = build_certless_server_config(enable_http2_alpn);
             crate::server::tls::install_ticket_key(&mut tls_config, ticket_key.clone());
             return register_handle(HttpsServer {
@@ -360,8 +358,7 @@ fn finish_https_listen(server_handle: i64) {
 /// connections. Returns whether the server is now listening; a bind failure
 /// is queued as the server's `'error'`, as `http.Server.listen` does.
 ///
-/// A cluster worker binds with `ReusePort::Share` (turnloop 0.1.0-alpha.6),
-/// which is what `SO_REUSEPORT` by hand used to do; see
+/// A cluster worker binds with `ReusePort::Share`; see
 /// `server::turnloop_listen::try_listen_on_turnloop` for why it is `Share`
 /// and not `Distribute`. `https.createServer` has no SCHED_RR descriptor
 /// path — only `http.createServer` does — so a SCHED_RR worker binds here too.
@@ -426,8 +423,8 @@ pub(crate) fn try_recv_pending_https_nonblocking(server_handle: i64) -> Option<H
 
 /// Dispatch one HTTPS pending request — fire the main handler, then the
 /// `'request'` listeners, with one microtask checkpoint after all of them
-/// (as `http2_server::process_pending_h2`). Per the issue #604 architectural
-/// change, we no longer block on the handler-returned Promise.
+/// (as `http2_server::process_pending_h2`), without blocking on the
+/// handler-returned Promise (#604).
 pub(crate) fn process_pending_https(mut pending: HttpPendingRequest) {
     // The request and response are rooted for the dispatch: every callback
     // below can run a moving collection. The fresh words go back before
@@ -603,7 +600,6 @@ pub unsafe extern "C" fn js_node_https_server_on(
 
 /// `httpsServer.closeAllConnections()` — destroy every tracked
 /// connection of this server, including ones with an in-flight request.
-/// Was a no-op stub pre-#4971.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_https_server_close_all_connections(handle: i64) {
     // Delegate to the HTTP variant: the connection and IN_FLIGHT

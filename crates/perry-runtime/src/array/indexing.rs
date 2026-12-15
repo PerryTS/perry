@@ -20,7 +20,9 @@ pub(crate) use proto_chain::{
     array_custom_prototype, array_holes_are_absent, array_spec_get, array_spec_has_index,
 };
 use proto_chain::{array_object_proto_index_owner, ArrayCustomProto};
-pub(crate) use read_cold::{cteval_read_runs_no_code, perry_array_read_cold_shared};
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+pub(crate) use read_cold::cteval_read_runs_no_code;
+pub(crate) use read_cold::perry_array_read_cold_shared;
 
 const MAX_DENSE_ARRAY_GROW_LENGTH: u32 = 1_000_000;
 
@@ -669,11 +671,10 @@ pub extern "C" fn js_array_get_f64(arr: *const ArrayHeader, index: u32) -> f64 {
     }
 
     // A %TypedArray% receiver reaching the generic element read (an untyped
-    // `mask[i]` on a `Uint32Array` field) used to pay `clean_arr_ptr`'s
-    // tracked-allocation resolver — a guaranteed miss for a typed array —
-    // before the registry probe below could route it. The managed header tag
-    // already read above selects the typed authority first; the registry
-    // remains the liveness/layout proof, exactly as for Map/Set.
+    // `mask[i]` on a `Uint32Array` field) must not pay `clean_arr_ptr`'s tracked-allocation
+    // resolver, a guaranteed miss for a typed array, before the registry probe below can
+    // route it. The managed header tag already read above selects the typed authority first;
+    // the registry remains the liveness/layout proof, exactly as for Map/Set.
     if crate::gc::is_typed_array_type(receiver_tag.0)
         && crate::typedarray_hook_slots::lookup_typed_array_kind(raw_ptr as usize).is_some()
     {
@@ -830,11 +831,9 @@ pub(super) unsafe fn array_get_resolved(arr: *const ArrayHeader, index: u32) -> 
         // are gated (registry lookup / relaxed atomic) so the dense hot path
         // is unchanged.
         if raw.to_bits() == crate::value::TAG_HOLE {
-            // #9192: the custom-`[[Prototype]]` probe this arm used to inline
-            // accepted only a real-array prototype. `array_oob_prototype_get`
-            // now classifies every recorded shape (array / ordinary object /
-            // explicit null) behind the same latch, so the duplicate probe is
-            // gone and a plain-object prototype fills the hole too.
+            // #9192: `array_oob_prototype_get` classifies every recorded custom-`[[Prototype]]` shape
+            // (array / ordinary object / explicit null) behind the same latch, so a plain-object
+            // prototype fills the hole too.
             return array_oob_prototype_get(arr as usize, index);
         }
         raw

@@ -105,11 +105,11 @@ pub(super) fn write(
         generated_modules,
         assets: records.into_values().collect(),
     };
-    fs::create_dir_all(&ctx.cache_dir)?;
+    super::cache_files::create_dir_all(&ctx.cache_dir)?;
     let path = ctx.cache_dir.join("assets.json");
     let mut json = serde_json::to_string_pretty(&manifest).map_err(std::io::Error::other)?;
     json.push('\n');
-    fs::write(&path, json)?;
+    super::cache_files::write_atomic(&path, json)?;
     if matches!(format, OutputFormat::Text) {
         println!("Asset manifest: {}", path.display());
     }

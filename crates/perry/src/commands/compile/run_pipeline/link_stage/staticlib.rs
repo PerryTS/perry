@@ -35,8 +35,8 @@ pub(super) fn link(
         // with `winget install LLVM.LLVM`, i.e. the lightweight-toolchain
         // path from `perry setup windows` — else `llvm-ar --format=coff`
         // as a last resort (rustup's llvm-tools carries llvm-ar but not
-        // llvm-lib). Previously this spawned `lib.exe` unconditionally,
-        // so LLVM+xwin users got a raw "program not found" spawn error.
+        // llvm-lib). Spawning `lib.exe` unconditionally would give LLVM+xwin users a raw
+        // "program not found" spawn error.
         let Some(archiver) = find_windows_archiver() else {
             return Err(anyhow!(
                 "No Windows archiver found for --output-type staticlib. Perry needs \

@@ -57,8 +57,7 @@ fn class_local_let<'a>(module: &'a perry_hir::Module, name: &str) -> Option<&'a 
 #[test]
 fn reassigned_top_level_class_gets_a_mutable_local_binding() {
     // test262 language/global-code/decl-lex.js: `class Foo {}; Foo = 5;`
-    // must actually rebind `Foo` — previously this was a silent no-op (the
-    // class name only ever resolved through the immutable class registry).
+    // must actually rebind `Foo`, not be a silent no-op.
     let module = lower_src(
         r#"
         class Foo {}

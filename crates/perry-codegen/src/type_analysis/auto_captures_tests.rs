@@ -73,7 +73,7 @@ fn captures_of(params: &[Param], body: &[Stmt], explicit: &[u32]) -> Vec<u32> {
 
 /// `() => { const f = (p2) => { let b = p2; const g = () => b + a; return g; }; return f; }`:
 /// the outer closure needs `a` (id 1) only. `p2`, `b` and `g` are bindings of
-/// the nested closures and used to leak into every enclosing capture list.
+/// the nested closures and must not leak into any enclosing capture list.
 #[test]
 fn nested_closure_bindings_are_not_captured_by_an_enclosing_closure() {
     let g = closure(

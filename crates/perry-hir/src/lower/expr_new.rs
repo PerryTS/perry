@@ -126,6 +126,7 @@ fn lower_module_export_new(
         })
     } else {
         Ok(Expr::NewDynamic {
+            cjs_class_ref: None,
             callee,
             args: lower_optional_args(ctx, Some(args))?,
             byte_offset,
@@ -325,6 +326,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             .is_some_and(|args| args.iter().any(|arg| arg.spread.is_some()));
         if is_stream_constructor_value && !has_spread_arg {
             return Ok(Expr::NewDynamic {
+                cjs_class_ref: None,
                 byte_end: 0,
                 callee: Box::new(Expr::PropertyGet {
                     byte_end: 0,
@@ -442,6 +444,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     crate::lower_decl::fresh_class_decl_self_binding(ctx, source_class_name)
                 {
                     return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
                         byte_end: 0,
                         callee: Box::new(Expr::LocalGet(self_id)),
                         args: lower_optional_args(ctx, new_expr.args.as_deref())?,
@@ -527,8 +530,8 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             //
             // Capturing the binding here keeps the reroute stable against both.
             //
-            // Snapshotted UNCONDITIONALLY (previously only when no class of
-            // this name existed): a lexical local shadows a same-named
+            // Snapshotted UNCONDITIONALLY, not only when no class of
+            // this name exists: a lexical local shadows a same-named
             // module-scope class for every reference in scope, `new`
             // included. Minified bundles hit this constantly — mysql2's
             // chunk has `class e{...}` (PacketParser) at module scope AND
@@ -545,19 +548,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // below) so the built-in arms fire.
             // #8040: …but a `class <name>` declared NEARER the reference than
             // the local wins over it, exactly as the bare-ident read arm
-            // already resolved it (`arm_ident.rs`). The two disagreed: inside a
-            // method body of `class A` declared in a nested factory, a
-            // module-scope `var A` was still visible to `lookup_local`, so
-            // `new A()` rerouted to `NewDynamic { LocalGet(<outer slot>) }` —
-            // and a method compiles to its own function, where that slot index
-            // names an unrelated (undefined) local, so the construct threw
-            // "undefined is not a constructor". Meanwhile a plain `A` read in
-            // the same body correctly resolved to the class. Next 16's webpack
-            // chunk hits this on the bundled `@opentelemetry/api`: the minified
-            // module IIFE declares `var …,i,…` and its inner factory declares
-            // `class i { static getInstance(){ return this._instance ||
-            // (this._instance = new i), this._instance } active(){…} }`, so
-            // `context.active()` was unreachable at request time (#8040).
+            // already resolved it (`arm_ident.rs`). Inside a method body of `class A` declared in a
+            // nested factory, a module-scope `var A` is still visible to `lookup_local`, but a method
+            // compiles to its own function, where that slot index names an unrelated local, so
+            // `new A()` must not reroute to `NewDynamic { LocalGet(<outer slot>) }` (#8040).
+            // Next 16's webpack chunk hits this on the bundled `@opentelemetry/api`.
             // The depth rule keeps the mysql2 case working: a module-scope
             // `class e` does NOT beat a factory-local `let e`.
             let class_shadows_callee_local =
@@ -724,6 +719,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             if let Some((module_name, method_name)) = repl_constructor {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
@@ -756,6 +752,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             if let Some(export) = http_class_export {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
@@ -811,6 +808,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             if let Some(export) = v8_class {
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::PropertyGet {
                         byte_end: 0,
@@ -1656,6 +1654,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 let callee = lower_expr(ctx, &new_expr.callee)?;
                 let args = lower_optional_args(ctx, new_expr.args.as_deref())?;
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(callee),
                     args,
@@ -1743,6 +1742,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                 .unwrap_or_default();
             if let Some(func_id) = callee_func_at_entry {
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::FuncRef(func_id)),
                     args,
@@ -1832,6 +1832,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }
                     None => {
                         return Ok(Expr::NewDynamic {
+                            cjs_class_ref: None,
                             byte_end: 0,
                             callee: Box::new(Expr::LocalGet(local_id)),
                             args,
@@ -1869,6 +1870,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     }
                 }) {
                     return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
                         byte_end: 0,
                         callee: Box::new(Expr::LocalGet(local_id)),
                         args,
@@ -1933,6 +1935,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                         .is_some_and(|first| !first.is_uppercase())
                 {
                     return Ok(Expr::NewDynamic {
+                        cjs_class_ref: None,
                         byte_end: 0,
                         callee: Box::new(Expr::PropertyGet {
                             byte_end: 0,
@@ -1997,12 +2000,11 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // lowered before the `__perry_cjs_factory` body registers
             // `SentinelNode`; (2) a global that exists only at runtime
             // (`typeof IntersectionObserver === "function" && new
-            // IntersectionObserver(…)`). The #8643 guard lowered both to an
-            // unconditional, NAMELESS `ReferenceError: identifier is not
-            // defined`, which killed the whole application at init. Now a
+            // IntersectionObserver(…)`). An unconditional, NAMELESS `ReferenceError: identifier is
+            // not defined` for both would kill the whole application at init. A
             // name declared as a class anywhere in the module keeps the
             // late-bound by-name `Expr::New` below (codegen resolves it
-            // through the module class table, as before #8643), and any other
+            // through the module class table), and any other
             // name is read off `globalThis` when the `new` runs, throwing the
             // spec `ReferenceError: <name> is not defined` on a true miss.
             //
@@ -2016,7 +2018,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
             // Checking `source_class_name` recognizes the aliased native import
             // as resolved; without it, an aliased `import { BlockList as Wj4 }`
             // / `{ AsyncLocalStorage as J_z }` / `{ PassThrough as Lrz }` (none
-            // of which are reified global builtins) fell through to this throw
+            // of which are reified global builtins) would fall through to this throw
             // at module init even though the binding is perfectly resolvable.
             if ctx.lookup_class(&class_name).is_none()
                 && ctx.resolve_class_alias(&class_name).is_none()
@@ -2039,6 +2041,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     );
                 }
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(super::unresolved_global_get_expr(
                         source_class_name.to_string(),
@@ -2090,6 +2093,7 @@ pub(super) fn lower_new(ctx: &mut LoweringContext, new_expr: &ast::NewExpr) -> R
                     .any(|cid| !ctx.locals.id_set().contains(cid))
             {
                 return Ok(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(super::unresolved_global_get_expr(
                         source_class_name.to_string(),

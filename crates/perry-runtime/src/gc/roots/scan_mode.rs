@@ -152,23 +152,21 @@ pub(crate) fn resolve_conservative_stack_scan_mode(
     // `Full`. The env var may make the scan *less* aggressive than the mode a
     // test declared, never more.
     //
-    // Why: `PERRY_CONSERVATIVE_STACK_SCAN=full` failed **134 of 1574**
-    // perry-runtime tests — a shipped escape hatch in a state nobody had
-    // verified. The failures were not soundness failures. A collector test's
-    // central assertion is *"this object should have been collected"*, and a
-    // conservative scan retains whatever the native stack happens to look like
-    // a pointer to, so an ambient `=full` broke exactly the assertions the
-    // suite exists to make. Since #7147 the test build has ONE declared scan
-    // mode (`Auto`) and the isolation guards are its authority; letting an
-    // ambient env var silently re-impose `Full` on a guarded scope reintroduces
-    // the test-build-is-a-different-GC-configuration problem #7147 removed.
+    // Why: `PERRY_CONSERVATIVE_STACK_SCAN=full` fails perry-runtime tests without any
+    // soundness failure. A collector test's central assertion is *"this object should have been
+    // collected"*, and a conservative scan retains whatever the native stack happens to look
+    // like a pointer to, so an ambient `=full` breaks exactly the assertions the
+    // suite exists to make. The test build has ONE declared scan
+    // mode (`Auto`) and the isolation guards are its authority (#7147); letting an
+    // ambient env var silently re-impose `Full` on a guarded scope would make the
+    // test build a different GC configuration from production.
     //
     // Kept rather than deleted (CLAUDE.md's kill-policy default) because
     // `=full` is load-bearing *outside* the test build: it is the ratchet's
     // validated sensitivity arm — the run that produced the 60 regression rows
     // proving `gc-ratchet` can actually fail (`benchmarks/gc_ratchet/README.md`).
-    // Deleting the mode would delete a gate's only end-to-end proof. This makes
-    // it verified instead: the suite is green under `=full`.
+    // Deleting the mode would delete a gate's only end-to-end proof. The suite is
+    // green under `=full`.
     #[cfg(test)]
     if matches!(env_mode, Some(ConservativeStackScanMode::Full)) {
         if let Some(pinned) = pinned {
@@ -184,28 +182,19 @@ pub(crate) fn resolve_conservative_stack_scan_mode(
     }
     // ONE default for every build, tests included.
     //
-    // The test build used to default to `Full` on the grounds that unit tests
-    // root GC-managed pointers as raw locals on the *native* (Rust) stack
-    // rather than the shadow stack, so the conservative scan was what kept them
-    // alive. That is a description of how some tests were written, not a
-    // requirement of testing, and it had a cost that outweighed the
-    // convenience: it made the test build a DIFFERENT GC configuration from
-    // production. A missing precise root — the #7055 shape — was rescued by the
-    // native scan under test and was a live wrong answer in production, so the
-    // suite filtered out precisely the failure class it exists to catch. It
-    // also made the copying minor ineligible under test
-    // (`CopiedMinorFallbackReason::ConservativeStack`), so relocation was
-    // largely unexercised.
+    // A test build that defaulted to `Full` would be a DIFFERENT GC configuration from
+    // production. A missing precise root — the #7055 shape — would be rescued by the
+    // native scan under test and be a live wrong answer in production, so the suite
+    // would filter out precisely the failure class it exists to catch. It would also
+    // make the copying minor ineligible under test
+    // (`CopiedMinorFallbackReason::ConservativeStack`), leaving relocation largely
+    // unexercised.
     //
-    // The correct mechanism already existed and the tests already used it:
-    // `RuntimeHandleScope` / `gc_temp_root_*`, plus the isolation guards, which
-    // pin `Auto` themselves — 351 of the 531 gc tests were already running this
-    // way. Flipping the default cost exactly one test conversion
-    // (`test_minor_preserves_old_to_young_edge_across_minors`, which read a
-    // relocated child through a stale pre-collection local).
+    // Tests root GC-managed pointers through `RuntimeHandleScope` / `gc_temp_root_*`,
+    // plus the isolation guards, which pin `Auto` themselves.
     //
     // A test that needs the scan *provably* off — not merely resolved off by
-    // today's `Auto` policy — should pin `ConservativeScanDisabledGuard`.
+    // the `Auto` policy — should pin `ConservativeScanDisabledGuard`.
     ConservativeStackScanMode::Auto
 }
 

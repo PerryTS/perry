@@ -324,6 +324,7 @@ impl FactsIndex {
             .map(|row| (row.key, &row.ids))
     }
 
+    #[cfg(test)]
     pub(super) fn clear(&mut self) {
         for row in self.slots_mut() {
             if !row.vacant() {

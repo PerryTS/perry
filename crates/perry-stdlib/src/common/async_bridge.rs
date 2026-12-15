@@ -744,11 +744,8 @@ pub(super) fn queue_rejection_string(promise: usize, message: String) {
 
 /// Reject `promise_ptr` with `message` on the next pump.
 ///
-/// The tokio-free spelling of `spawn_for_promise(p, async { Err(message) })`,
-/// which bindings used for an argument error found before any work started:
-/// the promise is pinned across the window exactly as the spawn pinned it, and
-/// it settles in the same place, `js_stdlib_process_pending`. What is gone is
-/// the task hop — the rejection no longer waits for a tokio tick to queue it.
+/// For an argument error found before any work started: the promise is pinned
+/// across the window and settles in `js_stdlib_process_pending`.
 ///
 /// # Safety
 /// `promise_ptr` must point to a live Perry Promise.

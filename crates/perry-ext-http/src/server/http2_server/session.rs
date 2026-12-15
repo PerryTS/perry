@@ -179,20 +179,9 @@ pub unsafe extern "C" fn js_node_http2_connect(
             turnloop_conn: 0,
         });
 
-        // Both schemes go on the loop. That removed **two** private
-        // `current_thread` tokio runtimes — one built here per session, one built
-        // in `start_client_request` per request (perry#10327) — and makes
-        // concurrent `session.request()` calls real multiplexed streams instead of
-        // a race for a single `h2::client::SendRequest`.
-        //
-        // `https://` kept the `h2` path only for want of a public TLS client
-        // installer on a turnloop socket, and `perry_ext_net::turnloop_tls_io`
-        // grew one (`install_client_session`), so `connect_client` installs a real
-        // client session with `h2` in ALPN. The `h2` path it replaced had never
-        // worked for `https://` anyway: `parse_authority` returned port 80 for
-        // every scheme and the connect opened a CLEARTEXT socket, so the HTTP/2
-        // preface went to a TLS listener and the peer answered
-        // `InvalidContentType`.
+        // Both schemes go on the loop, so concurrent `session.request()` calls are
+        // real multiplexed streams. `connect_client` installs the TLS client session
+        // for `https://`, with `h2` in ALPN.
         if crate::server::turnloop_h2::enabled() {
             // Each option read can collect and move the options object.
             let roots = perry_ffi::TransientRootScope::enter();
@@ -221,17 +210,10 @@ pub(crate) const NO_LOOP_MESSAGE: &str =
 
 /// No loop is reachable from this thread, so there is no transport.
 ///
-/// Since turnloop P9 gave every JS agent a loop, that leaves a second thread
-/// acting for an agent another thread already owns (a host pump thread;
-/// Android's UI thread for `perry-native`), and a host where `Loop::new`
-/// failed.
-///
-/// The `h2` client that used to stand here is gone rather than kept. It built a
-/// private `current_thread` runtime per session and a *second* one per request;
-/// it ignored `secure` entirely, so `https://` got a CLEARTEXT socket and an
-/// HTTP/2 preface sent at a TLS listener; and nothing exercised it. Saying so
-/// on `'error'` is the `perry-ext-ws` rule — a real narrowing, written down in
-/// `changelog.d/`, rather than a fallback nobody runs.
+/// Every JS agent has a loop, so this is a second thread acting for an agent
+/// another thread already owns (a host pump thread; Android's UI thread for
+/// `perry-native`), or a host where `Loop::new` failed. There is no fallback
+/// transport: the session reports `'error'`.
 pub(crate) fn decline_client_session(session_handle: i64) {
     if let Some(session) = get_handle_mut::<Http2SessionHandle>(session_handle) {
         session.connecting = false;
@@ -327,10 +309,7 @@ unsafe fn pem_bytes(value: JsValue) -> Vec<u8> {
 
 /// `(host, port, host:port)` for an `http2.connect` authority.
 ///
-/// The default port follows the SCHEME. It used to be 80 unconditionally, which
-/// is why `http2.connect('https://example.com')` opened a cleartext socket to
-/// port 80 — the failure the h2c lane recorded as
-/// `received corrupt message of type InvalidContentType`.
+/// The default port follows the SCHEME: 443 for `https:`, 80 for `http:`.
 pub(crate) fn parse_authority(authority: &str) -> (String, u16, String) {
     let default_port = if authority.starts_with("https://") {
         443
@@ -477,9 +456,7 @@ pub(crate) fn start_client_request(stream_handle: i64, body: Vec<u8>) {
         return;
     }
     // The session is not on turnloop, so it never connected:
-    // `js_node_http2_connect` already errored it. The `h2` `SendRequest` that
-    // used to be reached here — through a *second* private `current_thread`
-    // runtime, one per request — is gone with it, so say the same thing on the
+    // `js_node_http2_connect` already errored it. Say the same thing on the
     // stream rather than hanging.
     push_h2_event(Http2PendingEvent::ClientError {
         handle: stream_handle,
@@ -888,12 +865,8 @@ pub(crate) mod tests {
         assert!(events_for(stream_handle).is_empty());
     }
 
-    /// The per-request half of the deleted `h2` fallback: `session.request()` on
-    /// a session that is not on turnloop used to build a SECOND private
-    /// `current_thread` runtime and take an `h2::client::SendRequest`. With that
-    /// gone the stream must be errored, not silently dropped — a dropped one
-    /// hangs the program, which is the failure mode a deleted fallback is most
-    /// likely to introduce.
+    /// `session.request()` on a session that is not on turnloop: the stream must
+    /// be errored, not silently dropped — a dropped one hangs the program.
     #[test]
     fn a_request_on_a_transportless_session_errors_its_stream() {
         let session_handle = register_handle(client_session(0));

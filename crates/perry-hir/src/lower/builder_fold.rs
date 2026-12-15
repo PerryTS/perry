@@ -24,7 +24,7 @@
 //!   order and still run before every appended value, so
 //!   `const o = {}; const X = 1; o.a = X;` folds to
 //!   `const X = 1; const o = { a: X };`. That gap is the ordinary shape of
-//!   initialisation code, and before #10353 it cost 75×: the unfolded form
+//!   initialisation code; the unfolded form costs 75×: it
 //!   leaves a 0-field anon shape that denies `Ptr<Shape>` containment, so
 //!   every store takes the dynamic `PutValueSet` path. A gap is allowed only
 //!   for an EMPTY literal — sinking a populated one would move its own value
@@ -42,9 +42,8 @@
 //!   function-like that names it and can already exist, no `eval`, `with` or
 //!   export, not a module-level `var`); otherwise a conversion needs operands
 //!   that are primitive by construction and a read needs a proven
-//!   declarative binding (`Visible`). Before #10357 both always qualified,
-//!   and `const o = {}; o.a = "" + w;` threw a TDZ `ReferenceError` whenever
-//!   `w.valueOf` read `o`.
+//!   declarative binding (`Visible`). Otherwise `const o = {}; o.a = "" + w;` would throw a
+//!   TDZ `ReferenceError` whenever `w.valueOf` read `o`.
 //! - If a value throws, the original leaves a partially-built object bound
 //!   to a local no live code can reach (the following statements never run,
 //!   and the values captured no reference to it) — indistinguishable.
@@ -70,7 +69,7 @@
 //!   annotation. Exported declarations are skipped (scope kept tight).
 //!
 //! A miss here is only a missed optimization: unmatched shapes lower
-//! exactly as before.
+//! unchanged.
 
 use swc_common::{BytePos, Spanned};
 use swc_ecma_ast as ast;
@@ -462,7 +461,7 @@ fn fold_stmts(
             append_props(&mut stmts[idx], appended);
             // Sink the declaration below the skipped statements: the appended
             // values evaluate where the literal now sits, so they must still
-            // run after everything that used to precede them.
+            // run after everything that precedes them in the source.
             if gap > 0 {
                 stmts[idx..first].rotate_left(1);
             }

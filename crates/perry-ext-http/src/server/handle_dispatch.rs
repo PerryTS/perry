@@ -132,7 +132,7 @@ unsafe extern "C" {
         -> f64;
     fn js_node_http_im_set_encoding(handle: i64, encoding_ptr: *const StringHeader) -> i64;
     fn js_node_http_im_set_timeout(handle: i64, msecs: f64, callback: i64) -> i64;
-    fn js_node_http_im_read(handle: i64) -> f64;
+    fn js_node_http_im_read(handle: i64, size: f64) -> f64;
 
     fn js_node_http_res_set_status(handle: i64, code: f64);
     fn js_node_http_res_get_status(handle: i64) -> f64;
@@ -911,7 +911,7 @@ pub unsafe extern "C" fn js_ext_http_incoming_message_dispatch_method(
             "getPeerCertificate" => json_string_value(
                 crate::server::request::incoming_peer_certificate_json(handle),
             ),
-            "read" => js_node_http_im_read(handle),
+            "read" => js_node_http_im_read(handle, args.first().copied().unwrap_or(undef)),
             "method" | "__get_method" => string_ptr_value(js_node_http_im_method(handle)),
             "url" | "__get_url" => string_ptr_value(js_node_http_im_url(handle)),
             "httpVersion" | "__get_httpVersion" => {
@@ -1822,9 +1822,8 @@ pub(super) fn closure_arg(value: Option<f64>) -> i64 {
     if tag != 0x7FFD {
         return 0;
     }
-    // #4909 — a Buffer chunk is POINTER_TAG too; `end(buf, cb)` used to
-    // treat the buffer as the `end(cb)` callback form, drop the chunk, and
-    // then call the buffer ("TypeError: value is not a function").
+    // #4909 — a Buffer chunk is POINTER_TAG too, so the tag alone does not
+    // tell `end(buf, cb)` from the `end(cb)` callback form.
     if unsafe { crate::server::types::js_value_is_closure(bits as i64) } == 0 {
         return 0;
     }

@@ -35,18 +35,12 @@ pub(in crate::stmt) struct DynamicI32Bound {
 ///   there at its `Let` site because it is index-used / strictly-i32-bounded).
 ///   Every read of the local in this loop already comes from that shadow, so
 ///   reusing it for the `icmp` introduces no new representation and no new
-///   hazard — the array-index fast path keeps working exactly as before.
-/// * It has no shadow. #6072: the old code installed one **into the shared
-///   map** right here, with nothing proving that the counter stays inside i32.
-///   A runtime bound above `INT32_MAX` — `for (let i = 2147483640; i < lim;
-///   i++)` with `lim = 2147483653` — wrapped the shadow to `INT32_MIN`, and
-///   because every `LocalGet` prefers the shadow over the f64 slot (issue #48),
-///   the counter went negative and the loop spun forever. Even the *slow*
-///   (guard-failed) cond read the wrapped shadow, so the runtime guard could
-///   not save it. Now we allocate a **loop-private** i32 counter that never
-///   enters the map: only the fast cond block reads it, the update block bumps
-///   it, and the body / slow cond keep reading the f64 slot, which `Update`
-///   maintains with exact JS semantics.
+///   hazard.
+/// * It has no shadow (#6072). It gets a **loop-private** i32 counter that never enters
+///   the shared map: only the fast cond block reads it, the update block bumps it, and
+///   the body / slow cond keep reading the f64 slot, which `Update` maintains with exact
+///   JS semantics. A shadow in the shared map would wrap at a runtime bound above
+///   `INT32_MAX`, and every `LocalGet` prefers the shadow over the f64 slot (issue #48).
 ///
 /// The guard proves, once, that the fast loop cannot leave i32 range:
 ///

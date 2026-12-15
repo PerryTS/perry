@@ -80,7 +80,7 @@ fn strip_nullish_union(ty: &HirType) -> Option<&HirType> {
 /// removes both and is **-14.5%** on the whole benchmark. This infers exactly
 /// the type that hand annotation would have written.
 ///
-/// # It is a CLAIM, and one consumer could not take one
+/// # It is a CLAIM
 ///
 /// This produces a *declared* type, so it is a claim, not a proof — the same
 /// claim the author's own `const names: string[] = e.names` would install,
@@ -89,13 +89,9 @@ fn strip_nullish_union(ty: &HirType) -> Option<&HirType> {
 /// `GC_TYPE_ARRAY` on the receiver and fall back, so a violated claim costs a
 /// branch and nothing else.
 ///
-/// `.length` used to be the exception: #7854 refused these ids there because
-/// its FALLBACK (`js_value_length_f64`) answered **0** for every value that
-/// carries no length where JS answers `undefined`, and continued instead of
-/// throwing for a nullish receiver (#7853). #7862 replaced that fallback with
-/// `js_value_length_property_f64` — ordinary property semantics — so `.length`
-/// now takes a claim on the same terms as an element read, and the refusal and
-/// its bookkeeping set are gone. `test_gap_declared_field_type_refine_guarded.ts`
+/// `.length` takes a claim on the same terms as an element read: its fallback,
+/// `js_value_length_property_f64`, has ordinary property semantics.
+/// `test_gap_declared_field_type_refine_guarded.ts`
 /// and `test_gap_7853_declared_array_length_runtime_value.ts` still pin it: the
 /// same declaration is handed strings, plain objects, numbers, `null` and
 /// `undefined`, and every row must match node.
@@ -107,11 +103,10 @@ fn strip_nullish_union(ty: &HirType) -> Option<&HirType> {
 /// Is `expr` a property READ whose declared type on the receiver's annotation is
 /// an array (`e.vals` on `type Env = { vals: Value[] }`)?
 ///
-/// #7854 taught `refine_type_from_init` to recover that type for a LOCAL
-/// (`const names = e.names`), which is why `names[i]` is an inline element read
-/// today. It did nothing for the read used DIRECTLY as a receiver — `e.vals[i]`,
-/// `p.toks[p.pos]` — because the HIR types a `PropertyGet` off a UNION receiver
-/// as `Any` (`perry-hir/src/analysis/value_types.rs`, the `Union` arm), so
+/// `refine_type_from_init` recovers that type for a LOCAL (`const names = e.names`, #7854),
+/// so `names[i]` is an inline element read. That does not help the read used DIRECTLY as
+/// a receiver — `e.vals[i]`, `p.toks[p.pos]` — because the HIR types a `PropertyGet` off a
+/// UNION receiver as `Any` (`perry-hir/src/analysis/value_types.rs`, the `Union` arm), so
 /// `static_type_of` answers `Any` and `expr/index_get.rs` routes the read to the
 /// `js_dyn_index_get` unknown-receiver dispatcher. In `gc-handoff/apps/interp.ts`
 /// — where the lexer, the parser cursor and the environment chain are all

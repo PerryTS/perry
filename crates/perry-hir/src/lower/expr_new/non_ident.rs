@@ -34,12 +34,7 @@ pub(crate) fn lower_new_non_ident(
     if let Some(class_expr) = class_expr_opt {
         // Static fields and blocks are part of ClassDefinitionEvaluation: they
         // run when the class expression is evaluated, before its constructor
-        // is called. This fast path used to lower `new class { ... }()` straight
-        // to `New { class_name }`, bypassing `lower_class_expr` and therefore
-        // dropping its inline static-initializer plan. In a lazy `__esm` chunk,
-        // the late module-init fallback then ran the block before the chunk had
-        // assigned helper bindings it captured (T3 Code's TerminalRegExpVisitor
-        // is one instance). Route classes with static initializers through the
+        // is called. Route classes with static initializers through the
         // ordinary class-expression lowering, then construct the resulting
         // evaluated class value.
         let has_static_initializers = class_expr.class.body.iter().any(|member| {
@@ -73,6 +68,7 @@ pub(crate) fn lower_new_non_ident(
                 .transpose()?
                 .unwrap_or_default();
             return Ok(Expr::NewDynamic {
+                cjs_class_ref: None,
                 callee: Box::new(class_value),
                 args,
                 byte_offset: new_byte_offset,
@@ -253,6 +249,7 @@ pub(crate) fn lower_new_non_ident(
         }
     }
     Ok(Expr::NewDynamic {
+        cjs_class_ref: None,
         byte_end: 0,
         callee,
         args,

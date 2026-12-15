@@ -806,3 +806,31 @@ pub unsafe extern "C" fn js_object_set_method_by_name(
     }
     obj_h.get_nanbox_f64()
 }
+
+/// Define `prototype[Symbol.asyncDispose]` as a builtin method.
+pub(crate) fn install_async_dispose(
+    prototype: f64,
+    info: *const crate::closure::JsFunctionInfo,
+    name: &str,
+    enumerable: bool,
+) {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let prototype = scope.root_nanbox_f64(prototype);
+    let method = scope.root_raw_mut_ptr(crate::closure::js_closure_alloc(info, 0));
+    method.with_mut_ptr(|m| crate::object::set_bound_native_closure_name(m, name));
+    let symbol = well_known_symbol("asyncDispose");
+    unsafe {
+        define_symbol_data_property(
+            prototype.get_nanbox_f64(),
+            crate::value::js_nanbox_pointer(symbol as i64),
+            method.with_mut_ptr::<crate::closure::ClosureHeader, _>(|m| {
+                crate::value::js_nanbox_pointer(m as i64)
+            }),
+        );
+    }
+    set_symbol_property_attrs(
+        crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as usize,
+        symbol as usize,
+        crate::object::PropertyAttrs::new(true, enumerable, true),
+    );
+}

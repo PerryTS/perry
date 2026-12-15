@@ -856,6 +856,12 @@ fn install_image_seeds(
                     super::canonical_keys::plain_lists_verified(),
                     records
                 );
+                if band_adopted {
+                    let (plain, constfn) = shapes::copied_records_verified();
+                    eprintln!(
+                        "perry-seed-image: copied records verified ({plain} plain, {constfn} constfn)"
+                    );
+                }
             }
         }
         None => {
@@ -1349,22 +1355,21 @@ pub(crate) unsafe fn resolve_layout_request(
 ) -> crate::codegen_abi::PublishedShape {
     assert!(!request.is_null(), "missing static layout request");
     resolve_layout_fields(
-        std::ptr::addr_of_mut!((*request).shape_id),
+        std::sync::atomic::AtomicU32::from_ptr(std::ptr::addr_of_mut!((*request).shape_id)),
         LayoutWord((*request).layout_word),
         proto,
     )
 }
 pub(crate) unsafe fn resolve_layout_fields(
-    identity: *mut u32,
+    identity: &std::sync::atomic::AtomicU32,
     word: LayoutWord,
     proto: u64,
 ) -> crate::codegen_abi::PublishedShape {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    let cell = AtomicU32::from_ptr(identity);
-    let mut id = cell.load(Ordering::Acquire);
+    use std::sync::atomic::Ordering;
+    let mut id = identity.load(Ordering::Acquire);
     if id == 0 {
         let proposed = shapes::allocate_declared_layout_id(proto).0;
-        id = match cell.compare_exchange(0, proposed, Ordering::AcqRel, Ordering::Acquire) {
+        id = match identity.compare_exchange(0, proposed, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => proposed,
             Err(id) => id,
         };
@@ -1400,6 +1405,10 @@ fn publish_layout_facts(
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
 ) -> u32 {
     if let Some(word) = unsafe { shapes::published_static_request(request, count) } {
+        debug_assert!(
+            unsafe { shapes::published_word_keys_match(word, list.arr(), count) },
+            "static layout request {word:#x} reused for other keys"
+        );
         return census_layout_request(path, request, word);
     }
     let keys = list.arr();

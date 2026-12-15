@@ -211,8 +211,7 @@ fn ensure_mt_exe_reachable(cmd: &mut Command) -> bool {
 
 /// Non-Windows hosts can't probe a Windows SDK, and the cross-compile path
 /// links with lld-link anyway (the bare `link.exe` fallback only fires after
-/// a loud lld-link-missing warning) — keep the pre-#6023 behavior of always
-/// embedding.
+/// a loud lld-link-missing warning), so always embed.
 #[cfg(not(target_os = "windows"))]
 fn ensure_mt_exe_reachable(_cmd: &mut Command) -> bool {
     true

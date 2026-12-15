@@ -83,10 +83,9 @@ pub(crate) static H2_PENDING_EVENTS: std::sync::LazyLock<Mutex<Vec<Http2PendingE
 
 thread_local! {
     /// Events drained out of [`H2_PENDING_EVENTS`] but not yet dispatched.
-    /// The drain used to snapshot into a bare local `Vec`, so every
-    /// not-yet-fired callback was unrooted again while earlier events ran
-    /// arbitrary JS (`call1` + microtasks). Parked here instead, one event
-    /// popped at a time, so the scanner below keeps custody until dispatch.
+    /// Parked here, not in a local `Vec`, and popped one at a time: earlier
+    /// events run arbitrary JS (`call1` + microtasks), and the scanner below must
+    /// keep every not-yet-fired callback rooted until dispatch.
     pub(crate) static H2_DRAINED_EVENTS: std::cell::RefCell<std::collections::VecDeque<Http2PendingEvent>> =
         const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
     /// Callback(s) of the event(s) currently being dispatched — a stack so a

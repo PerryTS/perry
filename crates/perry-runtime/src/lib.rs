@@ -416,12 +416,16 @@ mod web_button;
 mod web_ffi;
 #[cfg(target_os = "wasi")]
 pub mod web_host;
+// The host compiles `web_state` and `web_ui` for their unit tests only; their
+// callers exist on WASI alone.
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+#[cfg_attr(not(target_os = "wasi"), allow(dead_code))]
 pub mod web_state;
 pub mod web_storage;
 #[cfg(target_os = "wasi")]
 mod web_system;
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
+#[cfg_attr(not(target_os = "wasi"), allow(dead_code))]
 mod web_ui;
 #[cfg(all(target_os = "wasi", target_env = "p1"))]
 pub use web_ui::keyed as web_dom;

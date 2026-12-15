@@ -13,7 +13,7 @@ A page needs WebAssembly JavaScript Promise Integration (JSPI): Chrome or Edge 1
 perry app.ts -o dist --target web
 
 # A standalone module for another host, not a page
-perry app.ts -o app.wasm --target wasip1
+perry app.ts -o app.wasm --target wasi --wasi-preview 1
 
 # The previous raw module, for this release only
 perry app.ts -o app.wasm --target web-legacy
@@ -151,7 +151,7 @@ Preview 1 has no file modes or ownership, so `chmod`, `chown` and mode bits in
 `stat` do not behave as they do natively. `PERRY_WEB_PREOPEN` is not supported on
 Windows. There are no threads, so `fs.watch` and `fs/promises` `watch` poll the
 tree from a timer, at most every 25 ms and less often for a large tree; `--target
-wasi` and `wasip1` do the same.
+wasi` with either `--wasi-preview` does the same.
 
 ## UI Mapping
 

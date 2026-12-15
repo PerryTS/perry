@@ -23,11 +23,6 @@ pub(super) const DATABASES_ROWS: &[NativeModSig] = &[
     // stmt.run/get/all/iterate take JS-side variadic params. The runtime
     // consumes them as a single `*const ArrayHeader`, so VarArgsAsArray
     // packs every user-supplied arg into a real JS array before the call.
-    // Pre-#339 these used `NA_F64` and the runtime had to defensively
-    // bail when the high-16 bits looked like a NaN-box tag — fine for
-    // the no-arg case (TAG_UNDEFINED), but `.all('a')` passed a
-    // STRING-tagged f64 that also tripped the bail and the params were
-    // silently dropped.
     NativeModSig {
         module: "better-sqlite3",
         has_receiver: true,

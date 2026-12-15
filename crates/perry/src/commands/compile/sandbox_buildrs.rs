@@ -140,9 +140,7 @@ fn write_macos_buildrs_profile(
     Ok(path)
 }
 
-/// Static profile body. Could be parameterised per-package in the
-/// future (HIR-driven refinement is a #505 follow-up); for now the
-/// same profile is reused across packages.
+/// Static profile body, reused across packages.
 pub(super) fn build_macos_buildrs_profile() -> String {
     let mut s = String::new();
     s.push_str(";; perry build.rs sandbox profile (auto-generated, #505 MVP)\n");

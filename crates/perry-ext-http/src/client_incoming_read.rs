@@ -358,14 +358,21 @@ pub(crate) unsafe fn handle_drain(incoming: Handle) {
 }
 
 /// `res.read([size])`: a Buffer (a string after `setEncoding`), or `null` when
-/// nothing is available yet.
-pub(crate) fn read(handle: Handle, size: Option<usize>) -> f64 {
+/// nothing is available yet. `size` counts characters of the encoding's text.
+pub(crate) fn read(handle: Handle, size: f64) -> f64 {
+    let size = perry_ffi::JsValue::from_bits(size.to_bits());
+    let size = (size.is_number() && size.to_number().is_finite())
+        .then(|| size.to_number().max(0.0) as usize);
     let outcome = with_handle_mut::<IncomingMessageHandle, _, _>(handle, |im| {
         im.read.read_called = true;
         if im.read.destroyed {
             return None;
         }
         let available = im.body.len();
+        let size = size.map(|n| match im.encoding.as_deref() {
+            Some(encoding) => crate::client_surface::bytes_of_text(&im.body, encoding, n),
+            None => n,
+        });
         let n = match size {
             None => available,
             Some(n) if n <= available => n,

@@ -17,8 +17,7 @@
 //!
 //! # Module layout
 //!
-//! Originally a single ~4,100-line `stable_hash.rs`. Split (no behavior
-//! change) into topical sub-modules:
+//! The sub-modules are:
 //!
 //! - `primitives` — `SH` trait + primitive impls (`bool`, `u32`, `f64`, …)
 //! - `module`     — `Module`, `Import`, `Export`, `ModuleKind`, `ModuleInitKind`
@@ -28,7 +27,7 @@
 //! - `ops`        — `BinaryOp`, `UnaryOp`, `CompareOp`, `LogicalOp`, `UpdateOp`, `ArrayElement`, `CallArg`
 //! - `widgets`    — `WidgetDecl` + the whole `Widget*` tree
 //! - `expr`       — the giant `impl SH for Expr` (compacted to one arm per line)
-//! - `tests`      — moved-out `#[cfg(test)]` module
+//! - `tests`      — the `#[cfg(test)]` module
 //!
 //! Sub-modules are private; this file re-exports the public surface
 //! (`StableHasher`, `Djb2Hasher`, `hash_module`, `hash_module_with`).

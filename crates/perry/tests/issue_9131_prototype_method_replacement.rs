@@ -108,12 +108,12 @@ console.log("helper:", helperFresh.m());
 
 /// #9244: the per-instance prototype-override fast path in
 /// `js_native_call_method` resolves the method by ordinary property lookup.
-/// Before #9251, a runtime-wired generator carried the shared override flag but
-/// had no own or inherited `map` — Perry synthesizes iterator helpers (#2874)
-/// further down the dispatch tower. Returning on the lookup MISS called
-/// `undefined`, so `[...gen().map(f)]` threw `TypeError: undefined is not
-/// iterable`. The dedicated user-origin signal now keeps runtime wiring out of
-/// that path; the genuine resolved override below still proves that user
+/// A runtime-wired generator carries the shared override flag but has no own or
+/// inherited `map` — Perry synthesizes iterator helpers (#2874) further down the
+/// dispatch tower. Returning on the lookup MISS would call `undefined`, so
+/// `[...gen().map(f)]` would throw `TypeError: undefined is not iterable`. The
+/// dedicated user-origin signal keeps runtime wiring out of that path; the genuine
+/// resolved override below still proves that user
 /// replacement wins over the class vtable.
 #[test]
 fn runtime_wiring_preserves_synthesized_helpers_and_user_override_still_wins() {

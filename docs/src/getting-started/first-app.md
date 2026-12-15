@@ -53,7 +53,7 @@ perry app.ts -o app --target ios-simulator
 
 # Web (a page directory: index.html, perry-host.js and the module)
 perry app.ts -o dist --target web
-python3 -m http.server 8000 --directory dist   # or: perry run web app.ts
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist   # or: perry run web app.ts
 
 # Other platforms
 perry app.ts -o app --target windows

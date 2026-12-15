@@ -1,16 +1,10 @@
 //! Issue #6927 — generated clone symbols must be unforgeable by user names.
 //!
-//! Clone/body symbols used to be `{public}__<suffix>` (`__generic`,
-//! `__typed_f64`, …). A user function literally named `add__typed_f64`
-//! composed the SAME LLVM symbol as `add`'s typed clone, and
-//! `deduped_function_refs` (first-define-wins, added for minified same-name
-//! classes) silently dropped one of the two definitions: the user function's
-//! public entry was usurped by `add`'s clone, so every indirect call through
-//! its registered wrapper executed `add`'s body instead — a SILENT wrong
-//! result, not a loud verifier error. (Witnessed on v0.5.1280:
-//! `const g = add__typed_f64; g(2, 3)` returned 5 instead of 6.)
+//! A `{public}__<suffix>` clone symbol could equal a user function's name
+//! (`add__typed_f64`), and the dedup would silently drop one definition: a SILENT wrong
+//! result, not a loud verifier error.
 //!
-//! The fix reserves `$` as the generated-suffix separator (`{public}$generic`,
+//! `$` is the reserved generated-suffix separator (`{public}$generic`,
 //! `{public}$typed_f64`, `{public}$dupN`, the spec-ABI and proven-`this`
 //! suffixes): the identifier encoder never emits a raw `$`,
 //! so no user-derived public symbol can ever equal a generated one. These

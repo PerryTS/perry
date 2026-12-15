@@ -132,9 +132,8 @@ pub(super) const UNTRACED_PROMOTION_SURVIVAL_PERMILLE: u64 = 980;
 /// every other one (#7902: a process with a configured heap budget gets a
 /// quarter of it instead).
 ///
-/// GCFIX4: FIXED. It used to grow with old-gen at the last measurement, up to
-/// 512 MB, and the nursery cap grew with the promoted bytes, so after a
-/// live-to-churn flip the run promoted ever larger nurseries of garbage on the
+/// GCFIX4: FIXED, not grown with old-gen at the last measurement. After a
+/// live-to-churn flip a grown budget promotes ever larger nurseries of garbage on the
 /// refill's reading (gcstress `fragment`: 522 MB promoted, 0 bytes live). A
 /// large live old heap is not evidence that the young generation is still
 /// live. Re-measuring after EVERY untraced cycle instead costs a trace of a
@@ -292,14 +291,9 @@ pub(super) fn parse_promote_in_place(raw: Option<&str>) -> bool {
 /// 500 sits in the empty band, which on this reading runs 25 → 992 and would
 /// admit the steady-state 950 too.
 ///
-/// ★ It is set below 950 anyway, and the reason is a MEASURED moving target
-/// rather than a preference: three days earlier `asyncpipe`'s cycle 0 measured
-/// **770‰** over 172 415 objects, i.e. squarely between the modes, and at 950
-/// it would have paid a 172 415-object mark pass and then rolled back. #7959
-/// changed its shape (25‰ over 6 686 objects) and the outlier vanished. A
-/// cycle-0 threshold that only works while the corpus happens to be bimodal is
-/// fitted to a coincidence; this one is justified by its exposure instead —
-/// see above.
+/// ★ It is set below 950 anyway: a cycle-0 threshold that only works while the
+/// corpus happens to be bimodal is fitted to a coincidence, and this one is
+/// justified by its exposure instead — see above.
 pub(super) const FIRST_CYCLE_PROMOTE_SURVIVAL_PERMILLE: u64 = 500;
 
 /// The guards every in-place promotion shares, whatever supplies the ratio.

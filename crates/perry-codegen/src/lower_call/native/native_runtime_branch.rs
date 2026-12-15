@@ -555,8 +555,7 @@ return crate::lower_array_record_length::lower(ctx, &args[0]);
     // we just lower `args[0]` (the I18nString) and return its value.
     // Without this case, the receiver-less early-out below would
     // discard the I18nString and return `double 0.0`, which prints
-    // as `0` instead of the translated text — the symptom that broke
-    // the v0.5.7 i18n test before this fix landed.
+    // as `0` instead of the translated text.
     if module == "perry/i18n" && method == "t" && object.is_none() {
         if let Some(first) = args.first() {
             return lower_expr(ctx, first);

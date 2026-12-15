@@ -2,11 +2,10 @@
 //! listening port.
 //!
 //! The canonical cluster pattern — primary forks N workers, each worker
-//! `http.createServer().listen(port)` on the SAME port — historically
-//! "worked" silently while the second worker's bind failed (EADDRINUSE,
-//! swallowed) and no requests were served by it. Workers now bind with
-//! SO_REUSEPORT (`NODE_UNIQUE_ID` marks a worker) and report the bound
-//! address to the primary over the fork IPC channel, so:
+//! `http.createServer().listen(port)` on the SAME port — must not "work" silently
+//! while the second worker's bind fails (EADDRINUSE, swallowed) and it serves no
+//! requests. Workers bind with SO_REUSEPORT (`NODE_UNIQUE_ID` marks a worker) and report the
+//! bound address to the primary over the fork IPC channel, so:
 //!  - both workers' binds succeed (the second bind failing would mean no
 //!    second `'listening'` event, and this test times out),
 //!  - `cluster.on('listening', (worker, address))` fires per worker with
@@ -15,11 +14,10 @@
 //! That pair of `'listening'` events IS the SO_REUSEPORT shared-port proof:
 //! the regression this guards (the second worker's bind silently failing
 //! with EADDRINUSE) manifests as a missing second `'listening'` event. The
-//! test deliberately stops there. An earlier version also drove 4 HTTP
-//! requests through the shared port and counted two `'exit'` events after
-//! killing the workers; both tails are timing-races on loaded CI runners
-//! (SO_REUSEPORT connection load-balancing, kill->exit ordering) that flaked
-//! without testing anything beyond `node:http` + process lifecycle (which
+//! test deliberately stops there: driving HTTP requests through the shared port
+//! and counting `'exit'` events after killing the workers are timing-races on
+//! loaded CI runners (SO_REUSEPORT connection load-balancing, kill->exit ordering)
+//! that flake without testing anything beyond `node:http` + process lifecycle (which
 //! have their own coverage). Assert only the invariant #4914 is about.
 //!
 //! The primary discovers a free port by binding port 0 once and closing it

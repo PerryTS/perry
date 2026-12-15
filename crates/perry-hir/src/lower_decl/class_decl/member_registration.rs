@@ -54,19 +54,7 @@ pub(super) fn lower_noncomputed_class_member_registration(
 /// `[...x]`, destructuring, `Array.from`, `x[Symbol.iterator]()`, `for…of`
 /// through `GetIterator`) resolves (#5128, #9788).
 ///
-/// This used to lift the body into a top-level `__perry_iter_<class>`
-/// generator with `this` rewritten to an explicit first parameter by
-/// `replace_this_in_stmts`, plus a forwarding `@@iterator` wrapper. That
-/// rewrite is a hand-written walker that misses most expression shapes: it
-/// never reached a `PrivateGuard` / `PrivateBrandCheck` receiver (so
-/// `this.#head` threw "Cannot access private member from an object whose
-/// class did not declare it" — @redis/client's linked lists, #11170), and it
-/// skipped arrow bodies, template literals and several statement kinds, so
-/// their `this` read `undefined`. Nothing calls the lifted function directly
-/// any more (the `for…of` fast path goes through `GetIterator` since #9788),
-/// so the lift bought nothing.
-///
-/// `iterator_func_for_class` still records the class so the syntactic
+/// `iterator_func_for_class` records the class so the syntactic
 /// `for (… of new C())` detection keeps taking the iterator-protocol loop.
 ///
 /// Shared by `lower_class_decl` and `lower_class_from_ast` so class

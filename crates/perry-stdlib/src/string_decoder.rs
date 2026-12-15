@@ -965,8 +965,7 @@ mod tests {
     #[test]
     fn utf16le_lone_high_then_bmp_emits_wtf8_then_char() {
         // Buffered high surrogate followed by a non-low unit: Node emits the
-        // lone high *and* the trailing BMP char (it does not collapse to
-        // U+FFFD as the pre-#1182 behaviour did).
+        // lone high *and* the trailing BMP char; it does not collapse to U+FFFD.
         let mut s = StringDecoderHandle::with_mode(DecodingMode::Utf16Le);
         // 0x3DD8 (high surrogate) + 0x6100 ('a' in UTF-16LE).
         let out = write_utf16le(&mut s, &[0x3D, 0xD8, 0x61, 0x00]);

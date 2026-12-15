@@ -59,7 +59,7 @@ use perry_hir::{Expr, Param, Stmt};
 
 /// `PERRY_NUMBER_BY_CONSTRUCTION` gate. Enabled by default; `=0`/`off`/`false`
 /// empties the fact, reverting every reassigned numeric accumulator to the
-/// BigInt-aware dynamic-helper routing (pre-#8105 behaviour). Kept as an env
+/// BigInt-aware dynamic-helper routing. Kept as an env
 /// flag for A/B bisection, consistent with the sibling codegen fast paths
 /// (`PERRY_INLINE_NONBIGINT_BITWISE`, `PERRY_PTR_SHAPE_LOCALS`); both the
 /// build-level probe and the object cache key it, so a warm cache cannot serve
