@@ -1,11 +1,10 @@
 //! Assemble text with Perry's own LLVM (the MC layer that printed it).
 //!
 //! The statepoint backends print assembly so `gc_map` can rewrite the stack
-//! map (#7314), and the rewritten text used to go to whatever `clang` the host
-//! has. That clang can be older than the bundled LLVM, and an older assembler
-//! rejects directives the bundled LLVM prints: on GitHub's windows-2022 image
-//! (clang 20.1.8, Perry bundles LLVM 22) every Windows compile failed, first on
-//! `.seh_startepilogue`, then on COFF `.section ...,unique,N`.
+//! map (#7314). The rewritten text is assembled here and not by the host's
+//! `clang`, which can be older than the bundled LLVM and then rejects
+//! directives it prints: clang 20 refuses LLVM 22's `.seh_startepilogue` and
+//! COFF `.section ...,unique,N`.
 //!
 //! The LLVM C API has no assembler entry point, but module-level inline asm
 //! is parsed by the same `MCAsmParser` and streamed by the same object writer

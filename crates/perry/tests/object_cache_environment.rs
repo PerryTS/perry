@@ -1,6 +1,5 @@
 //! A recompile of unchanged sources reuses every cached module object whatever
-//! the job count, output path or PATH wrapper, while another `clang` on PATH
-//! still changes the key.
+//! the job count, output path, PATH wrapper or host `clang`.
 #![cfg(target_os = "linux")]
 
 use serde_json::Value;
@@ -119,27 +118,16 @@ fn objects_survive_job_count_output_path_and_path_wrappers() {
         "same objects, same binary"
     );
 
-    // Negative control: a different `clang` first on PATH is a different
-    // toolchain, so every module misses.
-    let Some(real_clang) = perry_codegen::linker::find_clang() else {
-        eprintln!("no clang found; skipping the toolchain negative control");
-        return;
-    };
+    // The bundled LLVM emits the objects, so a host `clang` that cannot even
+    // run leaves every one of them valid.
     let shim = tempfile::tempdir().unwrap();
     let shim_clang = shim.path().join("clang");
-    fs::write(
-        &shim_clang,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then \"{0}\" --version; echo object-cache-test-shim; exit 0; fi\nexec \"{0}\" \"$@\"\n",
-            real_clang.display()
-        ),
-    )
-    .unwrap();
+    fs::write(&shim_clang, "#!/bin/sh\nexit 1\n").unwrap();
     fs::set_permissions(&shim_clang, fs::Permissions::from_mode(0o755)).unwrap();
     let other = compile(project, "app3", "1", &prefixed_path(shim.path()));
-    assert_eq!(other["codegen_cache"]["hits"], 0, "{other}");
+    assert_eq!(other["codegen_cache"]["misses"], 0, "{other}");
     assert_eq!(
-        other["codegen_cache"]["misses"],
+        other["codegen_cache"]["hits"],
         cold_objects.len(),
         "{other}"
     );

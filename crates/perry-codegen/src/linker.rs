@@ -719,11 +719,15 @@ fn find_opt() -> Option<PathBuf> {
 /// tool's resolved path, size, mtime and `--version` text (two snapshot
 /// builds of one LLVM can share a path and a version string). PATH and the `PERRY_LLVM_*`
 /// overrides reach an object only through these, so another `opt` or `clang`
-/// changes the key and an unrelated PATH entry does not. Resolved once per
+/// changes the key and an unrelated PATH entry does not. The bundled LLVM runs
+/// neither tool, so a compile that uses it names none. Resolved once per
 /// process.
 pub fn object_toolchain_key() -> &'static str {
     static KEY: OnceLock<String> = OnceLock::new();
     KEY.get_or_init(|| {
+        if inprocess_requested(false) {
+            return "bundled".to_string();
+        }
         [("opt", find_opt()), ("clang", find_clang())]
             .into_iter()
             .map(|(name, tool)| match tool {
@@ -897,15 +901,8 @@ pub(crate) fn finish_native_emission(
     let obj_path = scratch.join("module.o");
     fs::write(&asm_path, &bytes)
         .with_context(|| format!("Failed to write {}", asm_path.display()))?;
-    // Same reasoning as the textual path: the version skew that motivated the
-    // in-process backend was an *IR* parse failure, and by this point the IR is
-    // gone — what is being assembled is text this LLVM just printed.
-    let assembler = find_clang().context(
-        "the statepoint compact-map rewrite needs an assembler to turn the \
-         natively-emitted assembly into an object, and no clang was found",
-    )?;
     let assembled = crate::gc_map::compact_and_assemble(
-        &assembler,
+        None,
         effective_target,
         &asm_path,
         &obj_path,
@@ -1080,16 +1077,8 @@ fn compile_ll_inprocess_in(
             fs::write(asm_path, &bytes)
                 .with_context(|| format!("Failed to write {}", asm_path.display()))
                 .map_err(|error| retain_failure(error))?;
-            // The in-process version-skew problem concerns IR parsing; any
-            // contemporary system clang can assemble the emitted text.
-            let assembler = find_clang()
-                .context(
-                    "the statepoint compact-map rewrite needs an assembler to turn \
-                 the emitted assembly into an object, and no clang was found",
-                )
-                .map_err(|error| retain_failure(error))?;
             crate::gc_map::compact_and_assemble(
-                &assembler,
+                None,
                 &plan.effective_target,
                 asm_path,
                 &plan.obj_path,
@@ -1329,7 +1318,7 @@ fn compile_input_to_object_in_with_retention(
 
     if let Some(asm_path) = &plan.asm_path {
         crate::gc_map::compact_and_assemble(
-            &plan.clang,
+            Some(&plan.clang),
             &plan.effective_target,
             asm_path,
             &obj_path,

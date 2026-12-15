@@ -68,6 +68,10 @@ fn check_perry_version() -> CheckResult {
     }
 }
 
+/// The bundled LLVM generates and assembles every ordinary compile, so only
+/// the paths named by `CLANG_CHECK` need a host clang.
+const CLANG_CHECK: &str = "clang (Windows --embed, PERRY_LLVM_INPROCESS=0)";
+
 fn check_clang() -> CheckResult {
     match perry_codegen::linker::find_clang() {
         Some(path) => {
@@ -83,8 +87,8 @@ fn check_clang() -> CheckResult {
                 "not found - install via your package manager (apt/dnf/pacman install clang) or set PERRY_LLVM_CLANG"
             };
             CheckResult {
-                name: "clang (LLVM codegen)".to_string(),
-                status: CheckStatus::Error,
+                name: CLANG_CHECK.to_string(),
+                status: CheckStatus::Warning,
                 details: Some(hint.to_string()),
             }
         }
@@ -99,8 +103,8 @@ fn classify_clang(path: &std::path::Path, version_output: Option<&str>) -> Check
     if let Some(major) = major {
         if major < perry_codegen::linker::MINIMUM_CLANG_MAJOR {
             return CheckResult {
-                name: "clang (LLVM codegen)".to_string(),
-                status: CheckStatus::Error,
+                name: CLANG_CHECK.to_string(),
+                status: CheckStatus::Warning,
                 details: Some(format!(
                     "{} at {} is too old ({} < {}); install clang-{}+ or set \
                      PERRY_LLVM_CLANG to a supported binary",
@@ -115,17 +119,17 @@ fn classify_clang(path: &std::path::Path, version_output: Option<&str>) -> Check
     }
     if major.is_none() {
         return CheckResult {
-            name: "clang (LLVM codegen)".to_string(),
+            name: CLANG_CHECK.to_string(),
             status: CheckStatus::Warning,
             details: Some(format!(
-                "could not determine the version of {} (Perry requires clang {}+)",
+                "could not determine the version of {} (clang {}+ is supported)",
                 path.display(),
                 perry_codegen::linker::MINIMUM_CLANG_MAJOR,
             )),
         };
     }
     CheckResult {
-        name: "clang (LLVM codegen)".to_string(),
+        name: CLANG_CHECK.to_string(),
         status: CheckStatus::Ok,
         details: Some(format!("{} ({})", version, path.display())),
     }
@@ -524,12 +528,12 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn clang_14_is_a_doctor_error() {
+    fn clang_14_is_a_doctor_warning() {
         let result = classify_clang(
             Path::new("/usr/bin/clang"),
             Some("Ubuntu clang version 14.0.0-1ubuntu1.1"),
         );
-        assert!(matches!(result.status, CheckStatus::Error));
+        assert!(matches!(result.status, CheckStatus::Warning));
         let details = result
             .details
             .expect("old clang should explain the failure");
