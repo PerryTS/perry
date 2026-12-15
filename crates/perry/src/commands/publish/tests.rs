@@ -100,38 +100,60 @@ fn a_dropped_flag_is_named_never_its_value() {
 #[derive(Default)]
 struct Recorder {
     calls: Vec<String>,
+    /// `(env var, flag value, fallback value)` for each lookup that takes them.
+    seen: Vec<(String, Option<String>, Option<String>)>,
     keychain: bool,
+}
+
+impl Recorder {
+    fn see(&mut self, env_var: &str, cli: Option<String>, saved: Option<&str>) {
+        self.calls.push(env_var.to_string());
+        self.seen
+            .push((env_var.to_string(), cli, saved.map(str::to_string)));
+    }
+
+    fn saved_for(&self, env_var: &str) -> Option<&str> {
+        let (.., saved) = self.seen.iter().find(|(var, ..)| var == env_var)?;
+        saved.as_deref()
+    }
 }
 
 impl AppleSources for Recorder {
     fn credential(
         &mut self,
-        _: Option<&str>,
+        cli: Option<&str>,
         env_var: &str,
-        _: Option<&str>,
+        saved: Option<&str>,
         _: &str,
     ) -> Option<String> {
-        self.calls.push(env_var.to_string());
-        Some(format!("{env_var}-value"))
+        self.see(env_var, cli.map(str::to_string), saved);
+        cli.or(saved)
+            .map(str::to_string)
+            .or_else(|| Some(format!("{env_var}-value")))
     }
     fn path(
         &mut self,
-        _: Option<&Path>,
+        cli: Option<&Path>,
         env_var: &str,
-        _: Option<&str>,
+        saved: Option<&str>,
         _: &str,
     ) -> Option<String> {
-        self.calls.push(env_var.to_string());
+        self.see(
+            env_var,
+            cli.map(|p| p.to_string_lossy().into_owned()),
+            saved,
+        );
         Some(format!("/fixture/{env_var}"))
     }
     fn explicit_path(
         &mut self,
         cli: Option<&Path>,
         env_var: &str,
-        _: Option<&str>,
+        saved: Option<&str>,
     ) -> Option<String> {
-        self.calls.push(env_var.to_string());
-        cli.map(|p| p.to_string_lossy().into_owned())
+        let cli = cli.map(|p| p.to_string_lossy().into_owned());
+        self.see(env_var, cli.clone(), saved);
+        cli
     }
     fn keychain_export(&mut self, _: Option<&str>) -> Option<(String, String)> {
         self.calls.push("keychain".into());
@@ -224,6 +246,84 @@ fn an_apple_target_consults_the_sources_in_the_same_order() {
         assert_eq!(apple.team_id.as_deref(), Some("TEAM"));
         assert_eq!(apple.key_id.as_deref(), Some("KEY"));
     }
+}
+
+#[test]
+fn the_identity_follows_the_target_and_perry_toml() {
+    let flag = "Developer ID Application: Fixture";
+    let with_macos_identity = || AppleInputs {
+        macos_signing_identity: Some("Developer ID Application: perry.toml macos"),
+        ..inputs()
+    };
+    let mut ios = Recorder::default();
+    let got = resolve_apple_credentials(
+        "ios",
+        &args_with_apple_flags(),
+        &AppleInputs {
+            is_ios: true,
+            ..with_macos_identity()
+        },
+        &mut ios,
+    );
+    assert_eq!(got.identity.as_deref(), Some(flag));
+
+    let mut macos = Recorder::default();
+    let got = resolve_apple_credentials(
+        "macos",
+        &args_with_apple_flags(),
+        &with_macos_identity(),
+        &mut macos,
+    );
+    assert_eq!(
+        got.identity.as_deref(),
+        Some("Developer ID Application: perry.toml macos")
+    );
+
+    let mut plain = Recorder::default();
+    let got = resolve_apple_credentials("macos", &args_with_apple_flags(), &inputs(), &mut plain);
+    assert_eq!(got.identity.as_deref(), Some(flag));
+}
+
+#[test]
+fn perry_toml_wins_over_the_saved_config_and_the_flag_is_passed_through() {
+    let saved = AppleSavedConfig {
+        team_id: Some("SAVED-TEAM".into()),
+        ..Default::default()
+    };
+    let resolve = |toml_team_id| {
+        let mut sources = Recorder::default();
+        resolve_apple_credentials(
+            "macos",
+            &no_flags(),
+            &AppleInputs {
+                saved: Some(&saved),
+                toml_team_id,
+                ..inputs()
+            },
+            &mut sources,
+        );
+        sources
+    };
+    assert_eq!(
+        resolve(Some("TOML-TEAM")).saved_for("PERRY_APPLE_TEAM_ID"),
+        Some("TOML-TEAM")
+    );
+    assert_eq!(
+        resolve(None).saved_for("PERRY_APPLE_TEAM_ID"),
+        Some("SAVED-TEAM")
+    );
+
+    let mut sources = Recorder::default();
+    resolve_apple_credentials("macos", &args_with_apple_flags(), &inputs(), &mut sources);
+    let (_, cli, _) = &sources.seen[0];
+    assert_eq!(cli.as_deref(), Some("TEAM"));
+}
+
+#[test]
+fn an_unknown_target_is_shown_by_its_own_name() {
+    assert_eq!(target_display_name("macos"), "macOS");
+    assert_eq!(target_display_name("watchos"), "watchOS");
+    assert_eq!(target_display_name("harmonyos"), "harmonyos");
 }
 
 #[test]

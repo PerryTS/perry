@@ -105,6 +105,23 @@ pub fn run(args: PublishArgs, format: OutputFormat, use_color: bool, _verbose: u
     result
 }
 
+/// A saved `default_target` can name something publish does not know; show that
+/// name rather than a platform it is not.
+fn target_display_name(target: &str) -> &str {
+    match target {
+        "macos" => "macOS",
+        "ios" => "iOS",
+        "visionos" => "visionOS",
+        "tvos" => "tvOS",
+        "watchos" => "watchOS",
+        "android" => "Android",
+        "linux" => "Linux",
+        "windows" => "Windows",
+        "web" => "Web",
+        other => other,
+    }
+}
+
 #[allow(unused_assignments)] // see the `done` declaration below
 fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> Result<()> {
     let project_dir = args.project.canonicalize().unwrap_or(args.project.clone());
@@ -196,17 +213,7 @@ fn run_async(mut args: PublishArgs, format: OutputFormat, _use_color: bool) -> R
         bail!("No target specified. Use: perry publish <macos|ios|visionos|tvos|watchos|android|linux|windows|web>");
     };
 
-    let target_display = match target_name.as_str() {
-        "ios" => "iOS",
-        "visionos" => "visionOS",
-        "tvos" => "tvOS",
-        "watchos" => "watchOS",
-        "android" => "Android",
-        "linux" => "Linux",
-        "windows" => "Windows",
-        "web" => "Web",
-        _ => "macOS",
-    };
+    let target_display = target_display_name(&target_name);
     let is_ios = target_name == "ios";
     let is_visionos = target_name == "visionos";
     let is_tvos = target_name == "tvos";
