@@ -365,17 +365,10 @@ fn lower_array_index_set_via_runtime_key(
                     assignment_strict,
                 )
             };
-            match rep {
-                Some(read) => super::index_set_rep::emit(
-                    ctx,
-                    &arr_box,
-                    &guard_idx_i32,
-                    &val_double,
-                    value_plain,
-                    read,
-                    exact,
-                )?,
-                None => super::index_set_guarded::emit_guarded_inbounds_array_store(
+            // The guarded inline store, the site's store without a rep; its
+            // own misses take the exact store.
+            let guarded = |ctx: &mut FnCtx<'_>| {
+                super::index_set_guarded::emit_guarded_inbounds_array_store(
                     ctx,
                     &arr_box,
                     &guard_idx_i32,
@@ -386,7 +379,34 @@ fn lower_array_index_set_via_runtime_key(
                     value_is_numeric,
                     super::index_set_guarded::AppendGrow::for_receiver(object),
                     exact,
+                )
+            };
+            match rep {
+                // A miss of the Boxed arm (an old element that is not a
+                // singleton special, an F64-kind Array, a moved receiver)
+                // takes the guarded store, which retires an old pointer
+                // inline (`index_set_rep`, the Boxed arm).
+                Some(read) if read.rep.elem == crate::codegen::FactsElemRep::Boxed => {
+                    super::index_set_rep::emit(
+                        ctx,
+                        &arr_box,
+                        &guard_idx_i32,
+                        &val_double,
+                        value_plain,
+                        read,
+                        guarded,
+                    )?
+                }
+                Some(read) => super::index_set_rep::emit(
+                    ctx,
+                    &arr_box,
+                    &guard_idx_i32,
+                    &val_double,
+                    value_plain,
+                    read,
+                    exact,
                 )?,
+                None => guarded(ctx)?,
             }
             Ok(val_double)
         },
