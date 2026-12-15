@@ -984,21 +984,23 @@ export function widgetSetAccessibilityLabel(widget: Widget, text: string): void;
 /**
  * The role a screen reader reports for `widget`: `"button"`, `"link"`, `"image"`, `"text"`,
  * `"textfield"`, `"checkbox"`, `"radio"`, `"slider"`, `"list"` or `"group"`. Any other
- * string is ignored, as is `"text"` on web. macOS and `--target web-runtime` only; a no-op elsewhere.
+ * string is ignored, as is `"text"` on web. iOS has no trait for `"textfield"` or `"slider"`,
+ * which do nothing there, and reports `"radio"` as a button; Android reports `"link"` as a
+ * button. macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere.
  */
 export function widgetSetAccessibilityRole(widget: Widget, role: string): void;
-/** The value a screen reader reads for `widget`, such as "3 of 5". macOS and `--target web-runtime` only; a no-op elsewhere. */
+/** The value a screen reader reads for `widget`, such as "3 of 5". macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function widgetSetAccessibilityValue(widget: Widget, text: string): void;
-/** The hint a screen reader reads after the name, such as "Opens the page". macOS and `--target web-runtime` only; a no-op elsewhere. */
+/** The hint a screen reader reads after the name, such as "Opens the page". macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function widgetSetAccessibilityHint(widget: Widget, text: string): void;
 /**
  * `1` hides `widget` from screen readers while it stays on screen; `0` shows it again.
- * macOS and `--target web-runtime` only; a no-op elsewhere.
+ * macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere.
  */
 export function widgetSetAccessibilityHidden(widget: Widget, hidden: number): void;
-/** The identifier UI automation finds `widget` by (web `data-testid`). macOS and `--target web-runtime` only; a no-op elsewhere. */
+/** The identifier UI automation finds `widget` by (web `data-testid`). macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function widgetSetAccessibilityIdentifier(widget: Widget, id: string): void;
-/** Have the screen reader speak `text` without moving focus. macOS and `--target web-runtime` only; a no-op elsewhere. */
+/** Have the screen reader speak `text` without moving focus. Android drops one made before the app is on screen. macOS, iOS, Android and `--target web-runtime` only; a no-op elsewhere. */
 export function accessibilityAnnounce(text: string): void;
 /**
  * A caption for a form field. Web: a `<label for>` bound to `field` (or to the first

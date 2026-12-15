@@ -1,3 +1,4 @@
+pub mod accessibility;
 pub mod adbanner;
 pub mod alert;
 pub mod attributed_text;
@@ -191,7 +192,7 @@ fn release_widget(handle: i64) {
 /// switch; an image view is no accessibility element until it has a name.
 pub fn set_accessibility_label(handle: i64, text_ptr: *const u8) {
     let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr) };
-    let Some(view) = toggle::switch(handle).or_else(|| get_widget(handle)) else {
+    let Some(view) = accessibility::target(handle) else {
         return;
     };
     let label = objc2_foundation::NSString::from_str(&text);
