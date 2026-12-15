@@ -1154,12 +1154,24 @@ fn operand_needs_residual_coerce(ctx: &FnCtx<'_>, expr: &Expr, fallback_coerced:
 fn lower_operand_as_number(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
     let (raw, fallback_coerced) = lower_arithmetic_operand(ctx, expr)?;
     if operand_needs_residual_coerce(ctx, expr, fallback_coerced) {
-        Ok(ctx
-            .block()
-            .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &raw)]))
+        Ok(emit_residual_coerce(ctx, &raw))
     } else {
         Ok(raw)
     }
+}
+
+/// R-COERCE-ARM: the residual ToNumber of an arithmetic operand. A plain
+/// double is its own ToNumber, so only a tagged value (an int32 box, a
+/// string, a boolean, an object with `valueOf`, ...) takes the
+/// `js_number_coerce` call, in a cold arm of its own. The call is a GC
+/// statepoint: on the merge of a conditional, or of a read's inline and slow
+/// arms, every iteration of a loop paid it plus the spills and reloads of
+/// every live GC value around it (`(len === 0 ? first :
+/// view.getUint32(..)) ^ view.getUint32(..)`). The test runs exactly where
+/// the call ran, after both operands are evaluated, so the order of
+/// `valueOf` calls is unchanged.
+fn emit_residual_coerce(ctx: &mut FnCtx<'_>, raw: &str) -> String {
+    super::dispatch::emit_math_to_number(ctx, raw)
 }
 
 /// Repsel Phase 4a.0: number-context lowering of a numeric-proven logical
@@ -1831,8 +1843,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 {
                     super::facts_number::arith_to_number(ctx, left, k, &l_raw)?
                 } else {
-                    ctx.block()
-                        .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &l_raw)])
+                    emit_residual_coerce(ctx, &l_raw)
                 }
             } else {
                 l_raw
@@ -1845,8 +1856,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 {
                     super::facts_number::arith_to_number(ctx, right, k, &r_raw)?
                 } else {
-                    ctx.block()
-                        .call(DOUBLE, "js_number_coerce", &[(DOUBLE, &r_raw)])
+                    emit_residual_coerce(ctx, &r_raw)
                 }
             } else {
                 r_raw
