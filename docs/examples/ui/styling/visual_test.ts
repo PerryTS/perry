@@ -6,7 +6,7 @@
 // screenshot to expectation cell-by-cell.
 // docs: docs/src/ui/styling.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, tvos-simulator, watchos-simulator, web, wasm, android
+// targets: ios-simulator, tvos-simulator, watchos-simulator, web, android
 
 import {
     App, VStack, HStack, Text, Button, TextField, TextArea, SecureField,

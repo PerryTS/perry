@@ -1,7 +1,7 @@
 // demonstrates: responsive centered content with a maximum width and padding
 // docs: docs/src/ui/layout.md
 // platforms: macos, linux, windows
-// targets: web, wasm
+// targets: web
 
 import { App, VStack, Text, widgetSetMaxWidth, setPadding } from "perry/ui";
 

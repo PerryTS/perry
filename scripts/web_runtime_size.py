@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Profile a WASM file or measure a disposable web-runtime A/B build."""
+"""Profile a WASM file or measure a disposable web A/B build."""
 import argparse
 from collections import Counter
 import gzip
@@ -128,7 +128,7 @@ def experiment(root):
             raise ValueError(f"{name} reference failed: {oracle}")
         env = dict(os.environ, PERRY_RUNTIME_DIR=str(runtime), PERRY_NO_AUTO_OPTIMIZE="1",
                    PERRY_EXTRA_LINK_ARGS="-Map=link.map", TMPDIR=str(work))
-        subprocess.run([perry, "compile", "app.ts", "--target", "web-runtime",
+        subprocess.run([perry, "compile", "app.ts", "--target", "web",
                         "--no-cache", "-o", "baseline"], cwd=work, env=env,
                        check=True, stdout=subprocess.PIPE, timeout=120)
         baseline = work / "baseline"

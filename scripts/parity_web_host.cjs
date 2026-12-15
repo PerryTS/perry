@@ -1,4 +1,4 @@
-// Runs the page `perry --target web` emits under Node, so `scripts/parity.py --mode web`
+// Runs the page `perry --target web-legacy` emits under Node, so `scripts/parity.py --mode web-legacy`
 // can compare its console output with Node's run of the same source.
 //
 //     node scripts/parity_web_host.cjs PAGE.html [ARG ...]
@@ -13,7 +13,7 @@ const html = fs.readFileSync(process.argv[2], "utf8");
 const runtime = /<script>([\s\S]*?)<\/script>/.exec(html);
 const wasm = /window\.__perryWasmB64 = "([^"]*)"/.exec(html);
 if (!runtime || !wasm) {
-  console.error(`parity_web_host: ${process.argv[2]} is not a perry --target web page`);
+  console.error(`parity_web_host: ${process.argv[2]} is not a perry --target web-legacy page`);
   process.exit(2);
 }
 process.argv.splice(1, 2, process.argv[2]);

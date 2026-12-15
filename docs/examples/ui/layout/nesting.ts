@@ -1,7 +1,7 @@
 // demonstrates: nested VStack/HStack + Spacer + Divider
 // docs: docs/src/ui/layout.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, web, wasm
+// targets: ios-simulator, web
 
 import { App, VStack, HStack, Text, Button, Spacer, Divider } from "perry/ui"
 

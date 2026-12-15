@@ -39,3 +39,17 @@ fn unknown_requirement_is_an_error_instead_of_silently_disabling_coverage() {
     assert!(error.contains("typo.ts"));
     assert!(error.contains("unknown doc-example requirement `auto-optmize`"));
 }
+
+#[test]
+fn a_web_banner_is_compiled_with_the_previous_backend_only_when_asked_for_it() {
+    let only = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(xcompile_target("web", &only(&[])), "web");
+    assert_eq!(xcompile_target("web", &only(&["web"])), "web");
+    assert_eq!(xcompile_target("web", &only(&["web-legacy"])), "web-legacy");
+    assert_eq!(xcompile_target("web", &only(&["web", "web-legacy"])), "web");
+    assert_eq!(
+        xcompile_target("android", &only(&["web-legacy"])),
+        "android"
+    );
+    assert!(target_buildable_reason("web-legacy", "windows").is_none());
+}

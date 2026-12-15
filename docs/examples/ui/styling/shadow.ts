@@ -1,7 +1,7 @@
 // demonstrates: drop shadow on a Button via widgetSetShadow (issue #185 Phase B)
 // docs: docs/src/ui/styling.md
 // platforms: macos, linux, windows
-// targets: ios-simulator, tvos-simulator, watchos-simulator, web, wasm, android
+// targets: ios-simulator, tvos-simulator, watchos-simulator, web, android
 
 // Phase B shadow closure complete across all 9 platforms (v0.5.296 →
 // v0.5.298): Apple via CALayer.shadow*, Web via CSS `box-shadow`, GTK4

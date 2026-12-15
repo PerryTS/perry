@@ -1,15 +1,15 @@
 // demonstrates: per-API wasm/web snippets shown in docs/src/platforms/wasm.md
 // docs: docs/src/platforms/wasm.md
 // platforms:
-// targets: wasm, web
+// targets: web
 // run: false
 
 // Empty `// platforms:` opts out of the host run phase. The `declare function`
 // FFI imports (`bloom_init_window`, `bloom_draw_rect`) lower to WASM imports
-// under `--target wasm` / `--target web`, but resolve through the host linker
+// under `--target web`, but resolve through the host linker
 // on a native compile — and the host has no `bloom_*` symbols, so a native
 // link fails with `undefined reference`. The cross-compile phase still drives
-// `--target wasm` and `--target web` to catch API drift in `declare function`,
+// `--target web` to catch API drift in `declare function`,
 // `fetch()`'s options shape, and `parallelMap` (whose FFI lives in
 // perry-runtime + perry-stdlib). `run: false` keeps the cross-compile artifact
 // from being executed.

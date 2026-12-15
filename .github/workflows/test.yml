@@ -4774,9 +4774,9 @@ jobs:
             # `--foo=a,b` at the comma when unquoted (array literal).
             # Repetition sidesteps the whole issue on every shell.
             #
-            # web + wasm cross-compile dropped from the macOS blocking gate
-            # in v0.5.429 — both targets are portable and the ubuntu-24.04
-            # matrix entry below already verifies them at 1× billing
+            # web cross-compile dropped from the macOS blocking gate
+            # in v0.5.429 — the target is portable and the ubuntu-24.04
+            # matrix entry below already verifies it at 1× billing
             # weight. Keep ios-simulator here because it requires Apple
             # SDK that only macOS runners (now macos-15, Xcode 16) have.
             cmd_xcompile_blocking: "./scripts/run_doc_tests.sh --verbose --xcompile-only --xcompile-only-target=ios-simulator"
@@ -4812,7 +4812,7 @@ jobs:
             # while its no-auto ext-archive routing issue is tracked.
             cmd_exclude_gallery: "./scripts/run_doc_tests.ps1 --verbose --skip-xcompile --filter-exclude ui/gallery.ts --filter-exclude stdlib/http/snippets.ts"
             cmd_gallery: "./scripts/run_doc_tests.ps1 --verbose --skip-xcompile --filter ui/gallery.ts"
-            cmd_xcompile_blocking: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only --xcompile-only-target=web --xcompile-only-target=wasm"
+            cmd_xcompile_blocking: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only --xcompile-only-target=web-legacy"
             cmd_xcompile_advisory: "./scripts/run_doc_tests.ps1 --verbose --xcompile-only"
             # Baseline captured from run #24735151417 (900x788).
             gallery_advisory: false
@@ -5015,7 +5015,7 @@ jobs:
         continue-on-error: ${{ matrix.gallery_advisory }}
         run: ${{ matrix.cmd_gallery }}
 
-      - name: Cross-compile for web + wasm (blocking)
+      - name: Cross-compile for web-legacy (blocking)
         id: xcompile_blocking
         run: ${{ matrix.cmd_xcompile_blocking }}
 
