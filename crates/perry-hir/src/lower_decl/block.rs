@@ -257,11 +257,7 @@ pub(crate) fn pre_register_forward_captured_lets(
     // like `else if` chains, see `push_nested_block_stmt_lists`) are appended
     // so a closure created EARLIER in a nested block that references a
     // `let`/`const` declared LATER in that SAME nested block is pre-registered
-    // too. Previously only the function-body TOP level was scanned, so a
-    // `try { let cb = () => x; let x = …; cb() }` (esbuild `__esm` streaming
-    // closures in the compiled query async-generator) fell through to
-    // `js_global_get_or_throw_unresolved` → `ReferenceError: x is not
-    // defined`. Function-scoped boxes preallocate at function entry (Phase
+    // too. Function-scoped boxes preallocate at function entry (Phase
     // 4/5); nested lexical boxes at their own block entry. Each declaration
     // reuses its id by span (`lexical_forward_decls`).
     //
@@ -270,12 +266,9 @@ pub(crate) fn pre_register_forward_captured_lets(
     // Nested scopes allocate a HIDDEN id (`fresh_local`, tracked in
     // `nested_forward_scope_ids`) that `rebind_nested_forward_scope_lets`
     // makes name-visible exactly while its own block is being lowered.
-    // Defining nested ids at function level (the initial implementation)
-    // leaked the name across the whole body: a same-named forward-captured
-    // `let` in a later sibling block was deduped against the earlier block's
-    // registration (both closures then shared one box — `1,1` instead of
-    // Node's `1,2`), and a reference AFTER the block resolved to the block's
-    // box (or its TDZ sentinel) instead of the outer/module binding.
+    // Nested ids are not defined at function level: a same-named forward-captured `let`
+    // in a later sibling block would share the earlier block's box, and a reference AFTER
+    // the block would resolve to the block's box (or its TDZ sentinel).
     // Function-WIDE closure-referenced names, for the `var` branch below.
     // `var` bindings hoist to function scope, so a closure ANYWHERE in the
     // body (before or after, same scope or not) that references the name must
@@ -1024,11 +1017,9 @@ fn lower_fn_body_block_stmt_inner(
 /// hoisted closure (the closure literal is built before the let's source
 /// position, so the let's box must already exist).
 ///
-/// Issue #633 followup: previously only `lower_fn_body_block_stmt`
-/// (function-decl bodies) emitted the prealloc; arrow-fn and fn-expr
-/// bodies did their own hoisting inline and skipped this analysis,
-/// leading to capture-of-uninitialized-slot for hoisted async fn decls
-/// that captured outer `let`s (the dispatch chain pattern in hono
+/// Issue #633: every function, arrow and fn-expr body that hoists function declarations
+/// needs this analysis; skipping it leaves a capture-of-uninitialized-slot for hoisted
+/// async fn decls that capture outer `let`s (the dispatch chain pattern in hono
 /// `compose()`).
 pub fn compute_prealloc_for_hoisted_closures(
     body: &[Stmt],
@@ -1440,10 +1431,9 @@ pub(crate) type ClassRenameScopeSave = Vec<(String, Option<(String, u32)>)>;
 ///
 /// A `class` declaration is block-scoped, so a bare block, an `if`/`else`
 /// branch, a loop body, a `try` / `catch` / `finally` block and a `switch` body
-/// each shadow an enclosing same-named class exactly as a `let` does. Before
-/// #9466 only FUNCTION bodies ran the disambiguation scan, so two sibling
-/// `{ class X { … } }` blocks registered one ClassId between them and the
-/// second block silently ran the first's body.
+/// each shadow an enclosing same-named class exactly as a `let` does. Without the scan
+/// two sibling `{ class X { … } }` blocks would register one ClassId between them and the
+/// second block would silently run the first's body (#9466).
 ///
 /// Deliberately mirrors [`register_block_forward_lexicals`] (#6062), which
 /// brackets this same boundary for TDZ names: record only what this call

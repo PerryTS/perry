@@ -86,7 +86,7 @@ mod explicit_target_validation_tests {
         }
     }
 
-    // Issue #13717: an unrecognized explicit --target used to fall through to
+    // Issue #13717: an unrecognized explicit --target must not fall through to
     // the host triple (e.g. Mach-O arm64 objects for linux-x86_64 misspellings
     // on an arm64 Mac). Misspellings must be rejected independently of what
     // the compile host happens to be — hence no host-related assumptions here.

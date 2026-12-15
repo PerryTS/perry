@@ -920,13 +920,13 @@ fn detect_optional_feature_usage_with_capabilities(
         // a quoted type name (`(globalThis as any).TextDecoder`, `"TextDecoder"`)
         // AND the HIR nodes the text lowering folds a construction into
         // (`TextEncoderNew`, `TextDecoderNew`, `TextDecoderDecode`, …), which
-        // carry no quotes at all. A text instance is now an ordinary object
+        // carry no quotes at all. A text instance is an ordinary object
         // linked to `TextEncoder.prototype` / `TextDecoder.prototype`, and those
         // prototypes — carrying the family's methods and accessors — are built
         // by `populate_builtin_prototype_methods` only under this feature. So a
-        // program that constructs a decoder without ever naming the type in
-        // quotes used to get an instance with no prototype, and every
-        // `d.decode` / `d.encoding` read on it answered `undefined`. Measured;
+        // program that constructs a decoder without ever naming the type in quotes would
+        // get an instance with no prototype, and every `d.decode` / `d.encoding` read on it
+        // would answer `undefined`.
         // `crates/perry/tests/text_decoder_dynamic_surface.rs` is exactly that
         // program shape.
         if hir_debug.contains("\"Text")

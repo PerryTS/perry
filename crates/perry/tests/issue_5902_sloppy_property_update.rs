@@ -3,10 +3,10 @@
 //! A member update performs GetValue, ToNumeric, the numeric step, and then
 //! PutValue. The final write may be rejected by [[Set]]. In sloppy scripts that
 //! rejection is a silent no-op; in strict code it throws a TypeError. Perry's
-//! update HIR previously lost the source strictness and always used the
-//! throwing by-name setter for `object.property++`. The same Test262 case also
-//! reaches `with (boxedString) length = value`; that helper accepted a strict
-//! flag but bypassed the strict-aware setter.
+//! update HIR must keep the source strictness and not always use the throwing
+//! by-name setter for `object.property++`. The same Test262 case also reaches
+//! `with (boxedString) length = value`; that helper must go through the
+//! strict-aware setter.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

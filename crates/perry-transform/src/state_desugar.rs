@@ -1250,9 +1250,7 @@ mod tests {
     #[test]
     fn module_init_uppercase_state_with_state_on_change_is_skipped() {
         // #764: `const cell = State("v"); stateOnChange(cell, …); cell.set(...)`
-        // at module-init level used to be hijacked into `__state_init` +
-        // `__state_set`, leaving `stateOnChange` registered against
-        // `undefined`. The fix preserves the original handle-based call.
+        // at module-init level keeps the original handle-based call.
         let mut module = Module::new("test");
         module
             .init

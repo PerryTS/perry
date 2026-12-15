@@ -509,7 +509,7 @@ fn intl_display_names_and_segmenter_gates_cover_computed_keys() {
 }
 
 /// Same corpus for every gate: a class-body-only use of another token-grep
-/// gate that used to scan init+functions only.
+/// gate must be found too.
 #[cfg(not(feature = "native-frontend-host"))]
 #[test]
 fn temporal_use_only_inside_a_class_body_enables_the_gate() {
@@ -610,8 +610,8 @@ fn construct_only_sloppy_this_is_not_the_global() {
         assert!(!ctx.uses_global_reflect && !ctx.uses_global_websocket, "{source}");
     }
 }
-/// Every other way to reach the function keeps the old behaviour: its
-/// `this` can be the global object.
+/// Every other way to reach the function leaves its
+/// `this` free to be the global object.
 #[test]
 fn construct_only_sloppy_this_escapes_when_called_otherwise() {
     for source in [

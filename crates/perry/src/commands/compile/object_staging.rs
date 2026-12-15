@@ -12,41 +12,26 @@
 //!
 //! # Why this module exists (#7167)
 //!
-//! The staging directory used to be created unconditionally, and removed by
-//! two hand-written `remove_dir` calls — one on the executable-link exit, one
-//! on the shared-library exit. `--no-link` returns before either, so it had no
-//! cleanup at all, and every `--no-link` compile left a
-//! `perry-objs-<pid>-<nanos>/` directory and its objects in the system temp
-//! directory forever.
+//! `--no-link` returns before any link-exit cleanup, so a staging directory it created
+//! would never be removed: the name carries the pid and a wall-clock nanosecond
+//! component, so no two invocations reuse one, and the leak grows with every compile.
+//! The compiler-output census (`scripts/compiler_output_harness/`) compiles the corpus
+//! with `--no-link` constantly, so such a leak costs gigabytes a day.
 //!
-//! That leak is unbounded in **compiles**: the directory name carries the pid
-//! and a wall-clock nanosecond component, so no two invocations ever reuse one.
-//! The machine this was written on had accumulated 3086 of them. Every
-//! `--no-link` user was affected, and the compiler-output census
-//! (`scripts/compiler_output_harness/`) compiles the corpus with `--no-link`
-//! constantly, so a measurement campaign bled gigabytes a day.
+//! Two structural rules, rather than a `remove_dir` at every exit:
 //!
-//! Two structural changes, rather than a third `remove_dir`:
-//!
-//! 1. **`--no-link` no longer creates a staging directory at all.** It cannot
-//!    leak one. This is not a cleanup that has to fire — it is work that never
-//!    happens. Three call sites that must each remember is how the third one
-//!    came to be missing (#7167's own diagnosis).
+//! 1. **`--no-link` creates no staging directory at all.** It cannot leak one. This
+//!    is not a cleanup that has to fire; it is work that never happens. Three call
+//!    sites that must each remember is how a cleanup comes to be missing.
 //! 2. **The staging directory is removed by `Drop`**, so *every* exit from the
-//!    pipeline — both links, the static-archive path, and any `?` in between —
-//!    cleans up through one site. A future fourth exit inherits the cleanup
-//!    instead of having to remember it.
+//!    pipeline, both links, the static-archive path, and any `?` in between, cleans up
+//!    through one site. A future fourth exit inherits the cleanup instead of having to
+//!    remember it.
 //!
-//! # Why deleting is safe (and why it was not, for the `.ll`)
+//! # Why deleting is safe
 //!
-//! #7144/#7168 could not simply unlink the `.ll` handed to `clang -c`: #7131
-//! had made that name a pure function of the IR, so two workers holding
-//! identical IR *shared* the path, and a per-call unlink could race a sibling.
-//! The fix there was to stop sharing.
-//!
-//! Nothing is shared here to begin with. The staging directory's name carries
-//! the pid and a monotonic wall-clock component, so it belongs to exactly one
-//! invocation; no other process can be looking at it, and removing it is
+//! The staging directory's name carries the pid and a monotonic wall-clock component, so it
+//! belongs to exactly one invocation; no other process can be looking at it, and removing it is
 //! unobservable to a concurrent compile. That is a structural property of the
 //! name, not a timing argument.
 //!
@@ -96,9 +81,9 @@ impl StagingDir {
     /// writing into the shared system temp directory — which is exactly the
     /// place this module exists to keep clean.
     pub(super) fn create_in(parent: &Path) -> Result<Self> {
-        // #4266 (2026-07-02 audit fleet P0): objects used to land at
-        // CWD-relative name-only paths, so two concurrent compiles sharing a
-        // working directory overwrote each other's `<module>.o` mid-link.
+        // #4266 (2026-07-02 audit fleet P0): objects at CWD-relative name-only paths would let
+        // two concurrent compiles sharing a working directory overwrite each other's `<module>.o`
+        // mid-link.
         // pid + a strictly-monotonic wall component (the linker.rs #509
         // discipline) keeps simultaneous invocations disjoint.
         let nanos = std::time::SystemTime::now()
@@ -136,9 +121,8 @@ impl Drop for StagingDir {
         }
         // `remove_dir_all`, not `remove_dir`: the directory belongs to this
         // invocation, so anything inside it is ours and a stray file must not
-        // be able to turn cleanup into a silent no-op. The old code removed
-        // the directory only when it was already empty, which meant one
-        // unexpected file re-created the leak this module exists to close.
+        // be able to turn cleanup into a silent no-op. `remove_dir` succeeds only on an empty
+        // directory, so one unexpected file would re-create the leak this module exists to close.
         //
         // Best-effort. A compile that produced the right answer must not fail
         // because a temp directory could not be unlinked.
@@ -148,10 +132,8 @@ impl Drop for StagingDir {
 
 /// Where a `--no-link` compile writes the objects it emits.
 ///
-/// `--no-link` used to ignore `-o` entirely and leave its objects in the temp
-/// staging directory — the flag's documented product ("produce object file
-/// only") existed only as a path printed on stdout, in a directory nobody
-/// deleted. Delivering to `-o` is what makes the objects the *user's* files:
+/// `--no-link` delivers its objects to `-o`: the flag's documented product is "produce
+/// object file only". Delivering to `-o` is what makes the objects the *user's* files:
 /// they persist because they are wanted, not because cleanup was missing.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct NoLinkDestination {

@@ -1,5 +1,5 @@
 //! Regression test for #5206: a runtime-unknown `eval(...)` / `new
-//! Function(<dynamic body>)` site no longer blocks the build by default.
+//! Function(<dynamic body>)` site does not block the build by default.
 //!
 //! The default (non-strict) behavior:
 //!   1. compilation SUCCEEDS even with such a site in a cold (never-taken)
@@ -11,11 +11,10 @@
 //!      dyn-eval interpreter: INVALID source (this fixture's `return (not
 //!      json)`) throws a catchable `SyntaxError` — matching Node — rather
 //!      than crashing or silently no-opping; valid subset-supported source
-//!      now actually runs.
+//!      actually runs.
 //!
 //! Strict-eval mode (CLI `--strict-eval` or `perry.eval = "error"` /
-//! `perry.strict = true` config) restores the historical hard compile-time
-//! refusal.
+//! `perry.strict = true` config) restores the hard compile-time refusal.
 
 use std::path::PathBuf;
 use std::process::Command;

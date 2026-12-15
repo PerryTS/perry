@@ -584,8 +584,7 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
         // Body-local enum. Enum accesses never need a runtime object: both the
         // named (`E.M`) and computed (`E[k]`) member paths are materialized
         // inline from `ctx.lookup_enum` (see lower/expr_member.rs), so
-        // registering the declaration is all a body-local enum needs. Only the
-        // registration was module-scope-only, which is why this used to bail.
+        // registering the declaration is all a body-local enum needs.
         //
         // The one real hazard is a name collision: registration is by name, and
         // `lower_enum_decl` REUSES an existing registration's members when the

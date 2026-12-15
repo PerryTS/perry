@@ -108,7 +108,7 @@ pub enum Stmt {
     /// proves the final capturing closure dead.
     ///
     /// Semantics are a *reclamation hint*: dropping this statement is always
-    /// correct (the cells just stay live, as before #7933). Carrying it
+    /// correct (the cells just stay live). Carrying it
     /// through a pass that renumbers LocalIds WITHOUT remapping these ids is
     /// NOT correct — the release would then free a live local's cell — so any
     /// id-substitution pass must either remap the list like a `LocalSet`

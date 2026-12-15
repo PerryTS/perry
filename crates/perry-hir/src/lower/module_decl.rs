@@ -1222,9 +1222,8 @@ pub(crate) fn lower_module_decl(
                             // Track exported values that need cross-module access.
                             // Any exported const/let with an initializer needs a global data slot
                             // so that importing modules can read its value at runtime.
-                            // Previously this only matched Object/Call/Array/New/Arrow expressions,
-                            // which caused exported string, number, bigint, and boolean constants
-                            // to be undefined when imported by other modules.
+                            // This includes string, number, bigint, and boolean constants, not only
+                            // Object/Call/Array/New/Arrow.
                             let needs_export_global = true;
 
                             // Check if this is a Widget({...}) call from perry/widget

@@ -106,8 +106,8 @@ fn runtime_dir() -> PathBuf {
 /// Literal-source `Function` / `Function.apply` / `Function.call` are const-folded and
 /// compiled; only the runtime-assembled argument list is a deferred eval surface. The
 /// `mysql2` arm mirrors that library's codegen: build the arg list with `.concat()`,
-/// hand it to `Function.apply`, then `.apply` the result — the shape that used to
-/// surface as "Function.prototype.apply was called on a value that is not a function".
+/// hand it to `Function.apply`, then `.apply` the result — the shape that must not fail with
+/// "Function.prototype.apply was called on a value that is not a function".
 const MAIN_FIXTURE: &str = r#"
 const add: any = Function("a", "b", "return a + b;");
 console.log("LITERAL_FN:" + add(1, 2));

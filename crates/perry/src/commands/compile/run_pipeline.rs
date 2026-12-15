@@ -209,7 +209,7 @@ fn compile_target(
 
     // #2309: tree-shake the final module graph — prune unreachable
     // node_modules modules and re-raise any deferred refusal that survives.
-    // No-op unless tree-shaking is enabled (byte-identical to pre-#2309).
+    // No-op unless tree-shaking is enabled.
     // The compile's one activation pass (dynamic reach runs it) and its roots
     // go to the facts (`perry_wpfacts::Activation`).
     let (activation, activation_roots) = activation::run(&args, &mut ctx)?;

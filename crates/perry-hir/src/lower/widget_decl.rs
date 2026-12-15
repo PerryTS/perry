@@ -214,9 +214,8 @@ pub(crate) fn try_lower_widget_decl(
                 // follow-up: parse_entry_field_value_spec recurses through
                 // array literals (`[X]` → `Array<X>`) and object literals
                 // (`{k: 'string'}` → `Object`), so users can describe
-                // nested shapes without falling into the catch-all that
-                // used to collapse everything to `String` and break
-                // SwiftUI `ForEach` over arrays of objects.
+                // nested shapes without falling into a catch-all that would collapse everything to
+                // `String` and break SwiftUI `ForEach` over arrays of objects.
                 if let ast::Expr::Object(obj) = kv.value.as_ref() {
                     for field_prop in &obj.props {
                         if let ast::PropOrSpread::Prop(p) = field_prop {

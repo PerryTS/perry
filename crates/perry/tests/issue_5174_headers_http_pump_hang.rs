@@ -3,8 +3,8 @@
 //! client's response callback never fired and the process hung (exit 124 under
 //! `timeout`).
 //!
-//! Root cause: `new Headers()` flips the compiler's `uses_fetch` flag, which
-//! used to keep the whole `http-client` perry-stdlib feature in the
+//! Root cause: `new Headers()` flips the compiler's `uses_fetch` flag, which must not
+//! keep the whole `http-client` perry-stdlib feature in the
 //! auto-optimize rebuild. That feature compiles BOTH the Web Fetch API
 //! (`src/fetch/`) AND the bundled node:http client (`src/http.rs` /
 //! `src/axios.rs`). With `node:http` simultaneously routed to `perry-ext-http`,
@@ -48,8 +48,7 @@ fn compile(dir: &std::path::Path, source: &str) -> PathBuf {
         String::from_utf8_lossy(&compile.stderr)
     );
 
-    // The bundled node:http client previously collided with perry-ext-http;
-    // the fix should leave the link clean.
+    // The bundled node:http client must not collide with perry-ext-http: the link stays clean.
     let stderr = String::from_utf8_lossy(&compile.stderr);
     assert!(
         !stderr.contains("duplicate symbol '_js_http_process_pending'")

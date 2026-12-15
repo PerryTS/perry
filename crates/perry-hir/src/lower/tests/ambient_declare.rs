@@ -82,13 +82,13 @@ fn function_declared_before_the_ambient_line_reads_the_global() {
     );
 }
 
-/// `declare var` in a Script entry used to be published as a non-configurable
-/// global property before user code ran, so a later
-/// `Object.defineProperty(globalThis, "dVar", …)` threw.
+/// `declare var` in a Script entry must not be published as a non-configurable
+/// global property before user code runs, or a later
+/// `Object.defineProperty(globalThis, "dVar", …)` throws.
 ///
 /// #11591: a plain `.ts` entry (no import/export) is a module under Node, not
 /// a Script — GlobalDeclarationInstantiation's `var`-to-`globalThis`
-/// reflection now applies only under the explicit global-script opt-in
+/// reflection applies only under the explicit global-script opt-in
 /// (`PERRY_GLOBAL_SCRIPT_THIS`), same as the sibling `crates/perry/tests/`
 /// reflection tests (#5579/#5848/#8595). Those opt in per-subprocess via the
 /// env var; this test lowers in-process instead, and
@@ -307,9 +307,7 @@ fn typeof_before_an_ambient_let_does_not_throw() {
 }
 
 /// `declare const __platform__: number` is Perry's compile-time platform
-/// constant. The backends fold it from a `Stmt::Let` with NO initializer; since
-/// #6871 materialized `undefined` for every uninitialized lexical binding, the
-/// constant read `undefined` on every target.
+/// constant. The backends fold it from a `Stmt::Let` with NO initializer (#6871).
 #[test]
 fn compile_time_constants_keep_their_uninitialized_binding() {
     let hir = lower(

@@ -871,10 +871,9 @@ fn wrap_aliases_import_for_hoisted_class_extends_and_strips_iife_var() {
     // it doesn't re-bind in IIFE scope and shadow the outer alias when
     // the IIFE runs.
     //
-    // Issue #665 (third pass): the alias `import_dep` is now used as
-    // the import local name directly (`import import_dep from "./dep.cjs"`),
-    // so the separate `const import_dep = _req_N;` line is no longer
-    // needed. The hoisted class's `extends import_dep.A` still resolves
+    // Issue #665: the alias `import_dep` is the import local name directly
+    // (`import import_dep from "./dep.cjs"`), so no separate `const import_dep = _req_N;`
+    // line is emitted. The hoisted class's `extends import_dep.A` still resolves
     // because `import_dep` is a module-scope binding.
     let src = "var import_dep = require(\"./dep.cjs\");\nclass B extends import_dep.A {\n  foo = 1;\n}\nexports.B = B;";
     let wrapped = wrap_with_targets(src, "/tmp/test.js", &["./dep.cjs"]);
@@ -948,11 +947,10 @@ fn wrap_emits_direct_default_export_for_class_module_exports() {
 #[test]
 fn wrap_flat_emits_class_module_exports_that_closes_over_top_level_const() {
     // Issue #4933: `module.exports = StackUtils` where the class reads a
-    // top-level `const` (so the #2310 hoist guard refuses to lift it). The
-    // old path degraded to `export default _cjs`, losing class identity —
-    // statics, `.prototype`, and the closure all read `undefined` on the
-    // consumer side. The flat path drops the IIFE so the class stays a real
-    // top-level declaration with full identity.
+    // top-level `const` (so the #2310 hoist guard refuses to lift it). Degrading to
+    // `export default _cjs` would lose class identity: statics, `.prototype`, and the
+    // closure would read `undefined` on the consumer side. The flat path drops the
+    // IIFE so the class stays a real top-level declaration with full identity.
     let src = "const natives = ['a', 'b'];\n\
                    class StackUtils {\n\
                      static nodeInternals() { return natives.slice(); }\n\

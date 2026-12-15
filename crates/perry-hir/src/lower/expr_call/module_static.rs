@@ -253,10 +253,8 @@ pub(super) fn try_module_static_methods(
                                 args.into_iter().next().unwrap(),
                             ))));
                         }
-                        // Issue #648 fallout: `fs.rmSync(path, opts?)` was
-                        // historically silently no-op'd by `js_native_call_method`'s
-                        // catch-all when the method wasn't statically wired. Now
-                        // that catch-all throws, we need an explicit lowering.
+                        // `fs.rmSync(path, opts?)` needs an explicit lowering: `js_native_call_method`'s
+                        // catch-all throws for a method that isn't statically wired (#648).
                         // Routes to FsRmRecursive (recursive removal); the
                         // `{recursive,force,maxRetries,retryDelay}` opts arg is
                         // ignored — `js_fs_rm_recursive` already does recursive

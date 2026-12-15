@@ -14,10 +14,8 @@
 //! exotic receivers (`process.env`, `arguments`) and a class accessor. Each
 //! line prints the value read and the value node prints.
 //!
-//! The read site no longer holds an entry (db6b253e9: "property reads hold no
-//! site state; the old read caches are deleted"), so there is no prime count
-//! left to assert: the `read_holder_primes` / `read_absent_primes` counters
-//! went with the caches. What stays is the contract: a read answered from the
+//! The read site holds no entry (db6b253e9: "property reads hold no site state"), so
+//! there is no prime count to assert. The contract is: a read answered from the
 //! receiver's and the holder's shapes must see each of these changes, and any
 //! stale answer prints a line that does not end in ` ok`.
 

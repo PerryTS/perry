@@ -73,7 +73,7 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                             original.name, err
                         );
                     }
-                    // Continue with specialization even on constraint errors (for now)
+                    // Continue with specialization even on constraint errors
                 }
                 let mut specialized =
                     specialize_function(original, &request.type_args, request.new_id);
@@ -127,7 +127,7 @@ fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationCont
                             original.name, err
                         );
                     }
-                    // Continue with specialization even on constraint errors (for now)
+                    // Continue with specialization even on constraint errors
                 }
                 let new_id = ctx.fresh_class_id();
                 // #7632: `new Gen<number>()` constructs `Gen$num`, and the

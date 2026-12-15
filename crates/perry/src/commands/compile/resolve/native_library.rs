@@ -1656,10 +1656,8 @@ fn arch_for_target_key(target: Option<&str>) -> Option<&'static str> {
         Some("harmonyos-simulator") => Some("x64"),
         // ios/tvos/watchos/visionos: device builds are always arm64 (or
         // arm64_32 for watchOS). Simulators are arm64 on Apple Silicon
-        // hosts and x64 on Intel hosts — we don't currently expose the
-        // host distinction at the manifest level. Stick with the
-        // OS-only key for now; per-arch keys can be added later if
-        // wrappers start needing them.
+        // hosts and x64 on Intel hosts, and the manifest does not expose the host
+        // distinction, so the key is OS-only.
         _ => None,
     }
 }

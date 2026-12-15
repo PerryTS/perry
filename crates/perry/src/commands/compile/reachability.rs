@@ -40,8 +40,7 @@ use super::resolve::cached_resolve_import;
 use super::{CompilationContext, SideEffects};
 
 /// Entry point: prune unreachable `node_modules` modules and re-raise any
-/// deferred refusal that survives. No-op (byte-identical to pre-#2309) unless
-/// `ctx.tree_shake` is set.
+/// deferred refusal that survives. No-op unless `ctx.tree_shake` is set.
 pub(super) fn tree_shake(ctx: &mut CompilationContext, entry_canonical: &Path) -> Result<()> {
     if !ctx.tree_shake {
         return Ok(());

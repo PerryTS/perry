@@ -1,16 +1,16 @@
 //! Regression tests for the 2026-07-02 audit's capture-re-registration P0:
 //! the end-of-body `RegisterClassCaptures` refresh in arrow/function-decl
-//! bodies (a) ran AFTER `ctx.class_renames` was restored and looked the
-//! class up by its RAW ident, and (b) inserted only before a TRAILING
+//! bodies must not (a) run AFTER `ctx.class_renames` is restored and look the
+//! class up by its RAW ident, nor (b) insert only before a TRAILING
 //! return.
 //!
-//! (a) meant factory B's `class e` (renamed `e$0` when factory A's `class e`
-//! was lowered first) re-registered factory A's `e` with B's out-of-scope
-//! ids — codegen's LocalGet soft-fallback then clobbered A's snapshot to
+//! (a) would let factory B's `class e` (renamed `e$0` when factory A's `class e`
+//! was lowered first) re-register factory A's `e` with B's out-of-scope
+//! ids; codegen's LocalGet soft-fallback would then clobber A's snapshot to
 //! all-undefined the moment B ran (minified bundles reuse one-letter class
-//! names across hundreds of factories, so both preconditions were
-//! near-certain at bundle scale); `e$0` itself never got refreshed. (b)
-//! meant early-return paths kept the stale decl-site snapshot.
+//! names across hundreds of factories, so both preconditions are
+//! near-certain at bundle scale); `e$0` itself would never be refreshed. (b)
+//! would leave early-return paths with the stale decl-site snapshot.
 //!
 //! Static-method reads go through the snapshot-only prologue, so they
 //! discriminate the snapshot's value directly. Expected outputs are

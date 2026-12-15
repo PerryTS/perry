@@ -110,10 +110,8 @@ impl<'a> FuncEmitCtx<'a> {
                     memory_index: 0,
                 }));
                 self.emit_store_arg(func, 1, value);
-                // array_push returns handle, but ArrayPush typically returns new length
-                // The bridge returns the array handle. We need to store back and return length.
-                // For now, return the result of array_push (the handle).
-                // Actually, drop result and push the new length
+                // array_push returns the array handle, but ArrayPush yields the new length: the handle
+                // is stored back, then array_length is the result.
                 self.emit_memcall(func, "array_push", 2);
                 self.emit_frame_begin(func, 1);
                 func.instruction(&Instruction::LocalSet(self.temp_local));

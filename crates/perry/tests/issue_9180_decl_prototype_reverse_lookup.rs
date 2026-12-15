@@ -1,13 +1,12 @@
 //! Regression test for #9180: the reverse "which declared class's `.prototype`
 //! is this heap object?" lookup.
 //!
-//! The lookup used to be a linear scan of `CLASS_DECL_PROTOTYPE_OBJECTS`; it is
-//! now answered from an index maintained alongside that table. The failure mode
+//! The lookup is answered from an index maintained alongside
+//! `CLASS_DECL_PROTOTYPE_OBJECTS`. The failure mode
 //! of getting an index like this wrong is SILENT — it does not crash, it reports
 //! "not a prototype", and the class's vtable accessors stop being surfaced as
-//! own properties of `C.prototype`. A first attempt at a pointer-keyed cache
-//! shipped exactly that: `Object.getOwnPropertyDescriptor(C.prototype, "g")`
-//! returned `undefined` where node returns a getter/setter descriptor.
+//! own properties of `C.prototype`: `Object.getOwnPropertyDescriptor(C.prototype, "g")`
+//! would return `undefined` where node returns a getter/setter descriptor.
 //!
 //! So this pins the observable surface rather than the data structure:
 //! descriptor shapes for accessor and data properties, `hasOwnProperty`,

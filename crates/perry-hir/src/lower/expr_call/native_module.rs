@@ -586,11 +586,7 @@ pub(super) fn try_native_module_methods(
             // Accept BOTH the dot form (`Symbol.for(...)`) and the
             // computed-string form (`Symbol['for'](...)`) — the latter is what
             // the userland `buffer` package writes (`Symbol['for']('nodejs.util.
-            // inspect.custom')`). Previously only `MemberProp::Ident` matched, so
-            // `Symbol['for'](...)` fell through to generic dispatch, which dropped
-            // the `Symbol` receiver and lowered the callee as `globalThis.for`
-            // (undefined) → `TypeError: value is not a function` at buffer's
-            // module eval (the safer-buffer/iconv-lite/body-parser/express chain).
+            // inspect.custom')`).
             // A spread call declines (here and for `Proxy` / `Array` below):
             // see `call_has_spread_arg`.
             if obj_name == "Symbol"

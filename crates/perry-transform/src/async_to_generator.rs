@@ -26,16 +26,16 @@
 //! that resolves to the user's return value, with each yield/await
 //! suspending into a microtask.
 //!
-//! ## Why this fixes the spec gap
+//! ## Why this pass exists
 //!
-//! Pre-fix Perry's async functions ran their entire body synchronously on
+//! Without this pass, async functions would run their entire body synchronously on
 //! the calling thread, with each `await` lowered to a busy-wait poll loop
 //! on the awaited Promise. This diverges from spec semantics: an `await`
 //! should always yield to the microtask queue, even on already-resolved
 //! Promises, so synchronous code following an unawaited async call runs
 //! before the awaited body's continuation.
 //!
-//! Post-fix the async function becomes a state machine. The first state
+//! With this pass the async function becomes a state machine. The first state
 //! runs synchronously (matching spec). Each `await x` lowers to a yield
 //! that suspends the state machine and chains the continuation through
 //! `Promise.resolve(x).then(continuation)`, which puts the rest of the
@@ -44,31 +44,22 @@
 //!
 //! ## Scope and limitations
 //!
-//! - **Top-level functions and async closures (since #1021 phase 2)**:
-//!   `Expr::Closure { is_async: true }` whose body contains awaits is now
+//! - **Top-level functions and async closures**:
+//!   `Expr::Closure { is_async: true }` whose body contains awaits is
 //!   also rewritten — the closure body goes through
 //!   `transform_plain_async_closure_body` (in `generator.rs`) which reuses
 //!   the same state-machine + async-step-driver path. Detected closures'
-//!   func_ids land in `Module.async_step_closures`. Without this, the
-//!   busy-wait at `expr.rs:10588` deadlocks self-fetch from inside V8
-//!   trampoline frames (issue #1021).
+//!   func_ids land in `Module.async_step_closures` (issue #1021).
 //! - **No new HIR variants or runtime helpers**: the rewrite produces
 //!   only existing variants (Yield, Closure, Promise.then chains via
 //!   GlobalGet(0)). The async-step driver is built inline in the
-//!   generator transform. This sidesteps the LLVM constant-folding
-//!   mystery the prior prototype hit (issue #256 background section 1).
-//! - **State-machine idempotency (issue #1029, fixed in this branch)**:
-//!   the underlying state machine was not idempotent across re-invocation
-//!   (call 2+ returned undefined) because the generator transform's
-//!   internally-built next/return/throw/step closures listed state/done/
-//!   sent in `mutable_captures` but the boxing analysis missed them, so
-//!   `js_closure_alloc_with_captures_singleton` cached on capture-VALUE
-//!   bits — identical every call → stale closure reused. Fixed by
-//!   prepending `Stmt::PreallocateBoxes` for the state-machine internals
-//!   in `transform_generator_function_with_extra_captures` so captures
-//!   lower to box pointers (distinct per call). This applies uniformly
-//!   to top-level async fns and to the async closures rewritten by
-//!   #1021 phase 2.
+//!   generator transform.
+//! - **State-machine idempotency (issue #1029)**: `Stmt::PreallocateBoxes` for the
+//!   state-machine internals (the state/done/sent captures of the next/return/throw/step
+//!   closures) is prepended in `transform_generator_function_with_extra_captures`, so
+//!   captures lower to box pointers (distinct per call). Without boxes,
+//!   `js_closure_alloc_with_captures_singleton` caches on capture-VALUE bits and reuses a
+//!   stale closure. This applies uniformly to top-level async fns and to async closures.
 
 use perry_hir::ir::*;
 use perry_hir::types::{LocalId, Type};
@@ -109,25 +100,12 @@ fn cps_mark_async_fn(func: &mut Function, next_local_id: &mut LocalId) {
 /// Run the pre-pass on every async function in the module.
 pub fn transform_async_to_generator(module: &mut Module) {
     let provenance = crate::native_function_provenance::Session::start();
-    // NOTE: previously bailed the ENTIRE module (incl. every top-level async
-    // fn) to block-wait when any class had `__perry_cap_*` fields (v0.5.323
-    // issue #212 capture rewrite), because the async-step driver's fresh
-    // LocalId allocations could collide with class-method capture rebind ids
-    // (`[PERRY WARN] js_box_set: null box pointer` — the async-step `__iter`
-    // LocalGet returning a captured box pointer). That collision is now
-    // prevented deterministically: #5293 routed `compute_max_local_id`
-    // through the exhaustive `generator::id_scan`, which explicitly scans
-    // class member bodies (methods/getters/setters/ctor/field inits), so
-    // `next_local_id` is always greater than every class-method capture id
-    // (see id_scan.rs "Also scan class member bodies … #212 fix allocates
-    // method-local rebind ids"). The blanket module bail was over-broad: any
-    // module with a single capturing class forced EVERY top-level async fn onto
-    // block-wait, so a common shape like
-    // `async function f(){ … await once(t, (done) => render(x, { onDone: done })) }`
-    // — where the awaited promise is resolved by that very callback — deadlocks,
-    // because block-wait starves the callback that would resolve it. Removed;
-    // rely on the exhaustive id scan (+ #1029 PreallocateBoxes for cross-state
-    // locals).
+    // No module-wide bail to block-wait when a class has `__perry_cap_*` fields: the async-step
+    // driver's fresh LocalIds cannot collide with class-method capture rebind ids, because
+    // `generator::id_scan` (#5293) scans class member bodies, so `next_local_id` is always
+    // greater than every class-method capture id. A block-wait bail would deadlock a common
+    // shape like `async function f(){ … await once(t, (done) => render(x, { onDone: done })) }`
+    // where the awaited promise is resolved by that very callback.
     let mut next_local_id = compute_max_local_id(module) + 1;
     for func in &mut module.functions {
         cps_mark_async_fn(func, &mut next_local_id);
@@ -1007,8 +985,7 @@ fn hoist_awaits_avoiding_top_level(
 /// final operand. With the operands lifted, the `let __await_N = await …`
 /// the caller hoists for the final operand lands AFTER them — preserving JS
 /// comma semantics (`a = new X, b = await a.m()` must run the assignment
-/// before evaluating `a.m()`), where previously the await jumped the whole
-/// sequence.
+/// before evaluating `a.m()`); the await must not jump the whole sequence.
 fn lift_sequence_with_await(expr: &mut Expr, next_id: &mut LocalId, hoisted: &mut Vec<Stmt>) {
     let Expr::Sequence(ops) = expr else {
         return;

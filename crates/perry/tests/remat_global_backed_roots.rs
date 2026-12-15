@@ -1,6 +1,6 @@
 //! Rematerialized global-backed roots, end to end.
 //!
-//! `perry-codegen`'s native root lowering no longer relocates a slot whose only
+//! `perry-codegen`'s native root lowering does not relocate a slot whose only
 //! heap value is a copy of a string-literal handle or a class-keys global; it
 //! re-reads the global at each use (`function/precise_roots/remat.rs`). This
 //! test compiles `tests/parity/language/class/test_gap_remat_global_backed_roots.ts` once and

@@ -1,7 +1,7 @@
-//! Regression test for #5223: `import X from "./file.txt"` used to make perry
-//! TS-parse the asset and fail (`Failed to parse ...txt: Parse error`).
+//! Regression test for #5223: `import X from "./file.txt"` must not make perry
+//! TS-parse the asset (`Failed to parse ...txt: Parse error`).
 //!
-//! Fix: a recognized text-asset extension (`.txt`, `.sql`, `.md`, `.html`,
+//! A recognized text-asset extension (`.txt`, `.sql`, `.md`, `.html`,
 //! `.htm`, `.css`, `.graphql`, `.gql`, `.glsl`, `.vert`, `.frag`) is read
 //! verbatim and synthesized into a native module whose default export is the
 //! file contents as a JS string — mirroring the existing JSON-module path. A

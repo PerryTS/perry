@@ -652,9 +652,9 @@ mod tests {
     use super::*;
 
     /// Regression: ioredis-via-compilePackages (and any other "worker panics
-    /// deep in the pipeline" shape) used to surface as a stack overflow with
+    /// deep in the pipeline" shape) must not surface as a stack overflow with
     /// no Perry-prefixed error message. The join-error branch in `main()`
-    /// now wraps any worker panic in a clear `perry compiler panicked: …`
+    /// wraps any worker panic in a clear `perry compiler panicked: …`
     /// anyhow error so the user sees something obvious at exit time, even
     /// when the panic message itself is buried in thousands of compile
     /// warnings.

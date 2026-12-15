@@ -6,7 +6,7 @@
 //! the transpiler's `Object.defineProperty(exports, "__esModule", …)` and
 //! **this file's own** `Object.defineProperty(require, 'name', …)` preamble
 //! (`wrap.rs`, the `cjs_preamble` literal). The second one is emitted into
-//! every wrapped module, so before #7139 it armed the barrier in 100 % of the
+//! every wrapped module, so without the exemption it would arm the barrier in 100 % of the
 //! CommonJS dependency graph.
 //!
 //! The recogniser matches on binding name, initializer shape and property key.

@@ -486,9 +486,7 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     }
                     // #1378: process.features — object of boolean capability
                     // flags. Consumers feature-detect on individual fields
-                    // (e.g. `process.features.openssl_is_boringssl`); a bare
-                    // read of `process.features` previously returned a 0
-                    // sentinel, so `.X` on it was always undefined. Lower
+                    // (e.g. `process.features.openssl_is_boringssl`). Lower
                     // to an inline object literal matching the Node shape.
                     // All Perry flags are `false` except `ipv6` (the
                     // runtime's `node:dgram`/network stack handles it) —
@@ -1689,22 +1687,18 @@ fn lower_member_inner(ctx: &mut LoweringContext, member: &ast::MemberExpr) -> Re
                     });
                 } else if is_native_dispatch_member(&module_name, &class_name, &property_name) {
                     // #wall (debug `_.colors` / `_.init`): INVERTED DEFAULT.
-                    // A bare native-instance member READ now defaults to a
+                    // A bare native-instance member READ defaults to a
                     // plain `PropertyGet` (the final `else` below). It only
                     // reaches this INVOKING `NativeMethodCall { args: [] }`
                     // dispatch path when the property is a *known* native
                     // method/getter that must dispatch through the codegen
                     // NATIVE_MODULE_TABLE / per-class FFI
-                    // (`is_native_dispatch_member`). Previously this arm was
-                    // the unconditional catch-all `else`, so any value the
-                    // HIR mis-tagged native under a module NOT covered by the
-                    // per-module arms above (the bundled `debug` package's
-                    // `createDebug` value) had EVERY non-method property read
-                    // lowered to a 0-arg native call that *invoked* the
-                    // stored value — `_.colors` (an array) →
-                    // `value is not a function`; `_.init` (a function) called
-                    // with 0 args → `Cannot set properties of null`. Real
-                    // native method calls `x.method(args)` arrive via the
+                    // (`is_native_dispatch_member`). A catch-all `else` here would lower every non-method
+                    // property read of a value the HIR mis-tagged native under a module NOT covered by the
+                    // per-module arms above (the bundled `debug` package's `createDebug` value) to a 0-arg
+                    // native call that *invoked* the stored value: `_.colors` (an array) →
+                    // `value is not a function`; `_.init` (a function) called with 0 args → `Cannot set
+                    // properties of null`. Real native method calls `x.method(args)` arrive via the
                     // call-expression path (local_natives.rs / lower_call),
                     // NOT this bare-read block, so they are unaffected.
                     //

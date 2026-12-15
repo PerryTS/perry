@@ -43,20 +43,11 @@ pub(super) fn link_empty_stubs(
             .iter()
             .map(|m| format!("{}__init", sanitize_module_name(m)))
             .collect();
-        // #903 follow-up (uuid regression): also emit closure-wrapper
-        // stubs for the named exports of each failed module. Pre-#903 a
-        // consumer's `import sha1 from "./sha1.js"` collided in the
-        // shared `import_function_prefixes["default"]` slot with the
-        // same file's `import v35 from "./v35.js"`, so the consumer-
-        // side reference resolved to v35.js's wrapper symbol — which
-        // existed because v35.js compiles fine. #903 corrected the
-        // resolution so each default binding tracks its own source,
-        // which surfaced uuid's preexisting sha1.js codegen failure
-        // (`Uint8Array.of` with 20 args bails at lower_call.rs:~3226)
-        // as a link error: `__perry_wrap_perry_fn_<sha1.js>__default`
-        // is referenced by v5.js but never defined because sha1.js's
-        // compile aborted before reaching the wrapper-emission loops
-        // in codegen.rs:~2697 / ~2810.
+        // #903 follow-up (uuid): also emit closure-wrapper stubs for the named exports of each
+        // failed module. uuid's sha1.js fails codegen (`Uint8Array.of` with 20 args bails at
+        // lower_call.rs:~3226), so `__perry_wrap_perry_fn_<sha1.js>__default`, referenced by
+        // v5.js, is never defined: sha1.js's compile aborted before reaching the
+        // wrapper-emission loops in codegen.rs:~2697 / ~2810, and the result is a link error.
         //
         // The link error is the symptom; the root cause (sha1.js
         // codegen) stays open. Emit no-op wrapper stubs so the link
@@ -149,16 +140,13 @@ pub(super) fn summarize(
             .map(|name| failed_modules.iter().any(|m| m == name))
             .unwrap_or(false);
 
-        // #3527: a per-module codegen failure produces a broken (or empty
-        // stub) object. The driver historically linked empty `<prefix>__init`
-        // stubs for *non-entry* failed modules and still reported success
-        // (`COMPILE_EXIT=0`). For a real program that's a false positive: the
-        // textbook Express app surfaced 49 modules failing codegen, linked
-        // anyway, and `Bus error: 10`d at launch with zero output. The exit
-        // code lied. Default to aborting the build on ANY module codegen
-        // failure so the failure is visible in the exit status. The old
-        // stub-link path — genuinely useful for the iterative "peel back one
-        // blocker at a time" debugging the issue author did — stays available
+        // #3527: a per-module codegen failure produces a broken (or empty stub) object. Linking
+        // empty `<prefix>__init` stubs for *non-entry* failed modules and reporting success
+        // (`COMPILE_EXIT=0`) is a false positive for a real program: the textbook Express app
+        // surfaced 49 modules failing codegen, linked anyway, and `Bus error: 10`d at launch
+        // with zero output. So the default aborts the build on ANY module codegen failure and
+        // the failure is visible in the exit status. The stub-link path, genuinely useful for
+        // iterative "peel back one blocker at a time" debugging, stays available
         // behind `PERRY_ALLOW_PARTIAL_CODEGEN=1`.
         let allow_partial = std::env::var_os("PERRY_ALLOW_PARTIAL_CODEGEN").is_some();
         // A failed entry module always aborts: its `main` symbol is required

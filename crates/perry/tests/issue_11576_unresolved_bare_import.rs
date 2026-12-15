@@ -72,9 +72,8 @@ fn type_only_uses_of_missing_packages_keep_compiling() {
 
 #[test]
 fn property_reads_and_side_effect_imports_of_missing_packages_fail() {
-    // A value read that is not a call used to link and run with a stand-in
-    // binding; a side-effect import used to be dropped. Node fails both before
-    // the program starts.
+    // A value read that is not a call must not link and run with a stand-in binding, and
+    // a side-effect import must not be dropped. Node fails both before the program starts.
     let (output, message, dir) = compile(
         "import validator from \"validator-not-installed-11576\";\n\
          import \"polyfill-not-installed-11576\";\n\

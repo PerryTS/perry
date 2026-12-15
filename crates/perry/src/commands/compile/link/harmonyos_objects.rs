@@ -1,6 +1,5 @@
 //! HarmonyOS: collect the native objects `build.rs` scripts emit, split out of
-//! `build_and_run.rs` to keep that file under the 2000-line gate. Behaviour is
-//! unchanged — this is the block that used to sit inline behind `is_harmonyos`.
+//! `build_and_run.rs` to keep that file under the 2000-line gate.
 
 use super::*;
 

@@ -23,8 +23,7 @@ impl LoweringContext {
         start_class_id: ClassId,
     ) -> Self {
         // No module name available (the `#[cfg(test)]` lowering entry points).
-        // Salting on the path preserves the pre-#7177 behaviour for those; the
-        // production path below passes the module name.
+        // Salting on the path covers those; the production path below passes the module name.
         let source_file_path = source_file_path.into();
         let identity = source_file_path.clone();
         Self::with_class_id_start_salted(source_file_path, identity, start_class_id)

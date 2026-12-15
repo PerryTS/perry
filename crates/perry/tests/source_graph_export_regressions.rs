@@ -1,6 +1,6 @@
 //! Cross-module export shapes found while compiling OpenCode's TypeScript
-//! source graph. Each regression previously produced an undefined native
-//! linker symbol despite all source modules lowering successfully.
+//! source graph. Each case guards against an undefined native linker symbol although
+//! all source modules lower successfully.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

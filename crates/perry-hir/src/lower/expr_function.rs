@@ -476,7 +476,7 @@ pub(super) fn lower_arrow(ctx: &mut LoweringContext, arrow: &ast::ArrowExpr) -> 
 
     // The closure's own scope has been popped, so `ctx.locals.id_set()` is now
     // exactly the enclosing scope's live locals — the membership view capture
-    // analysis needs. (Previously rebuilt per closure from a cloned snapshot.)
+    // analysis needs.
     let (captures, mutable_captures) =
         compute_closure_captures(ctx, &body, ctx.locals.id_set(), &params);
 
@@ -1222,25 +1222,21 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     // them — hoisting `const x = fn()` out of a conditional branch would
     // eagerly run the call.
     //
-    // Issue #911: previously this pass split `var` declarations into a
-    // separate `var_hoisted` bucket and emitted them BEFORE function
-    // declarations, so the express CJS-wrap shape
+    // Issue #911: in the express CJS-wrap shape
     //   function require(s) { ... }
     //   var { METHODS } = require('node:http');
-    // ran the `require('node:http')` call before `require` was bound and
-    // threw `TypeError: value is not a function`. Function declarations
+    // `require` must be bound before the var-init runs. Function declarations
     // must run before any var-init in the body, then var-inits and other
     // executable statements run in source order.
     // Pre-register sibling class DECLARATION names so forward references in
     // earlier statements (and nested closures lowered before the class) resolve
     // to `ClassRef` rather than the unknown-global sentinel — the same Phase 1.5
-    // that `lower_fn_body_block_stmt` (arrow / fn-decl bodies) performs. Plain
-    // function expressions previously skipped it: the cjs_wrap IIFE is exactly
-    // such an expression, and a class it can't hoist out (one whose body
+    // that `lower_fn_body_block_stmt` (arrow / fn-decl bodies) performs. Function expressions
+    // need it too: the cjs_wrap IIFE is one, and a class it can't hoist out (one whose body
     // references an IIFE-local, e.g. `class X extends imp.Base { constructor(){
     // super(imp2.CONST) } }`) stays inside the IIFE with its export getter
-    // `() => X` lowered ABOVE it — that forward read fell through to
-    // `js_global_get_or_throw_unresolved("X")` → `ReferenceError: X is not
+    // `() => X` lowered ABOVE it. Without the pre-registration that forward read falls
+    // through to `js_global_get_or_throw_unresolved("X")` → `ReferenceError: X is not
     // defined` (Next.js RSCPathnameNormalizer). Scoped: restored after the body.
     let saved_forward_class_names = ctx.forward_class_names.clone();
     let saved_forward_class_decl_depth = ctx.forward_class_decl_depth.clone();
@@ -1367,9 +1363,8 @@ fn lower_fn_expr_anon(ctx: &mut LoweringContext, fn_expr: &ast::FnExpr) -> Resul
     crate::lower_decl::exit_interface_scope(ctx, interfaces);
 
     // Mirror `lower_fn_body_block_stmt`'s (block.rs) end-of-body class-capture
-    // re-registration for FUNCTION-EXPRESSION bodies — which previously skipped
-    // it (arrow / fn-decl bodies already do this; function expressions, incl.
-    // the cjs_wrap IIFE `(function() { … })()`, did not). The decl-site
+    // re-registration for FUNCTION-EXPRESSION bodies, including the cjs_wrap IIFE
+    // `(function() { … })()`. The decl-site
     // `RegisterClassCaptures` snapshot is taken at the class's declaration
     // position, which runs BEFORE later statements assign captured vars: the
     // ubiquitous tsc computed-member emit `var _a; class C { [_a]=… }; _a =
@@ -1612,11 +1607,7 @@ fn compute_closure_captures(
 
     // `outer_local_ids` is the membership view of the enclosing scope's
     // locals, supplied by the caller (the live `ctx.locals.id_set()` once the
-    // closure's own scope has been popped). Previously this was rebuilt into a
-    // fresh `HashSet` from an `&[(String, LocalId)]` snapshot on *every*
-    // closure — O(scope) per closure, i.e. O(n²) over n sibling closures in a
-    // large scope. We only ever need membership tests here, so the caller's
-    // incrementally-maintained set is reused directly.
+    // closure's own scope has been popped). Only membership tests are needed here.
     let param_ids: std::collections::HashSet<LocalId> = params.iter().map(|p| p.id).collect();
 
     // dayjs (issue: format() returned `292278994-08`): local IDs are
@@ -1858,7 +1849,7 @@ fn insert_class_capture_refresh_inside_expressions(
 ///   let x = 1;
 ///   class C { m() { return x; } }
 ///   x = 2;                    // ← refresh inserted after this statement
-///   new C().m()               // reads 2 (was: 1, and x reset to 1)
+///   new C().m()               // reads 2
 ///
 /// Descends into nested statement bodies (assignments inside if/loop arms
 /// get their refresh at that level) but not into closures — a closure's
