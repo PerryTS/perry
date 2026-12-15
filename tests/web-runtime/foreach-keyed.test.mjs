@@ -19,6 +19,22 @@ const tag = page => page.evaluate(() =>
     }));
 const renders = page => page.printed().split("\n").filter(line => line.startsWith("render "));
 
+// WebKit reveals a reinserted input's selection after the move; the last variant makes that reveal
+// land 150 ms late, past any frame count.
+const lateReveal = () => {
+    delete Element.prototype.moveBefore;
+    const insertBefore = Node.prototype.insertBefore;
+    Node.prototype.insertBefore = function (...args) {
+        const moved = args[0].contains(document.activeElement);
+        const result = insertBefore.apply(this, args);
+        if (moved) setTimeout(() => {
+            const input = document.activeElement;
+            if (input?.tagName === "INPUT") input.scrollLeft = 976;
+        }, 150);
+        return result;
+    };
+};
+
 describe("keyed foreach", () => {
     const dir = compile(workspace(), program("foreach-keyed.ts"));
 
@@ -69,22 +85,7 @@ describe("keyed foreach", () => {
             assert.equal(renders(page).length, initial + 1);
         });
 
-        // WebKit reveals a reinserted input's selection after the move; the last variant makes that reveal
-// land 150 ms late, past any frame count.
-const lateReveal = () => {
-    delete Element.prototype.moveBefore;
-    const insertBefore = Node.prototype.insertBefore;
-    Node.prototype.insertBefore = function (...args) {
-        const moved = args[0].contains(document.activeElement);
-        const result = insertBefore.apply(this, args);
-        if (moved) setTimeout(() => {
-            const input = document.activeElement;
-            if (input?.tagName === "INPUT") input.scrollLeft = 976;
-        }, 150);
-        return result;
-    };
-};
-for (const [name, init] of [["moveBefore", undefined], ["reinsert", () => { delete Element.prototype.moveBefore; }], ["reinsert, late reveal", lateReveal]]) test(`a row the reconcile moves keeps focus, value, selection and scroll (${name})`, async t => {
+        for (const [name, init] of [["moveBefore", undefined], ["reinsert", () => { delete Element.prototype.moveBefore; }], ["reinsert, late reveal", lateReveal]]) test(`a row the reconcile moves keeps focus, value, selection and scroll (${name})`, async t => {
             const { page } = await open(t, dir, { init });
             await until(items(page), ["item 0:a", "item 1:b", "item 2:c"]);
             await click(page, "append");
