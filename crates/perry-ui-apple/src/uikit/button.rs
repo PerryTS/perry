@@ -1,3 +1,4 @@
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -27,26 +28,6 @@ pub fn scan_button_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     });
 }
 
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    // dispatch_get_main_queue() is a macro; the actual symbol is _dispatch_main_q
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
-unsafe extern "C" fn button_callback_trampoline(context: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let closure_f64 = f64::from_bits(context as u64);
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        js_closure_call0(closure_ptr as *const u8, perry_ffi::JsThis::UNDEFINED);
-    });
-}
-
 pub struct PerryButtonTargetIvars {
     callback_key: std::cell::Cell<usize>,
 }
@@ -63,15 +44,7 @@ define_class!(
             let key = self.ivars().callback_key.get();
             BUTTON_CALLBACKS.with(|cbs| {
                 if let Some(&closure_f64) = cbs.borrow().get(&key) {
-                    // Dispatch async to avoid modifying the view hierarchy during
-                    // UIKit touch event processing (crashes on iOS 26+).
-                    unsafe {
-                        dispatch_async_f(
-                            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                            closure_f64.to_bits() as *mut std::ffi::c_void,
-                            button_callback_trampoline,
-                        );
-                    }
+                    call_later("button onPress", HeldCallback::new(closure_f64), None);
                 }
             });
         }
@@ -401,13 +374,7 @@ define_class!(
             let key = self.ivars().callback_key.get();
             TAP_CALLBACKS.with(|cbs| {
                 if let Some(&closure_f64) = cbs.borrow().get(&key) {
-                    unsafe {
-                        dispatch_async_f(
-                            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                            closure_f64.to_bits() as *mut std::ffi::c_void,
-                            button_callback_trampoline,
-                        );
-                    }
+                    call_later("onTap", HeldCallback::new(closure_f64), None);
                 }
             });
         }

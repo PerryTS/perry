@@ -1,5 +1,6 @@
 //! Native iOS wheel picker backed by `UIPickerView` (issue #5873).
 
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -25,46 +26,16 @@ pub fn scan_wheel_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     });
 }
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
-struct WheelPickerDispatch {
-    closure: f64,
-    index: f64,
-}
-
-unsafe extern "C" fn callback_trampoline(context: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let payload = Box::from_raw(context as *mut WheelPickerDispatch);
-        let closure = js_nanbox_get_pointer(payload.closure) as *const u8;
-        js_closure_call1(closure, perry_ffi::JsThis::UNDEFINED, payload.index);
-    });
-}
-
 fn queue_callback(handle: i64, index: i64) {
     let callback = CALLBACKS.with(|m| m.borrow().get(&handle).copied());
     let Some(closure) = callback.filter(|value| *value != 0.0) else {
         return;
     };
-    let payload = Box::new(WheelPickerDispatch {
-        closure,
-        index: index as f64,
-    });
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            Box::into_raw(payload) as *mut std::ffi::c_void,
-            callback_trampoline,
-        );
-    }
+    call_later(
+        "wheel picker onChange",
+        HeldCallback::new(closure),
+        Some(index as f64),
+    );
 }
 
 pub struct PerryWheelPickerDelegateIvars {

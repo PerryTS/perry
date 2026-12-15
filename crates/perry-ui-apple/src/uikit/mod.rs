@@ -838,11 +838,6 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 
 use std::collections::HashMap;
 
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-}
-
 thread_local! {
     static DOUBLE_CLICK_CALLBACKS: RefCell<HashMap<i64, f64>> = RefCell::new(HashMap::new());
 }

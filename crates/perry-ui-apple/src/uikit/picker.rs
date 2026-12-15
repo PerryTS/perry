@@ -1,3 +1,4 @@
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -17,37 +18,6 @@ pub fn scan_picker_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
         for callback in callbacks.borrow_mut().values_mut() {
             visitor.visit_nanbox_f64_slot(callback);
         }
-    });
-}
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    // dispatch_get_main_queue() is a macro; the actual symbol is _dispatch_main_q
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
-/// Heap payload handed to the main-queue trampoline: the onChange closure and
-/// the segment index selected when the value-changed event fired.
-struct PickerDispatch {
-    closure_f64: f64,
-    index: f64,
-}
-
-unsafe extern "C" fn picker_callback_trampoline(context: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let payload = Box::from_raw(context as *mut PickerDispatch);
-        let closure_ptr = js_nanbox_get_pointer(payload.closure_f64);
-        js_closure_call1(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            payload.index,
-        );
     });
 }
 
@@ -75,20 +45,7 @@ define_class!(
                     PICKER_SELECTED.with(|ps| {
                         ps.borrow_mut().insert(handle, index);
                     });
-                    // Dispatch async to the main queue so the JS runtime isn't
-                    // re-entered synchronously inside UIKit's valueChanged
-                    // processing (mirrors the button path; avoids iOS-26 crashes).
-                    let payload = Box::new(PickerDispatch {
-                        closure_f64,
-                        index: index as f64,
-                    });
-                    unsafe {
-                        dispatch_async_f(
-                            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                            Box::into_raw(payload) as *mut std::ffi::c_void,
-                            picker_callback_trampoline,
-                        );
-                    }
+                    call_later("picker onChange", HeldCallback::new(closure_f64), Some(index as f64));
                 }
             });
         }
