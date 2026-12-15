@@ -6,8 +6,8 @@
 //! fallback is a sloppy-implicit global that starts as a HOLE sentinel. When
 //! `o` OWNS `p1`, the write goes to `o` and the sentinel is never replaced. A
 //! later bare `p1` routes through `js_with_implicit_read`, which must not throw
-//! `ReferenceError` whenever the slot is still the HOLE — even when `p1` is a
-//! real own property of `globalThis` set independently of the `with`. Per a
+//! `ReferenceError` for a slot that is still the HOLE when `p1` is a real own
+//! property of `globalThis` set independently of the `with`. Per a
 //! conforming host (and Node's `vm.runInThisContext` Test262 oracle) the read
 //! must observe the global value (`globalThis.p1`). This is the with-statement
 //! analogue of the #5579 global-scope regression

@@ -67,8 +67,8 @@ pub(super) fn try_imported_array_methods(
                 // `CHAIN_NAMES.slice(...[1,3])`) cannot use the folds below: the spread argument list
                 // arrives as one array in the builtin's first slot, so `slice(...[1,3])` returns the
                 // whole array, `includes(...[20])` returns `false` and `map(...[fn])` throws. The generic
-                // `Expr::CallSpread` tail's member-callee arm skips `ExternFuncRef` receivers (they may
-                // be imported *functions*); letting it dispatch on one is tracked in #7191.
+                // `Expr::CallSpread` tail dispatches them: it admits the `ExternFuncRef` receivers
+                // listed in `ctx.imported_vars` (#7191).
                 if let ast::Expr::Ident(arr_ident) = member.obj.as_ref() {
                     let arr_name = arr_ident.sym.to_string();
                     // A module namespace import (`import * as NS from "..."`) is

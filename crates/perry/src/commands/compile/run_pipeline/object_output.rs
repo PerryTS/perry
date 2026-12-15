@@ -16,8 +16,7 @@ pub(super) fn stage(args: &CompileArgs, total_codegen_modules: usize) -> Result<
     // directory, and that directory is removed by `Drop` rather than by a
     // cleanup call each exit has to remember. `--no-link` gets none at all:
     // its objects are the product, so they are delivered to `-o` and stay
-    // there. A staging dir for `--no-link` would leak one per compile, because the name
-    // carries pid + nanos.
+    // there.
     let object_staging: Option<object_staging::StagingDir> = if args.no_link {
         None
     } else {

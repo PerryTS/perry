@@ -581,10 +581,10 @@ fn lower_body_stmt_impl(ctx: &mut LoweringContext, stmt: &ast::Stmt) -> Result<V
         // registered at scope entry, before any uses (including forward uses).
         ast::Stmt::Decl(ast::Decl::TsInterface(_)) | ast::Stmt::Decl(ast::Decl::TsTypeAlias(_)) => {
         }
-        // Body-local enum. Enum accesses never need a runtime object: both the
-        // named (`E.M`) and computed (`E[k]`) member paths are materialized
-        // inline from `ctx.lookup_enum` (see lower/expr_member.rs), so
-        // registering the declaration is all a body-local enum needs.
+        // Body-local enum. Both the named (`E.M`) and computed (`E[k]`) member
+        // paths are materialized inline from `ctx.lookup_enum` (see
+        // lower/expr_member.rs), so they need only the registration. The enum
+        // read as a value (`return E`) needs the object `enum_value_binding` emits.
         //
         // The one real hazard is a name collision: registration is by name, and
         // `lower_enum_decl` REUSES an existing registration's members when the

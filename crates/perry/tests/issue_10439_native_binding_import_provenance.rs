@@ -262,7 +262,6 @@ console.log(new Dec(1).dividedBy(4).toString());
 }
 
 
-// Without compilePackages and without a real installed package, `new LRUCache(...)` and
-// `new Command(...)` fall through to the generic unresolved-import handling (compiles, but
-// throws at the first call that isn't actually there): there is no native commander
-// (#10686) or lru-cache (#10685) binding left to reach.
+// There is no native commander (#10686) or lru-cache (#10685) binding to reach: without an
+// installed package, a static import used as a value fails the compile
+// (`collect_modules/unresolved.rs`).

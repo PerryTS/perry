@@ -43,17 +43,14 @@ pub(super) fn link_empty_stubs(
             .iter()
             .map(|m| format!("{}__init", sanitize_module_name(m)))
             .collect();
-        // #903 follow-up (uuid): also emit closure-wrapper stubs for the named exports of each
-        // failed module. uuid's sha1.js fails codegen (`Uint8Array.of` with 20 args bails at
-        // lower_call.rs:~3226), so `__perry_wrap_perry_fn_<sha1.js>__default`, referenced by
-        // v5.js, is never defined: sha1.js's compile aborted before reaching the
-        // wrapper-emission loops in codegen.rs:~2697 / ~2810, and the result is a link error.
+        // #903: also emit closure-wrapper stubs for the named exports of each failed
+        // module. A module whose codegen aborts never reaches the wrapper-emission
+        // loops, so a `__perry_wrap_perry_fn_<module>__<export>` another module
+        // references would be an undefined symbol at link time.
         //
-        // The link error is the symptom; the root cause (sha1.js
-        // codegen) stays open. Emit no-op wrapper stubs so the link
-        // succeeds — consumers that never call into the failed module
-        // (uuid `v4()` is the canonical case; it doesn't use sha1)
-        // run correctly, and consumers that DO call in observe a
+        // The link error is only the symptom of the codegen failure. Emit no-op
+        // wrapper stubs so the link succeeds — consumers that never call into the
+        // failed module run correctly, and consumers that DO call in observe a
         // NaN-boxed undefined return value (matching the inert
         // `__init` behavior).
         let mut stub_wrapper_names: Vec<String> = Vec::new();

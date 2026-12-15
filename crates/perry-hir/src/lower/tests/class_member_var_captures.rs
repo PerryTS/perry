@@ -49,7 +49,7 @@ fn compact(value: &impl std::fmt::Debug) -> String {
 
 /// A `var` mutated from a constructor is the same binding on both sides: it
 /// lowers to a one-element cell, and every use — the declaring function's read
-/// and the member's write — goes through it, so `declCtor` returns 3.
+/// and the member's write — goes through it, so `declCtor` returns 2.
 #[test]
 fn var_mutated_from_a_constructor_becomes_one_shared_cell() {
     let module = lower(

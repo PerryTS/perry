@@ -88,9 +88,7 @@ fn crypto_subtle_digest_compiles() {
     );
 }
 
-/// crypto.subtle.encrypt compiles (AES-GCM, and AES-CBC lowering through the same
-/// WebCryptoEncrypt HIR variant, #952); a regression in the lowering would surface
-/// here.
+/// `crypto.subtle.encrypt` with AES-CBC is accepted by the lowering (#952).
 #[test]
 fn crypto_subtle_encrypt_compiles() {
     let result = lower_result(
