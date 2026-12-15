@@ -45,6 +45,9 @@ use super::property_get_names::{
 mod accessor_arm;
 mod buffer_alias;
 mod byte_length;
+pub(crate) mod data_view_named;
+#[cfg(test)]
+mod data_view_named_tests;
 pub(crate) mod generic_dispatch;
 pub(crate) mod globalget;
 mod helpers;
@@ -166,6 +169,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             ctx,
             super::wpfacts_access::try_lower_url_getter(ctx, expr, object, property, *byte_offset)
         )? {
+            return Ok(v);
+        }
+        // A declared DataView's `byteLength` / `byteOffset` / `buffer` from its cell.
+        if let Some(v) = data_view_named::try_lower(ctx, object, property, *byte_offset)? {
             return Ok(v);
         }
     }
