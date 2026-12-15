@@ -1,9 +1,6 @@
 #![cfg(target_os = "tvos")]
 
 pub mod app;
-pub mod audio;
-#[path = "../../perry-ui-ios/src/audio_playback.rs"]
-pub mod audio_playback;
 #[path = "../../perry-ui-ios/src/background.rs"]
 pub mod background;
 pub mod clipboard;
@@ -18,7 +15,6 @@ pub mod issue_552_stub;
 pub mod keyboard;
 #[path = "../../perry-ui-ios/src/location.rs"]
 pub mod location;
-pub mod media_playback;
 pub mod menu;
 pub mod network_stub;
 #[path = "../../perry-ui-ios/src/pointer.rs"]

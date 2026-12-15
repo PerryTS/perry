@@ -339,6 +339,10 @@
       "category": "platform-adapter",
       "decision": "keep"
     },
+    "perry-ui-apple": {
+      "category": "platform-adapter",
+      "decision": "keep"
+    },
     "perry-ui-geisterhand": {
       "category": "test-support",
       "decision": "keep"

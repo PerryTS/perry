@@ -1,8 +1,6 @@
 #![cfg(target_os = "macos")]
 
 pub mod app;
-pub mod audio;
-pub mod audio_playback;
 pub mod background;
 pub mod clipboard;
 pub mod crash_log;
@@ -16,7 +14,6 @@ pub mod geolocation;
 pub mod image_picker;
 pub mod keychain;
 pub mod location;
-pub mod media_playback;
 pub mod memory_pressure;
 pub mod menu;
 pub mod network;

@@ -1,3 +1,7 @@
+//! Microphone capture (`perry/system` audio*): level metering, a waveform ring
+//! buffer and WAV recording, fed by an AVAudioEngine input tap.
+
+use crate::log::apple_log;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -13,6 +17,9 @@ use std::sync::Mutex;
 
 static CURRENT_DB: AtomicU64 = AtomicU64::new(0);
 static CURRENT_PEAK: AtomicU64 = AtomicU64::new(0);
+
+/// The engine's input node has one bus. `AVAudioNodeBus` is an `NSUInteger`.
+const INPUT_BUS: usize = 0;
 
 const WAVEFORM_SIZE: usize = 256;
 static WAVEFORM_WRITE_INDEX: AtomicU64 = AtomicU64::new(0);
@@ -55,18 +62,92 @@ fn meter_process(samples: &[f32], sample_rate: f64) -> (f64, f32) {
 // =============================================================================
 
 thread_local! {
-    static ENGINE: RefCell<Option<Retained<AnyObject>>> = RefCell::new(None);
-}
-
-unsafe extern "C" {
-    fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    fn js_array_create() -> i64;
-    fn js_array_push_f64(array_ptr: i64, value: f64);
+    static ENGINE: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
 // =============================================================================
 // Public API
 // =============================================================================
+
+/// Watch programs play sounds while the microphone is open.
+#[cfg(target_os = "watchos")]
+const SESSION_CATEGORY: &str = "AVAudioSessionCategoryPlayAndRecord";
+#[cfg(not(any(target_os = "macos", target_os = "watchos")))]
+const SESSION_CATEGORY: &str = "AVAudioSessionCategoryRecord";
+
+/// Configure and activate the audio session and check the microphone
+/// permission. Returns whether capture may start; while the permission prompt
+/// is showing it may not, and the caller retries.
+#[cfg(not(target_os = "macos"))]
+unsafe fn prepare_session() -> bool {
+    let Some(session_cls) = AnyClass::get(c"AVAudioSession") else {
+        apple_log!("[audio] AVAudioSession not found");
+        return false;
+    };
+    let session: *mut AnyObject = msg_send![session_cls, sharedInstance];
+    if session.is_null() {
+        apple_log!("[audio] sharedInstance is null");
+        return false;
+    }
+
+    // Measurement mode turns off the voice processing (automatic gain, noise
+    // reduction) that would make every level reading meaningless.
+    let category = objc2_foundation::NSString::from_str(SESSION_CATEGORY);
+    let mode = objc2_foundation::NSString::from_str("AVAudioSessionModeMeasurement");
+    let options: usize = 0;
+    let mut error: *mut AnyObject = std::ptr::null_mut();
+    let category_set: bool = msg_send![
+        session,
+        setCategory: &*category,
+        mode: &*mode,
+        options: options,
+        error: &mut error,
+    ];
+    if !category_set {
+        apple_log!("[audio] failed to set audio session category/mode");
+        // A watch can refuse the category and still capture.
+        if !cfg!(target_os = "watchos") {
+            return false;
+        }
+    }
+    error = std::ptr::null_mut();
+    let _: bool = msg_send![session, setActive: true, error: &mut error];
+
+    // The permission is a four-character code, not 0, 1 or 2.
+    const GRANTED: usize = 0x6772_6E74; // 'grnt'
+    const DENIED: usize = 0x6465_6E79; // 'deny'
+
+    let permission: usize;
+    if let Some(app_cls) = AnyClass::get(c"AVAudioApplication") {
+        let app: *mut AnyObject = msg_send![app_cls, sharedInstance];
+        permission = msg_send![app, recordPermission];
+        if permission != GRANTED && permission != DENIED {
+            let block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
+            let _: () = msg_send![app_cls, requestRecordPermissionWithCompletionHandler: &*block];
+        }
+    } else if cfg!(target_os = "tvos") {
+        // tvOS has no recording before AVAudioApplication, and its
+        // AVAudioSession lacks the selectors used below.
+        return false;
+    } else {
+        permission = msg_send![session, recordPermission];
+        if permission != GRANTED && permission != DENIED {
+            let block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
+            let _: () = msg_send![session, requestRecordPermission: &*block];
+        }
+    }
+    match permission {
+        GRANTED => true,
+        DENIED => {
+            apple_log!("[audio] microphone permission denied");
+            false
+        }
+        _ => {
+            apple_log!("[audio] requesting microphone permission");
+            false
+        }
+    }
+}
 
 pub fn start() -> i64 {
     let already_running = ENGINE.with(|e| e.borrow().is_some());
@@ -76,79 +157,8 @@ pub fn start() -> i64 {
     reset_meter();
 
     unsafe {
-        // Configure audio session for recording
-        let session_cls = match AnyClass::get(c"AVAudioSession") {
-            Some(cls) => cls,
-            None => {
-                crate::ws_log!("[audio] AVAudioSession not found");
-                return 0;
-            }
-        };
-        let session: *mut AnyObject = msg_send![session_cls, sharedInstance];
-        if session.is_null() {
-            crate::ws_log!("[audio] sharedInstance is null");
-            return 0;
-        }
-
-        // Record category in Measurement mode. The default mode runs the
-        // voice-processing chain (AGC, high-pass, noise reduction) on the
-        // built-in mics, which compresses levels and makes any SPL reading
-        // meaningless. Measurement mode is Apple's documented "minimal
-        // system-supplied signal processing" mode for metering apps; it is
-        // what the watchOS backend already uses.
-        let category = objc2_foundation::NSString::from_str("AVAudioSessionCategoryRecord");
-        let mode = objc2_foundation::NSString::from_str("AVAudioSessionModeMeasurement");
-        let options: usize = 0;
-        let mut error: *mut AnyObject = std::ptr::null_mut();
-        let _: bool = msg_send![session, setCategory: &*category
-                                          mode: &*mode
-                                          options: options
-                                          error: &mut error];
-        if !error.is_null() {
-            crate::ws_log!("[audio] failed to set audio session category/mode");
-            return 0;
-        }
-
-        // Activate the session
-        let _: bool = msg_send![session, setActive: true error: &mut error];
-
-        // Microphone permission. `recordPermission` is a FourCC-coded
-        // NSInteger, not 0/1/2:
-        //   undetermined = 'undt' (0x756E_6474)
-        //   denied       = 'deny' (0x6465_6E79)
-        //   granted      = 'grnt' (0x6772_6E74)
-        // The old `== 0` / `== 1` checks never matched, so the explicit
-        // request was never issued and the engine started before the user
-        // answered the implicit prompt (first launch read silence). Same fix
-        // as the watchOS backend. Prefer AVAudioApplication (iOS 17+), the
-        // non-deprecated API; fall back to AVAudioSession on older systems.
-        const PERM_GRANTED: usize = 0x6772_6E74; // 'grnt'
-        const PERM_DENIED: usize = 0x6465_6E79; // 'deny'
-
-        let record_permission: usize;
-        if let Some(app_cls) = AnyClass::get(c"AVAudioApplication") {
-            let app: *mut AnyObject = msg_send![app_cls, sharedInstance];
-            record_permission = msg_send![app, recordPermission];
-            if record_permission != PERM_GRANTED && record_permission != PERM_DENIED {
-                let block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
-                let _: () =
-                    msg_send![app_cls, requestRecordPermissionWithCompletionHandler: &*block];
-            }
-        } else {
-            record_permission = msg_send![session, recordPermission];
-            if record_permission != PERM_GRANTED && record_permission != PERM_DENIED {
-                let block = block2::RcBlock::new(|_granted: objc2::runtime::Bool| {});
-                let _: () = msg_send![session, requestRecordPermission: &*block];
-            }
-        }
-        if record_permission == PERM_DENIED {
-            crate::ws_log!("[audio] microphone permission denied");
-            return 0;
-        }
-        if record_permission != PERM_GRANTED {
-            // Prompt is showing; the caller retries audioStart() and picks up
-            // the grant on a later tick.
-            crate::ws_log!("[audio] requesting microphone permission");
+        #[cfg(not(target_os = "macos"))]
+        if !prepare_session() {
             return 0;
         }
 
@@ -156,7 +166,7 @@ pub fn start() -> i64 {
         let engine_cls = match AnyClass::get(c"AVAudioEngine") {
             Some(cls) => cls,
             None => {
-                crate::ws_log!("[audio] AVAudioEngine not found");
+                apple_log!("[audio] AVAudioEngine not found");
                 return 0;
             }
         };
@@ -165,19 +175,24 @@ pub fn start() -> i64 {
         // Get input node
         let input_node: *mut AnyObject = msg_send![&*engine, inputNode];
         if input_node.is_null() {
-            crate::ws_log!("[audio] inputNode is null");
+            apple_log!("[audio] inputNode is null");
             return 0;
         }
 
         // Get format
-        let format: *mut AnyObject = msg_send![input_node, outputFormatForBus: 0u64];
+        let format: *mut AnyObject = msg_send![input_node, outputFormatForBus: INPUT_BUS];
         if format.is_null() {
-            crate::ws_log!("[audio] could not get input format");
+            apple_log!("[audio] could not get input format");
             return 0;
         }
 
         let sample_rate: f64 = msg_send![format, sampleRate];
-        crate::ws_log!("[audio] input format: {}Hz", sample_rate);
+        // Installing a tap with a 0 Hz format raises an Objective-C exception.
+        if sample_rate <= 0.0 {
+            apple_log!("[audio] no input device");
+            return 0;
+        }
+        apple_log!("[audio] input format: {}Hz", sample_rate);
 
         // Create tap block
         let tap_block =
@@ -189,27 +204,35 @@ pub fn start() -> i64 {
         let buffer_size: u32 = 1024;
         let _: () = msg_send![
             input_node,
-            installTapOnBus: 0u32
-            bufferSize: buffer_size
-            format: format
-            block: &*tap_block
+            installTapOnBus: INPUT_BUS,
+            bufferSize: buffer_size,
+            format: format,
+            block: &*tap_block,
         ];
 
         // Start engine
         let mut error: *mut AnyObject = std::ptr::null_mut();
         let started: bool = msg_send![&*engine, startAndReturnError: &mut error];
         if !started {
-            crate::ws_log!("[audio] failed to start engine");
-            let _: () = msg_send![input_node, removeTapOnBus: 0u32];
+            apple_log!("[audio] failed to start engine: {}", describe(error));
+            let _: () = msg_send![input_node, removeTapOnBus: INPUT_BUS];
             return 0;
         }
 
-        crate::ws_log!("[audio] engine started successfully");
+        apple_log!("[audio] engine started successfully");
         ENGINE.with(|e| {
             *e.borrow_mut() = Some(engine);
         });
         1
     }
+}
+
+unsafe fn describe(error: *mut AnyObject) -> String {
+    if error.is_null() {
+        return "no error object".to_string();
+    }
+    let text: Option<Retained<objc2_foundation::NSString>> = msg_send![error, localizedDescription];
+    text.map_or_else(String::new, |text| text.to_string())
 }
 
 pub fn stop() {
@@ -219,11 +242,11 @@ pub fn stop() {
             unsafe {
                 let input_node: *mut AnyObject = msg_send![&*engine, inputNode];
                 if !input_node.is_null() {
-                    let _: () = msg_send![input_node, removeTapOnBus: 0u32];
+                    let _: () = msg_send![input_node, removeTapOnBus: INPUT_BUS];
                 }
                 let _: () = msg_send![&*engine, stop];
             }
-            crate::ws_log!("[audio] engine stopped");
+            apple_log!("[audio] engine stopped");
         }
     });
 }
@@ -240,18 +263,14 @@ pub fn get_waveform(count: f64) -> f64 {
     let n = (count as usize).min(WAVEFORM_SIZE);
     let write_idx = WAVEFORM_WRITE_INDEX.load(Ordering::Relaxed) as usize;
     unsafe {
-        let array = js_array_create();
+        let mut array = perry_ffi::js_array_alloc(n as u32);
         for i in 0..n {
             let idx = (write_idx + WAVEFORM_SIZE - n + i) % WAVEFORM_SIZE;
-            js_array_push_f64(array, WAVEFORM_BUFFER[idx]);
+            let reading = perry_ffi::JsValue::from_number(WAVEFORM_BUFFER[idx]);
+            array = perry_ffi::js_array_push(array, reading);
         }
-        f64::from_bits(array as u64)
+        f64::from_bits(perry_ffi::JsValue::from_object_ptr(array).bits())
     }
-}
-
-pub fn get_device_model() -> i64 {
-    let model = get_sysctl_model();
-    unsafe { js_string_from_bytes(model.as_ptr(), model.len() as i32) }
 }
 
 /// Set the output filename a subsequent `start_recording()` will write to.
@@ -384,38 +403,4 @@ unsafe fn process_audio_buffer(buffer: *mut AnyObject, sample_rate: f64) {
     let idx = WAVEFORM_WRITE_INDEX.load(Ordering::Relaxed) as usize % WAVEFORM_SIZE;
     WAVEFORM_BUFFER[idx] = smoothed;
     WAVEFORM_WRITE_INDEX.store((idx + 1) as u64, Ordering::Relaxed);
-}
-
-// =============================================================================
-// Internal: Device model detection
-// =============================================================================
-
-fn get_sysctl_model() -> String {
-    use std::ffi::CStr;
-    let mut size: libc::size_t = 0;
-    // On iOS, hw.machine returns the device identifier (e.g., "iPhone15,2")
-    let name = c"hw.machine";
-    unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            std::ptr::null_mut(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        );
-        if size == 0 {
-            return "Unknown".to_string();
-        }
-        let mut buf = vec![0u8; size];
-        libc::sysctlbyname(
-            name.as_ptr(),
-            buf.as_mut_ptr() as *mut _,
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        );
-        CStr::from_ptr(buf.as_ptr() as *const i8)
-            .to_string_lossy()
-            .into_owned()
-    }
 }

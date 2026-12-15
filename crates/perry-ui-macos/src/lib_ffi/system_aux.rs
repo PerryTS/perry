@@ -121,46 +121,6 @@ pub extern "C" fn perry_background_cancel(identifier_ptr: i64) {
     background::cancel(identifier_ptr as *const u8);
 }
 
-// =============================================================================
-// Audio (perry/system) — AVAudioEngine-based microphone capture
-// =============================================================================
-
-/// Start audio capture. Returns 1 on success, 0 on failure.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start() -> i64 {
-    audio::start()
-}
-
-/// Stop audio capture.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop() {
-    audio::stop()
-}
-
-/// Get current smoothed dB(A) level.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_level() -> f64 {
-    audio::get_level()
-}
-
-/// Get current peak sample amplitude.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_peak() -> f64 {
-    audio::get_peak()
-}
-
-/// Get recent dB samples for waveform rendering.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_get_waveform(count: f64) -> f64 {
-    audio::get_waveform(count)
-}
-
-/// Get device model identifier string.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_device_model() -> i64 {
-    audio::get_device_model()
-}
-
 /// Bug-report-flow utility: stable OS-version string. Uses
 /// `[[NSProcessInfo processInfo] operatingSystemVersionString]`
 /// which returns a human-readable form like `"Version 14.5
@@ -189,26 +149,6 @@ pub extern "C" fn perry_system_get_os_version() -> i64 {
         }
         js_string_from_bytes(utf8_ptr, utf8_len as u32) as i64
     }
-}
-
-/// Set output filename for audio recording.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_set_output_filename(filename_ptr: i64) {
-    use perry_ffi::copy_string_from_raw as str_from_header;
-    let filename = unsafe { str_from_header(filename_ptr as *const u8) };
-    audio::set_output_filename(&filename);
-}
-
-/// Start audio recording.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_start_recording() {
-    audio::start_recording();
-}
-
-/// Stop audio recording and save to file.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_audio_stop_recording() {
-    audio::stop_recording();
 }
 
 /// Get the icon for a file/application at the given path. Returns a widget handle (NSImageView).

@@ -1,9 +1,6 @@
 #![cfg(target_os = "visionos")]
 
 pub mod app;
-pub mod audio;
-#[path = "../../perry-ui-ios/src/audio_playback.rs"]
-pub mod audio_playback;
 #[path = "../../perry-ui-ios/src/background.rs"]
 pub mod background;
 #[path = "../../perry-ui-ios/src/camera.rs"]
@@ -24,7 +21,6 @@ pub mod geisterhand_style;
 pub mod issue_552_stub;
 #[path = "../../perry-ui-ios/src/location.rs"]
 pub mod location;
-pub mod media_playback;
 #[path = "../../perry-ui-ios/src/menu.rs"]
 pub mod menu;
 pub mod network_stub;
@@ -48,7 +44,6 @@ mod ffi_focus_menu;
 mod ffi_hone;
 mod ffi_keychain;
 mod ffi_layout;
-mod ffi_media;
 mod ffi_misc;
 mod ffi_notifications;
 mod ffi_system;

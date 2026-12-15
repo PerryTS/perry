@@ -27,10 +27,8 @@ use std::cell::RefCell;
 unsafe extern "C" {
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_nanbox_string(ptr: i64) -> f64;
-    // Matches the crate-wide declaration in audio.rs/media_playback.rs: the
-    // runtime returns a `*mut StringHeader`, which the crate consistently types
-    // as `i64` here (32-bit ptr zero-extended on arm64_32). Keeping the same
-    // signature avoids a `clashing_extern_declarations` warning.
+    // The runtime returns a `*mut StringHeader`, typed here as `i64` (a 32-bit
+    // pointer is zero-extended on arm64_32).
     fn js_string_from_bytes(data: *const u8, len: i32) -> i64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg0: f64, arg1: f64) -> f64;
     fn js_is_truthy(value: f64) -> i32;

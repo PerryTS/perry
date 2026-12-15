@@ -14,7 +14,7 @@ pub(crate) fn ensure_registered() {
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::adaptive_layout::scan_adaptive_layout_gc_roots(visitor);
     crate::app::scan_app_gc_roots(visitor);
-    crate::audio_playback::scan_audio_playback_gc_roots(visitor);
+    perry_ui_apple::media::scan_gc_roots(visitor);
     crate::background::scan_background_gc_roots(visitor);
     crate::camera::scan_camera_gc_roots(visitor);
     crate::deeplinks::scan_deeplinks_gc_roots(visitor);
@@ -22,7 +22,6 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::geolocation::scan_geolocation_gc_roots(visitor);
     crate::image_picker::scan_image_picker_gc_roots(visitor);
     crate::location::scan_location_gc_roots(visitor);
-    crate::media_playback::scan_media_playback_gc_roots(visitor);
     crate::menu::scan_menu_gc_roots(visitor);
     crate::network::scan_network_gc_roots(visitor);
     crate::notifications::scan_notifications_gc_roots(visitor);

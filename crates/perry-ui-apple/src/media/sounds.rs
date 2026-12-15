@@ -9,38 +9,17 @@
 //!   PlaybackId  0x10000001 ..= 0x1FFFFFFF  — live AVAudioPlayerNode voice
 //!   Bus         0x20000001 ..= 0x2FFFFFFF  — AVAudioMixerNode group (0 = master)
 
+use crate::ffi::{
+    class_addMethod, js_nanbox_get_pointer, js_promise_run_microtasks, js_run_stdlib_pump,
+    objc_allocateClassPair, objc_getClass, objc_registerClassPair, sel_registerName,
+};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use std::cell::RefCell;
 
 unsafe extern "C" {
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    // extern declaration of the runtime's closure-call entry; the audio callbacks only use
-    // js_closure_call0
-    #[allow(dead_code)]
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
-
-// Raw ObjC runtime FFI for dynamic NSTimer-target class registration.
-unsafe extern "C" {
-    fn objc_allocateClassPair(
-        superclass: *const std::ffi::c_void,
-        name: *const i8,
-        extra_bytes: usize,
-    ) -> *mut std::ffi::c_void;
-    fn objc_registerClassPair(cls: *mut std::ffi::c_void);
-    fn class_addMethod(
-        cls: *mut std::ffi::c_void,
-        sel: *const std::ffi::c_void,
-        imp: *const std::ffi::c_void,
-        types: *const i8,
-    ) -> bool;
-    fn sel_registerName(name: *const i8) -> *const std::ffi::c_void;
-    fn objc_getClass(name: *const i8) -> *const std::ffi::c_void;
 }
 
 // =============================================================================
@@ -109,6 +88,8 @@ struct VoiceEntry {
     player_node: Retained<AnyObject>,       // AVAudioPlayerNode
     varispeed: Option<Retained<AnyObject>>, // AVAudioUnitVarispeed (None if fallback)
     sound_idx: usize,
+    #[allow(dead_code)]
+    // carries the sound's bus handle (read from SoundEntry.bus_handle) into the voice; kept so the value chain stays intact
     bus_handle: f64,
     is_playing: bool,
     is_paused: bool,
@@ -154,7 +135,7 @@ thread_local! {
     static WARNED_VARISPEED_FALLBACK: RefCell<bool> = RefCell::new(false);
 }
 
-pub(crate) fn scan_audio_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
+pub fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     SOUNDS.with(|sounds| {
         for sound in sounds.borrow_mut().iter_mut().flatten() {
             if let Some(callback) = sound.on_loaded.as_mut() {
@@ -284,13 +265,13 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
         let ns_name = objc2_foundation::NSString::from_str(name);
         let ns_ext = objc2_foundation::NSString::from_str(ext);
         let mut url: *mut AnyObject =
-            msg_send![bundle, URLForResource: &*ns_name withExtension: &*ns_ext];
+            msg_send![bundle, URLForResource: &*ns_name, withExtension: &*ns_ext];
         if url.is_null() {
             let ns_subdir = objc2_foundation::NSString::from_str("sounds");
             url = msg_send![
                 bundle,
-                URLForResource: &*ns_name
-                withExtension: &*ns_ext
+                URLForResource: &*ns_name,
+                withExtension: &*ns_ext,
                 subdirectory: &*ns_subdir
             ];
         }
@@ -344,7 +325,7 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
             let format_ptr: *mut AnyObject = &*format as *const AnyObject as *mut AnyObject;
             let buffer_raw: *mut AnyObject = msg_send![
                 buf_alloc,
-                initWithPCMFormat: format_ptr
+                initWithPCMFormat: format_ptr,
                 frameCapacity: capacity
             ];
             if buffer_raw.is_null() {
@@ -353,7 +334,7 @@ pub extern "C" fn perry_audio_load_sound(path_ptr: i64, bus: f64, stream: f64) -
             let buffer = Retained::retain(buffer_raw).unwrap();
 
             error = std::ptr::null_mut();
-            let read_ok: bool = msg_send![&*file, readIntoBuffer: &*buffer error: &mut error];
+            let read_ok: bool = msg_send![&*file, readIntoBuffer: &*buffer, error: &mut error];
             if !read_ok || !error.is_null() {
                 eprintln!("[perry/audio] loadSound: read failed: {}", filename);
                 return 0;
@@ -506,14 +487,14 @@ pub extern "C" fn perry_audio_play(
                     let _: () = msg_send![&**engine, attachNode: &**vs];
                     let _: () = msg_send![
                         &**engine,
-                        connect: &*player_node
-                        to: &**vs
+                        connect: &*player_node,
+                        to: &**vs,
                         format: buf_format
                     ];
                     let _: () = msg_send![
                         &**engine,
-                        connect: &**vs
-                        to: bus_node
+                        connect: &**vs,
+                        to: bus_node,
                         format: buf_format
                     ];
                 } else {
@@ -527,8 +508,8 @@ pub extern "C" fn perry_audio_play(
                     });
                     let _: () = msg_send![
                         &**engine,
-                        connect: &*player_node
-                        to: bus_node
+                        connect: &*player_node,
+                        to: bus_node,
                         format: buf_format
                     ];
                 }
@@ -560,8 +541,8 @@ pub extern "C" fn perry_audio_play(
                 let cb = make_ended_block(voice_idx);
                 let _: () = msg_send![
                     &*player_node,
-                    scheduleFile: &**file
-                    atTime: std::ptr::null::<AnyObject>()
+                    scheduleFile: &**file,
+                    atTime: std::ptr::null::<AnyObject>(),
                     completionHandler: &*cb
                 ];
                 std::mem::forget(cb);
@@ -577,9 +558,9 @@ pub extern "C" fn perry_audio_play(
             };
             let _: () = msg_send![
                 &*player_node,
-                scheduleBuffer: &**buffer_ret
-                atTime: std::ptr::null::<AnyObject>()
-                options: options
+                scheduleBuffer: &**buffer_ret,
+                atTime: std::ptr::null::<AnyObject>(),
+                options: options,
                 completionHandler: &*cb
             ];
             std::mem::forget(cb);
@@ -686,8 +667,8 @@ fn drain_pending_callbacks() {
                 let cb = make_ended_block(idx);
                 let _: () = msg_send![
                     &*player_node,
-                    scheduleFile: &*file
-                    atTime: std::ptr::null::<AnyObject>()
+                    scheduleFile: &*file,
+                    atTime: std::ptr::null::<AnyObject>(),
                     completionHandler: &*cb
                 ];
                 std::mem::forget(cb);
@@ -1063,8 +1044,8 @@ pub extern "C" fn perry_audio_create_bus(name_ptr: i64, parent: f64) -> i64 {
                 let null_fmt: *const AnyObject = std::ptr::null();
                 let _: () = msg_send![
                     &**engine,
-                    connect: &*mixer
-                    to: parent_node
+                    connect: &*mixer,
+                    to: parent_node,
                     format: null_fmt
                 ];
                 true

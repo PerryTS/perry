@@ -13,12 +13,11 @@ pub(crate) fn ensure_registered() {
 
 fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::app::scan_app_gc_roots(visitor);
-    crate::audio_playback::scan_audio_playback_gc_roots(visitor);
+    perry_ui_apple::media::scan_gc_roots(visitor);
     crate::background::scan_background_gc_roots(visitor);
     crate::camera::scan_camera_gc_roots(visitor);
     crate::drag_drop::scan_drag_drop_gc_roots(visitor);
     crate::location::scan_location_gc_roots(visitor);
-    crate::media_playback::scan_media_playback_gc_roots(visitor);
     crate::menu::scan_menu_gc_roots(visitor);
     crate::pointer::scan_pointer_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_bottom_nav_gc_roots(visitor);
