@@ -79,39 +79,64 @@ fn stop_on_interrupt() {}
 /// Held while the page compiles. An interrupt in that window removes `dir`
 /// and then ends the process by the signal it received, which is how it ended
 /// before the directory existed; once `serve` runs, the interrupt is a clean
-/// stop instead.
-pub(super) struct CompileGuard(Arc<AtomicBool>);
+/// stop instead. Dropping the guard waits for the watcher, so an interrupt
+/// received before the drop is never lost to a compile that failed because the
+/// same signal reached its children.
+pub(super) struct CompileGuard {
+    done: Arc<AtomicBool>,
+    watcher: Option<std::thread::JoinHandle<()>>,
+}
 
 impl Drop for CompileGuard {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::SeqCst);
+        self.done.store(true, Ordering::SeqCst);
+        if let Some(watcher) = self.watcher.take() {
+            watcher.thread().unpark();
+            let _ = watcher.join();
+        }
     }
 }
 
 pub(super) fn guard_compile(dir: &Path) -> CompileGuard {
     let done = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
-    {
+    let watcher = {
         stop_on_interrupt();
         let (done, dir) = (done.clone(), dir.to_path_buf());
-        std::thread::spawn(move || {
-            while !done.load(Ordering::SeqCst) {
-                if STOP.load(Ordering::SeqCst) {
-                    let _ = std::fs::remove_dir_all(&dir);
-                    let signal = SIGNAL.load(Ordering::SeqCst);
-                    // SAFETY: restoring the default action and re-raising ends the process.
-                    unsafe {
-                        libc::signal(signal, libc::SIG_DFL);
-                        libc::raise(signal);
-                    }
+        Some(std::thread::spawn(move || loop {
+            if STOP.load(Ordering::SeqCst) {
+                remove_page_dir(&dir);
+                let signal = SIGNAL.load(Ordering::SeqCst);
+                // SAFETY: restoring the default action and re-raising ends the process.
+                unsafe {
+                    libc::signal(signal, libc::SIG_DFL);
+                    libc::raise(signal);
                 }
-                std::thread::sleep(Duration::from_millis(20));
             }
-        });
-    }
+            if done.load(Ordering::SeqCst) {
+                return;
+            }
+            std::thread::park_timeout(Duration::from_millis(20));
+        }))
+    };
     #[cfg(not(unix))]
-    let _ = dir;
-    CompileGuard(done)
+    let watcher = {
+        let _ = dir;
+        None
+    };
+    CompileGuard { done, watcher }
+}
+
+/// The compiler can still be writing into `dir` while it winds down, which
+/// makes a removal fail half way.
+#[cfg(unix)]
+fn remove_page_dir(dir: &Path) {
+    for _ in 0..10 {
+        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn open_browser(url: &str) -> Result<Child> {
