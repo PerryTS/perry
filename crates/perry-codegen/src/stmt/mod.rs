@@ -1171,7 +1171,7 @@ fn emit_scope_object(ctx: &mut FnCtx<'_>, members: &[u32], tdz: bool) {
 ///
 /// The statement is a reclamation HINT: an id with no visible cell here
 /// (module global, not boxed, no slot/capture) is skipped, which is always
-/// sound — the cell just stays live, as before #7933.
+/// sound — the cell just stays live.
 fn emit_release_boxes(ctx: &mut FnCtx<'_>, ids: &[u32]) -> Result<()> {
     // The runtime's release ends the activation's lifecycle token and ignores
     // the cell, so one call covers every scoped id of the statement.

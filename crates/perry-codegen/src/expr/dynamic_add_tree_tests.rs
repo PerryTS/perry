@@ -107,10 +107,8 @@ fn three_leaf_dynamic_add_tree_uses_one_shared_guard() {
 
 #[test]
 fn two_leaf_dynamic_add_takes_the_guard_too() {
-    // This test previously asserted the opposite, on the cost model that "a
-    // single dynamic add should not pay for a separate guard diamond" — the
-    // guard was thought merely to move the helper behind a branch. It does
-    // more: the hot arm becomes an inline `fadd`, and the operands stop going
+    // A single dynamic add gets the guard diamond because the guard does more than move the
+    // helper behind a branch: the hot arm becomes an inline `fadd`, and the operands stop going
     // through `lower_rooted_dynamic_binary`, which roots them. Measured on
     // `s += v` with both operands numbers at runtime but neither statically
     // proven, the pair guard is worth 3.44 -> 1.33 ns/op (#9157).

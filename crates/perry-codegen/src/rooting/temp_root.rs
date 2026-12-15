@@ -43,7 +43,7 @@
 //!
 //! [`operand_protection`] is the single place that decides which of the three
 //! strategies an operand needs. Both helper families in this module route
-//! through it; before #7114 they answered it separately and disagreed.
+//! through it.
 
 use perry_hir::types::Type as HirType;
 use perry_hir::Expr;
@@ -96,9 +96,8 @@ pub(crate) struct TempRootPool {
     /// `Some(true)` — this function lowers temps onto frame-rooted allocas.
     /// `Some(false)` — shadow-stack emission is off for this build (
     /// `reserve_shadow_slot` returned `None`); every temp uses the runtime
-    /// FFI stack, byte-for-byte the pre-#7469 emission. Decided at the first
-    /// acquisition and uniform for the whole function, so `get`/`set`/
-    /// `truncate` can interpret handles without per-handle tags.
+    /// FFI stack. Decided at the first acquisition and uniform for the whole function, so
+    /// `get`/`set`/ `truncate` can interpret handles without per-handle tags.
     alloca_mode: Option<bool>,
 }
 
@@ -648,8 +647,7 @@ pub(in crate::rooting) fn local_is_inert_primitive(ctx: &FnCtx<'_>, id: u32) -> 
 /// caller supplies the protection decision and picks the re-read point.
 ///
 /// When `protect` is false this emits nothing at all and [`RootedOperands::reread`]
-/// hands the original registers straight back, so unprotected sites keep their
-/// pre-#6951 IR byte for byte.
+/// hands the original registers straight back, so unprotected sites emit no extra IR.
 pub(in crate::rooting) struct RootedOperands {
     /// Slot index per operand, or `None` when the operand was not rooted.
     slots: Vec<Option<String>>,
@@ -953,18 +951,10 @@ pub(in crate::rooting) enum OperandProtection {
 /// THE decision. Every operand-protection helper in this module routes through
 /// it, so "root, re-derive, or reuse?" is answered in exactly one place.
 ///
-/// It used to be answered in two, and they disagreed. [`RootedOperands`] paired
-/// its suppression of string literals with the compensating re-load;
-/// [`lower_exprs_rooted`] suppressed them and reused the register. That is
-/// #7114: `"acc:" + run(1e7)` lowers through `lower_string_coerce_concat` →
-/// `lower_operand_pair_rooted` → `lower_exprs_rooted`, the literal's handle was
-/// loaded before the call and masked to a pointer after it, and once `run` drove
-/// an evacuating minor the concat read the string's *old* address — printing an
-/// empty line and exiting 0.
-///
-/// Keeping the two predicates but calling them from two places is what let the
-/// pair drift, so the fix is the single call site, not a second copy of the
-/// re-load.
+/// A literal's handle is loaded before the call and masked to a pointer after it, so a
+/// suppressed root that reuses the register reads the string's *old* address after an
+/// evacuating minor (#7114: `"acc:" + run(1e7)` printed an empty line and exited 0).
+/// Answering this from two call sites lets the two predicates drift apart.
 pub(in crate::rooting) fn operand_protection(
     ctx: &FnCtx<'_>,
     expr: &Expr,
@@ -973,8 +963,7 @@ pub(in crate::rooting) fn operand_protection(
     if !collects {
         // Nothing can be swept and nothing can move before the consumer runs,
         // so the register still holds the value the call observes. This is the
-        // gate that keeps `total + s.length`, `f(x, y)` and `[1, 2, 3]` at
-        // exactly the IR they emitted before #6951.
+        // gate that keeps `total + s.length`, `f(x, y)` and `[1, 2, 3]` free of roots.
         return OperandProtection::Reuse;
     }
     if operand_needs_root(ctx, expr) {

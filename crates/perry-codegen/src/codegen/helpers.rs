@@ -61,12 +61,7 @@ thread_local! {
 
 /// Test-support RAII pin for the root lowering under test.
 ///
-/// Now that native roots are the default, a test that asserts on shadow-stack
-/// IR has to SAY so — it used to get that lowering by accident, because there
-/// was only one default. Eight in-crate tests broke on exactly this when the
-/// default flipped, and every one of them was correct about what it asserted;
-/// five integration suites broke the same way and stayed red for weeks, because
-/// this type was `#[cfg(test)]` and they could not reach it (#7493).
+/// Native roots are the default, so a test that asserts on shadow-stack IR has to SAY so.
 ///
 /// Thread-local and restoring, so one test pinning a lowering cannot change
 /// another's — the same discipline `arena::quarantine`'s `ProtectionModeGuard`
@@ -1267,12 +1262,9 @@ pub(super) fn register_module_globals_as_gc_roots(
     }
 
     // Static class-field globals (`@perry_static_<mod>__<Class>__<field>`)
-    // hold NaN-boxed any-values just like module globals but were never
-    // registered (2026-07-02 audit P0 — byte-for-byte the #5042 class-keys
-    // shape): the global's copy was never rewritten on evacuation, and when
-    // the write-site class-id lookup misses it is the ONLY reference, so the
-    // value was collectable while `C.field` still read it. The map can hold
-    // one global under several keys (class name + import alias) — dedupe.
+    // hold NaN-boxed any-values just like module globals, so they are registered as roots:
+    // when the write-site class-id lookup misses, the global is the ONLY reference. The map
+    // can hold one global under several keys (class name + import alias) — dedupe.
     // Cross-module duplicates (defining module + importers both register the
     // same linked address) are harmless: GLOBAL_ROOTS tolerates duplicate
     // entries (double mark/rewrite is idempotent).
@@ -1611,9 +1603,8 @@ mod resolve_target_triple_tests {
 
     #[test]
     fn android_targets_resolve_to_android_elf_triples() {
-        // #5742: `android-x86_64` must resolve (it previously returned None and
-        // codegen fell back to the host triple, emitting COFF the Android
-        // linker rejects). Both Android arms use the `-unknown-linux-android`
+        // #5742: `android-x86_64` must resolve, not fall back to the host triple. Both Android
+        // arms use the `-unknown-linux-android`
         // LLVM form so the emitted objects are ELF for the right arch.
         assert_eq!(
             resolve_target_triple("android").as_deref(),

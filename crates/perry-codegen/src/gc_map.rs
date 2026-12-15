@@ -657,8 +657,7 @@ fn decode_v3(block: &RawBlock) -> Result<Vec<FunctionMap>, String> {
                 let mut derived_pairs: Vec<(u16, i32, u16, i32)> = Vec::new();
                 // The deopt count is the third constant's small value. A
                 // malformed preamble (fewer than 3 locations, or a non-constant
-                // where the count belongs) falls back to the v3 flat filter —
-                // strictly the OLD behavior, never a new failure mode.
+                // where the count belongs) falls back to the v3 flat filter, never a new failure mode.
                 const LOCATION_CONSTANT: u8 = 4;
                 let gc_pairs_start = match locations.get(2) {
                     Some(&(LOCATION_CONSTANT, _, _, deopt_count)) if deopt_count >= 0 => {

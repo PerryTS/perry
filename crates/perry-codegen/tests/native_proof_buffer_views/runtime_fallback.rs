@@ -224,8 +224,7 @@ fn uint8_clamped_typed_array_store_records_runtime_fallback() {
 
 /// #11810: `const alias = array` over an OWNING typed array is a second name
 /// for the same storage. The alias shares the source's proven view, so its
-/// reads are native, not the runtime helper. (Before #11810 this test pinned
-/// the opposite: the alias demoted both names to `js_typed_array_get`.)
+/// reads are native, not the runtime helper.
 #[test]
 fn typed_array_alias_read_keeps_the_proven_view() {
     let body = vec![
@@ -356,7 +355,7 @@ fn reassigned_typed_array_store_records_runtime_fallback() {
     );
     // The read must never take an UNCHECKED native path on a reassigned
     // receiver. Two conforming lowerings exist: the runtime-call fallback
-    // (`slow_path` / dynamic_fallback) and, since #6883, the inline
+    // (`slow_path` / dynamic_fallback) and (#6883) the inline
     // kind-GUARDED checked read (`checked_f64_param` / checked_native) —
     // whose runtime guard re-validates the receiver on every access, so a
     // reassignment can never serve stale data. What this asserts is the

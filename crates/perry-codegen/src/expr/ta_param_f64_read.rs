@@ -67,7 +67,7 @@ fn declared_typed_array_class_f64(ctx: &FnCtx<'_>, id: &u32) -> Option<String> {
 /// context, `binary.rs` tries this tier first).
 ///
 /// A view that lost the proof (an alias, an escape, a refresh or a `.buffer`
-/// exposure demoted it) is served by no view tier, so the read used to fall
+/// exposure demoted it) is served by no view tier, so the read would fall
 /// to the unconditional `js_typed_array_get` call, slower than having no view
 /// at all (#11810). The guarded read takes it instead: it uses nothing from
 /// the view. It re-reads the receiver at every access, admits it only through

@@ -536,8 +536,8 @@ pub(crate) fn rest_param_bundles(
 /// protected across the array construction that follows it.
 ///
 /// This is [`lower_call_args_rooted`]'s twin for the rest path, and it is a
-/// separate function because the hazard is strictly larger. #7240 fixed only
-/// the non-rest arm; the rest arm has **two** unprotected registers, not one:
+/// separate function because the hazard is strictly larger: the rest arm has **two**
+/// registers to protect, not one (the non-rest arm is #7240):
 ///
 ///  1. **The fixed parameters**, exactly as in the non-rest arm — except their
 ///     window does not end when the last argument is lowered. The rest array
@@ -548,11 +548,10 @@ pub(crate) fn rest_param_bundles(
 ///     it must re-read below are a step it never sees.
 ///
 ///  2. **The accumulator itself** — and this is the one with no analogue in
-///     the non-rest arm. `current` was a RAW `*mut ArrayHeader` in a bare SSA
-///     register, threaded through the push loop, holding the ONLY reference to
-///     every argument pushed so far while the NEXT argument's expression is
-///     lowered — arbitrary user code. Nothing rooted it, so a minor in that
-///     window did not merely move the array, it was free to sweep it.
+///     the non-rest arm. A RAW `*mut ArrayHeader` in a bare SSA register, threaded through
+///     the push loop, would hold the ONLY reference to every argument pushed so far while
+///     the NEXT argument's expression is lowered — arbitrary user code — and a minor in
+///     that window would be free to sweep it.
 ///     [`crate::rooting::RootedGroup::begin_array`] is that shape, and it lives
 ///     in the same scope as the operands so one release covers both.
 ///
@@ -563,18 +562,15 @@ pub(crate) fn rest_param_bundles(
 /// fixed parameter and the call that consumes it. Scalar arguments still cost
 /// nothing — the protection decision routes anything
 /// `expr_is_known_non_pointer_shadow_value` proves is not a heap reference to
-/// `Reuse`, so `f(1, 2, ...rest)` emits the IR it emitted before.
+/// `Reuse`.
 ///
 /// Returns the values to pass — fixed parameters first, re-read from their
 /// roots, then one boxed array per [`RestBundle`] — and the scope for
 /// [`emit_rooted_call`].
 ///
-/// This is the shape that named the missing combinator (#7615 slice 5): the
-/// operands and the accumulator arrays are ONE temp-root scope, and the
-/// per-element re-reads are a loop rather than a point. Both live in the
-/// [`crate::rooting::RootedGroup`] now, so one release drops the whole stack —
-/// which is what the hand-rolled version was doing by hand, via the
-/// `rooted.guard().or_else(accs.first())` cut it no longer has to compute.
+/// The operands and the accumulator arrays are ONE temp-root scope, and the per-element
+/// re-reads are a loop rather than a point (#7615 slice 5). Both live in the
+/// [`crate::rooting::RootedGroup`], so one release drops the whole stack.
 pub(crate) fn lower_rest_call_args_rooted<'a>(
     ctx: &mut FnCtx<'_>,
     args: &'a [Expr],

@@ -410,9 +410,8 @@ fn unproven_date_receiver_asks_the_own_override_test_before_the_builtin() {
 
 #[test]
 fn unproven_date_setter_roots_its_argument_across_the_own_override_test() {
-    // A lone argument has no collecting operand after it, so before #11493 it
-    // stayed an SSA register. The own-override test is a call that may
-    // collect, so it is rooted now, and the builtin reads it from the root.
+    // A lone argument has no collecting operand after it, but the own-override test is a
+    // call that may collect, so it is rooted, and the builtin reads it from the root.
     let ir = main_ir(
         "kind_guard_own_set_utc_hours.ts",
         vec![method_call(any_value(), "setUTCHours", vec![any_value()])],

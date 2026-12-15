@@ -686,8 +686,7 @@ fn for_loop(counter_id: u32, bound: Expr, body: Vec<Stmt>) -> Stmt {
     for_loop_with_start_and_update(counter_id, int(0), bound, Some(increment(counter_id)), body)
 }
 
-// This file's second copy of `assert_buffer_store_uses_dynamic_fallback` is
-// gone rather than re-fixed: since #7505 it lives in `native_proof_support`,
+// `assert_buffer_store_uses_dynamic_fallback` lives in `native_proof_support` (#7505),
 // where the one reader both suites share cannot drift between them.
 
 #[test]
@@ -750,13 +749,10 @@ fn artifact_records_buffer_read_u32_and_unsigned_materialization() {
 /// `i < buf.length` proves a ONE-byte access; a `readUInt32BE` at the same
 /// index reads four. The four-byte read must therefore stay checked.
 ///
-/// LOWERING (#7505): unpinned. This used to prove "no native GEP" with a
-/// module-wide `!ir.contains("getelementptr inbounds i8")`, which the
-/// shadow-stack lowering's own inline slot addressing satisfied for reasons
-/// unrelated to any buffer — so under `PERRY_RS4GC=0` it reported a proof leak
-/// that was not there, and #7493 pinned it to native roots to stop the false
-/// alarm. It now asks the question it means: is there an `inbounds` GEP off
-/// this function's Buffer DATA slot? Asserted under both lowerings, and the
+/// LOWERING (#7505): unpinned. A module-wide `!ir.contains("getelementptr inbounds i8")`
+/// would be satisfied by the shadow-stack lowering's own inline slot addressing for
+/// reasons unrelated to any buffer, so this asks: is there an `inbounds` GEP off this
+/// function's Buffer DATA slot? Asserted under both lowerings, and the
 /// reader's ability to answer "yes" is proved in
 /// `native_proof_regressions::invalidation::the_native_buffer_gep_detector_fires_on_a_proven_store`
 /// plus this file's own `native_proof_support` self-tests.

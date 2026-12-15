@@ -593,8 +593,8 @@ fn add(left: Expr, right: Expr) -> Expr {
 /// `let a = 12345678; for (…) { acc += a % 1000; a = a + 1; }`
 ///
 /// `a` is mutated by an unbounded `+ 1` chain, so it is (correctly) NOT in the
-/// i32-range `integer_locals` set — before #7404 this fell through to
-/// `frem double`, i.e. a `bl _fmod` libm call on AArch64.
+/// i32-range `integer_locals` set, yet `a % 1000` takes the integer modulo fast path
+/// rather than `frem double`, i.e. a `bl _fmod` libm call on AArch64.
 #[test]
 fn i64_range_local_reaches_the_integer_modulo_fast_path() {
     let ir = emitted_ir(probe_module(

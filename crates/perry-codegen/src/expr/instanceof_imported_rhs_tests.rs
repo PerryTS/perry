@@ -8,8 +8,7 @@
 //!
 //! * a compiled-source import with no class id must reach
 //!   `js_instanceof_dynamic`, which resolves the constructor value and walks
-//!   the prototype chain. Before #10477 it folded to `js_instanceof(v, 0)` —
-//!   a well-formed call that always answers `false`;
+//!   the prototype chain. Folding it to `js_instanceof(v, 0)` would always answer `false`;
 //! * an imported CLASS must keep the static `js_instanceof(v, <class id>)`
 //!   check. Routing it through the dynamic helper would still be correct, so
 //!   only an IR census catches the regression: the class fast path would just

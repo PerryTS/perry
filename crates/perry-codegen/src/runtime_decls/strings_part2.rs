@@ -897,9 +897,8 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
     // js_clear_exception() resets the exception state.
     // js_has_exception() returns i32 (1 if exception is active, 0 otherwise).
     // js_enter_finally() / js_leave_finally() bracket finally blocks.
-    // One shape on every native target, windows-msvc included — the
-    // SEH/catchpad variant was removed in #7354 because funclet EH cannot
-    // coexist with rewrite-statepoints-for-gc (see
+    // One shape on every native target, windows-msvc included: funclet EH (SEH/catchpad)
+    // cannot coexist with rewrite-statepoints-for-gc (#7354, see
     // `stmt/try_stmt.rs::emit_eh_dispatch`). WASI keeps setjmp transport:
     // js_try_push(frame sp) arms a handler, js_try_end() pops it.
     module.declare_function("js_eh_pad_enter", VOID, &[PTR, I64]);
@@ -1239,7 +1238,7 @@ pub(crate) fn declare_phase_b_strings_part2(module: &mut LlModule) {
 
     // Response body getters — handles flow as NaN-boxed POINTER_TAG f64
     // (Phase 1 unification, refs #421). Accessors call `handle_id` to
-    // unbox on entry; codegen no longer needs the fptosi conversion.
+    // unbox on entry; codegen needs no fptosi conversion.
     module.declare_function("js_fetch_response_status", DOUBLE, &[DOUBLE]);
     module.declare_function("js_fetch_response_status_text", I64, &[DOUBLE]);
     module.declare_function("js_fetch_response_ok", DOUBLE, &[DOUBLE]);

@@ -159,9 +159,8 @@ pub struct LlFunction {
     pub alloc_hot: bool,
     /// Invoke-EH (#7302): this function contains landing pads, so its
     /// `define` line must carry `personality ptr @perry_eh_personality`. Set
-    /// by the try/async-boundary dispatch. Always Perry's own personality
-    /// since #7354 — windows-msvc used to name `__C_specific_handler` here,
-    /// which forced funclet EH and locked Windows out of statepoints.
+    /// by the try/async-boundary dispatch. Perry's own personality on native
+    /// targets (#7354), `__gxx_wasm_personality_v0` on wasm32.
     pub personality: Option<&'static str>,
     /// The module publishes a named `JsFunctionInfo` for this body (its
     /// function-metadata owner lists it): on x86_64 Linux it is placed in the
@@ -901,24 +900,15 @@ impl LlFunction {
     ///
     /// # Why a vector, and why once per function (#8122)
     ///
-    /// The header prefix is two adjacent 8-byte words. Before #8113 BOTH were
-    /// compile-time constants (`gc_packed` and `object_type | class_id << 32`),
-    /// so LLVM merged them into a single 16-byte constant-pool store
-    /// (`ldr q0, [pool]; str q0, [obj]` on AArch64). #8113 deleted
-    /// `object_type` and moved the ShapeId — a MODULE-INIT value loaded from a
-    /// global — into the second word, so the pair is no longer a constant and
-    /// LLVM stores it as two scalars: the 40-bit `gc_packed` immediate is then
-    /// rematerialised (`mov` + two `movk`) at every allocation and the second
-    /// word is shifted/or-ed per allocation. Measured: +4.5 instructions per
-    /// `new` on `push_cls`/`churn_alloc` (+5.5% total), with the IR
-    /// byte-identical modulo offsets and one store FEWER — a backend
-    /// store-merging artefact, invisible at the IR level.
+    /// The header prefix is two adjacent 8-byte words. The second holds the ShapeId, a
+    /// MODULE-INIT value loaded from a global, so the pair is not a constant: LLVM stores it
+    /// as two scalars, rematerialises the 40-bit `gc_packed` immediate (`mov` + two `movk`)
+    /// at every allocation and shifts/ors the second word per allocation (+4.5 instructions
+    /// per `new` on `push_cls`/`churn_alloc`).
     ///
     /// Building the pair here, after the init prelude (the ShapeId global is
     /// populated by `__perry_init_strings_*`), yields one live `q` register
-    /// (or one stack reload) and one `str q` per allocation — the shape LLVM
-    /// produced for the pre-#8113 constant pair, now independent of whether
-    /// the words happen to be constants.
+    /// (or one stack reload) and one `str q` per allocation.
     ///
     /// `shape_slot` is the i32 entry alloca returned by `entry_init_load_global`
     /// for the class's ShapeId global; the lines emitted here are appended to
@@ -1179,19 +1169,13 @@ impl LlFunction {
 
     /// The `define ... {` line, and the ONLY place it is rendered.
     ///
-    /// **#7982.** The in-process native path used to synthesize its own copy of
-    /// this (`native_emit::synth_define_header`). It was written against an
-    /// older `to_ir` and silently missed the two attributes added afterwards —
-    /// `"frame-pointer"="non-leaf"` and `gc "statepoint-example"`. Missing the
-    /// GC strategy means RS4GC never runs on a natively-constructed module: it
-    /// verifies, links and executes correctly on any program that does not
-    /// collect, while having **no precise roots at all**. Nothing observable
-    /// distinguishes that from a correct build until a collection frees
-    /// something live (#7332's shape).
-    ///
-    /// So the two callers now share one renderer rather than being tested for
-    /// agreement: a copy that can drift eventually does, and this one took two
-    /// attributes and an unknown number of releases to be noticed.
+    /// **#7982.** The in-process native path shares this renderer; a second copy drifts and
+    /// silently lacks attributes such as `"frame-pointer"="non-leaf"` and
+    /// `gc "statepoint-example"`. Missing the GC strategy means RS4GC never runs on a
+    /// natively-constructed module: it verifies, links and executes correctly on any program
+    /// that does not collect, while having **no precise roots at all**. Nothing observable
+    /// distinguishes that from a correct build until a collection frees something live
+    /// (#7332's shape).
     ///
     /// `force_external` is the codegen-unit case: unit splitting promotes
     /// internal/private definitions so cross-unit calls bind (mirror of
@@ -1288,9 +1272,8 @@ impl LlFunction {
         } else {
             ""
         };
-        // #7174: the `!has_try` exclusion is gone with the field. Try/catch no
-        // longer lowers to setjmp/longjmp (#7302), so nothing can jump past a
-        // `gc.relocate` any more and statepoints cover every function.
+        // Try/catch does not lower to setjmp/longjmp (#7302), so nothing can jump past a
+        // `gc.relocate` and statepoints cover every function.
         // Unsupported platforms have no statepoint strategy; supported
         // native targets use it for every rooted function.
         let gc_strategy =
@@ -1403,9 +1386,8 @@ impl LlFunction {
 
         // The return-site rewrite hooks (shadow-stack pop, entry diagnostics)
         // live in `for_each_final_item`, which the loop above already streamed
-        // through. This branch used to re-apply them here; after main moved
-        // them, doing both emitted `%shadow_pop_l_0` twice in the same
-        // function and clang rejected every module with a shadow frame.
+        // through. Re-applying them here would emit `%shadow_pop_l_0` twice in the same
+        // function, which clang rejects for every module with a shadow frame.
         ir
     }
 

@@ -352,12 +352,10 @@ pub(crate) fn try_lower_map_set_methods(
             // Perry's `js_set_to_array` returns a real Array of
             // the Set's elements — sufficient for the common
             // `Array.from(s.values())` / `for-of s.values()` /
-            // spread shapes. Pre-fix `new Set([1]).values()`
-            // returned `undefined` because the HIR-level fold at
-            // expr_call.rs only fires for `Expr::Ident` receivers.
+            // spread shapes. The HIR-level fold at expr_call.rs only fires for `Expr::Ident`
+            // receivers, so `new Set([1]).values()` needs this arm.
             // #2856: value-level Set iterator methods return real iterator
-            // objects. `entries` was previously missing here and on the
-            // typed-Set HIR path; for Sets `entries` yields `[v, v]` pairs.
+            // objects; for Sets `entries` yields `[v, v]` pairs.
             "values" | "keys" | "entries" if args.is_empty() => {
                 let s_box = lower_expr(ctx, object)?;
                 let s_handle = unbox_collection_receiver(ctx, &s_box, property);

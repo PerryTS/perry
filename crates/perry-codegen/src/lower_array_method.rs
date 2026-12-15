@@ -167,10 +167,9 @@ fn emit_fill_with_writeback(
 /// **Under-counting is loud, over-counting is benign.** An arm that indexes a
 /// value the table did not produce panics during codegen, immediately and on
 /// the first program that reaches it. An arm handed a value it ignores costs an
-/// evaluation the arm previously skipped — which JS requires anyway (every
+/// evaluation the arm would otherwise skip — which JS requires anyway (every
 /// argument is evaluated), so the failure mode is a spec *fix*, not a
-/// miscompile. The counts below are exactly what each arm lowered before the
-/// migration, so no behaviour changes in this slice.
+/// miscompile.
 fn lowered_arg_count(property: &str, args: &[Expr]) -> usize {
     let declared = match property {
         // Receiver-only. `arr.reverse()` ignores its arguments entirely today;

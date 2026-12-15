@@ -111,23 +111,14 @@ fn lower_by_name_props<'f>(
             // rest of the literal, `finish` is the one place the value escapes,
             // and the release happens on both paths out.
             //
-            // #8809: the root is pushed BEFORE the installing
-            // `js_object_set_field_by_name`, and that call re-reads it like any
-            // other rooted argument. It used to be pushed after, which is #7192
-            // exactly — `js_object_set_field_by_name` is a collection point
-            // (`POLL_CAPABLE_RUNTIME`: it can run a user setter or a Proxy trap,
-            // and the closure it just installed is reachable from the object, so
-            // an evacuating minor MOVES it). The register queued above was then
-            // stale, and pushing a stale pointer into a slot the collector scans
-            // is strictly worse than not rooting at all: the patch loop below
-            // read it back and wrote the receiver into abandoned from-space, so
-            // the surviving copy's method ran with `this` unset.
+            // #8809: the root is pushed BEFORE the installing `js_object_set_field_by_name`, and that
+            // call re-reads it like any other rooted argument. That call is a collection point
+            // (`POLL_CAPABLE_RUNTIME`: it can run a user setter or a Proxy trap, and the closure it
+            // just installed is reachable from the object, so an evacuating minor MOVES it); a root
+            // pushed after it would be stale (#7192), and the patch loop would write the receiver into
+            // abandoned from-space.
             //
-            // This arm was unreachable from TypeScript between #809 and #8793 —
-            // every source-level literal with a method went through the IIFE
-            // builder — which is why the ordering survived the #7192 sweep. See
-            // `by_name_method_closure_tests` below, whose HIR-level fixture is
-            // the only coverage it had.
+            // See `by_name_method_closure_tests` below, whose HIR-level fixture covers this arm.
             let mut rest: Vec<(String, u32)> = Vec::new();
             let closure_value = rooting::with_rooted_accumulator(
                 ctx,
@@ -248,17 +239,15 @@ pub(crate) fn lower_object_literal(
     // need the by-name path because `this_patches` populates them post-build
     // via `js_closure_set_capture_bits`, which assumes the key is already in
     // keys_array — fine here since the shape allocator pre-populates it.
-    // A `captures_this` method used to force the WHOLE literal onto the
-    // by-name path (all-or-nothing gate): `this_patches` needs the closure
-    // value after every later initializer has run, and the by-name arm keeps
-    // it alive through nested rooted accumulators. But the shape allocator
-    // pre-populates keys_array, so by-INDEX stores are just as valid for
-    // method props — and the patch loop can simply RE-READ each method
+    // A `captures_this` method does not force the WHOLE literal onto the by-name path:
+    // `this_patches` needs the closure value after every later initializer has run, but the
+    // shape allocator pre-populates keys_array, so by-INDEX stores are just as valid for
+    // method props, and the patch loop RE-READS each method
     // closure from its own field slot at patch time (`js_object_get_field`):
     // the rooted object keeps the closure alive, and the re-read observes
-    // any evacuation that moved it, with no per-closure rooting at all. So
-    // the gate is now only a kill switch (PERRY_OBJECT_LITERAL_SHAPE_METHODS=0
-    // restores the old routing for A/B).
+    // any evacuation that moved it, with no per-closure rooting at all. The
+    // gate is only a kill switch (PERRY_OBJECT_LITERAL_SHAPE_METHODS=0
+    // selects the by-name routing for A/B).
     let any_method_closure = !generator_iterator_object
         && props.iter().any(|(_, v)| {
             matches!(
@@ -477,22 +466,12 @@ mod by_name_method_closure_tests {
     /// `lower_object_literal`'s BY-NAME path and with it the deferred
     /// `this`-patch machinery this module's nested accumulators root.
     ///
-    /// Built from HIR rather than from TypeScript on purpose — originally
-    /// because the branch was unreachable from source, and now because this is
-    /// the only place its *shape* is asserted rather than sampled.
+    /// Built from HIR rather than from TypeScript on purpose: this is the only place the
+    /// branch's *shape* is asserted rather than sampled.
     ///
-    /// **That unreachability lapsed, and it cost a shipped rooting bug.** From
-    /// #809 to #8793 every source-level object literal containing a
-    /// `Prop::Method` lowered to a source-ordered IIFE over `{}`
-    /// (`js_object_set_method_by_name`), so this path never ran on real code:
-    /// over the whole `gc_root_dominance_corpus.sh` corpus every emitted
-    /// `js_object_alloc` was `(i32 0, i32 0)`. #8793 routes a static-key method
-    /// literal straight to `Expr::Object`, which lands here — and the late root
-    /// this arm had carried unexercised since #6951 became seven live
-    /// `--moving-only` violations the next morning (#8809). A branch no corpus
-    /// reaches is a branch that keeps whatever bug it has until something
-    /// reaches it, so treat "not reachable from TypeScript" as a note about
-    /// today's front end, never as a reason a hazard here is theoretical.
+    /// A branch no corpus reaches keeps whatever bug it has until something reaches it (#8809):
+    /// "not reachable from TypeScript" is a note about the front end, never a reason a hazard
+    /// here is theoretical.
     ///
     /// The two closures deliberately reserve DIFFERENT `this` slots — `add`
     /// captures nothing so its slot index is 0, `scale` captures `base` so its

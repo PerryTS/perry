@@ -2,8 +2,8 @@
 
 use super::*;
 
-/// `PERRY_PACKED_LOOP_ABRUPT=0` restores the pre-#9151 behaviour, where any
-/// abrupt statement kept the loop on the generic path.
+/// With `PERRY_PACKED_LOOP_ABRUPT=0`, any abrupt statement keeps the loop on the generic
+/// path.
 fn packed_loop_abrupt_enabled() -> bool {
     !matches!(
         std::env::var("PERRY_PACKED_LOOP_ABRUPT").as_deref(),

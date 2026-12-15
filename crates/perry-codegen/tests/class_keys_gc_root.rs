@@ -9,9 +9,9 @@
 //! old-page defrag (C4b) can relocate it. Every other codegen-emitted
 //! global that holds a movable pointer (string handles, module-var data
 //! tables) is registered via `js_gc_register_global_root` so the evacuation
-//! rewrite pass fixes it up after a move; before #5042 the class-keys global
-//! was not, leaving it dangling after a relocation — a later `new
-//! ClassName()` then built an instance over a forwarded/freed keys array.
+//! rewrite pass fixes it up after a move; left unregistered, the class-keys global
+//! would dangle after a relocation and a later `new ClassName()` would build an
+//! instance over a forwarded/freed keys array.
 //!
 //! A faithful end-to-end *corruption* repro is impractical on a clean tree:
 //! the keys array is allocated at module init and lands on a permanently

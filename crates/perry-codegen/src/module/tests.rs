@@ -496,10 +496,9 @@ fn mach_o_split_promotes_only_globals_two_units_define() {
     // asks whether the initializer is zero. So promoting a
     // `zeroinitializer` global that only ONE unit defines moves it out of
     // zerofill `__DATA,__bss` and writes its zeros into the file — 25.16 MB
-    // (8.2%) of the Claude Code binary, all of it per-site inline caches
-    // (`[12 x i64] zeroinitializer` then; an 8-byte `ptr null` slot since
-    // #9708 — one per property-access site either way, each referenced by
-    // exactly one function and so by exactly one unit).
+    // (8.2%) of the Claude Code binary, all of it per-site inline caches (one per
+    // property-access site, each referenced by exactly one function and so by exactly one
+    // unit).
     // Promote only what a link would otherwise see defined twice; ELF/COFF
     // are unaffected either way (their BSS choice ignores linkage).
     let mut m = LlModule::new("arm64-apple-macosx15.0.0");

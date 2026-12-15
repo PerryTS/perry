@@ -1,8 +1,7 @@
 //! #7770: the group-wide numeric-field proof and the numeric-by-construction
 //! locals that feed it.
 //!
-//! Every positive test fails against the pre-#7770 collector (element-group
-//! members stood down to zero numeric fields), and every negative test names
+//! Every positive test pins a group-wide numeric-field claim, and every negative test names
 //! the store channel whose poisoning must drop the claim — the direction the
 //! feature can be quietly wrong in, since a wrongly-claimed field's read is a
 //! bare raw `load double` with no value check.
@@ -507,7 +506,7 @@ fn producer_local_new_args_prove_numeric_fields() {
 // ── The group proof, negative directions (one per store channel) ───────────
 
 /// A SIBLING member's string store drops the field for EVERY member — the
-/// exact hole the pre-#7770 stand-down existed to avoid.
+/// exact hole a per-member proof would leave open.
 ///
 /// Sabotage: key the proof on one member's `field_stores` instead of the
 /// group union and this fails.

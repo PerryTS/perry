@@ -211,14 +211,11 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // allocated Buffer registered in BUFFER_REGISTRY) so the result has
         // its own backing storage independent of the parent's lifetime.
         Expr::BufferSlice { buffer, start, end } => {
-            // The receiver used to be unboxed to a RAW BufferHeader pointer
-            // before `start` and `end` were lowered, so the pointer the call
-            // read was the pre-move address whenever either argument ran user
-            // code. See the module header: this is the one shape in this file
-            // that #7280's `root_reload` structurally cannot repair, because
+            // The receiver is unboxed to a RAW BufferHeader pointer only below the group's re-read:
+            // `start` and `end` may run user code. See the module header: this is the one shape
+            // in this file that #7280's `root_reload` structurally cannot repair, because
             // what is stale is an `i64` derived above the window rather than
-            // the `double` a slot re-read would produce. The unbox is now
-            // emitted below the group's re-read.
+            // the `double` a slot re-read would produce.
             let mut operands: Vec<&Expr> = vec![buffer];
             if let Some(e) = start {
                 operands.push(e);

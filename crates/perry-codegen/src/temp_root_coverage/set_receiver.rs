@@ -1,12 +1,10 @@
 //! #9523: the `Expr::SetHas` / `Expr::SetDelete` RECEIVER is a rooted
 //! temporary, not an SSA register.
-//!
-//! `expr/bigint_set.rs` lowered the receiver, unboxed it to a raw `i64` handle,
-//! THEN lowered the value expression — arbitrary user code that can allocate —
-//! and consumed the handle after. That is the #6970 shape `MapGet` / `MapHas`
-//! / `MapDelete` were fixed for (`math_simple.rs`, `logical_collections.rs`),
-//! found live in these two twins by #9522's audit. An evacuating minor inside
-//! the value's lowering moves the Set; the handle keeps the pre-move address,
+//! `expr/bigint_set.rs` must not lower the receiver, unbox it to a raw `i64` handle, then
+//! lower the value expression (arbitrary user code that can allocate) and consume the
+//! handle after. This is the #6970 shape `MapGet` / `MapHas` / `MapDelete` root against
+//! (`math_simple.rs`, `logical_collections.rs`). An evacuating minor inside the value's
+//! lowering moves the Set; the handle keeps the pre-move address,
 //! and `js_set_has` reads a from-space header. `tests/fixtures/programs/test_gap_9523_set_
 //! receiver_roots_across_value.ts` is the end-to-end half.
 //!
@@ -23,8 +21,8 @@
 //! fix adds, which `root_reload` never emits.)
 //!
 //! The negative controls hold the other side: a value that cannot collect
-//! leaves no window, so the lowering must stay on its pre-#9523 IR with no
-//! temp slot at all.
+//! leaves no window. The typed string arm then emits no temp slot at all; the generic arm
+//! keeps exactly one, for the own-override guard.
 //!
 //! Sabotage: reverting `bigint_set.rs`'s two arms to the eager
 //! `unbox_to_i64(lower_expr(set))` fails the positive tests with "is never
@@ -131,9 +129,8 @@ fn a_set_delete_receiver_is_rooted_across_an_allocating_value() {
 }
 
 /// The control on the other side: a value that cannot collect leaves no
-/// window, so the receiver must not pay a temp slot and the IR is exactly what
-/// it was before #9523. Without this half, a lowering that roots every receiver
-/// unconditionally would pass the tests above and pay for it on every `has`.
+/// window, so the value adds no temp slot to the one the own-override guard needs. Without
+/// this half, a lowering that roots every receiver once more would pass the tests above.
 #[test]
 fn a_set_has_with_a_non_allocating_value_pays_no_temp_slot() {
     under_both_lowerings(|lowering| {

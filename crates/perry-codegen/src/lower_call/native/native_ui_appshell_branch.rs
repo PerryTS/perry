@@ -327,11 +327,10 @@
                         // its root outlives the re-reads below.
                         frame_autosave_name_root = Some(prop_roots[i]);
                     }
-                    // v0.4.11 launcher-style window options, lost in the Phase K
-                    // Cranelift→LLVM cutover (2026-07-16 docs audit). `frameless`
+                    // Launcher-style window options. `frameless`
                     // and `transparent` are forwarded as the raw NaN-boxed value —
                     // every platform backend only acts when the bits equal
-                    // TAG_TRUE, exactly like the original Cranelift wiring.
+                    // TAG_TRUE.
                     "frameless" => {
                         frameless_val = Some(frame_roots.reread(ctx, prop_roots[i])?);
                     }

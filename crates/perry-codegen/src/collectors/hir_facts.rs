@@ -2439,7 +2439,7 @@ mod tests {
 
     #[test]
     fn bounded_modulo_accumulator_seeds_integer_provenance() {
-        // The pre-#7123 integer collector deliberately rejects bare `%`.
+        // The integer collector deliberately rejects bare `%`.
         // Once trip-count x magnitude proves the whole accumulator range, that
         // stronger fact must reach the ordinary integer-storage gate too.
         let stmts = vec![
@@ -2780,7 +2780,7 @@ mod tests {
     // Regression: a mutable `let __d = undefined` seed (the shape the
     // iterator-protocol array-destructuring lowering emits for each binding
     // element) must NOT leak integer-ness into its immutable `const` copy
-    // chain. `cbBase = __d` then `cb = cbBase` previously ended up in
+    // chain. `cbBase = __d` then `cb = cbBase` would end up in
     // `integer_locals` + `strictly_i32_bounded_locals`, giving `cb` an i32
     // shadow slot that fptosi'd a NaN-boxed object/string to i32::MIN
     // (`(number).setName is not a function` in drizzle's column builders).
@@ -2915,9 +2915,7 @@ mod tests {
     // Provenance hole #1 (the clamp_fn_ids bypass): a local admitted via a
     // clamp3-shaped call must be pruned when an *argument* of that call is
     // disqualified — clamp3 returns one of its arguments verbatim, so the
-    // result is only an integer if the arguments are. Previously
-    // `is_int32_producing_expr` accepted any clamp call unconditionally, so
-    // the candidate kept its i32 slot forever.
+    // result is only an integer if the arguments are.
     #[test]
     fn clamp_admitted_local_is_pruned_when_arg_source_is_disqualified() {
         let clamp_call = |arg: Expr| Expr::Call {

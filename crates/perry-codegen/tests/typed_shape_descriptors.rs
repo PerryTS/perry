@@ -510,13 +510,10 @@ fn number_typed_local_array_push_keeps_layout_note_and_barrier() {
         "wrong runtime values must keep a boxed runtime push fallback"
     );
     // #7480: the fallback PUSH is the subject; the fallback RECORDING is not.
-    // This test used to require `record_fallback_call` alongside the push, which
-    // conflated the two -- and the recording call is exactly what a default
-    // build no longer emits. Asserting its absence keeps the test honest about
-    // which of the two survives, and turns it into a second witness for the
-    // emission gate on the ordinary `arr.push(x)` shape (`LocalGet` is excluded
-    // from `expr_produces_canonical_raw_f64`, so this path is the common one,
-    // not an edge case).
+    // The recording call is exactly what a default build does not emit, so asserting its
+    // absence also makes this a second witness for the emission gate on the ordinary
+    // `arr.push(x)` shape (`LocalGet` is excluded from `expr_produces_canonical_raw_f64`,
+    // so this path is the common one, not an edge case).
     assert!(
         !ir.contains("call void @js_typed_feedback_record_fallback_call"),
         "a default build must not emit the fallback RECORDING call; only the \
@@ -889,35 +886,15 @@ fn integer_arithmetic_array_push_omits_inbounds_layout_note_and_barrier() {
 
     let ir = ir_for(module);
 
-    // #7494: this used to pin the GUARDED-tier block shape
-    // (`apush.numeric_fast`/`apush.numeric_fallback`, from `array_push.rs`'s
-    // `js_typed_feedback_numeric_array_push_guard` + `js_array_numeric_push_
-    // f64_unboxed` pair). That tier only fires when `keep_guarded_numeric_
-    // push` is true — typed-feedback recording compiled in
-    // (`PERRY_TYPED_FEEDBACK`, unset in this harness), OR the pushed value is
-    // NOT provably canonical-raw-f64. #6915 (Repsel 4a.1, landed 2026-07-28,
-    // well before this test last passed) added the opposite-case tier: with
-    // feedback off and a value that IS canonical-raw-f64 by construction —
-    // `i * 1.5` is a `Number` arithmetic chain, which `expr_produces_
-    // canonical_raw_f64` admits — the push skips the runtime guard and the
-    // unboxed-push helper entirely and takes the plain inline-store tier
-    // (`apush.fwd`/`apush.nofwd`/`apush.inbounds`/`apush.realloc`/
-    // `apush.merge`), whose own inline checks (forwarding, integrity,
-    // capacity) are provably equivalent for this value/array combination.
-    // That is a real lowering change, not a regression: `cargo test -p
-    // perry-codegen --test typed_shape_descriptors` on this worktree shows
-    // the inline tier is what a default build emits today, ending in a bare
-    // `store double %v, ptr %element_ptr` with no guard call at all.
-    //
-    // The PROPERTY this test exists to protect survives that change intact:
-    // a push whose value is proven non-pointer by construction must never
-    // touch the per-slot layout mask or the write barrier
-    // (`array_store_needs_layout_note` / `array_store_needs_write_barrier`,
-    // consulted before EITHER tier is chosen, both answer `false` for this
-    // array/value pair). Assert that property directly, over the whole
-    // function, instead of re-deriving a block window for whichever tier is
-    // current — a positional window is exactly what stopped this test from
-    // seeing its own subject once the tier changed.
+    // The PROPERTY this test protects: a push whose value is proven non-pointer by
+    // construction must never touch the per-slot layout mask or the write barrier
+    // (`array_store_needs_layout_note` / `array_store_needs_write_barrier`, consulted before
+    // EITHER tier is chosen, both answer `false` for this array/value pair). It is asserted
+    // over the whole function rather than a block window for one tier: with feedback off and
+    // a value that is canonical-raw-f64 by construction (`i * 1.5`), the push takes the plain
+    // inline-store tier (`apush.fwd`/`apush.nofwd`/`apush.inbounds`/`apush.realloc`/
+    // `apush.merge`) instead of the guarded one (`apush.numeric_fast`/
+    // `apush.numeric_fallback`), and a positional window would miss its subject.
     assert!(
         ir.contains("call i64 @js_array_push_f64"),
         "sanity: the loop's push must still reach SOME push lowering (both \
@@ -1057,11 +1034,8 @@ fn pointer_store_into_numeric_array_keeps_layout_note_and_barrier() {
     );
 }
 
-// The `PERRY_UNBOXED_OBJECT_FIELDS` prototype was deleted (Phase 4b cleanup):
-// its write path was bit-identical to the default typed-shape path and its
-// read side was never implemented. This test pins the default path the flag
-// used to bypass: exact `{x, y}` number literals go through the shape-cache
-// allocator, indexed setters, and a typed-shape descriptor install.
+// This test pins the default typed-shape path: exact `{x, y}` number literals go through
+// the shape-cache allocator, indexed setters, and a typed-shape descriptor install.
 #[test]
 fn point_literal_uses_typed_shape_path() {
     let point_ty = object_type(&[("x", Type::Number), ("y", Type::Number)]);

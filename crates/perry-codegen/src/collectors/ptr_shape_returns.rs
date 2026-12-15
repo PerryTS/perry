@@ -5,9 +5,9 @@
 //! `#7034` measured `Ptr<Shape>` promotion on `benchmarks/app-patterns/
 //! kernels/batch.ts` — the object/property-heavy workload the representation
 //! exists for — and found **zero** promoted locals. Every real record escapes
-//! its producing scope, and `collectors/ptr_shape.rs` rule 2 listed `return`,
-//! `call argument` and `array/object element` as outright disqualifiers, so
-//! the proof died at the first escape.
+//! its producing scope, and without the exemptions below `collectors/ptr_shape.rs` rule 2
+//! would disqualify `return`, `call argument` and `array/object element` uses outright, so
+//! the proof would die at the first escape.
 //!
 //! Returns are the escape that needs no cross-function agreement, no ABI
 //! change, and no clone-and-route machinery at all (contrast `proven_this.rs`,
@@ -53,7 +53,7 @@
 //! * A conditional expression whose result leaves are fresh `New` allocations
 //!   and all agree on the same class. The condition itself cannot weaken
 //!   freshness because a branch-local allocation does not exist until after
-//!   the condition has run. A `LocalGet` leaf remains fail-closed for now:
+//! the condition has run. A `LocalGet` leaf is refused:
 //!   Phase 3b exempts only a bare `return local`, not one nested in an
 //!   expression.
 //! * A short-circuiting `&&` / `||` expression when every value that can

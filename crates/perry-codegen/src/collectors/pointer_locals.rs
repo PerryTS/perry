@@ -155,21 +155,12 @@ impl HirTypeFacts for PointerAnalysisFacts<'_> {
 /// shadow-stack slot in [`collect_pointer_typed_locals`].
 ///
 /// **Exactly the negation of [`crate::typed_shape::type_is_pointer_bearing`],
-/// by construction rather than by review.** This used to be a second hand-
-/// maintained `matches!` list, and it had already drifted from that one by a
-/// single variant: `Type::Symbol`. `typed_shape` said pointer (correctly —
-/// `js_symbol_new` NaN-boxes a `gc_malloc`'d `SymbolHeader` that a malloc
-/// sweep inside the copying minor frees when nothing marks it), this said
-/// non-pointer, so a `Symbol`-typed local got no shadow-stack slot and sat in a
-/// plain `alloca` across every collection point in its scope (#7236). That is
-/// precisely the failure the previous comment here predicted: "a second copy
-/// drifting by one `Type` variant … a use-after-move under the evacuating
-/// minor (#7019), not a cosmetic inconsistency." The realised failure turned
-/// out to be the sibling one — a premature free rather than a stale address,
-/// because `gc_malloc` is outside the arena — which is the distinction #7235
-/// drew between RECLAIMABLE and MOVABLE and the reason it drew it.
+/// by construction rather than by review.** A second copy drifts (`Type::Symbol` did) and
+/// leaves a pointer-typed local in a plain `alloca` across collection points:
+/// `js_symbol_new` NaN-boxes a `gc_malloc`'d `SymbolHeader` that a malloc sweep inside the
+/// copying minor frees when nothing marks it (#7236).
 ///
-/// So there is now one copy, it is exhaustive, and a new `Type` variant is a
+/// There is one copy, it is exhaustive, and a new `Type` variant is a
 /// compile error over there instead of a silent "not a pointer" here.
 /// `collectors/ptr_shape_returns.rs` (#7034 §4) is the second caller of this
 /// negation and inherits the answer.
@@ -650,9 +641,8 @@ fn pointer_locals(
     //
     // Unbounded (`while changed`) the loop is O(locals × iterations): a long
     // def-use chain (`a = b; b = c; …`) needs one pass per link. Next.js/webpack
-    // emit whole chunks as a single closure with thousands of locals — pre-#6219
-    // closure bodies were never shadow-analyzed, so this cost is new, and
-    // uncapped (with SipHash-keyed lookups) it never converges: 25 min+ on the
+    // emit whole chunks as a single closure with thousands of locals, and uncapped (with
+    // SipHash-keyed lookups) it never converges: 25 min+ on the
     // standalone server, still short of LLVM emission. A fixed iteration cap
     // bounds it while keeping full precision for normal frames (which converge
     // in a handful of passes); a hard size gate skips refinement entirely on the

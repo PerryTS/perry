@@ -396,14 +396,12 @@ fn lower_string_method_from_box(
     // Skipping the release is sound: `unreachable` means no path resumes, and
     // the temp-root stack is cut by the enclosing scope regardless.
     //
-    // NOT covered by a regression test, deliberately: an attempted HIR-level
-    // reproducer (`("a" + "b").nope({})`) never reached the throwing arm — the
-    // emitted IR contained no `unreachable` at all — so the test passed with
-    // and without this guard. A test that is green either way is worse than no
-    // test, so it was removed rather than shipped. The guard is kept as
-    // defense-in-depth: emitting after a terminator is never correct, and the
-    // check is free. Reachability of the arm from a TypeScript source remains
-    // unproven; see the PR body.
+    // NOT covered by a regression test, deliberately: a HIR-level reproducer
+    // (`("a" + "b").nope({})`) never reaches the throwing arm — the emitted IR contains
+    // no `unreachable` at all — so a test would pass with and without this guard. A test
+    // that is green either way is worse than no test. The guard is kept as defense-in-depth:
+    // emitting after a terminator is never correct, and the check is free. Reachability of
+    // the arm from a TypeScript source remains unproven.
     //
     // Not releasing on the terminated path is the SAFE half of a mis-managed
     // guard (`open_rooted_group`'s doc): over-retention, not a dangling
@@ -672,8 +670,7 @@ fn lower_string_method_dispatch(
         }
         "slice" | "substring" => {
             // Issue #316: 0-arg form is the spec'd "clone" idiom —
-            // `s.slice()` ≡ `s.slice(0, length)`. Was rejected at
-            // codegen with "expects 1 or 2 args, got 0" before this fix.
+            // `s.slice()` ≡ `s.slice(0, length)`.
             // `ToNumber` of both indices runs before the receiver is read
             // (`coerce.rs`); an `undefined` end survives as `undefined`.
             let arg_group = lower_coerced_args(ctx, property, args)?;
@@ -1497,11 +1494,9 @@ fn lower_string_method_dispatch(
             Ok(nanbox_string_inline(blk, &handle))
         }
         // Issue #510: an unknown method on a string-typed receiver
-        // (e.g. `s.lengt()` — typo of `length`) was previously
-        // silently lowered to `Ok(recv_box)`, which evaluated the
-        // call to the receiver itself and let execution continue.
-        // That masked typos as no-ops and matched neither Node nor
-        // the spec.
+        // (e.g. `s.lengt()` — typo of `length`) must not lower to `Ok(recv_box)`, which would
+        // evaluate the call to the receiver itself and let execution continue. That masks
+        // typos as no-ops and matches neither Node nor the spec.
         //
         // Match Node: emit a TypeError abort via
         // `js_throw_type_error_not_a_function("string", "<prop>")`,

@@ -3,12 +3,11 @@
 //! arm in `lower_builtin_new` must build the USER'S imported binding when one
 //! exists, not the builtin.
 //!
-//! `lower_new_impl_inner` called `lower_builtin_new` for any `class_name`
-//! absent from `ctx.classes` before ever checking `ctx.import_function_prefixes`
-//! (where an imported PLAIN FUNCTION constructor is tracked — imported
-//! CLASSES already land in `ctx.classes` and skip this block entirely, see
-//! the `Headers`-as-class regression guard below, which passed before this
-//! fix too). Since `"Headers"` has no `required_sources` gate, it fired
+//! `lower_new_impl_inner` must check `ctx.import_function_prefixes` (where an imported
+//! PLAIN FUNCTION constructor is tracked) before calling `lower_builtin_new` for a
+//! `class_name` absent from `ctx.classes` (imported CLASSES already land in `ctx.classes`
+//! and skip this block entirely, see the `Headers`-as-class regression guard below).
+//! Since `"Headers"` has no `required_sources` gate, it would otherwise fire
 //! unconditionally.
 //!
 //! `new X()` and `new (X as any)()` are equivalent from `lower_new_impl_inner`

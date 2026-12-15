@@ -437,9 +437,8 @@ fn native_library_manifest_json_param_serializes_before_call() {
     // pointer through a single `ptr` ABI slot — identical wire shape to a
     // `"string"` param, so the native side `serde_json`-deserializes it
     // unchanged. This is what lets descriptor-object bindings (e.g.
-    // `deviceCreateBuffer(d, { size, usage })`) work after #5621 rewrote the
-    // call site directly to the FFI symbol, bypassing the TS wrapper body that
-    // used to do the `JSON.stringify`.
+    // `deviceCreateBuffer(d, { size, usage })`) work: the call site goes directly to the FFI
+    // symbol (#5621), bypassing the TS wrapper body, so the call site does the stringify.
     let opts = native_library_opts(vec![("native_take_descriptor", vec!["i64", "json"], "i64")]);
     let module = module(
         "native_library_json_param.ts",
