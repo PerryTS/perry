@@ -52,7 +52,7 @@ pub(crate) use external::{
     host_active, host_allocate, host_array_growth_prepare, host_array_growth_transfer,
     host_classify, host_collect, host_header, host_liveness, host_note_external_bytes,
     host_owns_payload, host_reallocate, host_weak_collections_enabled, host_weak_key_is_valid,
-    HostClass,
+    immortal_weak_key, HostClass,
 };
 mod json_defer;
 mod policy;

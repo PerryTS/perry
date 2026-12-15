@@ -28,8 +28,9 @@ pub(crate) unsafe fn is_host_weak_holder(header: *mut crate::gc::GcHeader) -> bo
 }
 
 /// Final liveness from the host query: 1 alive, 2 dead, anything else unknown.
-/// A weak slot names a host-owned cell or an immortal symbol (admission,
-/// `host_weak_key_is_valid`); any other unknown is a protocol error.
+/// A weak slot names a host-owned cell or an immortal key (admission,
+/// `host_weak_key_is_valid`), decided before the query; an unknown answer is
+/// a protocol error.
 struct HostLiveness<'a> {
     query: &'a dyn Fn(usize) -> u32,
     cleared: Cell<u32>,
@@ -61,6 +62,12 @@ impl WeakLiveness for HostLiveness<'_> {
             return false;
         }
         let address = (target_bits & POINTER_MASK) as usize;
+        // An immortal target is live by construction: decided here, never
+        // asked (the host cannot attribute an image cell or a permanent
+        // symbol).
+        if crate::gc::immortal_weak_key(address) {
+            return false;
+        }
         match (self.query)(address) {
             1 => false,
             2 => {
@@ -68,9 +75,7 @@ impl WeakLiveness for HostLiveness<'_> {
                 true
             }
             _ => {
-                if !crate::symbol::is_permanent_weak_symbol_key(address) {
-                    self.failed.set(true);
-                }
+                self.failed.set(true);
                 false
             }
         }
