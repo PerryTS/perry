@@ -97,8 +97,16 @@ impl<'a> Gen<'a> {
                 );
                 self.prim_node(prim::UNDEF)
             }
-            Expr::NewDynamic { callee, args, .. } => {
+            Expr::NewDynamic {
+                callee,
+                args,
+                byte_offset,
+                ..
+            } => {
                 let c = self.expr(fx, callee);
+                if *byte_offset != 0 {
+                    self.new_callees_at.push((fx.module, *byte_offset, c));
+                }
                 let a = self.evaluate_all(fx, args);
                 let (call, ret) = self.new_call(ThisArg::Undef, a, vec![]);
                 self.m.cons(c, Cons::New { call });

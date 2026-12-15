@@ -20,6 +20,7 @@ mod native_result;
 mod once;
 mod own_guard;
 mod own_store;
+mod owner_cv;
 mod param_key;
 pub(crate) mod ret_param;
 pub(crate) mod settled;
@@ -383,6 +384,12 @@ pub struct Gen<'a> {
     /// `(module, byte offset, result node)` of each call site with a source
     /// offset (`bindings::ModuleBindings::number_calls`).
     pub(crate) call_results_at: Vec<(u32, u32, NodeId)>,
+    /// R-NEW-CLASS: `(module, byte offset, callee node)` of each `new f(..)`
+    /// whose callee is a value (`Expr::NewDynamic`;
+    /// `bindings::ModuleBindings::new_classes`).
+    pub(crate) new_callees_at: Vec<(u32, u32, NodeId)>,
+    /// Rule R-OWNER-CV (`gen/owner_cv.rs`), per module, computed on first use.
+    pub(crate) owner_facts: FxHashMap<u32, owner_cv::OwnerFacts>,
     /// `(module, byte offset, byte end, result node)` of every call with a
     /// source offset, whatever its callee (`call_kinds`).
     pub(crate) call_kinds_at: Vec<(u32, u32, u32, NodeId)>,
@@ -991,6 +998,8 @@ impl<'a> Gen<'a> {
             narrow_consts: Default::default(),
             call_args_at: Vec::new(),
             call_results_at: Vec::new(),
+            new_callees_at: Vec::new(),
+            owner_facts: Default::default(),
             call_kinds_at: Vec::new(),
             spread_operand: Default::default(),
             fixed_spreads: None,
@@ -2416,6 +2425,10 @@ impl<'a> Gen<'a> {
     /// TDZ-suppression window): what the read sees, and when `e` reads a
     /// local, the `undefined` its cell holds in the dead zone.
     pub(crate) fn snapshot_read(&mut self, fx: &Fx, e: &perry_hir::Expr) -> NodeId {
+        // Rule R-OWNER-CV: an owner read after its store is initialized.
+        if let Some(n) = self.owner_post_store_read(fx, e) {
+            return n;
+        }
         let v = self.expr(fx, e);
         let perry_hir::Expr::LocalGet(id) = e else {
             return v;
