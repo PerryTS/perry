@@ -105,9 +105,11 @@ pub(crate) fn fn_bodies(files: &[String]) -> BTreeMap<String, Vec<String>> {
 
 /// The identifiers a body calls (`name(` or `name::<..>(`), outside its
 /// comments and string literals (`// for(cur=raw; !LEAF.includes(cur);`
-/// calls nothing).
+/// calls nothing). A closure the body binds (`let search = |..|`) hides the
+/// function of that name; what the closure calls is in the body itself.
 fn callees(body: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
+    let mut closures = BTreeSet::new();
     let b = body.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -131,12 +133,16 @@ fn callees(body: &str) -> BTreeSet<String> {
             }
             if b.get(i) == Some(&b'(') {
                 out.insert(body[s..i].to_string());
+            } else if b[..s].ends_with(b"let ")
+                && (b[i..].starts_with(b" = |") || b[i..].starts_with(b" = move |"))
+            {
+                closures.insert(body[s..i].to_string());
             }
         } else {
             i += 1;
         }
     }
-    out
+    &out - &closures
 }
 
 /// The identity comparison `body` reaches within `DEPTH` hops, by name.
@@ -328,5 +334,26 @@ mod tests {
         );
         assert_eq!(reaches_identity(&fns, "the_read_thunk"), None);
         assert_eq!(reaches_identity(&fns, "reader"), None);
+    }
+
+    /// A call of a closure the body binds is not a call of the function with
+    /// that name; what the closure itself calls is still followed.
+    #[test]
+    fn a_local_closure_hides_the_function_of_its_name() {
+        let files = vec![
+            "fn search(a: f64) -> bool { js_jsvalue_equals(a, a) != 0 }\n\
+             fn hides(a: f64) -> bool { let search = |x| x > 0.0; search(a) }\n\
+             fn hides_moved(a: f64) -> bool { let search = move |x| x > a; search(a) }\n\
+             fn calls(a: f64) -> bool { let found = search(a); found }\n\
+             fn inside(a: f64) -> bool { let probe = |x| search(x); probe(a) }\n"
+                .to_string(),
+        ];
+        let fns = fn_bodies(&files);
+        for local in ["hides", "hides_moved"] {
+            assert_eq!(reaches_identity(&fns, local), None, "{local}");
+        }
+        for reaching in ["calls", "inside"] {
+            assert!(reaches_identity(&fns, reaching).is_some(), "{reaching}");
+        }
     }
 }
