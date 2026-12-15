@@ -127,11 +127,19 @@ pub(super) fn synthesized_ctor_param_count(
     // Walk ancestors for the nearest ctor-bearing parent's user arity.
     let mut cur = class.extends_name.clone();
     while let Some(pname) = cur {
-        let imported_ctor_params = imported_classes
-            .iter()
-            .find(|i| i.effective_name() == pname)
-            .map(|ic| ic.constructor_param_count)
-            .unwrap_or(0);
+        // Only an import that owns the name here (it has a stub: a local
+        // class of the same name keeps the import out of the stubs) supplies
+        // the arity; a same-named import carried for another class's chain
+        // is not this parent.
+        let imported_ctor_params = if imported_class_stubs.iter().any(|c| c.name == pname) {
+            imported_classes
+                .iter()
+                .find(|i| i.effective_name() == pname)
+                .map(|ic| ic.constructor_param_count)
+                .unwrap_or(0)
+        } else {
+            0
+        };
         if let Some(pclass) = class_table.get(pname.as_str()) {
             if let Some(pctor) = &pclass.constructor {
                 return pctor.params.len();

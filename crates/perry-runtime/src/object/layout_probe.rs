@@ -368,20 +368,6 @@ static COLOUR_SLOTS: [std::cell::Cell<u32>; 127] = [const { std::cell::Cell::new
 #[thread_local]
 static COLOUR_BY_HASH: [std::cell::Cell<u8>; 256] = [const { std::cell::Cell::new(0) }; 256];
 
-/// SEEDLINK S3: the colour bits whose agent atom is the program's image atom
-/// of the key (the string an image key list holds), written by
-/// [`seed_colours`]. A seed image row's mask bit counts only here: for a key
-/// whose agent atom is a run-time one, the image list's word is not
-/// [`COLOUR_ATOMS`]'s, so no record of that list carries the bit.
-#[thread_local]
-static COLOUR_SEEDED: std::cell::Cell<[u64; 2]> = std::cell::Cell::new([0; 2]);
-
-/// [`COLOUR_SEEDED`].
-#[inline]
-pub(crate) fn seeded_colours() -> [u64; 2] {
-    COLOUR_SEEDED.get()
-}
-
 #[cfg(feature = "external-gc")]
 pub(crate) fn reset_native_atom_colours() {
     for entry in &COLOUR_ATOMS {
@@ -393,7 +379,6 @@ pub(crate) fn reset_native_atom_colours() {
     for entry in &COLOUR_BY_HASH {
         entry.set(0);
     }
-    COLOUR_SEEDED.set([0; 2]);
 }
 
 /// Colour this agent's atoms of the program's coloured keys (object model
@@ -402,26 +387,39 @@ pub(crate) fn reset_native_atom_colours() {
 pub(crate) fn seed_colours() {
     verify::init();
     crate::object::layout_desc::family_diag_init();
-    let atoms = crate::object::layout_desc::coloured_atoms();
-    for &(bytes, hash, bit, slot, _) in &atoms {
+    seed_colours_from(&crate::object::layout_desc::coloured_atoms());
+}
+
+/// [`seed_colours`] over the coloured atom records `atoms`
+/// (`layout_desc::coloured_atoms`' `(bytes, hash, bit, slot, image)`).
+pub(crate) fn seed_colours_from(atoms: &[(&[u8], u64, u32, u32, *const crate::StringHeader)]) {
+    for &(bytes, hash, bit, slot, _) in atoms {
         // SAFETY: the agent's atom table is live; `bytes` is image data.
         if let Some(a) = unsafe { crate::string::set_atom_colour(bytes, hash, bit, slot) } {
-            COLOUR_ATOMS[bit as usize].set(a as usize);
+            // SAFETY: `a` is a live atom of this agent.
+            if unsafe { permanent_colour_atom(a) } {
+                COLOUR_ATOMS[bit as usize].set(a as usize);
+            }
         } else if let Some(a) = crate::string::atom_lookup(bytes, hash) {
             // SAFETY: `a` is a live atom of this agent.
             unsafe { seed_flagless_colour(a, hash, bit, slot) };
         }
     }
-    let mut seeded = [0u64; 2];
-    for &(_, _, bit, _, image) in &atoms {
-        if bit < perry_abi::facts::COLOUR_BITS
-            && COLOUR_ATOMS[bit as usize].get() == image as usize
-            && image as usize != 0
-        {
-            seeded[(bit / 64) as usize] |= 1u64 << (bit % 64);
-        }
-    }
-    COLOUR_SEEDED.set(seeded);
+}
+
+/// May `a` be a [`COLOUR_ATOMS`] entry? Every grant of a colour bit compares
+/// a key word with the entry by address ([`agent_key_colour`]), so the entry
+/// must name the same string for the agent's whole life: never freed (a
+/// later string at its address would be granted the bit) and never moved (its
+/// key words would stop matching). An image string is both: immutable data
+/// of the compiled or runtime image, outside every collected space. A heap
+/// program atom is not by construction (a weakly tabled data atom can die),
+/// so it gets no colour entry and its keys take the record probe.
+///
+/// # Safety
+/// `a` is a live `StringHeader`.
+unsafe fn permanent_colour_atom(a: *const crate::StringHeader) -> bool {
+    crate::string::is_image_string(a)
 }
 
 /// Give the coloured key `bit` the immutable atom `a` that cannot carry its
@@ -430,6 +428,7 @@ unsafe fn seed_flagless_colour(a: *const crate::StringHeader, hash: u64, bit: u3
     if bit >= 127
         || slot >= 256
         || !crate::string::is_program_atom(a)
+        || !permanent_colour_atom(a)
         || crate::string::atom_colour(a).is_some()
     {
         return;
@@ -472,6 +471,57 @@ unsafe fn flagless_colour(a: *const crate::StringHeader) -> Option<(u32, u32)> {
         at = (at + 1) & 255;
     }
     None
+}
+
+/// The colour `(mask bit, slot)` key word `w` carries in this agent: its
+/// atom has a colour (in its flags, or the flagless one [`seed_colours`]
+/// gave it) and IS that bit's agent atom ([`COLOUR_ATOMS`]). The one per-key
+/// rule of every record's colour masks: a minted record's ([`colour_masks`])
+/// and a born seed row's ([`agent_row_colours`]). A bit names one key per
+/// agent; a key that merely shares the bit's number in another image's
+/// colouring, or whose coloured atom lost the link to an uncoloured one,
+/// carries nothing.
+///
+/// # Safety
+/// `w` is a key list word of a live list.
+#[inline]
+unsafe fn agent_key_colour(w: u64) -> Option<(u32, u32)> {
+    if w & TAG_MASK != STRING_TAG {
+        return None;
+    }
+    let a = (w & POINTER_MASK) as *const crate::StringHeader;
+    if a.is_null() {
+        return None;
+    }
+    let (bit, slot) = crate::string::atom_colour(a).or_else(|| flagless_colour(a))?;
+    (COLOUR_ATOMS.get(bit as usize)?.get() == a as usize).then_some((bit, slot))
+}
+
+/// SEEDLINK S3: the colour bits a born seed row may keep for its image key
+/// list `list` of `count` keys: bit `b` when the key at some position `s` is
+/// `b`'s agent atom ([`agent_key_colour`]) with colour slot `s` (a plain list
+/// keeps no slots of its own: position `s` is storage slot `s`). The row
+/// carries the position facts (`perry_abi::facts::colour_position`, which the
+/// driver applied); this answers which of its keys hold their bit here, by
+/// the rule [`colour_masks`] applies, so the born record's masks are the
+/// minted ones.
+///
+/// # Safety
+/// `list` is a live key list of at least `count` words.
+pub(crate) unsafe fn agent_row_colours(
+    list: *const crate::array::ArrayHeader,
+    count: u32,
+) -> [u64; 2] {
+    let words = crate::array::array_elements_ptr(list) as *const u64;
+    let mut held = [0u64; 2];
+    for s in 0..count.min(256) {
+        if let Some((bit, slot)) = agent_key_colour(*words.add(s as usize)) {
+            if slot == s {
+                held[(bit / 64) as usize] |= 1u64 << (bit % 64);
+            }
+        }
+    }
+    held
 }
 
 /// Set record `rec`'s colour masks at its mint (slab insert): the record is
@@ -524,21 +574,13 @@ unsafe fn colour_masks(rec: &ShapeRecord) -> ([u64; 2], [u64; 2]) {
         != 0;
     for s in 0..n {
         let w = *words.add(s);
-        if w & TAG_MASK != STRING_TAG {
-            continue;
-        }
-        let a = (w & POINTER_MASK) as *const crate::StringHeader;
-        if a.is_null() {
-            continue;
-        }
-        let Some((bit, slot)) = crate::string::atom_colour(a).or_else(|| flagless_colour(a)) else {
+        let Some((bit, slot)) = agent_key_colour(w) else {
             continue;
         };
-        // The colour names this agent's atom of the key, stored at the
-        // colour slot inline (the key's storage slot: its position unless
-        // its layout keeps its own slots, #12637).
+        // The colour is stored at the colour slot inline (the key's storage
+        // slot: its position unless its layout keeps its own slots, #12637).
         let storage = crate::object::key_attrs::key_storage_slot(keys, s as u32);
-        if storage != slot || storage >= inline || COLOUR_ATOMS[bit as usize].get() != a as usize {
+        if storage != slot || storage >= inline {
             continue;
         }
         // A later position naming the same key owns the property: no bit.

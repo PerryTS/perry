@@ -86,8 +86,8 @@ fn an_update_keyed_by_a_byte_read_takes_the_typed_array_update() {
         index: Box::new(Expr::LocalGet(I)),
     }));
     assert!(
-        ir.contains("ta_update.number"),
-        "typed-array update arm:\n{ir}"
+        ir.contains("tael.upd.store"),
+        "kind-specialised typed-array update arm (R-TA-KIND-UPDATE):\n{ir}"
     );
     assert!(
         !ir.contains("@js_put_value_set_dynamic"),
@@ -99,8 +99,8 @@ fn an_update_keyed_by_a_byte_read_takes_the_typed_array_update() {
 fn an_update_keyed_by_an_any_value_takes_the_typed_array_update() {
     let ir = compile(update(Expr::LocalGet(X)));
     assert!(
-        ir.contains("ta_update.number"),
-        "typed-array update arm:\n{ir}"
+        ir.contains("tael.upd.store"),
+        "kind-specialised typed-array update arm (R-TA-KIND-UPDATE):\n{ir}"
     );
     assert!(
         !ir.contains("@js_put_value_set_dynamic"),

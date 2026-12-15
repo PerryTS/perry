@@ -88,17 +88,24 @@ pub(super) fn build_method_signature_tables(
             }
         }
     }
+    // A local class owns its name in this module (the binding rule of
+    // `class_table` and the method registry): an import carried under that
+    // name, such as a parent pulled in by the driver's class closure, must
+    // not overwrite the local class's rows.
+    let is_local = |name: &str| hir.classes.iter().any(|c| c.name == name);
     for ic in &opts.imported_classes {
         let effective_name = ic.effective_name();
+        let claims_canonical = ic.namespace.is_none() && !is_local(&ic.name);
+        let claims_alias = effective_name != ic.name && !is_local(&effective_name);
         for (i, mname) in ic.method_names.iter().enumerate() {
             // Default to 0 if the source side hasn't populated method_param_counts
             // yet (legacy ImportedClass with no parallel Vec). 0 means "no padding".
             let count = ic.method_param_counts.get(i).copied().unwrap_or(0);
             // Register under the canonical class name and the local alias if any.
-            if ic.namespace.is_none() {
+            if claims_canonical {
                 method_param_counts.insert((ic.name.clone(), mname.clone()), count);
             }
-            if effective_name != ic.name {
+            if claims_alias {
                 method_param_counts.insert((effective_name.clone(), mname.clone()), count);
             }
             // Issue #672: same propagation for the rest-flag side. Without this,
@@ -107,10 +114,10 @@ pub(super) fn build_method_signature_tables(
             // args either dropped or silently spread into the next slot —
             // `c.cmd("SET", "k", "v")` reached the callee as `args = "k"`.
             if ic.method_has_rest.get(i).copied().unwrap_or(false) {
-                if ic.namespace.is_none() {
+                if claims_canonical {
                     method_has_rest.insert((ic.name.clone(), mname.clone()), true);
                 }
-                if effective_name != ic.name {
+                if claims_alias {
                     method_has_rest.insert((effective_name.clone(), mname.clone()), true);
                 }
             }
@@ -120,10 +127,10 @@ pub(super) fn build_method_signature_tables(
                 .copied()
                 .unwrap_or(false)
             {
-                if ic.namespace.is_none() {
+                if claims_canonical {
                     method_has_synthetic_arguments.insert((ic.name.clone(), mname.clone()), true);
                 }
-                if effective_name != ic.name {
+                if claims_alias {
                     method_has_synthetic_arguments
                         .insert((effective_name.clone(), mname.clone()), true);
                 }
@@ -134,8 +141,10 @@ pub(super) fn build_method_signature_tables(
                 .copied()
                 .unwrap_or(false)
             {
-                method_arguments_length_only.insert((ic.name.clone(), mname.clone()), true);
-                if effective_name != ic.name {
+                if !is_local(&ic.name) {
+                    method_arguments_length_only.insert((ic.name.clone(), mname.clone()), true);
+                }
+                if claims_alias {
                     method_arguments_length_only
                         .insert((effective_name.clone(), mname.clone()), true);
                 }
@@ -144,17 +153,17 @@ pub(super) fn build_method_signature_tables(
         for (i, method_name) in ic.static_method_names.iter().enumerate() {
             let registry_name = static_method_registry_key(method_name);
             let count = ic.static_method_param_counts.get(i).copied().unwrap_or(0);
-            if ic.namespace.is_none() {
+            if claims_canonical {
                 method_param_counts.insert((ic.name.clone(), registry_name.clone()), count);
             }
-            if effective_name != ic.name {
+            if claims_alias {
                 method_param_counts.insert((effective_name.clone(), registry_name.clone()), count);
             }
             if ic.static_method_has_rest.get(i).copied().unwrap_or(false) {
-                if ic.namespace.is_none() {
+                if claims_canonical {
                     method_has_rest.insert((ic.name.clone(), registry_name.clone()), true);
                 }
-                if effective_name != ic.name {
+                if claims_alias {
                     method_has_rest.insert((effective_name.clone(), registry_name.clone()), true);
                 }
             }
@@ -164,11 +173,11 @@ pub(super) fn build_method_signature_tables(
                 .copied()
                 .unwrap_or(false)
             {
-                if ic.namespace.is_none() {
+                if claims_canonical {
                     method_has_synthetic_arguments
                         .insert((ic.name.clone(), registry_name.clone()), true);
                 }
-                if effective_name != ic.name {
+                if claims_alias {
                     method_has_synthetic_arguments
                         .insert((effective_name.clone(), registry_name), true);
                 }

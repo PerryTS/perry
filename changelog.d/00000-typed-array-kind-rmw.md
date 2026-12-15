@@ -1,0 +1,1 @@
+Typed-array read-modify-write by assignment (`h[k] = h[k] op v`, `h[k] op= v`) on proven or declared element kinds now takes the one-load-one-store kind arm, with the full [[Set]] as its exit. A counting loop over a Uint32Array drops from 11.55 G to 5.12 G instructions; programs without such sites are unchanged.

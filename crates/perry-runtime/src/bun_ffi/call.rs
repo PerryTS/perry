@@ -48,6 +48,7 @@
 //! targets up front.
 
 use super::types::*;
+use crate::value::bool_value;
 use crate::value::JSValue;
 
 pub(crate) const MAX_FLOAT_ARGS: usize = 8;
@@ -511,14 +512,6 @@ pub(crate) unsafe fn marshal_args(arg_types: &[u8], js_args: &[f64]) -> ArgImage
 // ── C scalar → JS value conversions ─────────────────────────────────────────
 
 const MAX_SAFE: i64 = 9_007_199_254_740_991; // 2^53 - 1
-
-fn bool_value(b: bool) -> f64 {
-    f64::from_bits(if b {
-        crate::value::TAG_TRUE
-    } else {
-        crate::value::TAG_FALSE
-    })
-}
 
 pub(crate) fn bigint_value_i64(v: i64) -> f64 {
     crate::value::js_nanbox_bigint(crate::bigint_hooks::js_bigint_from_i64(v) as i64)

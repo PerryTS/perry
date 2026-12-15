@@ -519,7 +519,26 @@ pub struct PerrySeedImageV1 {
     pub _pad: u32,
     pub seeds: *const PerrySeedImageEntryV2,
     pub nodes: *const PerryTrieNodeImageV2,
+    /// R-CLASS-KEY-CELL B1: the user address of the seed unit's empty key
+    /// list cell (an immutable image list of no keys), or null. The trie
+    /// root publishes it in every agent, so a keys global of no keys holds
+    /// it from the link on.
+    pub empty_list: *const u8,
+    /// R-STATIC-BAND S3 (R-FAMILY-CELLS): the user addresses of the function
+    /// family records' two info key lists as immutable attributed image
+    /// cells, [`FUNCTION_FAMILY_KEYS`] without and with `prototype`, or null.
+    /// Every agent links them into its trie instead of building them.
+    pub family_lists: [*const u8; 2],
 }
+
+/// R-STATIC-BAND S3: the function family records' info keys in list order,
+/// with their attribute entries: `length` and `name` non-writable and
+/// non-enumerable, a constructing family's `prototype` non-enumerable and
+/// non-configurable. A family list is the first two keys, a constructing
+/// family's all three. The runtime's family keys and the driver's family
+/// cells both read this one table.
+pub const FUNCTION_FAMILY_KEYS: [(&str, u8); 3] =
+    [("length", 0x03), ("name", 0x03), ("prototype", 0x06)];
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -571,6 +590,8 @@ impl PerrySeedImageV1 {
         _pad: 0,
         seeds: core::ptr::null(),
         nodes: core::ptr::null(),
+        empty_list: core::ptr::null(),
+        family_lists: [core::ptr::null(); 2],
     };
 
     /// # Safety
@@ -596,7 +617,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 2;
+pub const STATIC_BAND_ABI: u64 = 3;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -667,6 +688,61 @@ pub struct PerryStaticBandV1 {
     /// Occupied exact-facts slots (one bucket per distinct key).
     pub facts_len: u32,
     pub facts: *mut PerryBandFactsV1,
+    /// R-STATIC-BAND S3 (R-DESC-ROW): node rows past the seed image's, at
+    /// the end of `nodes` (`node_count` = image nodes + 1 + `desc_nodes`):
+    /// the key lists of the startup descriptors that are band rows. Their
+    /// `addr` is 0 in the data; adoption fills it from the rows' descriptors
+    /// (each node with the image list of the first row through it).
+    pub desc_nodes: u32,
+    /// Descriptor rows at `desc_rows`.
+    pub desc_row_count: u32,
+    pub desc_rows: *const PerryBandDescRowV1,
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
+/// is compile-time known: its key list is the band node `node`, and the
+/// band nodes `first_new..end_new` are the ones its list added past the
+/// nodes before it (their `addr` is the descriptor's image list). The
+/// descriptor's identity is its section position (run time: one subtract).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryBandDescRowV1 {
+    /// The descriptor (`PerryLayoutDesc`); null when its object is not linked
+    /// (an `extern_weak` reference): the band is then refused.
+    pub desc: *const u8,
+    pub node: u32,
+    pub first_new: u32,
+    pub end_new: u32,
+    pub _pad: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): the prototype a startup descriptor whose
+/// identity is its section position links to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionProtoLink {
+    /// `%Object.prototype%`.
+    Default,
+    /// Its class family's class prototype.
+    Class,
+}
+
+/// R-STATIC-BAND S3 (R-DESC-ROW): the one rule for which startup descriptor
+/// installs at its section-position identity, read from its
+/// `PerryLayoutDesc.proto` tag (3 or 0: `%Object.prototype%`, 1: null,
+/// otherwise a prototype family) and whether it is a class family. `None`:
+/// a null link or a prototype family (those draw or allocate their id).
+/// The runtime's walk and band rows install by it; the driver emits a band
+/// row only for a descriptor it accepts.
+pub const fn section_proto_link(tag: usize, class_family: bool) -> Option<SectionProtoLink> {
+    match tag {
+        3 => Some(SectionProtoLink::Default),
+        1 => None,
+        _ if class_family => Some(SectionProtoLink::Class),
+        0 => Some(SectionProtoLink::Default),
+        _ => None,
+    }
 }
 
 // The band is claimed by one agent, once (an atomic swap); every other agent
@@ -689,7 +765,19 @@ impl PerryStaticBandV1 {
         facts_cap: 0,
         facts_len: 0,
         facts: core::ptr::null_mut(),
+        desc_nodes: 0,
+        desc_row_count: 0,
+        desc_rows: core::ptr::null(),
     };
+
+    /// # Safety
+    /// `self` is a static band: `desc_row_count` rows at `desc_rows`.
+    pub unsafe fn desc_rows(&self) -> &[PerryBandDescRowV1] {
+        if self.desc_rows.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.desc_rows, self.desc_row_count as usize) }
+    }
 }
 
 /// R-STATIC-BAND S1: one canonical trie node row, as the runtime stores it
@@ -898,6 +986,7 @@ pub mod ffi {
             class_id: u32,
             request: *mut PerryStaticLayoutRequestV1,
             rep: u64,
+            node: u32,
         ) -> u32;
         pub fn js_object_final_layout_for_class_keys_static_private(
             keys: u64,

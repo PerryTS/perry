@@ -89,6 +89,13 @@ extern "C" fn dataview_byte_offset_getter_thunk(
     this: crate::closure::JsThis,
 ) -> f64 {
     let addr = require_dataview_receiver(this);
+    // ECMA-262 25.3.4.3 steps 4-6: a detached buffer or an out-of-bounds view
+    // throws (GetViewByteLength's IsViewOutOfBounds covers both).
+    if crate::buffer::is_detached_buffer(addr) || crate::buffer::is_out_of_bounds_data_view(addr) {
+        crate::collection_iter::throw_type_error(
+            "Cannot perform DataView.prototype.byteOffset on an out-of-bounds view",
+        );
+    }
     let offset = crate::buffer::buffer_byte_offset(addr);
     f64::from_bits(crate::value::JSValue::number(offset as f64).bits())
 }

@@ -1057,36 +1057,63 @@ extern "C" fn cipher_set_aad_thunk(
     unsafe { dispatch_cipher(this.as_f64(), "setAAD", &[aad, options]) }
 }
 
+/// Node's argument checks for `createCipheriv`/`createDecipheriv`, run on the
+/// boxed values: `bytes_from_ptr` reads any other value as a `StringHeader`.
+/// A `null` IV unboxes to an empty one, which only ECB accepts.
+unsafe fn cipheriv_arg_ptrs(alg: f64, key: f64, iv: f64) -> (i64, i64, i64) {
+    perry_runtime::validators::validate_string(alg, "cipher");
+    perry_runtime::validators::js_runtime_validate_crypto_key_arg(key, b"key".as_ptr(), 3);
+    let iv_value = JSValue::from_bits(iv.to_bits());
+    let iv_addr = (iv.to_bits() & 0x0000_FFFF_FFFF_FFFF) as usize;
+    if !iv_value.is_null()
+        && !iv_value.is_any_string()
+        && !perry_runtime::validators::is_buffer_like(iv)
+        && !(iv_addr >= 0x1000 && perry_runtime::buffer::is_any_array_buffer(iv_addr))
+    {
+        perry_runtime::validators::throw_invalid_arg_type(
+            "iv",
+            "of type string or an instance of ArrayBuffer, Buffer, TypedArray, or DataView",
+            iv,
+        );
+    }
+    let ptr = perry_runtime::value::js_ffi_arg_ptr;
+    (
+        ptr(alg),
+        ptr(key),
+        if iv_value.is_null() { 0 } else { ptr(iv) },
+    )
+}
+
 /// `crypto.createCipheriv(alg, key, iv)` — a new `Cipheriv` object for
 /// encryption and return its handle NaN-boxed as POINTER_TAG.
 ///
 /// # Safety
-/// Pointers must point at a Buffer or StringHeader (both layouts are
-/// handled by `bytes_from_ptr`).
+/// Called with NaN-boxed JS values; `options_bits` may be undefined.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_cipheriv(
-    alg_ptr: i64,
-    key_ptr: i64,
-    iv_ptr: i64,
+    alg: f64,
+    key: f64,
+    iv: f64,
     options_bits: f64,
 ) -> f64 {
-    create_cipher_handle(alg_ptr, key_ptr, iv_ptr, options_bits, true)
+    let (alg, key, iv) = cipheriv_arg_ptrs(alg, key, iv);
+    create_cipher_handle(alg, key, iv, options_bits, true)
 }
 
 /// `crypto.createDecipheriv(alg, key, iv)` — a new `Decipheriv` object for
 /// decryption and return its handle NaN-boxed as POINTER_TAG.
 ///
 /// # Safety
-/// Pointers must point at a Buffer or StringHeader (both layouts are
-/// handled by `bytes_from_ptr`).
+/// Called with NaN-boxed JS values; `options_bits` may be undefined.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn js_crypto_create_decipheriv(
-    alg_ptr: i64,
-    key_ptr: i64,
-    iv_ptr: i64,
+    alg: f64,
+    key: f64,
+    iv: f64,
     options_bits: f64,
 ) -> f64 {
-    create_cipher_handle(alg_ptr, key_ptr, iv_ptr, options_bits, false)
+    let (alg, key, iv) = cipheriv_arg_ptrs(alg, key, iv);
+    create_cipher_handle(alg, key, iv, options_bits, false)
 }
 
 /// Run `update` / `final` / `getAuthTag` / `setAuthTag` / `setAAD` /

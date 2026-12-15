@@ -23,6 +23,41 @@ pub const fn edge_slot_hash(parent: u32, edge_hash: u64) -> u64 {
     let x = (x ^ (x >> 31)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     x ^ (x >> 29)
 }
+/// The edge token of a key appended to a canonical list: its attribute
+/// entry, and its storage slot + 1 when the list keeps a slot permutation
+/// (`mapped`). A default key of an unmapped list is 0.
+#[inline]
+pub const fn edge_entry(attrs: u8, slot: u32, mapped: bool) -> u64 {
+    attrs as u64 | if mapped { (slot as u64 + 1) << 8 } else { 0 }
+}
+
+/// R-STATIC-BAND S3: the edge hash of a trie edge: the appended slot's hash
+/// with its [`edge_entry`] folded in. A default entry (0) hashes exactly as
+/// the slot alone, so every attribute-free layout keeps its edges. The
+/// runtime's trie and the driver's band edges both hash with it.
+#[inline]
+pub const fn edge_hash_with_entry(hash: u64, entry: u64) -> u64 {
+    if entry == 0 {
+        hash
+    } else {
+        (hash ^ entry.wrapping_mul(0x9E37_79B9_7F4A_7C15)).rotate_left(29)
+    }
+}
+
+/// The per-key shape summary bits of a cumulative attribute word
+/// ([`crate::canonical_key_attribute_word`]): accessor, non-writable,
+/// non-enumerable, non-configurable, private, holes
+/// (`key_attrs::SUMMARY_KEY_BITS`).
+pub const SUMMARY_KEY_BITS: u8 = 0x3f;
+
+/// The shape summary of a key list whose last cumulative attribute word is
+/// `word` (`key_attrs::keys_summary`): the driver folds an attributed row's
+/// summary with it, the runtime reads a list's summary with it.
+#[inline]
+pub const fn attribute_word_summary(word: u64) -> u8 {
+    (word >> 8) as u8 & SUMMARY_KEY_BITS
+}
+
 /// The default [[Prototype]] identity (`shapes::PROTO_ID_DEFAULT`): answered
 /// from the realm, never a word a record carries.
 pub const PROTO_ID_DEFAULT: u64 = 0;

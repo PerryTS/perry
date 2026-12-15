@@ -386,6 +386,17 @@ pub(super) fn hostval_member(
             return true;
         }
     }
+    // A member the realm declares a runtime value of no one type
+    // (`runtime(worker_threads.parentPort, any)`: the main thread's `null`,
+    // a Worker's MessagePort): every value, under its own name, or what
+    // the program stored there.
+    if o.is_some_and(|o| matches!(o.value, V::Any)) {
+        if opaque_written(m, t, a, NativeMiss::Load(dst)) {
+            opaque_member(m, dst);
+        }
+        unmodelled_member(m, e.name, n, dst);
+        return true;
+    }
     let model: Option<Tok> = match o {
         None => None,
         Some(o) if realm_prim(o).is_some() => None,

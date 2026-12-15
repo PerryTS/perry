@@ -1,7 +1,7 @@
 //! Realm-owned binary intrinsics over main's common sixteen-byte byte cell.
 use super::host_core_intrinsics::{
     completion, define_data, factory_function, get_prototype_from_constructor,
-    intrinsic_default_prototype, protected,
+    intrinsic_default_prototype, protected, text,
 };
 use crate::{
     closure::{ClosureHeader, JsFunctionInfo, JsThis},
@@ -25,12 +25,6 @@ fn range(message: &[u8]) -> ! {
     let text = crate::string::js_string_from_bytes(message.as_ptr(), message.len() as u32);
     let error = crate::error::js_error_new_with_name_message(b"RangeError", text);
     crate::exception::throw_open(boxed(error as usize))
-}
-fn text(value: &str) -> f64 {
-    crate::value::js_nanbox_string(crate::string::js_string_from_bytes(
-        value.as_ptr(),
-        value.len() as u32,
-    ) as i64)
 }
 fn symbol(name: &str) -> f64 {
     boxed(crate::symbol::well_known_symbol(name) as usize)

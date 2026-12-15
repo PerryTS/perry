@@ -433,6 +433,8 @@ function createPageAudio(host) {
         outputFile: name => { filename = name; },
         recordStart() {
             if (!mic || take) return;
+            // With no take, stopping writes nothing, as on a native host that captured no samples.
+            if (!globalThis.MediaRecorder) return console.error("web-runtime: recording: MediaRecorder is unavailable");
             const recorder = new MediaRecorder(mic.stream), chunks = [];
             recorder.ondataavailable = event => chunks.push(event.data);
             recorder.start();

@@ -185,26 +185,19 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     // the runtime makes it:
     let loaded = m.node_l("require: loaded by path");
     // - a record the program's `require.cache` holds (`cached_record`):
-    //   its `exports`, as the program stored it;
-    let cached = m.node_l("require: require.cache value");
+    //   its `exports`, as the program stored it. Every computed require
+    //   reads the same cache under any key: one program node
+    //   (`cjs_cached`), not a copy per call.
+    let (cached, cached_exports, handlers) = cjs_cached(m);
+    m.cons(
+        a0,
+        Cons::TopIfAny {
+            dst: ret,
+            from: cached_exports,
+            reason: None,
+        },
+    );
     let cache_node = m.cjs_cache;
-    m.cons(
-        cache_node,
-        Cons::Load {
-            key: Key::Any(0),
-            dst: cached,
-            region: m.thrown,
-        },
-    );
-    let ea = m.atom("exports");
-    m.cons(
-        cached,
-        Cons::Load {
-            key: Key::Named(ea),
-            dst: loaded,
-            region: m.thrown,
-        },
-    );
     // - an embedded text module (`embedded::lookup_text_module`): its text;
     // - a `.json` file (`js_require_json_disk`): a parse of its text
     //   (ECMA-262 25.5.1 ParseJSON: objects, arrays, strings, numbers,
@@ -256,10 +249,9 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         },
     );
     // `link_parent` links the record it returns the exports of: a cached
-    // one, a registered one or the fresh one (`builtins::cjs_linked`).
+    // one, a registered one or the fresh one (`builtins::cjs_linked`; the
+    // cached and registered ones are linked once, in `cjs_cached`).
     let linked = cjs_linked(m);
-    m.edge(cached, linked);
-    m.edge(reg, linked);
     m.edge(fresh_n, linked);
     m.cons(
         a0,
@@ -271,21 +263,11 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
     );
     // `run_custom_extension`: the program's `require.extensions` handler
     // for the file's extension is called with the record and the file
-    // name (a call of whatever function the program stored there).
-    let handlers = m.node_l("require: require.extensions handler");
-    let ext = m.cjs_ext;
-    m.cons(
-        ext,
-        Cons::Load {
-            key: Key::Any(0),
-            dst: handlers,
-            region: m.thrown,
-        },
-    );
-    let record = m.node_l("require: record handed to an extension");
-    m.edge(reg, record);
-    m.edge(cached, record);
-    m.edge(fresh_n, record);
+    // name (a call of whatever function the program stored there). The
+    // handlers are the program node of `cjs_cached`; the record is a cached
+    // one: the cache's any-key read holds the registered records (stored
+    // under any key above) and every fresh record (stored under any key).
+    let record = cached;
     let file = m.node_l("require: resolved file name");
     m.add_prim(file, prim::STR);
     let hret = m.node_l("require: extension handler result");
@@ -310,6 +292,56 @@ pub(crate) fn require_by_spec(m: &mut Model, call: CallId, spec: Option<Atom>) {
         },
         |m, tg, c2| m.cons(tg, Cons::Call { call: c2 }),
     );
+}
+
+/// What every computed `require` reads of the program's loader state, once
+/// per model: the program's `require.cache` under any key (the records
+/// `cached_record` may return: the registered ones and every record the
+/// runtime caches), those records' `exports`, and the program's
+/// `require.extensions` handlers (`run_custom_extension`). The runtime reads
+/// one cache and one extensions object for every call, so these are the
+/// same sets at every call: one node each, not a copy per call. The cached
+/// and registered records are what `link_parent` links (`cjs_linked`).
+fn cjs_cached(m: &mut Model) -> (NodeId, NodeId, NodeId) {
+    if let Some(p) = m.cjs_cached {
+        return p;
+    }
+    let cached = m.node_l("require: require.cache value");
+    let exports = m.node_l("require: require.cache value's exports");
+    let handlers = m.node_l("require: require.extensions handler");
+    m.cjs_cached = Some((cached, exports, handlers));
+    let cache_node = m.cjs_cache;
+    m.cons(
+        cache_node,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: cached,
+            region: m.thrown,
+        },
+    );
+    let ea = m.atom("exports");
+    m.cons(
+        cached,
+        Cons::Load {
+            key: Key::Named(ea),
+            dst: exports,
+            region: m.thrown,
+        },
+    );
+    let ext = m.cjs_ext;
+    m.cons(
+        ext,
+        Cons::Load {
+            key: Key::Any(0),
+            dst: handlers,
+            region: m.thrown,
+        },
+    );
+    let linked = cjs_linked(m);
+    m.edge(cached, linked);
+    let reg = m.cjs_union;
+    m.edge(reg, linked);
+    (cached, exports, handlers)
 }
 
 /// The no-match fallback of an async `import(spec)` for one value of the
@@ -429,15 +461,29 @@ fn null_proto_namespace(m: &mut Model, call: CallId) -> Tok {
 /// The record `module_require.rs` `cache_exports` makes for a value
 /// `exports` holds (one per model): `id` and `filename` the file name,
 /// `exports` the value, `loaded` true, `children` a fresh Array.
+///
+/// Rule CJS-FRESH-ONE: the runtime makes this record at one site
+/// (`module_require.rs` `cache_exports`), so the model has one token for
+/// it: the first computed require births it, every later one adds its value
+/// to the token's `exports`. Every read of such a record goes through the
+/// program's cache (any key), `link_parent`'s linked records or a parent's
+/// `children`, which hold all of them together: a token per call would
+/// carry the same layout and no information.
 fn fresh_cache_record(m: &mut Model, exports: NodeId) -> Tok {
+    let ea = m.atom("exports");
+    if let Some(t) = m.cjs_fresh {
+        let f = m.field(t, ea);
+        m.edge(exports, f);
+        return t;
+    }
     let t = crate::builtins::native_protocol::anon_tmpl(m, "CjsRecord");
+    m.cjs_fresh = Some(t);
     for k in ["id", "filename"] {
         let a = m.atom(k);
         let f = m.field(t, a);
         m.add_prim(f, prim::STR);
     }
-    let a = m.atom("exports");
-    let f = m.field(t, a);
+    let f = m.field(t, ea);
     m.edge(exports, f);
     let a = m.atom("loaded");
     let f = m.field(t, a);

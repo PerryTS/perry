@@ -1,22 +1,8 @@
 use super::*;
+use crate::lower_decl::fn_decl::function_has_use_strict;
 use crate::lower_types::{
     extract_param_type_with_ctx, extract_ts_type_with_ctx, extract_type_params,
 };
-
-fn function_has_use_strict(func: &ast::Function) -> bool {
-    let Some(block) = func.body.as_ref() else {
-        return false;
-    };
-    for stmt in &block.stmts {
-        let Some(directive) = crate::lower::string_directive_stmt_lit(stmt) else {
-            break;
-        };
-        if crate::lower::is_raw_use_strict_directive(directive) {
-            return true;
-        }
-    }
-    false
-}
 
 pub(super) fn lower_nested_fn_decl(
     ctx: &mut LoweringContext,

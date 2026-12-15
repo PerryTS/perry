@@ -1,18 +1,4 @@
-fn heap_value_type(value: f64) -> Option<(*const u8, u8)> {
-    let jv = crate::value::JSValue::from_bits(value.to_bits());
-    if !jv.is_pointer() {
-        return None;
-    }
-    let ptr = jv.as_pointer::<u8>();
-    if ptr.is_null() || (ptr as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
-        return None;
-    }
-    unsafe {
-        let gc_header = ptr.sub(crate::gc::GC_HEADER_SIZE) as *const crate::gc::GcHeader;
-        Some((ptr, (*gc_header).obj_type))
-    }
-}
-
+use crate::object::assert::heap_value_type;
 fn deep_strict_map_equal(
     left: *const crate::map::MapHeader,
     right: *const crate::map::MapHeader,

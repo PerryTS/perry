@@ -1150,9 +1150,19 @@ fn lower_module(
         class_init_chains: class_init_chains_map,
         class_header_images: class_header_images_map,
         class_birth_reps: class_birth_reps_map,
+        // Same binding rule as `class_table` / `class_ids` / the method
+        // registry: a local class owns its name, so an import carried under
+        // that name (a parent or field type pulled in by the driver's class
+        // closure, never a binding here) must not hand the local `new X()`
+        // its constructor; and the first import of a name wins (#665).
         imported_class_ctors: opts
             .imported_classes
             .iter()
+            .filter(|ic| {
+                let effective_name = ic.effective_name();
+                !hir.classes.iter().any(|c| c.name == effective_name)
+            })
+            .rev()
             .map(|ic| {
                 let effective_name = ic.effective_name();
                 let ctor_name = crate::symbol_names::constructor(&ic.source_prefix, &ic.name);
@@ -1438,6 +1448,7 @@ fn lower_module(
         program_has_tla: opts.program_has_tla,
         program_may_register_loader_hooks: opts.program_may_register_loader_hooks,
         performance_now_is_clock: opts.performance_now_is_clock,
+        process_stdio_unlinked: opts.process_stdio_unlinked,
         module_graph_has_tla: opts.module_graph_has_tla,
         is_dynamic_import_target: opts.is_dynamic_import_target,
         namespace_adopts_cjs_exports: opts.namespace_adopts_cjs_exports,

@@ -60,7 +60,14 @@ pub(crate) fn imaged_class_keys_cell(
         return None;
     }
     let shape = super::static_shape_ids::static_birth_content(global_name)?;
-    if !shape.is_seedable() || !shape.constfn.is_empty() || shape.key_count != field_count {
+    // R-CLASS-KEY-CELL: a class content's key list is imaged too, as a
+    // list-only row of the seed unit (its record needs the class prototype,
+    // so module init still mints it, on the cell).
+    let class_content = matches!(shape.proto, super::static_shape_ids::BirthProto::Class(_));
+    if !(shape.is_seedable() || class_content && field_count != 0)
+        || !shape.constfn.is_empty()
+        || shape.key_count != field_count
+    {
         return None;
     }
     let listed = |bytes: &[u8]| -> Vec<Vec<u8>> {
@@ -74,8 +81,21 @@ pub(crate) fn imaged_class_keys_cell(
         return None;
     }
     // The identity also enters this module's seed set (`note_guard_id`).
-    super::static_shape_ids::requested_shape_id_for_keys_global(global_name)?;
-    crate::stubs::seed_list_symbol(&shape)
+    let id = super::static_shape_ids::requested_shape_id_for_keys_global(global_name)?;
+    let cell = crate::stubs::seed_list_symbol(&shape)?;
+    if class_content {
+        super::static_shape_ids::note_key_list_seed(id, &shape);
+    }
+    Some(cell)
+}
+
+/// The user address of image list cell `cell` as an i64 constant expression
+/// (the raw array pointer `js_build_class_keys_array` returns).
+fn class_keys_cell_address(cell: &str) -> String {
+    format!(
+        "ptrtoint (ptr getelementptr (i8, ptr @{cell}, i64 {}) to i64)",
+        crate::target_layout::GC_HEADER_SIZE_BYTES
+    )
 }
 
 /// The NaN-boxed pointer to the user address of image list cell `cell`, as a
@@ -154,6 +174,9 @@ pub(super) fn emit_string_pool(
     // for a `dylib` plugin that `perry_plugin_unload` will `dlclose`
     // ([`super::CompileOptions::permanent_image`]). See `runtime_decls`.
     permanent_image: bool,
+    // The seed unit carries the program seed image, and with it the empty
+    // key list cell (`CompileOptions::seed_image_emitted`).
+    seed_image: bool,
     class_keys_init_data: &[(String, String, u32, Vec<u64>, Vec<u64>)],
     class_header_image_inits: &std::collections::HashMap<String, (u32, u64, u32)>,
     class_birth_reps: &HashMap<String, u64>,
@@ -368,9 +391,66 @@ pub(super) fn emit_string_pool(
     let imaged_keys_cells: Vec<Option<String>> = class_keys_init_data
         .iter()
         .map(|(global_name, packed, field_count, _, _)| {
+            // R-CLASS-KEY-CELL B1: no keys: the seed image's empty list
+            // cell, the trie root's list in every agent.
+            if *field_count == 0 && image_keys && seed_image {
+                return Some(crate::stubs::EMPTY_KEY_LIST_SYMBOL.to_owned());
+            }
             imaged_class_keys_cell(image_keys, global_name, packed, *field_count)
         })
         .collect();
+    // R-CLASS-KEY-CELL: module init builds no list for an imaged class
+    // content, so the class keys memo and the class's shape-cache slot get no
+    // init entry; the class declaration (its static record) carries the cell,
+    // its field count and the birth rep the build gave the slot's shape. An
+    // imported stub's class is answered by its definer's record.
+    let class_ids_by_keys_name = super::static_shape_ids::ClassIdsByKeysName::new(class_ids);
+    let births: Vec<super::static_shape_ids::ClassBirth> = class_keys_init_data
+        .iter()
+        .map(|entry| {
+            super::static_shape_ids::class_birth(
+                module_prefix,
+                entry,
+                class_header_image_inits,
+                class_birth_reps,
+                &class_ids_by_keys_name,
+            )
+        })
+        .collect();
+    let mut instance_cells: HashMap<u32, (String, u32, u64)> = HashMap::new();
+    {
+        let mut globals_of: HashMap<u32, usize> = HashMap::new();
+        for birth in births.iter().filter(|b| !b.literal) {
+            *globals_of.entry(birth.class_id).or_default() += 1;
+        }
+        for (idx, entry) in class_keys_init_data.iter().enumerate() {
+            let birth = &births[idx];
+            if birth.literal || imaged_keys_cells[idx].is_none() {
+                continue;
+            }
+            if !local_classes.iter().any(|(cid, _)| *cid == birth.class_id) {
+                continue;
+            }
+            // One local class, one keys global (`class_key_tables`: a stub
+            // named like a local class is skipped, and a stub resolves to its
+            // import's id), so the record names one list.
+            assert_eq!(
+                globals_of[&birth.class_id], 1,
+                "local class {}: more than one keys global names it",
+                birth.class_id
+            );
+            let cell = imaged_keys_cells[idx].clone().expect("checked above");
+            let rep = class_birth_reps.get(&entry.0).copied().unwrap_or(0);
+            instance_cells.insert(birth.class_id, (cell, entry.2, rep));
+        }
+    }
+    // Every image list names its node (`stubs`): the record (above) and the
+    // class's mint (below) carry it.
+    let node_cells: std::collections::BTreeSet<&String> =
+        imaged_keys_cells.iter().flatten().collect();
+    for cell in node_cells {
+        llmod.add_external_global(&format!("{cell}_node"), I32);
+    }
     {
         let mut declared = std::collections::HashSet::new();
         for (entry, cell) in class_keys_init_data.iter().zip(&imaged_keys_cells) {
@@ -579,10 +659,22 @@ pub(super) fn emit_string_pool(
             .iter()
             .filter_map(|name| class_ids.get(name).copied())
             .collect(),
+        &instance_cells
+            .iter()
+            .map(|(cid, (cell, fc, rep))| (*cid, (cell.clone(), *fc, *rep)))
+            .collect(),
     );
     // R-CLASS-RECORD-STATIC: the classes whose declaration is their static
     // record, with the `.length` it carries.
     let records: HashMap<u32, u32> = declarations.iter().map(|d| (d.cid, d.length)).collect();
+    // R-CLASS-KEY-CELL: an imaged local class builds no list at init, so its
+    // record is the only answer for the class keys memo and slot readers.
+    for cid in instance_cells.keys() {
+        assert!(
+            records.contains_key(cid),
+            "class {cid}'s keys global holds an image cell but the class has no declaration record"
+        );
+    }
     for decl in declarations {
         for global in decl.globals {
             chunker.module().add_raw_global(global);
@@ -611,27 +703,20 @@ pub(super) fn emit_string_pool(
         .filter_map(|class| class_ids.get(&class.name).copied())
         .collect();
     let image_run = crate::stubs::snap_image_run();
-    let class_ids_by_keys_name = super::static_shape_ids::ClassIdsByKeysName::new(class_ids);
     for (idx, (global_name, packed, field_count, _raw_mask_words, _pointer_mask_words)) in
         class_keys_init_data.iter().enumerate()
     {
-        let birth = super::static_shape_ids::class_birth(
-            module_prefix,
-            &class_keys_init_data[idx],
-            class_header_image_inits,
-            class_birth_reps,
-            &class_ids_by_keys_name,
-        );
+        let birth = &births[idx];
         // Only synthetic ordinary-object layouts are safe before dependency
         // bodies. User-class keys, prototypes and methods stay in the late phase.
         chunker.literals = literal_classes.contains(&birth.class_id);
         chunker.roll_if_full();
         let blk = chunker.current_block();
-        if let Some(cell) = &imaged_keys_cells[idx] {
-            // R-CLASS-KEYS-IMAGE: the global is the seed's list cell, the
-            // shape global the content's static word, and the seed published
-            // that record before main: no build, no mint, no root (the cell
-            // is an immortal image object), no header image (a literal).
+        let imaged = imaged_keys_cells[idx].as_deref();
+        if let Some(cell) = imaged {
+            // R-CLASS-KEYS-IMAGE: the global is the seed's list cell from the
+            // link on: no build, no root (the cell is an immortal image object
+            // holding image strings; nothing ever moves or frees it).
             if runtime_boxed_images {
                 blk.store(
                     I64,
@@ -639,7 +724,12 @@ pub(super) fn emit_string_pool(
                     &format!("@{global_name}"),
                 );
             }
-            continue;
+            if birth.literal && *field_count != 0 {
+                // The shape global is the content's static word, and the seed
+                // published that record before main: no mint, no header image.
+                // (No seed has no keys: an empty content mints on the cell.)
+                continue;
+            }
         }
         // The birth's class id, typed-ness and live bound come from the ONE
         // derivation the driver's pre-pass also uses to name this birth's
@@ -683,32 +773,40 @@ pub(super) fn emit_string_pool(
             .copied()
             .unwrap_or(0)
             .to_string();
-        let arr = blk.call(
-            I64,
-            "js_build_class_keys_array",
-            &[
-                (I32, &cid_str),
-                (I32, &fc_str),
-                (PTR, &packed_ref),
-                (I32, &len_str),
-                (I64, &rep_str),
-            ],
-        );
+        // R-CLASS-KEY-CELL: an imaged class content mints on its cell (the
+        // canonical list of its keys in every agent: the seed linked it first).
+        let arr = if let Some(cell) = imaged {
+            class_keys_cell_address(cell)
+        } else {
+            blk.call(
+                I64,
+                "js_build_class_keys_array",
+                &[
+                    (I32, &cid_str),
+                    (I32, &fc_str),
+                    (PTR, &packed_ref),
+                    (I32, &len_str),
+                    (I64, &rep_str),
+                ],
+            )
+        };
         let global_ref = format!("@{}", global_name);
-        let keys_value = blk.call(DOUBLE, "js_nanbox_pointer", &[(I64, &arr)]);
-        crate::expr::emit_root_nanbox_store_on_block(blk, &keys_value, &global_ref);
-        // #5042: register the per-class keys global as a GC root so the
-        // evacuation rewrite pass fixes up its encoded pointer after the keys
-        // array is moved. The array lives in the longlived (old-gen) arena
-        // and is held alive by the shape-cache scanner, so old-page defrag
-        // (C4b) can relocate it; without registering this slot the codegen
-        // global keeps a stale pointer and every `new ClassName()` afterwards
-        // builds an instance over a forwarded/freed keys array. Mirrors the
-        // module-var data-table and string-handle registrations above (this
-        // global holds a JSValue word; pointer consumers unbox that word,
-        // and marking/evacuation use the same precise source decoder).
-        let addr_i64 = blk.ptrtoint(&global_ref, I64);
-        blk.call_void("js_gc_register_global_root", &[(I64, &addr_i64)]);
+        if imaged.is_none() {
+            let keys_value = blk.call(DOUBLE, "js_nanbox_pointer", &[(I64, &arr)]);
+            crate::expr::emit_root_nanbox_store_on_block(blk, &keys_value, &global_ref);
+            // #5042: register the per-class keys global as a GC root so the
+            // evacuation rewrite pass fixes up its encoded pointer after the keys
+            // array is moved. The array lives in the longlived (old-gen) arena
+            // and is held alive by the shape-cache scanner, so old-page defrag
+            // (C4b) can relocate it; without registering this slot the codegen
+            // global keeps a stale pointer and every `new ClassName()` afterwards
+            // builds an instance over a forwarded/freed keys array. Mirrors the
+            // module-var data-table and string-handle registrations above (this
+            // global holds a JSValue word; pointer consumers unbox that word,
+            // and marking/evacuation use the same precise source decoder).
+            let addr_i64 = blk.ptrtoint(&global_ref, I64);
+            blk.call_void("js_gc_register_global_root", &[(I64, &addr_i64)]);
+        }
 
         // #6759 C3 rung 2: mint the canonical ShapeId beside the canonical
         // keys array. Every compiled `new C()` path loads this immutable u32
@@ -728,6 +826,13 @@ pub(super) fn emit_string_pool(
             } else {
                 *field_count
             };
+            // R-CLASS-KEY-CELL: a mint on an image cell takes the node the
+            // seed births the cell on, so it starts from the node, not the
+            // content (no trie walk, no memo lookup).
+            let node = match imaged {
+                Some(cell) => blk.load(I32, &format!("@{cell}_node")),
+                None => (perry_abi::facts::NO_NODE as i32).to_string(),
+            };
             blk.call(
                 I32,
                 "js_object_layout_for_class_keys_static",
@@ -746,6 +851,7 @@ pub(super) fn emit_string_pool(
                         ),
                     ),
                     (I64, &rep_str),
+                    (I32, &node),
                 ],
             )
         } else {

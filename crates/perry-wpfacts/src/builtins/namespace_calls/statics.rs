@@ -1006,8 +1006,12 @@ pub(in crate::builtins) fn ns_method_inner(
         }
         // A key the namespace's description (its own keys and its chain)
         // declares absent is no method (TypeError); one the program added
-        // is the receiver's own field or chain value (`method_on`).
-        (_, n) if members::ns_member(ns, n) == Some(None) => {}
+        // is the receiver's own field or chain value (`method_on`). The
+        // absence holds only when the self-checked realm declaration says
+        // absent too (R-UNSTATED); otherwise the call is an unknown call.
+        (_, n)
+            if members::ns_member(ns, n) == Some(None)
+                && members::realm_confirms_absent(ns, n, true) => {}
         // The realm's own `node:module.createRequire` called as its value
         // (`import { createRequire as cr } from "node:module"; cr(p)`, the
         // perry-cjs support module's `__perry_cjs_support_create_require`;

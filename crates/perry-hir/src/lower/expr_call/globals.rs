@@ -65,6 +65,10 @@ pub(super) fn try_global_builtins(
             | "isNaN" | "isFinite" | "atob" | "btoa" | "encodeURI" | "decodeURI"
             | "encodeURIComponent" | "decodeURIComponent" | "structuredClone"
                 if has_spread => {}
+            // A program that may rebind one of these calls the binding
+            // (`globalThis.btoa = f`; see `patched_builtins::GLOBAL_FUNCTIONS`).
+            "atob" | "btoa" | "structuredClone"
+                if crate::patched_builtins::global_function_patched(func_name) => {}
             "parseInt" => {
                 let string_arg = if !args.is_empty() {
                     Box::new(args.remove(0))

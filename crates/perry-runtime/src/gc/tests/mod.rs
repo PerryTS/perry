@@ -55,6 +55,7 @@ mod full_mark_word;
 mod function_birth_satb;
 mod function_prototype_ownership;
 mod gc_log_direct;
+mod gc_counts;
 mod global_bootstrap;
 mod global_sink_isolation;
 mod handle_bound_method_name;

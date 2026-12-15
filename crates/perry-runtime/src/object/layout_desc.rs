@@ -678,6 +678,7 @@ pub(crate) use registration::runtime_layout_installed;
 pub(crate) fn registration_installs() -> u32 {
     registration::RUNTIME_LAYOUT_INSTALLS.with(|n| n.get())
 }
+pub(crate) use registration::birth_band_desc_rows;
 pub(crate) use registration::layout_key_word;
 pub(crate) use registration::register_function_layout;
 pub(crate) use registration::register_namespace_layout;
@@ -1077,6 +1078,42 @@ pub(crate) unsafe fn alloc_layout_prototype(
         super::layout_probe::chain_glue::establish_born(obj as usize, desc);
     }
     obj
+}
+
+/// [`alloc_layout_prototype`] for a layout whose prototype is a runtime
+/// prototype family (`runtime_layouts::*_PROTO_FAMILY`): the newborn is linked
+/// to `proto`, the object carrying the family's serial, by its layout word
+/// alone, as a family birth is (`family_birth`), so it never relinks off its
+/// declared layout. None (the caller takes the generic birth) when the layout
+/// names no family or `proto` does not carry its serial.
+///
+/// # Safety
+/// `desc` is a registered runtime descriptor; `proto` is null or a live
+/// `ObjectHeader`. Collection is suppressed by the caller.
+pub(crate) unsafe fn alloc_layout_prototype_linked(
+    desc: *const PerryLayoutDesc,
+    proto: *mut ObjectHeader,
+) -> Option<*mut ObjectHeader> {
+    let d = &*desc;
+    if proto.is_null() || d.proto.addr() < LAYOUT_PROTO_TAG_END {
+        return None;
+    }
+    let serial = proto_family_serial_registered(d.proto);
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(proto));
+    if serial == 0 || meta.is_null() || (*meta).proto_serial != serial {
+        return None;
+    }
+    let bits = crate::value::js_nanbox_pointer(proto as i64).to_bits();
+    // The identity names one prototype for its whole life; refill only an
+    // emptied word, as `family_birth` does.
+    if super::shapes::identity_prototype_word(serial) != bits {
+        super::shapes::write_identity_word(serial, bits);
+    }
+    let obj = alloc_layout_prototype(desc, 0);
+    // The prototype edge lives outside the heap: a black newborn shades it
+    // during an incremental mark (`family_birth`).
+    crate::gc::runtime_shade_external_edge(bits);
+    Some(obj)
 }
 
 /// R-DECL-FILL: the runtime's population of a builtin prototype born on its

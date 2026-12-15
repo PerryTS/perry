@@ -557,6 +557,7 @@ pub fn wire_native_lib_kotlin_sources(
 
     let mut kotlin_copied = 0usize;
     let mut gradle_deps: Vec<String> = Vec::new();
+    let mut uses_features: Vec<UsesFeature> = Vec::new();
 
     // Scan node_modules for packages declaring perry.nativeLibrary
     // with android kotlin_sources / gradle_dependencies. Limit to
@@ -634,6 +635,24 @@ pub fn wire_native_lib_kotlin_sources(
             }
         }
 
+        // `<uses-feature>` lines the library needs in the manifest.
+        if let Some(arr) = android.get("uses_features").and_then(|v| v.as_array()) {
+            for entry in arr {
+                match UsesFeature::from_json(entry) {
+                    Some(feature) => uses_features.push(feature),
+                    None => {
+                        if let OutputFormat::Text = format {
+                            println!(
+                                "  Warning: uses_features entry ignored (needs a name of letters, digits, '.' and '_', and a version in digits or 0x hex): {} ({})",
+                                entry,
+                                pkg_dir.display()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
         // Gradle deps: collect for one final merge into build.gradle.kts.
         if let Some(arr) = android
             .get("gradle_dependencies")
@@ -659,14 +678,123 @@ pub fn wire_native_lib_kotlin_sources(
         }
     }
 
-    if (kotlin_copied > 0 || !gradle_deps.is_empty()) && matches!(format, OutputFormat::Text) {
+    if !uses_features.is_empty() {
+        let manifest_path = build_dir.join("app/src/main/AndroidManifest.xml");
+        if manifest_path.exists() {
+            let body = std::fs::read_to_string(&manifest_path)?;
+            std::fs::write(&manifest_path, inject_uses_features(&body, &uses_features)?)?;
+        }
+    }
+
+    if (kotlin_copied > 0 || !gradle_deps.is_empty() || !uses_features.is_empty())
+        && matches!(format, OutputFormat::Text)
+    {
         println!(
-            "  nativeLibrary: wired {} Kotlin source(s) + {} gradle dep(s)",
+            "  nativeLibrary: wired {} Kotlin source(s) + {} gradle dep(s) + {} uses-feature(s)",
             kotlin_copied,
-            gradle_deps.len()
+            gradle_deps.len(),
+            uses_features.len()
         );
     }
     Ok(())
+}
+
+/// One `<uses-feature>` a `perry.nativeLibrary` package asks for in
+/// `targets.android.uses_features`, e.g. a GPU engine that needs Vulkan 1.1:
+///
+/// ```json
+/// "uses_features": [
+///   { "name": "android.hardware.vulkan.version", "version": "0x00401000", "required": true }
+/// ]
+/// ```
+///
+/// `version` is optional; `required` defaults to true. Only names of letters,
+/// digits, `.` and `_`, and versions in decimal digits or `0x` hex, are taken,
+/// so nothing a package writes can break out of the attribute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsesFeature {
+    pub name: String,
+    pub version: Option<String>,
+    pub required: bool,
+}
+
+impl UsesFeature {
+    pub fn from_json(entry: &serde_json::Value) -> Option<Self> {
+        let name = entry.get("name")?.as_str()?;
+        let name_ok = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
+        if !name_ok {
+            return None;
+        }
+        let version = match entry.get("version") {
+            None => None,
+            Some(v) => {
+                let v = v.as_str()?;
+                let digits = v.strip_prefix("0x").map_or(
+                    !v.is_empty() && v.chars().all(|c| c.is_ascii_digit()),
+                    |hex| !hex.is_empty() && hex.chars().all(|c| c.is_ascii_hexdigit()),
+                );
+                if !digits {
+                    return None;
+                }
+                Some(v.to_string())
+            }
+        };
+        let required = match entry.get("required") {
+            None => true,
+            Some(r) => r.as_bool()?,
+        };
+        Some(Self {
+            name: name.to_string(),
+            version,
+            required,
+        })
+    }
+
+    fn element(&self) -> String {
+        let version = self
+            .version
+            .as_ref()
+            .map(|v| format!(" android:version=\"{v}\""))
+            .unwrap_or_default();
+        format!(
+            "    <uses-feature android:name=\"{}\"{version} android:required=\"{}\" />\n",
+            self.name, self.required
+        )
+    }
+}
+
+/// Splice `<uses-feature>` elements into a manifest just before `<application`.
+/// A feature whose name the manifest already declares is left as it is, so a
+/// rebuild into a reused build dir, or an app that declares the feature itself,
+/// gets no second line.
+pub fn inject_uses_features(manifest: &str, features: &[UsesFeature]) -> Result<String> {
+    let mut lines = String::new();
+    for feature in features {
+        let declared = format!("android:name=\"{}\"", feature.name);
+        let already = manifest.match_indices("<uses-feature").any(|(at, _)| {
+            manifest[at..]
+                .split("/>")
+                .next()
+                .unwrap_or("")
+                .contains(&declared)
+        }) || lines.contains(&declared);
+        if !already {
+            lines.push_str(&feature.element());
+        }
+    }
+    if lines.is_empty() {
+        return Ok(manifest.to_string());
+    }
+    let Some(at) = manifest.find("<application") else {
+        return Err(anyhow!("AndroidManifest.xml has no <application> tag"));
+    };
+    // Start of the `<application` line, so the new lines keep its indentation.
+    let line_start = manifest[..at].rfind('\n').map_or(0, |i| i + 1);
+    let (head, tail) = manifest.split_at(line_start);
+    Ok(format!("{head}{lines}\n{tail}"))
 }
 
 pub fn inject_gradle_dependencies(body: &str, deps: &[String]) -> String {
@@ -1132,5 +1260,109 @@ mod tests {
         assert!(!manifest.contains("com.google.android.gms.ads.APPLICATION_ID"));
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn vulkan_features() -> Vec<UsesFeature> {
+        let json = serde_json::json!([
+            { "name": "android.hardware.vulkan.version", "version": "0x00401000", "required": true },
+            { "name": "android.hardware.vulkan.level", "version": "0" }
+        ]);
+        json.as_array()
+            .unwrap()
+            .iter()
+            .map(|e| UsesFeature::from_json(e).unwrap())
+            .collect()
+    }
+
+    /// A nativeLibrary's uses_features land before `<application>` in the real
+    /// template, once: a second pass (a reused build dir) adds nothing.
+    #[test]
+    fn uses_features_inject_into_real_template_once() {
+        let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-ui-android/template");
+        let manifest =
+            std::fs::read_to_string(template.join("app/src/main/AndroidManifest.xml")).unwrap();
+        let once = inject_uses_features(&manifest, &vulkan_features()).unwrap();
+        let line = "<uses-feature android:name=\"android.hardware.vulkan.version\" android:version=\"0x00401000\" android:required=\"true\" />";
+        assert_eq!(once.matches(line).count(), 1, "{once}");
+        assert!(once.contains(
+            "<uses-feature android:name=\"android.hardware.vulkan.level\" android:version=\"0\" android:required=\"true\" />"
+        ));
+        assert!(once.find(line).unwrap() < once.find("<application").unwrap());
+        assert_eq!(
+            inject_uses_features(&once, &vulkan_features()).unwrap(),
+            once
+        );
+        // Nothing to add → the manifest comes back unchanged.
+        assert_eq!(inject_uses_features(&manifest, &[]).unwrap(), manifest);
+    }
+
+    /// An app that declares the feature itself keeps its own line.
+    #[test]
+    fn uses_features_leave_an_existing_declaration_alone() {
+        let manifest = "<manifest>\n    <uses-feature android:name=\"android.hardware.vulkan.version\" android:required=\"false\" />\n\n    <application>\n    </application>\n</manifest>\n";
+        let out = inject_uses_features(manifest, &vulkan_features()).unwrap();
+        assert_eq!(out.matches("android.hardware.vulkan.version").count(), 1);
+        assert!(out.contains("android.hardware.vulkan.level"));
+    }
+
+    /// Entries that could break out of the XML attribute, or have the wrong
+    /// types, are refused; `required` defaults to true.
+    #[test]
+    fn uses_features_entries_are_validated() {
+        let parse = |v: serde_json::Value| UsesFeature::from_json(&v);
+        assert_eq!(
+            parse(serde_json::json!({ "name": "android.hardware.vulkan.level" })),
+            Some(UsesFeature {
+                name: "android.hardware.vulkan.level".into(),
+                version: None,
+                required: true
+            })
+        );
+        assert!(parse(serde_json::json!({ "name": "a\" android:x=\"y" })).is_none());
+        assert!(parse(serde_json::json!({ "name": "" })).is_none());
+        assert!(parse(serde_json::json!({ "name": "a", "version": "1\"" })).is_none());
+        assert!(parse(serde_json::json!({ "name": "a", "version": "0x" })).is_none());
+        assert!(parse(serde_json::json!({ "name": "a", "version": 1 })).is_none());
+        assert!(parse(serde_json::json!({ "name": "a", "required": "yes" })).is_none());
+        assert!(parse(serde_json::json!({ "version": "1" })).is_none());
+    }
+
+    /// End to end through `wire_native_lib_kotlin_sources`: a scoped package
+    /// under node_modules declaring uses_features gets them into the manifest.
+    #[test]
+    fn native_lib_uses_features_reach_the_manifest() {
+        let template = Path::new(env!("CARGO_MANIFEST_DIR")).join("../perry-ui-android/template");
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("app");
+        let pkg = root.join("node_modules/@example/gpu-engine");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("package.json"),
+            serde_json::json!({
+                "name": "@example/gpu-engine",
+                "perry": { "nativeLibrary": { "targets": { "android": {
+                    "uses_features": [
+                        { "name": "android.hardware.vulkan.version", "version": "0x00401000", "required": true }
+                    ]
+                } } } }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let build_dir = temp.path().join("build");
+        let app_main = build_dir.join("app/src/main");
+        std::fs::create_dir_all(&app_main).unwrap();
+        std::fs::copy(
+            template.join("app/src/main/AndroidManifest.xml"),
+            app_main.join("AndroidManifest.xml"),
+        )
+        .unwrap();
+
+        wire_native_lib_kotlin_sources(&build_dir, &root, OutputFormat::Json).unwrap();
+
+        let manifest = std::fs::read_to_string(app_main.join("AndroidManifest.xml")).unwrap();
+        assert!(manifest.contains(
+            "<uses-feature android:name=\"android.hardware.vulkan.version\" android:version=\"0x00401000\" android:required=\"true\" />"
+        ));
     }
 }

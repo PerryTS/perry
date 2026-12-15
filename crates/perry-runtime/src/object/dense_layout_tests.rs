@@ -14,8 +14,15 @@ fn prior_dynamic_then_static_preserves_both_and_canonicalizes_static() {
             shape_id: shapes::SHAPE_ID_BASE + 0x7f11,
             layout_word: 0x8000_07d0,
         };
-        let static_word =
-            js_object_layout_for_class_keys_static(keys.arr() as u64, 1, 1, 0, &mut request, 0);
+        let static_word = js_object_layout_for_class_keys_static(
+            keys.arr() as u64,
+            1,
+            1,
+            0,
+            &mut request,
+            0,
+            crate::object::canonical_keys::NO_NODE,
+        );
         assert_eq!(static_word, request.layout_word);
         assert_ne!(dynamic, static_word);
         assert_eq!(
@@ -31,7 +38,15 @@ fn prior_dynamic_then_static_preserves_both_and_canonicalizes_static() {
             static_word
         );
         assert_eq!(
-            js_object_layout_for_class_keys_static(keys.arr() as u64, 1, 1, 0, &mut request, 0),
+            js_object_layout_for_class_keys_static(
+                keys.arr() as u64,
+                1,
+                1,
+                0,
+                &mut request,
+                0,
+                crate::object::canonical_keys::NO_NODE
+            ),
             static_word
         );
     })
@@ -48,7 +63,15 @@ fn worker_seed_replays_static_rows_and_allocates_fresh_dynamic_rows() {
             layout_word: 0x8000_07d1,
         };
         // The static keyless variant must survive the worker snapshot.
-        let static_word = js_object_layout_for_class_keys_static(0, 0, 3, 0, &mut request, 0);
+        let static_word = js_object_layout_for_class_keys_static(
+            0,
+            0,
+            3,
+            0,
+            &mut request,
+            0,
+            crate::object::canonical_keys::NO_NODE,
+        );
         let keys = unsafe { canonical_keys_for_names(&[b"dpa_seed_dynamic"]) };
         let dynamic = shapes::js_object_layout_for_class_keys(keys.arr() as u64, 1, 0, 0);
         let dynamic_id = shapes::shape_record_for_word(LayoutWord(dynamic))
@@ -101,7 +124,15 @@ fn declared_class_birth_lookup_uses_the_layout_word_not_the_identity() {
             shape_id: shapes::SHAPE_ID_BASE + 0x7f31,
             layout_word: 0x8000_07d3,
         };
-        let word = js_object_layout_for_class_keys_static(0, 0, 3, 0, &mut request, 0);
+        let word = js_object_layout_for_class_keys_static(
+            0,
+            0,
+            3,
+            0,
+            &mut request,
+            0,
+            crate::object::canonical_keys::NO_NODE,
+        );
         assert_eq!(word, request.layout_word);
         assert_ne!(
             request.shape_id, request.layout_word,

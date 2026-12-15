@@ -1784,6 +1784,79 @@ fn stdio_member(ns: BuiltinNs, name: &str) -> Option<Option<Option<Mem>>> {
     })
 }
 
+/// The realm declarations a builtin namespace stands for (the inverse of
+/// `namespace_lookup::ns_by_name`; `ObjectProtoMethod`: each method of
+/// `Object.prototype` it may be). Empty: no realm declaration describes it.
+pub(super) fn ns_realm_names(ns: BuiltinNs) -> Vec<&'static str> {
+    let proto_method = |k: &str| -> Option<&'static str> {
+        realm_entry("Object.prototype")?
+            .own
+            .iter()
+            .find(|p| !p.symbol && p.key == k)
+            .and_then(|p| match p.value {
+                RealmOwnValue::Reference(r) => Some(r),
+                _ => None,
+            })
+    };
+    let name = match ns {
+        BuiltinNs::ObjectProtoMethod => {
+            return object_proto_methods().filter_map(proto_method).collect();
+        }
+        BuiltinNs::ObjectProtoOwn(p) => return proto_method(p.key()).into_iter().collect(),
+        BuiltinNs::Object => "Object",
+        BuiltinNs::Reflect => "Reflect",
+        BuiltinNs::Array => "Array",
+        BuiltinNs::Json => "JSON",
+        BuiltinNs::Math => "Math",
+        BuiltinNs::Promise => "Promise",
+        BuiltinNs::Console => "console",
+        BuiltinNs::Error => "Error",
+        BuiltinNs::NativeError(n) | BuiltinNs::TypedArrayKind(n) | BuiltinNs::Module(n) => n,
+        BuiltinNs::AggregateError => "AggregateError",
+        BuiltinNs::Date => "Date",
+        BuiltinNs::RegExp => "RegExp",
+        BuiltinNs::TypedArray => "%TypedArray%",
+        BuiltinNs::DataView => "DataView",
+        BuiltinNs::ArrayBuffer => "ArrayBuffer",
+        BuiltinNs::SharedArrayBuffer => "SharedArrayBuffer",
+        BuiltinNs::Symbol => "Symbol",
+        BuiltinNs::Number => "Number",
+        BuiltinNs::BigInt => "BigInt",
+        BuiltinNs::String => "String",
+        BuiltinNs::Boolean => "Boolean",
+        BuiltinNs::Function => "Function",
+        BuiltinNs::Map => "Map",
+        BuiltinNs::Set => "Set",
+        BuiltinNs::WeakMap => "WeakMap",
+        BuiltinNs::WeakSet => "WeakSet",
+        BuiltinNs::Iterator => "Iterator",
+        _ => return Vec::new(),
+    };
+    vec![name]
+}
+
+/// R-UNSTATED: does the realm, whose declarations the runtime's self-check
+/// compares with the live objects (declaration_keys_tests.rs), confirm that
+/// every object `ns` stands for lacks `name`: as an own key (`chain` false),
+/// or on the object and its whole declared chain (`chain` true)? A
+/// namespace no declaration describes, or a chain that leaves the
+/// declarations, confirms nothing.
+pub(super) fn realm_confirms_absent(ns: BuiltinNs, name: &str, chain: bool) -> bool {
+    // A stdio stream: absent on both layouts' declared chains.
+    if let Some(l) = stdio_layouts(ns, name) {
+        return l.has.iter().all(|h| matches!(h, StdioHas::Absent));
+    }
+    let names = ns_realm_names(ns);
+    !names.is_empty()
+        && names.iter().all(|d| {
+            if chain {
+                matches!(realm_layout_find(d, name), StdioHas::Absent)
+            } else {
+                realm_entry(d).is_some_and(|e| !e.own.iter().any(|p| realm_key_is(p, name)))
+            }
+        })
+}
+
 /// Does the realm declare `name` on namespace `ns` (MATHB1)?
 pub(crate) fn ns_declares(ns: BuiltinNs, name: &str) -> bool {
     matches!(ns_member(ns, name), Some(Some(_)))

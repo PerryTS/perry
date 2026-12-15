@@ -16,7 +16,6 @@ use super::*;
 
 mod class_self_binding;
 mod class_stmt;
-mod detect;
 mod for_await;
 mod for_in;
 mod for_of;

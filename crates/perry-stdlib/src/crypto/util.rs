@@ -656,7 +656,7 @@ pub(super) unsafe fn object_field_bytes(obj_bits: u64, name: &[u8]) -> Option<Ve
     bytes_from_value_bits(object_field_bits(obj_bits, name)?)
 }
 
-pub(super) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
+pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
     let bytes = perry_base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(s.as_bytes())
         .ok()?;

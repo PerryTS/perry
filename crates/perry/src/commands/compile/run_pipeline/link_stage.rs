@@ -53,6 +53,7 @@ pub(super) struct LinkInputs {
     pub(super) program_layout_ordinals: std::sync::Arc<perry_codegen::ProgramLayoutOrdinals>,
     pub(super) program_layouts: std::sync::Arc<perry_codegen::ProgramLayouts>,
     pub(super) program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
+    pub(super) desc_rows: Vec<perry_codegen::layout_ordinals::DescBandRow>,
     pub(super) project_root: PathBuf,
     pub(super) reach_report: Option<super::super::reach_report::Session>,
     pub(super) cteval: Option<super::super::cteval::Session>,
@@ -102,6 +103,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         program_layout_ordinals,
         program_layouts,
         program_static_seeds,
+        desc_rows,
         project_root,
         reach_report,
         cteval,
@@ -162,6 +164,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &program_layout_ordinals,
         &program_layouts,
         program_static_seeds,
+        &desc_rows,
         &target,
         verbose,
     )?;
