@@ -21,6 +21,7 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::pointer::scan_pointer_gc_roots(visitor);
     crate::widgets::bottom_nav::scan_bottom_nav_gc_roots(visitor);
     crate::widgets::button::scan_button_gc_roots(visitor);
+    crate::widgets::lazyvstack::scan_lazyvstack_gc_roots(visitor);
     crate::widgets::scan_widgets_gc_roots(visitor);
     crate::widgets::scrollview::scan_scrollview_gc_roots(visitor);
     crate::widgets::securefield::scan_securefield_gc_roots(visitor);

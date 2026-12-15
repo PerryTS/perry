@@ -111,12 +111,19 @@ pub extern "C" fn perry_ui_window_on_focus_lost(_window: i64, _callback: f64) {}
 // =============================================================================
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_create(_count: i64, _render: f64) -> i64 {
-    0 // stub
+pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
+    crate::widgets::lazyvstack::create(count as i64, render)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_update(_handle: i64, _count: i64) {}
+pub extern "C" fn perry_ui_lazyvstack_update(handle: i64, count: i64) {
+    crate::widgets::lazyvstack::update_count(handle, count);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn perry_ui_lazyvstack_set_row_height(handle: i64, height: f64) {
+    crate::widgets::lazyvstack::set_row_height(handle, height);
+}
 
 // =============================================================================
 // Table (stub — not yet implemented on iOS)
