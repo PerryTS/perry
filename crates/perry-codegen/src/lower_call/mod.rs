@@ -322,9 +322,27 @@ pub(crate) fn lower_operands_rooted<'a>(
     first: &'a Expr,
     args: &'a [Expr],
 ) -> Result<(String, Vec<String>, crate::rooting::RootedGroup<'a>)> {
+    lower_operands_rooted_checked(ctx, first, args, None)
+}
+
+/// [`lower_operands_rooted`] with `check` run on the leading operand's value
+/// after it is evaluated and before the first argument is: a receiver whose
+/// member read throws (ToObject of `null`/`undefined`, ECMA-262 13.3.6.1
+/// EvaluateCall step 3 before step 6's ArgumentListEvaluation) must throw
+/// before any argument runs code.
+pub(crate) fn lower_operands_rooted_checked<'a>(
+    ctx: &mut FnCtx<'_>,
+    first: &'a Expr,
+    args: &'a [Expr],
+    check: Option<&mut dyn FnMut(&mut FnCtx<'_>, &str)>,
+) -> Result<(String, Vec<String>, crate::rooting::RootedGroup<'a>)> {
     let mut group = crate::rooting::open_rooted_group(1 + args.len());
     let collects = crate::rooting::any_operand_may_collect(ctx, args.iter());
-    group.lower(ctx, first, collects)?;
+    let first_index = group.lower(ctx, first, collects)?;
+    if let Some(check) = check {
+        let value = group.reread(ctx, first_index)?;
+        check(ctx, &value);
+    }
     for (i, arg) in args.iter().enumerate() {
         let collects = crate::rooting::any_operand_may_collect(ctx, args[i + 1..].iter());
         group.lower(ctx, arg, collects)?;

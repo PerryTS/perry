@@ -1,5 +1,7 @@
 //! The solved builtin-member lookup verdict, shared by named and folded sites.
-use super::{builtin_protos_unwritten, exact_array, native_own_free, nullish_arms, why_indexed};
+use super::{
+    builtin_protos_unwritten, exact_array, native_own_free, nullish_arms, typeerror_arms, why_indexed,
+};
 use crate::model::{Model, TmplKind, Tok, TokKind};
 
 /// BIV (CHB §2): the receivers of a NativeMember site, or why there are
@@ -14,6 +16,11 @@ use crate::model::{Model, TmplKind, Tok, TokKind};
 ///    object a Buffer (a method `Buffer.prototype` owns), or every object a
 ///    URL (a `URL.prototype` member); closed markers are skipped (their callers'
 ///    values are beside them), ⊤ and other markers are none.
+///    R-NULLISH-FAMILY: `null`/`undefined` may sit beside the objects when
+///    their family is DataView or TypedArray. Each is a TypeError arm: GetV
+///    (7.3.2) runs ToObject (7.1.18), which throws for them before any
+///    lookup, so every other value runs the family's intrinsic member. Other
+///    families keep the site unproven (owner scope; Array has its own arm).
 /// 2. The family's intrinsic chain defines the key: a function for a call,
 ///    a function or a data member for a read (`builtins::native_described`).
 /// 3. No receiver holds the key as an own property ([`native_own_free`]).
@@ -33,6 +40,10 @@ pub(crate) fn native_member(
     let mut fam: Option<NativeFamily> = None;
     // A nullish value beside one primitive family: its TypeError arm.
     let (prim, mut receivers) = nullish_arms(m, toks, prim).unwrap_or((prim, Vec::new()));
+    // R-NULLISH-FAMILY: a nullish value beside objects of one DataView or
+    // typed-array family (checked once the family is known).
+    let nn_obj = prim & (crate::model::prim::NULL | crate::model::prim::UNDEF);
+    let prim = prim & !nn_obj;
     let join = |f: NativeFamily, fam: &mut Option<NativeFamily>| match fam {
         None => {
             *fam = Some(f);
@@ -103,6 +114,12 @@ pub(crate) fn native_member(
     let Some(fam) = fam else {
         return Err(None);
     };
+    if nn_obj != 0 {
+        if !matches!(fam, NativeFamily::DataView | NativeFamily::TypedArray) {
+            return Err(None);
+        }
+        receivers.extend(typeerror_arms(nn_obj));
+    }
     let a = s.key;
     if !crate::builtins::native_described(m, fam, &m.atoms[a as usize], s.is_call) {
         return Err(None);
