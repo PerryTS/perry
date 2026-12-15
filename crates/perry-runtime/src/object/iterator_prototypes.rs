@@ -364,11 +364,10 @@ fn set_to_string_tag(obj: *mut ObjectHeader, tag: &str) {
 /// Uses the class-DEFAULT variant, not `object_set_static_prototype`. Attaching
 /// `%ArrayIteratorPrototype%` to a fresh array iterator is exactly what that
 /// function documents — a chain identical for every instance of the class — and
-/// not a user `Object.setPrototypeOf`. The loud variant's divergence bit is also the
-/// user-override signal, which would make every built-in iterator look user-reparented
-/// (#9251), and the `%…IteratorPrototype%` `next` would then see the wrong `this` (#7576).
-/// The prototype itself is still recorded either way;
-/// the class-default variant also avoids the divergence bit and cache flushes.
+/// not a user `Object.setPrototypeOf`. The prototype itself is recorded either way; the
+/// class-default variant avoids the loud one's divergence bit and cache flushes. That bit is
+/// no user-origin signal: read as one, every built-in iterator would look user-reparented
+/// (#9251) and the `%…IteratorPrototype%` `next` would see the wrong `this` (#7576).
 fn chain_to(child: *mut ObjectHeader, parent: *mut ObjectHeader) {
     let parent_bits = crate::value::js_nanbox_pointer(parent as i64).to_bits();
     super::prototype_chain::object_link_class_default_prototype(child as usize, parent_bits);

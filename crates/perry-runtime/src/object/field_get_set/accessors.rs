@@ -33,9 +33,9 @@ pub(crate) unsafe fn object_key_field_at_with_keys(
 /// Get a field from an object by index
 ///
 /// #1129/#1136: the small-pointer guard below must not use a high floor such as 16 MB: it
-/// would reject legitimate iOS-device heap pointers from libsystem_malloc. The real
-/// liveness check is the downstream `is_valid_obj_ptr` / `obj_type` validation; this gate
-/// only needs to keep the small-handle range and null/guard pages
+/// would reject legitimate iOS-device heap pointers from libsystem_malloc. The
+/// caller supplies a live object, since nothing downstream checks it before reading it; this
+/// gate only needs to keep the small-handle range and null/guard pages
 /// out before unsafe deref. 64 KB matches the bar used elsewhere in
 /// this module (e.g. `js_object_get_field_ic_miss`).
 #[unsafe(no_mangle)]

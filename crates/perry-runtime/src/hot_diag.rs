@@ -255,7 +255,7 @@ pub struct RegexDiag {
     /// emoji pattern makes expensive and a 60-byte one does not.
     pub new_site_verify_bytes: u64,
     /// Address-keyed side-table inserts performed per construction. Zero: RegExp identity is
-    /// the header's own GC kind and magic (#11503).
+    /// on the object itself (#11503).
     pub new_side_table_inserts: u64,
     /// Split of the above by table, plus the death and evacuation sides. All
     /// are retained as zeroed after-controls for the #9908 measurement: no
@@ -770,7 +770,8 @@ const RECV_ROUTE_NAMES: [&str; 35] = [
     "retired_class_miss_shape",
     "retired_class_miss_ladder",
     // Runtime-counted: a by-name overwrite of a live inline slot on an object
-    // whose ShapeId carries an `F64` lane, which keeps that ShapeId.
+    // whose ShapeId carries an `F64` lane. Counted before the store check, so the
+    // store may still generalize the lane and restamp the object.
     "rt_overwrite_kept_typed",
     // Runtime-counted by `js_region_loop_prime`: refused because a key a bare
     // store may write a non-double into is not an `Any` lane (charter step 5).

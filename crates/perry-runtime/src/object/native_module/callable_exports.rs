@@ -671,7 +671,8 @@ const BUFFER_STATIC_METHODS: &[&str] = &[
 /// (`hasOwnProperty`/`isPrototypeOf`/`propertyIsEnumerable`/`valueOf`) so
 /// duck-type probes on an INSTANCE keep working (see that table's own
 /// comments). None of those belong on `Buffer.prototype` itself as OWN
-/// properties — Node inherits them further up the chain — so installing this list from
+/// properties — Node inherits them further up the chain, or in the DataView case has them
+/// only on `DataView.prototype` — so installing this list from
 /// that one would add 36 names Node never puts here.
 ///
 /// Each name carries the `length` Node reports for it: the members share one

@@ -248,7 +248,8 @@ pub(crate) fn temporal_locale_string_at(
 
     // #9414: the `dateStyle` / `timeStyle` arms go through the same `icu_style` as
     // `Intl.DateTimeFormat.prototype.format` (`format_ms_with_dtf_obj`), so both spellings of
-    // the operation agree on the same instant with the same options. The bespoke
+    // the operation agree on the same instant with the same options (except `PlainTime`, which
+    // `Intl.DateTimeFormat` sends to its bespoke formatter). The bespoke
     // `format_date_style` / `format_time_style` pair, which hard-codes the en-US layout and
     // the English month/weekday tables, stays as the fallback for the combinations icu
     // declines, notably a `long`/`full` timeStyle, which carries a localized time-zone name.

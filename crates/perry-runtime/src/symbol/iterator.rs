@@ -222,11 +222,12 @@ pub extern "C" fn js_iterator_result_validate(result: f64) -> f64 {
 /// method. This helper returns that iterator, or `val` unchanged when `val` is
 /// already an iterator / not iterable.
 ///
-/// Arrays route through `array_values_iter` — the runtime has a real `.next`-bearing
-/// iterator (`ARRAY_ITERATOR_CLASS_ID`, #321), so `yield* [..]` and any other consumer
-/// that drives `js_get_iterator(...).next()` works on a plain array. The
-/// for-of and spread fast paths still special-case arrays earlier (in the
-/// array-memcpy / index-loop arms) so they don't reach this helper.
+/// An array whose iterator is the intrinsic one routes through `array_values_iter` (an
+/// overridden one is invoked instead, `array_shape_iterator`) — the runtime has a real
+/// `.next`-bearing iterator (`ARRAY_ITERATOR_CLASS_ID`, #321), so `yield* [..]` and any
+/// other consumer that drives `js_get_iterator(...).next()` works on a plain array. The
+/// for-of and spread fast paths still special-case arrays earlier (in the array-memcpy
+/// / index-loop arms) so they don't reach this helper.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_get_iterator(val_f64: f64) -> f64 {
     let scope = crate::gc::RuntimeHandleScope::new();

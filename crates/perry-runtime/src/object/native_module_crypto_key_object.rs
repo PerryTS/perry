@@ -35,8 +35,9 @@ fn conversion_failed(detail: &str) -> ! {
 /// hook — the same bridge `keyObject.toCryptoKey()` uses in the other
 /// direction (`native_call_method/string_methods.rs`).
 ///
-/// A public/private CryptoKey, and a secret CryptoKey whose backing buffer is not in this
-/// thread's buffer registry, also convert (#6302).
+/// A public/private CryptoKey of a type that bridge models (not Ed448/X448), and a
+/// secret CryptoKey whose backing buffer is not in this thread's buffer registry, also
+/// convert (#6302).
 pub(super) unsafe fn key_object_from(value: f64) -> f64 {
     let addr = value_addr(value);
     let Some((_algo, _hash, kind, _extractable, _usages, _bit_length)) =

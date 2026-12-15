@@ -13,8 +13,8 @@
 //! thing.
 //!
 //! A decoder's entire state is three scalars, so it rides in the object's own
-//! `ObjectMeta.native_state` word (packing below), so the decode path has no registry or
-//! lock.
+//! `ObjectMeta.native_state` word (packing below), so no registry maps a handle to it.
+//! The encoding is an index into the bounded `ENCODINGS` table, read under its lock.
 
 use std::sync::Mutex;
 

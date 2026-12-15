@@ -694,8 +694,8 @@ pub(super) unsafe fn dispatch_primitive(
     }
 
     // #340/#341: a timer handle is an ordinary object linked to `Timeout.prototype` /
-    // `Immediate.prototype`, so a fused dynamic call walks that prototype like any other
-    // object's, with no timer arm and no guessing between timer ids and registry handles.
+    // `Immediate.prototype`, so a fused dynamic call that `try_timer_method_fast_dispatch`
+    // declined walks that prototype like any other object's: no timer arm here.
     // A `DateCell` is a NaN-boxed pointer but NOT an `ObjectHeader`, so a date
     // receiver must never reach the generic object dispatch below — that path
     // reinterprets the cell's bytes as an object and returns garbage. Every

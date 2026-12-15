@@ -921,8 +921,8 @@ mod heap_snapshot_options_tests {
     /// `options` is caller-supplied and can be any POINTER_TAG value,
     /// including a fetch/zlib/proxy/common-registry handle id (e.g.
     /// `writeHeapSnapshot(f, new Response())`). A bare magnitude floor (`GC_HEADER_SIZE +
-    /// 0x1000` = 0x1008) ORed with `is_closure_ptr`, which only rejects the handle band for
-    /// CLOSURES, would let a non-closure handle through to an unconditional
+    /// 0x1000` = 0x1008) ORed with `is_closure_ptr`, which answers `false` for the
+    /// whole handle band, would let every handle through to an unconditional
     /// `ptr - GC_HEADER_SIZE` deref. Every probe below is >= that floor, and
     /// `try_read_gc_header` rejects all of them by band, without touching memory.
     #[test]

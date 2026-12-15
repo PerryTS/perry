@@ -1391,9 +1391,8 @@ mod tests {
 
     #[test]
     fn stringify_typed_array_emits_node_index_shape() {
-        // Regression (#5111): a `TypedArrayHeader`-backed typed array (small ones have NO
-        // GcHeader) must not reach `gc_obj_type`, which would read 8 bytes before the header.
-        // It must serialize as the Node index shape `{"0":v,…}`.
+        // Regression (#5111): a `TypedArrayHeader`-backed typed array must
+        // serialize as the Node index shape `{"0":v,…}`.
         unsafe {
             let ta = crate::typedarray_hook_slots::typed_array_alloc(
                 crate::typedarray_hook_slots::KIND_INT32,

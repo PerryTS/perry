@@ -863,8 +863,8 @@ fn manual_gc_scan_guard_forces_full_scan_only_when_unpinned() {
 
     let prev = set_conservative_stack_scan_override(None);
 
-    // Unpinned: the guard engages a Full override for its lifetime. (This exercises the guard
-    // through `perry/gc` `minor()`.)
+    // Unpinned: the guard engages a Full override for its lifetime. (`perry/gc`
+    // `minor()` uses the same guard; this test calls it directly.)
     {
         let _scan =
             ManualGcScanGuard::force_full_scan(crate::gc::ConservativeScanSite::ManualMinor);

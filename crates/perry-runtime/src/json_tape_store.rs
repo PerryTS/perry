@@ -27,16 +27,13 @@
 //!
 //! * [`register`] at construction, [`release`] when the owner dies.
 //! * `GcFinalizeHookKind::LazyArrayTape` covers the non-copying sweeps.
-//! * [`finalize_dead_copied_minor_from_space_lazy_arrays`] covers the copying
+//! * [`finalize_dead_copied_minor_from_space_lazy_tapes`] covers the copying
 //!   minor, whose bulk from-space reset skips per-object finalizers.
 //! * [`release_current_thread_lazy_tapes`] at thread teardown.
 //!
-//! There is deliberately no move hook and no copied-minor from-space pass: the
-//! owning header stays OLD-GEN and immovable (see
-//! `json_tape::alloc_lazy_header_bytes`), so its address is stable for its
-//! whole life and it never appears in a from-space. A nursery header would be movable and
-//! would break `json::stringify_api::try_stringify_lazy_array`, which reads `blob_bytes`
-//! off a raw header and then allocates.
+//! The owning header is nursery-resident when its cluster is small
+//! (`json_tape::lazy_cluster_is_old`), so a copying minor may move it:
+//! `GcMoveHookKind::LazyArrayTape` ([`owner_moved`]) rekeys its tape.
 //!
 //! On top of that the owner can disown its tape *deterministically*: once
 //! `force_materialize_lazy` turns the owner into the ordinary array, the tape

@@ -1,11 +1,8 @@
 use super::*;
 use crate::codegen_abi::LayoutWord;
 
-// This file covers the `js_gc_init_typed_shape_layout` installer: raw-numeric scan
-// skipping, the copying-minor descriptor transfer, and descriptor invalidation on every
-// shape-changing mutation (dynamic add, delete, defineProperty, accessors).
-// Charter step 5: the raw-numeric scan skipping and the copy transfer are now
-// the shape's `F64` lanes (the collector traces an object by its shape).
+// Raw-numeric scan skipping and the copying minor over the shape's `F64` lanes
+// (charter step 5: the collector traces an object by its shape).
 
 #[test]
 fn test_layout_scan_trace_counts_raw_numeric_object_fields() {

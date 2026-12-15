@@ -16,8 +16,7 @@
 //! * [`IdList`] — the value of the per-keys-address family index
 //!   (`ShapeTableInner::families`). One entry per keys array names every
 //!   descriptor id currently indexed under that address. Exact-facts interning
-//!   walks the family and compares the remaining facts against the slab
-//!   record, so no second, facts-keyed reverse map is needed: a family is small by
+//!   does not walk it: it scans the `by_facts` bucket. A family is small by
 //!   construction — a SHARED keys array is immutable, so its descriptors differ only in the
 //!   birth bound or a semantic generation, and an OWNED array retires its growth history
 //!   eagerly (`retire_owned_shape_siblings`).

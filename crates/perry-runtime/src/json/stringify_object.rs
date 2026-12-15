@@ -32,8 +32,8 @@ use std::fmt::Write as FmtWrite;
 /// the #6009 fast path (its own walk skips the `toJSON` probe when
 /// `class_id == 0`), so this adds no probe there.
 ///
-/// Guards, in an order safe for the `gc_obj_type` read below: handle ids and
-/// buffers/typed arrays carry no `GcHeader`; RegExp shares the
+/// Guards, in an order safe for the `gc_obj_type` read below: handle ids
+/// carry no `GcHeader`; buffers and typed arrays are not `ObjectHeader`s; RegExp shares the
 /// `GC_TYPE_OBJECT` tag but is not an `ObjectHeader`; a boxed primitive is a
 /// real object but must serialize as its primitive (see `stringify_value_depth`)
 /// so it is left to the normal dispatch. Date/Temporal cells carry their own

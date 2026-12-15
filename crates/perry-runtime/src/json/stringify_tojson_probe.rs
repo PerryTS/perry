@@ -690,8 +690,8 @@ pub(super) unsafe fn inherited_to_json_possible_without_gc(
 /// typed array, Symbol, Array-subclass backing, GC type). Each exclusion is
 /// decided here instead:
 ///
-/// - buffers and small typed arrays carry no `GcHeader`, so their registries
-///   rule them out BEFORE the header read, in `member_to_json`'s order;
+/// - the byte-cell brands rule out buffers and typed arrays first, in
+///   `member_to_json`'s order;
 /// - a validated, unforwarded `GC_TYPE_OBJECT` header excludes the handle
 ///   band and the RegExp, Date, Temporal and Symbol cells, which carry their
 ///   own GC types;

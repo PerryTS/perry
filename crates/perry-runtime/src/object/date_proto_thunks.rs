@@ -15,8 +15,7 @@
 //!
 //! Installed onto `Date.prototype` by
 //! `global_this::populate_builtin_prototype_methods` (after the no-op block, so
-//! these real thunks overwrite the no-op getters; setters / `toX` formatters
-//! stay on the no-op path).
+//! these real thunks overwrite the no-op entries).
 
 use super::*;
 

@@ -55,7 +55,7 @@ const TAG_FALSE: u64 = 0x7FFC_0000_0000_0003;
 const FINREG_RECORD_SHAPE_ID: u32 = 0x7FFF_FE14;
 /// Instance ids of `WeakRef` / `FinalizationRegistry`. They double as the ids
 /// `x instanceof WeakRef` compiles to (perry-codegen/src/expr/instance_misc1.rs),
-/// so they must not equal another type's probe id (0x29/0x2A are `Request`/`Headers`).
+/// so they must not equal another type's probe id (`Request` is 0xFFFF_0029, `Headers` 0xFFFF_002A).
 pub const CLASS_ID_WEAKREF: u32 = 0xFFFF_0064;
 pub const CLASS_ID_FINALIZATION_REGISTRY: u32 = 0xFFFF_0065;
 pub const CLASS_ID_FINALIZATION_RECORD: u32 = 0xFFFF_002B;

@@ -3,19 +3,20 @@
 //!
 //! ## Why this module exists (#7947)
 //!
-//! `WeakMap.prototype.get` & friends have two independent routes: an HIR fast path that
-//! folds `wm.get(k)` straight to `js_weakmap_get`, and this dynamic route, reached from
-//! `js_native_call_method` whenever the receiver is anything the fold could not recognise.
-//! The fold keys on a bare local NAME recorded by `pre_scan_weakref_locals`, so an array
-//! element, an object property, a call result, a `for…of` binding, a function parameter, or
-//! a `const r = new WeakRef(x)` inside an *arrow function* (the pre-scan descends into
-//! function DECLARATIONS only) all take the dynamic route.
+//! The weak methods have a fast path and this dynamic route, reached from
+//! `js_native_call_method` whenever the fast path does not apply. For `WeakMap` / `WeakSet`
+//! the fast path is codegen's guard on the receiver's birth layout and pristine prototype
+//! (`perry-codegen/src/expr/method_site.rs`). For `WeakRef` / `FinalizationRegistry` it is an
+//! HIR fold keyed on a bare local NAME recorded by `pre_scan_weakref_locals`, so an array
+//! element, an object property, a call result, or a binding whose name the pre-scan did not
+//! record (a `const r = new WeakRef(x)` inside an *arrow function*: it descends into function
+//! DECLARATIONS only) takes the dynamic route.
 //!
 //! Three entries serve it:
 //!
 //! * `try_weak_method_dispatch` has `CLASS_ID_WEAKREF` /
 //!   `CLASS_ID_FINALIZATION_REGISTRY` arms, so a *call* on any receiver shape
-//!   reaches the runtime helper;
+//!   calls the method the receiver resolves, a program's replacement included;
 //! * `install_weakref_proto_methods` installs brand-checking
 //!   `WeakRef.prototype.deref` / `FinalizationRegistry.prototype.{register,
 //!   unregister}` thunks, so the reflective path (`.call`/`.apply`, method

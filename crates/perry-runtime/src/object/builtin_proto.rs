@@ -53,8 +53,9 @@
 //!
 //! A member the image gives a built-in prototype, constructor or namespace is
 //! never written by the program: replacing, deleting or redefining it, or
-//! relinking the object, is a `TypeError` at the store; adding a member works
-//! and is an ordinary add. Every funnel reports WHAT it is about to do
+//! relinking the object, is a `TypeError` at the store; adding a member
+//! is an ordinary add unless the holder is add-locked (`perry-abi/src/lock.rs`), as
+//! `Object.prototype` is. Every funnel reports WHAT it is about to do
 //! ([`Mutation`]); [`note_sealed_write`] decides once, for the sealed
 //! families [`locked_family`] names (the `BuiltinProto` families only; not
 //! namespace holders or constructor statics, `console`, the realm global or a

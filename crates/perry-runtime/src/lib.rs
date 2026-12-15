@@ -742,7 +742,7 @@ pub(crate) mod stdlib_pump {
     // static calls from `js_run_stdlib_pump` would pin those subsystems (and, via the
     // child-process emitter → cluster chain, the whole module-namespace web) into every
     // binary; an armed slot links a reactor exactly when the program can create its handles.
-    // Slots are append-only and idempotent per function.
+    // Each reactor owns a fixed slot: arming it again stores the same function.
     const RUNTIME_PUMP_SLOTS: usize = 4;
     static RUNTIME_PUMP_FNS: [AtomicPtr<()>; RUNTIME_PUMP_SLOTS] = [
         AtomicPtr::new(null_mut()),

@@ -58,7 +58,8 @@
 //!    `gc_check_trigger` has no such gating (`!gc_budgeted_cycle_active() &&
 //!    matches!(gc_budgeted_due_trigger(), Some(OldReclaim)) &&
 //!    !GC_OLD_RECLAIM_IN_PROGRESS`) and calls `gc_collect_full_mark_sweep_with_trigger`
-//!    SYNCHRONOUSLY the moment it is reached, under any pacing. It is also
+//!    SYNCHRONOUSLY the moment it is reached under the legacy pacing these tests force
+//!    (with moving polls on it may defer to a safepoint). It is also
 //!    `global_bootstrap.rs`'s own lever.
 //!
 //! # Both halves are asserted (CLAUDE.md's fourth way a gate cannot fail)
@@ -106,7 +107,7 @@ fn force_next_general_arena_alloc_slow() {
 
 /// Make one collection due at the very next `gc_check_trigger()`, via the
 /// `OldReclaim` branch — the only one `gc_check_trigger` services
-/// synchronously regardless of scavenge/polls/scanner pacing (see attempt 4
+/// synchronously under the legacy pacing these tests force (see attempt 4
 /// above). Identical lever to `global_bootstrap.rs::arm_one_pending_collection`.
 fn arm_one_pending_collection() {
     GC_OLD_RECLAIM_PENDING.with(|pending| pending.set(true));

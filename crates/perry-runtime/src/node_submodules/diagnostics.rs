@@ -282,7 +282,7 @@ pub fn diagnostics_channel_process_pending() -> i32 {
 //
 // * #1310 — the JS-owning maps are `thread_local!`, but worker publishes
 //   enqueue arena-independent payloads for the main/event-loop thread
-//   when a process-global subscriber count exists for a string channel.
+//   when a string channel has more subscribers process-wide than on this thread.
 pub(crate) enum UncaughtError {
     Caught(crate::exception::Caught),
     Core(crate::error::CoreError),

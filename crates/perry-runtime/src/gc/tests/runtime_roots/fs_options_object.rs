@@ -1,10 +1,10 @@
 //! #7274 — `fs.readdir`'s options object must survive the allocation that the
 //! `withFileTypes` lookup performs.
 //!
-//! In `fs/dirent.rs::options_with_file_types`, `options_value` is a plain Rust `f64` local,
-//! so nothing keeps the object alive or rewrites a raw pointer decoded from it: a minor
-//! landing on the key allocation either sweeps the object or evacuates it and leaves the
-//! pointer naming retired from-space.
+//! `fs/dirent.rs::options_with_file_types` roots `options_value` before it allocates the key
+//! and decodes the refreshed value afterwards. Without that handle a minor landing on the key
+//! allocation either sweeps the object or evacuates it and leaves the decoded pointer naming
+//! retired from-space.
 //!
 //! `{ withFileTypes: true }` is a fresh object literal at every call site, so
 //! it is a nursery object — precisely the generation the minor triggered by the

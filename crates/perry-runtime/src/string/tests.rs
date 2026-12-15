@@ -1080,7 +1080,7 @@ mod concat_chain_no_collect {
     /// The safety premise, asserted rather than assumed: a fast-path chain
     /// reaches ZERO allocation-point GC triggers. If it ever reached one, the
     /// raw part pointers read in the sizing loop could have been moved out
-    /// from under the copy loop, which the transient handles prevent.
+    /// from under the copy loop: this path has no transient handles to protect them.
     #[test]
     fn the_unrooted_path_reaches_no_collection_point() {
         // Warm the block so the very first allocation of the test is not the

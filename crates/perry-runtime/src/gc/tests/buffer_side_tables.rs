@@ -3,7 +3,7 @@
 //! A buffer's brand is its GC type byte (#10694), so it dies with the cell;
 //! what `finalize_collected_dead_buffer` still has to drop are the attributes
 //! (own properties, view records, Uint8Array integrity state, CryptoKey
-//! metadata, ...), and it now runs from the `BufferSideTables` finalize hook
+//! metadata, ...), and it runs from the `ByteStore` finalize hook
 //! of the sweep that frees the cell. Every "pruned" test below therefore also
 //! proves the hook is wired: without it nothing calls the finalizer.
 //!

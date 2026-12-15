@@ -1431,15 +1431,6 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
         // then delegates to `dispatch_uint8_buffer_method`, whose
         // `toLocaleString` is already `uint8_join` (correct for bytes, which
         // are all below the first digit-grouping boundary).
-        //
-        // `is_uint8array_buffer` is the mark the `Uint8Array` CONSTRUCTOR path
-        // sets and `Buffer.from` does not. It is not a perfect brand — the
-        // `KeyObject.export()` arm below marks its *Buffer* result so
-        // `instanceof Uint8Array` holds — so `secretKey.export()
-        // .toLocaleString()` joins where node decodes. That is the
-        // Buffer-vs-`Uint8Array` identity conflation #8139 also names for
-        // `toString`; splitting it properly needs a real `Buffer` brand, which
-        // is deliberately NOT attempted here.
         "toLocaleString" if !crate::buffer::is_uint8array_buffer(addr) => {
             let str_ptr = crate::buffer::js_buffer_to_string(buf_ptr, 0);
             f64::from_bits(JSValue::string_ptr(str_ptr).bits())

@@ -1170,14 +1170,10 @@ impl LazyArrayHeader {
     }
 }
 
-/// Keep the small lazy header old-gen, born tenured and immovable (#7539).
-/// Its tape is a separate native allocation, so tape size no longer contributes
-/// dead arena capacity. The registry keys ownership by the header address.
-///
-/// Callers hold raw header pointers across allocation (`try_stringify_lazy_array`, lazy
-/// access and materialization), so the header must not move: a copied minor would leave
-/// stale `blob_str` reads and stringify would emit NUL bytes. Ownership transfer changes
-/// only the pointer-free tape backing allocation.
+/// The header's generation follows the cluster's size (below), so a nursery header moves.
+/// Its tape is a separate native allocation the registry keys by the header address, and
+/// `json_tape_store::owner_moved` rekeys it. A caller that allocates while it uses the
+/// header must root it and re-read the pointer, or its `blob_str` read is stale.
 #[inline]
 /// Does this lazy array's cluster belong in the old generation?
 ///
