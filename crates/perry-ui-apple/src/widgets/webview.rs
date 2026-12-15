@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::{get_widget, NativeView};
+use crate::callbacks::HeldCallback;
 use crate::crash_log::catch_callback_panic;
 use crate::ffi::{js_nanbox_get_pointer, js_string};
 
@@ -34,8 +35,6 @@ struct WebViewState {
 thread_local! {
     /// Keyed by the address of the web view, whose delegate removes the entry.
     static WEBVIEW_STATES: RefCell<HashMap<usize, WebViewState>> = RefCell::new(HashMap::new());
-    /// Callbacks of the `evaluateJs` calls WebKit has not answered, by call number.
-    static PENDING_EVALUATIONS: RefCell<(u64, HashMap<u64, f64>)> = RefCell::default();
 }
 
 pub(super) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
@@ -44,11 +43,6 @@ pub(super) fn scan_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
             visitor.visit_nanbox_f64_slot(&mut state.on_should_navigate);
             visitor.visit_nanbox_f64_slot(&mut state.on_loaded);
             visitor.visit_nanbox_f64_slot(&mut state.on_error);
-        }
-    });
-    PENDING_EVALUATIONS.with(|pending| {
-        for callback in pending.borrow_mut().1.values_mut() {
-            visitor.visit_nanbox_f64_slot(callback);
         }
     });
 }
@@ -331,26 +325,15 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
     let Some(view) = get_widget(handle) else {
         return;
     };
-    let call = PENDING_EVALUATIONS.with(|pending| {
-        let (next, callbacks) = &mut *pending.borrow_mut();
-        *next += 1;
-        callbacks.insert(*next, callback);
-        *next
-    });
+    let callback = HeldCallback::new(callback);
     let done = block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
-        let callback = PENDING_EVALUATIONS.with(|pending| pending.borrow_mut().1.remove(&call));
-        catch_callback_panic(
-            "webview evaluateJs callback",
-            std::panic::AssertUnwindSafe(|| {
-                // `description` gives every result type a text form.
-                let result = if result.is_null() {
-                    String::new()
-                } else {
-                    unsafe { text(msg_send![result, description]) }
-                };
-                call_with_string(callback.unwrap_or_default(), &result);
-            }),
-        );
+        // `description` gives every result type a text form.
+        let result = if result.is_null() {
+            String::new()
+        } else {
+            unsafe { text(msg_send![result, description]) }
+        };
+        callback.call("webview evaluateJs", Some(js_string(&result)));
     });
     unsafe {
         let _: () = msg_send![

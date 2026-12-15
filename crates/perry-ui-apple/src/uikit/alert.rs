@@ -1,12 +1,11 @@
 //! Issue #708 — `alertWithButtons` modal dialog for iOS via UIAlertController.
 
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_foundation::NSString;
 
 unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_array_get_length(arr: i64) -> i64;
     fn js_array_get_element(arr: i64, index: i64) -> f64;
     fn js_get_string_pointer_unified(val: f64) -> i64;
@@ -19,17 +18,6 @@ unsafe extern "C" {
 }
 
 use perry_ffi::copy_string_from_raw as str_from_header;
-
-unsafe extern "C" fn alert_callback_trampoline(ctx: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (f64, i64));
-        let (closure, idx) = *pkg;
-        let ptr = js_nanbox_get_pointer(closure) as *const u8;
-        if !ptr.is_null() {
-            js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, idx as f64);
-        }
-    });
-}
 
 /// Locate the topmost view controller for presenting modals. Walks up from
 /// the keyWindow's rootViewController past any already-presented modals so
@@ -126,7 +114,7 @@ pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback
     // Dispatch presentation onto the main queue. The runtime call site
     // may not already be on the main thread, and UIAlertController must
     // be created + presented from the main thread.
-    let pkg = Box::new((title, message, labels, callback));
+    let pkg = Box::new((title, message, labels, HeldCallback::new(callback)));
     unsafe {
         dispatch_async_f(
             &_dispatch_main_q as *const _ as *const std::ffi::c_void,
@@ -138,13 +126,13 @@ pub fn show(title_ptr: *const u8, message_ptr: *const u8, arr_ptr: i64, callback
 
 unsafe extern "C" fn present_alert_trampoline(ctx: *mut std::ffi::c_void) {
     let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (String, String, Vec<String>, f64));
+        let pkg = Box::from_raw(ctx as *mut (String, String, Vec<String>, HeldCallback));
         let (title, message, labels, callback) = *pkg;
-        present_alert(&title, &message, &labels, callback);
+        present_alert(&title, &message, &labels, &callback);
     });
 }
 
-unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: f64) {
+unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback: &HeldCallback) {
     let alert_cls = match AnyClass::get(c"UIAlertController") {
         Some(c) => c,
         None => return,
@@ -167,9 +155,8 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
         None => return,
     };
 
-    for (idx, label) in labels.iter().enumerate() {
+    for (index, label) in labels.iter().enumerate() {
         let ns_label = NSString::from_str(label);
-        let idx_i = idx as i64;
         // UIAlertActionStyle: 0 default, 1 cancel, 2 destructive. Apps pass
         // plain labels, so pick the native style from well-known verbs.
         let style: i64 = if label == "Cancel" || label == "Abbrechen" {
@@ -192,15 +179,9 @@ unsafe fn present_alert(title: &str, message: &str, labels: &[String], callback:
         } else {
             0
         };
+        let callback = callback.clone();
         let handler = block2::RcBlock::new(move |_action: *mut AnyObject| {
-            if callback != 0.0 {
-                let pkg = Box::new((callback, idx_i));
-                dispatch_async_f(
-                    &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                    Box::into_raw(pkg) as *mut std::ffi::c_void,
-                    alert_callback_trampoline,
-                );
-            }
+            call_later("alert onButton", callback.clone(), Some(index as f64));
         });
         let action: *mut AnyObject = msg_send![
             action_cls,

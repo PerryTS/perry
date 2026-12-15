@@ -1,3 +1,4 @@
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -5,17 +6,6 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -89,14 +79,7 @@ define_class!(
             });
 
             if on_change != 0.0 {
-                let packed = Box::new((on_change, tag));
-                unsafe {
-                    dispatch_async_f(
-                        &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                        Box::into_raw(packed) as *mut std::ffi::c_void,
-                        tab_callback_trampoline,
-                    );
-                }
+                call_later("tab bar onChange", HeldCallback::new(on_change), Some(tag as f64));
             }
         }
     }
@@ -109,19 +92,6 @@ impl PerryTabBarDelegate {
         });
         unsafe { msg_send![super(this), init] }
     }
-}
-
-unsafe extern "C" fn tab_callback_trampoline(context: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let packed = Box::from_raw(context as *mut (f64, i64));
-        let (closure_f64, tab_index) = *packed;
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        js_closure_call1(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            tab_index as f64,
-        );
-    });
 }
 
 // ── Public API ────────────────────────────────────────────────

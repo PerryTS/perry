@@ -19,17 +19,11 @@ use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use crate::uikit as widgets;
 
 unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
     fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, arg1: f64, arg2: f64) -> f64;
     fn js_nanbox_get_pointer(value: f64) -> i64;
     fn js_run_stdlib_pump();
     fn js_promise_run_microtasks() -> i32;
     static _dispatch_main_q: c_void;
-    fn dispatch_async_f(
-        queue: *const c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
 }
 
 // Core Video / Core Media C API

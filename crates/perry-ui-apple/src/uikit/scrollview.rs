@@ -1,3 +1,4 @@
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -8,47 +9,6 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use super::scroll_mutation_gate::ScrollMutationGate;
-
-unsafe extern "C" {
-    fn js_closure_call0(closure: *const u8, this: perry_ffi::JsThis) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
-
-/// Queue `deliver` for the next main-queue turn. It gets the scroll view's handle and
-/// reads the callback itself: a GC before that turn may move the closure.
-fn deliver_later(scroll_handle: i64, deliver: unsafe extern "C" fn(*mut std::ffi::c_void)) {
-    unsafe {
-        dispatch_async_f(
-            &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-            scroll_handle as *mut std::ffi::c_void,
-            deliver,
-        );
-    }
-}
-
-unsafe extern "C" fn deliver_refresh(scroll_handle: *mut std::ffi::c_void) {
-    call(REFRESH_CALLBACKS.with_borrow(|c| c.get(&(scroll_handle as i64)).copied()));
-}
-
-unsafe extern "C" fn deliver_scroll_end(scroll_handle: *mut std::ffi::c_void) {
-    call(SCROLL_END_STATES.with_borrow(|s| Some(s.get(&(scroll_handle as i64))?.closure)));
-}
-
-fn call(callback: Option<f64>) {
-    let Some(callback) = callback else {
-        return;
-    };
-    let _ = std::panic::catch_unwind(|| unsafe {
-        let closure = js_nanbox_get_pointer(callback) as *const u8;
-        js_closure_call0(closure, perry_ffi::JsThis::UNDEFINED);
-    });
-}
 
 /// Drop the callbacks of a scroll view that goes away. UIKit may not report the end of its
 /// scroll, and an open one holds the runtime pump.
@@ -88,7 +48,10 @@ define_class!(
     impl PerryRefreshTarget {
         #[unsafe(method(handleRefresh:))]
         fn handle_refresh(&self, _sender: &AnyObject) {
-            deliver_later(self.ivars().scroll_handle, deliver_refresh);
+            let handle = self.ivars().scroll_handle;
+            if let Some(callback) = REFRESH_CALLBACKS.with_borrow(|c| c.get(&handle).copied()) {
+                call_later("onRefresh", HeldCallback::new(callback), None);
+            }
         }
     }
 );
@@ -357,7 +320,7 @@ define_class!(
                     }
                 });
                 if should_fire {
-                    deliver_later(handle, deliver_scroll_end);
+                    call_later("onScrollEnd", HeldCallback::new(closure), None);
                 }
             }
         }

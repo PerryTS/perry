@@ -5,6 +5,7 @@
 //! described as `{icon, label, badge?}` with a reactive selectedIndex
 //! and an onSelect callback. Both can coexist.
 
+use crate::callbacks::{call_later, HeldCallback};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, AnyThread, DefinedClass};
@@ -12,17 +13,6 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::UIView;
 use std::cell::RefCell;
 use std::collections::HashMap;
-
-unsafe extern "C" {
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    static _dispatch_main_q: std::ffi::c_void;
-    fn dispatch_async_f(
-        queue: *const std::ffi::c_void,
-        context: *mut std::ffi::c_void,
-        work: unsafe extern "C" fn(*mut std::ffi::c_void),
-    );
-}
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -65,14 +55,7 @@ define_class!(
                 s.borrow().get(&handle).map(|st| st.on_select).unwrap_or(0.0)
             });
             if on_select != 0.0 {
-                let pkg = Box::new((on_select, tag));
-                unsafe {
-                    dispatch_async_f(
-                        &_dispatch_main_q as *const _ as *const std::ffi::c_void,
-                        Box::into_raw(pkg) as *mut std::ffi::c_void,
-                        trampoline,
-                    );
-                }
+                call_later("bottom navigation onSelect", HeldCallback::new(on_select), Some(tag as f64));
             }
         }
     }
@@ -85,15 +68,6 @@ impl PerryBottomNavDelegate {
         });
         unsafe { msg_send![super(this), init] }
     }
-}
-
-unsafe extern "C" fn trampoline(ctx: *mut std::ffi::c_void) {
-    let _ = std::panic::catch_unwind(|| {
-        let pkg = Box::from_raw(ctx as *mut (f64, i64));
-        let (closure, idx) = *pkg;
-        let ptr = js_nanbox_get_pointer(closure) as *const u8;
-        js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, idx as f64);
-    });
 }
 
 /// Create a BottomNavigation bar (UITabBar). Items added via `add_item`.
