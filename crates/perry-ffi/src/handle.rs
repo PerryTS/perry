@@ -593,8 +593,12 @@ fn cell(handle: Handle) -> Option<Arc<NativePayloadCell>> {
 /// [`take_handle`] / [`drop_handle`] on another thread waits for it.
 ///
 /// No registry lock is held while `f` runs, so `f` may register, look up,
-/// take and drop handles. Nested on one thread, a `with_handle` of the same
-/// handle runs; a [`with_handle_mut`] of it returns `None`.
+/// take and drop handles.
+///
+/// Inside a closure of the same handle on this thread (at any nesting depth):
+/// inside a `with_handle` closure this runs `f` (shared borrows nest); inside
+/// a [`with_handle_mut`] closure it returns `None` without running `f`.
+/// Also `None` when the handle is unknown, holds another type, or was removed.
 pub fn with_handle<T: 'static + Send + Sync, R, F: FnOnce(&T) -> R>(
     handle: Handle,
     f: F,
@@ -602,9 +606,13 @@ pub fn with_handle<T: 'static + Send + Sync, R, F: FnOnce(&T) -> R>(
     NativePayloadCell::with_entry(HANDLES.get(&handle)?, f)
 }
 
-/// Look up a handle and run `f` against a mutable borrow. Same rules as
-/// [`with_handle`]; returns `None` when this thread is already inside a
-/// borrow of the same handle.
+/// Look up a handle and run `f` against a mutable borrow. No registry lock is
+/// held while `f` runs. Another thread's borrow of the handle is waited for.
+///
+/// Inside a [`with_handle`] or `with_handle_mut` closure of the same handle on
+/// this thread (at any nesting depth) this returns `None` without running
+/// `f`: Rust cannot hand out `&mut` while that borrow is live. Also `None`
+/// when the handle is unknown, holds another type, or was removed.
 pub fn with_handle_mut<T: 'static + Send + Sync, R, F: FnOnce(&mut T) -> R>(
     handle: Handle,
     f: F,
@@ -619,13 +627,18 @@ pub fn with_handle_mut<T: 'static + Send + Sync, R, F: FnOnce(&mut T) -> R>(
 /// or take it while a borrow is outstanding and you've got a
 /// dangle (a removal inside a [`with_handle`] closure of the same handle
 /// keeps the payload until that closure returns). Prefer [`with_handle`].
+///
+/// Inside a closure of the same handle on this thread it returns the pointer
+/// without waiting; aliasing a live `&mut` is then the caller's to avoid.
 pub fn get_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static T> {
     // SAFETY: the payload is boxed and does not move while registered; the
     // caller sequences removals against the returned reference.
     cell(handle)?.payload_ptr::<T>().map(|ptr| unsafe { &*ptr })
 }
 
-/// Mutable counterpart to [`get_handle`].
+/// Mutable counterpart to [`get_handle`]: waits for other threads' borrows
+/// while forming the pointer; inside a closure of the same handle on this
+/// thread it returns the pointer without waiting (as [`get_handle`]).
 pub fn get_handle_mut<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static mut T> {
     crate::handle_lifecycle::note_mutable_access(handle);
     // SAFETY: as `get_handle`; exclusivity is the caller's contract.
@@ -638,8 +651,9 @@ pub fn get_handle_mut<T: 'static + Send + Sync>(handle: Handle) -> Option<&'stat
 /// the type matches. After this, the handle is no longer valid.
 ///
 /// Inside a [`with_handle`] / [`with_handle_mut`] closure of the same handle
-/// the value cannot be moved out: this returns `None` and the handle stays
-/// registered.
+/// on this thread (at any nesting depth) the value cannot be moved out: this
+/// returns `None`, removes nothing and the handle stays registered. Another
+/// thread's borrow is waited for.
 pub fn take_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<T> {
     if cell(handle).is_some_and(|cell| cell.borrowed_here()) {
         return None;
@@ -650,8 +664,10 @@ pub fn take_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<T> {
 }
 
 /// Remove the current payload; its native identity outlives retained leases.
-/// Inside a closure borrowing the same handle, the handle is removed at once
-/// and the payload dropped when the outermost such closure returns.
+/// Inside a closure borrowing the same handle on this thread, the handle is
+/// removed at once (later lookups return `None`, this returns `true`) and the
+/// payload is dropped when the outermost such closure returns. Another
+/// thread's borrow is waited for.
 pub fn drop_handle(handle: Handle) -> bool {
     retire_payload(handle, None)
 }
@@ -659,6 +675,7 @@ pub fn drop_handle(handle: Handle) -> bool {
 /// Remove the current payload and return whether a payload was removed.
 /// Its id is reused only after a full trace that began at or after `deadline`
 /// proves no value names it; retained leases do not retain the removed payload.
+/// Inside a closure of the same handle it behaves as [`drop_handle`] does.
 pub fn drop_handle_until(handle: Handle, deadline: Instant) -> bool {
     retire_payload(handle, Some(deadline))
 }
@@ -774,8 +791,10 @@ fn cells_of<T: 'static>() -> Vec<(Handle, Arc<NativePayloadCell>)> {
 /// `.on(...)` and the dispatch would sweep the closure
 /// (issue #35 pattern in perry-stdlib).
 ///
-/// No registry lock is held while `f` runs. A payload this thread is
-/// borrowing (the collection started inside its closure) is visited too.
+/// No registry lock is held while `f` runs. A payload this thread borrows
+/// shared is visited; one it borrows mutably aborts the process (a scan
+/// inside that closure would alias its `&mut`; see
+/// [`NativePayloadCell::scan_mut`]).
 ///
 /// Pair with [`gc_register_root_scanner`] to wire the scanner into
 /// perry's GC.
@@ -796,8 +815,9 @@ where
 /// mutable GC scanners that need to hand owned fields to
 /// [`GcRootVisitor`], allowing copied-minor GC to rewrite those fields after
 /// evacuation. Each payload is locked only while `f` visits it, so `f` may
-/// register or remove handles; a payload this thread is borrowing (the
-/// collection started inside its closure) is visited too.
+/// register or remove handles. Other threads' borrows are waited for; a
+/// payload this thread is borrowing at all aborts the process (see
+/// [`NativePayloadCell::scan_mut`]).
 pub fn iter_handles_of_mut<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,

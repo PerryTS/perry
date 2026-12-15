@@ -235,20 +235,76 @@ fn take_from_another_thread_waits_for_the_borrow() {
     });
 }
 
+struct Scanned(u64);
+
 #[test]
-fn scan_inside_a_borrow_visits_the_borrowed_payload() {
-    struct Scanned(u64);
+fn shared_scan_inside_a_shared_borrow_visits_it() {
     within_deadline(|| {
         let h = register_handle(Scanned(1));
-        let visited = with_handle_mut(h, |_: &mut Scanned| {
+        let visited = with_handle(h, |_: &Scanned| {
             let mut visited = 0;
-            iter_handle_entries_of_mut::<Scanned, _>(|id, _| visited += (id == h) as usize);
-            iter_handles_of::<Scanned, _>(|_| visited += 1);
+            iter_handles_of::<Scanned, _>(|v| visited += v.0);
             visited
         });
-        assert_eq!(visited, Some(2));
-        assert!(drop_handle(h));
+        assert_eq!(visited, Some(1));
+        // Outside any borrow every scan visits it.
+        iter_handles_of_mut::<Scanned, _>(|v| v.0 += 1);
+        iter_handle_entries_of_mut::<Scanned, _>(|id, v| v.0 += (id == h) as u64);
+        assert_eq!(take_handle::<Scanned>(h).map(|v| v.0), Some(3));
     });
+}
+
+const ABORT_CHILD: &str = "PERRY_FFI_SCAN_ABORT_CHILD";
+
+/// Child half of [`a_scan_that_would_alias_a_borrow_aborts`]: performs the
+/// scan its environment names, which must abort.
+#[test]
+#[ignore]
+fn scan_alias_child() {
+    let Ok(case) = std::env::var(ABORT_CHILD) else {
+        return;
+    };
+    let h = register_handle(Scanned(1));
+    match case.as_str() {
+        "mut-in-shared" => {
+            with_handle(h, |_: &Scanned| iter_handles_of_mut::<Scanned, _>(|_| ()));
+        }
+        "mut-in-mut" => {
+            with_handle_mut(h, |_: &mut Scanned| {
+                iter_handle_entries_of_mut::<Scanned, _>(|_, _| ())
+            });
+        }
+        "shared-in-mut" => {
+            with_handle_mut(h, |_: &mut Scanned| iter_handles_of::<Scanned, _>(|_| ()));
+        }
+        other => panic!("unknown case {other}"),
+    }
+    println!("NO ABORT");
+}
+
+/// A GC scan that would alias a live borrow of the same payload on this
+/// thread aborts the process with a named message, in release builds too.
+#[test]
+fn a_scan_that_would_alias_a_borrow_aborts() {
+    for case in ["mut-in-shared", "mut-in-mut", "shared-in-mut"] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "handle::reentry_tests::scan_alias_child",
+                "--nocapture",
+            ])
+            .env(ABORT_CHILD, case)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "{case}: the scan must abort");
+        assert!(
+            stderr.contains("PERRY_FFI_SCAN_IN_BORROW"),
+            "{case}: named abort message missing: {stderr}"
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("NO ABORT"));
+    }
 }
 
 /// Threads borrow shared and per-thread handles while registering, borrowing
@@ -292,5 +348,62 @@ fn reentrant_access_under_threads() {
             take_handle::<AtomicUsize>(shared).map(|hits| hits.into_inner()),
             Some(8 * 2_000)
         );
+    });
+}
+
+/// Borrow `handles[depth..]` nested, one closure inside the next, and run
+/// `innermost` at the bottom.
+fn nest(handles: &[Handle], innermost: &mut dyn FnMut()) {
+    match handles.split_first() {
+        None => innermost(),
+        Some((&first, rest)) => {
+            if first % 2 == 0 {
+                with_handle(first, |_: &u64| nest(rest, innermost)).unwrap();
+            } else {
+                with_handle_mut(first, |_: &mut u64| nest(rest, innermost)).unwrap();
+            }
+        }
+    }
+}
+
+/// The same-thread rules hold at depth 100, far past the inline borrow
+/// records: a conflicting borrow of the outermost handle is refused rather
+/// than waiting on itself.
+#[test]
+fn conflicting_borrow_at_depth_100_is_refused() {
+    within_deadline(|| {
+        let drops = Arc::new(AtomicUsize::new(0));
+        let victim = register_handle(CountsDrops(drops.clone(), 1));
+        let handles: Vec<Handle> = (0..99).map(|i| register_handle(i as u64)).collect();
+        with_handle(victim, |_: &CountsDrops| {
+            nest(&handles, &mut || {
+                assert!(with_handle_mut(victim, |_: &mut CountsDrops| ()).is_none());
+                assert_eq!(with_handle(victim, |v: &CountsDrops| v.1), Some(1));
+                assert!(take_handle::<CountsDrops>(victim).is_none());
+                for &h in &handles {
+                    assert!(
+                        with_handle_mut(h, |_: &mut u64| ()).is_none(),
+                        "depth record of {h}"
+                    );
+                    if h % 2 == 1 {
+                        assert!(
+                            with_handle(h, |_: &u64| ()).is_none(),
+                            "exclusive record of {h}"
+                        );
+                    }
+                    assert!(take_handle::<u64>(h).is_none());
+                }
+                // A drop deep inside defers to the outermost closure.
+                assert!(drop_handle(victim));
+                assert_eq!(drops.load(Ordering::SeqCst), 0);
+            });
+            assert_eq!(drops.load(Ordering::SeqCst), 0);
+        });
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        // Every record was popped: the handles are free again.
+        for h in handles {
+            assert!(with_handle_mut(h, |_: &mut u64| ()).is_some());
+            assert!(drop_handle(h));
+        }
     });
 }

@@ -4,7 +4,7 @@
 //! that sets a property on the same handle gets its own bag, as it did when the
 //! bags lived in per-thread tables.
 use std::any::{Any, TypeId};
-use std::cell::{Cell, UnsafeCell};
+use std::cell::{Cell, RefCell, UnsafeCell};
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
@@ -63,8 +63,8 @@ impl NativePropertyBag {
 /// - [`with`](Self::with) borrows it shared and [`with_mut`](Self::with_mut)
 ///   exclusively; borrows on other threads wait for each other as they did
 ///   under the shard lock.
-/// - On one thread, a shared borrow nested in a shared borrow of the same cell
-///   runs; any other nested borrow of the same cell (a shared one under an
+/// - On one thread, at any nesting depth (every borrow is recorded), a
+///   shared borrow nested in a shared borrow of the same cell runs; any other nested borrow of the same cell (a shared one under an
 ///   exclusive one, an exclusive one under any) returns `None`, since Rust
 ///   cannot hand out that alias.
 /// - [`remove`](Self::remove) waits for other threads' borrows, then moves the
@@ -104,53 +104,92 @@ pub enum PayloadRemoval {
     Gone,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Access {
     Shared,
     Exclusive,
 }
 
-/// Nested borrows one thread records; deeper ones still lock correctly but are
-/// not seen by the same-thread rules (a deeper conflicting borrow of the same
-/// cell would wait on itself).
-const MAX_NESTED_BORROWS: usize = 32;
+/// Borrows one thread keeps inline; deeper nesting spills into a growable
+/// list, so every borrow at any depth is recorded.
+const INLINE_BORROWS: usize = 16;
 
 /// The cells this thread is borrowing, innermost last: the cell's address with
-/// the low bit set for an exclusive borrow. Plain `Cell`s with no destructor,
-/// so access is a bare thread-local load.
+/// the low bit set for an exclusive borrow. The first [`INLINE_BORROWS`] sit
+/// in plain `Cell`s with no destructor, so the common access is a bare
+/// thread-local load; the rest go to [`DEEP_BORROWS`].
 struct BorrowStack {
     len: Cell<usize>,
-    entries: [Cell<usize>; MAX_NESTED_BORROWS],
+    entries: [Cell<usize>; INLINE_BORROWS],
+}
+
+fn access_of(entry: usize) -> Access {
+    if entry & 1 == 1 {
+        Access::Exclusive
+    } else {
+        Access::Shared
+    }
 }
 
 impl BorrowStack {
     fn held(&self, key: usize) -> Option<Access> {
+        let len = self.len.get();
         let mut held = None;
-        for entry in &self.entries[..self.len.get().min(MAX_NESTED_BORROWS)] {
+        for entry in &self.entries[..len.min(INLINE_BORROWS)] {
             let entry = entry.get();
             if entry & !1 == key {
-                if entry & 1 == 1 {
+                if access_of(entry) == Access::Exclusive {
                     return Some(Access::Exclusive);
                 }
                 held = Some(Access::Shared);
             }
         }
+        if len > INLINE_BORROWS {
+            let deep = DEEP_BORROWS
+                .try_with(|deep| {
+                    let mut held = None;
+                    for &entry in deep.borrow().iter() {
+                        if entry & !1 == key {
+                            if access_of(entry) == Access::Exclusive {
+                                return Some(Access::Exclusive);
+                            }
+                            held = Some(Access::Shared);
+                        }
+                    }
+                    held
+                })
+                .unwrap_or_else(|_| borrow_tracking_abort());
+            if deep.is_some() {
+                held = held.max(deep);
+            }
+        }
         held
     }
 
-    /// Record a borrow; false (and nothing recorded) past the bound.
+    /// Record a borrow. Every borrow is recorded at any depth; if the deep
+    /// list is already torn down (thread exit) the process aborts rather than
+    /// lose a record.
     fn push(&self, key: usize, access: Access) -> bool {
         let len = self.len.get();
-        if len >= MAX_NESTED_BORROWS {
-            return false;
+        let entry = key | (access == Access::Exclusive) as usize;
+        if len < INLINE_BORROWS {
+            self.entries[len].set(entry);
+        } else if DEEP_BORROWS
+            .try_with(|deep| deep.borrow_mut().push(entry))
+            .is_err()
+        {
+            borrow_tracking_abort();
         }
-        self.entries[len].set(key | (access == Access::Exclusive) as usize);
         self.len.set(len + 1);
         true
     }
 
     fn pop(&self) {
-        self.len.set(self.len.get() - 1);
+        let len = self.len.get() - 1;
+        if len >= INLINE_BORROWS {
+            let _ = DEEP_BORROWS.try_with(|deep| deep.borrow_mut().pop());
+        }
+        self.len.set(len);
     }
 }
 
@@ -158,9 +197,33 @@ thread_local! {
     static BORROWS: BorrowStack = const {
         BorrowStack {
             len: Cell::new(0),
-            entries: [const { Cell::new(0) }; MAX_NESTED_BORROWS],
+            entries: [const { Cell::new(0) }; INLINE_BORROWS],
         }
     };
+    /// This thread's borrows past the first [`INLINE_BORROWS`], innermost last.
+    static DEEP_BORROWS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Stop the process: a GC scan reached a payload this thread is borrowing
+/// (see [`NativePayloadCell::scan_mut`]), or this thread's borrows can no
+/// longer be tracked exactly. Release builds too: continuing would alias a
+/// live reference or let a borrow wait on itself.
+#[cold]
+fn scan_in_borrow_abort(what: &str) -> ! {
+    eprintln!(
+        "perry-ffi: PERRY_FFI_SCAN_IN_BORROW: {what}; a native handle closure \
+         reached a garbage collection while borrowing the payload it scans"
+    );
+    std::process::abort()
+}
+
+#[cold]
+fn borrow_tracking_abort() -> ! {
+    eprintln!(
+        "perry-ffi: PERRY_FFI_BORROW_TRACKING_LOST: a native handle borrow could not be \
+         recorded (thread-locals torn down)"
+    );
+    std::process::abort()
 }
 
 /// Identifies the current thread while it lives; zero during TLS teardown.
@@ -172,7 +235,9 @@ fn thread_token() -> usize {
 
 /// The strongest access this thread holds on the cell at `key`.
 fn held_here(key: usize) -> Option<Access> {
-    BORROWS.try_with(|borrows| borrows.held(key)).ok().flatten()
+    BORROWS
+        .try_with(|borrows| borrows.held(key))
+        .unwrap_or_else(|_| borrow_tracking_abort())
 }
 
 /// One borrow of a cell by this thread; the outermost one on this thread also
@@ -188,7 +253,7 @@ impl<'a, G> Borrow<'a, G> {
     fn record(cell: &'a NativePayloadCell, access: Access, guard: G) -> Self {
         let recorded = BORROWS
             .try_with(|borrows| borrows.push(cell.key(), access))
-            .unwrap_or(false);
+            .unwrap_or_else(|_| borrow_tracking_abort());
         Self {
             cell,
             guard: Some(guard),
@@ -213,7 +278,7 @@ impl<'a, G> Borrow<'a, G> {
                 }
                 (Ok(held), borrows.push(key, access))
             })
-            .unwrap_or((Ok(None), false));
+            .unwrap_or_else(|_| borrow_tracking_abort());
         let held = held.ok()?;
         Some(Self {
             cell,
@@ -430,34 +495,55 @@ impl NativePayloadCell {
         unsafe { self.payload_mut::<T>() }.map(f)
     }
 
-    /// Visit the payload for a GC root scan, even when this thread is inside a
-    /// borrow of it: a collection that starts inside a handle closure must
-    /// still see (and may rewrite) that payload's roots, while the closure is
-    /// suspended in the call that reached the collector.
+    /// Visit the payload exclusively for a GC root scan (which may rewrite its
+    /// slots), waiting for other threads' borrows.
+    ///
+    /// Aborts the process when this thread is inside any borrow of the cell: a
+    /// collection that started inside that handle's closure would alias the
+    /// closure's reference, and a `&mut` is `noalias`, so the closure may keep
+    /// a JS value in a register across the allocating call or delay a store
+    /// past it. A rewrite under it would be lost: a use after free.
     pub fn scan_mut<T: Any, R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
         if !self.is::<T>() {
             return None;
         }
-        let _guard = (!self.borrowed_here()).then(|| self.write_lock());
-        // SAFETY: other threads are kept out by the write lock or by this
-        // thread's own outer borrow; the outer closure is suspended.
+        if self.borrowed_here() {
+            scan_in_borrow_abort("an exclusive GC scan inside a borrow of the same handle");
+        }
+        let _guard = self.write_lock();
+        // SAFETY: the write lock excludes every other borrow, this thread's
+        // included (checked above).
         unsafe { self.payload_mut::<T>() }.map(f)
     }
 
-    /// [`scan_mut`](Self::scan_mut) over the type-erased payload.
+    /// [`scan_mut`](Self::scan_mut) over the type-erased payload; aborts on the
+    /// same condition.
     pub fn scan_any_mut<R>(&self, f: impl FnOnce(&mut (dyn Any + Send + Sync)) -> R) -> Option<R> {
-        let _guard = (!self.borrowed_here()).then(|| self.write_lock());
+        if self.borrowed_here() {
+            scan_in_borrow_abort("an exclusive GC scan inside a borrow of the same handle");
+        }
+        let _guard = self.write_lock();
         // SAFETY: as `scan_mut`.
         unsafe { (*self.payload.get()).as_deref_mut() }.map(f)
     }
 
-    /// Shared counterpart of [`scan_mut`](Self::scan_mut).
+    /// Shared counterpart of [`scan_mut`](Self::scan_mut). Under a shared
+    /// borrow of the cell on this thread it reads without relocking (shared
+    /// references may alias); under an exclusive one it aborts, as
+    /// [`scan_mut`](Self::scan_mut) does.
     pub fn scan<T: Any, R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
         if !self.is::<T>() {
             return None;
         }
-        let _guard = (!self.borrowed_here()).then(|| self.read_lock());
-        // SAFETY: as `scan_mut`, with writers kept out.
+        let _guard = match held_here(self.key()) {
+            Some(Access::Exclusive) => {
+                scan_in_borrow_abort("a GC scan inside a mutable borrow of the same handle")
+            }
+            Some(Access::Shared) => None,
+            None => Some(self.read_lock()),
+        };
+        // SAFETY: writers are kept out by our read lock or by this thread's
+        // own shared borrow.
         unsafe { self.payload_ref::<T>() }.map(f)
     }
 

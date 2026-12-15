@@ -271,7 +271,10 @@ fn cell(handle: Handle) -> Option<Arc<NativePayloadCell>> {
 
 /// Get a reference to a registered object and execute a closure with it.
 /// This is the safe way to access handle data without lifetime issues. No
-/// registry lock is held while `f` runs.
+/// registry lock is held while `f` runs, so `f` may register, look up, take
+/// and drop handles. Inside a `with_handle` closure of the same handle on this
+/// thread (at any depth) this runs `f`; it returns `None` without running `f`
+/// when the handle is unknown, holds another type, or was removed.
 pub fn with_handle<T: 'static + Send + Sync, R, F: FnOnce(&T) -> R>(
     handle: Handle,
     f: F,
@@ -282,13 +285,17 @@ pub fn with_handle<T: 'static + Send + Sync, R, F: FnOnce(&T) -> R>(
 /// Get a reference to a registered object.
 /// SAFETY: The returned reference is only valid while the handle exists.
 /// The caller must ensure the handle is not removed while the reference is in use.
+/// Inside a `with_handle` closure of the same handle it returns the pointer
+/// without waiting.
 pub fn get_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static T> {
     // SAFETY: the payload is boxed and does not move while registered; the
     // caller sequences removals against the returned reference.
     cell(handle)?.payload_ptr::<T>().map(|ptr| unsafe { &*ptr })
 }
 
-/// Get a mutable reference to a registered object (use with caution)
+/// Get a mutable reference to a registered object (use with caution). Waits
+/// for other threads' borrows while forming the pointer; inside a
+/// `with_handle` closure of the same handle it returns it without waiting.
 pub fn get_handle_mut<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static mut T> {
     // SAFETY: as `get_handle`; exclusivity is the caller's contract.
     cell(handle)?
@@ -297,8 +304,9 @@ pub fn get_handle_mut<T: 'static + Send + Sync>(handle: Handle) -> Option<&'stat
 }
 
 /// Remove and return a registered object. Inside a `with_handle` closure of
-/// the same handle the value cannot be moved out: `None`, and the handle
-/// stays registered.
+/// the same handle on this thread (at any depth) the value cannot be moved
+/// out: this returns `None`, removes nothing and the handle stays registered.
+/// Another thread's borrow is waited for.
 pub fn take_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<T> {
     if cell(handle).is_some_and(|cell| cell.borrowed_here()) {
         return None;
@@ -308,8 +316,10 @@ pub fn take_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<T> {
         .map(|boxed| *boxed)
 }
 
-/// Remove a registered object. Inside a closure borrowing the same handle,
-/// the handle goes at once and the payload when that closure returns.
+/// Remove a registered object. Inside a closure borrowing the same handle on
+/// this thread, the handle goes at once (later lookups return `None`, this
+/// returns `true`) and the payload is dropped when the outermost such closure
+/// returns. Another thread's borrow is waited for.
 pub fn drop_handle(handle: Handle) -> bool {
     let Some(identity) = common_handle_registration(handle) else {
         return false;
@@ -375,7 +385,8 @@ fn cells_of<T: 'static>() -> Vec<(Handle, Arc<NativePayloadCell>)> {
 /// events, fastify) to mark user closures stored in handle-registered
 /// structs — without this, a malloc-triggered GC between closure
 /// registration and dispatch would sweep them (issue #35 pattern).
-/// A payload this thread is borrowing is visited too.
+/// A payload this thread borrows shared is visited; one it borrows mutably
+/// aborts the process (see `perry_ffi::NativePayloadCell::scan_mut`).
 pub fn for_each_handle_of<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,
@@ -403,7 +414,8 @@ where
 /// Walk every registered handle whose value downcasts to `T`, calling
 /// `f(&mut T)` for each match. Mutable GC root scanners use this to
 /// expose stdlib-owned handle slots so copied minor GC can rewrite moved
-/// references in place. A payload this thread is borrowing is visited too.
+/// references in place. A payload this thread is borrowing at all aborts the
+/// process (see `perry_ffi::NativePayloadCell::scan_mut`).
 pub fn for_each_handle_mut_of<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,
