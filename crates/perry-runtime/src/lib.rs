@@ -423,6 +423,8 @@ pub mod web_storage;
 mod web_system;
 #[cfg(any(test, all(target_os = "wasi", target_env = "p1")))]
 mod web_ui;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
+pub use web_ui::keyed as web_dom;
 /// WebAssembly host shims (issue #76). The wasmi-backed engine lives in the
 /// separate `perry-wasm-host` crate, which perry links only for a program
 /// that uses WebAssembly; it registers its entry points with the runtime

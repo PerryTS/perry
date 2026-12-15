@@ -5931,6 +5931,7 @@ perry_web_ffi_reserve	ptr	usize
 perry_web_ffi_string	i64	
 perry_web_ffi_text	i64	i64
 perry_web_ffi_throw	void	i32s,i64
+perry_web_foreach_keyed_register	void	f64,i64,f64,f64
 perry_web_foreach_register	void	f64,i64,f64
 perry_web_input_reserve	ptr	usize
 perry_web_loop_turn	f64	

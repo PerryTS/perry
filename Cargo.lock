@@ -5680,6 +5680,7 @@ dependencies = [
  "perry-http-server",
  "perry-runtime",
  "perry-stdlib",
+ "perry-ui",
 ]
 
 [[package]]

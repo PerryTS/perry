@@ -58,6 +58,9 @@ wasi-node-modules = [
 perry-runtime = { path = "../perry-runtime", default-features = false }
 
 [target.'cfg(target_os = "wasi")'.dependencies]
+# The web-runtime keyed `ForEach` reconcile; perry-runtime cannot depend on it
+# (perry-ui -> perry-ffi -> perry-runtime), so this archive links them.
+perry-ui = { path = "../perry-ui" }
 # Bundle the existing net binding into the WASI archive. Independently built
 # Rust staticlibs both define allocator shims; one staticlib keeps a single
 # allocator and a single copy of std without permitting duplicate symbols.

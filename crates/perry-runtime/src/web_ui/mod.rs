@@ -15,6 +15,8 @@ pub(crate) mod chrome;
 mod dom;
 pub(crate) mod events;
 mod forms;
+#[cfg(all(target_os = "wasi", target_env = "p1"))]
+pub mod keyed;
 mod table;
 #[cfg(test)]
 mod tests;
