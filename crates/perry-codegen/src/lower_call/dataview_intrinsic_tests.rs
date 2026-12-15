@@ -300,11 +300,41 @@ fn big_endian_reads_swap_and_signed_kinds_widen_signed() {
             swap,
             "{method}: absent littleEndian is big-endian:\n{ir}"
         );
-        assert!(
-            ir.contains(&format!("sitofp {lane}")),
-            "{method} signed:\n{ir}"
-        );
+        // A proven site merges the lane as an i32: sign-extended, then one
+        // signed conversion.
+        if lane != "i32" {
+            assert!(
+                ir.contains(&format!("sext {lane}")),
+                "{method} widens signed:\n{ir}"
+            );
+        }
+        assert!(ir.contains("sitofp i32"), "{method} signed:\n{ir}");
     }
+}
+
+#[test]
+fn a_proven_integer_read_merges_its_lane_as_an_i32() {
+    let proven = body(&compile(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        true,
+    ));
+    assert!(proven.contains("phi i32"), "the merge is an i32:\n{proven}");
+    assert!(
+        proven.contains("fptoui double") && proven.contains("freeze i32"),
+        "the runtime answer's bits, frozen:\n{proven}"
+    );
+    assert!(proven.contains("uitofp i32"), "one unsigned conversion:\n{proven}");
+    // A declared site's runtime arm may reach a user method: its answer
+    // merges as the Number it is.
+    let declared = body(&compile(
+        "getUint32",
+        get("getUint32", Some(Expr::Bool(true))),
+        false,
+    ));
+    assert!(declared.contains("dv.access"), "inline arm:\n{declared}");
+    assert!(!declared.contains("phi i32"), "a double merge:\n{declared}");
+    assert!(!declared.contains("fptoui double"), "{declared}");
 }
 
 #[test]

@@ -296,6 +296,9 @@ fn emit_inline(
     argc: usize,
     call_byte_offset: u32,
 ) -> String {
+    // An integer read at a facts-proven site merges its lane as an i32 and
+    // converts once after the merge (`int_merge` below).
+    let int_merge = !is_set && kind_code <= 5 && admission == Admission::Proven;
     let slow = ctx.new_block("dv.slow");
     let access_b = ctx.new_block("dv.access");
     let done = ctx.new_block("dv.done");
@@ -409,6 +412,9 @@ fn emit_inline(
         let raw = blk.load_aligned(ty, &ptr, 1);
         let lane = to_order(blk, &raw);
         match kind_code {
+            0 | 2 if int_merge => blk.sext(ty, &lane, I32),
+            1 | 3 if int_merge => blk.zext(ty, &lane, I32),
+            4 | 5 if int_merge => lane,
             0 | 2 | 4 => blk.sitofp(ty, &lane, DOUBLE),
             1 | 3 | 5 => blk.uitofp(ty, &lane, DOUBLE),
             6 => {
@@ -439,6 +445,32 @@ fn emit_inline(
         argc,
         call_byte_offset,
     );
+    if int_merge {
+        // At a facts-proven site every receiver is a DataView birth whose
+        // accessor is the intrinsic, so the runtime entry answers a Number of
+        // the element type's range (GetViewValue, RawBytesToNumeric) or
+        // throws: its i32 bits are exact (`fptoui` for Uint32). Frozen, a
+        // conversion can never be poison. The merged lane converts to a Number
+        // once, so a ToInt32 / ToUint32 consumer (`Math.imul`, `|`, `&`, `^`,
+        // the shifts, an Int32Array store) reads the integer bits directly:
+        // `fptosi (uitofp i32 x)` folds to `x`.
+        let blk = ctx.block();
+        let converted = if kind_code == 5 {
+            blk.fptoui(DOUBLE, &slow_value, I32)
+        } else {
+            blk.fptosi(DOUBLE, &slow_value, I32)
+        };
+        let slow_lane = blk.freeze(I32, &converted);
+        let slow_end = ctx.block().label.clone();
+        ctx.block().br(&done_l);
+        ctx.current_block = done;
+        let blk = ctx.block();
+        let merged = blk.phi(I32, &[(&fast, &fast_end), (&slow_lane, &slow_end)]);
+        return match kind_code {
+            1 | 3 | 5 => blk.uitofp(I32, &merged, DOUBLE),
+            _ => blk.sitofp(I32, &merged, DOUBLE),
+        };
+    }
     let slow_end = ctx.block().label.clone();
     ctx.block().br(&done_l);
 
