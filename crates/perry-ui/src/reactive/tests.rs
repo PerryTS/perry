@@ -223,6 +223,20 @@ fn suppressed_textfield_is_not_written_back() {
     assert!(!binding.suppress.get());
 }
 
+/// An observer that writes back turns a numeric state into text if it sees the first value.
+#[test]
+fn a_textfield_is_observed_after_it_shows_the_state() {
+    static OBSERVING: NativeOps = NativeOps {
+        observe_textfield: Some(|_, field| log(format!("observe {}", field.textfield_handle))),
+        ..PLAIN
+    };
+    setup(&OBSERVING);
+    let s = state_create(42.0);
+    bind_textfield(s, 50);
+    assert_eq!(take_log(), ["field 50 42", "observe 50"]);
+    assert_eq!(state_get(s), 42.0);
+}
+
 #[test]
 fn textfield_write_follows_the_backend_phase() {
     unsafe extern "C" fn callback(_: *const ClosureHeader, _: JsThis, _: f64) -> f64 {
