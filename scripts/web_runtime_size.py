@@ -101,7 +101,7 @@ def measure(directory, oracle):
     for engine, observed in result.items():
         if observed != oracle:
             raise ValueError(f"{directory} {engine}: got {observed}, expected {oracle}")
-    assets = {p.name: profile(p) for p in sorted(directory.iterdir()) if p.is_file() and p.suffix != ".br"}
+    assets = {p.name: profile(p) for p in sorted(directory.iterdir()) if p.is_file()}
     result["assets"] = assets
     result["total"] = {key: sum(a[key] for a in assets.values()) for key in ("raw", "gzip", "br")}
     return result

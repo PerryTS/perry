@@ -161,8 +161,8 @@ python3 -m http.server 8000 --directory dist --bind 127.0.0.1
 Open `http://127.0.0.1:8000/` in a browser with WebAssembly JavaScript Promise
 Integration (JSPI). Serve the files over HTTP rather than opening a file URL.
 The output directory (default: `dist`) contains `index.html`, `perry-host.js` and
-`app.wasm`, each with a [precompressed `.br` copy](#precompressed-output). The
-module name follows the input filename. Use a separate directory per application:
+`app.wasm`; `--brotli` adds a [precompressed `.br` copy](#precompressed-output)
+of each. The module name follows the input filename. Use a separate directory per application:
 the compiler refuses to replace modified HTML or JavaScript.
 Rebuilding an unchanged module needs no replacement. For a changed module,
 Perry uses atomic file exchange on supported macOS and Linux filesystems.
@@ -194,11 +194,24 @@ runtime archive.
 
 ### Precompressed output
 
-Every build writes `index.html.br`, `perry-host.js.br` and `app.wasm.br`
-(Brotli quality 11, 16 MB window) and replaces the ones from the previous build.
-To send them, a static host must answer a request whose `Accept-Encoding`
-includes `br` with the `.br` file and these headers, and any other request with
-the plain file:
+`--brotli` also writes `index.html.br`, `perry-host.js.br` and `app.wasm.br`
+(Brotli quality 11, 16 MB window). Use it for a deploy build on a host that serves
+precompressed files; leave it off while developing, because quality 11 is slow.
+On `docs/examples/ui/counter.ts`, `app.wasm` is 4.0 MB, 1.5 MB with `gzip -9`
+and 1.1 MB as `.br`, and the flag adds about 5 s of CPU time to the build. A
+module that links every engine is 12.7 MB, 3.5 MB as `.br`, and adds about 20 s.
+The flag is an error for any other `--target`.
+
+A build without `--brotli` deletes the `.br` files of the previous build, so a
+server never sends an older program than the page beside it. A failed build
+deletes them too. If you edit a file after the build, recompress it or delete its
+`.br` copy.
+
+A static host must send the `.br` file only to a request that accepts Brotli: its
+`Accept-Encoding` lists `br` with a quality other than `0` (`br;q=0` refuses it).
+Any other request gets the plain file. Both responses carry
+`Vary: Accept-Encoding`, so a cache keeps them apart. The compressed one also
+carries `Content-Encoding: br`. Its `Content-Type` is that of the plain file:
 
 | Requested file | `Content-Type` |
 |----------------|----------------|
@@ -206,10 +219,7 @@ the plain file:
 | `perry-host.js` | `text/javascript` |
 | `index.html` | `text/html; charset=utf-8` |
 
-Add `Content-Encoding: br` and `Vary: Accept-Encoding` to the compressed
-response. The `Content-Type` is that of the plain file: a browser refuses to
-stream-compile a module sent as anything but `application/wasm`. If you edit a
-file after the build, recompress it or delete its `.br` copy.
+A browser refuses to stream-compile a module sent as anything but `application/wasm`.
 
 ## Output Types
 
@@ -513,6 +523,7 @@ silently regressing to zero.
 | Flag | Description |
 |------|-------------|
 | `--minify` | Minify and obfuscate output (auto-enabled for `--target web`) |
+| `--brotli` | With `--target web-runtime`, also write a Brotli copy of each page file ([details](#precompressed-output)) |
 | `--march <CPU>` | CPU baseline for the generated machine code. Unset, every build targets its triple's fixed baseline, whatever machine builds it: `x86-64-v3` (AVX2) on x86-64 Linux, macOS and Windows, `apple-m1` on Apple silicon macOS, the architecture's LLVM baseline elsewhere (armv8-a on aarch64 Linux). Accepts an LLVM CPU name (`x86-64-v2`, `x86-64-v4`, `znver4`, `apple-m2`, …), `native` (opt in to the build machine's full instruction set; the binary then only runs on CPUs with every extension that machine has, e.g. AVX-512), or `generic` (the architecture's LLVM baseline, x86-64 v1 on x86-64). Also settable via `PERRY_TARGET_CPU` or perry.toml `[build] march`; `[build] native_tuning` `true`/`false` is shorthand for `native`/`generic`. Applies to app code; the runtime and stdlib archives are built at the target's default baseline. |
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |
 | `--no-auto-optimize` | Use the prebuilt full runtime/stdlib instead of rebuilding the smallest reachable feature set. |

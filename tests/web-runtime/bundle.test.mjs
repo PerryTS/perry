@@ -2,11 +2,11 @@
 // Needs `wasmtime` on PATH, or WASMTIME.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { brotliDecompressSync } from "node:zlib";
-import { compile, eachEngine, program, until, workspace } from "./harness.mjs";
+import { compile, compiler, eachEngine, program, until, workspace } from "./harness.mjs";
 
 const run = (command, args) => {
     const result = spawnSync(command, args, { encoding: "utf8", timeout: 30000 });
@@ -18,20 +18,11 @@ describe("console bundle", () => {
     const root = workspace();
     const ok = { status: 0, stdout: "start\nmicrotask 1\ntimer\n", stderr: "" };
 
-    test("holds three files and their brotli copies, survives a recompile and runs under Node and Wasmtime", () => {
+    test("holds three files, survives a recompile and runs under Node and Wasmtime", () => {
         const dir = compile(root, program("console.ts"));
-        const bundle = ["console.wasm", "index.html", "perry-host.js"];
-        const brotli = () => {
-            assert.deepEqual(readdirSync(dir).sort(), bundle.flatMap(name => [name, name + ".br"]));
-            for (const name of bundle)
-                assert.deepEqual(brotliDecompressSync(readFileSync(join(dir, name + ".br"))),
-                    readFileSync(join(dir, name)), name);
-        };
-        brotli();
+        assert.deepEqual(readdirSync(dir).sort(), ["console.wasm", "index.html", "perry-host.js"]);
         unlinkSync(join(dir, "perry-host.js"));
-        writeFileSync(join(dir, "console.wasm.br"), "stale");
         compile(root, program("console.ts"));
-        brotli();
         const wasmtime = process.env.WASMTIME || "wasmtime";
         assert.deepEqual(run(wasmtime, ["run", "-W", "exceptions=y", join(dir, "console.wasm")]), ok);
         assert.deepEqual(run(process.execPath, [join(dir, "perry-host.js")]), ok);
@@ -53,6 +44,34 @@ describe("console bundle", () => {
         const released = run(process.execPath, [...args, "release"]);
         assert.deepEqual([released.status, released.stderr], [0, ""]);
         assert.ok(!released.stdout.includes("next check"), released.stdout);
+    });
+});
+
+describe("brotli copies of the bundle", () => {
+    const root = workspace();
+    const bundle = ["console.wasm", "index.html", "perry-host.js"];
+
+    test("are written only with --brotli, decompress to the originals and never outlive a build without it", () => {
+        const dir = compile(root, program("console.ts"));
+        assert.deepEqual(readdirSync(dir).sort(), bundle);
+
+        compile(root, program("console.ts"), { args: ["--no-cache", "--brotli"] });
+        assert.deepEqual(readdirSync(dir).sort(), bundle.flatMap(name => [name, name + ".br"]));
+        for (const name of bundle)
+            assert.deepEqual(brotliDecompressSync(readFileSync(join(dir, name + ".br"))),
+                readFileSync(join(dir, name)), name);
+
+        compile(root, program("console.ts"));
+        assert.deepEqual(readdirSync(dir).sort(), bundle);
+    });
+
+    test("--brotli is an error for any other target", () => {
+        copyFileSync(program("console.ts"), join(root, "other.ts"));
+        const result = spawnSync(compiler, ["compile", "other.ts", "--target", "web", "--brotli", "-o", "other"],
+            { cwd: root, encoding: "utf8", timeout: 30000 });
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, /--brotli only applies to --target web-runtime/);
+        assert.deepEqual(readdirSync(root).filter(name => name.startsWith("other")), ["other.ts"]);
     });
 });
 

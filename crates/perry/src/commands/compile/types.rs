@@ -312,6 +312,12 @@ pub struct CompileArgs {
     #[arg(long)]
     pub minify: bool,
 
+    /// Also write a Brotli copy (`<file>.br`, quality 11) of each file of a
+    /// `--target web-runtime` page, for a host that serves precompressed files.
+    /// Slow: seconds to tens of seconds per build.
+    #[arg(long)]
+    pub brotli: bool,
+
     /// Enable compile-time feature flags (comma-separated).
     /// Each feature becomes a `__feature_NAME__` constant (0 or 1) for dead-code elimination.
     /// Example: --features plugins,experimental
