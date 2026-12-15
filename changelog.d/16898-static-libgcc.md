@@ -1,0 +1,1 @@
+- Native glibc executables link the unwinder statically (-static-libgcc): libgcc_s.so is no longer loaded at startup, Freehand --version runs 27.8k fewer instructions. (#16898).
