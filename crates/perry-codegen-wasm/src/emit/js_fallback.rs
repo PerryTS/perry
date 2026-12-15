@@ -1262,13 +1262,14 @@ impl WasmModuleEmitter {
             Expr::Uint8ArrayLength(a) => {
                 self.emit_js_bridge_call("uint8array_length", &[a], locals)
             }
-            Expr::Uint8ArrayGet { array, index } => {
+            Expr::Uint8ArrayGet { array, index, .. } => {
                 self.emit_js_bridge_call("uint8array_get", &[array, index], locals)
             }
             Expr::Uint8ArraySet {
                 array,
                 index,
                 value,
+                ..
             } => format!(
                 "(__memDispatch.uint8array_set({}), u64ToF64(TAG_UNDEFINED))",
                 host_args(&[array, index, value].map(|e| self.emit_js_expr(e, locals)))

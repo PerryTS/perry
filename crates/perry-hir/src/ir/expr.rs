@@ -1716,12 +1716,18 @@ pub enum Expr {
         // buffer[i] -> number
         buffer: Box<Expr>,
         index: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
     BufferIndexSet {
         // buffer[i] = value
         buffer: Box<Expr>,
         index: Box<Expr>,
         value: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
 
     // Typed array operations
@@ -1732,12 +1738,18 @@ pub enum Expr {
         // uint8array[i] -> number
         array: Box<Expr>,
         index: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
     Uint8ArraySet {
         // uint8array[i] = value
         array: Box<Expr>,
         index: Box<Expr>,
         value: Box<Expr>,
+        /// Element-fact source identity (SWC span.lo; 0 = no site), as
+        /// `IndexGet`'s. Ignored by stable hashing and structural equality.
+        element_offset: u32,
     },
 
     /// Generic typed array constructor: `new Int32Array([1, 2, 3])` etc.

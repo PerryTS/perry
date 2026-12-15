@@ -841,7 +841,7 @@ fn expr_numeric_by_construction_with_region(
             Expr::IndexGet { object, index, .. } | Expr::RegionOut { object, index, .. } => {
                 (object, index)
             }
-            Expr::Uint8ArrayGet { array, index } => (array, index),
+            Expr::Uint8ArrayGet { array, index, .. } => (array, index),
             _ => return false,
         };
         let Expr::LocalGet(view_id) = object.as_ref() else {

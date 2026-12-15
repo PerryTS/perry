@@ -155,13 +155,18 @@ fn selected_kind(ctx: &FnCtx<'_>, object: &Expr, element_offset: u32) -> Option<
         // A binding the declaration names but that tier refuses (reassigned,
         // nullable) takes the site's fact.
         Expr::LocalGet(id) => {
-            if ctx.wpfacts_off || super::ta_element_read::receiver_kind(ctx, object).is_some() {
+            if ctx.wpfacts_off {
                 return None;
             }
             // A proven owner needs no view tracking: the arm reads the cell's
-            // live length and storage at each access.
+            // live length and storage at each access (R-TA-SITE). It also
+            // takes a declared binding's site (R-TA-SITE-DECL): the facts'
+            // single path replaces the declaration's checked tier.
             if let Some(kind) = site_kind(ctx, element_offset) {
                 return Some((kind, true));
+            }
+            if super::ta_element_read::receiver_kind(ctx, object).is_some() {
+                return None;
             }
             if ctx.receiver_descriptors.contains_buffer_view(id)
                 || ctx.local_type_hint(id).and_then(type_kind).is_some()
@@ -307,7 +312,11 @@ pub(crate) fn try_lower_read(
     element_offset: u32,
     number_context: bool,
 ) -> Result<Option<String>> {
-    let want = if number_context { Want::Number } else { Want::Value };
+    let want = if number_context {
+        Want::Number
+    } else {
+        Want::Value
+    };
     Ok(try_lower_read_want(ctx, object, index, element_offset, want)?.map(|read| read.num))
 }
 
@@ -644,8 +653,10 @@ fn emit_read(
     );
     // The hot arm (when there is one) is the element itself: a Number.
     let mut raws = incoming.clone();
-    let mut exotics: Vec<(String, String)> =
-        incoming.iter().map(|(_, l)| ("false".to_owned(), l.clone())).collect();
+    let mut exotics: Vec<(String, String)> = incoming
+        .iter()
+        .map(|(_, l)| ("false".to_owned(), l.clone()))
+        .collect();
     let fallback_raw = fallback.clone();
     let (fallback, fallback_exotic) = match want {
         Want::NumberRead => super::ta_element_read::cold_number_read(ctx, &fallback),
@@ -840,9 +851,7 @@ pub(crate) fn update_kind(
     }
     let (kind, proven) = selected_kind(ctx, object, element_offset)
         .or_else(|| binding_store_kind(ctx, object, element_offset))
-        .or_else(|| {
-            super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false))
-        })?;
+        .or_else(|| super::ta_element_read::receiver_kind(ctx, object).map(|kind| (kind, false)))?;
     (!is_bigint(kind) && kind != KIND_FLOAT16).then_some((kind, proven))
 }
 
@@ -916,7 +925,11 @@ pub(crate) fn emit_rmw_load(
     let ptr = emit_rmw_address(ctx, boxed, key, kind, integer_index, proven, miss, label);
     if is_float_kind(kind) {
         let old = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
-        return RmwElem { ptr, lane: None, old };
+        return RmwElem {
+            ptr,
+            lane: None,
+            old,
+        };
     }
     let ty = lane_ty(kind);
     let blk = ctx.block();
@@ -1035,8 +1048,7 @@ pub(crate) fn rmw_compute(
         });
         return RmwNew { new, lane };
     }
-    if let (Some((ty, lane)), RmwRhs::Int(v), BinaryOp::Add | BinaryOp::Sub) =
-        (&elem.lane, rhs, op)
+    if let (Some((ty, lane)), RmwRhs::Int(v), BinaryOp::Add | BinaryOp::Sub) = (&elem.lane, rhs, op)
     {
         let blk = ctx.block();
         let wide = if is_signed_int_kind(kind) {
@@ -1220,7 +1232,11 @@ pub(crate) fn emit_update_arm(
         miss,
         "tael.upd.store",
     );
-    let op = if decrement { BinaryOp::Sub } else { BinaryOp::Add };
+    let op = if decrement {
+        BinaryOp::Sub
+    } else {
+        BinaryOp::Add
+    };
     let new = rmw_compute(ctx, &elem, kind, op, &RmwRhs::Int(1));
     // Float kinds: fptrunc / the double itself, never a miss.
     emit_rmw_store(ctx, &elem.ptr, kind, &new, miss);

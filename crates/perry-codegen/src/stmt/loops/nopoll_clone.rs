@@ -407,6 +407,16 @@ fn typed_reads(ctx: &FnCtx<'_>, e: &Expr, kinds: &mut std::collections::BTreeMap
         object,
         element_offset,
         ..
+    }
+    | Expr::Uint8ArrayGet {
+        array: object,
+        element_offset,
+        ..
+    }
+    | Expr::BufferIndexGet {
+        buffer: object,
+        element_offset,
+        ..
     } = e
     {
         if let Expr::LocalGet(id) = object.as_ref() {

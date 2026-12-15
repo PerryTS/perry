@@ -92,12 +92,18 @@ const wv: Uint8Array | null = new Uint8Array(wmem.buffer);
 wv![0] = 1;
 const mz: Float64Array | null = N > 100 ? new Float64Array(2) : null;
 function nullable(): number { return mz![0]; }
+// R-TA-SITE-DECL: a `Uint8Array`-declared binding lowers to `Uint8ArrayGet` /
+// `Uint8ArraySet`, which carry their element site too.
+function declRead(dp: Uint8Array): number { dp[1] = 7; return dp[2]; }
+const dvo = new Uint8Array(8);
+function declView(dv: Uint8Array): number { dv[0] = 1; return dv[1]; }
 const tp: any = (globalThis as any)["x" + N];
 tp[0] = 2;
 const bi = new BigInt64Array(2);
 bi[0] = 1n;
 console.log(unionLet(N), rebuild(N), param(new Uint8ClampedArray(2)),
-  mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable());
+  mixed(new Float64Array(2)), mixed(new Int32Array(2)), nullable(),
+  declRead(new Uint8Array(4)), declView(dvo.subarray(2)));
 "#;
 
 #[test]
@@ -111,6 +117,8 @@ fn accepted_sites_carry_the_owner_kind() {
         ("holder.fa[3]", 1),
         ("pa[0] = 300", 8),
         ("pa[0];", 8),
+        ("dp[1] = 7", 1),
+        ("dp[2]", 1),
     ] {
         assert_eq!(kind(&pf, text), Some(k), "{text}: {}", line(&pf, text));
     }
@@ -129,6 +137,8 @@ fn refused_sites_name_why() {
         ("mz![0]", "refused=receiver:primitive"),
         ("tp[0]", "refused=receiver:"),
         ("bi[0]", "refused=receiver:bigint"),
+        ("dv[0] = 1", "refused=receiver:not-"),
+        ("dv[1]", "refused=receiver:not-"),
     ] {
         assert_eq!(kind(&pf, text), None, "{text}: {}", line(&pf, text));
         assert!(
@@ -142,7 +152,7 @@ fn refused_sites_name_why() {
 #[test]
 fn sabotage_publishes_refused_sites() {
     let pf = solve(Some("taelement"));
-    for text in ["mx[0]", "vb[0]", "mz![0]", "wv![0]"] {
+    for text in ["mx[0]", "vb[0]", "mz![0]", "wv![0]", "dv[1]"] {
         assert!(kind(&pf, text).is_some(), "{text}: {}", line(&pf, text));
     }
 }

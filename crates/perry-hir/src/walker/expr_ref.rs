@@ -1327,7 +1327,7 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             f(buffer);
             f(other);
         }
-        Expr::BufferIndexGet { buffer, index } => {
+        Expr::BufferIndexGet { buffer, index, .. } => {
             f(buffer);
             f(index);
         }
@@ -1335,6 +1335,7 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             buffer,
             index,
             value,
+            ..
         } => {
             f(buffer);
             f(index);
@@ -1350,7 +1351,7 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
                 f(v);
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             f(array);
             f(index);
         }
@@ -1358,6 +1359,7 @@ fn walk_expr_children_level<'a>(expr: &'a Expr, f: &mut dyn FnMut(&'a Expr)) {
             array,
             index,
             value,
+            ..
         } => {
             f(array);
             f(index);

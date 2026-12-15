@@ -378,13 +378,13 @@ impl SH for Expr {
             Expr::BufferWrite { buffer, string, offset, encoding, } => { tag(h, 225); buffer.as_ref().hash(h); string.as_ref().hash(h); offset.hash(h); encoding.hash(h); }
             Expr::BufferFill { buffer, value } => { tag(h, 226); buffer.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::BufferEquals { buffer, other } => { tag(h, 227); buffer.as_ref().hash(h); other.as_ref().hash(h); }
-            Expr::BufferIndexGet { buffer, index } => { tag(h, 228); buffer.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::BufferIndexSet { buffer, index, value, } => { tag(h, 229); buffer.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
+            Expr::BufferIndexGet { buffer, index, .. } => { tag(h, 228); buffer.as_ref().hash(h); index.as_ref().hash(h); }
+            Expr::BufferIndexSet { buffer, index, value, .. } => { tag(h, 229); buffer.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::Uint8ArrayNew(e) => { tag(h, 230); e.hash(h); }
             Expr::Uint8ArrayFrom(e) => { tag(h, 231); e.as_ref().hash(h); }
             Expr::Uint8ArrayLength(e) => { tag(h, 232); e.as_ref().hash(h); }
-            Expr::Uint8ArrayGet { array, index } => { tag(h, 233); array.as_ref().hash(h); index.as_ref().hash(h); }
-            Expr::Uint8ArraySet { array, index, value, } => { tag(h, 234); array.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
+            Expr::Uint8ArrayGet { array, index, .. } => { tag(h, 233); array.as_ref().hash(h); index.as_ref().hash(h); }
+            Expr::Uint8ArraySet { array, index, value, .. } => { tag(h, 234); array.as_ref().hash(h); index.as_ref().hash(h); value.as_ref().hash(h); }
             Expr::TypedArrayNew { kind, arg } => { tag(h, 235); kind.hash(h); arg.hash(h); }
             Expr::NativeArenaAlloc(e) => { tag(h, 12031); e.as_ref().hash(h); }
             Expr::NativeArenaView { owner, kind, byte_offset, length } => { tag(h, 12032); owner.as_ref().hash(h); kind.hash(h); byte_offset.as_ref().hash(h); length.as_ref().hash(h); }

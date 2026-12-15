@@ -768,7 +768,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
                 walk(a, out);
             }
         }
-        Expr::Uint8ArrayGet { array, index } => {
+        Expr::Uint8ArrayGet { array, index, .. } => {
             walk(array, out);
             walk(index, out);
         }
@@ -776,6 +776,7 @@ fn refs_expr<const FREE: bool>(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
             array,
             index,
             value,
+            ..
         } => {
             walk(array, out);
             walk(index, out);
