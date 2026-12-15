@@ -109,6 +109,8 @@ pub use handle::{
     take_handle, with_handle, with_handle_mut, GcMutableRootScanner, GcRootVisitor, Handle,
     HandleIdBuildHasher, HandleIdHasher, INVALID_HANDLE,
 };
+#[doc(hidden)]
+pub use handle::{gc_register_standalone_mutable_root_scanner, StandaloneRootScanner};
 
 mod jsvalue;
 pub use jsvalue::{
@@ -300,6 +302,7 @@ pub fn read_bytes(handle: JsString) -> Option<&'static [u8]> {
 /// `ptr` must be null or point to a valid Perry [`StringHeader`] followed by
 /// at least `byte_len` initialized payload bytes. The source must not move or
 /// be freed while this function is copying it.
+#[inline]
 pub unsafe fn copy_string_from_raw<T>(ptr: *const T) -> String {
     if ptr.is_null() {
         return String::new();

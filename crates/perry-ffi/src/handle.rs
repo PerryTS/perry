@@ -399,6 +399,7 @@ impl<'a> GcRootVisitor<'a> {
         unsafe { perry_ffi_gc_root_visitor_is_full_mark(self.ctx) }
     }
 
+    #[inline]
     fn new(visit: PerryFfiMutableRootVisitor, ctx: *mut c_void) -> Self {
         Self {
             visit,
@@ -958,6 +959,39 @@ pub fn gc_register_mutable_root_scanner_named(source: &'static str, scanner: GcM
     });
 }
 
+/// A GC root scanner that registers itself without the shared scanner registry.
+#[doc(hidden)]
+pub trait StandaloneRootScanner {
+    const SOURCE: &'static str;
+    fn scan(visitor: &mut GcRootVisitor<'_>);
+}
+
+/// Registers `S` with the runtime directly. Every item it reaches is generic or `#[inline]`, so
+/// the calling crate instantiates it and links nothing from this crate's archive member, which
+/// also holds the async bridge and so names perry-stdlib symbols.
+#[doc(hidden)]
+#[inline]
+pub fn gc_register_standalone_mutable_root_scanner<S: StandaloneRootScanner>() {
+    extern "C" fn scan<S: StandaloneRootScanner>(
+        _id: usize,
+        visit: PerryFfiMutableRootVisitor,
+        ctx: *mut c_void,
+    ) {
+        S::scan(&mut GcRootVisitor::new(visit, ctx));
+    }
+    assert_valid_root_source(S::SOURCE);
+    // SAFETY: the runtime stores the trampoline and calls it with the visitor it supplies.
+    unsafe {
+        perry_ffi_gc_register_mutable_root_scanner_named(
+            S::SOURCE.as_ptr(),
+            S::SOURCE.len(),
+            0,
+            scan::<S>,
+        );
+    }
+}
+
+#[inline]
 fn assert_valid_root_source(source: &'static str) {
     assert!(
         !source.is_empty() && source.len() <= 128 && source.chars().all(|c| !c.is_control()),
