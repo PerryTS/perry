@@ -25,7 +25,10 @@ const MARK: &[u8] = "\u{FDD0}".as_bytes();
 
 #[derive(Default)]
 struct Functions {
+    /// Ids start at 1: the host calls id 0 to close a frame without calling anything.
     last_id: i32,
+    /// The ids given out by the copies in progress.
+    fresh: Vec<i32>,
     /// The closures handed out, by id, and the id of each closure by its bits.
     live: HashMap<i32, f64>,
     ids: HashMap<u64, i32>,
@@ -185,7 +188,7 @@ fn hold(bytes: &[u8]) -> u64 {
 /// # Safety
 /// `bits` must be a live value of this program.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn perry_web_ffi_text(bits: u64) -> u64 {
+pub unsafe extern "C-unwind" fn perry_web_ffi_text(bits: u64) -> u64 {
     let value = f64::from_bits(bits);
     let mut scratch = [0; SHORT_STRING_MAX_LEN];
     if let Some((data, len)) = crate::string::str_bytes_from_jsvalue(value, &mut scratch) {
@@ -194,24 +197,36 @@ pub unsafe extern "C" fn perry_web_ffi_text(bits: u64) -> u64 {
         }
         return hold(std::slice::from_raw_parts(data, len as usize));
     }
-    // The host already holds the words of the later arguments, so nothing may move.
-    crate::gc::gc_suppress();
-    let replacer = crate::closure::js_closure_alloc(crate::fn_info!(mark_functions, 2), 0);
-    let json = crate::json::js_json_stringify_with_replacer(value, 0, replacer as i64);
-    let held = if json.is_null() {
-        0
-    } else {
-        let data = (json as *const u8).add(std::mem::size_of::<crate::StringHeader>());
-        hold(std::slice::from_raw_parts(data, (*json).byte_len as usize))
-    };
-    crate::gc::gc_unsuppress();
-    held
+    json(value).unwrap_or_else(|thrown| crate::exception::throw_program_value(thrown))
 }
 
-/// Ends a [`perry_web_ffi_text`] that threw.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_web_ffi_text_failed() {
-    crate::gc::gc_unsuppress();
+/// The held JSON of `value`, 0 when it has none, or what making it threw.
+fn json(value: f64) -> Result<u64, f64> {
+    let start = FUNCTIONS.with(|functions| functions.borrow().fresh.len());
+    // The host already holds the words of the later arguments, so nothing may move.
+    gc::gc_suppress();
+    let outcome = crate::exception::catch_js_throw(|| unsafe {
+        let replacer = crate::closure::js_closure_alloc(crate::fn_info!(mark_functions, 2), 0);
+        let json = crate::json::js_json_stringify_with_replacer(value, 0, replacer as i64);
+        if json.is_null() {
+            return 0;
+        }
+        let data = (json as *const u8).add(std::mem::size_of::<crate::StringHeader>());
+        hold(std::slice::from_raw_parts(data, (*json).byte_len as usize))
+    });
+    gc::gc_unsuppress();
+    let fresh = FUNCTIONS.with(|functions| functions.borrow_mut().fresh.split_off(start));
+    if outcome.is_err() {
+        // The page never sees these, so it would never release them.
+        for id in fresh {
+            perry_web_ffi_release(id);
+        }
+    } else if !fresh.is_empty() {
+        // The page can call in from now on, so the program must not end with its entry.
+        #[cfg(not(test))]
+        crate::event_pump::js_set_event_loop_host_driven(1);
+    }
+    outcome
 }
 
 extern "C" fn mark_functions(_: *const ClosureHeader, _: JsThis, _key: f64, value: f64) -> f64 {
@@ -242,23 +257,18 @@ fn hand_out(callback: f64) -> Option<(i32, u32)> {
     let ptr = crate::value::js_nanbox_get_pointer(callback) as *const ClosureHeader;
     let length = crate::closure::closure_length(ptr).unwrap_or(0);
     register();
-    let (id, new) = FUNCTIONS.with(|functions| {
+    let id = FUNCTIONS.with(|functions| {
         let functions = &mut *functions.borrow_mut();
         if let Some(&id) = functions.ids.get(&callback.to_bits()) {
-            return Some((id, false));
+            return Some(id);
         }
         let id = functions.last_id.checked_add(1)?;
         functions.last_id = id;
         functions.live.insert(id, callback);
         functions.ids.insert(callback.to_bits(), id);
-        Some((id, true))
+        functions.fresh.push(id);
+        Some(id)
     })?;
-    if !new {
-        return Some((id, length));
-    }
-    // The page can call in from now on, so the program must not end with its entry.
-    #[cfg(not(test))]
-    crate::event_pump::js_set_event_loop_host_driven(1);
     Some((id, length))
 }
 
@@ -305,7 +315,8 @@ pub extern "C" fn perry_web_ffi_argument(word: u64) {
 /// Calls the closure behind `id` with the open frame, and closes it. The result is
 /// [`perry_web_ffi_status`]: 0 its return value, 1 the value it threw, 2 the
 /// `address << 32 | length` of `{"name", "message"}` of the error it threw, 3 an
-/// `id` that was released.
+/// `id` that was released, 4 and 5 the held JSON of a value as in 0 and 1. Making the
+/// JSON can run the program too, so it happens before this returns.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_web_ffi_call(id: i32) -> u64 {
     let (status, word) = call(id);
@@ -343,10 +354,17 @@ fn call(id: i32) -> (i32, u64) {
             count.saturating_sub(1) as i64,
         )
     });
-    match outcome {
-        Ok(value) => (0, value.to_bits()),
-        Err(thrown) if crate::error::is_error_like(thrown) => (2, hold(&describe(thrown))),
-        Err(thrown) => (1, thrown.to_bits()),
+    let (status, value) = match outcome {
+        Ok(value) => (0, value),
+        Err(thrown) if crate::error::is_error_like(thrown) => return (2, hold(&describe(thrown))),
+        Err(thrown) => (1, thrown),
+    };
+    if !JSValue::from_bits(value.to_bits()).is_pointer() {
+        return (status, value.to_bits());
+    }
+    match json(value) {
+        Ok(held) => (status + 4, held),
+        Err(thrown) => (2, hold(&describe(thrown))),
     }
 }
 
