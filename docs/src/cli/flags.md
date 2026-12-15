@@ -558,7 +558,7 @@ silently regressing to zero.
 
 | Flag | Description |
 |------|-------------|
-| `--minify` | Minify and obfuscate output (auto-enabled for `--target web-legacy`; no effect, with a warning, for `--target web`) |
+| `--minify` | Minify and obfuscate output (`perry run web-legacy` enables it; no effect, with a warning, for `--target web`) |
 | `--brotli` | With `--target web`, also write a Brotli copy of each page file ([details](#precompressed-output)) |
 | `--march <CPU>` | CPU baseline for the generated machine code. Unset, every build targets its triple's fixed baseline, whatever machine builds it: `x86-64-v3` (AVX2) on x86-64 Linux, macOS and Windows, `apple-m1` on Apple silicon macOS, the architecture's LLVM baseline elsewhere (armv8-a on aarch64 Linux). Accepts an LLVM CPU name (`x86-64-v2`, `x86-64-v4`, `znver4`, `apple-m2`, …), `native` (opt in to the build machine's full instruction set; the binary then only runs on CPUs with every extension that machine has, e.g. AVX-512), or `generic` (the architecture's LLVM baseline, x86-64 v1 on x86-64). Also settable via `PERRY_TARGET_CPU` or perry.toml `[build] march`; `[build] native_tuning` `true`/`false` is shorthand for `native`/`generic`. Applies to app code; the runtime and stdlib archives are built at the target's default baseline. |
 | `--features <LIST>` | Define comma-separated compile-time `__feature_NAME__` constants for dead-code elimination. |

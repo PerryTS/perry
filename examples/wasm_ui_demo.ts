@@ -1,5 +1,5 @@
 // Perry WASM UI Demo — showcases all major UI elements
-// Compile: perry examples/wasm_ui_demo.ts --target web -o wasm_ui_demo/
+// Compile: perry examples/wasm_ui_demo.ts --target web-legacy -o wasm_ui_demo.html
 
 import {
   App, VStack, HStack, Text, Button, TextField, Toggle, Slider,

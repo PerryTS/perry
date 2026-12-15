@@ -308,7 +308,7 @@ pub struct CompileArgs {
     pub type_check: bool,
 
     /// Minify and obfuscate JavaScript output (name mangling + whitespace removal).
-    /// Automatically enabled for --target web-legacy; no effect for --target web.
+    /// `perry run web-legacy` enables it; no effect for --target web.
     #[arg(long)]
     pub minify: bool,
 

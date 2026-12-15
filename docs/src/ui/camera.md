@@ -9,7 +9,7 @@ sampling capabilities.
 
 > **Platform support:** real capture is implemented on **iOS**
 > (AVCaptureSession) and **Android** (Camera2). On **macOS**, **Linux**
-> (GTK4), **Windows**, and the **Web** target the runtime exports no-op
+> (GTK4), **Windows**, and `--target web-legacy` the runtime exports no-op
 > stubs so cross-platform code compiles and links cleanly — `CameraView()`
 > returns handle 0 and `cameraSampleColor` returns `-1`. Wiring real
 > capture on those platforms (AVFoundation on macOS, GStreamer/V4L2 on

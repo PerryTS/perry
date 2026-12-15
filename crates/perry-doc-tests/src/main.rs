@@ -272,6 +272,13 @@ fn run(cli: &Cli) -> Result<i32> {
         }
     }
 
+    if cli.xcompile_only && results.is_empty() {
+        eprintln!(
+            "--xcompile-only selected no examples; check --xcompile-only-target and the banners"
+        );
+        return Ok(1);
+    }
+
     let (passed, failed, skipped) = count(&results);
     let total = results.len();
     print_summary(total, passed, failed, skipped, &results);

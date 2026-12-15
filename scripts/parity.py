@@ -707,7 +707,7 @@ def cmd_accept(args, root: Path) -> int:
         if data.get("oracle_override"):
             raise HarnessError(f"{path} was produced with --unpinned-oracle; it cannot be a baseline")
         plats.add(args.platform or data.get("platform"))
-        modes.add(args.mode or data.get("mode"))
+        modes.add(args.mode or MODE_ALIASES.get(data.get("mode"), data.get("mode")))
         for entry in data.get("results") or []:
             cid, status = entry.get("id"), entry.get("status")
             if not cid or status not in STATUSES:

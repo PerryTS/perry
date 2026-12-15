@@ -25,7 +25,7 @@ perry app.ts -o app.wasm --target web-legacy
 
 > **Note**: Apps that use `fetch()` or other web platform APIs that depend on a real origin must be served over HTTP (file:// URLs run into CORS / "Failed to fetch" errors). Any local static server works:
 > ```bash
-> python3 -m http.server 8765
+> python3 -m http.server 8765 --directory dist
 > open http://localhost:8765/
 > ```
 
