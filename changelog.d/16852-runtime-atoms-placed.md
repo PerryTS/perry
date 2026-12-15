@@ -1,0 +1,1 @@
+- The compiler places the runtime's own atoms in the atom image, so startup no longer walks the atoms section: Freehand-tui --version and TUI first frame -78k instructions each, +8 KB stripped. (#16852).
