@@ -46,13 +46,6 @@ mod port_transfer_tests;
 mod thread_values;
 #[cfg(test)]
 mod worker_constructor_tests;
-#[cfg(test)]
-unsafe fn install_messaging_for_test() {
-    unsafe extern "C" {
-        fn js_runtime_install_messaging();
-    }
-    unsafe { js_runtime_install_messaging() };
-}
 mod worker_error;
 #[cfg(test)]
 mod worker_error_tests;
