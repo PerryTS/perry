@@ -36,9 +36,11 @@ use std::cell::RefCell;
 #[path = "shapes_layout_registration.rs"]
 mod layout_registration;
 pub(crate) use layout_registration::{
-    allocate_declared_layout_for_kind, allocate_declared_layout_id, fresh_semantic_generation,
-    install_declared_layout,
+    allocate_declared_layout_for_kind, allocate_declared_layout_id, birth_declared_row,
+    born_declared_row_differs, fresh_semantic_generation, install_declared_layout,
 };
+#[cfg(test)]
+pub(crate) use layout_registration::DESC_ROW_SABOTAGE;
 
 #[path = "shapes_spread.rs"]
 mod shapes_spread;
@@ -119,13 +121,14 @@ mod shapes_seed_records;
 mod shapes_worker_seed;
 #[cfg(test)]
 pub(crate) use shapes_prototype::clear_class_identity_words;
+pub(crate) use shapes_prototype::adopt_program_proto_pages;
 #[cfg(any(test, debug_assertions))]
 pub(crate) use shapes_prototype::prototype_word_rooted_by_minor;
 pub(crate) use shapes_prototype::{
     identity_prototype_word, identity_word_slot, identity_word_slot_in, note_full_trace_begin,
     proto_id_carries_word, prune_dead_shape_prototypes, shape_prototype_word, write_identity_word,
 };
-pub(crate) use shapes_seed_records::birth_seed_records;
+pub(crate) use shapes_seed_records::{birth_seed_records, birth_unbanded_row};
 #[cfg(test)]
 pub(crate) use shapes_seed_records::{born_constfn_record_differs, born_seed_record_differs};
 #[cfg(test)]

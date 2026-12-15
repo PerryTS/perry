@@ -512,9 +512,51 @@ pub const SEED_KEYS_PLAIN: u32 = 1;
 
 /// [`PerrySeedImageEntryV2::flags`] (SEEDLINK S3): the seed's record is born
 /// from the row (its facts key and colour masks), not interned at birth. Set
-/// only with [`SEED_KEYS_PLAIN`], for a plain literal seed: default
-/// prototype, no ConstFn body, no private key, brand or attribute.
+/// for a plain literal seed (default prototype, no ConstFn body, no private
+/// key, brand or attribute) with [`SEED_KEYS_PLAIN`], or with
+/// [`SEED_RECORD_INDEX_KEYS`].
 pub const SEED_RECORD_IMAGED: u32 = 2;
+
+/// [`PerrySeedImageEntryV2::flags`] (R-STATIC-BAND S4.4, R-RECORD-IMAGE): with
+/// [`SEED_RECORD_IMAGED`], the band holds no exact-facts bucket or family
+/// word of the record (a row past a node's or a bucket's band capacity, or a
+/// [`SEED_RECORD_INDEX_KEYS`] row): birth indexes it itself, in seed order
+/// among the seeds that are not born from the band.
+pub const SEED_RECORD_UNBANDED: u32 = 4;
+
+/// [`PerrySeedImageEntryV2::flags`] (R-STATIC-BAND S4.4): with
+/// [`SEED_RECORD_IMAGED`] and [`SEED_RECORD_UNBANDED`], the list is not plain
+/// only because some keys are canonical array indices
+/// ([`canonical_array_index_bytes`]); every other key is plain. Its key-list
+/// facts are the plain ones with the index-key enumeration bit.
+pub const SEED_RECORD_INDEX_KEYS: u32 = 8;
+
+/// The canonical array index a key spelling names (the decimal form of an
+/// integer in `0..=2^32-2`, no leading zero, no sign), else `None`: the keys
+/// `OrdinaryOwnPropertyKeys` enumerates first. One rule for the runtime's
+/// enumeration and the driver's seed rows.
+pub const fn canonical_array_index_bytes(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() || bytes.len() > 10 || (bytes.len() > 1 && bytes[0] == b'0') {
+        return None;
+    }
+    let mut index = 0u32;
+    let mut i = 0;
+    while i < bytes.len() {
+        let digit = bytes[i].wrapping_sub(b'0');
+        if digit > 9 {
+            return None;
+        }
+        index = match index.checked_mul(10) {
+            Some(v) => match v.checked_add(digit as u32) {
+                Some(v) => v,
+                None => return None,
+            },
+            None => return None,
+        };
+        i += 1;
+    }
+    if index == u32::MAX { None } else { Some(index) }
+}
 
 /// Does key enumeration decode a name that starts with `first` (an index or
 /// an internal name can only start with a digit, `_` or `#`)? The runtime's
@@ -655,7 +697,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 4;
+pub const STATIC_BAND_ABI: u64 = 5;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -759,13 +801,89 @@ pub struct PerryBandDescRowV1 {
     pub node: u32,
     pub first_new: u32,
     pub end_new: u32,
+    /// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): [`DESC_ROW_RECORD`] with the
+    /// record's attribute summary and list facts (`DESC_ROW_*`).
+    pub flags: u32,
+    /// [`DESC_ROW_RECORD`]: the list's enumeration bits (the runtime's
+    /// `key_attrs::key_enum_bits` over its keys).
+    pub enum_bits: u32,
     pub _pad: u32,
+    /// [`DESC_ROW_RECORD`]: the record's exact-facts key ([`crate::facts`]:
+    /// list = band node `node`, generation 0, no hole, `Ordinary`, the
+    /// section-position prototype, the summary, the descriptor's rep, no
+    /// integrity).
+    pub facts: u64,
+    /// [`DESC_ROW_RECORD`]: the record's colour masks for the driver's key
+    /// colouring ([`crate::facts::colour_position`] at each key's storage
+    /// slot); birth keeps the bits whose key is the agent's coloured atom.
+    pub colour_mask: [u64; 2],
+    pub colour_store_mask: [u64; 2],
+    /// [`DESC_ROW_CLASS_PROTO`] (R-PROTO-STATIC): the class prototype's
+    /// identity word, a link-time address in the program's static proto
+    /// pages ([`PerryProtoPagesV1`]); null for the default prototype.
+    pub proto_cell: *mut u64,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 24);
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 80);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 20);
+const _: () = assert!(core::mem::size_of::<PerryBandDescRowV1>() == 80);
+
+/// [`PerryBandDescRowV1::flags`]: the record's attribute summary byte.
+pub const DESC_ROW_SUMMARY_MASK: u32 = 0xff;
+/// The row carries its finished record facts (R-RECORD-IMAGE); without it the
+/// runtime computes the record from the list, as before.
+pub const DESC_ROW_RECORD: u32 = 1 << 8;
+/// No string key is a [`FUNCTION_METHOD_KEYS`] name.
+pub const DESC_ROW_NO_FUNCTION_METHOD: u32 = 1 << 9;
+/// An attributed key is `length` or an array index.
+pub const DESC_ROW_ELEMENT_DESCRIPTORS: u32 = 1 << 10;
+/// The prototype is the descriptor's class prototype
+/// (`facts::PROTO_ID_CLASS | class_id`), its identity word at `proto_cell`;
+/// else the default prototype.
+pub const DESC_ROW_CLASS_PROTO: u32 = 1 << 11;
+
+/// R-PROTO-STATIC: the program's static proto pages symbol.
+pub const PROGRAM_PROTO_PAGES_SYMBOL: &str = "perry_program_proto_pages";
+
+/// R-PROTO-STATIC: identity words per proto page.
+pub const PROTO_WORD_PAGE_LEN: usize = 1024;
+
+/// R-PROTO-STATIC: one page of prototype identity words as the runtime stores
+/// it (`shapes_prototype`): the words, then each word's last full-trace
+/// epoch.
+#[repr(C)]
+pub struct PerryProtoWordPageV1 {
+    pub words: [u64; PROTO_WORD_PAGE_LEN],
+    pub emitted: [u32; PROTO_WORD_PAGE_LEN],
+}
+
+const _: () = assert!(core::mem::size_of::<PerryProtoWordPageV1>() == 12288);
+
+/// R-PROTO-STATIC: the program's static (zero-filled, writable) proto pages
+/// for compiled class ids: page `p` holds the identity words of class ids
+/// `p * PROTO_WORD_PAGE_LEN ..`. The primary agent that claimed the band
+/// keeps those identity words there; every other agent allocates its own.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PerryProtoPagesV1 {
+    pub page_count: u32,
+    pub _pad: u32,
+    pub pages: *mut PerryProtoWordPageV1,
+}
+
+// Claimed by one agent, once (with the band); every other agent never reads it.
+unsafe impl Send for PerryProtoPagesV1 {}
+unsafe impl Sync for PerryProtoPagesV1 {}
+
+impl PerryProtoPagesV1 {
+    /// A program without static proto pages.
+    pub const EMPTY: Self = Self {
+        page_count: 0,
+        _pad: 0,
+        pages: core::ptr::null_mut(),
+    };
+}
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): the prototype a startup descriptor whose
 /// identity is its section position links to.

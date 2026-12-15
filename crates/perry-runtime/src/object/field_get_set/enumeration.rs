@@ -1166,19 +1166,10 @@ pub(crate) fn canonical_array_index(s: &str) -> Option<u32> {
 
 /// Canonical decimal index from a key's bytes; Unicode keys are not indices.
 /// This is a pure read, also used by layout element-kind publication.
+/// The driver's seed rows read the same rule (`perry_abi::canonical_array_index_bytes`).
+#[inline]
 pub(crate) fn canonical_array_index_bytes(bytes: &[u8]) -> Option<u32> {
-    if bytes.is_empty() || bytes.len() > 10 || (bytes.len() > 1 && bytes[0] == b'0') {
-        return None;
-    }
-    let mut index = 0u32;
-    for &byte in bytes {
-        let digit = byte.wrapping_sub(b'0');
-        if digit > 9 {
-            return None;
-        }
-        index = index.checked_mul(10)?.checked_add(digit as u32)?;
-    }
-    (index != u32::MAX).then_some(index)
+    perry_abi::canonical_array_index_bytes(bytes)
 }
 
 /// Compute the position order that `OrdinaryOwnPropertyKeys` mandates for an

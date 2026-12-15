@@ -524,6 +524,29 @@ pub(crate) unsafe fn agent_row_colours(
     held
 }
 
+/// R-STATIC-BAND S4.4: [`agent_row_colours`] for an image list whose keys may
+/// keep their own storage slots (a band descriptor row's): bit `b` when the
+/// key at some position is `b`'s agent atom with colour slot equal to that
+/// key's storage slot, the per-key rule [`colour_masks`] applies.
+///
+/// # Safety
+/// `list` is a live key list of at least `count` words.
+pub(crate) unsafe fn agent_list_colours(
+    list: *const crate::array::ArrayHeader,
+    count: u32,
+) -> [u64; 2] {
+    let words = crate::array::array_elements_ptr(list) as *const u64;
+    let mut held = [0u64; 2];
+    for s in 0..count.min(256) {
+        if let Some((bit, slot)) = agent_key_colour(*words.add(s as usize)) {
+            if slot == crate::object::key_attrs::key_storage_slot(list, s) {
+                held[(bit / 64) as usize] |= 1u64 << (bit % 64);
+            }
+        }
+    }
+    held
+}
+
 /// Set record `rec`'s colour masks at its mint (slab insert): the record is
 /// immutable from then on, so the masks are facts of the record like its key
 /// list. One flags load per key position. An owned (unshared) list is

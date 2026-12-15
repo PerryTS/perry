@@ -819,6 +819,22 @@ fn install_image_seeds(
                     });
                     continue;
                 }
+                // R-STATIC-BAND S4.4 (R-RECORD-IMAGE): an unbanded row's
+                // record is the row's, born here in seed order.
+                let unbanded =
+                    crate::codegen_abi::SEED_RECORD_IMAGED | crate::codegen_abi::SEED_RECORD_UNBANDED;
+                // SAFETY: the trie was born from this image (`born`); the
+                // whole seed install runs with collection suppressed.
+                if born
+                    && entry.flags & unbanded == unbanded
+                    && unsafe { shapes::birth_unbanded_row(seed, entry) }
+                {
+                    // SAFETY: a born row's request, read for the census.
+                    census_layout_request("seed", seed.request, unsafe {
+                        (*seed.request).layout_word
+                    });
+                    continue;
+                }
                 install_seed(seed, born.then_some(*entry));
             }
             if verify && band.is_some() && born {
@@ -910,6 +926,16 @@ static PROGRAM_SEED_IMAGE: crate::codegen_abi::PerrySeedImageV1 =
 static PROGRAM_STATIC_BAND: crate::codegen_abi::PerryStaticBandV1 =
     crate::codegen_abi::PerryStaticBandV1::EMPTY;
 
+/// R-PROTO-STATIC: the program's static proto pages: the driver's seed unit
+/// defines them (zero-filled writable pages, immutable header) when a band
+/// descriptor row names a class prototype; a runtime without them has none.
+#[cfg(not(target_family = "wasm"))]
+#[used(linker)]
+#[linkage = "weak"]
+#[unsafe(export_name = "perry_program_proto_pages")]
+static PROGRAM_PROTO_PAGES: crate::codegen_abi::PerryProtoPagesV1 =
+    crate::codegen_abi::PerryProtoPagesV1::EMPTY;
+
 /// The band has been claimed (by the primary agent, once).
 static BAND_CLAIMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -970,6 +996,15 @@ fn claim_static_band() -> Option<&'static crate::codegen_abi::PerryStaticBandV1>
                 // SAFETY: a band node row (`id < node_count`), unread so far.
                 unsafe { (*band.nodes.add(id as usize)).addr = cell as *const u8 };
             }
+        }
+        // R-PROTO-STATIC: the claim is the proof that this agent is the one
+        // primary that keeps the program's compiled class identity words in
+        // its static pages (the rows' prototype cells name them).
+        let pages = std::hint::black_box(std::ptr::addr_of!(PROGRAM_PROTO_PAGES));
+        // SAFETY: the linker's definition of the symbol: an immutable header
+        // naming zero-filled writable pages, adopted by this agent only.
+        unsafe {
+            shapes::adopt_program_proto_pages(&*pages);
         }
         Some(band)
     }

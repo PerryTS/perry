@@ -88,8 +88,12 @@ pub(crate) unsafe fn birth_seed_records(
     let mut expected_families: Vec<(u32, IdList)> = Vec::new();
     for (i, (seed, entry)) in seeds.iter().zip(entries).enumerate() {
         // R-STATIC-BAND S2: a ConstFn row is born after every plain one
-        // (`birth_constfn_rows`).
-        if entry.flags & SEED_RECORD_IMAGED == 0 || seed.constfn_count != 0 {
+        // (`birth_constfn_rows`); S4.4: an unbanded row in seed order among
+        // the seeds `install_seed` publishes (`birth_unbanded_row`).
+        if entry.flags & SEED_RECORD_IMAGED == 0
+            || seed.constfn_count != 0
+            || entry.flags & crate::codegen_abi::SEED_RECORD_UNBANDED != 0
+        {
             continue;
         }
         let n = seed.key_count;
@@ -230,6 +234,138 @@ pub(crate) unsafe fn birth_seed_records(
         }
     }
     count + birth_constfn_rows(seeds, entries, born, &templates)
+}
+
+/// R-STATIC-BAND S4.4 (R-RECORD-IMAGE): birth the record of an UNBANDED
+/// imaged row (`perry_abi::SEED_RECORD_UNBANDED`: a plain row past its band
+/// node's or bucket's capacity, or an index-key row), at its place in seed
+/// order among the seeds `install_seed` publishes, so every bucket and family
+/// keeps the order that publication gave it. The record is the row's (a
+/// template stamped with the seed's fields, as a plain row's; an index-key
+/// list's facts are the plain ones with `ENUM_INDEX_KEY`); birth indexes it
+/// itself (the band holds no word of it). False, with nothing changed, when
+/// the row cannot be born (its list not the canonical one, its identity or
+/// row present): `install_seed` then publishes it as before.
+///
+/// # Safety
+/// As [`birth_seed_records`], after it: the agent's trie holds the image's
+/// nodes; GC is suppressed.
+pub(crate) unsafe fn birth_unbanded_row(
+    seed: &PerryStaticSeedV1,
+    entry: &PerrySeedImageEntryV2,
+) -> bool {
+    use crate::codegen_abi::{
+        LAYOUT_KIND_PLAIN, SEED_IMAGE_NO_NODE, SEED_KEYS_PLAIN, SEED_RECORD_INDEX_KEYS,
+    };
+    use crate::object::canonical_keys as ck;
+    const _: () = assert!(
+        perry_abi::facts::ENUM_INDEX_KEY == crate::object::key_attrs::ENUM_INDEX_KEY
+            && perry_abi::facts::ENUM_ANY == crate::object::key_attrs::ENUM_ANY
+            && perry_abi::facts::ENUM_INTERNAL_KEY == crate::object::key_attrs::ENUM_INTERNAL_KEY
+    );
+    debug_assert!(crate::gc::gc_is_suppressed());
+    let n = seed.key_count;
+    let index_keys = entry.flags & SEED_RECORD_INDEX_KEYS != 0;
+    let plain = entry.flags & SEED_KEYS_PLAIN != 0;
+    if n == 0
+        || seed.list.is_null()
+        || seed.request.is_null()
+        || seed.constfn_count != 0
+        || entry.node == SEED_IMAGE_NO_NODE
+        || plain == index_keys
+    {
+        ck::broken_seed_image("an unbanded record is not a plain or index-key list seed");
+    }
+    let id = ShapeId(
+        std::sync::atomic::AtomicU32::from_ptr(
+            std::ptr::addr_of!((*seed.request).shape_id).cast_mut(),
+        )
+        .load(std::sync::atomic::Ordering::Acquire),
+    );
+    let word = LayoutWord((*seed.request).layout_word);
+    if !is_static_shape_id(id)
+        || word.kind() != LAYOUT_KIND_PLAIN
+        || !crate::object::field_rep::is_valid_with_special(seed.rep, 0)
+    {
+        ck::broken_seed_image("an unbanded record is outside the static band, not PLAIN or not plain-rep");
+    }
+    let proof = ck::SharedLayout::shape_cache_entry();
+    let keys = ck::seed_image_node_keys(&proof, entry.node, seed.list as *mut ArrayHeader, n, plain);
+    if ck::seed_image_verifies() {
+        verify_unbanded_link(seed, keys);
+    }
+    if keys.view().arr() as usize != seed.list as usize {
+        return false;
+    }
+    let node = keys.node();
+    let facts = if index_keys {
+        shapes_store::ListFacts::of_image_list(
+            true,
+            false,
+            crate::object::key_attrs::ENUM_ANY | crate::object::key_attrs::ENUM_INDEX_KEY,
+        )
+    } else {
+        shapes_store::ListFacts::PLAIN
+    };
+    let held = crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
+    let mut record = ShapeRecord::plain_seed_template().with_seed_row(
+        seed.list as u64,
+        n,
+        seed.live,
+        seed.rep,
+        node,
+        id,
+        word,
+        [entry.colour_mask[0] & held[0], entry.colour_mask[1] & held[1]],
+        [
+            entry.colour_store_mask[0] & held[0],
+            entry.colour_store_mask[1] & held[1],
+        ],
+    );
+    if index_keys {
+        record.refresh_key_list_facts(&facts);
+    }
+    let table = &crate::state::state().shapes;
+    if table.slab_mut().birth_static(id, word, record).is_err() {
+        return false;
+    }
+    {
+        let mut inner = table.inner.borrow_mut();
+        if !sabotaged(SeedRecordSabotage::SkipFactsIndex) {
+            inner.facts_push_front_fresh(entry.facts, word);
+        }
+        inner.family_append_fresh(node, seed.list as u64, word);
+    }
+    if ck::seed_image_verifies() {
+        if let Some(what) = born_seed_record_differs(seed, entry, word) {
+            eprintln!(
+                "Perry internal error: a born unbanded seed record differs from the computed one: {what} (word {:#x})",
+                word.0
+            );
+            ck::broken_seed_image("a born unbanded seed record differs");
+        }
+    }
+    true
+}
+
+/// `PERRY_SEED_IMAGE_VERIFY`: an unbanded row's computed link reaches the
+/// list its node holds.
+#[cold]
+#[inline(never)]
+unsafe fn verify_unbanded_link(seed: &PerryStaticSeedV1, imaged: crate::object::canonical_keys::CanonicalKeys) {
+    use crate::object::canonical_keys as ck;
+    let keys = std::slice::from_raw_parts(
+        seed.keys as *const crate::object::layout_desc::PerryLayoutKey,
+        seed.key_count as usize,
+    );
+    let computed = ck::link_image_list(
+        &ck::SharedLayout::shape_cache_entry(),
+        keys,
+        seed.list as *mut ArrayHeader,
+    );
+    if !computed.is_some_and(|c| c.node() == imaged.node()) {
+        ck::broken_seed_image("the computed link of an unbanded seed differs");
+    }
 }
 
 /// R-STATIC-BAND S2: birth the record of every imaged ConstFn row, after the
@@ -454,10 +590,14 @@ unsafe fn adopted_band_index_differs(
     facts: &[(u64, IdList)],
     families: &[(u32, IdList)],
 ) -> Option<String> {
-    use crate::codegen_abi::SEED_RECORD_IMAGED;
+    use crate::codegen_abi::{SEED_RECORD_IMAGED, SEED_RECORD_UNBANDED};
     use crate::object::canonical_keys as ck;
     for (seed, entry) in seeds.iter().zip(entries) {
-        if entry.flags & SEED_RECORD_IMAGED == 0 || seed.constfn_count != 0 {
+        // An unbanded row is born later (`birth_unbanded_row`, verified there).
+        if entry.flags & SEED_RECORD_IMAGED == 0
+            || seed.constfn_count != 0
+            || entry.flags & SEED_RECORD_UNBANDED != 0
+        {
             continue;
         }
         let word = LayoutWord((*seed.request).layout_word);

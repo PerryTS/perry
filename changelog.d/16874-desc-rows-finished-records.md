@@ -1,0 +1,1 @@
+- Static layout descriptor rows carry their finished records and class prototype slots live in static pages, so startup copies them instead of deriving them: Freehand-tui --version -7.0k instructions (perf). (#16874).

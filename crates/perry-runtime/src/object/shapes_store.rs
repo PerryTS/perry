@@ -1795,6 +1795,8 @@ impl<const GB: u32> Drop for ShapeSlab<GB> {
 
 #[path = "shapes_store/slab.rs"]
 mod slab;
+#[cfg(test)]
+pub(crate) use slab::written_calls;
 
 /// MEASUREMENT that this structure is judged on, and the test's instrument.
 ///
@@ -2320,7 +2322,7 @@ mod special;
 
 #[path = "shapes_store_symbol_presence.rs"]
 mod symbol_presence;
-use symbol_presence::ListFacts;
+pub(super) use symbol_presence::ListFacts;
 
 #[path = "shapes_store/transitions.rs"]
 mod transitions;
