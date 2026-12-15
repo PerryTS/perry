@@ -99,10 +99,36 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
     if (parent.dataset.perryZstack !== undefined) child.style.setProperty("grid-area", "1 / 1");
   }
 
+  // WebKit reveals the selection of a reinserted input after a delay no frame count bounds, more
+  // than once, and fires no scroll event on an input to tell. Watches the offset each frame and
+  // puts the kept one back when a reveal moves it. Ends at the first user input, at the next
+  // move of the element, or after 500 ms, so a program that scrolls the input itself is fought
+  // for that long at most.
+  const scrollGuards = new WeakMap();
+  function keepScroll(element, focused, kept, scroll) {
+    const inputs = ["pointerdown", "wheel", "touchstart", "keydown"];
+    const until = performance.now() + 500;
+    let frame = 0;
+    const end = () => {
+      cancelAnimationFrame(frame);
+      for (const type of inputs) window.removeEventListener(type, end, true);
+      scrollGuards.delete(element);
+    };
+    const watch = () => {
+      if (performance.now() >= until) return end();
+      if (focused.scrollLeft !== kept.left || focused.scrollTop !== kept.top) scroll();
+      frame = requestAnimationFrame(watch);
+    };
+    for (const type of inputs) window.addEventListener(type, end, true);
+    scrollGuards.set(element, end);
+    frame = requestAnimationFrame(watch);
+  }
+
   // Moves `element` before `before` in `stack`, keeping focus, selection and scroll of what it
   // holds. `moveBefore` leaves them alone; without it a reinsert drops focus, so it is put back
   // while the page's own focus and blur handlers are kept from seeing the round trip.
   function moveKeepingFocus(stack, element, before) {
+    scrollGuards.get(element)?.();
     if (stack.moveBefore) {
       try { stack.moveBefore(element, before); return; } catch {}
     }
@@ -127,8 +153,7 @@ function createWebDomImports({ getMemory, resolveCallback, reserveInput, onTermi
           focused.scrollTop = kept.top;
         };
         scroll();
-        // WebKit reveals the selection a frame later; undo that too.
-        requestAnimationFrame(() => requestAnimationFrame(scroll));
+        keepScroll(element, focused, kept, scroll);
       }
     } finally {
       for (const type of events) window.removeEventListener(type, quiet, true);

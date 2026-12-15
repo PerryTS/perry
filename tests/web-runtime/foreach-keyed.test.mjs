@@ -69,7 +69,22 @@ describe("keyed foreach", () => {
             assert.equal(renders(page).length, initial + 1);
         });
 
-        for (const [name, init] of [["moveBefore", undefined], ["reinsert", () => { delete Element.prototype.moveBefore; }]]) test(`a row the reconcile moves keeps focus, value, selection and scroll (${name})`, async t => {
+        // WebKit reveals a reinserted input's selection after the move; the last variant makes that reveal
+// land 150 ms late, past any frame count.
+const lateReveal = () => {
+    delete Element.prototype.moveBefore;
+    const insertBefore = Node.prototype.insertBefore;
+    Node.prototype.insertBefore = function (...args) {
+        const moved = args[0].contains(document.activeElement);
+        const result = insertBefore.apply(this, args);
+        if (moved) setTimeout(() => {
+            const input = document.activeElement;
+            if (input?.tagName === "INPUT") input.scrollLeft = 976;
+        }, 150);
+        return result;
+    };
+};
+for (const [name, init] of [["moveBefore", undefined], ["reinsert", () => { delete Element.prototype.moveBefore; }], ["reinsert, late reveal", lateReveal]]) test(`a row the reconcile moves keeps focus, value, selection and scroll (${name})`, async t => {
             const { page } = await open(t, dir, { init });
             await until(items(page), ["item 0:a", "item 1:b", "item 2:c"]);
             await click(page, "append");
@@ -102,7 +117,8 @@ describe("keyed foreach", () => {
             const before = await state();
             await click(page, "last first");
             await until(items(page), ["item 0:n5", "item 1:a", "item 2:b", "item 3:c"]);
-            await until(state, { ...before, row: "item 0:n5" });
+            await new Promise(done => setTimeout(done, 400));
+            assert.deepEqual(await state(), { ...before, row: "item 0:n5" });
             assert.deepEqual(await page.evaluate(() => globalThis.__events), [], "the input's own handlers saw no focus change");
         });
 
