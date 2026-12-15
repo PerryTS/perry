@@ -1696,6 +1696,28 @@ pub(crate) fn word_is_class_family_layout(word: u32, class_id: u32) -> bool {
     !desc.is_null() && family_for_word(word) == Some(desc)
 }
 
+/// Is `word` a fill-last sibling of class `class_id`'s own family layout? An
+/// out-of-order optional fill steps a family object to the family's key list
+/// with the filled key last, every key at its slot (`shapes::fill_last`), and
+/// later out-of-order fills step it on the same way. The sibling names no
+/// family descriptor (its positions are not the descriptor's), so the object
+/// is told by the edges: `word` is reached from the family's own word by
+/// fill-last steps.
+pub(crate) fn word_is_class_family_sibling(word: u32, class_id: u32) -> bool {
+    let Some(declaration) = super::class_registry::declarations::class_declaration(class_id) else {
+        return false;
+    };
+    let desc = declaration.instance_layout;
+    if desc.is_null() {
+        return false;
+    }
+    let Some(own) = registered_layout_id(unsafe { load_layout_id(desc) }) else {
+        return false;
+    };
+    let word = layout_id_of_word(word);
+    own != word && super::shapes::fill_last_reaches(LayoutWord(own), LayoutWord(word))
+}
+
 /// Is `d` a layout of class family `class_id` or of a family descending
 /// from it (its runtime parents, through their families)?
 pub(crate) fn family_descends(d: &PerryLayoutDesc, class_id: u32) -> bool {
