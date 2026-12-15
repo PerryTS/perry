@@ -659,6 +659,7 @@ pub extern "C" fn js_shape_run_static_seed() {
     // observed; no closure exists before the seeds are in.
     crate::state::state().shapes.key_function_families();
     run_startup_walk(program, walk_skipped);
+    crate::object::layout_probe::report_row_colours_verified();
 }
 
 /// R-STATIC-BAND S4.1 (R-BAND-COMPLETE): the startup walk has nothing left

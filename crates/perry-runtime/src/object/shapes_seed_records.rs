@@ -133,20 +133,19 @@ pub(crate) unsafe fn birth_seed_records(
         #[cfg(debug_assertions)]
         debug_assert_row_keys_are_image_strings(seed.list, n);
         let node = keys.node();
-        // A row bit stays only for a key of the list that is the bit's agent
-        // atom at its colour slot, the per-key rule the mint applies: the
-        // driver's row names the program's colouring, and a key whose
-        // coloured atom lost the link (a runtime-named spelling) or whose bit
-        // another image's colouring holds is no colour of this record.
-        let held =
-            crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
-        let unmasked = sabotaged(SeedRecordSabotage::UnmaskedColours);
-        let mask = |m: [u64; 2]| {
-            if unmasked {
-                m
-            } else {
-                [m[0] & held[0], m[1] & held[1]]
-            }
+        // R-ROW-COLOUR-FINAL: the row's masks are the driver's for the
+        // colouring it decided (birth takes them as they are); without it a
+        // bit stays only for a key of the list that is the bit's agent atom at
+        // its colour slot, the per-key rule the mint applies.
+        let [colour, store] = if sabotaged(SeedRecordSabotage::UnmaskedColours) {
+            [entry.colour_mask, entry.colour_store_mask]
+        } else {
+            crate::object::layout_probe::born_row_colours(
+                seed.list as *const ArrayHeader,
+                n,
+                false,
+                [entry.colour_mask, entry.colour_store_mask],
+            )
         };
         let record = templates[usize::from(n <= seed.live)].with_plain_row(
             seed.list as u64,
@@ -156,8 +155,8 @@ pub(crate) unsafe fn birth_seed_records(
             node,
             id,
             word,
-            mask(entry.colour_mask),
-            mask(entry.colour_store_mask),
+            colour,
+            store,
         );
         #[cfg(debug_assertions)]
         debug_assert_eq!(
@@ -170,11 +169,12 @@ pub(crate) unsafe fn birth_seed_records(
                 node,
                 id,
                 word,
-                mask(entry.colour_mask),
-                mask(entry.colour_store_mask),
+                colour,
+                store,
             ),
             "the plain row differs from the derived one"
         );
+        crate::object::layout_probe::verify_row_colours(&record);
         if table.slab_mut().birth_static(id, word, record).is_err() {
             if adopted {
                 ck::broken_seed_image("an adopted band's imaged record cannot be born");
@@ -307,7 +307,12 @@ pub(crate) unsafe fn birth_unbanded_row(
     } else {
         shapes_store::ListFacts::PLAIN
     };
-    let held = crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
+    let [colour, store] = crate::object::layout_probe::born_row_colours(
+        seed.list as *const ArrayHeader,
+        n,
+        false,
+        [entry.colour_mask, entry.colour_store_mask],
+    );
     let mut record = ShapeRecord::plain_seed_template().with_seed_row(
         seed.list as u64,
         n,
@@ -316,15 +321,13 @@ pub(crate) unsafe fn birth_unbanded_row(
         node,
         id,
         word,
-        [entry.colour_mask[0] & held[0], entry.colour_mask[1] & held[1]],
-        [
-            entry.colour_store_mask[0] & held[0],
-            entry.colour_store_mask[1] & held[1],
-        ],
+        colour,
+        store,
     );
     if index_keys {
         record.refresh_key_list_facts(&facts);
     }
+    crate::object::layout_probe::verify_row_colours(&record);
     let table = &crate::state::state().shapes;
     if table.slab_mut().birth_static(id, word, record).is_err() {
         return false;
@@ -454,28 +457,21 @@ unsafe fn birth_constfn_rows(
         #[cfg(debug_assertions)]
         debug_assert_row_keys_are_image_strings(seed.list, n);
         let node = keys.node();
-        // As a plain row: a bit stays only for a key the list holds as the
-        // bit's agent atom at its colour slot.
-        let held =
-            crate::object::layout_probe::agent_row_colours(seed.list as *const ArrayHeader, n);
-        let mask = |m: [u64; 2]| [m[0] & held[0], m[1] & held[1]];
+        // As a plain row (R-ROW-COLOUR-FINAL).
+        let [colour, store] = crate::object::layout_probe::born_row_colours(
+            seed.list as *const ArrayHeader,
+            n,
+            false,
+            [entry.colour_mask, entry.colour_store_mask],
+        );
         let record = templates[usize::from(n <= live)]
-            .with_plain_row(
-                list,
-                n,
-                live,
-                seed.rep,
-                node,
-                id,
-                word,
-                mask(entry.colour_mask),
-                mask(entry.colour_store_mask),
-            )
+            .with_plain_row(list, n, live, seed.rep, node, id, word, colour, store)
             .with_special_facts(seed.rep, &infos, &[]);
         #[cfg(debug_assertions)]
         if let Some(what) = constfn_record_differs(&record, &infos) {
             panic!("the ConstFn row differs from the derived one: {what}");
         }
+        crate::object::layout_probe::verify_row_colours(&record);
         let facts = record.facts_key_with_keys(list);
         if table.slab_mut().birth_static(id, word, record).is_err() {
             record.release_extras();
