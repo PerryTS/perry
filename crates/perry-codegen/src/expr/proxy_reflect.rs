@@ -1164,16 +1164,10 @@ fn lower_unguarded(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // evaluation cannot rebind it. Otherwise the outlined rooted
             // group below snapshots the source reference before either runs.
             //
-            // #7201: the KEY is not covered by that argument. A moved key misses the three
-            // way-compares by stale bits, but the miss falls through to `put.dynic.slow`, which
-            // hands the SAME register to `js_put_value_set_dyn_ic`, which DEREFERENCES it as a
-            // `StringHeader*`. A key literal's `__perry_init_strings_*` handle is a registered root
-            // that evacuation REWRITES, so in `this.viaBlock = churn()` (a `static { … }` block) the
-            // register loaded above `churn()` names from-space and the slow path reads a relocated
-            // string header.
-            //
-            // An identity-compare-only use is not the only use. Re-derive the
-            // key below the value, exactly as every other store operand does.
+            // #7201: the KEY is not covered by that argument. The store
+            // (`js_put_value_set_dynamic`) dereferences a string key, and evaluating the value can
+            // move it: a register loaded above the value would name from-space. Re-derive the key
+            // below the value, exactly as every other store operand does.
             let stable_base = match target.as_ref() {
                 Expr::This => true,
                 Expr::LocalGet(id) => {

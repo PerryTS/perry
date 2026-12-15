@@ -184,14 +184,14 @@ fn prologue_rhs_cannot_observe_this(
 /// `constructor(v, w) { this.v = v; this.w = w }` — opens with a run of plain
 /// `this.f = <param>` statements. For those fields the `undefined` write is a
 /// dead store: it is overwritten before any code that could read `this.f`
-/// runs. Each elided write is a guarded field-store sequence (a set-guard FFI call, a
-/// string addref, and a layout note) storing a compile-time constant that the very next
-/// statements overwrite. (On the `js_object_alloc_class_inline_keys`
+/// runs. The set feeds the at-allocation layout (`typed_shape_init.rs`) and the keys
+/// defined at birth (`new_alloc.rs`); the field definitions themselves are still emitted,
+/// since declaration order can differ from assignment order. (On the `js_object_alloc_class_inline_keys`
 /// allocation path the slots are ALREADY `undefined`-prefilled (#4717), making
-/// the write doubly dead — but this elision does not rely on that: the
+/// the write doubly dead — but this set does not rely on that: the
 /// prologue overwrite guarantee is allocator-independent.)
 ///
-/// Returns the empty set — i.e. elides nothing — unless every condition holds:
+/// Returns the empty set unless every condition holds:
 ///
 /// - **The class extends nothing** (`extends`/`extends_name`/`native_extends`/
 ///   `extends_expr` all `None`). A base class is still fine to *be* extended:

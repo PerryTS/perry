@@ -21,7 +21,8 @@
 //! fix adds, which `root_reload` never emits.)
 //!
 //! The negative controls hold the other side: a value that cannot collect
-//! leaves no window, so the lowering emits no temp slot at all.
+//! leaves no window. The typed string arm then emits no temp slot at all; the generic arm
+//! keeps exactly one, for the own-override guard.
 //!
 //! Sabotage: reverting `bigint_set.rs`'s two arms to the eager
 //! `unbox_to_i64(lower_expr(set))` fails the positive tests with "is never
@@ -128,9 +129,8 @@ fn a_set_delete_receiver_is_rooted_across_an_allocating_value() {
 }
 
 /// The control on the other side: a value that cannot collect leaves no
-/// window, so the receiver must not pay a temp slot. Without this half, a lowering that
-/// roots every receiver unconditionally would pass the tests above and pay for it on
-/// every `has`.
+/// window, so the value adds no temp slot to the one the own-override guard needs. Without
+/// this half, a lowering that roots every receiver once more would pass the tests above.
 #[test]
 fn a_set_has_with_a_non_allocating_value_pays_no_temp_slot() {
     under_both_lowerings(|lowering| {

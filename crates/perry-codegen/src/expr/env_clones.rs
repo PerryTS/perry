@@ -138,7 +138,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // symbol lives at `crates/perry-ext-net/src/lib.rs::js_net_create_server`
         // (perry-runtime/src/net.rs is gated off; net.Socket uses perry-stdlib/perry-ext-net's
         // event-driven model, and createServer lives on the same side). It's declared in
-        // `runtime_decls/stdlib_ffi/language_core.rs` as `(I64, I64) -> DOUBLE`. The first slot is the options
+        // `runtime_decls/stdlib_ffi/language_core.rs` as `(I64, I64) -> I64`, a raw handle boxed below. The first slot is the options
         // object pointer (or `0` for omitted — the runtime tolerates a null
         // options ptr); the second slot is the connection-listener
         // closure pointer (or `0` for omitted, same tolerance). Closures

@@ -1267,12 +1267,10 @@ pub(crate) fn lower_class_evaluation_object(ctx: &mut FnCtx<'_>, expr: &Expr) ->
                 // array holds the only reference to everything pushed so far
                 // while the next element is lowered, which is #6951's shape exactly.
                 //
-                // The window is EMPTY on the HIR as built, and the flag says so rather than the
-                // code assuming it: `captured_args` is built at exactly one site
-                // (`lower/lower_expr/arm_class.rs`) as `ids.iter().map(|id| Expr::LocalGet(*id))`, and
-                // `expr_may_trigger_gc` answers `false` for every `LocalGet`. So `protect_caps` is
-                // false and `advance` threads the bare register. A non-inert expression that reaches
-                // this list is rooted by construction instead of silently entering the window.
+                // `captured_args` is built at one site (`lower/lower_expr/arm_class.rs`) as
+                // `LocalGet`s, which collect only for a deferred `arguments` binding. The operand
+                // predicate decides: without a collecting operand `advance` threads the bare
+                // register, with one the accumulator is rooted.
                 let protect_caps = any_operand_may_collect(ctx, captured_args.iter());
                 // #6523: these capture loads are Perry-internal materialization
                 // at the class's DEFINITION site, same as the

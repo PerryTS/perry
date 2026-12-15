@@ -1507,12 +1507,9 @@ pub(crate) struct FnCtx<'a> {
     /// Whether this context permits codegen to ACT on a `Ptr<Shape>` receiver
     /// proof ([`FnCtx::ptr_shape_receiver_fact`]).
     ///
-    /// Independent of `repsel_context_allows_canonical_i32` (#7109): lifting the module-init gate
-    /// for canonical i32/Str must not turn guard-free `Ptr<Shape>` field access on in entry
-    /// bodies too — a different representation, with a live rooting bug of its own (#6991: a
-    /// compiled receiver goes stale across the `globalThis`-population collection, which is
-    /// exactly what runs around module init). It is `false` in entry bodies, and elsewhere the
-    /// "sync body AND `PERRY_CANONICAL_I32_LOCALS` on" condition.
+    /// Independent of `repsel_context_allows_canonical_i32`: its own gate
+    /// (`collectors::ptr_shape_locals_enabled`), which alone decides in an entry body; an
+    /// ordinary body must also pass the structural rule (`RepselContextFlags::derive`).
     pub repsel_context_allows_ptr_shape: bool,
 
     /// Why this context forbids codegen from acting on a `Ptr<Shape>` receiver

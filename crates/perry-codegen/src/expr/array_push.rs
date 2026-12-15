@@ -1159,15 +1159,16 @@ fn lower_inner(ctx: &mut FnCtx<'_>, expr: &Expr, value_discarded: bool) -> Resul
                 // otherwise pick up the lower 32 bits of the
                 // forwarding pointer (garbage).
                 //
-                // #7574: the same load also has to prove the receiver IS an array: `Expr::ArrayPush` is
+                // #7574: the same load also has to prove the payload IS an array: `Expr::ArrayPush` is
                 // folded from the receiver's DECLARED type, a hint, never a layout fact (CLAUDE.md,
                 // *Known Limitations*). `const a: number[] = new MyArr()` is a `class X extends Array`
                 // instance, a plain `ObjectHeader` whose `length` word reads `class_id`; an inline store
                 // there lands over `ObjectHeader.keys_array`, a live GC child edge.
                 //
-                // Route any non-`GC_TYPE_ARRAY` receiver to `js_array_push_f64`
-                // — the same slow arm forwarding already uses — which resolves
-                // an array-like object receiver onto the spec-generic engine.
+                // A `GC_TYPE_OBJECT` receiver may still append inline, through the checked Array
+                // in its `ObjectMeta.elements`. Any other non-`GC_TYPE_ARRAY` receiver goes to
+                // `js_array_push_f64`, the slow arm forwarding already uses, which resolves an
+                // array-like object receiver onto the spec-generic engine.
                 let gc_type_addr = blk.sub(I64, &arr_handle, "8");
                 let gc_type_ptr = blk.inttoptr(I64, &gc_type_addr);
                 let gc_type = blk.load(I8, &gc_type_ptr);

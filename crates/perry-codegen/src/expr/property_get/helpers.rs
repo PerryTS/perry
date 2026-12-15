@@ -78,8 +78,9 @@ pub(crate) fn lower_class_method_bind(
 ) -> Result<String> {
     let recv_box = lower_expr(ctx, object)?;
     let key_idx = ctx.strings.intern(method_name);
-    // `this.m` is an ordinary [[Get]]: it answers the class's one canonical
-    // method value, exactly like `obj.m` below, with no receiver captured. The
+    // On a user class `this.m` is an ordinary [[Get]]: it answers the class's one canonical
+    // method value, exactly like `obj.m` below, with no receiver captured (a native method
+    // such as `Agent.destroy` answers a receiver-bound closure instead). The
     // constructor self-rebind `this.m = this.m.bind(this)` needs only that the value not be
     // re-resolved BY NAME when called, which the canonical value already guarantees.
     let dispatch_global = ctx.strings.static_dispatch_global(key_idx);

@@ -366,11 +366,11 @@ fn lower_new_impl_inner<'a>(
             // `new Function(p1, …, body)` with a RUNTIME-constructed body (the
             // const-foldable / static-literal case was handled in HIR lowering;
             // only dynamic bodies reach here). Perry is AOT-compiled and can't
-            // compile an arbitrary runtime string, so the fallback is a non-callable placeholder
-            // object. Route it through a runtime helper that recognizes the small set of well-known codegen-library
-            // templates (currently `depd`'s deprecation-wrapper, used eagerly by
-            // `send` → Next.js) and returns a working native function; anything
-            // else still gets the placeholder. NO general JS interpreter.
+            // compile an arbitrary runtime string, so route it through a runtime helper that recognizes the small
+            // set of well-known codegen-library templates (currently `depd`'s
+            // deprecation-wrapper, used eagerly by `send` → Next.js) and returns a working
+            // native function. Anything else goes to the linked evaluator
+            // (`dyn_eval_hooks`), or throws a `TypeError` when the program has none.
             if class_name == "Function" {
                 // #6986: same shape as the imported-constructor branch above —
                 // argument `i` was live in a bare SSA register across every

@@ -159,7 +159,8 @@ pub struct LlFunction {
     pub alloc_hot: bool,
     /// Invoke-EH (#7302): this function contains landing pads, so its
     /// `define` line must carry `personality ptr @perry_eh_personality`. Set
-    /// by the try/async-boundary dispatch. Always Perry's own personality (#7354).
+    /// by the try/async-boundary dispatch. Perry's own personality on native
+    /// targets (#7354), `__gxx_wasm_personality_v0` on wasm32.
     pub personality: Option<&'static str>,
     /// The module publishes a named `JsFunctionInfo` for this body (its
     /// function-metadata owner lists it): on x86_64 Linux it is placed in the

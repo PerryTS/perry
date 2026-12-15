@@ -40,8 +40,9 @@ pub(crate) const PACKED_SPILL_FLIP: i64 = 0xC000_0000;
 ///
 /// Every consumer of the key — `js_object_get_field_ic_miss`, the two
 /// `js_object_get_field_by_name_f64` arms, the class-ref helper — sits on a
-/// COLD edge of the dispatch diamond, so the load is emitted per consumer: the hit path
-/// of a generic property read never pays for a global it does not use.
+/// COLD edge of the inline dispatch diamond, so the load is emitted per consumer: the
+/// inline hit path never pays for a global it does not use. The exceptions load it up
+/// front: the typed-feedback observe call and the outlined site.
 ///
 /// The pool entry is a *mutable* global — GC evacuation rewrites it — so
 /// re-reading it at each consumer is not merely cheap, it is the correct
