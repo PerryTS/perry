@@ -2114,7 +2114,9 @@ pub(crate) fn prune_dead_canonical_keys(is_dead_owner: &dyn Fn(usize) -> bool) {
 
 /// An address is only a keys array while the cell at it still IS an array:
 /// the arena recycles addresses, and a recycled tenant answers "alive" to
-/// `is_dead_owner`. Twin of `shape_keys_address_is_recycled`.
+/// `is_dead_owner`. Twin of `shape_keys_address_is_recycled`. An address the
+/// host's post-trace query does not attribute (an image cell, any cell outside
+/// the host heap) is not recycled: the refusal proves nothing.
 fn canonical_address_is_recycled(addr: usize) -> bool {
     // An image list (a seed's cell, the program's empty list) is immortal
     // data: never recycled. Asked first, by range: under a host collection
@@ -2127,15 +2129,20 @@ fn canonical_address_is_recycled(addr: usize) -> bool {
     if image_answer && crate::gc::image_cells::is_image_cell(addr) {
         return false;
     }
+    use crate::value::addr_class::TrackedProbe;
     // SAFETY: a read-only tracked-header probe, which tolerates an address
     // that is no longer a tracked cell.
     unsafe {
-        match crate::value::addr_class::try_read_tracked_gc_header(addr) {
-            Some(gc) => {
+        match crate::value::addr_class::probe_tracked_gc_header(addr) {
+            TrackedProbe::Live(gc) => {
                 let ty = (*gc.as_ptr()).obj_type;
                 crate::gc_type_is_not_array!(ty) && ty != crate::gc::GC_TYPE_LAZY_ARRAY
             }
-            None => true,
+            TrackedProbe::Dead => true,
+            TrackedProbe::Unknown => {
+                crate::value::addr_class::debug_assert_unknown_is_immortal(addr);
+                false
+            }
         }
     }
 }
