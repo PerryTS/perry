@@ -204,6 +204,7 @@
     "crates/perry-ui-ios/src/widgets/combobox.rs": 3,
     "crates/perry-ui-ios/src/widgets/date_picker.rs": 1,
     "crates/perry-ui-ios/src/widgets/image_gallery.rs": 2,
+    "crates/perry-ui-ios/src/widgets/lazyvstack.rs": 1,
     "crates/perry-ui-ios/src/widgets/mod.rs": 3,
     "crates/perry-ui-ios/src/widgets/navstack.rs": 1,
     "crates/perry-ui-ios/src/widgets/picker.rs": 3,

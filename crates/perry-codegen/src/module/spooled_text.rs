@@ -31,13 +31,7 @@ impl LlModule {
                 pre.push('\n');
             }
             pre.push('\n');
-            let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
-            for (name, decl) in &self.declarations {
-                if !defined.contains(name.as_str()) {
-                    pre.push_str(decl);
-                    pre.push('\n');
-                }
-            }
+            let declares_at = pre.len();
             let leaf = if crate::codegen::helpers::native_stack_roots_enabled() {
                 push_statepoint_declarations(&mut pre);
                 crate::gc_call_effects::transitive_leaf_functions(&self.gc_effects(), &funcs)
@@ -46,13 +40,18 @@ impl LlModule {
             };
             pre.push('\n');
             let mut slices = Vec::with_capacity(funcs.len());
-            for function in funcs {
+            let mut referenced = HashSet::new();
+            collect_symbol_refs(&pre, &mut referenced);
+            for function in &funcs {
                 let mut text = function.to_ir_with_gc_leaf_callees(&leaf);
                 text.push('\n');
+                collect_symbol_refs(&text, &mut referenced);
                 slices.push(spool.append(text.as_bytes())?);
             }
             let mut post = String::new();
             self.push_metadata(&mut post);
+            collect_symbol_refs(&post, &mut referenced);
+            pre.insert_str(declares_at, &self.referenced_declares(&referenced, &funcs));
             let unit = spool.append_joined(&pre, &slices, &post)?;
             spool.check()?;
             return Ok(vec![unit]);

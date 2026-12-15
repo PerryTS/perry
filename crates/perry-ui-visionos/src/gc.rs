@@ -26,6 +26,7 @@ fn scan_roots(visitor: &mut GcRootVisitor<'_>) {
     crate::widgets::calendar::scan_calendar_gc_roots(visitor);
     crate::widgets::combobox::scan_combobox_gc_roots(visitor);
     crate::widgets::date_picker::scan_date_picker_gc_roots(visitor);
+    crate::widgets::lazyvstack::scan_lazyvstack_gc_roots(visitor);
     crate::widgets::scan_widgets_gc_roots(visitor);
     crate::widgets::rich_text::scan_rich_text_gc_roots(visitor);
     crate::widgets::scrollview::scan_scrollview_gc_roots(visitor);

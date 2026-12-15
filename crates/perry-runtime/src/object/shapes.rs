@@ -1275,21 +1275,17 @@ impl ShapeTableInner {
         self.by_facts.entry_or_default(facts).push_front_fresh(id);
     }
 
-    /// Drop `id` from the accelerator bucket `facts`, removing it if emptied.
+    /// Drop `id` from the accelerator bucket `facts`, and the bucket with it
+    /// if emptied: the entry dies with its record, in the step that retires
+    /// or rekeys the record (`FactsIndex::remove_id`, one lookup for both).
+    ///
+    /// ORDERED, and it must stay ordered: `facts_push_front` is how an
+    /// installed process-global id becomes the canonical answer ahead of an
+    /// equivalent local one, and this list is read first-wins. Measured at
+    /// max length 1 on cc, so the order costs nothing to keep.
     #[inline]
     fn facts_remove(&mut self, facts: u64, id: LayoutWord) -> bool {
-        let Some(ids) = self.by_facts.get_mut(&facts) else {
-            return false;
-        };
-        // ORDERED, and it must stay ordered: `facts_push_front` is how an
-        // installed process-global id becomes the canonical answer ahead of an
-        // equivalent local one, and this list is read first-wins. Measured at
-        // max length 1 on cc, so the order costs nothing to keep.
-        let removed = ids.remove_ordered(id);
-        if ids.is_empty() {
-            self.by_facts.remove(&facts);
-        }
-        removed
+        self.by_facts.remove_id(facts, id)
     }
 }
 
@@ -5972,7 +5968,11 @@ fn remove_descriptor_indexed_under(inner: &mut ShapeTableInner, id: LayoutWord, 
     // The census is keyed by the minted identity, not the layout word.
     crate::object::shape_mint_census::note_retire(record.shape_id);
     if record.has(RECORD_FLAG_FACTS_INDEXED) {
-        inner.facts_remove(record.facts_key_with_keys(indexed), id);
+        let _removed = inner.facts_remove(record.facts_key_with_keys(indexed), id);
+        #[cfg(test)]
+        if !_removed {
+            RELOADLEAK_FACTS_MISSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     inner.family_remove(record.keys_node(), indexed, id);
     // Unlike the two rekey paths, retirement does not transfer this record.
@@ -8061,4 +8061,84 @@ pub(crate) fn snap_image_counter_cells() -> Vec<(String, usize, usize)> {
 #[cfg(test)]
 pub(crate) fn snap_image_test_waste_id(proto_id: u64) -> u32 {
     alloc_shape_id(proto_id).map_or(0, |i| i.0)
+}
+
+/// RELOADLEAK1 fixture (test only): every live record as
+/// (id, flags, proto_id, proto_cell, keys, key count, static row).
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn reloadleak_records() -> Vec<(u32, u8, u64, u64, u64, u32, bool)> {
+    let mut out = Vec::new();
+    let slab = crate::state::state().shapes.slab();
+    slab.for_each_handle(|id, record| {
+        let r = unsafe { &*record };
+        out.push((
+            id.0,
+            r.flags(),
+            r.proto_id,
+            r.proto_cell,
+            r.keys,
+            r.logical_key_count as u32,
+            slab.row_is_static(id),
+        ));
+    });
+    out
+}
+
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) const RELOADLEAK_FLAGS: [(u8, &str); 4] = [
+    (RECORD_FLAG_EXTERNAL_CARRIER, "ext"),
+    (shapes_store::RECORD_FLAG_CACHE_CARRIER, "cache"),
+    (RECORD_FLAG_OLD_CARRIER, "old"),
+    (RECORD_FLAG_CARRIED_SEEN, "seen"),
+];
+
+/// RELOADLEAK2 fixture (test only): `[buckets counted, ids, ids with no
+/// record, ids whose record is not indexed under this bucket, ids minted,
+/// occupied rows]`.
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn reloadleak_facts_audit() -> [usize; 6] {
+    let table = &crate::state::state().shapes;
+    let inner = table.inner.borrow();
+    let slab = table.slab();
+    let (mut ids, mut dead, mut mismatch) = (0usize, 0usize, 0usize);
+    for (key, list) in inner.by_facts.iter() {
+        for &id in list.as_slice() {
+            ids += 1;
+            match slab.get_handle(id) {
+                None => dead += 1,
+                Some(r) => {
+                    if !r.has(RECORD_FLAG_FACTS_INDEXED) || r.facts_key_with_keys(r.keys) != key {
+                        mismatch += 1;
+                        eprintln!(
+                            "RELOADLEAK-MISMATCH id={:#x} indexed={} keys={:#x} node={} n={} kind={} proto_id={:#x}",
+                            id.0,
+                            r.has(RECORD_FLAG_FACTS_INDEXED),
+                            r.keys,
+                            r.keys_node(),
+                            r.logical_key_count,
+                            r.object_kind().code(),
+                            r.proto_id
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let minted = SHAPE_ID_NEXT
+        .iter()
+        .map(|n| n.load(std::sync::atomic::Ordering::Relaxed) - STATIC_SHAPE_ID_END)
+        .sum::<u32>() as usize;
+    [inner.by_facts.len(), ids, dead, mismatch, minted, inner.by_facts.iter().count()]
+}
+
+/// RELOADLEAK2 fixture: retirements whose facts entry was not found.
+#[cfg(test)]
+pub(crate) static RELOADLEAK_FACTS_MISSES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// RELOADLEAK2 sabotage arm (test only): emptied by_facts rows stay in place
+/// on this thread (the two-lookup removal).
+#[cfg(all(test, feature = "native-host-objects"))]
+pub(crate) fn reloadleak_skip_facts_row_delete() {
+    shapes_facts_index::FACTS_ROW_DELETE_SKIPPED.with(|c| c.set(true));
 }

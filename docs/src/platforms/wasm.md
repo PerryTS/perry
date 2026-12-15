@@ -249,11 +249,16 @@ the host starts itself.
 | object or array made by the program | a copy, as `JSON.parse(JSON.stringify(value))` | |
 | any other JavaScript object or function | | an opaque handle; passing it back gives the page the same object |
 
-Unlike `--target web-legacy`, the page cannot change the program's objects, the program cannot
-read a handle's properties, a function of the program arrives as `null`, and a
-`bigint` throws a `TypeError`. A `: void` function returns `undefined`. Names starting
-with `js_` or `perry_` and `perry.nativeLibrary` symbols are linked, not imported, and only
-calls in the declaring module reach the page.
+A handle's properties cannot be read, but the page answers for it where the program converts
+it. `String(handle)`, a template and `+` give the page's `String(value)`. `JSON.stringify`
+gives the page's JSON, also for a handle nested in an object of the program. `await` (and
+`Promise.resolve` or `Promise.all`) of a page promise waits for it while the program's timers
+keep running; a rejection arrives as the error a call would throw.
+
+Unlike `--target web-legacy`, the page cannot change the program's objects, a function of
+the program arrives as `null`, and a `bigint` throws a `TypeError`. A `: void` function
+returns `undefined`. Names starting with `js_` or `perry_` and `perry.nativeLibrary` symbols
+are linked, not imported, and only calls in the declaring module reach the page.
 
 ## Module-Level Constants
 

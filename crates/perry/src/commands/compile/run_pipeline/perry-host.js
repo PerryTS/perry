@@ -53,7 +53,7 @@ async function drainHostTurns(guest, answers) {
 
 // `declare function` imports. Each word is a NaN-boxed value; strings, arrays and
 // objects cross as copies, and a host object stays here behind a handle.
-function createFfiImports(names, spreadNames, getGuest) {
+function createFfiImports(names, spreadNames, getGuest, answers) {
     const view = new DataView(new ArrayBuffer(8));
     const decoder = new TextDecoder("utf-8", { ignoreBOM: true }), encoder = new TextEncoder();
     const handles = [null], ids = new Map();
@@ -61,18 +61,28 @@ function createFfiImports(names, spreadNames, getGuest) {
     // In the order of the runtime's `ERROR_KIND_*`.
     const errors = [Error, TypeError, RangeError, ReferenceError, SyntaxError];
 
+    // The runtime's `ERROR_KIND_*` of an error and its message; -1 and the value otherwise.
+    function thrown(error) {
+        if (!(error instanceof Error)) return [-1, encode(error)];
+        return [Math.max(0, errors.findLastIndex(type => error instanceof type)), encode(error.message)];
+    }
+
     // Makes what the host threw catchable by the program.
     function raise(error) {
         // The program's own exceptions, its exit and a trap pass through.
         if (error instanceof Exit || error instanceof WebAssembly.Exception
             || error instanceof WebAssembly.RuntimeError) throw error;
-        const isError = error instanceof Error;
-        const kind = isError ? Math.max(0, errors.findLastIndex(type => error instanceof type)) : -1;
-        getGuest().perry_web_ffi_throw(kind, encode(isError ? error.message : error));
+        getGuest().perry_web_ffi_throw(...thrown(error));
     }
 
     function text(word) {
-        const packed = getGuest().perry_web_ffi_text(word);
+        let packed;
+        try {
+            packed = getGuest().perry_web_ffi_text(word);
+        } catch (error) {
+            getGuest().perry_web_ffi_text_failed();
+            throw error;
+        }
         const bytes = new Uint8Array(getGuest().memory.buffer, Number(BigInt.asUintN(32, packed >> 32n)), Number(BigInt.asUintN(32, packed)));
         return decoder.decode(bytes);
     }
@@ -91,6 +101,14 @@ function createFfiImports(names, spreadNames, getGuest) {
         }
     }
 
+    // Leaves the UTF-8 of `text` in guest memory and returns its length.
+    function lend(text) {
+        const bytes = encoder.encode(text);
+        const at = getGuest().perry_web_ffi_reserve(bytes.length) >>> 0;
+        new Uint8Array(getGuest().memory.buffer, at, bytes.length).set(bytes);
+        return bytes.length;
+    }
+
     function encode(value) {
         switch (typeof value) {
             case "number":
@@ -99,12 +117,9 @@ function createFfiImports(names, spreadNames, getGuest) {
                 return view.getBigUint64(0);
             case "undefined": return 0x7FFC000000000001n;
             case "boolean": return value ? 0x7FFC000000000004n : 0x7FFC000000000003n;
-            case "string": {
-                const bytes = encoder.encode(value);
-                const at = getGuest().perry_web_ffi_reserve(bytes.length) >>> 0;
-                new Uint8Array(getGuest().memory.buffer, at, bytes.length).set(bytes);
+            case "string":
+                lend(value);
                 return getGuest().perry_web_ffi_string();
-            }
             case "bigint": throw new TypeError("web-runtime: a declare function cannot return a bigint");
         }
         if (value === null) return 0x7FFC000000000002n;
@@ -112,22 +127,59 @@ function createFfiImports(names, spreadNames, getGuest) {
         return 0x7FFB000000000000n | BigInt(ids.get(value));
     }
 
-    // As a native link needs the symbol, a call needs the function: there is no stub.
-    function invoke(name, words) {
+    const raising = call => (...args) => {
         try {
-            const call = globalThis.__ffiImports?.[name];
-            if (typeof call !== "function") throw new TypeError("web-runtime: __ffiImports." + name + " is not a function");
-            return encode(call(...words.map(decode)));
+            return call(...args);
         } catch (error) {
             raise(error);
         }
-    }
+    };
+
+    // As a native link needs the symbol, a call needs the function: there is no stub.
+    const invoke = raising((name, words) => {
+        const call = globalThis.__ffiImports?.[name];
+        if (typeof call !== "function") throw new TypeError("web-runtime: __ffiImports." + name + " is not a function");
+        return encode(call(...words.map(decode)));
+    });
+
+    // What the runtime asks about a handle (`web_ffi.rs`).
+    const ffi_page = {
+        perry_page_string: raising(word => encode(String(decode(word)))),
+        // The length of the JSON lent to the guest, or -1 when the value has none.
+        perry_page_json: raising((word, indent, length) => {
+            const space = decoder.decode(new Uint8Array(getGuest().memory.buffer, indent >>> 0, length));
+            const json = JSON.stringify(decode(word), null, space);
+            return json === undefined ? -1 : lend(json);
+        }),
+        perry_page_await: raising((word, id) => {
+            const value = decode(word);
+            if (typeof value.then !== "function") return 0;
+            answers.adopt(Promise.resolve(value), id);
+            return 1;
+        }),
+        // Writes `{ id: u32, kind: i32, value: u64 }`, kind -2 for a fulfilled promise.
+        perry_page_settled(out) {
+            const next = answers.settled();
+            if (!next) return 0;
+            let outcome;
+            try {
+                outcome = next.rejected ? thrown(next.value) : [-2, encode(next.value)];
+            } catch (error) {
+                outcome = thrown(error);
+            }
+            const memory = new DataView(getGuest().memory.buffer, out >>> 0, 16);
+            memory.setUint32(0, next.id, true);
+            memory.setInt32(4, outcome[0], true);
+            memory.setBigUint64(8, outcome[1], true);
+            return 1;
+        },
+    };
 
     // A spread call passes one array of the program's holding the arguments.
     const elements = array => Array.from({ length: getGuest().perry_web_ffi_count(array) >>> 0 },
         (_, index) => getGuest().perry_web_ffi_element(array, index));
     const imports = (list, words) => Object.fromEntries(list.map(name => [name, (...args) => invoke(name, words(args))]));
-    return { ffi: imports(names, args => args), ffi_spread: imports(spreadNames, ([array]) => elements(array)) };
+    return { ffi: imports(names, args => args), ffi_spread: imports(spreadNames, ([array]) => elements(array)), ffi_page };
 }
 
 async function run() {
@@ -287,14 +339,16 @@ async function run() {
             (imp.module === "ffi" ? declared : spread).push(imp.name);
             continue;
         }
+        if (imp.module === "ffi_page") continue;
         if (imp.module !== "wasi_snapshot_preview1") {
             throw new Error("Unsupported web-runtime import: " + imp.module + "." + imp.name);
         }
         if (!Object.hasOwn(wasi, imp.name)) wasi[imp.name] = () => NOSYS;
     }
     try {
-        const ffi = createFfiImports(declared, spread, () => instance.exports);
+        const ffi = createFfiImports(declared, spread, () => instance.exports, answers);
         instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, env: dom?.env, ...ffi });
+        instance.exports.perry_web_ffi_install?.();
         // Preview 1 has no working directory and libc starts at "/".
         // crt1 calls the constructors itself, so wasm-ld wraps no export in
         // them: chdir and malloc run bare, and libc finds preopens on demand.

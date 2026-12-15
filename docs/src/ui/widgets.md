@@ -304,6 +304,8 @@ no-ops.
 Fires once when the user scrolls past `thresholdPx` (or `thresholdItems`
 for `LazyVStack`) from the bottom; re-arms after the user scrolls back
 up past the threshold so a single fetch is queued at a time.
+On iOS, tvOS and visionOS a `LazyVStack` also re-arms when `lazyvstackUpdate`
+adds rows, so a list shorter than the screen keeps loading pages.
 
 ```typescript,no-test
 import { ScrollView, scrollviewSetScrollEndCallback } from "perry/ui";

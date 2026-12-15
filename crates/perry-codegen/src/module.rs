@@ -1338,16 +1338,7 @@ impl LlModule {
             HashSet::new()
         };
 
-        // Skip any `declare` whose name is also `define`d in this module —
-        // LLVM rejects declare+define for the same symbol.
-        let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
-        for (name, decl) in &self.declarations {
-            if defined.contains(name.as_str()) {
-                continue;
-            }
-            ir.push_str(decl);
-            ir.push('\n');
-        }
+        let declares_at = ir.len();
         if crate::codegen::helpers::native_stack_roots_enabled() {
             push_statepoint_declarations(&mut ir);
         }
@@ -1360,7 +1351,27 @@ impl LlModule {
 
         self.push_metadata(&mut ir);
 
+        let mut referenced = HashSet::new();
+        collect_symbol_refs(&ir, &mut referenced);
+        ir.insert_str(declares_at, &self.referenced_declares(&referenced, &funcs));
+
         ir
+    }
+
+    /// The `declare` lines of a module rendered as one unit: the names its text
+    /// refers to, as in [`Self::codegen_unit_parts`]. The whole list (~4,600
+    /// runtime functions) would be parsed by LLVM in every module. A name
+    /// `define`d here is left out, since LLVM rejects declare+define.
+    fn referenced_declares(&self, referenced: &HashSet<String>, funcs: &[&LlFunction]) -> String {
+        let defined: HashSet<&str> = funcs.iter().map(|f| f.name.as_str()).collect();
+        let mut declares = String::new();
+        for (name, decl) in &self.declarations {
+            if !defined.contains(name.as_str()) && referenced.contains(&format!("@{name}")) {
+                declares.push_str(decl);
+                declares.push('\n');
+            }
+        }
+        declares
     }
 
     /// Emit the `!0`/buffer-alias metadata tail. Factored out of [`to_ir`]

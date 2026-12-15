@@ -678,9 +678,9 @@ export function TabBar(onChange: (index: number) => void): Widget;
 export function Window(title: string, width: number, height: number): Window;
 
 /**
- * Virtualized vertical list. `render(index)` is invoked lazily — on macOS,
- * backed by NSTableView, so only rows currently within the visible rect are
- * realized. Use this for lists of hundreds or thousands of items; for small
+ * Virtualized vertical list. `render(index)` is invoked lazily — on macOS
+ * (NSTableView), iOS, tvOS and visionOS (UITableView) only for the rows
+ * within the visible rect. Use this for lists of hundreds or thousands of items; for small
  * lists a plain `VStack` + `ForEach` is simpler.
  *
  * Row height defaults to 44pt (uniform). Override with `lazyvstackSetRowHeight`.
@@ -1392,7 +1392,7 @@ export function scrollViewSetScrollEndCallback(scrollView: Widget, onScrollEnd: 
 /**
  * Issue #553 — pull-to-refresh on LazyVStack (parallel to ScrollView).
  *
- * Real on iOS (UIRefreshControl on the inner UITableView). No-op on
+ * Real on iOS and visionOS (UIRefreshControl on the UITableView). No-op on
  * macOS — AppKit has no native pull-to-refresh idiom; desktop apps
  * should add an explicit "Refresh" button. Stubs on other platforms.
  */

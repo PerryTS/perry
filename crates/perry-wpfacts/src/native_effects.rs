@@ -93,6 +93,19 @@ mod tests {
         assert!(!ctor("Array.prototype.filter"));
     }
 
+    /// `static_realm_entry` and the worker-global ranges search by name.
+    #[test]
+    fn the_realm_is_strictly_sorted_by_name() {
+        for pair in super::realm().windows(2) {
+            assert!(
+                pair[0].name < pair[1].name,
+                "{} before {}",
+                pair[0].name,
+                pair[1].name
+            );
+        }
+    }
+
     #[test]
     fn a_declared_native_reaches_the_solver_with_its_effects() {
         let entry = super::realm()
