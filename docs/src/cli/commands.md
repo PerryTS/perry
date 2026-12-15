@@ -129,6 +129,7 @@ perry run                          # Auto-detect entry file
 perry run ios                      # Run on iOS device/simulator
 perry run visionos                 # Run on Apple Vision Pro simulator/device
 perry run android                  # Run on Android device
+perry run web-runtime              # Serve the web-runtime page and open it
 perry run -- --port 3000           # Forward args to your program
 ```
 
@@ -138,6 +139,8 @@ perry run -- --port 3000           # Forward args to your program
 | `visionos` | Target visionOS (device or simulator) |
 | `macos` | Target macOS (default on macOS host) |
 | `web` | Target web (opens in browser) |
+| `web-runtime` | Experimental web-runtime page, served on `127.0.0.1` ([details](flags.md#perry-run-web-runtime)) |
+| `--no-open` | With `web-runtime`: serve the page without opening a browser |
 | `android` | Target Android device |
 | `--simulator <UDID>` | Specify iOS simulator by UDID |
 | `--device <UDID>` | Specify iOS physical device by UDID |
@@ -169,6 +172,9 @@ perry run ios --remote
 
 # Run web target
 perry run web
+
+# Serve the web-runtime page; Ctrl-C stops it
+perry run web-runtime
 ```
 
 ## dev
@@ -346,6 +352,8 @@ Android-specific flags:
 | `--google-play-key <PATH>` | Google Play service account JSON |
 
 On first use, `publish` auto-registers a free license key.
+
+`perry publish web-runtime` is refused before anything is uploaded: the build hub has no web-runtime target yet. Build the page with `perry compile main.ts --target web-runtime -o dist/` and host the directory.
 
 ## setup
 

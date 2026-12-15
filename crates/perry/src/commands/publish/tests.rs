@@ -649,3 +649,23 @@ fn test_resolve_build_march_precedence_and_unset_default() {
         None
     );
 }
+
+#[test]
+fn publish_refuses_web_runtime_before_consent_or_upload() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        publish: PublishArgs,
+    }
+    let args = Cli::parse_from(["perry", "web-runtime"]).publish;
+    let error = refuse_web_runtime(&args).unwrap_err().to_string();
+    assert!(
+        error.contains("perry compile main.ts --target web-runtime -o dist/"),
+        "{error}"
+    );
+    let error = run(args, OutputFormat::Text, false, 0)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(error, WEB_RUNTIME_UNSUPPORTED);
+}

@@ -103,6 +103,8 @@ pub enum Platform {
     Linux,
     Windows,
     Web,
+    /// The Preview 1 module plus `perry-host.js` page; `perry run` only.
+    WebRuntime,
 }
 
 #[derive(Subcommand, Debug)]

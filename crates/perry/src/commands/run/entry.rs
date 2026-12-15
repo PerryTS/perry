@@ -84,6 +84,7 @@ pub fn resolve_target(
 ) -> Result<(Option<String>, Option<String>)> {
     match platform {
         Some(Platform::Web) => Ok((Some("web".to_string()), None)),
+        Some(Platform::WebRuntime) => Ok((Some("web-runtime".to_string()), None)),
         Some(Platform::Android) => {
             let devices = detect_android_devices()?;
             if devices.is_empty() {
