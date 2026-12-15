@@ -10,10 +10,9 @@
 //! static assertion against the emitted LLVM IR. The per-stem test files
 //! (`class_field_barrier_tests`, `index_set_barrier_tests`,
 //! `write_pic_barrier_tests`, `array_push.rs::parent_gate_tests`) each pin
-//! their own site DEEPLY; what none of them could do is ENUMERATE — a new
-//! emitter call site with a new stem had no gate obliging it to bring a
-//! witness. [`VERIFIED_BARRIER_STEMS`] is that obligation, made machine-
-//! readable:
+//! their own site DEEPLY; none of them ENUMERATES, so a new emitter call site with a new
+//! stem needs a gate obliging it to bring a witness. [`VERIFIED_BARRIER_STEMS`] is that
+//! obligation, made machine-readable:
 //!
 //! * `scripts/gc_store_site_inventory.py` (the `lint` gate) scans every call
 //!   to the stem-taking emitters, resolves each stem literal, and requires
@@ -26,9 +25,7 @@
 //! # Why it is under `src/` and not `tests/`
 //!
 //! Per-PR CI runs `cargo test --lib --bins`; everything in `crates/*/tests/`
-//! is nightly/tag only. #8183's assertions started in `tests/` and gated
-//! nothing after their own PR — #8189 moved them, and this file follows that
-//! precedent (#5960).
+//! is nightly/tag only, so assertions there gate nothing per PR (#8183, #8189, #5960).
 //!
 //! # The uniform floor (what [`verify_stem_ir`] asserts per stem)
 //!
@@ -39,9 +36,8 @@
 //!    called, so a whole-module `contains` is vacuous).
 //! 3. **Live**: the branch condition walked by DEF-CHAIN back to the
 //!    `GC_FLAG_TENURED` header load and the incremental-count atomic load.
-//!    `br i1 true` with the dead predicate left in place fails here — nearby-
-//!    text matching passed exactly that sabotage once (see
-//!    `class_field_barrier_tests`' ★ note).
+//!    `br i1 true` with the dead predicate left in place fails here; nearby-text matching
+//!    would pass that sabotage (see `class_field_barrier_tests`' ★ note).
 //! 4. Kind-specific outer gate: the value test for `ValueAndGenerationTested`
 //!    (`<stem>.barrier.maybe.<n>`) and `PointerTestedStore`
 //!    (`<stem>.gc_bookkeeping.<n>`), walked the same way, plus the

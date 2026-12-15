@@ -30,8 +30,7 @@ fn source_small_arm_admits_a_large_lattice_but_a_statement_bound_still_bounds_it
     // The raised ceiling is still a ceiling.
     assert!(!guarded_specialization_admits_preinline(raised + 1, 1));
 
-    // The original arm is unchanged: within 16 KiB, statement count is
-    // irrelevant, exactly as before this change.
+    // The original arm: within 16 KiB, statement count is irrelevant.
     assert!(guarded_specialization_admits_preinline(
         GUARDED_SPECIALIZATION_PREINLINE_MAX_IR_BYTES,
         5_000,

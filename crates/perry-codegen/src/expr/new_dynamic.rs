@@ -691,13 +691,9 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 }
                 // #7803: the CALLEE has to outlive the arguments.
                 //
-                // This arm used to lower `callee` into a bare register, lower
-                // every argument, build the argument array — each of which can
-                // allocate and therefore evacuate — and only then pass the
-                // original register to the helper. Under the shipping
-                // (statepoint) lowering that register is in no live bundle, so
-                // nothing marks it and nothing relocates it, and the constructor
-                // handed to `js_new_function_construct` is a pre-move address.
+                // A callee held in a bare register across the argument lowering and the argument array
+                // build would reach `js_new_function_construct` as a pre-move address: under the shipping
+                // (statepoint) lowering that register is in no live bundle.
                 //
                 // It is the largest single population the dependency-scale
                 // corpus reports: 21 `unrooted:global` hazards in
@@ -713,20 +709,15 @@ fn lower_construct(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 // `operand_is_reloadable` refuses module globals, and the
                 // group's `operand_protection` answers it the same way here.
                 //
-                // #8159: the window is COMPUTED, not assumed. #8084 hardcoded
-                // `true`, which buys a slot, a re-read and a release at every
-                // call site whether or not anything between an operand and its
-                // consumer can collect — 3.9% of `pipeline`'s instructions,
-                // enough to swallow another PR's entire win on that row.
-                // `operand_protection` already answers "root, re-derive or
-                // reuse?", and its `Reuse` arm keeps the pre-#8084 IR byte for
-                // byte; all it was missing was the truthful window.
+                // #8159: the window is COMPUTED, not assumed: a hardcoded `true` buys a slot, a re-read and
+                // a release at every call site (3.9% of `pipeline`'s instructions). `operand_protection`
+                // answers "root, re-derive or reuse?" from the truthful window.
                 //
                 // The callee's window is every argument; argument `i`'s is the
                 // arguments after it. Neither reaches a collection point of its
                 // own: `lower_js_args_array` is an entry alloca plus stores,
                 // and `emit_call_location_at` emits nothing at all in a default
-                // build. So `new C(a, b)` over plain locals is back to emitting
+                // build. So `new C(a, b)` over plain locals emits
                 // no rooting — the shape `operand_needs_root`'s doc already
                 // claims for it — while `new C(mk(), x)` still roots.
                 //

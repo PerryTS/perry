@@ -221,9 +221,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             {
                 let g_ref = format!("@{}", global_name);
                 // GC_STORE_AUDIT(ROOT): static field global slot is registered as a mutable GC root
-                // (register_module_globals_as_gc_roots walks ctx.static_field_globals since the
-                // 2026-07-02 audit fix; before that this comment was aspirational and the slot
-                // was unrooted).
+                // (register_module_globals_as_gc_roots walks ctx.static_field_globals).
                 emit_root_nanbox_store_for_expr(ctx, &v, &g_ref, value);
             }
             // v0.5.747: also register the static field in the runtime
@@ -1267,19 +1265,14 @@ pub(crate) fn lower_class_evaluation_object(ctx: &mut FnCtx<'_>, expr: &Expr) ->
                 let caps_arr = ctx.block().call(I64, "js_array_alloc", &[(I32, &cap_len)]);
                 // #7615 slice 8: the capture snapshot is an ACCUMULATOR — the
                 // array holds the only reference to everything pushed so far
-                // while the next element is lowered — and it was threaded
-                // through a bare SSA register, which is #6951's shape exactly.
+                // while the next element is lowered, which is #6951's shape exactly.
                 //
-                // The window is EMPTY on today's HIR, and the flag says so
-                // rather than the code assuming it: `captured_args` is built at
-                // exactly one site (`lower/lower_expr/arm_class.rs`) as
-                // `ids.iter().map(|id| Expr::LocalGet(*id))`, and
-                // `expr_may_trigger_gc` answers `false` for every `LocalGet`.
-                // So `protect_caps` is false today, `advance` threads the same
-                // register the old code threaded, and the emitted IR is byte
-                // for byte what it was. What changes is that the day a
-                // non-inert expression reaches this list it is rooted by
-                // construction instead of silently entering the window.
+                // The window is EMPTY on the HIR as built, and the flag says so rather than the
+                // code assuming it: `captured_args` is built at exactly one site
+                // (`lower/lower_expr/arm_class.rs`) as `ids.iter().map(|id| Expr::LocalGet(*id))`, and
+                // `expr_may_trigger_gc` answers `false` for every `LocalGet`. So `protect_caps` is
+                // false and `advance` threads the bare register. A non-inert expression that reaches
+                // this list is rooted by construction instead of silently entering the window.
                 let protect_caps = any_operand_may_collect(ctx, captured_args.iter());
                 // #6523: these capture loads are Perry-internal materialization
                 // at the class's DEFINITION site, same as the

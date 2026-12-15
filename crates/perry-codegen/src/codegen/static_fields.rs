@@ -128,10 +128,9 @@ pub(super) fn init_static_fields_early(
     // constant (`undefined`) with no dependency on user lets, and a class name
     // is in TDZ before its declaration, so registering them here — before user
     // code — is observably identical to registering at the class-decl position
-    // and strictly earlier than the `init_static_fields_late` fallback that
-    // previously handled them (which ran AFTER user statements, so
-    // `Object.keys(C)` / `getOwnPropertyDescriptor(C, "foo")` immediately after
-    // the declaration saw nothing). test262 class/elements static-as-valid-
+    // and earlier than the `init_static_fields_late` fallback, which runs AFTER user
+    // statements, so `Object.keys(C)` / `getOwnPropertyDescriptor(C, "foo")` right after the
+    // declaration would see nothing. test262 class/elements static-as-valid-
     // static-field & friends. Initialized and computed-key fields are emitted
     // inline at their source position elsewhere and are skipped here.
     for c in &hir.classes {
@@ -184,16 +183,8 @@ pub(super) fn init_static_fields_early(
 /// `TypeId` and `variance` are top-level `const`s) read their populated
 /// global slots rather than the zero default.
 ///
-/// Issue #894: effect's `function make(ast) { return class { static
-/// [TypeId] = variance } }` factory pattern hit this; the `TypeId`
-/// symbol and `variance` value were both top-level module lets, and
-/// the pre-#894 combined `init_static_fields` ran before user init,
-/// so `js_class_register_static_symbol(class_id, 0.0, 0.0)` registered
-/// nothing reachable. `isSchema(C)` then returned false on a class
-/// returned from `make`, dual()'s predicate failed, and the failing
-/// `.annotations({...})` chain eventually fed `undefined` to a `make`
-/// call that read `ast._tag` → `TypeError: Cannot read properties of
-/// undefined (reading '_tag')` during Schema.ts module init.
+/// Issue #894: effect's `make(ast)` factory returns `class { static [TypeId] = variance }`;
+/// `TypeId` and `variance` are top-level lets, so registration must run after user init.
 pub(super) fn init_static_fields_late(
     ctx: &mut crate::expr::FnCtx<'_>,
     hir: &HirModule,

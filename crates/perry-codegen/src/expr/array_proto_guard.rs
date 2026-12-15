@@ -11,11 +11,9 @@
 //! * the receiver's own `GC_ARRAY_CUSTOM_PROTO` bit (perry-runtime
 //!   `gc/types.rs`): `Object.setPrototypeOf(thisArray, p)`.
 //!
-//! The second used to be folded into the first, so one retargeted array
-//! anywhere stood every array's fast path down for the rest of the process —
-//! including the element store's cheap barrier, which made every element store
-//! in the program take the full old-to-young write barrier (33x whole-program
-//! on the issue's fixture).
+//! The second is a separate fact: folding it into the first would let one retargeted array
+//! stand every array's fast path down for the whole process (33x whole-program on the
+//! issue's fixture).
 
 use crate::block::LlBlock;
 use crate::types::{I1, I16, I8};

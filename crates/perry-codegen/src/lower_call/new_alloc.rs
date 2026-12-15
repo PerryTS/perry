@@ -682,24 +682,18 @@ fn emit_instance_alloc_inner(
             //   bits 16..31  = _reserved (u16)
             //   bits 32..63  = size (u32)
             //
-            // The ObjectHeader word at raw + 8: #8113 collapsed the two packed
-            // words into one: `class_id` (u32, low) | ShapeId (u32, high).
+            // The ObjectHeader word at raw + 8: `class_id` (u32, low) | ShapeId (u32, high).
             // The module-init runtime call either publishes a usable ShapeId
             // or fail-stops on exhaustion; there is no pointer-token fallback.
-            // The deleted `object_type` was a constant and the deleted
-            // `field_count` is now the ShapeId descriptor's
-            // `live_inline_slot_count`, which the `descriptor_facts_exact`
-            // gate above proved equals this site's `field_count`.
+            // The object's field count is the ShapeId descriptor's `live_inline_slot_count`, which
+            // the `descriptor_facts_exact` gate above proved equals this site's `field_count`.
             //
             // #8122: the pair is composed ONCE per function
             // (`LlFunction::entry_init_object_header_image`) rather than
-            // stored as two scalars here. With `object_type` gone the second
-            // word is no longer a constant, so two scalar stores made LLVM
-            // rematerialise the 40-bit `gc_packed` immediate at every
-            // allocation (`mov` + two `movk`) and shift/or the ShapeId per
-            // site — measured +4.5 instructions per `new`. The vector image is
-            // one live register (or one reload) and one `str q` per
-            // allocation, the shape the pre-#8113 constant pair compiled to.
+            // stored as two scalars here: the second word is not a constant, so two scalar stores
+            // make LLVM rematerialise the 40-bit `gc_packed` immediate at every allocation (`mov` +
+            // two `movk`) and shift/or the ShapeId per site, +4.5 instructions per `new`. The vector
+            // image is one live register (or one reload) and one `str q` per allocation.
             let gc_packed: u64 = crate::target_layout::inline_alloc_gc_packed(
                 ctx.target_triple,
                 crate::target_layout::class_instance_form(class_name),

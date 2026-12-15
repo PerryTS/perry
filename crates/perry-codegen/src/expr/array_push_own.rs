@@ -1,9 +1,8 @@
 //! The own-`push` exit of the `Expr::ArrayPush` slow tiers (#11021).
 //!
-//! An own property beats a builtin (#10943), and `arr.push(x)` was the one
-//! builtin call the #10943 guard left out: a diamond around it costs the push
-//! its inline store (+94 instructions per call, measured, against +7 for
-//! `indexOf`). This module closes it WITHOUT a diamond, and at zero cost on the
+//! An own property beats a builtin (#10943), but a diamond guard around `arr.push(x)` costs
+//! the push its inline store (+94 instructions per call, measured, against +7 for
+//! `indexOf`). This module honours an own `push` WITHOUT a diamond, and at zero cost on the
 //! inline store.
 //!
 //! # Why the inline tier needs no new test
@@ -20,23 +19,16 @@
 //! # Why every slow arm needs an exit of its own
 //!
 //! There are five: the spec-order arm, the typed-feedback numeric fallback,
-//! the forwarded arm, the realloc arm, and the local tail. Each used to call
-//! `js_array_push_f64_spec`, which returns the new HEAD, and computed the
-//! expression's value from the array's length afterwards. A receiver that
-//! fails the admission mask therefore still ran the builtin: no bail from that
-//! call can carry an own method's return value.
+//! the forwarded arm, the realloc arm, and the local tail. `js_array_push_f64_spec` returns
+//! only the new HEAD, so it cannot carry an own method's return value.
 //!
 //! `js_array_push_f64_spec_or_own` has two exits instead, selected by an i32
-//! out-flag: the new head (exactly `js_array_push_f64_spec`, which the tier
-//! writes back and measures as before), or the METHOD's return value. The own
-//! exit branches straight to [`OwnPushJoin`], whose phi makes that return the
+//! out-flag: the new head (exactly `js_array_push_f64_spec`, which the tier writes back),
+//! or the METHOD's return value. The own exit branches straight to [`OwnPushJoin`], whose phi makes that return the
 //! expression's value — no head write-back, because nothing was appended, and
 //! no recomputed length.
 //!
-//! > The diamond is not heavy-handed — it is the only instrument that can see
-//! > a receiver the flags cannot describe.
-//!
-//! That sentence from #11021 still holds, and is why this is not a diamond: the
+//! A diamond is the instrument for a receiver the flags cannot describe. Here the
 //! flags CAN describe an array that owns `push` — one bit, already tested — so
 //! no instrument is needed on the path that cannot hold one. The runtime entry
 //! asks the precise question (does this array own `push`, by bytes, without

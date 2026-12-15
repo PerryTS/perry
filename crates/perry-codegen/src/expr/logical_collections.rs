@@ -1508,7 +1508,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
             // source's lowering AND across every `js_object_assign_one` call —
             // that helper reads every own key of the source, so an accessor
             // there runs arbitrary user code inside the helper. `Expr::Object`
-            // has rooted its accumulator since #6951; this arm never copied it.
+            // roots its accumulator the same way (#6951).
             //
             // Unconditional whenever there is a source: the user-code re-entry
             // is inside the callee, so no property of the *source expression*

@@ -119,12 +119,7 @@ pub fn generate_stub_object_full(
     //    `crates/perry/src/commands/compile.rs:~5518` so consumers that
     //    reference `__perry_wrap_perry_fn_<src>__<name>` for a module
     //    whose codegen failed under `--allow-unimplemented` still link.
-    //    Without this the link error pre-#903 was masked by the
-    //    same-file-default-import collision pointing the consumer at
-    //    a SIBLING module's wrapper (e.g. uuid v5.js's `import sha1
-    //    from './sha1.js'` plus `import v35 from './v35.js'` both
-    //    resolved to v35.js's wrapper); post-#903 the collision is
-    //    gone and the missing wrapper surfaces as an undefined symbol.
+    //    Without this the missing wrapper surfaces as an undefined symbol at link time.
     //    Refs #903 / uuid `__perry_wrap_perry_fn_...sha1_js__default`.
     for name in wrapper_func_symbols {
         ll.push_str(&format!(
@@ -2513,9 +2508,8 @@ mod tests {
 
     #[test]
     fn closure_wrapper_stubs() {
-        // Regression for the uuid `__perry_wrap_perry_fn_<src>__default`
-        // link error masked pre-#903 by the same-file default-import
-        // collision: the wrapper signature must match the closure-call
+        // The uuid `__perry_wrap_perry_fn_<src>__default` link error (#903) needs these stubs:
+        // the wrapper signature must match the closure-call
         // ABI (i64 closure + up to 5 doubles), and the body returns
         // NaN-boxed undefined.
         let wrappers =

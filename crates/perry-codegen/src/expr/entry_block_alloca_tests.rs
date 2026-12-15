@@ -1,6 +1,5 @@
-//! #10463: the lowerings that used to place an argument buffer or an
-//! out-parameter `alloca` in whatever block was current, each compiled inside
-//! a counted loop.
+//! #10463: lowerings that need an argument buffer or an out-parameter `alloca` must place it
+//! in the entry block, not whatever block is current; each is compiled inside a counted loop.
 //!
 //! `LlFunction::for_each_final_item` now refuses any `alloca` outside the entry
 //! block (`function/entry_allocas.rs`), so a regression at one of these sites

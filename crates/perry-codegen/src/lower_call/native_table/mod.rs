@@ -1,9 +1,7 @@
 //! Native stdlib module dispatch table (`NATIVE_MODULE_TABLE`) + the
 //! arg/return kind types and manifest-introspection helpers.
 //!
-//! Originally extracted from `lower_call.rs` (#1099, part of #1097) into
-//! a single 5,875-line file; split into row-family sub-modules
-//! (v0.5.1019) to satisfy the file-size CI gate. Each `*_ROWS` slice
+//! Split into row-family sub-modules to satisfy the file-size CI gate. Each `*_ROWS` slice
 //! defines one family's entries; mod.rs assembles them, in declaration
 //! order, into a single `LazyLock<Vec<NativeModSig>>` that consumers
 //! still call `.iter()` on. The dispatch *consumers*

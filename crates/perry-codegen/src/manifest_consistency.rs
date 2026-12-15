@@ -1,5 +1,4 @@
-//! In-crate coverage for the #463/#512 manifest-drift check that
-//! `crates/perry-codegen/tests/manifest_consistency.rs` used to own alone.
+//! In-crate coverage for the #463/#512 manifest-drift check.
 //!
 //! # Why this exists (a gate that could not fail on the change that broke it)
 //!
@@ -13,10 +12,7 @@
 //! `crates/*/tests/*.rs` run per-PR only when the diff names them"). The one
 //! file a drifting PR will almost never touch is `manifest_consistency.rs`
 //! itself — a PR that adds `NATIVE_MODULE_TABLE` rows has no reason to edit
-//! the test file that checks them. #10668 (node:http client response
-//! surface + net.Socket surface cluster) landed 15 such rows, and nothing
-//! caught the drift until it happened to surface on a later, unrelated PR
-//! that ran in the same CI job.
+//! the test file that checks them.
 //!
 //! This is a fifth way a gate can be unable to fail, distinct from the four
 //! CLAUDE.md already tracks under "Four ways a gate can be unable to fail":
@@ -34,11 +30,10 @@
 //! this crate's `Cargo.toml` — so reaching `API_MANIFEST` from here adds no
 //! new dependency edge.
 //!
-//! The integration test's copy of this same check was removed rather than
-//! kept as a duplicate: its trigger condition is a strict subset of this
-//! module's (this module runs on every PR; the integration test ran only on
-//! PRs that touched its own file), so a passing integration-test copy could
-//! never catch anything this module doesn't already catch first. The
+//! The integration test carries no copy of this check: its trigger condition is a
+//! strict subset of this module's (this module runs on every PR; the integration test
+//! runs only on PRs that touch its own file), so a copy there could never catch
+//! anything this module doesn't already catch first. The
 //! integration file's other checks — `manifest_param_counts_match_dispatch_table`,
 //! the reverse-direction module/binding checks — are unaffected and stay
 //! where they are; see that file's header for why.

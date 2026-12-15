@@ -23,26 +23,24 @@
 //!      which is the DEFAULT representation of `class X extends Array`.
 //!
 //! Everything else reaches `js_packed_arraylike_index_get`, the site's single
-//! non-feedback out-of-line call and the same call the old `arrlike.ic.miss`
-//! block made: BigInt/Float16 lanes, a live typed-array view, the
-//! lazy-JSON-array tier (which moved INTO that helper) and the whole
+//! non-feedback out-of-line call: BigInt/Float16 lanes, a live typed-array view, the
+//! lazy-JSON-array tier (which lives INSIDE that helper) and the whole
 //! shape-carried Array-subclass IC tower.
 //!
-//! The tower is the large removal — fifteen blocks per site
+//! The tower is the large saving — fifteen blocks per site
 //! (`arrlike.ic.{shape,identity,exact,family_meta,family_token,bounds,
 //! length_inline,length_spill_meta,length_spill_ptr,length_spill_load,range,
-//! inline,spill,spill_ptr,spill_load,spill_or_miss}`) — and it is removable
+//! inline,spill,spill_ptr,spill_load,spill_or_miss}`) — and it can be left out
 //! because it CANNOT HIT in the shipped configuration: its hit needs a primed
 //! layout cache, and the only writer of that cache reaches
 //! `build_dense_layout` only when `elements_of(obj)` is null, which the
 //! default elements store makes false for every Array subclass. See the
 //! `arrlike.elem.*` section below for the full argument.
 //!
-//! This used to emit ~50 basic blocks and ~393 pre-RS4GC instructions per
-//! `a[i]`; on `prettier/plugins/flow.mjs` — a program that never constructs a
-//! typed array and never subclasses `Array` — that tower was 55% of all
-//! emitted IR across 10,778 sites, and each of its ~4 runtime calls is a
-//! statepoint whose `.perry_gcmap` scales with the live GC values at the site.
+//! Emitting that tower would cost ~50 basic blocks and ~393 pre-RS4GC instructions per
+//! `a[i]`; on `prettier/plugins/flow.mjs` it would be 55% of all emitted IR across 10,778
+//! sites, and each of its ~4 runtime calls is a statepoint whose `.perry_gcmap` scales with
+//! the live GC values at the site.
 //!
 //! # Rooting (Layer 1, slice 4)
 //!

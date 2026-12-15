@@ -64,16 +64,15 @@ pub(crate) fn default_ctor_dynamic_parent_owner(ctx: &FnCtx<'_>, class: &Class) 
 /// `MapHeader`/`SetHeader` for `Map`/`Set`, the standard event fields for
 /// `Event`/`CustomEvent`.
 ///
-/// Because the install rides on `super()`, it used to be keyed on the class
-/// naming the base LITERALLY in its own `extends` clause. That misses the base
-/// in two directions:
+/// Because the install rides on `super()`, keying it on the class naming the base
+/// LITERALLY in its own `extends` clause would miss the base in two directions:
 ///
 ///   * a class with no own constructor writes no `super()` at all, so the init
-///     never ran — `class M extends Map {}` produced an instance with no
+///     would not run — `class M extends Map {}` would have an instance with no
 ///     collection storage and therefore no `set`/`get`/`size` (#6325); and
 ///   * an INDIRECT subclass names an intermediate USER class, not the base, so
-///     the init never ran either — `class D extends B {}` with `class B extends
-///     EventEmitter {}` produced an object with no emitter surface (#6326).
+///     the init would not run either — `class D extends B {}` with `class B extends
+///     EventEmitter {}` would have no emitter surface (#6326).
 ///
 /// Both are the same hole, and both close by triggering on "the class CHAIN
 /// reaches the base" — see [`native_instance_base_in_chain`].

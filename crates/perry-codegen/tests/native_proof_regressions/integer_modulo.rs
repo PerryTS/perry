@@ -89,9 +89,9 @@ fn i32_counter_mod_positive_literal_reaches_integer_fast_path() {
 }
 
 /// #7494 (originally `i32_counter_mod_unsafe_or_nonliteral_divisors_keep_frem`):
-/// `negative` and `out_of_i32` used to belong to this "must stay on frem"
-/// bucket. #7404/#7416 (`expr/mod.rs::lower_numeric_binary_value`) added a
-/// SECOND hand-off for a dividend the integer fast path can prove even
+/// `negative` and `out_of_i32` are eligible for the integer fast path, not "must stay on
+/// frem". A SECOND hand-off in `expr/mod.rs::lower_numeric_binary_value` (#7404/#7416)
+/// takes a dividend the integer fast path can prove even
 /// without an `i32_counter_slots` entry — gated on `right` being ANY
 /// non-zero `Expr::Integer` literal, not (like the older, `i32_counter_slots`
 /// -only hand-off just above it in that function) one that also fits `i32`
@@ -104,11 +104,9 @@ fn i32_counter_mod_positive_literal_reaches_integer_fast_path() {
 /// result is negative zero if and only if the dividend is negative and
 /// nonzero"), which is precisely the dividend-only test the repair already
 /// performs — the divisor's sign never enters it. `negative` and
-/// `out_of_i32` are consequently reclassified as eligible below, exercised
-/// the same way as the sibling positive-literal case
-/// (`i32_counter_mod_positive_literal_reaches_integer_fast_path`), instead
-/// of asserted by a "does the compiler still do X" text scan that a future
-/// intentional change could silently re-break.
+/// `out_of_i32` are consequently exercised below the same way as the sibling
+/// positive-literal case (`i32_counter_mod_positive_literal_reaches_integer_fast_path`),
+/// not asserted by a "does the compiler still do X" text scan.
 #[test]
 fn i32_counter_mod_any_nonzero_integer_literal_divisor_reaches_integer_fast_path() {
     for (case, divisor) in [

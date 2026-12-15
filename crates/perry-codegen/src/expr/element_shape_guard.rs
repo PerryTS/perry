@@ -187,16 +187,15 @@ pub(crate) struct ElementShapeGuardOutputs {
 ///    allocation can move the array, so a base derived before it could be a
 ///    from-space address.
 ///
-/// **Why the repair now precedes the brand** (#10123; it used to follow it).
-/// `JSON.parse` of a top-level array hands back a `GC_TYPE_LAZY_ARRAY` header,
-/// which the brand test rejects — so the clone declined the single most common
-/// record array in the language before the repair that would have materialized
-/// it ever ran. `js_array_refresh_local_head` is safe on an unbranded value by
+/// **Why the repair precedes the brand** (#10123). `JSON.parse` of a top-level array hands
+/// back a `GC_TYPE_LAZY_ARRAY` header, which the brand test rejects, so a brand test first
+/// would decline the most common record array before the repair that materializes it ran.
+/// `js_array_refresh_local_head` is safe on an unbranded value by
 /// construction: it tests `POINTER_TAG`, then `is_plausible_heap_addr`, then
 /// resolves through `clean_arr_ptr`, which returns null for every tracked
 /// non-array (an `extends Array` instance included) and materializes a lazy
 /// one. Anything it cannot resolve comes back unchanged, and the brand test —
-/// now applied to the REPAIRED head — rejects it exactly as before.
+/// now applied to the REPAIRED head — rejects it.
 pub(crate) fn emit_element_shape_loop_preheader_check(
     ctx: &mut FnCtx,
     array_local_id: u32,
@@ -435,14 +434,13 @@ pub(crate) fn emit_element_shape_loop_preheader_check(
     // The TRIP-COUNT obligation, which exists only when the counter is also
     // the index.
     //
-    // #10123: this used to be unconditional, and that made the whole
-    // shape-keyed arm dead on its own benchmark. `for (i = 0; i < 1000000;
+    // #10123: this must not be unconditional, or the whole shape-keyed arm is dead on its own
+    // benchmark. `for (i = 0; i < 1000000;
     // i++) sum += rows[7].id` over a 7,600-element array asks the preheader to
-    // prove `length >= 1000000`, which is false — so the clone was emitted,
-    // was branched into by a `cond_br` the IR census could see, and was never
-    // once entered at run time. The counter is not an index here; the verified
-    // prefix has nothing to say about the trip count, and `ElementShapeIndex`
-    // carries its own obligation instead.
+    // prove `length >= 1000000`, which is false — so the clone would be emitted and branched
+    // into by a `cond_br` the IR census can see, yet never once entered at run time. The
+    // counter is not an index here; the verified prefix has nothing to say about the trip
+    // count, and `ElementShapeIndex` carries its own obligation instead.
     let trip_ok = match (trip_count, index_bound) {
         (ElementShapeLoopTripCount::Bound(bound), ElementShapeIndexBound::FromTripCount) => {
             Some(blk.icmp_uge(I32, &length, bound))

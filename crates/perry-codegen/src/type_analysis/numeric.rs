@@ -435,7 +435,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // `a || b` / `a && b` / `a ?? b` select ONE OF THE OPERAND VALUES —
         // never a synthesized value — so the result is numeric when BOTH
         // operands are (repsel Phase 4a.0, #6904: `(counts[v] || 0) + 1`
-        // previously routed the whole Add through
+        // otherwise routes the whole Add through
         // `js_dynamic_string_or_number_add`).
         //
         // Soundness notes:
@@ -445,7 +445,7 @@ pub(crate) fn is_numeric_expr(ctx: &FnCtx<'_>, e: &Expr) -> bool {
         // * A proven-numeric operand can still surface a BOXED value at
         //   runtime through a raw-f64 array/field read's cold fallback (a
         //   hole reads `undefined`). That hazard is tracked separately by
-        //   `expr_may_return_boxed_value_from_raw_f64_fallback`, which gained
+        //   `expr_may_return_boxed_value_from_raw_f64_fallback`, which has
         //   the matching Logical arm — every consumer of `is_numeric_expr`
         //   that needs a REAL double (truthiness fcmp, fadd operands, raw
         //   stores) already consults it and inserts `js_number_coerce` /

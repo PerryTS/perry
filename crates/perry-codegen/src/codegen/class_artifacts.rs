@@ -721,10 +721,7 @@ pub(super) fn emit_class_artifacts(c: ClassArtifactsCtx<'_>) -> Result<()> {
                     // bundled mysql2 promise-mixin takes (`module.exports = class
                     // extends Pool { promise() {…} }`). It needs the same
                     // forwarding signature; `synthesized_ctor_param_count` already
-                    // resolves it to the unresolved-parent fixed band. Previously
-                    // this fell to the empty-ctor branch, so the standalone ctor
-                    // dropped every construction arg AND never called super — the
-                    // instance silently lost all inherited ctor state (wall 7).
+                    // resolves it to the unresolved-parent fixed band.
                     // No own ctor + heritage → JS spec default ctor
                     // `constructor(...args) { super(...args) }`. Synthesize forwarding
                     // params matching the closest ancestor ctor's arity (incl.

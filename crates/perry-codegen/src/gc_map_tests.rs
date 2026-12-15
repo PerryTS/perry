@@ -332,7 +332,7 @@ fn coff_targets_use_a_name_a_pe_image_can_hold() {
 /// Measured 2026-08-04, `cargo check -p perry-runtime --target <t>`:
 /// macOS, iOS, iOS-sim, tvOS, watchOS and visionOS all compile. watchOS and
 /// visionOS needed `--no-default-features` (or any feature set without
-/// `dyn-eval`) until a third-party fix landed: `psm`, reached only via
+/// `dyn-eval`) because `psm`, reached only via
 /// `dyn-eval` -> perry-parser -> swc_ecma_parser -> stacker, selects its
 /// assembly with
 ///

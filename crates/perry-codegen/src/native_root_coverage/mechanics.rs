@@ -347,10 +347,9 @@ fn no_entry_module_root_is_live_before_the_gc_is_initialized() {
         let points = statepoints_of(&ir, target, "main");
         let callees = || points.iter().map(|sp| &sp.callee).collect::<Vec<_>>();
 
-        // `js_gc_init` used to be a statepoint and so its own anchor. The
-        // generated GC call-effects table proves it cannot collect, so it is
-        // now a leaf call; anchor it by its position in `main` instead: it must
-        // come before the first safepoint's call. Index -1 = before all.
+        // `js_gc_init` is a leaf call, not a statepoint, so it is no anchor of its own: the
+        // generated GC call-effects table proves it cannot collect. Anchor it by its position
+        // in `main`: it must come before the first safepoint's call. Index -1 = before all.
         let gc_init: isize = match points
             .iter()
             .position(|sp| sp.callee == "js_gc_init_with_layouts")
@@ -523,11 +522,8 @@ fn a_loop_iterations_dead_root_is_not_live_at_the_next_iteration() {
 //    the_frame`)
 // ---------------------------------------------------------------------------
 
-/// #7502's table marks this row `n/a` — "no frame bound exists; the #7184 shape
-/// is unrepresentable". **That is half right, and the half it gets wrong is the
-/// dangerous half.**
-///
-/// The frame bound is indeed gone. But `lower_precise_roots_to_native_stack`
+/// No frame bound exists, but the #7184 shape is still representable:
+/// `lower_precise_roots_to_native_stack`
 /// sizes its root vector by `slot_count` and collects roots with
 /// `roots.get_mut(idx)`, so a bind whose index is `>= slot_count` is dropped by
 /// an `Option` returning `None` — exactly the shape of the runtime bounds check
@@ -537,9 +533,8 @@ fn a_loop_iterations_dead_root_is_not_live_at_the_next_iteration() {
 ///
 /// So the mechanic survives the change of lowering and needs an assertion. This
 /// is the shadow suite's duplicate-`var` program (two `Stmt::Let`s sharing a
-/// `LocalId`, plus a trailing local — the arrangement that used to burn a slot
-/// index per declaration while the frame was sized by map cardinality),
-/// asserted natively: both pointer locals must end up as root slots.
+/// `LocalId`, plus a trailing local), asserted natively: both pointer locals must end up as
+/// root slots.
 ///
 /// **Sabotage** — `function/precise_roots.rs`, `roots` sized
 /// `slot_count.saturating_sub(1)` so the last reserved index falls outside the
@@ -669,9 +664,8 @@ fn a_scalar_replaced_field_holding_a_heap_value_is_a_native_root() {
 /// The other side of the same gate (#6997): a literal whose every field is a
 /// number must pay nothing.
 ///
-/// This is the assertion shape that was passing vacuously before #7502 — the
-/// shadow-pinned original counted `js_shadow_slot_bind` calls, of which the
-/// native lowering emits zero for every program. Here it is a claim about
+/// Counting `js_shadow_slot_bind` calls would pass vacuously: the native lowering emits
+/// zero of them for every program. This is a claim about
 /// `ptr addrspace(1)` allocas and about the emitted map, and it is paired with
 /// the heap-valued literal in the same test so that a lowering which roots
 /// nothing cannot satisfy it.

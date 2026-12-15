@@ -46,9 +46,7 @@ pub(crate) fn emit_global_value_installs(ctx: &mut FnCtx<'_>, name: &str) {
 /// so the identifier is `globalThis[name]` with a compile-time key: the
 /// generic read site's per-site cache compares the global object's ShapeId
 /// and loads the slot, with the key's atom (its pool handle) for the miss.
-/// It used to call `js_get_global_this_builtin_value(bytes, len)`, which
-/// validated the name's UTF-8, interned it and ran a by-name `[[Get]]` on
-/// every evaluation. Reassigning the global (`globalThis.Object = X`) is a
+/// Reassigning the global (`globalThis.Object = X`) is a
 /// store to that object, so the next read sees it: the slot is loaded on
 /// every hit, and a key added or deleted changes the ShapeId.
 fn global_object_expr(name: &str) -> Expr {

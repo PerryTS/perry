@@ -220,9 +220,9 @@ fn int32_locals_fn_ir(ret: Expr) -> String {
 
 /// noble's sha256 `Chi`, `((b & d) ^ (~b & d)) | 0`, with `~b` spelled either
 /// way. Over an int32 `b` the two spellings are the same operation, so they
-/// must be the same code: before #10512 `~b` left the native chain through
-/// `sitofp`, and every enclosing `&`/`^`/`| 0` re-entered it through the
-/// ToInt32 tower — 10x the instructions of the `b ^ -1` loop.
+/// must be the same code. `~b` stays on the native chain: leaving it through `sitofp`
+/// makes every enclosing `&`/`^`/`| 0` re-enter it through the ToInt32 tower, 10x the
+/// instructions of the `b ^ -1` loop.
 #[test]
 fn bitnot_in_an_int32_chain_is_the_same_code_as_xor_minus_one() {
     let chi = |not_b: Expr| {

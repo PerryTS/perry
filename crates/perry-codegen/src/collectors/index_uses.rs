@@ -8,11 +8,9 @@ pub fn collect_index_used_locals(stmts: &[perry_hir::Stmt]) -> HashSet<u32> {
     // that locals which feed an array index via arithmetic are also
     // marked. Image-convolution's `xx → idx → array[idx]` shape relies
     // on this: `idx` is direct-index-used, and `idx = (row + xx) * 3`
-    // makes `xx` and `row` transitively index-used. Without the closure,
-    // re-introducing the v0.5.164 `index_used_locals` gate at the
-    // Let-site i32-shadow path would lose the chain and force inner-
-    // loop arithmetic back into f64 (the regression that motivated
-    // dropping the gate originally). With the closure, pure
+    // makes `xx` and `row` transitively index-used. Without the closure, the Let-site
+    // i32-shadow gate on `index_used_locals` would lose the chain and force inner-loop
+    // arithmetic back into f64. With the closure, pure
     // accumulators that never reach an index (`sum += compute(i)`)
     // stay outside the set, so the gate keeps them off the i32 shadow
     // path — closing #435 while preserving the image_conv perf win.
@@ -526,12 +524,8 @@ pub fn walk_index_uses_in_expr(e: &perry_hir::Expr, out: &mut HashSet<u32>) {
         // seeded exactly like `IndexSet`'s `index`; the stored `value` subtree
         // also holds the matching `arr[i]` read.
         //
-        // Missing this arm kept the loop counter out of `index_used_locals`, so
-        // it lost its i32 shadow slot at the Let site, which in turn dropped the
-        // guarded numeric array-index fast path for every `arr[i]` in the loop
-        // (6.8x). It was masked until #6258 (`x++`/`x--` no longer counts as
-        // strictly-i32-bounded, correctly — that was an unsound overflow path),
-        // which removed the crutch that had been covering this blind spot.
+        // This arm keeps the loop counter in `index_used_locals`: its i32 shadow slot enables the
+        // guarded numeric array-index fast path for every `arr[i]` in the loop (6.8x).
         Expr::PutValueSet {
             target,
             key,

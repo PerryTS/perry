@@ -79,14 +79,9 @@ pub(crate) fn lower_class_method_bind(
     let recv_box = lower_expr(ctx, object)?;
     let key_idx = ctx.strings.intern(method_name);
     // `this.m` is an ordinary [[Get]]: it answers the class's one canonical
-    // method value, exactly like `obj.m` below, with no receiver captured. It
-    // used to call `js_class_method_snapshot_bind`, which built and named a
-    // fresh bound closure on EVERY read (#4548's contract) — 26% of Zod's
-    // cycles, since `ZodType`'s constructor reads twenty inherited methods
-    // this way to `.bind` them. The contract's own motivating case, the
-    // constructor self-rebind `this.m = this.m.bind(this)`, needs only that
-    // the value not be re-resolved BY NAME when called, which the canonical
-    // value already guarantees.
+    // method value, exactly like `obj.m` below, with no receiver captured. The
+    // constructor self-rebind `this.m = this.m.bind(this)` needs only that the value not be
+    // re-resolved BY NAME when called, which the canonical value already guarantees.
     let dispatch_global = ctx.strings.static_dispatch_global(key_idx);
     let blk = ctx.block();
     let method_id = crate::strings::emit_static_dispatch_id(blk, &dispatch_global);

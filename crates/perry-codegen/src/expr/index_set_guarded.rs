@@ -161,8 +161,7 @@ pub(super) fn emit_array_store_kind_value(
     let cold_value = {
         // The note (the header write comes first: it clears both F64 bits
         // unless the value is a Number), the kind re-read and the conversion,
-        // in one runtime call: the arm used to emit both calls, the re-read
-        // and a select at every store site.
+        // in one runtime call.
         let blk = ctx.block();
         let v = blk.call(
             DOUBLE,

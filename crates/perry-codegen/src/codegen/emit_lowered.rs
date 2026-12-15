@@ -143,10 +143,8 @@ pub(super) fn emit_lowered_module(lowered: LoweredModule) -> Result<Vec<u8>> {
             // `result` already contains the final object/archive here. The
             // generated `LlModule` can own millions of small allocations in a
             // minified bundle, and Rust must destroy that graph before this
-            // function (and its `CompileProgress` guard) can return. On the
-            // 8.8 MiB OpenCode code-mode chunk this took about five minutes
-            // after LLVM reported 77/77, previously making the build look
-            // stuck in LLVM. Name the real phase while the heartbeat thread is
+            // function (and its `CompileProgress` guard) can return, which can take minutes on a
+            // large bundle. Name the real phase while the heartbeat thread is
             // still alive; a future arena-backed IR can make this O(arenas).
             progress.phase(3, "object ready; releasing generated IR");
             return result;

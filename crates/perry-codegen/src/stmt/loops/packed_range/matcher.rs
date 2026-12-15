@@ -303,12 +303,9 @@ pub(super) fn match_packed_f64_range_loop(
             // uses -- if the two disagree, the clone would contain a dynamic
             // `+` (a collecting call) under facts that forbid one.
             //
-            // #10718: the verification passes exactly the arguments the
-            // lowering's `emit_range_loop_accumulator_admission` derives —
-            // the whole guarded array set and the same masked/affine flags —
-            // so the two cannot disagree. (It used to demand a single array,
-            // a leftover from before the accumulator walk took the set, which
-            // kept `a[i] = a[i] + b[i]; s += a[i]` off the tier.)
+            // The verification passes exactly the arguments the lowering's
+            // `emit_range_loop_accumulator_admission` derives (the whole guarded array set and the
+            // same masked/affine flags), so the two cannot disagree.
             let array_ids: std::collections::BTreeSet<u32> = accesses.keys().copied().collect();
             let masked_reads_validated = accesses.values().any(|a| a.stat.is_some());
             let affine_reads = accesses.values().any(|a| a.affine);
@@ -454,9 +451,9 @@ pub(super) fn match_packed_f64_range_loop(
         } else if !local_is_number_array(ctx, arr_id)
             && !local_is_guardable_untyped_array(ctx, arr_id)
         {
-            // #6750 follow-up: read-only accesses also admit bindings with no
+            // #6750: read-only accesses also admit bindings with no
             // usable static ELEMENT type — an `any` parameter (the bcryptjs
-            // S-box shape) and, since #10718, the ordinary untyped-JavaScript
+            // S-box shape) and the ordinary untyped-JavaScript
             // `const a = new Array(n)` / `const a = []` binding, whose element
             // type erases to `any`. The entry guards/probes re-validate the
             // ACTUAL runtime value — plain-array shape, descriptors, prototype
