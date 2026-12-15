@@ -1,1 +1,1 @@
-`LazyVStack` on Android now creates only the visible rows, scrolls on its own, and releases what a row creates when it scrolls out. `lazyvstackSetRowHeight` and `lazyvstackSetScrollEndCallback` work there too.
+`LazyVStack` on Android now creates only the visible rows and releases what a row creates when it scrolls out. Rows have a uniform height, 44 dp by default, and `lazyvstackSetRowHeight` and `lazyvstackSetScrollEndCallback` work there too.
