@@ -1,40 +1,15 @@
-//! App lifecycle, window limits and the keyboard.
+//! App lifecycle, and the keyboard calls visionOS does not answer.
 
-use crate::*;
+use crate::app;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, interval_ms: f64, callback: f64) {
-    app::set_timer(interval_ms, callback);
+pub extern "C" fn perry_ui_app_create(title_ptr: i64, _width: f64, _height: f64) -> i64 {
+    perry_ui_apple::app::app_create(title_ptr as *const u8)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_create(title_ptr: i64, width: f64, height: f64) -> i64 {
-    app::app_create(title_ptr as *const u8, width, height)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_body(app_handle: i64, root_handle: i64) {
-    app::app_set_body(app_handle, root_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_run(app_handle: i64) {
-    app::app_run(app_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_min_size(app_handle: i64, w: f64, h: f64) {
-    app::set_min_size(app_handle, w, h);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_max_size(app_handle: i64, w: f64, h: f64) {
-    app::set_max_size(app_handle, w, h);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_add_keyboard_shortcut(key_ptr: i64, modifiers: f64, callback: f64) {
-    app::add_keyboard_shortcut(key_ptr as *const u8, modifiers, callback);
+pub extern "C" fn perry_ui_app_run(_app_handle: i64) {
+    app::app_run();
 }
 
 // Keyboard event stubs (issue #1864). visionOS hardware keyboard support can

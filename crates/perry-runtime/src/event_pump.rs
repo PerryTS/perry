@@ -377,7 +377,7 @@ pub(crate) fn settle_loop_once() {
 }
 
 /// One non-blocking turn of this agent's loop plus dispatch, for a host that
-/// owns the run loop itself (perry/ui on macOS and iOS: `NSApp` / `UIApplication`
+/// owns the run loop itself (perry/ui on the Apple systems: `NSApp` / `UIApplication`
 /// never return to the generated event loop, so `js_wait_for_event` — the only
 /// other place the loop is turned — never runs). Without this, fetch, node:net
 /// and node:http submit their work and no completion is ever collected: the
@@ -795,12 +795,11 @@ pub extern "C" fn perry_next_wake_ms() -> f64 {
     best
 }
 
-/// Host-driven event loop (watchOS SwiftUI tree shell). When set, the
+/// Host-driven event loop (the watchOS and visionOS SwiftUI shells). When set, the
 /// generated entry's event-drain loop exits after its initial microtask
-/// flush instead of parking: the host shell (PerryWatchApp.swift) owns the
-/// run loop and calls js_callback_timer_tick / js_interval_timer_tick each
-/// frame, and `perry_main_init` must return so SwiftUI can render the tree.
-/// Set by perry-ui-watchos `app_run()` — i.e. only when the user program
+/// flush instead of parking: the host shell owns the run loop and ticks the
+/// timers, and `perry_main_init` must return so SwiftUI can render the app.
+/// Set by the backend's `app_run()` — i.e. only when the user program
 /// actually built a perry/ui App on a Swift-shell platform.
 static EVENT_LOOP_HOST_DRIVEN: AtomicBool = AtomicBool::new(false);
 

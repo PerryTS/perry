@@ -17,7 +17,6 @@ pub mod deeplinks;
 pub mod foundation_models;
 mod gc;
 pub mod image_picker;
-pub mod keyboard;
 pub mod notifications;
 pub mod share;
 
@@ -25,7 +24,6 @@ pub mod share;
 // sub-modules for file-size hygiene (originally inline here, ~2,900 LOC).
 mod ffi;
 
-// `app.rs` hands some of these to the Geisterhand registry as `crate::perry_ui_*`.
 pub use ffi::comms::*;
 pub use ffi::dialogs_lifecycle::*;
 pub use ffi::security_notifications::*;

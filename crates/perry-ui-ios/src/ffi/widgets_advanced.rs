@@ -4,11 +4,6 @@
 
 use crate::*;
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_timer(_app_handle: i64, interval_ms: f64, callback: f64) {
-    app::set_timer(interval_ms, callback);
-}
-
 /// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
 /// headers. Default build is a layout placeholder sized to the banner
 /// slot; a live `GADBannerView` is a feature-gated follow-up. Returns

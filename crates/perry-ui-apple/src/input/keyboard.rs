@@ -1,4 +1,4 @@
-//! iOS keyboard event hook for `onKeyDown` / `onKeyUp` (issue #1864).
+//! Hardware keyboard hook for `onKeyDown` / `onKeyUp` (issue #1864).
 //!
 //! Hooks into `PerryViewController` via `pressesBegan:withEvent:` and
 //! `pressesEnded:withEvent:` (UIResponder methods available since iOS 13.4).
@@ -9,10 +9,12 @@
 //!
 //! All dispatch state (held-key bitset, focused-widget cache, modifier
 //! snapshot) is shared with every other platform backend.
+//!
+//! Presses of a Siri Remote or a game controller carry no `UIKey` and are
+//! ignored here.
 
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::sel;
 use objc2_foundation::NSEnumerator;
 use perry_ui::key_dispatch;
 use perry_ui::keys::KeyCode;
@@ -29,8 +31,6 @@ unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> *mut c_void;
     fn sel_registerName(name: *const c_char) -> *const c_void;
 }
-
-// --- Public API (called from the FFI shims in ffi/widgets_basic.rs) ---------
 
 pub fn set_on_key_down(handle: i64, callback: f64) {
     key_dispatch::set_on_key_down(handle, callback);
@@ -192,8 +192,6 @@ pub fn make_first_responder() {
             }
             let _: bool = msg_send![w, becomeFirstResponder];
         }
-        // Suppress unused-var warning when sel macros are unused on this path.
-        let _ = sel!(becomeFirstResponder);
     }
 }
 
