@@ -276,6 +276,17 @@ fn hoisted_for(
     (hoisted, in_range)
 }
 
+/// R-TA-HOLD: the held length/base slots of a PROVEN site's binding.
+fn held_for(ctx: &FnCtx<'_>, object: &Expr, kind: u8, proven: bool) -> Option<(String, String)> {
+    if !proven {
+        return None;
+    }
+    match object {
+        Expr::LocalGet(id) => super::ta_hold::live_slots(ctx, *id, kind),
+        _ => None,
+    }
+}
+
 /// The integer element kinds: every element is an exact int32 or uint32.
 fn is_int_kind(kind: u8) -> bool {
     matches!(kind, 0..=5 | KIND_UINT8_CLAMPED)
@@ -347,6 +358,7 @@ pub(crate) fn try_lower_read_want(
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let value = emit_read(
             ctx,
@@ -358,6 +370,7 @@ pub(crate) fn try_lower_read_want(
             proven,
             hoisted.as_ref(),
             in_range,
+            held.clone(),
         );
         ctx.record_lowered_value(
             "TypedArrayGet",
@@ -393,6 +406,7 @@ pub(crate) fn try_lower_store(
         return Ok(None);
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
+    let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted_across(
         ctx,
         &[object, index],
@@ -411,6 +425,7 @@ pub(crate) fn try_lower_store(
                 integer_index,
                 strict,
                 proven,
+                held.clone(),
             );
             ctx.record_lowered_value(
                 "TypedArraySet",
@@ -588,7 +603,7 @@ fn emit_element_address(ctx: &mut FnCtx<'_>, biased: &str, index: &str, kind: u8
 
 /// The element base: out-of-line storage or the inline words after the
 /// store word. Needs length >= 1 (see [`emit_element_address`]).
-fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
+pub(crate) fn emit_data_base(blk: &mut crate::block::LlBlock, biased: &str) -> String {
     let store = crate::runtime_abi::BYTES_STORE as i64;
     let slot = super::receiver_range::emit_field_ptr(blk, biased, store);
     let external = blk.load(I64, &slot);
@@ -619,6 +634,7 @@ fn emit_read(
     proven: bool,
     hoisted: Option<&HoistedOwner>,
     in_range: bool,
+    held: Option<(String, String)>,
 ) -> NumberRead {
     let slow = ctx.new_block("tael.get.slow");
     let done = ctx.new_block("tael.get.done");
@@ -633,6 +649,7 @@ fn emit_read(
             hoisted,
             in_range,
             drop_bounds: false,
+            held,
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let value = super::ta_element_read::emit_element(ctx.block(), &ptr, kind);
@@ -700,6 +717,8 @@ struct Admit<'h> {
     in_range: bool,
     /// Negative control only (`sabotaged`): no bounds test.
     drop_bounds: bool,
+    /// R-TA-HOLD: the binding's held length/base slots.
+    held: Option<(String, String)>,
 }
 
 /// Steps 1 to 3 of the module docs, or what a receiver hoisted by the
@@ -732,6 +751,13 @@ fn emit_admitted_address(
             ctx.block().cond_br(&ok, &load_l, miss);
             (index, None)
         }
+        None if admit.held.is_some() => {
+            let (len_slot, _) = admit.held.as_ref().expect("held");
+            let len = ctx.block().load(I32, len_slot);
+            let (index, ok) = emit_index_below(ctx, &len, key, admit.integer_index);
+            ctx.block().cond_br(&ok, &load_l, miss);
+            (index, None)
+        }
         None => {
             let biased = emit_owner_proof(ctx, boxed, kind, miss, admit.proven);
             if admit.drop_bounds {
@@ -752,7 +778,11 @@ fn emit_admitted_address(
     match (&biased, admit.hoisted) {
         (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
         (None, Some(h)) => emit_address_from(ctx.block(), &h.data, &index, kind),
-        (None, None) => unreachable!(),
+        (None, None) => {
+            let (_, data_slot) = admit.held.as_ref().expect("held");
+            let data = ctx.block().load(I64, data_slot);
+            emit_address_from(ctx.block(), &data, &index, kind)
+        }
     }
 }
 
@@ -790,6 +820,7 @@ fn emit_store(
     integer_index: bool,
     strict: bool,
     proven: bool,
+    held: Option<(String, String)>,
 ) {
     let slow = ctx.new_block("tael.set.slow");
     let done = ctx.new_block("tael.set.done");
@@ -798,8 +829,17 @@ fn emit_store(
     if !is_bigint(kind) && kind != KIND_FLOAT16 {
         let store = ctx.new_block("tael.set.store");
         let store_l = ctx.block_label(store);
-        let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
-        let (index, ok) = emit_index(ctx, &biased, key, integer_index);
+        let (biased, (index, ok)) = match &held {
+            Some((len_slot, _)) => {
+                let len = ctx.block().load(I32, len_slot);
+                (None, emit_index_below(ctx, &len, key, integer_index))
+            }
+            None => {
+                let biased = emit_owner_proof(ctx, boxed, kind, &slow_l, proven);
+                let admitted = emit_index(ctx, &biased, key, integer_index);
+                (Some(biased), admitted)
+            }
+        };
         // Only a plain double is stored inline: ToNumber of anything else may
         // run user code, which the runtime orders before the index check.
         let (number, clamped) = emit_number_lane_admit(ctx.block(), value, kind, true);
@@ -808,7 +848,14 @@ fn emit_store(
         blk.cond_br(&ok, &store_l, &slow_l);
         ctx.current_block = store;
         emit_contract_witness(ctx, boxed, kind, &index);
-        let ptr = emit_element_address(ctx, &biased, &index, kind);
+        let ptr = match (&biased, &held) {
+            (Some(biased), _) => emit_element_address(ctx, biased, &index, kind),
+            (None, Some((_, data_slot))) => {
+                let data = ctx.block().load(I64, data_slot);
+                emit_address_from(ctx.block(), &data, &index, kind)
+            }
+            (None, None) => unreachable!(),
+        };
         emit_number_lane_store(ctx.block(), &ptr, value, kind, clamped);
         ctx.block().br(&done_l);
     } else {
@@ -1278,6 +1325,7 @@ pub(crate) fn try_lower_read_i32(
     }
     let integer_index = super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
     let (hoisted, in_range) = hoisted_for(ctx, object, index, kind);
+    let held = held_for(ctx, object, kind, proven);
     crate::rooting::with_operands_rooted(ctx, &[object, index], |ctx, values| {
         let (boxed, key) = (&values[0], &values[1]);
         let slow = ctx.new_block("tael.i32.slow");
@@ -1291,6 +1339,7 @@ pub(crate) fn try_lower_read_i32(
             hoisted: hoisted.as_ref(),
             in_range,
             drop_bounds: sabotaged("r1"),
+            held: held.clone(),
         };
         let ptr = emit_admitted_address(ctx, boxed, key, &admit, &slow_l);
         let lane = emit_int_lane(ctx.block(), &ptr, kind, I32);
@@ -1451,6 +1500,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                 let integer_index =
                     super::index_get::numeric_index_has_integer_array_index_proof(ctx, index);
                 let (hoisted, in_range) = hoisted_for(ctx, object, index, *kind);
+                let held = held_for(ctx, object, *kind, *proven);
                 let boxed = super::lower_expr(ctx, object)?;
                 let key = super::lower_expr(ctx, index)?;
                 let admit = Admit {
@@ -1460,6 +1510,7 @@ pub(crate) fn try_lower_int_compare<'f>(
                     hoisted: hoisted.as_ref(),
                     in_range,
                     drop_bounds: sabotaged("r2"),
+                    held,
                 };
                 let ptr = emit_admitted_address(ctx, &boxed, &key, &admit, &slow_l);
                 lanes.push(emit_int_lane(ctx.block(), &ptr, *kind, I64));

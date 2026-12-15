@@ -1385,6 +1385,7 @@ pub(super) fn compile_closure(
         poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
+        ta_held: Default::default(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -1616,6 +1617,17 @@ pub(super) fn compile_closure(
     let stack_guard_site = crate::expr::stack_guard::emit_stack_guard(&mut ctx);
     crate::expr::agent_ptr::begin_activation(&mut ctx);
     crate::expr::resume_locals::enter(&mut ctx, params, body)?;
+    // R-TA-HOLD: never in a state-machine closure (a generator wrapper's or
+    // an async step's body, a continuation, a resume frame): it is suspended
+    // and resumed in the middle of a loop, past the region's entry.
+    let resumable = is_async
+        || is_generator
+        || continuation
+        || private_resume_frame
+        || private_async_resume_frame
+        || ctx.local_generator_funcs.contains(&func_id)
+        || ctx.async_step_closures.contains(&func_id);
+    crate::expr::ta_hold::install(&mut ctx, params, body, resumable);
     if is_async {
         stmt::lower_async_rejecting_stmts(&mut ctx, body)
             .with_context(|| format!("lowering async closure body func_id={}", func_id))?;

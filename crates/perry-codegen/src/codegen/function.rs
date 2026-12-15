@@ -1639,6 +1639,7 @@ pub(super) fn compile_function(
         poll_reenter: None,
         nopoll_clone_depth: 0,
         nopoll_typed: Default::default(),
+        ta_held: Default::default(),
         ta_int_cmp_off: false,
         nopoll_live: Default::default(),
         nopoll_region_sites: Default::default(),
@@ -1994,6 +1995,12 @@ pub(super) fn compile_function(
     if let Some(module) = finish_module {
         super::static_fields::init_static_fields_late(&mut ctx, module)?;
     }
+    // R-TA-HOLD: never in a body that is suspended and resumed mid-loop.
+    let resumable = f.is_async
+        || f.is_generator
+        || ctx.local_generator_funcs.contains(&f.id)
+        || ctx.async_step_closures.contains(&f.id);
+    crate::expr::ta_hold::install(&mut ctx, &f.params, &f.body, resumable);
     if f.is_async {
         stmt::lower_async_rejecting_top_level_stmts(&mut ctx, &f.body)
             .with_context(|| format!("lowering async body of '{}'", f.name))?;
