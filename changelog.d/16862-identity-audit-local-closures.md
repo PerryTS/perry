@@ -1,0 +1,1 @@
+- The realm identity audit no longer reads a call of a local closure as a call of the runtime function with the same name, which had asked `node:child_process.spawn` and `%DiagChannelBindStore%` for an `identity(slot)` they do not need.
