@@ -1072,8 +1072,10 @@ pub unsafe extern "C" fn js_ext_http_server_response_dispatch_method(
                 let socket =
                     socket_scope.root_nanbox(super::response::response_socket(response_root.get()));
                 // A heap response: node's `destroyed` field and the socket's
-                // destroy (whose `close` the response relays).
-                if super::response_payload::destroy(response_root.get()) {
+                // destroy (whose `close` the response relays). A served one
+                // keeps its native state: the server reads the dead connection
+                // there to emit `close` and retire the exchange.
+                if super::response_payload::destroy(response_root.get()) && turnloop.is_none() {
                     super::response_payload::close(response_root.get());
                 }
                 // The socket closes immediately and an in-flight request gets a
