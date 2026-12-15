@@ -111,15 +111,16 @@ a `perry-cross-wasm32-wasip1.tar.gz` bundle beside it for `--target wasip1`.
 Each manifest records the Perry version, source commit, target triple, archive
 size and SHA256. Neither contains native stdlib or UI archives.
 
-Release packaging enables WASI on three source-qualified host profiles:
-Linux x86_64 GNU, macOS ARM64 and Windows x64. Their compiler builds enable
-`perry/target-wasi`, including later
-extension-library builds that can relink the compiler. Their release archives
-place the WASI runtimes under `wasm32-wasip2/release/` and
-`wasm32-wasip1/release/` beside the executable, where the compiler discovers
-them automatically. Other release host profiles
-are not enabled by this packaging change. Ordinary Cargo builds still require
-the explicit `target-wasi` feature.
+Release packaging enables WASI on every release host: macOS ARM64 and x64,
+Linux x86_64 and ARM64 on GNU and musl, and Windows x64 and ARM64. Their
+compiler builds enable `perry/target-wasi`, including later extension-library
+builds that can relink the compiler, and their release archives place the WASI
+runtimes under `wasm32-wasip2/release/` and `wasm32-wasip1/release/` beside the
+executable, where the compiler discovers them automatically. On every host
+except Windows the compiler also carries lld's wasm linker, so a
+`--target wasip1` link needs no `wasm-ld` on the machine; Windows links with
+the `wasm-ld` of a WASI SDK. Ordinary Cargo builds still require the explicit
+`target-wasi` feature.
 
 Before packaging those host archives, the workflow copies the release compiler
 outside the source checkout, verifies that a missing runtime is rejected,
