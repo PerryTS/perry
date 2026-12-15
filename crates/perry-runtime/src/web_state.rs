@@ -79,6 +79,11 @@ fn current_owner() -> u64 {
     crate::ui_text_registry::js_ui_owner_current()
 }
 
+/// The owner current now holds a binding on `handle`.
+fn note_binding(handle: i64) {
+    crate::web_ui::owners::note_binding(current_owner(), handle);
+}
+
 #[derive(Default)]
 struct Registry {
     last_id: i32,
@@ -136,6 +141,7 @@ impl Registry {
 
 fn scan(visitor: &mut gc::RuntimeRootVisitor<'_>) {
     with_registry_mut(|ui| {
+        ui.prune();
         for state in ui.states.values_mut() {
             visitor.visit_nanbox_f64_slot(&mut state.value);
         }
@@ -257,6 +263,7 @@ pub extern "C" fn perry_ui_state_on_change(handle: i64, callback: f64) {
                     owner: current_owner(),
                     slot,
                 });
+            note_binding(handle);
         }
     });
 }
@@ -270,21 +277,20 @@ pub extern "C" fn perry_web_state_release(handle: i64) -> i32 {
     })
 }
 
-/// Drops every binding made under `owner` from every state. A pass already notifying looks its
-/// entries up again, so it neither calls a dropped one nor skips a kept one.
-pub fn dispose_owner(owner: u64) {
-    if owner == 0 {
-        return;
-    }
+/// Drops the bindings made under `owner` from `states`, the ones it bound. A pass already
+/// notifying looks its entries up again, so it neither calls a dropped one nor skips a kept one.
+pub fn dispose_owner(owner: u64, states: &[i64]) {
     with_registry_mut(|ui| {
-        for state in ui.states.values_mut() {
+        for handle in states {
+            let Some(state) = ui.states.get_mut(handle) else {
+                continue;
+            };
             state.listeners.retain(|b| b.owner != owner);
             state.labels.retain(|b| b.owner != owner);
             state.visibility.retain(|b| b.owner != owner);
             state.rows.retain(|b| b.owner != owner);
             state.widgets.retain(|b| b.owner != owner);
         }
-        ui.prune();
     });
 }
 
@@ -502,6 +508,7 @@ pub(crate) fn bind_rows(handle: i64, container: i64, render: f64, emit: RenderRo
             render,
             emit,
         });
+        note_binding(handle);
         Some(id)
     });
     if let Some(id) = index {
@@ -546,6 +553,7 @@ pub(crate) fn bind_widget(handle: i64, widget: i64, emit: fn(i64, f64)) {
                 widget,
                 emit,
             });
+            note_binding(handle);
         }
     });
 }
@@ -600,6 +608,7 @@ pub extern "C" fn perry_ui_state_bind_visibility(handle: i64, show: i64, hide: i
                     emit: set_hidden,
                 });
                 ids.push(id);
+                note_binding(handle);
             }
         }
         Some(ids)
@@ -712,6 +721,7 @@ fn bind(handle: i64, mut label: Label) {
         }
         label.id = ui.binding_id();
         label.owner = current_owner();
+        note_binding(handle);
         let id = label.id;
         ui.states.get_mut(&handle)?.labels.push(Rc::new(label));
         Some(id)

@@ -46,13 +46,12 @@ unsafe extern "C" {
 const RUNTIME_OWNED: u64 = 1 << 63;
 
 impl OwnerId {
-    /// The id as the runtime's owner stack holds it: nonzero, 0 is "no owner".
-    pub fn bits(self) -> u64 {
+    /// Nonzero encoding; 0 is "no owner".
+    pub(super) fn bits(self) -> u64 {
         (u64::from(self.generation) << 32) | (u64::from(self.index) + 1)
     }
 
-    /// The owner the runtime's owner stack names by `bits`.
-    pub fn from_bits(bits: u64) -> Option<Self> {
+    fn from_bits(bits: u64) -> Option<Self> {
         if bits & RUNTIME_OWNED != 0 {
             return None;
         }

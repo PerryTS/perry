@@ -7,6 +7,9 @@ const nested = State<number[]>([1])
 const other = State(0)
 const wraps = State(1)
 const deep = State<number[]>([1, 2])
+const wraps2 = State(0)
+const deep2 = State<number[]>([1])
+let armed = true
 
 // First on `outer`, so it runs while the rows' listeners are still to come.
 stateOnChange(outer, () => {
@@ -56,6 +59,32 @@ App({
                 ),
             ]),
         ),
+        // A keyed ForEach whose first paint throws, inside a count row.
+        ForEach(wraps2, (w: number) =>
+            VStack(0, [
+                ForEach(
+                    deep2,
+                    (n: number) => n,
+                    (n: State<number>) => {
+                        console.log("r2 " + n.value)
+                        if (armed) {
+                            armed = false
+                            throw new Error("first paint")
+                        }
+                        return Text(`r2 ${n.value}`)
+                    },
+                ),
+            ]),
+        ),
+        Button("show wrap2", () => {
+            try {
+                wraps2.set(1)
+            } catch (e) {
+                console.log("caught wrap2")
+            }
+        }),
+        Button("hide wrap2", () => wraps2.set(0)),
+        Button("bump deep2", () => deep2.set([5])),
         Button("bump other", () => other.set(other.value + 1)),
         Button("drop wrap", () => wraps.set(0)),
         Button("redo wrap", () => wraps.set(1)),

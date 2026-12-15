@@ -475,7 +475,6 @@ fn pass(work: &mut Work) {
                         (states.release)(item_state);
                         (states.release)(index_state);
                         (states.dispose)(owner.bits());
-                        (states.dispose)(owner.bits());
                     });
                     let result = unsafe {
                         js_closure_call2(

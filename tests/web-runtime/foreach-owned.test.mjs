@@ -72,6 +72,19 @@ describe("row-owned bindings", () => {
             assert.deepEqual(await bumpOther("deep 2"), ["deep 1", "deep 2"]);
         });
 
+        test("a keyed host whose first paint throws still ends with its count row", async t => {
+            const { page } = await open(t, dir);
+            await page.getByText("deep 2").waitFor();
+            await click(page, "show wrap2");
+            await until(() => page.printed().includes("caught wrap2"), true);
+            await click(page, "hide wrap2");
+            await click(page, "bump deep2");
+            const from = page.printed().length;
+            await click(page, "bump other");
+            await until(() => page.printed().slice(from).includes("deep 2"), true);
+            assert.ok(!page.printed().includes("r2 5"), "the discarded host painted again");
+        });
+
         test("disposal during the notification calls no discarded listener and skips no live one", async t => {
             const { page } = await open(t, dir);
             await page.getByText("key 2 v0").waitFor();

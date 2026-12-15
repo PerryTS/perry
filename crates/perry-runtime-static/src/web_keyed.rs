@@ -59,11 +59,10 @@ static STATES: StateOps = StateOps {
 /// A host first painted inside a count-form row ends with that row; perry-ui's own owners
 /// cover one painted inside a keyed row.
 extern "C" fn handler(container: i64, key: f64, render: f64, items: f64) {
-    let first = !has_host(container);
-    foreach_keyed_handler(container, key, render, items);
-    if first {
+    if !has_host(container) {
         owners::on_cleanup(Box::new(move || forget_host(container)));
     }
+    foreach_keyed_handler(container, key, render, items);
 }
 
 static INSTALLED: AtomicBool = AtomicBool::new(false);
