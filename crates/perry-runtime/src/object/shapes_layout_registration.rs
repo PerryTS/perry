@@ -113,9 +113,10 @@ thread_local! {
 /// copied from the declared fields and the row at its static word, with none
 /// of the slab's list derivations (`ShapeSlab::written`: no list scan, no
 /// colour mint, no prototype page allocation), and indexed under the row's
-/// facts key. The colour masks keep the bits whose key is this agent's
-/// coloured atom at its storage slot (`layout_probe::agent_list_colours`,
-/// the mint's per-key rule). Generation 0, `Ordinary`, no integrity (the
+/// facts key. The colour masks are the row's under the driver's colouring;
+/// otherwise they keep the bits whose key is this agent's coloured atom at
+/// its storage slot (`layout_probe::born_row_colours`, the mint's per-key
+/// rule). Generation 0, `Ordinary`, no integrity (the
 /// caller checked). False, with nothing published, when the row's prototype
 /// is not `proto_id`, its cell is not this agent's identity word of it, or
 /// the slab refuses the birth: the caller then publishes it computed.
@@ -190,12 +191,14 @@ pub(crate) unsafe fn birth_declared_row(
     record.refresh_key_list_facts(&facts);
     record.refresh_runtime_base(word);
     record.probe = 0;
-    let held = crate::object::layout_probe::agent_list_colours(keys, key_count);
-    record.colour_mask = [row.colour_mask[0] & held[0], row.colour_mask[1] & held[1]];
-    record.colour_store_mask = [
-        row.colour_store_mask[0] & held[0],
-        row.colour_store_mask[1] & held[1],
-    ];
+    // R-ROW-COLOUR-FINAL: the row's masks, final under the driver's colouring.
+    [record.colour_mask, record.colour_store_mask] = crate::object::layout_probe::born_row_colours(
+        keys,
+        key_count,
+        true,
+        [row.colour_mask, row.colour_store_mask],
+    );
+    crate::object::layout_probe::verify_row_colours(&record);
     debug_assert_eq!(row.facts, record.facts_key_with_keys(keys as u64));
     let table = &crate::state::state().shapes;
     if table.slab_mut().birth_static(id, word, record).is_err() {

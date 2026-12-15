@@ -11,6 +11,7 @@ pub(super) fn write_object(
     program_layouts: &std::sync::Arc<perry_codegen::ProgramLayouts>,
     program_static_seeds: std::sync::Mutex<BTreeMap<u32, perry_codegen::BirthShape>>,
     desc_rows: &[perry_codegen::layout_ordinals::DescBandRow],
+    row_colours: perry_codegen::stubs::RowColours,
     target: &Option<String>,
     verbose: u8,
 ) -> Result<Option<PathBuf>> {
@@ -46,6 +47,7 @@ pub(super) fn write_object(
             &program_layouts,
             desc_rows,
             seed_image(args, program_layout_ordinals.dynamic_layouts, target),
+            row_colours,
         )?;
         let seed_path = object_output_dir.join("_perry_static_shape_seeds.o");
         fs::write(&seed_path, &seed_bytes)?;
@@ -95,71 +97,69 @@ fn seed_image_verify() -> bool {
 /// SEEDLINK S1: the image also carries the first agent's atom slot array,
 /// sized for every atom birth tables: the one-character strings, the entries,
 /// and every other atom spelling the `perry_atoms` records of the program's
-/// objects and of `runtime_archives` (the archives the link resolves the
+/// objects and of the runtime archives (the archives the link resolves the
 /// runtime from) define, each spelling once ([`AtomCensus`]). Its rows are
 /// the runtime's atom table entries, laid out as those archives say
 /// (SEEDEXT1). Without a readable archive that says it there is no slot array
 /// (birth places the image into a table of its own, as before).
+///
+/// R-STATIC-BAND S4.5: `census` is [`begin_atom_census`]'s, read before the
+/// seed unit; this adds the objects the link took since (the seed unit,
+/// installs).
 pub(super) fn write_atom_image(
     args: &CompileArgs,
+    census: Option<LinkCensus>,
     obj_paths: &[PathBuf],
     object_output_dir: &PathBuf,
-    dynamic_layouts: bool,
     target: &Option<String>,
-    runtime_archives: &[PathBuf],
 ) -> Result<Option<PathBuf>> {
-    use object::{Object, ObjectSymbol};
-    if dynamic_layouts
-        || !matches!(args.output_type.as_str(), "executable" | "staticlib")
-        || !perry_codegen::CompileOptions::image_is_permanent(
-            &args.output_type,
-            args.unloadable_image,
-        )
-    {
+    let Some(mut census) = census else {
+        return Ok(None);
+    };
+    if !census.add_objects(&obj_paths[census.objects..]) || census.keys.is_empty() {
         return Ok(None);
     }
-    let mut keys = std::collections::BTreeSet::new();
-    let mut census = AtomCensus::default();
-    for path in obj_paths {
-        let Ok(bytes) = fs::read(path) else {
-            return Ok(None);
-        };
-        let Ok(file) = object::File::parse(&*bytes) else {
-            return Ok(None);
-        };
-        census.add_object(&file);
-        for symbol in file.symbols().filter(|s| s.is_definition()) {
-            if let Some(key) = symbol
-                .name()
-                .ok()
-                .and_then(perry_codegen::stubs::key_record_spelling)
-            {
-                keys.insert(key);
-            }
+    let LinkCensus {
+        census,
+        keys,
+        entry_layout,
+        row_colours,
+        ..
+    } = census;
+    let verify = seed_image_verify();
+    let colours = row_colours.as_ref().map(|kept| {
+        let colours = census.colours(&keys);
+        (
+            colours.iter().map(|row| row.bytes.clone()).collect(),
+            colours,
+        )
+    });
+    // R-ROW-COLOUR-FINAL: the seed unit's rows carry the colouring decided
+    // before it; the objects since must not change it.
+    if let (Some(kept), Some((linked, _))) = (&row_colours, &colours) {
+        if kept != linked {
+            let linked: &std::collections::BTreeSet<Vec<u8>> = linked;
+            return Err(anyhow!(
+                "internal error: the link's colouring differs from the seed rows' ({} coloured keys kept before the seed unit, {} after)",
+                kept.len(),
+                linked.len()
+            ));
         }
     }
-    if keys.is_empty() {
-        return Ok(None);
-    }
-    let verify = seed_image_verify();
-    let runtime_atoms = census
-        .add_archives(runtime_archives)
-        .then(|| census.entry_layout())
-        .flatten()
-        .map(
-            |(entry_bytes, entry_align)| perry_codegen::stubs::RuntimeAtoms {
-                bound: census.atoms_beyond(&keys),
-                entry_bytes,
-                entry_align,
-                named: census.named.clone(),
-                // R-ATOM-PLACED: only an executable's link is the whole link
-                // the driver saw (a staticlib's host links objects of its own).
-                complete: args.output_type == "executable" && census.places_every_atom(&keys),
-                // R-COLOUR-CONST: likewise only an executable's colouring is
-                // decided by the inputs the driver read.
-                colours: (args.output_type == "executable").then(|| census.colours(&keys)),
-            },
-        );
+    let runtime_atoms = entry_layout.map(|(entry_bytes, entry_align)| {
+        perry_codegen::stubs::RuntimeAtoms {
+            bound: census.atoms_beyond(&keys),
+            entry_bytes,
+            entry_align,
+            named: census.named.clone(),
+            // R-ATOM-PLACED: only an executable's link is the whole link
+            // the driver saw (a staticlib's host links objects of its own).
+            complete: args.output_type == "executable" && census.places_every_atom(&keys),
+            // R-COLOUR-CONST: likewise only an executable's colouring is
+            // decided by the inputs the driver read.
+            colours: colours.map(|(_, rows)| rows),
+        }
+    });
     let bytes = perry_codegen::stubs::generate_atom_image_object(
         &keys,
         verify,
@@ -169,6 +169,107 @@ pub(super) fn write_atom_image(
     let path = object_output_dir.join("_perry_atom_image.o");
     fs::write(&path, &bytes)?;
     Ok(Some(path))
+}
+
+/// R-STATIC-BAND S4.5 (R-ROW-COLOUR-FINAL): the atom census of the link as
+/// far as it is known before the seed unit: the program's modules
+/// (`obj_paths`) and the runtime `archives`. `None` where no atom image is
+/// written (a dynamic-layout image, a dylib, an unloadable image) or an
+/// object cannot be read. The modules decide every colour: the entry module
+/// carries an atom record of every coloured key (and the colour record of a
+/// declared global or prototype key, `perry-codegen` `layout_desc`), and
+/// the runtime's strong records are the archives'.
+pub(super) fn begin_atom_census(
+    args: &CompileArgs,
+    obj_paths: &[PathBuf],
+    dynamic_layouts: bool,
+    archives: &[PathBuf],
+) -> Option<LinkCensus> {
+    if dynamic_layouts
+        || !matches!(args.output_type.as_str(), "executable" | "staticlib")
+        || !perry_codegen::CompileOptions::image_is_permanent(
+            &args.output_type,
+            args.unloadable_image,
+        )
+    {
+        return None;
+    }
+    let mut census = LinkCensus {
+        census: AtomCensus::default(),
+        keys: Default::default(),
+        objects: 0,
+        entry_layout: None,
+        row_colours: None,
+    };
+    if !census.add_objects(obj_paths) {
+        return None;
+    }
+    census.entry_layout = census
+        .census
+        .add_archives(archives)
+        .then(|| census.census.entry_layout())
+        .flatten();
+    // R-COLOUR-CONST: only an executable's colouring is the driver's (with
+    // the runtime atoms it is emitted beside).
+    if args.output_type == "executable" && census.entry_layout.is_some() {
+        census.row_colours = Some(
+            census
+                .census
+                .colours(&census.keys)
+                .into_iter()
+                .map(|row| row.bytes)
+                .collect(),
+        );
+    }
+    Some(census)
+}
+
+/// [`begin_atom_census`]'s census, the key records read so far, and what the
+/// runtime archives said.
+pub(super) struct LinkCensus {
+    census: AtomCensus,
+    /// Every key record the objects read so far define.
+    keys: std::collections::BTreeSet<(bool, Vec<u8>)>,
+    /// How many of the link's objects were read.
+    objects: usize,
+    /// SEEDEXT1: the runtime archives' atom table entry layout, `None`
+    /// without a readable archive that says one.
+    entry_layout: Option<(u32, u32)>,
+    /// R-ROW-COLOUR-FINAL: the coloured keys whose colour reaches the linked
+    /// image, when the driver decides the agent's colouring.
+    row_colours: Option<std::collections::BTreeSet<Vec<u8>>>,
+}
+
+impl LinkCensus {
+    /// The seed unit's rows' colouring (`perry_codegen::stubs::RowColours`).
+    pub(super) fn row_colours(&self) -> perry_codegen::stubs::RowColours<'_> {
+        self.row_colours.as_ref()
+    }
+
+    /// Read `paths` into the census; false when one cannot be read.
+    fn add_objects(&mut self, paths: &[PathBuf]) -> bool {
+        use object::{Object, ObjectSymbol};
+        for path in paths {
+            let Ok(bytes) = fs::read(path) else {
+                return false;
+            };
+            let Ok(file) = object::File::parse(&*bytes) else {
+                return false;
+            };
+            self.census.add_object(&file);
+            for symbol in file.symbols().filter(|s| s.is_definition()) {
+                if let Some(key) = symbol
+                    .name()
+                    .ok()
+                    .and_then(perry_codegen::stubs::key_record_spelling)
+                {
+                    self.keys.insert(key);
+                }
+            }
+            self.objects += 1;
+        }
+        true
+    }
 }
 
 /// SEEDLINK S1: the distinct atoms the `perry_atoms` records of the link's
