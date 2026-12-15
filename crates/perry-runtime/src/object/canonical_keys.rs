@@ -836,6 +836,7 @@ static CANON_IN_PLACE_APPENDS: std::sync::atomic::AtomicU64 = std::sync::atomic:
 /// reports at process exit — so the panic was reachable, and was OBSERVED on
 /// the first measured run before this was written. A table that is gone holds
 /// no canonical arrays, so `None` is not a lost answer; it is the right one.
+#[inline(always)]
 fn try_with_table<R>(f: impl FnOnce(&mut CanonicalTable) -> R) -> Option<R> {
     CANONICAL_KEYS.try_with(|t| f(&mut t.borrow_mut())).ok()
 }
@@ -909,6 +910,7 @@ pub(crate) fn reserve_nodes(nodes: usize) {
 
 /// [`try_with_table`] for a caller that must produce a value. `default` is
 /// what a torn-down table means for that caller, stated at the call site.
+#[inline(always)]
 fn with_table_or<R>(default: R, f: impl FnOnce(&mut CanonicalTable) -> R) -> R {
     try_with_table(f).unwrap_or(default)
 }
