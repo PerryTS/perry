@@ -10,6 +10,8 @@
 //!   - `coerce_for_kind` — pick `ToBigInt` vs `ToNumber` by destination kind
 //!     for the construction / `set()` paths.
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 use super::{store_at, typed_array_alloc, TypedArrayHeader, KIND_BIGINT64, KIND_BIGUINT64};
 
 #[inline]
@@ -38,6 +40,37 @@ pub(super) fn copy_from_uint8_buffer(
         }
         out
     }
+}
+
+/// The raw 64-bit lane of element `idx` of a BigInt view. `load_at` boxes the
+/// element as a fresh BigInt, which a collection can move or free; a lane can
+/// wait in a Rust buffer, and reading or writing one allocates nothing.
+pub(super) unsafe fn load_lane(ta: *const TypedArrayHeader, idx: usize) -> u64 {
+    let lane = super::data_ptr(ta).cast::<u64>().add(idx);
+    if super::typed_array_has_shared_backing(ta) {
+        (*lane.cast::<AtomicU64>()).load(Relaxed)
+    } else {
+        *lane
+    }
+}
+
+/// Write what [`load_lane`] read.
+pub(super) unsafe fn store_lane(ta: *mut TypedArrayHeader, idx: usize, bits: u64) {
+    let lane = super::data_ptr_mut(ta).cast::<u64>().add(idx);
+    if super::typed_array_has_shared_backing(ta) {
+        (*lane.cast::<AtomicU64>()).store(bits, Relaxed)
+    } else {
+        *lane = bits
+    }
+}
+
+/// The element value of a lane of a BigInt `kind`: a fresh BigInt.
+pub(super) fn box_lane(kind: u8, bits: u64) -> f64 {
+    crate::value::js_nanbox_bigint(if kind == KIND_BIGINT64 {
+        crate::bigint_hooks::js_bigint_from_i64(bits as i64)
+    } else {
+        crate::bigint_hooks::js_bigint_from_u64(bits)
+    } as i64)
 }
 
 /// Coerce a raw (NaN-boxed) source value to the representation `store_at`
