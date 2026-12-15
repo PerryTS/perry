@@ -27,6 +27,8 @@
 //! the next write. `hex` / `latin1` / `ascii` are stateless.
 
 use crate::common::handle::{get_handle_mut, with_handle};
+use perry_base64::engine::general_purpose::{GeneralPurpose, STANDARD, URL_SAFE_NO_PAD};
+use perry_base64::Engine;
 
 use perry_runtime::string::js_string_from_wtf8_bytes;
 use perry_runtime::{js_get_string_pointer_unified, js_string_from_bytes, JSValue, StringHeader};
@@ -621,44 +623,10 @@ fn contains_wtf8_surrogate(bytes: &[u8]) -> bool {
     false
 }
 
-/// Base64 alphabet for `STANDARD` (RFC 4648), matching Node's
-/// `base64` (not `base64url`).
-const B64_ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-fn encode_base64_chunk(triplet: &[u8], out: &mut String) {
-    // Encodes exactly 3 bytes into 4 base64 chars (full chunk).
-    let b0 = triplet[0];
-    let b1 = triplet[1];
-    let b2 = triplet[2];
-    out.push(B64_ALPHABET[(b0 >> 2) as usize] as char);
-    out.push(B64_ALPHABET[(((b0 & 0x3) << 4) | (b1 >> 4)) as usize] as char);
-    out.push(B64_ALPHABET[(((b1 & 0xF) << 2) | (b2 >> 6)) as usize] as char);
-    out.push(B64_ALPHABET[(b2 & 0x3F) as usize] as char);
-}
-
-fn encode_base64_tail(tail: &[u8], out: &mut String, padded: bool) {
-    // Final 1 or 2 bytes — produces 2 or 3 base64 chars + `=` padding to 4.
-    match tail.len() {
-        1 => {
-            let b0 = tail[0];
-            out.push(B64_ALPHABET[(b0 >> 2) as usize] as char);
-            out.push(B64_ALPHABET[((b0 & 0x3) << 4) as usize] as char);
-            if padded {
-                out.push('=');
-                out.push('=');
-            }
-        }
-        2 => {
-            let b0 = tail[0];
-            let b1 = tail[1];
-            out.push(B64_ALPHABET[(b0 >> 2) as usize] as char);
-            out.push(B64_ALPHABET[(((b0 & 0x3) << 4) | (b1 >> 4)) as usize] as char);
-            out.push(B64_ALPHABET[((b1 & 0xF) << 2) as usize] as char);
-            if padded {
-                out.push('=');
-            }
-        }
-        _ => {}
+fn base64_codec(mode: DecodingMode) -> GeneralPurpose {
+    match mode {
+        DecodingMode::Base64Url => URL_SAFE_NO_PAD,
+        _ => STANDARD,
     }
 }
 
@@ -676,20 +644,16 @@ fn write_base64(state: &mut StringDecoderHandle, bytes: &[u8]) -> String {
     let trail = &combined[take..];
     state.base64_partial.extend_from_slice(trail);
 
-    let mut out = String::with_capacity((take / 3) * 4);
-    for chunk in combined[..take].chunks_exact(3) {
-        encode_base64_chunk(chunk, &mut out);
-    }
-    out
+    base64_codec(state.mode).encode(&combined[..take])
 }
 
-fn end_base64(state: &mut StringDecoderHandle, bytes: Option<&[u8]>, padded: bool) -> String {
+fn end_base64(state: &mut StringDecoderHandle, bytes: Option<&[u8]>) -> String {
     let mut out = match bytes {
         Some(b) => write_base64(state, b),
         None => String::new(),
     };
     if !state.base64_partial.is_empty() {
-        encode_base64_tail(&state.base64_partial, &mut out, padded);
+        out.push_str(&base64_codec(state.mode).encode(&state.base64_partial));
         state.base64_partial.clear();
     }
     out
@@ -891,8 +855,7 @@ pub unsafe fn dispatch_string_decoder(handle: i64, method: &str, args: &[f64]) -
                 _ => {
                     let s = match h.mode {
                         DecodingMode::Utf8 => h.utf8.end(bytes_ref),
-                        DecodingMode::Base64 => end_base64(h, bytes_ref, true),
-                        DecodingMode::Base64Url => end_base64(h, bytes_ref, false),
+                        DecodingMode::Base64 | DecodingMode::Base64Url => end_base64(h, bytes_ref),
                         // Hex / Latin1 / Ascii have no carry-over state — `end`
                         // is just a `write` with no trailing flush.
                         DecodingMode::Hex => match bytes_ref {
@@ -1019,5 +982,18 @@ mod tests {
         let out = write_utf16le(&mut s, &[0x4D, 0xDC]);
         assert_eq!(out, "\u{1F44D}".as_bytes());
         assert!(!contains_wtf8_surrogate(&out));
+    }
+
+    #[test]
+    fn base64_modes_use_their_own_alphabet_and_padding_across_writes() {
+        for (mode, middle, tail) in [
+            (DecodingMode::Base64, "+//+", "/+8="),
+            (DecodingMode::Base64Url, "-__-", "_-8"),
+        ] {
+            let mut s = StringDecoderHandle::with_mode(mode);
+            assert_eq!(write_base64(&mut s, &[251, 255]), "");
+            assert_eq!(write_base64(&mut s, &[254, 255, 239]), middle);
+            assert_eq!(end_base64(&mut s, None), tail);
+        }
     }
 }

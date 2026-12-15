@@ -65,7 +65,7 @@ http-server = ["dep:perry-http-server", "dep:bytes"]
 #
 # #5174: `http-client` decomposes into `web-fetch` (the Web Fetch API).
 # Node HTTP is provided only by perry-ext-http.
-turnloop-http-client = ["dep:turnloop-http", "dep:turnloop-tls", "dep:webpki-roots", "dep:perry-tls-session", "dep:url", "dep:http", "dep:perry-base64"]
+turnloop-http-client = ["dep:turnloop-http", "dep:turnloop-tls", "dep:webpki-roots", "dep:perry-tls-session", "dep:url", "dep:http"]
 # The global `fetch` runs on the turnloop client engine only (tokio lane G
 # removed its reqwest fallback), so it needs only the promise bridge it settles
 # through (`async-bridge`), not tokio (turnloop P8 lane L). `dep:base64` rides
@@ -155,7 +155,6 @@ tls-runtime = [
     "dep:perry-tls-session",
     "dep:rustls",
     "dep:rustls-pemfile",
-    "dep:perry-base64",
     "dep:x509-cert",
 ]
 
@@ -167,7 +166,6 @@ external-tls-server = [
     "dep:perry-tls-session",
     "dep:rustls",
     "dep:rustls-pemfile",
-    "dep:perry-base64",
     "dep:x509-cert",
 ]
 
@@ -200,7 +198,7 @@ database-sqlite = ["dep:rusqlite"]
 # bindings so the well-known flip (#466 Phase 4 step 2) can route them
 # to perry-ext-bcrypt / perry-ext-argon2 without taking the rest of
 # the crypto surface offline.
-crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:perry-base64", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
+crypto = ["dep:getrandom", "dep:sha2", "dep:openssl-sys", "dep:sha1", "dep:shake", "dep:sha3_010", "dep:sha3-utils", "dep:md-5", "dep:perry-hex", "dep:hmac", "dep:aes", "dep:cbc", "dep:ecb", "dep:ctr", "dep:scrypt", "dep:pbkdf2", "dep:x25519-dalek", "dep:x448", "dep:ed25519-dalek", "dep:ed448-goldilocks", "dep:aes-gcm", "dep:chacha20poly1305", "dep:chacha20", "dep:poly1305", "dep:ghash", "dep:aes-kw", "dep:hkdf", "dep:p256", "dep:p384", "dep:p521", "dep:rsa", "dep:pkcs1", "dep:pkcs8", "dep:num-bigint", "dep:x509-cert", "dep:ml-kem", "dep:ml-dsa", "async-bridge", "ids", "bundled-bcrypt", "bundled-argon2"]
 bundled-bcrypt = ["dep:perry-ext-bcrypt", "async-bridge"]
 bundled-argon2 = ["dep:argon2", "async-bridge"]
 
@@ -224,7 +222,7 @@ email = []
 # (`toFile` / `toBuffer` / `metadata`) runs on turnloop's pool and settles
 # through the bridge; it used to lean on `full`'s tokio (`async-runtime`).
 image = ["bundled-sharp"]
-bundled-sharp = ["dep:image", "dep:perry-base64", "async-bridge"]
+bundled-sharp = ["dep:image", "async-bridge"]
 
 # HTML parsing — the `cheerio` native binding was removed (bundled copy and
 # `perry-ext-cheerio`, both over `scraper`): npm `cheerio` compiles from
@@ -363,7 +361,7 @@ ctr = { version = "0.10", optional = true }
 scrypt = { version = "0.12", optional = true }
 pbkdf2 = { version = "0.13", features = ["hmac"], optional = true }
 argon2 = { version = "0.6", optional = true }
-perry-base64 = { workspace = true, optional = true }
+perry-base64.workspace = true
 x25519-dalek = { version = "3.0", features = ["static_secrets"], optional = true }
 x448 = { version = "0.14.0-pre.9", features = ["static_secrets"], optional = true }
 ed25519-dalek = { version = "3.0", optional = true }

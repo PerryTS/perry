@@ -2,6 +2,7 @@
 
 use super::payload_transport::{self as p, SocketFields, SOCKET};
 use super::{payload_events as events, payload_provider as provider};
+use perry_base64::{engine::general_purpose::STANDARD, Engine as _};
 use perry_ffi::native_payload::{self as np, OwnerLink, PayloadMiss};
 use perry_ffi::turnloop_net as tl;
 use perry_ffi::{ArrayHeader, JsThis, JsValue, RawClosureHeader, TransientRootScope};
@@ -2315,32 +2316,9 @@ fn deliver_data(
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>(),
         ),
-        Some("base64") => events::string(&base64_encode(bytes)),
+        Some("base64") => events::string(&STANDARD.encode(bytes)),
         Some(_) => events::string(&String::from_utf8_lossy(bytes)),
         None => f64::from_bits(JsValue::from_object_ptr(perry_ffi::alloc_buffer(bytes)).bits()),
     };
     events::emit_rooted(scope, resource, owner, "data", &[value]);
-}
-
-fn base64_encode(bytes: &[u8]) -> String {
-    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let a = chunk[0];
-        let b = chunk.get(1).copied().unwrap_or(0);
-        let c = chunk.get(2).copied().unwrap_or(0);
-        out.push(ALPHA[(a >> 2) as usize] as char);
-        out.push(ALPHA[(((a & 3) << 4) | (b >> 4)) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            ALPHA[(((b & 15) << 2) | (c >> 6)) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            ALPHA[(c & 63) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
 }

@@ -1,0 +1,1 @@
+`new StringDecoder("base64url")` now encodes with the URL-safe alphabet, as Node does; it used `+` and `/`. The duplicated base64 encoders in `perry-runtime`, `perry-stdlib` and `perry-ext-net` are gone: each layer calls one shared encoder.
