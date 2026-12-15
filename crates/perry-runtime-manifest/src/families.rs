@@ -367,6 +367,25 @@ pub const RUNTIME_FAMILIES: &[RuntimeFamily] = &[
             "tty",
         ],
     },
+    // The stdio stream objects. The modules are the ones that hand a stream
+    // out (`optimized_libs::links_process_stdio`) and `process` itself.
+    RuntimeFamily {
+        id: "process_stdio",
+        requires: &["os"],
+        holders: &[],
+        members: &["process.stderr", "process.stdin", "process.stdout"],
+        modules: &[
+            "@lydell/node-pty",
+            "bun-pty",
+            "child_process",
+            "node-pty",
+            "process",
+            "readline",
+            "readline/promises",
+            "repl",
+            "tty",
+        ],
+    },
     RuntimeFamily {
         id: "messaging",
         requires: &["event_target", "thread"],
