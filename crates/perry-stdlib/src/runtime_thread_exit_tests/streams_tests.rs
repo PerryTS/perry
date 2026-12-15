@@ -191,6 +191,7 @@ mod zlib_payloads {
             CALLBACK_COUNT.with(|count| *count.borrow_mut() = Some(worker_callbacks));
             let agent = perry_runtime::agent::enter_worker_agent();
             perry_runtime::gc::gc_init();
+            crate::test_runtime::install();
             js_nm_install_zlib();
             let scope = perry_runtime::gc::RuntimeHandleScope::new();
             let owner = scope.root_nanbox_f64(perry_ext_zlib::js_zlib_create_gzip(undef()));

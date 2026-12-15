@@ -25,7 +25,7 @@ fn isolated(test: impl FnOnce() + Send + 'static) {
         // A running agent loop: port delivery starts after its first timers phase.
         perry_runtime::timer::js_event_loop_timers_phase();
         // A program using ports installs messaging: MessagePort members live on its prototype chain.
-        unsafe { super::install_messaging_for_test() };
+        crate::test_runtime::install();
         CURRENT_WORKER_ID.with(|id| id.set(u64::MAX));
         test();
         perry_runtime::agent::retire_agent(agent);

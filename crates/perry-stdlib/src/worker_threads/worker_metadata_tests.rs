@@ -35,6 +35,7 @@ extern "C" fn on_exit(
 fn metadata_getters_follow_owner_and_exit_pump() {
     std::thread::spawn(|| {
         perry_runtime::agent::enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         unsafe {
             js_shape_run_static_seed();
@@ -80,6 +81,7 @@ fn metadata_getters_follow_owner_and_exit_pump() {
         assert_eq!(read(next.get_nanbox_f64(), "stackSizeMb"), 4.0);
         let foreign = std::thread::spawn(move || {
             perry_runtime::agent::enter_worker_agent();
+            crate::test_runtime::install();
             perry_runtime::gc::gc_init();
             worker_surface::worker_metadata(
                 id,
@@ -124,6 +126,7 @@ fn metadata_getters_follow_owner_and_exit_pump() {
 fn exit_keeps_own_metadata_shadows_and_private_receiver_identity() {
     std::thread::spawn(|| {
         perry_runtime::agent::enter_worker_agent();
+        crate::test_runtime::install();
         perry_runtime::gc::gc_init();
         unsafe {
             js_shape_run_static_seed();
