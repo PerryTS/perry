@@ -379,10 +379,9 @@ fn cross_thread_promise_reaction_survives_full_collections() {
     );
 }
 
-/// The async_bridge promise is pinned in Eden. It used to survive only because
-/// the full trace force-marked every object of a recent general block holding
-/// a pinned header; aged out of that window, the pin alone must keep its
-/// reaction.
+/// The async_bridge promise is pinned in Eden. Aged out of the recent-block window in which
+/// the full trace force-marks every object of a general block holding a pinned header, the
+/// pin alone must keep its reaction.
 #[test]
 fn aged_bridge_promise_reaction_survives_full_collections() {
     assert!(

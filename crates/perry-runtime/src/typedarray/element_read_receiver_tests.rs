@@ -12,8 +12,8 @@
 //! runtime helper "re-validates the object's actual GC kind before touching
 //! memory".
 //!
-//! `js_typed_array_get` did not. Its only receiver check was `clean_ta_ptr`,
-//! which rejects nothing but an address below `0x1000`. So
+//! `js_typed_array_get` therefore cannot rely on `clean_ta_ptr`, which rejects nothing but
+//! an address below `0x1000`. Without a further check, the last read in
 //!
 //! ```text
 //! let P: Int32Array = new Int32Array(1);
@@ -21,11 +21,10 @@
 //! P[0]                                   // perry 0, node 99
 //! ```
 //!
-//! read an `ArrayHeader` as a `TypedArrayHeader`: `length` matched (offset 0
-//! in both), `kind`/`elem_size` came from the low bytes of element 0's NaN
-//! box, and the data pointer sat 8 bytes past the real element region. Every
-//! read answered `0`, with no error and no diagnostic, in the shipped default
-//! configuration.
+//! would read an `ArrayHeader` as a `TypedArrayHeader`: `length` matches (offset 0 in
+//! both), `kind`/`elem_size` come from the low bytes of element 0's NaN box, and the data
+//! pointer sits 8 bytes past the real element region. Every read would answer `0`, with no
+//! error and no diagnostic, in the shipped default configuration.
 //!
 //! ## What each test asserts, and how it can fail
 //!
@@ -34,7 +33,7 @@
 //!   receivers on its own, the classifier below is redundant — that test
 //!   failing is a signal to re-read the guard, not to delete the test.
 //! * the plain-array read tests assert the ELEMENT VALUES (`99`, `101`), not
-//!   merely "did not panic". The pre-#8100 code returns `0.0` for both, so a
+//!   merely "did not panic". A read that trusts the receiver returns `0.0` for both, so a
 //!   regression cannot pass them (CLAUDE.md's fourth way a gate cannot fail).
 //! * the typed-array controls store a value that only survives per-kind
 //!   truncation (`70000 & 0xFFFF == 4464`), so a fallback that hijacked the
@@ -110,9 +109,9 @@ fn js_typed_array_get_reads_a_plain_array_receiver() {
     let _serialized = crate::array::test_serialize();
     let arr = plain_array(&[99.0, 101.0]);
 
-    // Pre-#8100 both of these were 0.0: `crate::typedarray::element_length(ta)` read the ArrayHeader's
-    // length (2, so the bounds check passed), `crate::typedarray::element_kind(ta)` read the low byte
-    // of element 0's NaN box (0 == KIND_INT8) and `elem_size` the next (0).
+    // A read that trusts the receiver gives 0.0 for both: `element_length(ta)` reads the
+    // ArrayHeader's length (2, so the bounds check passes), `element_kind(ta)` reads the low
+    // byte of element 0's NaN box (0 == KIND_INT8) and `elem_size` the next (0).
     assert_eq!(js_typed_array_get(as_typed(arr), 0), 99.0);
     assert_eq!(js_typed_array_get(as_typed(arr), 1), 101.0);
 }
@@ -130,8 +129,7 @@ fn js_typed_array_get_is_undefined_past_a_plain_array_receiver() {
 fn js_typed_array_get_is_undefined_for_a_non_pointer_receiver() {
     // `let P: Int32Array = new Int32Array(1); P = 42 as any; P[0]` — codegen
     // masks POINTER_MASK over the f64 bits of `42`, which leaves 0. The
-    // answer is `undefined` (what node prints), not the `0.0` this used to
-    // return.
+    // answer is `undefined` (what node prints), not `0.0`.
     assert!(is_undefined(js_typed_array_get(std::ptr::null(), 0)));
 }
 
@@ -152,7 +150,7 @@ fn js_typed_array_index_get_dynamic_reads_a_plain_array_receiver() {
     let arr = plain_array(&[99.0, 101.0]);
     let recv = as_typed(arr);
 
-    // Numeric key — pre-#8100 this answered `undefined` for every index.
+    // Numeric key: a plain-array receiver answers its element.
     assert_eq!(js_typed_array_index_get_dynamic(recv, 0.0), 99.0);
     assert_eq!(js_typed_array_index_get_dynamic(recv, 1.0), 101.0);
     assert!(is_undefined(js_typed_array_index_get_dynamic(recv, 2.0)));

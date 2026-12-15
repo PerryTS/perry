@@ -25,11 +25,10 @@ fn serialized_parent(obj: *mut crate::object::ObjectHeader) -> u32 {
 }
 
 /// The discriminating quantity. A plain object that has been READ once
-/// carries a ShapeId in `parent_class_id`; before this fix that id was
-/// serialized and replayed as a class-parent edge, so the receiving thread
-/// ran `register_class(0, <shape id>)`. The test asserts BOTH halves: the
-/// stamp is really there (so the fixture is not vacuous) and it does not
-/// reach the wire.
+/// carries a ShapeId in `parent_class_id`. Serialized and replayed as a class-parent edge,
+/// that id would make the receiving thread run `register_class(0, <shape id>)`. The test
+/// asserts BOTH halves: the stamp is really there (so the fixture is not vacuous) and it does
+/// not reach the wire.
 #[test]
 fn a_plain_objects_shape_stamp_is_not_serialized_as_a_parent_class_id() {
     let _lock = crate::gc::global_side_table_test_lock();

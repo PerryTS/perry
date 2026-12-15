@@ -273,16 +273,15 @@ pub fn diagnostics_channel_process_pending() -> i32 {
 
 // Known follow-ups for the thread-local state below:
 //
-// * #1309 — channels used to be pinned for the process lifetime. A soft
-//   cap now evicts the oldest *inactive* channels (no subscribers, no
+// * #1309 — a soft cap evicts the oldest *inactive* channels (no subscribers, no
 //   stores) once the map crosses `DIAG_CHANNEL_SOFT_CAP`, so a long-running
 //   service that mints per-request channel names stays bounded (see
 //   `evict_inactive_diag_channels_if_needed`). Full weak-collection (drop a
 //   channel the moment no user reference and no subscriber remain) still
 //   needs a GC post-sweep hook or a weak-ref primitive.
 //
-// * #1310 — the JS-owning maps remain `thread_local!`, but worker publishes
-//   now enqueue arena-independent payloads for the main/event-loop thread
+// * #1310 — the JS-owning maps are `thread_local!`, but worker publishes
+//   enqueue arena-independent payloads for the main/event-loop thread
 //   when a process-global subscriber count exists for a string channel.
 pub(crate) enum UncaughtError {
     Caught(crate::exception::Caught),
@@ -1304,8 +1303,8 @@ pub(crate) extern "C" fn store_chain_thunk(
 /// rest closure (fixed_arity 0) so the dispatcher bundles the FULL argument
 /// list — `context`, `callback`, `thisArg`, and every trailing `...args` — into
 /// a single JS array, regardless of how many arguments the caller passed
-/// (#3082). The fixed five-argument `cast5` entrypoint used previously capped
-/// the forwarded callback arguments at two.
+/// (#3082). A fixed five-argument `cast5` entrypoint would cap the forwarded callback
+/// arguments at two.
 pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(
         crate::fn_info!(#[realm(realm_decl! { "%DiagChannelRunStores%", provider = closure, effects = { calls(pool("node:diagnostics_channel:subscribers"), this = prim(undefined), args = [arg(0), prim(str)]); escapes(arg(0)); calls(arg(1), this = arg(2), args = [rest(3)]); returns(returned(1)) } })] export crate::node_submodules::diagnostics::diag_channel_run_stores, 1; with_rest_kind(0, crate::closure::FN_REST_SYNTHETIC_ARGUMENTS)),
@@ -1319,8 +1318,8 @@ pub(crate) fn run_stores_method_closure(id: i64) -> f64 {
 /// synthetic-arguments closure so the FULL argument list — `fn`, `position`,
 /// `context`, `thisArg`, and every trailing `...args` — is bundled into one JS
 /// array, letting `traceCallback` honor `position` and forward all surrounding
-/// arguments (#3086). The fixed seven-argument `cast7` entrypoint used
-/// previously ignored `position` and dropped extra arguments.
+/// arguments (#3086). A fixed seven-argument `cast7` entrypoint would ignore `position`
+/// and drop extra arguments.
 pub(crate) fn trace_callback_method_closure(id: i64) -> f64 {
     let c = js_closure_alloc(diagnostics_trace::diag_trace_callback_info(), 1);
     crate::closure::closure_set_capture_word(c, 0, id);

@@ -193,27 +193,12 @@ fn observe_pointer(addr: usize) {
     if crate::value::addr_class::is_proxy_cell(addr) {
         mark_old(ReceiverReprFamily::Proxy);
     }
-    // #340/#341 GATE A: `timer` has migrated to ordinary objects, so no timer
-    // receiver can be a small band id any more and this family can never be
-    // marked old again. The fixture asserts `observed_old == 0` for it.
-    // #340/#341 GATE A: `text` has migrated to ordinary objects, so no text
-    // receiver can be a small band id any more and this family can never be
-    // marked old again. The fixture below asserts `observed_old == 0` for it;
-    // that inversion is the per-family record that the migration landed.
-    // #340/#341 GATE A: `tui` has migrated, so its arm is gone from here too.
-    // `tui::is_known_handle` survives for the ledger's own question ("does any
-    // small id still reach a funnel?") but is no longer consulted on this
-    // path: a tui handle is a heap object, and asking three registries whether
-    // an arbitrary heap address is one of their ids took three mutexes to
-    // answer "no".
+    // Families already migrated to ordinary objects (timer, text, tui, null_stub, async_hook,
+    // async_resource) have no arm: their receivers are never small band ids, and a tui handle
+    // is a heap object, so no registry is asked whether an arbitrary heap address is one of
+    // their ids. The fixtures assert `observed_old == 0` for timer, text, async_hook and
+    // async_resource.
     // Each remaining family deletes its arm here as it moves.
-    // #340/#341 GATE A: `null_stub` has migrated to an ordinary object, so
-    // its arm is gone from here, and `is_null_stub_address` with it: it could
-    // only ever have answered for a `.data` static no longer handed to JS.
-    // #340/#341 GATE A: `async_hook` and `async_resource` have migrated to
-    // ordinary objects, so neither can hand a header-less `Box` to a funnel
-    // any more and their arms are gone from here. The fixtures below assert
-    // `observed_old == 0` for both.
     if crate::shared_sab::is_shared_sab(addr) {
         mark_old(ReceiverReprFamily::Sab);
     }

@@ -364,14 +364,10 @@ fn set_to_string_tag(obj: *mut ObjectHeader, tag: &str) {
 /// Uses the class-DEFAULT variant, not `object_set_static_prototype`. Attaching
 /// `%ArrayIteratorPrototype%` to a fresh array iterator is exactly what that
 /// function documents — a chain identical for every instance of the class — and
-/// not a user `Object.setPrototypeOf`. Before #9251, the loud variant's
-/// divergence bit was also the user-override signal, so every built-in iterator
-/// appeared user-reparented. A caller treating that as "the per-instance chain
-/// is authoritative, resolve methods by ordinary inheriting lookup" then
-/// reached the `%…IteratorPrototype%` `next` THUNK,
-/// which resolves its receiver from the call-site `this` rather than the
-/// bound `this` (#7576) — producing `Method %IteratorPrototype%.next called on
-/// incompatible receiver`. The prototype itself is still recorded either way;
+/// not a user `Object.setPrototypeOf`. The loud variant's divergence bit is also the
+/// user-override signal, which would make every built-in iterator look user-reparented
+/// (#9251), and the `%…IteratorPrototype%` `next` would then see the wrong `this` (#7576).
+/// The prototype itself is still recorded either way;
 /// the class-default variant also avoids the divergence bit and cache flushes.
 fn chain_to(child: *mut ObjectHeader, parent: *mut ObjectHeader) {
     let parent_bits = crate::value::js_nanbox_pointer(parent as i64).to_bits();
@@ -832,12 +828,9 @@ pub(crate) unsafe fn call_overridden_iterator_next(
     }
     // The null-tower proof above is dead on any program that has allocated
     // one iterator: `attach_iterator_prototype` materializes the tower at the
-    // FIRST iterator allocation, so every builtin advance after that reached
-    // the by-name lookup below and minted a fresh "next" key string just to
-    // learn nothing was patched — one 24-byte string per `for…of` step, on
-    // every array / Map / Set / string iterator in the program (~137,000 per
-    // 400-character claude-code reply; the second 32-byte site of the
-    // 2026-09-06 allocation census).
+    // FIRST iterator allocation, so every builtin advance after that would reach the
+    // by-name lookup below and mint a fresh "next" key string per `for…of` step, just to
+    // learn nothing was patched.
     //
     // Allocation-free proof of "not overridden": the prototype's OWN `next`
     // slot still holds a closure whose native entry is the canonical thunk,
@@ -847,7 +840,7 @@ pub(crate) unsafe fn call_overridden_iterator_next(
     // (#6759 C2), needed because `defineProperty(proto, "next", {get})` on
     // an existing data property leaves the old closure in the slot and puts
     // the accessor in the side table. Anything else — replaced, deleted,
-    // accessor, a bound copy — takes the by-name path, unchanged.
+    // accessor, a bound copy — takes the by-name path.
     // The closure body is NOT covered by the enclosing `unsafe fn`'s implicit
     // unsafe block, so the call is spelled out.
     if proto.with_const_ptr::<ObjectHeader, _>(|proto| unsafe {
@@ -916,10 +909,7 @@ pub(crate) fn array_iterator_next_is_canonical() -> bool {
 
 /// The prototype-override probe must be free on the path every real program
 /// takes: tower materialized (any iterator allocation does that), nothing
-/// patched. Before this module's `prototype_next_is_canonical`, that path
-/// allocated a "next" key string per call — the second-largest 32-byte
-/// allocation site of a claude-code reply (2026-09-06 census, ~137,000 per
-/// 400 characters), mislabelled there as a substring copy.
+/// patched. It must not allocate a "next" key string per call.
 #[cfg(test)]
 mod override_probe_allocation_tests {
     use super::*;

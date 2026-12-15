@@ -17,9 +17,7 @@ use std::fmt::Write as FmtWrite;
 /// SerializeJSONProperty step 2 (`toJSON`) for a heap-valued object member,
 /// applied by the object walk BEFORE the member's key is written so a member
 /// whose `toJSON` returns `undefined` can be OMITTED per spec (test262
-/// JSON/stringify/value-tojson-arguments) instead of emitting `"k":null` — the
-/// key used to be written first, with `toJSON` running only in the value
-/// recursion below.
+/// JSON/stringify/value-tojson-arguments) instead of emitting `"k":null`.
 ///
 /// Returns `Some(result)` ONLY when a callable `toJSON` actually ran (the value
 /// is a plain object/array carrying one); `result` is what it returned. The

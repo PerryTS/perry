@@ -826,9 +826,7 @@ fn native_instanceof(
     // `Object` — ECMAScript spec: `x instanceof Object` is true for any
     // non-primitive (every object/array/function/Map/Set/Buffer/RegExp/
     // Date/typed-array/Promise/etc.). The codegen maps `Object` to this
-    // reserved id (#585 follow-up: pre-#585 fix this case worked by
-    // accident because the codegen produced `class_id = 0` and the
-    // runtime returned true via `0 == 0` on the obj_class_id check).
+    // reserved id (#585).
     if class_id == CLASS_ID_OBJECT {
         if jsval.is_pointer() {
             // A Symbol is a POINTER_TAG heap allocation but a PRIMITIVE, not an

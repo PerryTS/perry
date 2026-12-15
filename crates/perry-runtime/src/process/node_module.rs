@@ -901,11 +901,8 @@ extern "C" fn module_hooks_deregister(
     _this: crate::closure::JsThis,
 ) -> f64 {
     let id = js_closure_get_capture_f64(closure, 0) as u64;
-    // 2026-07-09 GC audit wave 2: deregister used to only flip `active`,
-    // leaving the resolve/load closures strongly rooted by
-    // `scan_process_module_loader_roots_mut` forever. Every consumer
-    // filters on `active`, so removing the entry is observably identical —
-    // and actually releases the hook closures.
+    // Deregistering removes the entry, which releases the resolve/load closures that
+    // `scan_process_module_loader_roots_mut` roots for as long as it exists.
     MODULE_LOADER_HOOKS.with(|hooks| {
         hooks.borrow_mut().retain(|entry| entry.id != id);
     });

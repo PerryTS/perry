@@ -739,11 +739,10 @@ pub(crate) mod stdlib_pump {
 
     // Runtime-internal reactor pumps (child_process, node-pty) register here
     // when their first live handle appears, mirroring `STDLIB_PUMP_FN`. The
-    // static calls that used to sit in `js_run_stdlib_pump` pinned those
-    // subsystems (and, via the child-process emitter → cluster chain, the
-    // whole module-namespace web) into every binary; an armed slot links a
-    // reactor exactly when the program can create its handles. Slots are
-    // append-only and idempotent per function.
+    // static calls from `js_run_stdlib_pump` would pin those subsystems (and, via the
+    // child-process emitter → cluster chain, the whole module-namespace web) into every
+    // binary; an armed slot links a reactor exactly when the program can create its handles.
+    // Slots are append-only and idempotent per function.
     const RUNTIME_PUMP_SLOTS: usize = 4;
     static RUNTIME_PUMP_FNS: [AtomicPtr<()>; RUNTIME_PUMP_SLOTS] = [
         AtomicPtr::new(null_mut()),

@@ -1,11 +1,10 @@
 //! #7850: the header-directed probe dispatch in `gc_pointer_and_type_from_value`.
 //!
-//! Every dynamic method call goes through that function, and it used to run four
-//! side-registry probes — `is_registered_set`, `is_registered_map`,
-//! `is_regex_pointer`, `is_registered_symbol` — before reading the `GcHeader`
-//! that already records the kind three of them were looking for. The symbol one
-//! is the expensive one: a process-global `Mutex` plus a SipHash, entered on
-//! every dispatch as soon as ANY `Symbol` exists, which one `for…of` makes true
+//! Every dynamic method call goes through that function, which reads the `GcHeader`
+//! first, since it already records the kind that three of the side-registry probes —
+//! `is_registered_set`, `is_registered_map`, `is_regex_pointer`, `is_registered_symbol` —
+//! look for. The symbol one is the expensive one: a process-global `Mutex` plus a SipHash,
+//! entered on every dispatch as soon as ANY `Symbol` exists, which one `for…of` makes true
 //! (it materialises `Symbol.iterator`).
 //!
 //! These tests pin the two halves that a re-ordering can break:

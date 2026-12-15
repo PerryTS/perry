@@ -323,9 +323,7 @@ unsafe fn dispatch_map_set_installed(
                         f64::from_bits(crate::value::TAG_UNDEFINED)
                     }
                     "size" => crate::set::js_set_size(set) as f64,
-                    // #2856: dynamic Set iterator methods previously fell
-                    // through to `undefined` (only add/has/delete/clear/size
-                    // were handled). Return real iterator objects; `entries`
+                    // #2856: dynamic Set iterator methods return real iterator objects; `entries`
                     // yields `[v, v]` pairs.
                     // `class X extends Set` default iterator (`[Symbol.iterator]`)
                     // is `values()` — matches the builtin Set.

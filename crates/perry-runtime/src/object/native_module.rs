@@ -119,9 +119,8 @@ crate::perry_thread_local! {
     /// from 8 KiB to 64 KiB. It is a plain writable property of each realm's
     /// `Buffer`, so any value may be stored: per-thread (a worker's write never
     /// reaches the main thread, as in Node) and visited by
-    /// `scan_native_callable_export_roots_mut`. #11471: it used to be a
-    /// process-global atomic, which kept an object/string written by an
-    /// exited thread as a dangling, unrooted address.
+    /// `scan_native_callable_export_roots_mut`. A process-global atomic would keep an
+    /// object/string written by an exited thread as a dangling, unrooted address (#11471).
     static BUFFER_POOL_SIZE_BITS: Cell<u64> = const { Cell::new(65536f64.to_bits()) };
     pub(crate) static UTIL_INSPECT_DEFAULT_OPTIONS: Cell<u64> = const { Cell::new(0) };
     pub(crate) static UTIL_INSPECT_STYLES: Cell<u64> = const { Cell::new(0) };
@@ -1371,11 +1370,10 @@ pub extern "C" fn js_native_module_named_esm_export_value(module: f64, property:
 
 /// Armed `.constructor` resolver for `MODULE_CJS` instances (binary size).
 ///
-/// The generic field-read tail used to call
-/// [`module_constructor_identity_value`] directly, which made every binary
-/// retain the `node:module` export machinery. A `MODULE_CJS_CLASS_ID` object
-/// is only ever minted by `js_module_module_new`, which arms this slot first,
-/// so an unarmed slot and a matching class id cannot coexist.
+/// The generic field-read tail does not call [`module_constructor_identity_value`]
+/// directly: that would make every binary retain the `node:module` export machinery. A
+/// `MODULE_CJS_CLASS_ID` object is only ever minted by `js_module_module_new`, which arms this
+/// slot first, so an unarmed slot and a matching class id cannot coexist.
 static MODULE_CJS_CONSTRUCTOR_HOOK: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 

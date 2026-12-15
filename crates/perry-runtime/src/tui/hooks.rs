@@ -657,12 +657,10 @@ pub extern "C" fn js_perry_tui_use_memo(fn_closure: i64, deps_array: i64) -> f64
 /// (matches React).
 ///
 /// The internal id is the slot index + 1 (so it is never 0, which the
-/// dispatch layer treats as a null pointer). Since #340/#341 that id no
-/// longer crosses into JS: the handle is an OBJECT carrying the id in its
-/// `ObjectMeta.native_state`, and the SLOT owns that object so the second
-/// render's `useRef` at the same index hands back the same one — React's
-/// `useRef` is stable across renders, and it used to be stable here only
-/// because the id was a pure function of the index.
+/// dispatch layer treats as a null pointer). That id does not cross into JS (#340/#341):
+/// the handle is an OBJECT carrying the id in its `ObjectMeta.native_state`, and the SLOT
+/// owns that object so the second render's `useRef` at the same index hands back the same
+/// one, as React's `useRef` is stable across renders.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_use_ref(initial: f64) -> i64 {
     let idx = next_idx();
@@ -709,7 +707,7 @@ pub extern "C" fn js_perry_tui_use_ref(initial: f64) -> i64 {
 }
 
 /// `ref.get()` — read the slot's stored value. `handle` is the unboxed
-/// receiver payload: the handle OBJECT's address since #340/#341, resolved to
+/// receiver payload: the handle OBJECT's address (#340/#341), resolved to
 /// a slot id at entry before anything that could allocate.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_perry_tui_ref_get(handle: i64) -> f64 {

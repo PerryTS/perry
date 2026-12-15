@@ -535,8 +535,7 @@ pub(crate) unsafe fn typed_array_set_own_property(
 /// non-extensible typed array. A `false` return is what makes
 /// `Reflect.set(ta, k, v)` report `false` and a strict `ta.k = v` throw a
 /// TypeError, matching a plain object's OrdinaryDefineOwnProperty rejection
-/// (previously every path returned `true`, silently swallowing the rejection —
-/// test262 TypedArrayConstructors/internals/Set key-is-not-numeric-index).
+/// (test262 TypedArrayConstructors/internals/Set key-is-not-numeric-index).
 pub(crate) unsafe fn typed_array_set_property_by_name(
     owner: usize,
     name: &str,
@@ -917,8 +916,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
             // #8100: the variable-key twin of the `js_typed_array_get` bug.
             // Codegen emits this helper for a reassigned local whose DECLARED
             // type is a typed array, so the receiver is routinely a plain
-            // array/object; the pre-#8100 arm answered `undefined` for all of
-            // them. Classify the raw address and take the ordinary `[[Get]]`
+            // array/object. Classify the raw address and take the ordinary `[[Get]]`
             // when it is not a typed array. No recursion: `js_dyn_index_get`
             // re-enters this function only when `lookup_typed_array_kind`
             // succeeds, which is precisely the case
@@ -934,10 +932,9 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
                 // the diversion, never the element read" — while
                 // `typed_array_addr_from_value` gates on
                 // `typed_array_owner_kind`, i.e. the registry alone. Where they
-                // disagree this arm used to answer `undefined`, which made the
-                // two READ helpers contradict each other on the same receiver:
-                // `js_typed_array_get` (constant index) reads the element,
-                // `js_typed_array_index_get_dynamic` (runtime key) did not.
+                // disagree this arm must not answer `undefined`: the two READ helpers would contradict
+                // each other on the same receiver, `js_typed_array_get` (constant index) reading the
+                // element and `js_typed_array_index_get_dynamic` (runtime key) not.
                 // Codegen picks between them on nothing but whether the key is
                 // a proven integer. Resolve the classifier's answer into an
                 // owner and run the same key logic instead.
@@ -998,7 +995,7 @@ pub(crate) unsafe fn typed_array_index_get_dynamic(owner_bits: usize, key: f64) 
         // `undefined`, `null`, a boolean, an object or a BigInt: ToPropertyKey
         // first. `ta[undefined]` reads the ordinary property "undefined", and
         // `ta[1n]` the element at "1", so the key takes the string dispatch
-        // above. Before, every such key fell to the `undefined` below.
+        // above.
         return typed_array_index_get_dynamic(owner_bits, property_key_string(key));
     }
     if key.is_finite() {
@@ -1061,7 +1058,7 @@ pub extern "C" fn js_typed_array_index_set_dynamic(
         if !jsval.is_number() {
             // `undefined`, `null`, a boolean, an object or a BigInt: ToPropertyKey
             // first, then the string dispatch above. `ta[undefined] = v` creates
-            // the ordinary property "undefined"; it used to be dropped.
+            // the ordinary property "undefined".
             return store_keeping_value(value, |value| {
                 let key_ptr =
                     crate::builtins::js_string_coerce(key) as *const crate::string::StringHeader;

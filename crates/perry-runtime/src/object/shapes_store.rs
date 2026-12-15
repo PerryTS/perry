@@ -17,20 +17,10 @@
 //!   (`ShapeTableInner::families`). One entry per keys array names every
 //!   descriptor id currently indexed under that address. Exact-facts interning
 //!   walks the family and compares the remaining facts against the slab
-//!   record, which is what lets the table drop the second, facts-keyed reverse
-//!   map it used to carry: a family is small by construction — a SHARED keys
-//!   array is immutable, so its descriptors differ only in the birth bound or
-//!   a semantic generation, and an OWNED array retires its growth history
+//!   record, so no second, facts-keyed reverse map is needed: a family is small by
+//!   construction — a SHARED keys array is immutable, so its descriptors differ only in the
+//!   birth bound or a semantic generation, and an OWNED array retires its growth history
 //!   eagerly (`retire_owned_shape_siblings`).
-//!
-//! Measured on the compiled claude-code TUI at idle (`PERRY_GC_CENSUS`), the
-//! previous layout — a `PtrHashMap<u32, Box<ShapeDescriptor>>` beside two
-//! `Vec<u32>`-valued reverse maps — cost ~330 bytes per live descriptor:
-//! a 56-byte record in a 64-byte allocator bin, a 16-byte map entry at 25%
-//! load after `shrink_to(2 * len)`, a 57-byte facts-map bucket, and a 33-byte
-//! keys-map bucket, plus a 16-byte `Vec` buffer per reverse entry. A packed
-//! 32-byte slab record with one 24-byte family bucket per keys array is the
-//! same information at a fraction of the bytes.
 
 use super::{
     ShapeDescriptor, ShapeObjectKind, EXOTIC_SHAPE_ID_BASE, SHAPE_ID_BASE, SITE_SHAPE_ID_END,
@@ -188,8 +178,8 @@ pub(crate) struct ShapeRecord {
     /// Offsets: bound 40, special mask 44, rep 48, extras 56, prototype cell 64.
     position_bound: u32,
     /// For a `REP_SPECIAL` lane, one means ConstFn and zero reserves the
-    /// NoPointer interpretation for P5. This uses the old padding at 44;
-    /// with no special lanes it is zero and old shape identity is unchanged.
+    /// NoPointer interpretation for P5. This uses the padding at 44; with no special lanes it
+    /// is zero and shape identity is unaffected.
     special_constfn_mask: u32,
     /// Charter step 5: the per-slot field representation, two bits per inline
     /// slot 0..32 (`field_rep`). An identity fact under

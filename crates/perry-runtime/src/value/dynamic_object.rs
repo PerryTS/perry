@@ -199,7 +199,7 @@ crate::cteval!(pure);
 /// Read `.length` with ordinary JavaScript property semantics.
 ///
 /// [`js_value_length_f64`] is deliberately numeric: array internals feed its
-/// result through `ToLength`, so a missing property historically collapses to
+/// result through `ToLength`, so a missing property collapses to
 /// zero there.  A source-level `receiver.length` read cannot use that sentinel
 /// when its inline layout guard misses.  TypeScript annotations are erased, so
 /// a receiver declared as an array may hold a number (whose `length` is
@@ -705,8 +705,7 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
     // #1545: Promise `then`/`catch`/`finally` value-reads return a bound
     // function (so `typeof p.then === "function"` and `const f = p.then`
     // work). Call-form `p.then(cb)` is lowered separately by codegen; this
-    // covers the value-read path the generic getter previously dropped to
-    // `undefined`.
+    // covers the value-read path.
     //
     // #5226: skip for off-GC-heap header-less allocations (small typed arrays
     // — buffers were already handled above): they have no `GcHeader`, so the
@@ -756,11 +755,9 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         }
     }
 
-    // #8113: `GcHeader.obj_type == GC_TYPE_ERROR`. This used to read the punned
-    // `object_type` word at offset 0; offset 0 is `class_id` now, so the raw
-    // read would classify every object whose class id happens to be
-    // `OBJECT_TYPE_ERROR` (= 2) as an Error and hand its field slots to
-    // `ErrorHeader`'s accessors.
+    // #8113: `GcHeader.obj_type == GC_TYPE_ERROR`, not a raw read at offset 0: that is
+    // `class_id`, so every object whose class id happens to be `OBJECT_TYPE_ERROR` (= 2)
+    // would classify as an Error and hand its field slots to `ErrorHeader`'s accessors.
     let is_native_error = crate::error::ptr_is_native_error(ptr as usize);
 
     // Handle native module namespace objects (e.g., `const fn = fs.lstatSync`)
@@ -784,10 +781,9 @@ pub unsafe extern "C" fn js_dynamic_object_get_property(
         // over the builtin slot. The compiled member-get path consults these,
         // but this lower-level dynamic getter — used by
         // `Object.defineProperties` to read each descriptor off the properties
-        // bag — historically dropped straight to `undefined` for any key other
-        // than the five native slots, so an accessor/data expando on an Error
-        // read as `undefined` (and `defineProperties(obj, errObj)` then threw
-        // "Property description must be an object: undefined").
+        // bag — must consult them for any key other than the five native slots, or an
+        // accessor/data expando on an Error reads as `undefined` (and `defineProperties(obj,
+        // errObj)` throws "Property description must be an object: undefined").
         if let Some(v) = crate::object::exotic_expando::exotic_get_own_property(
             ptr as usize,
             crate::object::exotic_expando::ExoticKind::Error,

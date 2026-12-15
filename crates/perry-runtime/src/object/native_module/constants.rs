@@ -477,9 +477,8 @@ pub(crate) unsafe fn selected_normalized_constant(
             "performance" => Some(crate::perf_hook_slots::performance_namespace()),
             "timeOrigin" => Some(crate::perf_clock::time_origin_ms()),
             "nodeTiming" => Some(crate::perf_hook_slots::js_perf_node_timing()),
-            // `constants` used to share the `perf_hooks` tag, which made
-            // `Object.keys(constants)` enumerate the MODULE's export list
-            // instead of the GC constants. It is its own namespace in Node.
+            // `constants` is its own namespace in Node: sharing the `perf_hooks` tag would make
+            // `Object.keys(constants)` enumerate the MODULE's export list instead of the GC constants.
             "constants" => Some(create_sub_namespace("perf_hooks.constants")),
             _ => None,
         },

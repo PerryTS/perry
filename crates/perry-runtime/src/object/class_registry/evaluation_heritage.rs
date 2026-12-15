@@ -89,8 +89,7 @@ pub(crate) fn push_active_class_evaluation(class_value: f64) -> ActiveClassEvalu
 /// constructor that is running, and each nested replay pushes its own frame, so
 /// a chain of same-template evaluations walks one step per level instead of
 /// resolving to the same parent forever. `None` means "no per-evaluation answer
-/// here" — the caller falls back to the template stash, which is the whole of
-/// the pre-#9364 behaviour.
+/// here" — the caller falls back to the template stash.
 pub(crate) fn active_class_evaluation_parent(class_id: u32) -> Option<f64> {
     if class_id == 0 {
         return None;
@@ -171,8 +170,7 @@ pub(crate) fn is_self_heritage_value(class_id: u32, parent_bits: u64) -> bool {
 /// chain walk (`object/instanceof.rs`'s `class_chain_reaches_dynamic`) is
 /// gated on it: the overwhelming majority of programs never evaluate a
 /// heritage-carrying class expression more than once, and this keeps that
-/// case exactly as cheap as it was before this fix (one relaxed-cost atomic
-/// load) instead of paying a table lookup at every hop of every
+/// case at one relaxed atomic load instead of a table lookup at every hop of every
 /// `instanceof` check. See `registry_latch.rs`.
 pub(crate) static CLASS_OBJECT_HERITAGE_PIN_LATCH: crate::registry_latch::RegistryLatch =
     crate::registry_latch::RegistryLatch::new();
@@ -183,17 +181,12 @@ pub(crate) static CLASS_OBJECT_HERITAGE_PIN_LATCH: crate::registry_latch::Regist
 ///
 /// `js_class_evaluation_object`'s pin lives on the CLASS OBJECT and answers
 /// "what is MY parent" — `super()`, the prototype chain, and capture
-/// resolution above all already consult it. Nothing, though, gave the
-/// resulting INSTANCE a way back to that same evaluation: an instance
-/// carries only its class's shared TEMPLATE `class_id`
-/// (`ObjectHeader.class_id`), identical for every evaluation of the same
-/// factory. `instanceof`'s class-chain walk therefore fell back to
-/// `CLASS_REGISTRY`/`get_parent_class_id` — the same last-write-wins table
-/// `super()` used to read before #9364 — so an instance built from an
-/// EARLIER evaluation, checked after a LATER evaluation of the same
-/// template has run, could construct correctly (via the class-object pin
-/// above) yet fail `instanceof` against its own true parent (the later
-/// evaluation's parent shadows it in that shared table).
+/// resolution above all already consult it. An INSTANCE carries only its class's
+/// shared TEMPLATE `class_id` (`ObjectHeader.class_id`), identical for every evaluation
+/// of the same factory, and the shared `CLASS_REGISTRY`/`get_parent_class_id` table is
+/// last-write-wins. Without a pin, an instance built from an EARLIER evaluation would
+/// fail `instanceof` against its own true parent once a LATER evaluation of the same
+/// template has run (the later evaluation's parent shadows it in that table).
 ///
 /// Pinning the constructing class object onto the instance too closes that
 /// gap: `object/instanceof.rs`'s `class_chain_reaches_dynamic` walks from

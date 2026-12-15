@@ -49,26 +49,12 @@ extern "C" fn fake_generator_body(
 /// paying it here keeps the call under test down to its own two, so the
 /// injected trigger lands where we intend.
 ///
-/// **Must call the builder directly.** This used to go through
-/// `js_generator_attach_prototype(TAG_UNDEFINED, 0)`, banking on that helper
-/// reaching `generator_prototype_ptr` and lazily building the tower as a side
-/// effect. It never did: `js_generator_attach_prototype` returns at its very
-/// first line for any non-pointer `obj` (`!jv.is_pointer()`), so the "warm-up"
-/// call was a no-op that touched nothing. That went unnoticed only because
-/// `GENERATOR_FUNCTION_INTRINSIC_PTR` & co. were plain process-global statics
-/// pre-#7723 — some earlier test in the same binary had almost always already
-/// built the tower, so the *real* call under test found it cached regardless
-/// of what this function did. #7723 converted those statics to
-/// `per_test_global!` so each test starts from a guaranteed first-touch state
-/// (its whole point, for `gc::tests::lazy_intrinsic_towers`), which took away
-/// the accidental cross-test priming and exposed this helper as dead code:
-/// with nothing pre-built, the real call now pays the dozens-of-allocations
-/// tower build itself, inside `GcSuppressScope` (#7251's no-move window for
-/// that build), which swallows the injected arena trigger for the rest of the
-/// call and no copying minor ever runs — "subject not live" in the two
-/// alloc-point tests, and the deferral witness never seeing its trigger armed
-/// in the third. Call the builder directly so this function does what its
-/// name and doc always claimed.
+/// **Must call the builder directly.** `js_generator_attach_prototype(TAG_UNDEFINED, 0)`
+/// returns at its very first line for any non-pointer `obj` (`!jv.is_pointer()`), so it
+/// never builds the tower. The real call under test would then pay the tower build itself,
+/// inside `GcSuppressScope` (#7251's no-move window for that build), which swallows the
+/// injected arena trigger for the rest of the call: no copying minor runs, and the
+/// alloc-point tests report "subject not live".
 fn warm_generator_intrinsics() {
     // Function bags now carry attributed canonical keys. These production
     // scanner rewrites owned shape metadata. Canonical backings and image
@@ -97,15 +83,14 @@ fn current_addr() -> usize {
     (js_shadow_slot_get(0) & POINTER_MASK) as usize
 }
 
-/// The two observable consequences of the pre-#7577 shape, asserted together:
+/// The two observable consequences of a stale receiver (#7577), asserted together:
 /// the value handed back to the caller, and where the `[[Prototype]]` link
 /// landed.
 ///
 /// Deliberately NOT asserted: that `before` carries no recorded prototype. The
-/// nursery recycles addresses between tests on this thread, and the collector's
-/// The prototype bag follows its owner off the old address
-/// when the owner moves — so that slot's contents are not a stable signal
-/// either way. What is asserted is what the bug got wrong: the receiver moved
+/// nursery recycles addresses between tests on this thread, and the prototype bag follows
+/// its owner off the old address when the owner moves — so that slot's contents are not a
+/// stable signal either way. What is asserted is what the bug got wrong: the receiver moved
 /// (subject live), the return value is the current address, and the LIVE object
 /// owns the link.
 fn assert_wiring_followed_the_move(returned: f64, before: usize, label: &str) {
@@ -140,13 +125,12 @@ fn assert_wiring_followed_the_move(returned: f64, before: usize, label: &str) {
 /// previous override on drop (including on a panicking assert, so a failure
 /// here cannot leak the mode into the next test on this thread).
 ///
-/// **REQUIRED SINCE #7682, together with the legacy-pacing guard beside it.**
+/// **Required (#7682), together with the pacing guard beside it.**
 /// Both tests below inject their collection at an ALLOCATION POINT — the
-/// callee's own `js_object_alloc` — and #7682 changed that point twice over.
-/// Each change alone is enough to make the injected collection stop relocating,
-/// and the two need different levers:
+/// callee's own `js_object_alloc` — and two things at that point each stop the injected
+/// collection from relocating. They need different levers:
 ///
-///  1. **It no longer moves.** `gc_check_trigger` now always takes
+///  1. **It does not move.** `gc_check_trigger` always takes
 ///     `ManualGcScanGuard::force_full_scan`, which makes the copying minor
 ///     ineligible, because a NaN-boxed operand in an LLVM register at an
 ///     allocation point is named by neither root lowering. THIS guard is the
@@ -154,12 +138,11 @@ fn assert_wiring_followed_the_move(returned: f64, before: usize, label: &str) {
 ///     pinned, so pinning `Disabled` here leaves the minor eligible. It is the
 ///     same lever `gc_repsel_matrix.sh`'s `%E%` arms use to force relocation at
 ///     an allocation point.
-///  2. **It no longer happens here at all.** With back-edge polls default-ON
+///  2. **It does not happen here at all.** With back-edge polls default-ON
 ///     the nursery trigger DEFERS to the next precise safepoint and returns
 ///     without collecting, so the callee's allocation runs no cycle whatsoever.
 ///     `force_alloc_point_minor_pacing()` is the answer to that one — polls
-///     off, no deferral, the direct minor runs at the allocation point as
-///     before.
+///     off, no deferral, the direct minor runs at the allocation point.
 ///
 ///     It must be THAT guard and not `force_legacy_gc_pacing()`, which also
 ///     turns scavenge off. Scavenge is the disjunct that routes nursery
@@ -177,12 +160,10 @@ fn assert_wiring_followed_the_move(returned: f64, before: usize, label: &str) {
 /// assertion fires. That assertion is why these tests reported the change
 /// instead of silently passing.
 ///
-/// What the tests assert is unchanged and still worth asserting: a runtime
-/// helper must not bind a receiver's ADDRESS across its own allocation. #7682
-/// removes two routes to that hazard in the shipped default; it does not make
-/// the helper correct, and `PERRY_CONSERVATIVE_STACK_SCAN=off` /
-/// `PERRY_GC_MOVING_LOOP_POLLS=0` are supported configurations in which the
-/// routes are open again.
+/// What the tests assert: a runtime helper must not bind a receiver's ADDRESS across its
+/// own allocation. The shipped default closes two routes to that hazard, but
+/// `PERRY_CONSERVATIVE_STACK_SCAN=off` / `PERRY_GC_MOVING_LOOP_POLLS=0` are supported
+/// configurations in which the routes are open.
 struct AllocPointRelocationGuard(Option<crate::gc::roots::ConservativeStackScanMode>);
 
 impl AllocPointRelocationGuard {
@@ -200,8 +181,8 @@ impl Drop for AllocPointRelocationGuard {
 }
 
 /// SABOTAGE CHECK: bind `obj_ptr` at the top of `js_generator_attach_prototype`
-/// again and use it at the tail (the pre-#7577 shape). Both the returned
-/// address and the prototype link go to the dead object and this fails.
+/// and use it at the tail. Both the returned address and the prototype link go to the dead
+/// object and this fails.
 #[test]
 fn attach_prototype_survives_an_alloc_point_copying_minor_inside_the_call() {
     let _guard = CopyingNurseryTestGuard::new(4);

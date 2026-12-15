@@ -1283,7 +1283,7 @@ mod tests {
         }
     }
 
-    /// The pre-#10511 ToInt32 body, kept as the oracle: exact, but through a
+    /// The reference ToInt32 body, kept as the oracle (#10511): exact, but through a
     /// floating-point remainder.
     fn reference_to_int32(v: f64) -> i32 {
         if !v.is_finite() {

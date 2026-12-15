@@ -883,8 +883,7 @@ crate::perry_thread_local! {
     /// plain `std::thread::spawn`, not a `perry/thread` worker, so it never
     /// calls `enter_worker_agent()` and every such thread resolves to
     /// `PRIMARY_AGENT`. Agent-keying would hand all of a host's apps one
-    /// shared table — the bug this replaced, minus the guard that used to make
-    /// it loud.
+    /// shared table.
     pub(super) static MODULE_PATH_REGISTRY: PathModuleRegistry = PathModuleRegistry::default();
 }
 

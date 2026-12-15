@@ -134,8 +134,8 @@ fn derive_main_bounds(rlim_cur: libc::rlim_t, end: usize, here: usize) -> Option
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn pthread_bounds() -> Option<(usize, usize)> {
     // libc supplies the target's exact size, alignment and declarations.
-    // Hand-written byte buffers and externs previously disagreed across the
-    // three consumers, causing clashing_extern_declarations in Linux CI.
+    // Hand-written byte buffers and externs would disagree across the three consumers
+    // (`clashing_extern_declarations`).
     let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
     let mut addr: *mut libc::c_void = std::ptr::null_mut();
     let mut size: usize = 0;

@@ -496,9 +496,8 @@ pub(crate) fn close(id: u64) {
 
 /// Collect whatever the driver has ready for this thread, without blocking.
 ///
-/// A subsystem's pump used to be self-sufficient: a thread had already pushed
-/// the bytes onto the queue, so draining the queue was the whole job. A
-/// completion-shaped transport is not like that — the bytes exist only once
+/// For a thread-fed queue, draining it is the whole job: a thread already pushed the
+/// bytes. A completion-shaped transport is not like that: the bytes exist only once
 /// the loop has been turned. A caller that drives a pump in a loop *without*
 /// parking (the `await` poll loop, and the child-process lifecycle tests,
 /// which is where this was caught) would otherwise spin against a queue

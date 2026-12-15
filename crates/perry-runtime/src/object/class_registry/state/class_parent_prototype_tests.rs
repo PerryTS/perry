@@ -39,11 +39,8 @@ fn native_constructor_export_parent_links_declared_prototype() {
     // `.prototype` object is materialized on demand, not at mint time.
     let ee_ctor = crate::object::bound_native_callable_export_value("events", "EventEmitter");
 
-    // The raw dynamic `prototype` slot used to be undefined here, which is
-    // what made the dynamic-parent registration throw before the fix. The
-    // slot now already reads as a pointer, so that precondition no
-    // longer exists; the registration and the link below are what remain
-    // to guard, whichever way the prototype is produced.
+    // The registration and the link below are what this test guards, whichever way the
+    // prototype is produced.
     unsafe {
         js_register_class_name(
             ISSUE_8760_CLASS_ID,

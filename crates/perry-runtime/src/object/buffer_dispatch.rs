@@ -20,11 +20,10 @@ fn is_buffer_dispatch_string(value: f64) -> bool {
 /// The `StringHeader` for a string argument `is_buffer_dispatch_string`
 /// accepted. #11430: that predicate admits SSO short strings, whose NaN-box
 /// carries the characters inline — there is no heap header behind the low 48
-/// bits. Masking them into a pointer (what the `write` arms did) dereferenced
-/// the inline bytes as an address. `String(7)` returns SSO since #10762, so
-/// node-postgres' bind of any short numeric parameter
-/// (`writer.addInt32PrefixedString(String(value))` → `buffer.write(...)`)
-/// segfaulted. `js_get_string_pointer_unified` materializes an SSO value onto
+/// bits. Masking them into a pointer would dereference the inline bytes as an address
+/// (`String(7)` is SSO, so node-postgres' bind of any short numeric parameter,
+/// `writer.addInt32PrefixedString(String(value))` → `buffer.write(...)`, would segfault).
+/// `js_get_string_pointer_unified` materializes an SSO value onto
 /// the heap and returns a heap string's header unchanged.
 fn buffer_dispatch_string_ptr(value: f64) -> *const crate::string::StringHeader {
     crate::value::js_get_string_pointer_unified(value) as usize
@@ -1427,7 +1426,7 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
         // `%TypedArray%.prototype.toLocaleString`, which is the element JOIN —
         // `new Uint8Array([3,1,2]).toLocaleString()` is `"3,1,2"` in node, not
         // the three raw bytes. Perry backs both with the same `BufferHeader`,
-        // so this arm claimed the plain `Uint8Array` too. Ask the
+        // so this arm must not claim a plain `Uint8Array`. Ask the
         // receiver-kind question ABOVE the arm by declining here: the catch-all
         // then delegates to `dispatch_uint8_buffer_method`, whose
         // `toLocaleString` is already `uint8_join` (correct for bytes, which
@@ -1437,11 +1436,10 @@ pub(crate) unsafe fn dispatch_builtin_buffer_method(
         // sets and `Buffer.from` does not. It is not a perfect brand — the
         // `KeyObject.export()` arm below marks its *Buffer* result so
         // `instanceof Uint8Array` holds — so `secretKey.export()
-        // .toLocaleString()` now joins where node decodes. That is the
+        // .toLocaleString()` joins where node decodes. That is the
         // Buffer-vs-`Uint8Array` identity conflation #8139 also names for
         // `toString`; splitting it properly needs a real `Buffer` brand, which
-        // is deliberately NOT attempted here. Before this change the same call
-        // answered `"[object Uint8Array]"`, so no spelling regressed.
+        // is deliberately NOT attempted here.
         "toLocaleString" if !crate::buffer::is_uint8array_buffer(addr) => {
             let str_ptr = crate::buffer::js_buffer_to_string(buf_ptr, 0);
             f64::from_bits(JSValue::string_ptr(str_ptr).bits())

@@ -909,9 +909,6 @@ pub(super) unsafe fn dispatch_handle(
                     "hasOwnProperty" | "propertyIsEnumerable" | "isPrototypeOf"
                 )
             {
-                // #853: the `is_valid_obj_ptr` guard that used to live after
-                // this return was dead — the early return claims the path
-                // unconditionally. Removed.
                 return Some(
                     crate::object::native_module::call_native_module_dispatch_hook(
                         obj,

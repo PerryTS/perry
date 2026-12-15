@@ -1,12 +1,9 @@
 //! #12098: a keys address whose Eden block is released must leave the shape
 //! table together with its young-log entry.
 //!
-//! The young walk used to drop such an address from the log (it classifies
-//! nowhere, so no minor can act on it) while its slot index and family stayed
-//! in the table. No prune could remove them afterwards: every dead-owner
-//! probe skips an address it cannot attribute to the heap. Once the block
-//! came back as Eden, the entries were minor-relevant again but unlogged, and
-//! the next minor's rule-2 re-derivation panicked.
+//! The young walk drops such an address from the log, so the table entry must go with it:
+//! no prune can remove it afterwards, because every dead-owner probe skips an address it
+//! cannot attribute to the heap, and the next minor's rule-2 re-derivation would panic.
 
 use super::super::*;
 use super::support::*;

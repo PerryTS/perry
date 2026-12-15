@@ -532,9 +532,8 @@ pub(crate) unsafe fn js_object_is_prototype_of_value(receiver: f64, target: f64)
         // chain is modeled (`Array.prototype` → `Object.prototype`,
         // `Uint8Array.prototype` → `%TypedArray%.prototype` →
         // `Object.prototype`), so they must reach the generic walk below.
-        // Previously only closures/errors were allowed, so
-        // `Array.prototype.isPrototypeOf([1, 2])` and
-        // `Object.prototype.isPrototypeOf([])` wrongly returned `false`.
+        // `Array.prototype.isPrototypeOf([1, 2])` and `Object.prototype.isPrototypeOf([])`
+        // answer `true`.
         // #4554: ArrayBuffer / SharedArrayBuffer use BufferHeader storage
         // without a GcHeader for small buffers, but they still have a modeled
         // prototype chain via `js_object_get_prototype_of`.

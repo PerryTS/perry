@@ -25,8 +25,8 @@
 //! `const`-initialised thread-local. The storage does not move: every field is
 //! the address of the existing `thread_local!` in its owning module, so
 //! initialisation order, lazy init, and destructor registration are all
-//! unchanged. A hot path that used to pay N `_tlv_get_addr` calls now pays one
-//! (for `HOT` itself, which LLVM then CSEs across the whole inlined region)
+//! unchanged. A hot path pays one `_tlv_get_addr` call (for `HOT` itself, which LLVM
+//! then CSEs across the whole inlined region)
 //! plus N loads from one cache line.
 //!
 //! # Do not add a field — declare with [`crate::perry_thread_local`]
@@ -36,21 +36,17 @@
 //! offset is one load cheaper than a claimed slot on the hottest path in the
 //! runtime. Nothing else belongs there.
 //!
-//! Adding one used to take four manual steps — slot, `…_hot_addr()` provider,
-//! a line in [`fill`], and a line in
-//! `tests::cached_addresses_match_thread_locals` — and step four was
-//! load-bearing, because the slots are untyped (`*mut u8`) so a mis-wired
-//! `fill` would hand out a correctly-typed reference to the *wrong* object.
+//! A named field takes four manual steps: a slot, a `…_hot_addr()` provider, a line in
+//! [`fill`], and a line in `tests::cached_addresses_match_thread_locals`. The last is
+//! load-bearing, because the slots are untyped (`*mut u8`) so a mis-wired `fill` would
+//! hand out a correctly-typed reference to the *wrong* object.
 //!
-//! That contract cannot scale to ~520 declarations, and it gets the default
-//! backwards: forgetting it produces a **working slow path**, not a build
-//! error. Which is why this cost was fixed three times and came back three
-//! times — measured 0% of `churn_alloc` after #7565 (`churn` is covered by
-//! construction), 8-9% later, 11% on `interp`/`retain`, and 20.5% of
-//! `asyncpipe`, whose Map/Set registries, buffer brands and descriptor state
-//! were on nobody's list.
+//! That contract cannot scale to ~520 declarations, and it gets the default backwards:
+//! forgetting it produces a **working slow path**, not a build error (measured up to 20.5%
+//! of `asyncpipe`, whose Map/Set registries, buffer brands and descriptor state were on
+//! nobody's list).
 //!
-//! [`crate::perry_thread_local`] is the default now: same syntax as
+//! [`crate::perry_thread_local`] is the default: same syntax as
 //! `thread_local!`, same `with`/`try_with` at every call site, and the address
 //! lands in a generic slot of this same cache with **nothing to wire**. The
 //! declaration generates its own storage, its own resolver and its own typed
@@ -73,15 +69,13 @@
 //!
 //! # Reaching the cache without a TLS resolution (#7469 structural half)
 //!
-//! Caching the addresses removed the *per-field* resolutions but left one:
-//! `HOT` is itself a `thread_local!`, so every runtime function that reads any
-//! hot field still paid one `_tlv_get_addr` call. Symbolicated on the pinned
-//! quiet host at `9938cbc1a`, that residue was **27.0% of `churn_alloc`**, and
-//! its call-graph attribution was not diffuse: **seven functions carried 98%
-//! of it, and every one of the seven resolves `HOT`** —
-//! `write_barrier_decoded_parent` (19.3%), `layout_forget_object` (18.9%),
-//! `js_object_alloc_class_inline_keys` (18.5%), `arena_alloc` (14.9%),
-//! `js_write_barrier_slot` (9.2%), `barrier_child_prologue` (8.8%) and
+//! Caching the addresses leaves one resolution: `HOT` is itself a `thread_local!`, so
+//! every runtime function that reads any hot field pays one `_tlv_get_addr` call.
+//! Symbolicated on the pinned quiet host at `9938cbc1a`, that residue was **27.0% of
+//! `churn_alloc`**, and its call-graph attribution was not diffuse: **seven functions carried
+//! 98% of it, and every one of the seven resolves `HOT`** — `write_barrier_decoded_parent`
+//! (19.3%), `layout_forget_object` (18.9%), `js_object_alloc_class_inline_keys` (18.5%),
+//! `arena_alloc` (14.9%), `js_write_barrier_slot` (9.2%), `barrier_child_prologue` (8.8%) and
 //! `typed_shape_layout_entry` (8.4%). Two of them resolve *nothing else*.
 //!
 //! So the structural fix is to make reaching `HOT` free rather than to thread a

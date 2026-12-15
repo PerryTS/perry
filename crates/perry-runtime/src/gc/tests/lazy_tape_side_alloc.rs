@@ -133,18 +133,15 @@ fn test_old_generation_growth_does_not_scale_with_tape_size() {
     );
 }
 
-/// The header allocation no longer scales with the tape, and a LARGE cluster
-/// still lands in the old generation born tenured.
+/// The header allocation does not scale with the tape, and a LARGE cluster still lands in
+/// the old generation born tenured.
 ///
-/// It stays there on size now, not on principle. The old-gen request used to be
-/// unconditional because `json_tape_store` keys a tape by its owner's address
-/// and the copying minor's flip runs no finalize hook, so a nursery header
-/// would orphan or leak its tape — `JSON.stringify(parsed)` emitted a string of
-/// NUL bytes on 3 of 60 `field_access` iterations when that was tried.
-/// `GcMoveHookKind::LazyArrayTape` and
-/// `json_tape_store::finalize_dead_copied_minor_from_space_lazy_tapes` remove
-/// both reasons, so the generation is decided by cache size — and #7546's rule
-/// that header, cache and bitmap share one generation still decides it once.
+/// It stays there on size. `json_tape_store` keys a tape by its owner's address, and
+/// `GcMoveHookKind::LazyArrayTape` with
+/// `json_tape_store::finalize_dead_copied_minor_from_space_lazy_tapes` keep a nursery
+/// header from orphaning or leaking its tape, so the generation is decided by cache size,
+/// and #7546's rule that header, cache and bitmap share one generation still decides
+/// it once.
 ///
 /// This fixture is `big_blob()`, whose cache is far over the large-object line,
 /// so it must still be old: if a future change made even a large cluster

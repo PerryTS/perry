@@ -1,32 +1,22 @@
 //! The unresolved-module namespace stub — the "empty object" handed to user
 //! code when a module import or a method dispatch has nowhere to go.
 //!
-//! Split out of `object/mod.rs` (2000-line cap) by #8113.
-//!
 //! # Honest tags (#340/#341, #10821 row 4)
 //!
-//! This used to be a `static NullObjectBytes` — a `.data` byte array laid out
-//! like an `ObjectHeader`, whose ADDRESS was handed to JS under `POINTER_TAG`.
-//! It looked like an object to everything that reads an `ObjectHeader`, and it
-//! is not one: **it has no `GcHeader`**. `addr_class::try_read_gc_header`
-//! accepts any heap-plausible address and returns `&*((addr - 8) as *const
-//! GcHeader)`, so every brand probe on this value read whatever `.data` bytes
-//! happened to precede the static and dispatched on them as an `obj_type`.
-//! That is the same hazard `native_call_method.rs` already documents for a
-//! `Box`-allocated `SymbolHeader`, and it is what the honest-tag invariant —
-//! a `POINTER_TAG` value is always a dereferenceable GC cell — exists to
-//! forbid. It worked only because the preceding bytes happened to be benign.
+//! The stub is an ordinary `GC_TYPE_OBJECT` with class id 0 and zero own keys: exactly
+//! what `{}` allocates, so `typeof`, `Object.keys`, `JSON.stringify` and property reads
+//! behave as for `{}`, and the header at `addr - 8` is real.
 //!
-//! The stub is now an ordinary `GC_TYPE_OBJECT` with class id 0 and zero own
-//! keys: exactly what `{}` allocates, so `typeof`, `Object.keys`,
-//! `JSON.stringify` and property reads are unchanged, and the header at
-//! `addr - 8` is real.
+//! It must not be a static byte array shaped like an `ObjectHeader` and handed to JS under
+//! `POINTER_TAG`: such a value has no `GcHeader`, and `addr_class::try_read_gc_header`
+//! accepts any heap-plausible address and returns `&*((addr - 8) as *const GcHeader)`, so
+//! every brand probe would read whatever `.data` bytes precede the static and dispatch on
+//! them as an `obj_type`. That is the same hazard `native_call_method.rs` documents for a
+//! `Box`-allocated `SymbolHeader`, and the honest-tag invariant — a `POINTER_TAG` value is
+//! always a dereferenceable GC cell — forbids it.
 //!
-//! It stays ONE object per realm, because that is what it was: every stub was
-//! the same static address, so every stub was `===` every other. Per realm
-//! rather than per process because a GC object belongs to the thread whose
-//! arena allocated it — a static was shared across threads, which a heap
-//! object must not be.
+//! It is ONE object per realm, so every stub is `===` every other. Per realm rather than per
+//! process because a GC object belongs to the thread whose arena allocated it.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -87,13 +77,10 @@ pub(crate) fn null_stub_value() -> f64 {
 
 /// Issue #629: namespace imports for unresolved modules
 /// (`import * as fsp from "node:fs/promises"` when the module isn't
-/// implemented) used to fall back to `TAG_TRUE` at the codegen
-/// catch-all, which made `typeof fsp === "boolean"` and every
-/// `fsp.method` access return undefined silently — confusing because
-/// the user sees `(boolean).method is not a function`. Returning a
-/// stable empty-object stub makes `typeof === "object"` (matches
-/// Node's module-namespace shape) and property access cleanly returns
-/// undefined via the existing object-field path.
+/// implemented) get a stable empty-object stub, not `TAG_TRUE`: that makes
+/// `typeof === "object"` (matches Node's module-namespace shape) and property access
+/// cleanly returns undefined via the existing object-field path, where a boolean would
+/// give `(boolean).method is not a function`.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_unresolved_namespace_stub() -> f64 {
     if crate::hot_diag::receiver_repr_on() {
@@ -108,9 +95,8 @@ pub extern "C" fn js_unresolved_namespace_stub() -> f64 {
 /// (`import jwt from "jsonwebtoken"; jwt.sign(...)` when no perry-stdlib
 /// binding matched the method, or `import sanitizeHtml from
 /// "sanitize-html"; sanitizeHtml(x)` when sanitize-html doesn't resolve
-/// to a NativeCompiled module) used to lower to an LLVM extern named
-/// literally `default`, which the system linker can't resolve —
-/// surfaced as `undefined reference to 'default'`. Route those calls
+/// to a NativeCompiled module) would lower to an LLVM extern named literally `default`,
+/// which the system linker can't resolve. Route those calls
 /// here so the binary links; the runtime stub prints a one-shot
 /// diagnostic and returns NaN-boxed undefined. The user gets a clear
 /// signal at first call rather than a cryptic link error.

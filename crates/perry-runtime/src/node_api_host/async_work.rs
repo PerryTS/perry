@@ -146,17 +146,15 @@ pub unsafe extern "C" fn napi_queue_async_work(env: NapiEnv, handle: NapiAsyncWo
         );
     }
     ACTIVE_WORK.fetch_add(1, Ordering::AcqRel);
-    // turnloop P4: an addon's async work is exactly what the shared blocking
-    // pool is for (DESIGN D8). It used to get **one fresh OS thread per queued
-    // work item** — an addon that queues a work item per request paid a thread
-    // creation per request, and nothing bounded how many ran at once.
+    // turnloop P4: an addon's async work is exactly what the shared blocking pool is for
+    // (DESIGN D8); one fresh OS thread per queued work item would pay a thread creation per
+    // request, with nothing bounding how many run at once.
     //
     // `execute` is the addon's own C function and only ever touches the data
-    // pointer it was given; the `complete` half, which runs JS, still runs on
-    // the owning thread out of `COMPLETIONS`, unchanged. So the only thing
-    // that moves is which thread runs `execute`.
+    // pointer it was given; the `complete` half, which runs JS, runs on
+    // the owning thread out of `COMPLETIONS`.
     //
-    // A thread with no loop keeps the old transport rather than running the
+    // A thread with no loop spawns a dedicated OS thread rather than running the
     // addon's `execute` inline: an addon that queues async work expects it
     // *not* to run on the JS thread (that is the whole point of the API), so
     // `submit_or_run_inline` would be the wrong fallback here.

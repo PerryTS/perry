@@ -585,14 +585,9 @@ unsafe fn relinked_decl_prototype_field(
 /// receiver-less form serves: in JS a class object does not expose its
 /// prototype methods as statics — `class C { m(){} }` has `C.m === undefined`,
 /// because `m` lives on `C.prototype`. Walking into the decl-prototype from a
-/// static lookup made every instance method resolve on the class ref, so
-/// `typeof C.m` answered "function", `C.m === C.prototype.m` was true, and a
-/// static body's `typeof this.m` answered "function" where node says
-/// "undefined" — the surviving half of #9404 after the codegen predicate was
-/// made honest. `js_object_has_property` already had this gate (`"m" in C` was
-/// correctly false), and the sibling `is_prototype_ref` gate two hundred lines
-/// up in `get_field_by_name.rs` plugged the same hole on the direct-vtable
-/// door for #1021/NestJS; this is that door's chain-walk twin.
+/// static lookup would make every instance method resolve on the class ref, so `typeof C.m`
+/// would answer "function". `js_object_has_property` has the same gate, and the sibling
+/// `is_prototype_ref` gate in `get_field_by_name.rs` covers the direct-vtable door (#1021).
 ///
 /// The exclusion is keyed on `class_instance_has_method` — the exact
 /// "is this a prototype method / getter / setter of the chain" predicate —
@@ -602,23 +597,13 @@ unsafe fn relinked_decl_prototype_field(
 ///
 /// #9467: `constructor` is the one decl-prototype data field that is NOT an
 /// instance member by `class_instance_has_method`'s definition, and walking
-/// into it from the constructor side answered `C.constructor === C`. Node says
+/// into it from the constructor side would answer `C.constructor === C`. Node says
 /// `C.constructor === Function` — a constructor object's own chain is
 /// `C → Function.prototype`, with no back-edge to `C`; only
 /// `C.prototype.constructor` and `(new C()).constructor` are `C`. The
-/// `Function` answer already existed as the tail fallback of the class-ref arm
-/// in `get_field_by_name.rs`; this walk simply returned first. The wrong
-/// answer used to be load-bearing: perry handed a decorator on an INSTANCE
-/// member the class itself where the spec hands it `Class.prototype`, so
-/// NestJS-style `Reflect.defineMetadata(k, v, target.constructor)` landed on
-/// `C` only because `C.constructor === C`. Two divergences that cancelled;
-/// fixing either alone broke decorator metadata
-/// (`test_decorators_nest_common_canary`,
-/// `test_decorators_legacy_property_metadata`). Both halves were fixed
-/// together — the decorator target in
-/// `perry-hir/src/lower/decorators.rs::member_decorator_target` and the
-/// `constructor` clause below; `test_decorators_target_prototype_9467` pins
-/// the pair.
+/// `Function` answer is the tail fallback of the class-ref arm in `get_field_by_name.rs`.
+/// The decorator target in `perry-hir/src/lower/decorators.rs::member_decorator_target`
+/// must stay in step with this clause; `test_decorators_target_prototype_9467` pins the pair.
 ///
 /// The `class_prototype_object` step below is never skipped: for a subclass of
 /// a class-EXPRESSION value it holds the parent CLASS OBJECT (#1788/#6552),
@@ -688,19 +673,15 @@ unsafe fn resolve_proto_chain_field_inner(
         // (`CLASS_DECL_PROTOTYPE_OBJECTS`) is where a user
         // `Object.defineProperty(ClassName.prototype, name, { get })` installs
         // its accessor — distinct from the #711/#809 synthetic-proto cache
-        // (`CLASS_PROTOTYPE_OBJECTS`) that the rest of this walk reads. The
-        // instance-read walk historically only consulted the latter, so such a
-        // getter was invisible to `instance.name` (winston:
-        // `Object.defineProperty(Logger.prototype, 'transports', { get })`,
-        // read as `this.transports`, came back `undefined` → `.length` threw).
+        // (`CLASS_PROTOTYPE_OBJECTS`) that the rest of this walk reads, so the instance-read walk
+        // consults both (winston defines `transports` on `Logger.prototype` that way).
         // Decl-proto object (`CLASS_DECL_PROTOTYPE_OBJECTS`) is where a user
         // `Object.defineProperty(ClassName.prototype, name, { get })` installs
         // its accessor AND where a runtime `C.prototype[k] = v` (computed /
         // dynamic index write) stores an OWN data field. It is allocated WITH
         // this `class_id` (`js_object_alloc(class_id, 0)`), so routing DATA
         // reads back through `js_object_get_field_by_name` would re-enter this
-        // same walk for the same id and recurse infinitely (a Transform
-        // subclass's `_read` lookup stack-overflowed → SIGSEGV).
+        // same walk for the same id and recurse infinitely.
         //
         // Accessors: fire with the instance as receiver.
         // Own data fields: read via `own_data_field_by_name` only (no class-id

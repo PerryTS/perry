@@ -42,7 +42,7 @@ use crate::value::{JSValue, POINTER_MASK};
 /// pointer-ABI entry points expect.
 ///
 /// SSO operands are materialised onto the heap; everything else — heap strings
-/// AND non-strings — reproduces the pre-#7621 `unbox_to_i64` mask exactly. See
+/// AND non-strings — reproduces the `unbox_to_i64` mask exactly (#7621). See
 /// the module docs for why that asymmetry is the point.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_path_arg_header(value: f64) -> i64 {

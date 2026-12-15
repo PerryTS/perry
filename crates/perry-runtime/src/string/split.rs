@@ -410,9 +410,8 @@ pub extern "C" fn js_string_split_n(
                 i = (i + advance).min(src.len());
                 // `units` is 2 for an astral sequence and 1 for anything else,
                 // including a WTF-8 lone surrogate. A malformed lead byte
-                // reports 0 units but still owns bytes, and the pre-#9409 code
-                // emitted it as its own part — keep that, or a `Buffer`-derived
-                // payload would silently lose bytes across a split/join.
+                // reports 0 units but still owns bytes: emit it as its own part, or a `Buffer`-derived
+                // payload would silently lose bytes across a split/join (#9409).
                 for _ in 0..units.max(1) {
                     n += 1;
                     if limit > 0 && n as i64 >= limit as i64 {

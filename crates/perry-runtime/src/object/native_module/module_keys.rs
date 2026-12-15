@@ -1526,8 +1526,7 @@ pub(super) fn installed_enumerable_keys(module_name: &str) -> Option<&'static [&
         // These keys are only enumerated for an existing http2 namespace object,
         // which only exists after a `node:http2` import installs the tables.
         "http2" | "http2.constants" => crate::module_hooks::http2_keys(module_name),
-        // #3906: native-module default/namespace objects previously enumerated
-        // only the internal `__module__` sentinel. List each module's supported
+        // #3906: native-module default/namespace objects list each module's supported
         // export surface (the same set the api-manifest / docs / DTS expose and
         // that `hasOwnProperty` / named imports agree on) so `Object.keys(mod)`
         // matches Node. tty / perf_hooks / util.types are byte-identical to

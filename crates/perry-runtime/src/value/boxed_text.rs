@@ -20,8 +20,8 @@ pub(crate) fn create_string_f64(s: &str) -> f64 {
 #[inline]
 pub(crate) fn get_string_content(ptr_f64: f64) -> String {
     let jsval = crate::value::JSValue::from_bits(ptr_f64.to_bits());
-    // Heap string first: the URL helpers call this once per stored field, and
-    // this arm is exactly the pre-#11519 body.
+    // Heap string first: the URL helpers call this once per stored field, so the SSO arm
+    // stays out of line.
     if jsval.is_string() {
         let ptr = jsval.as_string_ptr();
         if unsafe { crate::value::addr_class::try_read_string_header(ptr) }.is_none() {
@@ -40,9 +40,8 @@ pub(crate) fn get_string_content(ptr_f64: f64) -> String {
 }
 
 /// The inline-SSO arm of [`get_string_content`] (#11519): a short string built
-/// at runtime (`new URLSearchParams("a" + "=1")`, `url.parse(String(n))`) used
-/// to read as "" because only the heap tag was unboxed. Out of line so the
-/// heap path stays as small as it was.
+/// at runtime (`new URLSearchParams("a" + "=1")`, `url.parse(String(n))`) is stored inline,
+/// so unboxing only the heap tag would read "". Out of line so the heap path stays small.
 #[cold]
 #[optimize(size)]
 #[inline(never)]

@@ -922,8 +922,7 @@ fn relative_to_field(obj: *const crate::object::ObjectHeader) -> Option<Relative
     // and (optional) timeZone slots are resolved and validated: a bag carrying
     // a `timeZone` becomes a `ZonedDateTime` (so an invalid timezone / offset
     // string is a RangeError, a wrong-typed timezone a TypeError), otherwise a
-    // `PlainDate`. Previously this ignored both fields, so those validation
-    // cases never threw.
+    // `PlainDate`.
     if let Some(o) = as_obj(v) {
         // `ToRelativeTemporalObject` reads the calendar + full datetime field set
         // in spec (alphabetical) order: calendar, day, hour, microsecond,

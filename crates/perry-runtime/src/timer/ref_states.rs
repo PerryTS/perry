@@ -20,15 +20,12 @@ struct TimerHandleState {
 /// id → handle-state registry for timers. Entries are kept after the timer is
 /// cleared or fires so post-clear `.hasRef()`/`.unref()`/`+timer`/`.constructor`
 /// still route through timer dispatch (Node keeps the Timeout object alive).
-/// They used to be inserted and *never* removed — a permanent per-id leak for a
-/// process that creates unboundedly many timers (e.g. a `setTimeout` per
-/// request, #6084). The bound that fixed it evicted the oldest ids whether or
-/// not they were still scheduled, so 65,536 later timers silently undid a live
-/// long-delay timer's `unref()` (a missing id reads as ref'd, and the process
-/// stayed alive until the timer fired) and dropped it from `is_known_timer_id`
-/// (#10447). Only RETIRED ids — fired or cleared, queued in `retired` — are
-/// eviction candidates now; a scheduled id is pinned by its queue entry's
-/// [`ScheduledTimerId`]. The map is bounded by live timers + `cap`.
+/// A scheduled id is never evicted: it is pinned by its queue entry's
+/// [`ScheduledTimerId`], because evicting it would undo a live long-delay timer's
+/// `unref()` (a missing id reads as ref'd, so the process would stay alive until the timer
+/// fired) and drop it from `is_known_timer_id` (#10447). Only RETIRED ids, fired or
+/// cleared and queued in `retired`, are eviction candidates, so the map is bounded by live
+/// timers + `cap`, not by every timer ever created (#6084).
 #[derive(Default)]
 pub(super) struct TimerRefStates {
     /// #10522: fast hash — the key is our own monotonic timer id (no untrusted
@@ -151,19 +148,6 @@ pub(super) fn timer_has_ref_state(id: i64) -> bool {
     timer_handle_state(id).map_or(true, |state| state.has_ref)
 }
 
-// `RefStatesView` / `with_ref_states` are not carried over from main's #10447.
-// They existed so `ownership.rs`'s `has_refed_{promise,callback,interval}_timer`
-// could scan the global CALLBACK_TIMERS / INTERVAL_TIMERS vectors under ONE
-// registry lock instead of one lock per entry. turnloop P3 replaced those
-// globals with a per-agent store, and keep-alive now reads
-// `store::has_refed_timers()` / `store::has_refed_check()`, which carry `refed`
-// on the queue entry itself — there is no batch scan left to amortise. Kept out
-// rather than kept dead, per CLAUDE.md's kill-policy: an unexercised mode is a
-// decision nobody has made.
-//
-// #340/#341 (from main) removed `timer_handle_kind` from this file for an
-// unrelated reason: the JS handle is an ordinary object carrying its own kind,
-// so the registry no longer has to remember it.
 
 pub(super) fn ref_states_census() -> crate::gc::census::SideTableRow {
     let guard = lock_states();
@@ -299,8 +283,7 @@ mod tests {
     /// End to end through the real queues: a live unref'd `setTimeout`, an
     /// unref'd `setInterval` and a `setImmediate` keep their state across more
     /// than `TIMER_REF_STATES_CAP` later set+clear cycles, and do not keep the
-    /// event loop alive. Before #10447 all three ids were evicted, so the
-    /// loop saw two ref'd timers and `is_known_timer_id` rejected all three.
+    /// event loop alive (#10447).
     #[test]
     fn live_timers_keep_ref_state_across_timer_churn() {
         use crate::timer::*;
@@ -345,9 +328,8 @@ mod tests {
             0,
             "post-clear hasRef of a recent handle"
         );
-        // #340/#341: the kind assertions that stood here moved to where the
-        // kind now lives — the handle object itself (`timer_handle_parts`), in
-        // `timer.rs`'s own tests.
+        // #340/#341: the kind lives on the handle object itself (`timer_handle_parts`) and is
+        // asserted in `timer.rs`'s own tests.
         assert_eq!(
             js_interval_timer_has_pending(),
             0,

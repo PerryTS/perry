@@ -1290,8 +1290,7 @@ pub extern "C" fn js_node_inspector_close() -> f64 {
 
 /// `inspector.url()` — always `undefined`. Node returns the ws:// URL
 /// of the live debug endpoint; Perry never has one (#4916), and a URL
-/// pointing at nothing is exactly the kind of lie this module used to
-/// tell (it previously fabricated `ws://host:port/uuid` after `open()`).
+/// pointing at nothing, such as a fabricated `ws://host:port/uuid`, is a lie.
 #[unsafe(no_mangle)]
 pub extern "C" fn js_node_inspector_url() -> f64 {
     INSPECTOR_ENDPOINT

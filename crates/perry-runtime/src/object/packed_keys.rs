@@ -6,12 +6,9 @@
 /// terminators, and an empty segment is a name: the key `""`. Only the empty
 /// segment after the final terminator is dropped.
 ///
-/// Every reader used to drop ALL empty segments, so `{ "": v }` built a keys
-/// array shorter than its count and the shape mint refused the facts (an
-/// abort at the literal), and two modules' `{ "": v }` -- equal contents under
-/// one static ShapeId -- each built their own empty array, so the second
-/// module's static mint was refused (OpenCode's TUI: json5's reviver holder
-/// `{ "": root }`).
+/// Dropping every empty segment would break `{ "": v }` (json5's reviver holder
+/// `{ "": root }`): the keys array would be shorter than its count and the shape mint
+/// would refuse the facts.
 pub(crate) fn packed_key_names(bytes: &[u8]) -> Vec<&[u8]> {
     let mut names: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
     if names.last().is_some_and(|s| s.is_empty()) {

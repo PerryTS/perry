@@ -1093,13 +1093,11 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     if !is_valid_obj_ptr(ptr as *const u8) {
         return None;
     }
-    // #7850. This used to run FOUR side-registry probes unconditionally before
-    // reading the `GcHeader` — and the header already records the kind that
-    // three of them are looking for. `is_registered_symbol` in particular takes
-    // a process-global `Mutex` plus a SipHash once ANY `Symbol` exists, which a
-    // single `for…of` (it materializes `Symbol.iterator`) makes true of almost
-    // every realistic program; it was 6.5% of `pipeline`'s samples, on the path
-    // of every dynamic method call.
+    // #7850. Read the `GcHeader` first: it already records the kind that the side-registry
+    // probes look for. `is_registered_symbol` in particular takes a process-global `Mutex` plus a
+    // SipHash once ANY `Symbol` exists, which a single `for…of` (it materializes
+    // `Symbol.iterator`) makes true of almost every realistic program, on the path of every
+    // dynamic method call.
     //
     // Read the header ONCE and let `obj_type` select the only probe that can
     // possibly fire. Each implication below is enforced by the probe itself, so
@@ -1116,7 +1114,7 @@ unsafe fn gc_pointer_and_type_from_value(value: f64) -> Option<(*const u8, u8)> 
     // equal any `obj_type`. What every symbol DOES have, whatever its storage,
     // is `SYMBOL_MAGIC` in its own first four bytes — so screen on the object's
     // content, not on the header. `may_be_symbol_header` is exact in the
-    // `false` direction, and a false `true` merely pays the old probe.
+    // `false` direction, and a false `true` merely pays the registry probe.
     if crate::symbol::may_be_symbol_header(ptr as *const u8)
         && crate::symbol::is_registered_symbol(addr)
     {
@@ -1765,12 +1763,10 @@ unsafe fn native_call_method_tower_keyed(
     // p.exit(1)`, `process["exit"](1)`, `p.cwd()`, `p.nextTick(cb)`, dynamic
     // `console.log` — lands here rather than the codegen intrinsic used for the
     // bare `process.exit(...)` form. Route the call to the native-module dispatch
-    // with the actual args; previously every such method fell through to
-    // `undefined` (so `exit` dropped its code, `cwd()` returned undefined,
-    // dynamic `nextTick`/`console.log` no-op'd). Exclude the generic
-    // Object.prototype methods and perry-internal (`__perry_*`) hooks so they
-    // keep using the shared object dispatch below; everything else is a genuine
-    // module method whose result (incl. a legitimate `undefined`) is returned
+    // with the actual args, so `exit` keeps its code and `cwd()`, dynamic `nextTick` and
+    // `console.log` work. Exclude the generic Object.prototype methods and perry-internal
+    // (`__perry_*`) hooks so they keep using the shared object dispatch below; everything else
+    // is a genuine module method whose result (incl. a legitimate `undefined`) is returned
     // directly — returning unconditionally avoids double-invoking a void method.
     if jsval().is_pointer()
         && !method_name.starts_with("__perry_")
@@ -1842,12 +1838,10 @@ unsafe fn native_call_method_tower_keyed(
             args_len > 0 && !args_ptr.is_null() && { crate::value::js_is_truthy(*args_ptr) != 0 };
         return js_using_check_disposable(object(), want_async);
     }
-    // #340/#341: TextDecoder / TextEncoder no longer need an arm here. Their
-    // instances are ordinary objects linked to a per-family prototype, so a
-    // fused dynamic call on a type-erased receiver resolves `decode` / `encode`
-    // / `encodeInto` through the generic prototype walk below, exactly as it
-    // does for a user class. The arm this replaces existed only because a
-    // small-handle receiver had no prototype to walk.
+    // #340/#341: TextDecoder / TextEncoder have no arm here. Their instances are ordinary
+    // objects linked to a per-family prototype, so a fused dynamic call on a type-erased
+    // receiver resolves `decode` / `encode` / `encodeInto` through the generic prototype walk
+    // below, exactly as it does for a user class.
     // #5961/#6710: native URLSearchParams (class_id == 0, leading `_entries`
     // slot) AND `class X extends URLSearchParams` subclass instances resolve
     // their method surface via static type-directed lowering. A fused dynamic
@@ -2080,8 +2074,7 @@ unsafe fn native_call_method_tower_keyed(
             // the inherited one — the `Function` constructor (or a generator
             // function's intrinsic one) — exactly as the `fn.constructor` read
             // resolves it (`get_field_by_name_tail.rs`). Every other miss on a
-            // function receiver ends in the empty-object stub below, which is
-            // what this call used to return.
+            // function receiver ends in the empty-object stub below.
             if method_name == "constructor" {
                 let ctor = crate::object::generator_function_constructor_of(raw_addr)
                     .unwrap_or_else(|| crate::object::builtin_constructor_value("Function"));
@@ -2377,12 +2370,8 @@ unsafe fn native_call_method_tower_keyed(
         let obj = jsval().as_pointer::<ObjectHeader>();
 
         // Validate this is an ObjectHeader, not some other heap type, from the
-        // GcHeader. (The comment here used to promise an `ObjectHeader.object_type`
-        // fallback "for static/const objects that don't have GcHeaders". No such
-        // fallback was ever written — the read below is unconditional — and
-        // #8113 deleted the word it named. `NULL_OBJECT_BYTES`, the one
-        // GcHeader-less receiver, therefore classifies from whatever precedes it
-        // in `.data`; that was already true before this change.)
+        // GcHeader. `NULL_OBJECT_BYTES`, the one GcHeader-less receiver, classifies from
+        // whatever precedes it in `.data`.
         // Guard: ensure we can safely read GC_HEADER_SIZE bytes before obj
         if (obj as usize) < crate::gc::GC_HEADER_SIZE + 0x1000 {
             return 0.0;
@@ -2449,9 +2438,7 @@ unsafe fn native_call_method_tower_keyed(
             // Nothing on the function's own properties or its prototype chain
             // answers `method_name` (the Function.prototype and Object.prototype
             // builtins were dispatched above; a deleted key reads as absent), so
-            // the member call has no callee: a TypeError, as in node. This used
-            // to return the null-object stub, so `delete f.m; f.m()` produced
-            // `{}` and the program carried on.
+            // the member call has no callee: a TypeError, as in node (`delete f.m; f.m()` throws).
             throw_member_not_a_function(&key, "", method_name);
         }
 
@@ -2703,14 +2690,11 @@ unsafe fn native_call_method_tower_keyed(
             method_name.len(),
         );
     }
-    // #9675: the BARE-heap-pointer recovery that used to sit here is gone. It
-    // reboxed any word whose magnitude looked like a heap address, which is what
-    // let a genuine subnormal double be dispatched as an object. Both halves of
-    // that decision now live at this function's ENTRY, where an owner is asked
-    // before the first probe runs: a vouched bare pointer is reboxed under its
-    // true tag AND rooted (this recovery did neither), and an unvouched one is
-    // dispatched as the number it is. Nothing address-shaped reaches this point
-    // any more. See `bare_receiver`.
+    // #9675: no BARE-heap-pointer recovery here: reboxing any word whose magnitude looks like a
+    // heap address would dispatch a genuine subnormal double as an object. The decision lives at
+    // this function's ENTRY, where an owner is asked before the first probe runs: a vouched bare
+    // pointer is reboxed under its true tag AND rooted, and an unvouched one is dispatched as the
+    // number it is. Nothing address-shaped reaches this point. See `bare_receiver`.
     let primitive_kind: Option<&'static str> = if jsval().is_any_string() {
         Some("string")
     } else if jsval().is_number() {
@@ -2939,7 +2923,7 @@ mod undefined_fallback_tests {
     fn js_handle_method_with_no_dispatcher_returns_real_undefined() {
         // A JS-handle-tagged receiver. `JS_HANDLE_CALL_METHOD` is unset in the
         // test process, so `js_native_call_method` takes the no-dispatcher
-        // fallback that previously returned an sNaN.
+        // fallback, which must not return an sNaN.
         let handle = f64::from_bits(crate::value::JS_HANDLE_TAG | 7);
         let method = b"next";
         let result = unsafe {
@@ -2983,10 +2967,9 @@ mod primitive_dataprop_recovery_tests {
     //! native-instance type (stale/aliased class tag — e.g. wrap-ansi's
     //! per-character `.length` inside an inlined string-width loop). Codegen
     //! emits that fallback through `js_native_call_method_nullsafe`, where the
-    //! runtime receiver is really a string with no callable `length` method, so
-    //! this used to throw `(string).length is not a function` and abort the TUI
-    //! render. `length` on a string is a data property, so the nullsafe
-    //! (member-read fallback) entrypoint now returns its value (UTF-16 length).
+    //! runtime receiver is really a string with no callable `length` method. `length` on a
+    //! string is a data property, so the nullsafe (member-read fallback) entrypoint returns its
+    //! value (UTF-16 length) instead of throwing `(string).length is not a function`.
     //! The plain `js_native_call_method` entrypoint, which serves genuine
     //! `("abc" as any).length()` calls, keeps throwing the spec TypeError.
 

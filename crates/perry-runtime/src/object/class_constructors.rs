@@ -1238,9 +1238,7 @@ unsafe fn default_error_init_for_implicit_chain(
 /// native Error-family base (`class X extends Error {}` — effect's
 /// `makeException` shape). The static-`new` path bakes this init at the call
 /// site (#573, `lower_call/new.rs`); the standalone ctor — the only body the
-/// DYNAMIC construct replay runs — previously emitted field initializers
-/// only, so `new <classValue>("msg")` produced a message-less instance and
-/// every effect error printed "An error has occurred".
+/// DYNAMIC construct replay runs — must init the Error fields too.
 ///
 /// `message` follows the spec's "If message is not undefined" guard: the
 /// standalone ctor's forwarding params are padded with undefined for missing

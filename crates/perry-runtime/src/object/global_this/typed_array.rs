@@ -563,7 +563,7 @@ extern "C" fn typed_array_buffer_getter_thunk(
 /// throw — the spec getter is `undefined`-tolerant). `safe-stable-stringify`
 /// (a pino dependency) detects typed arrays via
 /// `getOwnPropertyDescriptor(%TypedArray%.prototype, Symbol.toStringTag).get`
-/// then `desc.get.call(value)`, so a missing accessor previously threw
+/// then `desc.get.call(value)`, so a missing accessor would throw
 /// `Cannot read properties of undefined (reading 'get')`.
 extern "C" fn typed_array_to_string_tag_getter_thunk(
     _closure: *const crate::closure::ClosureHeader,
@@ -732,9 +732,7 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
 /// Spec: `%TypedArray%` is the abstract parent constructor for `Int8Array`,
 /// `Uint8Array`, … — `Int8Array.__proto__ === %TypedArray%` and
 /// `Object.getPrototypeOf(Int8Array.prototype) === %TypedArray%.prototype`.
-/// Perry didn't model this before #2145, so test262's TypedArray-prototype
-/// walks read `null.prototype` and the constructor's `__proto__` returned the
-/// `0.0` no-value placeholder (`typeof Int8Array.__proto__ === "number"`).
+/// test262's TypedArray-prototype walks depend on it (#2145).
 ///
 /// Idempotent within the current agent: subsequent calls return its cached
 /// pointer. The owning agent is the only thread that accesses these roots.
@@ -836,11 +834,8 @@ fn install_typed_array_iterator_symbol(proto_obj: *mut ObjectHeader) {
     }
     // #2060: the four reflectable `length`/`byteLength`/`byteOffset`/`buffer`
     // accessor descriptors are own properties of `%TypedArray%.prototype` per
-    // spec, NOT of the per-kind proto. Pre-#2145 they were installed on each
-    // per-kind proto because `getPrototypeOf(per_kind_proto)` returned the
-    // per-kind proto itself (identity), so the same lookup happened to land
-    // there. After #2145 wires the per-kind protos to share the intrinsic
-    // proto, the descriptors must live on the intrinsic itself for
+    // spec, NOT of the per-kind proto. The per-kind protos share the intrinsic proto, so the
+    // descriptors must live on the intrinsic itself for
     // `Object.getOwnPropertyDescriptor(getPrototypeOf(Int8Array.prototype),
     // "length")` to keep working.
     install_typed_array_proto_accessors(proto, fill);

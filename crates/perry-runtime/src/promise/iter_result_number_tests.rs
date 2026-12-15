@@ -1,9 +1,8 @@
 //! The raw-Int32 iter-result transport hands a generic reader a NUMBER.
 //!
-//! The generic read publishes the number in its f64 form. Before #11414, an
-//! INT32 word could alias a class constructor, so `await` of an async method
-//! returning `2` resolved to the class with id 2. Constructor values now use
-//! their function objects independently of either numeric representation.
+//! The generic read publishes the number in its f64 form. An INT32 word must not alias a
+//! class constructor: `await` of an async method returning `2` resolves to the number 2,
+//! not the class with id 2 (#11414).
 use super::{js_iter_result_get_value, js_iter_result_set_i32};
 
 #[test]
