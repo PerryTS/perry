@@ -243,14 +243,6 @@ impl ClassImageTables {
 #[derive(Clone)]
 pub struct ClassImageHandle(Arc<ClassImageTables>);
 
-impl ClassImageHandle {
-    /// Identity of the image behind this handle — two handles compare equal
-    /// exactly when they share tables. For tests and diagnostics.
-    pub fn image_id(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
-    }
-}
-
 /// The first image created in this process, and the thread that created it.
 /// Never dropped: it is what every thread without an image of its own reads.
 struct PrimaryImage {
