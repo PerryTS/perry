@@ -156,6 +156,9 @@ pub struct HttpServer {
     /// A connection's EOF waits for `pending` to drain
     /// (`turnloop_serve::settle_deferred_eofs`).
     pub(crate) deferred_eofs: bool,
+    /// A connection decoded request body bytes for the pump to push
+    /// (`turnloop_serve::flush_bodies`).
+    pub(crate) body_ready: bool,
     /// Exchanges whose handler returned before finishing the response, until
     /// `res.end()` or transport teardown. Visited like `pending`.
     pub(crate) in_flight: Vec<in_flight::InFlightRequest>,
@@ -221,6 +224,7 @@ impl HttpServer {
             owner_agent: perry_ffi::agent_post::current_agent(),
             pending: std::collections::VecDeque::new(),
             deferred_eofs: false,
+            body_ready: false,
             in_flight: Vec::new(),
             bun_promises: Vec::new(),
             response_class: f64::from_bits(TAG_UNDEFINED),
@@ -1290,6 +1294,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(p);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
@@ -1301,6 +1306,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             process_pending(request);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(object_handle(owner.get()));
         exchanges::finish(owner.get());
     }
 
@@ -1332,6 +1338,7 @@ pub extern "C" fn js_node_http_server_process_pending() -> i32 {
             crate::server::https_server::process_pending_https(p);
             count += 1;
         }
+        count += crate::server::turnloop_serve::flush_bodies(h);
         crate::server::turnloop_serve::settle_deferred_eofs(h);
     }
 
