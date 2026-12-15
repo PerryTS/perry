@@ -1036,10 +1036,24 @@ fn pointer_store_into_numeric_array_keeps_layout_note_and_barrier() {
         gate_ir.contains("call void @js_write_barrier_slot"),
         "pointer stores into statically numeric arrays must emit slot barriers:\n{gate_ir}"
     );
+    // GC_FLAG_TENURED | GC_FLAG_ARENA, skipped only for an untenured arena
+    // parent.
     assert!(
-        gate_ir.contains("@PERRY_INCREMENTAL_MARK_BARRIER_ACTIVE_COUNT"),
+        gate_ir.contains(", 34\n") && gate_ir.contains(" = icmp ne i8 "),
         "the gate between the store and the barrier is not the #7511 parent \
          generation test:\n{gate_ir}"
+    );
+    // A non-pointer store can drop a pointer the marking snapshot holds: the
+    // value gate's other edge tests the marking byte before that same gate.
+    let satb_ir = block_between(
+        &ir,
+        "\nidxset.inbounds.satb_numeric.",
+        "\nidxset.inbounds.satb_numeric.gate.",
+    );
+    assert!(
+        satb_ir.contains("@PERRY_GC_SATB_MARKING"),
+        "a non-pointer overwrite must log the dropped word while a cycle \
+         marks:\n{satb_ir}"
     );
 }
 
