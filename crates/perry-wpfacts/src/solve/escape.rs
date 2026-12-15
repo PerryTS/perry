@@ -265,7 +265,7 @@ impl Model {
         // which never calls it: holding it runs nothing. Per unit, another
         // unit's code may call it; an unseen module is outside the closed
         // world. (R-GLOBAL, owner 2026-11-18: only program stores write a
-        // global; interpreted code that runs writes any.)
+        // global; interpreted code that runs writes any program global.)
         if matches!(self.toks[t as usize], TokKind::Builtin(BuiltinNs::Function))
             && (self.unit_mode || self.unseen_module_runs)
         {
@@ -424,8 +424,8 @@ impl Model {
         // no write of the global object under any key: whole program, the
         // unknown code that holds it is program code, whose stores into ⊤
         // those are, or the runtime's own operations, which write no global
-        // by an arbitrary name. Dynamic code records its own any-key write
-        // (`interpreted_code_runs`), as does an unseen module.
+        // by an arbitrary name. Dynamic code records its own write of the
+        // program's globals (`interpreted_code_runs`); an unseen module, an any-key one.
         // Owner decision 2026-11-18 (R-GLOBAL, under the 2026-11-14 closed
         // world: no eval or dynamic code): no built-in or native operation
         // writes an arbitrary global name.

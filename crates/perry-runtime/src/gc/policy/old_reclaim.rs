@@ -217,8 +217,9 @@ pub(in crate::gc) fn gc_old_reclaim_growth_band_bytes(baseline: usize) -> usize 
 
 /// #10928: the single live old-reclaim pacing rule.
 ///
-/// It is one proportional rule with one adaptive input: the productivity of the
-/// preceding old-reclaim full. There is no absolute first-crossing arm (#7937): every
+/// It is one proportional rule with two adaptive inputs: the productivity of the
+/// preceding old-reclaim full, and whether the young generation is retaining
+/// (`GC_MAJOR_PACING_RETAINING`). There is no absolute first-crossing arm (#7937): every
 /// reclaim resets the baseline below its threshold, so such an arm re-arms and fires
 /// again on the next ~18 MiB of growth.
 #[inline]

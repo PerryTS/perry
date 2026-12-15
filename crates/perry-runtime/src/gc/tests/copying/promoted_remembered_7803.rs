@@ -1,11 +1,11 @@
 //! #7803: an object promoted to Old DURING THE DRAIN must still get its
 //! old->young edges into the remembered set.
 //!
-//! `rebuild_evacuated_old_to_young_remembered_set` must run after `collector.drain()`.
-//! Run above it, it would only cover objects the ROOT walks moved, and a parent
-//! promoted mid-drain whose child stays young would have no remembered-set entry (the
-//! collector's own rewrite fires no mutator barrier, so its page is never dirty), so
-//! the NEXT minor would move the child without rewriting the parent's slot.
+//! The drain itself records the edges of every ordinary parent it promotes;
+//! `rebuild_evacuated_old_to_young_remembered_set`, after the drain, covers only weak
+//! storage. Without the drain's record, a parent promoted mid-drain whose child stays young
+//! has no remembered-set entry (the collector's own rewrite fires no mutator barrier, so its
+//! page is never dirty), and the NEXT minor moves the child without rewriting its slot.
 //!
 //! The shape below is zod's: schema metadata built at module init, promoted
 //! after aging out, never written again, read on every parse. The victim

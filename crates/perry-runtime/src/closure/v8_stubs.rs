@@ -3,7 +3,7 @@
 
 // V8 interop no-op stubs. Perry ships no runtime JS engine, so these stubs are the *only*
 // definitions of `js_load_module`/`js_call_function`/etc. — every build links them, and
-// `js_*` calls always return the "no JS runtime" sentinel below.
+// none of them does any work.
 // (`enforce_js_runtime_gate` in `crates/perry/src/commands/compile/bootstrap.rs` hard-errors any build
 // that would actually need one of these to do real work, so in practice a
 // compiled binary never calls through to them for a live JS module — they
@@ -14,7 +14,8 @@
 // declarations determine which register the caller reads the result from (rax/x0 for I64,
 // xmm0/d0 for DOUBLE). A signature mismatch reads garbage and silently miscompiles.
 //
-// Stubs return NaN-boxed `TAG_UNDEFINED` (not 0.0) so downstream `typeof`
+// The `f64` stubs return NaN-boxed `TAG_UNDEFINED` (not 0.0; `js_load_module` returns the
+// integer 0, the rest nothing) so downstream `typeof`
 // correctly observes `undefined` instead of `"number"` — making the
 // no-JS-runtime case diagnostically distinct from a successful
 // 0-returning JS call, in case any of these symbols is ever reached.

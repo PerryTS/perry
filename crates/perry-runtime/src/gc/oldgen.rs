@@ -1283,8 +1283,7 @@ impl IncrementalSweepState {
     /// first sweep subphase. See `SweepCycleSubphase::CollectionSideBuffers`.
     /// Buffers and typed arrays left this pattern in #10694: their brand is
     /// their GC type, so the per-object sweep finds a dead one through its
-    /// finalize hook (`BufferSideTables` / `TypedArraySideTables`) instead of a
-    /// registry scan.
+    /// finalize hook (`ByteStore`) instead of a registry scan.
     pub(super) fn with_dead_collection_finalize(
         mut self,
         full_trace: bool,

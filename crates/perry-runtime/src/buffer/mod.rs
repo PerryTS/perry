@@ -270,7 +270,7 @@ mod tests {
         );
         assert!(is_registered_buffer(addr), "buffer brand");
 
-        // Exactly what the sweep's BufferSideTables finalize hook runs for a
+        // Exactly what the sweep's ByteStore finalize hook runs for a
         // dead cell.
         finalize_collected_dead_buffer(addr);
 

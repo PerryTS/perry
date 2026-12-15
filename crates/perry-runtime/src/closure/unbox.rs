@@ -11,7 +11,7 @@ use super::dispatch::throw_not_callable_named;
 /// Issue #5504: masking the callee's low 48 bits unconditionally and passing them to
 /// `js_closure_callN` as a `*const ClosureHeader` is wrong for a non-callable NUMBER whose
 /// mantissa's low 48 bits form an in-range address (e.g. `1e-8` → `0x798E_E230_8C3A`):
-/// `get_valid_func_ptr`'s range check passes and the `read_volatile(closure + 12)` that
+/// `get_valid_info`'s range check passes and the GC header read that
 /// follows dereferences a wild pointer → SIGSEGV. A range check alone cannot distinguish a real
 /// closure pointer from a mantissa-derived address; only a tag check on the full
 /// NaN-boxed value can, and it must happen BEFORE the low-48 mask. This

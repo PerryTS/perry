@@ -714,8 +714,8 @@ pub fn buffer_byte_offset(buf: usize) -> u32 {
 /// EVERY buffer is a GC-heap (old-arena) object with a real GcHeader (2026-07-09 audit).
 /// The old arena is the right space: buffers are non-movable (raw data pointers are handed
 /// to FFI/tokio), and dead buffer runs are reclaimed by full-cycle whole-block resets plus
-/// the post-trace registry pruning below. Their bytes count toward `arena_total_bytes`, so
-/// allocation pressure triggers collections.
+/// the post-trace registry pruning below. Inline bytes count toward `arena_total_bytes`;
+/// a native backing is accounted as external side memory. Both press for collections.
 pub fn buffer_alloc(capacity: u32) -> *mut BufferHeader {
     let ptr = super::super::store::store_alloc(
         crate::gc::GC_TYPE_BUFFER,
@@ -958,7 +958,7 @@ pub(crate) fn is_foreign_backed_buffer(addr: usize) -> bool {
 }
 
 /// Drop every attribute-table entry keyed by a dead buffer cell's address and
-/// run a foreign-backed buffer's finalizer. The `BufferSideTables` finalize
+/// run a foreign-backed buffer's finalizer. The `ByteStore` finalize
 /// hook calls this for every buffer-family cell the sweep frees (#10694). The brand
 /// itself needs no pruning: it is the dead cell's type byte, and the next
 /// tenant of the address writes its own. Without this the attribute entries

@@ -744,8 +744,7 @@ pub extern "C" fn js_string_coerce(value: f64) -> *mut StringHeader {
     } else {
         // Regular number — delegate to `js_number_to_string`: its small-int
         // cache answers `String(i)` for 0..255 with an interned longlived
-        // string and NO allocation, and its fallback is the same shared `js_format_f64` (#3987
-        // scientific-notation semantics), so the output is bit-identical on every input.
+        // string and NO allocation, and its fallback is `format_number_into`.
         return crate::string::js_number_to_string(value);
     };
 

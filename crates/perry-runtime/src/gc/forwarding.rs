@@ -15,8 +15,8 @@
 //! returned; the program failed several collections later with `TypeError: value is
 //! not a function`.
 //!
-//! A forwarding target that is not the start of a heap object is
-//! refused outright rather than returned as an address.
+//! A target inside a registered arena range must be the start of a heap object, and one
+//! outside must be a plausible heap address; any other is refused, not returned.
 
 use super::*;
 

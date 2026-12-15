@@ -118,7 +118,7 @@ fn gk_g2_native_reader_sees_stored() {
     );
 }
 
-/// KEEP: n escapes where the rule does not apply.
+/// KEEP: stores the rule does not cover; `n.v` stays proven through R-GLOBAL.
 #[test]
 fn gk_keep() {
     // Not the global object: `n` escaped only through `console.warn(n)`,

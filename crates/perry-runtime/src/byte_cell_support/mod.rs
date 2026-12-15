@@ -691,7 +691,8 @@ pub(crate) fn to_uint8_clamp(value: f64) -> u8 {
 /// Extract the low 64 bits to write into a `BigInt64`/`BigUint64` slot. The
 /// element-set path hands us an already-`ToBigInt`-coerced, NaN-boxed BigInt
 /// (so reads round-trip the raw bits); internal `load_at`→`store_at` copies do
-/// the same. A bare finite Number falls back to a truncating `as i64` cast, not garbage.
+/// the same. The value must not be a bare Number: a positive one would truncate through
+/// `as i64`, but a negative one has tag-range top bits and would be read as a pointer.
 pub(crate) fn bigint_slot_bits(value: f64) -> u64 {
     let bits = value.to_bits();
     if (bits >> 48) >= 0x7FF8 {
