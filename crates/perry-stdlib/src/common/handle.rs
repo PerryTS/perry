@@ -4,13 +4,20 @@
 //! registry and return integer handles to JavaScript.
 //!
 //! Payload-map locks never overlap the native registration-state mutex.
+//!
+//! Payloads live in `perry_ffi::NativePayloadCell`s: a lookup clones the
+//! cell's `Arc` and releases the shard lock before caller code runs, so
+//! closures may register, look up, take and drop handles (see the cell for
+//! the same-thread rules).
 
 use std::any::Any;
+use std::sync::Arc;
 
 use dashmap::DashMap;
 use perry_ffi::{
-    NativeLeaseKind, NativeRegistrationError, NativeRegistrationIdentity, NativeRegistrationKind,
-    NativeRegistrationLease, NativeRegistrationRegistry, NativeRegistryDomain,
+    NativeLeaseKind, NativePayloadCell, NativeRegistrationError, NativeRegistrationIdentity,
+    NativeRegistrationKind, NativeRegistrationLease, NativeRegistrationRegistry,
+    NativeRegistryDomain, PayloadRemoval,
 };
 use std::sync::LazyLock as Lazy;
 
@@ -22,7 +29,7 @@ pub const INVALID_HANDLE: Handle = 0;
 
 /// Global handle registry using DashMap for concurrent access
 pub(super) static HANDLES: Lazy<
-    DashMap<Handle, perry_ffi::NativePayloadRecord, perry_ffi::HandleIdBuildHasher>,
+    DashMap<Handle, Arc<NativePayloadCell>, perry_ffi::HandleIdBuildHasher>,
 > = Lazy::new(|| DashMap::with_hasher(perry_ffi::HandleIdBuildHasher::default()));
 
 // Band boundary owned by `perry_runtime::value::addr_class`.
@@ -109,9 +116,9 @@ impl perry_ffi::handle_lifecycle::ParkedPayloadOwner for CommonPayloads {
         if !REGISTRATIONS.begin_retirement_of(identity) {
             return;
         }
-        let payload = HANDLES.remove(&identity.numeric_id());
+        let removal = unpublish(identity.numeric_id());
         assert!(REGISTRATIONS.finish_retirement_reusable(identity));
-        drop(payload);
+        drop(removal);
     }
 
     fn edges(&self, id: Handle, out: &mut Vec<u64>) {
@@ -160,7 +167,7 @@ fn publish_payload<T: 'static + Send + Sync>(
     identity: NativeRegistrationIdentity,
 ) -> Handle {
     let handle = identity.numeric_id();
-    let previous = HANDLES.insert(handle, perry_ffi::NativePayloadRecord::new(value));
+    let previous = HANDLES.insert(handle, NativePayloadCell::new(value));
     assert!(
         previous.is_none(),
         "pending Common id must have an empty payload slot"
@@ -187,8 +194,8 @@ fn publish_payload<T: 'static + Send + Sync>(
 /// to it. The releaser neutralizes the slots that name freed memory and returns
 /// `true` if the whole payload should instead be dropped (retired exactly like
 /// `drop_handle`). A releaser runs inside the exiting thread's TLS destructor
-/// with a `HANDLES` shard write-locked: it must not touch thread-locals,
-/// allocate on the GC heap, call JS, or call back into this registry.
+/// with the payload's cell write-locked: it must not touch thread-locals,
+/// allocate on the GC heap, or call JS.
 type ErasedPayloadReleaser = std::sync::Arc<
     dyn Fn(&mut (dyn Any + Send + Sync), &perry_runtime::arena::thread_exit::FreedRanges) -> bool
         + Send
@@ -240,65 +247,82 @@ pub(crate) fn release_handle_payloads_in_freed_ranges(
     if releasers.is_empty() {
         return;
     }
-    let mut to_drop = Vec::new();
-    for mut entry in HANDLES.iter_mut() {
-        let handle = *entry.key();
-        let payload: &mut (dyn Any + Send + Sync) = entry.value_mut().as_mut();
-        let type_id = (*payload).type_id();
-        if let Some((_, release)) = releasers.iter().find(|(id, _)| *id == type_id) {
-            if release(payload, freed) {
-                to_drop.push(handle);
-            }
+    let cells: Vec<(Handle, Arc<NativePayloadCell>, ErasedPayloadReleaser)> = HANDLES
+        .iter()
+        .filter_map(|entry| {
+            let (_, release) = releasers
+                .iter()
+                .find(|(id, _)| *id == entry.value().payload_type_id())?;
+            Some((*entry.key(), Arc::clone(entry.value()), Arc::clone(release)))
+        })
+        .collect();
+    for (handle, cell, release) in cells {
+        if cell.scan_any_mut(|payload| release(payload, freed)) == Some(true) {
+            drop(remove_payload(handle));
         }
-    }
-    // Retired outside the iteration: `remove_payload` write-locks the shard.
-    for handle in to_drop {
-        drop(remove_payload(handle));
     }
 }
 
+/// The cell registered under `handle`; the shard lock is released on return.
+#[inline]
+fn cell(handle: Handle) -> Option<Arc<NativePayloadCell>> {
+    HANDLES.get(&handle).map(|entry| Arc::clone(entry.value()))
+}
+
 /// Get a reference to a registered object and execute a closure with it.
-/// This is the safe way to access handle data without lifetime issues.
+/// This is the safe way to access handle data without lifetime issues. No
+/// registry lock is held while `f` runs.
 pub fn with_handle<T: 'static + Send + Sync, R, F: FnOnce(&T) -> R>(
     handle: Handle,
     f: F,
 ) -> Option<R> {
-    HANDLES
-        .get(&handle)
-        .and_then(|entry| entry.value().downcast_ref::<T>().map(f))
+    NativePayloadCell::with_entry(HANDLES.get(&handle)?, f)
 }
 
 /// Get a reference to a registered object.
 /// SAFETY: The returned reference is only valid while the handle exists.
 /// The caller must ensure the handle is not removed while the reference is in use.
 pub fn get_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static T> {
-    // SAFETY: We're returning a 'static reference by keeping the entry in the map.
-    // This is safe as long as the handle is not removed while in use.
-    // DashMap entries are stable (not moved) as long as they exist.
-    HANDLES.get(&handle).and_then(|entry| {
-        let ptr = entry.value().downcast_ref::<T>()? as *const T;
-        // The reference is valid as long as the entry exists in the map
-        Some(unsafe { &*ptr })
-    })
+    // SAFETY: the payload is boxed and does not move while registered; the
+    // caller sequences removals against the returned reference.
+    cell(handle)?.payload_ptr::<T>().map(|ptr| unsafe { &*ptr })
 }
 
 /// Get a mutable reference to a registered object (use with caution)
 pub fn get_handle_mut<T: 'static + Send + Sync>(handle: Handle) -> Option<&'static mut T> {
-    HANDLES.get_mut(&handle).and_then(|mut entry| {
-        let ptr = entry.value_mut().downcast_mut::<T>()? as *mut T;
-        Some(unsafe { &mut *ptr })
-    })
+    // SAFETY: as `get_handle`; exclusivity is the caller's contract.
+    cell(handle)?
+        .payload_ptr_mut::<T>()
+        .map(|ptr| unsafe { &mut *ptr })
 }
 
-/// Remove and return a registered object
+/// Remove and return a registered object. Inside a `with_handle` closure of
+/// the same handle the value cannot be moved out: `None`, and the handle
+/// stays registered.
 pub fn take_handle<T: 'static + Send + Sync>(handle: Handle) -> Option<T> {
+    if cell(handle).is_some_and(|cell| cell.borrowed_here()) {
+        return None;
+    }
     remove_payload(handle)
         .and_then(|boxed| boxed.downcast::<T>().ok())
         .map(|boxed| *boxed)
 }
 
+/// Remove a registered object. Inside a closure borrowing the same handle,
+/// the handle goes at once and the payload when that closure returns.
 pub fn drop_handle(handle: Handle) -> bool {
-    remove_payload(handle).is_some()
+    let Some(identity) = common_handle_registration(handle) else {
+        return false;
+    };
+    if !REGISTRATIONS.begin_retirement_of(identity) {
+        return false;
+    }
+    let removal = unpublish(handle);
+    perry_ffi::handle_lifecycle::park_retired(identity);
+    matches!(
+        removal,
+        Some(PayloadRemoval::Taken(_) | PayloadRemoval::Deferred)
+    )
 }
 
 /// Retirement parks the id until a full heap trace proves no JS value still
@@ -309,9 +333,19 @@ fn remove_payload(handle: Handle) -> Option<Box<dyn Any + Send + Sync>> {
     if !REGISTRATIONS.begin_retirement_of(identity) {
         return None;
     }
-    let removed = HANDLES.remove(&handle).map(|(_, record)| record.payload);
+    let removal = unpublish(handle);
     perry_ffi::handle_lifecycle::park_retired(identity);
-    removed
+    match removal {
+        Some(PayloadRemoval::Taken(payload)) => Some(payload),
+        _ => None,
+    }
+}
+
+/// Take the cell out of the map and the payload out of the cell, with no
+/// registry lock held. A thread borrowing the cell defers the drop.
+fn unpublish(handle: Handle) -> Option<PayloadRemoval> {
+    let (_, cell) = HANDLES.remove(&handle)?;
+    Some(cell.remove())
 }
 
 /// Check if a handle exists
@@ -326,63 +360,63 @@ pub extern "C" fn js_handle_count() -> i64 {
     HANDLES.len() as i64
 }
 
+/// The cells whose payload is a `T`, collected so no shard lock is held
+/// while the caller visits them.
+fn cells_of<T: 'static>() -> Vec<(Handle, Arc<NativePayloadCell>)> {
+    HANDLES
+        .iter()
+        .filter(|entry| entry.value().is::<T>())
+        .map(|entry| (*entry.key(), Arc::clone(entry.value())))
+        .collect()
+}
+
 /// Walk every registered handle whose value downcasts to `T`, calling
 /// `f(&T)` for each match. Used by stdlib GC root scanners (ws, http,
 /// events, fastify) to mark user closures stored in handle-registered
 /// structs — without this, a malloc-triggered GC between closure
 /// registration and dispatch would sweep them (issue #35 pattern).
+/// A payload this thread is borrowing is visited too.
 pub fn for_each_handle_of<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,
     F: FnMut(&T),
 {
-    for entry in HANDLES.iter() {
-        if let Some(v) = entry.value().downcast_ref::<T>() {
-            f(v);
-        }
+    for (_, cell) in cells_of::<T>() {
+        cell.scan(&mut f);
     }
 }
 
 /// Like `for_each_handle_of`, but yields handle ids instead of refs.
-/// Callers need the id so they can later mutate the entry (`get_handle_mut`)
-/// or call `take_handle`/`drop_handle` — neither of which is possible
-/// while holding the iterator's read lock on the DashMap. The fastify
-/// pump uses this to drain per-server `request_rx` channels without
-/// keeping the registry locked across the dispatch (which may itself
-/// register/drop handles).
+/// The ids are collected first, so `f` may register, mutate, take or drop
+/// handles. The fastify pump uses this to drain per-server `request_rx`
+/// channels.
 pub fn iter_handle_ids_of<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,
     F: FnMut(Handle),
 {
-    for entry in HANDLES.iter() {
-        if entry.value().downcast_ref::<T>().is_some() {
-            f(*entry.key());
-        }
+    for (id, _) in cells_of::<T>() {
+        f(id);
     }
 }
 
 /// Walk every registered handle whose value downcasts to `T`, calling
 /// `f(&mut T)` for each match. Mutable GC root scanners use this to
 /// expose stdlib-owned handle slots so copied minor GC can rewrite moved
-/// references in place.
+/// references in place. A payload this thread is borrowing is visited too.
 pub fn for_each_handle_mut_of<T, F>(mut f: F)
 where
     T: 'static + Send + Sync,
     F: FnMut(&mut T),
 {
-    for mut entry in HANDLES.iter_mut() {
-        if let Some(v) = entry.value_mut().downcast_mut::<T>() {
-            f(v);
-        }
+    for (_, cell) in cells_of::<T>() {
+        cell.scan_mut(&mut f);
     }
 }
 
 /// Clone a handle's value if it implements Clone
 pub fn clone_handle<T: 'static + Send + Sync + Clone>(handle: Handle) -> Option<Handle> {
-    let cloned = HANDLES
-        .get(&handle)
-        .and_then(|entry| entry.value().downcast_ref::<T>().cloned());
+    let cloned = with_handle(handle, |value: &T| value.clone());
     cloned.map(register_handle)
 }
 
@@ -438,8 +472,8 @@ pub(crate) fn native_property_bag(handle: Handle) -> Option<u64> {
 pub(crate) fn set_native_property_bag(handle: Handle, bits: u64) -> bool {
     perry_ffi::handle_lifecycle::note_mutable_access(handle);
     let stored = HANDLES
-        .get_mut(&handle)
-        .is_some_and(|mut entry| entry.set_props(bits));
+        .get(&handle)
+        .is_some_and(|entry| entry.set_props(bits));
     if stored && bits != 0 {
         perry_ffi::gc_register_mutable_root_scanner_named(
             "stdlib:native-payloads",
@@ -454,21 +488,20 @@ pub(crate) fn set_native_property_bag(handle: Handle, bits: u64) -> bool {
 fn scan_native_payload_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
     // Full marks reach parked owners through the existing handle observer.
     // Minors and relocation scans rewrite every bag owned by this mutator.
-    for mut entry in HANDLES.iter_mut() {
+    // The bags have their own lock and the visitor runs no registry code.
+    for entry in HANDLES.iter() {
         if visitor.is_full_mark()
             && !perry_ffi::handle_lifecycle::payload_edges_are_rooted(*entry.key())
         {
             continue;
         }
-        if let Some(slot) = entry.props_slot() {
-            visitor.visit_nanbox_u64_slot(slot);
-        }
+        entry.with_props_slot(|slot| visitor.visit_nanbox_u64_slot(slot));
     }
 }
 pub(crate) fn clear_native_payload_bags_in_freed_ranges(
     freed: &perry_runtime::arena::thread_exit::FreedRanges,
 ) {
-    for mut entry in HANDLES.iter_mut() {
+    for entry in HANDLES.iter() {
         entry.clear_props_if(|address| freed.contains(address));
     }
     perry_ffi::clear_native_handle_props_in_ranges(|address| freed.contains(address));
