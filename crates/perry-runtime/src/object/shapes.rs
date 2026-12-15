@@ -7109,6 +7109,7 @@ mod integrity;
 pub(crate) use integrity::{transition_object_integrity, INTEGRITY_FLAGS};
 
 /// Resolve an unchanged global identity. Absent IDs never address the Region.
+#[inline]
 pub(crate) fn record_by_identity(identity: ShapeId) -> Option<ShapeRecordRef> {
     std::ptr::NonNull::new(ShapeSlab::agent_record_present(identity)?).map(ShapeRecordRef)
 }
@@ -7116,6 +7117,7 @@ pub(crate) fn record_by_identity(identity: ShapeId) -> Option<ShapeRecordRef> {
 pub(crate) fn handle_by_identity(identity: ShapeId) -> Option<LayoutWord> {
     record_by_identity(identity).map(|r| unsafe { (*r.0.as_ptr()).layout_word })
 }
+#[inline]
 pub(crate) fn shape_descriptor_by_id(identity: ShapeId) -> Option<ShapeDescriptor> {
     let r = record_by_identity(identity)?;
     Some(unsafe { (*r.0.as_ptr()).lift(r.0.as_ptr()) })
