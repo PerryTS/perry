@@ -54,6 +54,14 @@ pub(super) struct FactsIndex {
 
 const FACTS_MIN_CAP: usize = 16;
 
+#[cfg(test)]
+thread_local! {
+    /// Sabotage arm for the RELOADLEAK2 fixtures: `remove_id` leaves an
+    /// emptied row in place, as the two-lookup removal did.
+    pub(super) static FACTS_ROW_DELETE_SKIPPED: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 #[inline(always)]
 fn over_load(len: usize, cap: usize) -> bool {
     len * perry_abi::BAND_LOAD_DEN > cap * perry_abi::BAND_LOAD_NUM
@@ -196,9 +204,37 @@ impl FactsIndex {
     /// Remove `key`'s bucket (backward-shift deletion keeps every probe
     /// path unbroken).
     pub(super) fn remove(&mut self, key: &u64) -> bool {
-        let Some(mut hole) = self.find(*key) else {
+        let Some(row) = self.find(*key) else {
             return false;
         };
+        self.remove_at(row);
+        true
+    }
+
+    /// Drop `id` from `key`'s bucket, and the bucket with it when that leaves
+    /// it empty; returns whether `id` was there. One lookup names the row for
+    /// both steps. An emptied inline list IS a vacant row (`FactsRow::vacant`),
+    /// so a second lookup after the drop would stop at it and find nothing: the
+    /// row would stay counted in `len` and sit vacant in the middle of a probe
+    /// chain, hiding every bucket displaced past it (RELOADLEAK2).
+    pub(super) fn remove_id(&mut self, key: u64, id: crate::codegen_abi::LayoutWord) -> bool {
+        let Some(row) = self.find(key) else {
+            return false;
+        };
+        let removed = self.slots_mut()[row].ids.remove_ordered(id);
+        if self.slots()[row].ids.is_empty() {
+            #[cfg(test)]
+            if FACTS_ROW_DELETE_SKIPPED.with(std::cell::Cell::get) {
+                // Sabotage arm: the emptied row stays counted (the old path).
+                return removed;
+            }
+            self.remove_at(row);
+        }
+        removed
+    }
+
+    /// Backward-shift deletion of the occupied row `hole`.
+    fn remove_at(&mut self, mut hole: usize) {
         let mask = self.cap - 1;
         let slots = self.slots_mut();
         slots[hole] = FactsRow::empty();
@@ -222,7 +258,6 @@ impl FactsIndex {
             hole = j;
         }
         self.len -= 1;
-        true
     }
 
     /// Room for `extra` more buckets without a rehash.
@@ -480,6 +515,54 @@ mod tests {
         for k in [0x11u64, 0x31, 0x2, 0x12] {
             assert_eq!(words(heap.get(&k)), vec![k as u32]);
         }
+    }
+
+    /// RELOADLEAK2: dropping a bucket's last id drops the bucket in the same
+    /// step. Every later key of its probe chain stays reachable, `len`
+    /// counts only occupied rows, and the retirement of a chained id finds
+    /// its row. The sabotage arm (the emptied row left in place) loses both.
+    #[test]
+    fn dropping_the_last_id_drops_the_bucket_and_keeps_the_chain() {
+        let build = || {
+            let mut index = FactsIndex::new();
+            // Four keys share home slot 1 of 16, one more lives at 2.
+            for k in [0x11u64, 0x21, 0x31, 0x41, 0x2] {
+                index.entry_or_default(k).push_front_fresh(LayoutWord(k as u32));
+            }
+            index
+        };
+        let mut index = build();
+        assert!(index.remove_id(0x11, LayoutWord(0x11)));
+        assert!(!index.remove_id(0x11, LayoutWord(0x11)), "the bucket is gone");
+        assert_eq!(index.len(), 4, "len counts occupied rows only");
+        for k in [0x21u64, 0x31, 0x41, 0x2] {
+            assert_eq!(words(index.get(&k)), vec![k as u32], "chain key {k:#x}");
+        }
+        for k in [0x21u64, 0x31, 0x41, 0x2] {
+            assert!(index.remove_id(k, LayoutWord(k as u32)), "retire {k:#x}");
+        }
+        assert_eq!(index.len(), 0);
+        assert_eq!(index.iter().count(), 0);
+        // A bucket keeping another id stays.
+        let mut two = FactsIndex::new();
+        two.entry_or_default(0x5).push_back(LayoutWord(1));
+        two.entry_or_default(0x5).push_back(LayoutWord(2));
+        assert!(two.remove_id(0x5, LayoutWord(1)));
+        assert_eq!(words(two.get(&0x5)), vec![2]);
+        assert_eq!(two.len(), 1);
+
+        // Sabotage: the emptied row left in place leaks `len` and hides the
+        // keys displaced past it.
+        FACTS_ROW_DELETE_SKIPPED.with(|c| c.set(true));
+        let mut broken = build();
+        assert!(broken.remove_id(0x11, LayoutWord(0x11)));
+        let hidden = [0x21u64, 0x31, 0x41]
+            .iter()
+            .filter(|&&k| broken.get(&k).is_none())
+            .count();
+        FACTS_ROW_DELETE_SKIPPED.with(|c| c.set(false));
+        assert_eq!(broken.len(), 5, "sabotage: the emptied row stays counted");
+        assert_eq!(hidden, 3, "sabotage: the chain past the vacant row is lost");
     }
 
     /// The band refuses a capacity that is not a power of two or more

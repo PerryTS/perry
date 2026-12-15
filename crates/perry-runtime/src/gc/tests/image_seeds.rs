@@ -94,6 +94,14 @@ struct Seed {
     packed: &'static [u8],
 }
 
+/// The `{value, done}` image list cell (its user address). Used by the
+/// external-gc weak-host fixtures (`gc/external_weak_tests.rs`).
+#[cfg(feature = "external-gc")]
+pub(in crate::gc) fn value_done_list() -> u64 {
+    let _list = hold_list();
+    image_list([0, 1]) as u64
+}
+
 /// Install the `{value, done}` seed on the image list under fixture content
 /// `content`, for an image object to carry: its layout word.
 pub(in crate::gc) fn install_value_done_seed(content: u32) -> LayoutWord {
