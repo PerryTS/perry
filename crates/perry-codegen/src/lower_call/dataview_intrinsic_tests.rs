@@ -380,8 +380,8 @@ fn block_text(ir: &str, label: &str) -> String {
 }
 
 /// R-RECV-ONCE: a DataView parameter whose loop calls an accessor resolves
-/// its cell (and the bag test) in the entry proof's refresh; the access
-/// itself reads the proof's slots and keeps only the prototype test.
+/// its cell, the bag test and the prototype test in the entry proof's
+/// refresh; the access itself only reads the proof's slots.
 #[test]
 fn a_data_view_parameter_read_in_a_loop_resolves_its_cell_once_per_entry() {
     let ty = Type::Named("DataView".to_string());
@@ -393,7 +393,11 @@ fn a_data_view_parameter_read_in_a_loop_resolves_its_cell_once_per_entry() {
         !access.contains(&format!(", {}", brand_test())),
         "no per-access cell test:\n{access}"
     );
-    assert!(has_shadow_test(&access), "the declared site keeps the prototype test:\n{access}");
+    assert!(!has_shadow_test(&access), "no per-access prototype test:\n{access}");
+    assert!(
+        has_shadow_test(&block_text(&ir, "bytes.access.revalidate")),
+        "the refresh tests the prototype:\n{ir}"
+    );
     assert!(
         ir.contains(&format!(", {}", brand_test())),
         "the refresh still tests the DataView brand:\n{ir}"

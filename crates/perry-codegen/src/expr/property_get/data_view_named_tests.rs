@@ -153,5 +153,9 @@ fn a_data_view_parameter_read_in_a_loop_takes_the_entry_proof() {
         !access.contains(&format!(", {}", brand_test())),
         "no per-read cell test:\n{access}"
     );
-    assert!(has_shadow_test(&access), "the declared site keeps the prototype test:\n{access}");
+    assert!(!has_shadow_test(&access), "no per-read prototype test:\n{access}");
+    assert!(
+        has_shadow_test(&block_text(&ir, "bytes.access.revalidate")),
+        "the refresh tests the prototype:\n{ir}"
+    );
 }

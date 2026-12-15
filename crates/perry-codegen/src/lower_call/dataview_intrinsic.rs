@@ -489,8 +489,10 @@ pub(crate) fn admit_cell(
         ),
     };
     // Step 2 (declared sites): the prototype's shadow bit, then no bag (an
-    // unbagged view links its owner directly).
-    let unbagged = if !declared {
+    // unbagged view links its owner directly). A proof's refresh tested both
+    // (`byte_cell::refresh_param`), and only a call, which dirties the
+    // proof, can change either.
+    let unbagged = if !declared || bag_tested {
         "true".to_string()
     } else {
         let word = crate::expr::agent_ptr::emit_intrinsic_shadow_word(
@@ -499,16 +501,11 @@ pub(crate) fn admit_cell(
         );
         let blk = ctx.block();
         let pristine = crate::proto_constants::emit_word_unshadowed(blk, &word);
-        if bag_tested {
-            // The proof admitted only an unbagged view (`refresh_param`).
-            pristine
-        } else {
-            let link_addr = blk.add(I64, &cell.raw, &crate::runtime_abi::BYTES_LINK.to_string());
-            let link_ptr = blk.inttoptr(I64, &link_addr);
-            let link = blk.load(I64, &link_ptr);
-            let own = blk.icmp_eq(I64, &link, &cell.owner);
-            blk.and(I1, &own, &pristine)
-        }
+        let link_addr = blk.add(I64, &cell.raw, &crate::runtime_abi::BYTES_LINK.to_string());
+        let link_ptr = blk.inttoptr(I64, &link_addr);
+        let link = blk.load(I64, &link_ptr);
+        let own = blk.icmp_eq(I64, &link, &cell.owner);
+        blk.and(I1, &own, &pristine)
     };
     (cell, unbagged)
 }
