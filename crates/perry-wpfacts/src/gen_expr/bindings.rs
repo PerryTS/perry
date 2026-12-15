@@ -36,6 +36,11 @@ impl<'a> Gen<'a> {
             Expr::LocalGet(id) => match self.for_binding {
                 Some((m, l, n)) if m == mi && l == *id => n,
                 _ => {
+                    // Rule R-OWNER-CV (`gen/owner_cv.rs`): an evaluation
+                    // owner read after its store holds the evaluated class.
+                    if let Some(n) = self.owner_post_store_read(fx, e) {
+                        return self.region_read(fx, n);
+                    }
                     // Rule WEB: the read's def-use web (`gen/webs.rs`).
                     let n = self.local_read(mi, crate::r#gen::webs::Site::expr(e), *id);
                     self.region_read(fx, n)
