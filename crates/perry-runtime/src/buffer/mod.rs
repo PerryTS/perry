@@ -231,6 +231,7 @@ pub(crate) use iter::{dispatch_buffer_iterator_method_builtin, dispatch_buffer_i
 #[cfg(test)]
 mod tests {
     use super::*;
+    use perry_base64::Engine as _;
 
     #[test]
     fn null_array_factories_keep_their_final_brand() {
@@ -568,9 +569,29 @@ mod tests {
     #[test]
     fn test_base64_encode_decode() {
         let original = b"Hello, World!";
-        let encoded = coding::encode_base64(original);
-        let decoded = decode_base64(&encoded);
+        let encoded = perry_base64::engine::general_purpose::STANDARD.encode(original);
+        let decoded = decode_base64(encoded.as_bytes());
         assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn base64_strings_match_the_shared_codec_for_every_tail_length() {
+        use perry_base64::engine::general_purpose::{
+            STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD,
+        };
+        for len in 0..=10u8 {
+            let bytes: Vec<u8> = (0..len).map(|i| 251u8.wrapping_add(i * 3)).collect();
+            for (url, omit_padding, codec) in [
+                (false, false, STANDARD),
+                (false, true, STANDARD_NO_PAD),
+                (true, false, URL_SAFE),
+                (true, true, URL_SAFE_NO_PAD),
+            ] {
+                let encoded = coding::encode_base64_string(&bytes, url, omit_padding);
+                let text = unsafe { crate::string::string_as_str(encoded) };
+                assert_eq!(text, codec.encode(&bytes), "len {len} url {url}");
+            }
+        }
     }
 
     /// #1767: `Buffer.from(shortString)` must handle inline SSO strings.

@@ -12,6 +12,7 @@ workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+perry-base64.workspace = true
 perry-ffi.workspace = true
 # No tokio and no tokio-rustls: every socket, listener and TLS session lives
 # on the agent's turnloop loop (`turnloop_io`, `turnloop_tls_io`). A thread

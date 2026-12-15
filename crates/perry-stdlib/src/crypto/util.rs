@@ -663,7 +663,7 @@ pub(crate) fn b64u_decode_uint(s: &str) -> Option<RsaBigUint> {
     Some(RsaBigUint::from_bytes_be(&bytes))
 }
 
-pub(super) fn b64u_uint(value: &RsaBigUint) -> String {
+pub(crate) fn b64u_uint(value: &RsaBigUint) -> String {
     perry_base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_bytes_be())
 }
 
