@@ -1,4 +1,4 @@
-//! `perry run web-runtime`: compile a page, serve it on loopback, open it.
+//! `perry run web`: compile a page, serve it on loopback, open it.
 
 use anyhow::{anyhow, Context, Result};
 use std::path::Path;
@@ -10,12 +10,18 @@ use super::static_server::StaticServer;
 use super::web_target;
 use crate::OutputFormat;
 
-/// The `--target` name `perry run web-runtime` compiles for.
+/// The `--target` name `perry run web` compiles for.
 pub(super) const TARGET: &str = web_target::WEB;
 
-/// Flags only a page understands, and the ones it cannot honour.
-pub(super) fn check_args(args: &super::RunArgs, web_runtime: bool) -> Result<()> {
-    if !web_runtime {
+/// Flags only a page understands, and the ones it cannot honour. Runs before
+/// anything is built or uploaded.
+pub(super) fn check_args(args: &super::RunArgs, target: Option<&str>) -> Result<()> {
+    if target == Some(web_target::WEB_LEGACY) && args.remote {
+        anyhow::bail!(
+            "`perry run web-legacy --remote` is not available: the build hub has no target by that name. Build the previous backend locally with `perry run web-legacy`."
+        );
+    }
+    if target != Some(TARGET) {
         if args.no_open {
             anyhow::bail!("--no-open only applies to `perry run web`");
         }
@@ -188,12 +194,12 @@ mod tests {
 
     #[test]
     fn a_page_takes_no_remote_build_and_no_program_arguments() {
-        assert!(check_args(&args(), true).is_ok());
+        assert!(check_args(&args(), Some(TARGET)).is_ok());
         let remote = super::super::RunArgs {
             remote: true,
             ..args()
         };
-        assert!(check_args(&remote, true)
+        assert!(check_args(&remote, Some(TARGET))
             .unwrap_err()
             .to_string()
             .contains("--remote"));
@@ -201,10 +207,24 @@ mod tests {
             program_args: vec!["--flag".into()],
             ..args()
         };
-        assert!(check_args(&with_args, true)
+        assert!(check_args(&with_args, Some(TARGET))
             .unwrap_err()
             .to_string()
             .contains("no command line"));
+    }
+
+    #[test]
+    fn the_previous_backend_takes_no_remote_build() {
+        let remote = super::super::RunArgs {
+            remote: true,
+            ..args()
+        };
+        let message = check_args(&remote, Some(web_target::WEB_LEGACY))
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("no target by that name"), "{message}");
+        assert!(check_args(&args(), Some(web_target::WEB_LEGACY)).is_ok());
+        assert!(check_args(&remote, Some("linux")).is_ok());
     }
 
     #[test]
@@ -213,12 +233,12 @@ mod tests {
             no_open: true,
             ..args()
         };
-        assert!(check_args(&quiet, true).is_ok());
-        assert!(check_args(&quiet, false)
+        assert!(check_args(&quiet, Some(TARGET)).is_ok());
+        assert!(check_args(&quiet, Some("linux"))
             .unwrap_err()
             .to_string()
             .contains("--no-open only applies"));
-        assert!(check_args(&args(), false).is_ok());
+        assert!(check_args(&args(), Some("linux")).is_ok());
     }
 
     #[test]
