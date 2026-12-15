@@ -652,6 +652,73 @@ fn born_seed_records_are_the_computed_records() {
     );
 }
 
+/// R-STATIC-BAND S4.5 (R-RECORD-IMAGE): the primary that adopted the band
+/// copies a plain row's record: no node-key proof, no publication check and
+/// no list derivation run, and the copy is the record the mint writes for
+/// the seed's facts. The adopted band published the row's node on its list
+/// (the fixture publishes it as the band would). Returns (born, derivations,
+/// the copy against the mint).
+fn copied_seed_record(
+    sabotage: Option<shapes::SeedRecordSabotage>,
+) -> (u32, u32, Option<&'static str>) {
+    use crate::codegen_abi::{PerrySeedImageEntryV2, SEED_KEYS_PLAIN, SEED_RECORD_IMAGED};
+    use crate::object::canonical_keys as ck;
+    let _list = hold_list();
+    crate::test_support::bootstrap_test_thread();
+    let list = image_list([0, 1]);
+    let k = keys();
+    let rows = value_done_nodes(list, k);
+    ck::reset_for_test();
+    let mut seed = Seed::new(0x3a9, b"value\0done\0");
+    let row = seed.row(Some(k), list);
+    let word = seed.word();
+    let entry = PerrySeedImageEntryV2 {
+        node: 1,
+        flags: SEED_KEYS_PLAIN | SEED_RECORD_IMAGED,
+        facts: value_done_facts(),
+        colour_mask: [0, 0],
+        colour_store_mask: [0, 0],
+    };
+    let birth = || unsafe {
+        let _no_gc = GcSuppressScope::new();
+        assert!(ck::birth_seed_nodes(&rows));
+        let published =
+            ck::seed_image_node_keys(&ck::SharedLayout::shape_cache_entry(), 1, list, 2, true);
+        assert_eq!(published.node(), 2);
+        let mut born = [0u64];
+        let before = shapes::shapes_store::written_calls();
+        let copied = shapes::birth_seed_records(&[row], &[entry], &mut born, true);
+        let derived = shapes::shapes_store::written_calls() - before;
+        (
+            copied,
+            derived,
+            shapes::seed_record_mint_differs(&row, word),
+        )
+    };
+    crate::object::layout_probe::with_driver_colouring_for_test(Some(false), || match sabotage {
+        Some(which) => shapes::with_seed_record_sabotage(which, birth),
+        None => birth(),
+    })
+}
+
+#[test]
+fn an_adopted_bands_rows_are_copied_as_the_computed_records() {
+    let (copied, derived, differs) = copied_seed_record(None);
+    assert_eq!(copied, 1, "the row is copied");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the copy is the record the mint writes");
+}
+
+/// Twin: a copy that stamps one inline slot more than its row differs from
+/// the mint (what verify mode reports for a wrong copy).
+#[test]
+fn sabotaged_copy_with_a_wrong_live_count_differs_from_the_computed_record() {
+    let (copied, _, differs) =
+        copied_seed_record(Some(shapes::SeedRecordSabotage::CopiedWrongLive));
+    assert_eq!(copied, 1);
+    assert_eq!(differs, Some("record fields"), "the twin must go red");
+}
+
 /// SEEDCOLOUR1: a row bit whose agent atom is another key (the bit as a
 /// worker image's colouring names it) is no colour of the record: birth
 /// keeps a bit by the key the list holds, as the mint does, not by the bit.
