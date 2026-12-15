@@ -46,13 +46,14 @@ cargo build --release
 ```
 
 The runner includes committed, staged, and unstaged paths relative to the base
-revision; stage new files before running it because untracked paths are ignored.
-Use `--dry-run` to inspect its per-crate Cargo commands, or set
+revision; stage new files before running it because untracked paths are
+ignored. Use `--dry-run` to inspect its per-crate Cargo commands, or set
 `PERRY_TEST_BASE` to change the default base. It mirrors CI's
-`scripts/ci_test_scope.py` selection and unit-target filtering. It deliberately skips integration tests
-under `crates/*/tests/`; CI runs those through its scoped and nightly jobs.
-Never replace it with `cargo test --workspace`: Perry's per-crate feature sets
-must remain isolated.
+`scripts/ci_test_scope.py` selection and unit-target filtering, and builds on
+every core unless `CARGO_BUILD_JOBS` is set. It deliberately skips integration
+tests under `crates/*/tests/`; CI runs those through its scoped and nightly
+jobs. Never replace it with `cargo test --workspace`: Perry's per-crate feature
+sets must remain isolated.
 
 For a faster inner loop, use `cargo check -p perry` (correctness only),
 `make build-dev` (fast debug build), or `make build-prod` (opt-level 3 with
