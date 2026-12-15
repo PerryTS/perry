@@ -386,3 +386,59 @@ fn bitnot_does_not_launder_an_inexact_operand() {
         None
     );
 }
+
+fn neg(operand: Expr) -> Expr {
+    Expr::Unary {
+        op: UnaryOp::Neg,
+        operand: Box::new(operand),
+    }
+}
+
+fn clz32(operand: Expr) -> Expr {
+    Expr::MathClz32(Box::new(operand))
+}
+
+/// R-I32-NEG-CLZ: `-x` is a chain node only as the direct operand of a
+/// ToInt32 operator. Materialized, `-0` (x = 0) and 2^31 (x = -2^31) do not
+/// fit an i32, and `+ - *` carry the sign of a zero into their result.
+///
+/// Sabotage: admit `Unary { Neg }` as a chain node of its own (the SCRIPTCRC1
+/// knob) and the `None` asserts go red.
+#[test]
+fn neg_is_a_chain_node_only_under_toint32() {
+    assert_eq!(bits(&neg(x())), None);
+    assert_eq!(bits(&add(neg(x()), y())), None);
+    assert_eq!(bits(&mul(neg(x()), k())), None);
+    assert_eq!(bits(&bin(BinaryOp::Sub, y(), neg(x()))), None);
+    assert_eq!(bits(&and(x(), neg(x()))), Some(32));
+    assert_eq!(bits(&bin(BinaryOp::BitXor, neg(x()), y())), Some(32));
+    assert_eq!(
+        bits(&bin(BinaryOp::UShr, neg(x()), Expr::Integer(28))),
+        Some(4)
+    );
+    assert_eq!(bits(&bin(BinaryOp::Shr, y(), neg(k()))), Some(32));
+    assert_eq!(bits(&and(neg(neg(x())), Expr::Integer(0xff))), Some(8));
+    // A byte read is an operand of `&` already; so is its negation.
+    assert_eq!(bits(&and(neg(byte()), Expr::Integer(0xff))), Some(8));
+    // `-` does not launder an inexact operand or an unproven leaf.
+    assert_eq!(
+        bits(&and(neg(mul(x(), Expr::Integer(1103515245))), y())),
+        None
+    );
+    assert_eq!(bits(&and(neg(Expr::LocalGet(99)), y())), None);
+}
+
+/// R-I32-NEG-CLZ: `Math.clz32(v)` is an integer in [0, 32] whatever `v` is,
+/// so it is a 6-bit leaf, and the oxipng lowest-set-byte step stays native.
+///
+/// Sabotage: drop the `MathClz32` arm and every assert goes red.
+#[test]
+fn clz32_is_a_six_bit_leaf() {
+    assert_eq!(bits(&clz32(x())), Some(6));
+    assert_eq!(bits(&clz32(Expr::LocalGet(99))), Some(6));
+    assert_eq!(bits(&clz32(neg(x()))), Some(6));
+    let lowest = and(x(), neg(x()));
+    let step = bin(BinaryOp::Sub, Expr::Integer(31), clz32(lowest));
+    assert_eq!(bits(&step), Some(7));
+    assert_eq!(bits(&bin(BinaryOp::UShr, step, Expr::Integer(3))), Some(29));
+}

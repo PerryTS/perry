@@ -51,8 +51,8 @@ use crate::rooting;
 use crate::types::{DOUBLE, I32, I64};
 
 use super::{
-    i32_bool_to_nanbox, lower_expr, lower_math_operand, nanbox_pointer_inline,
-    nanbox_string_inline, unbox_str_handle, unbox_to_i64, FnCtx,
+    i32_bool_to_nanbox, lower_expr, nanbox_pointer_inline, nanbox_string_inline, unbox_str_handle,
+    unbox_to_i64, FnCtx,
 };
 
 pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
@@ -325,13 +325,7 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
         // fractions and magnitudes past 2^32 included) feeds it for any
         // Number; a non-Number operand is coerced once first.
         Expr::MathClz32(o) => {
-            let v = lower_math_operand(ctx, o)?;
-            let bits = ctx.toint32_wrap(&v);
-            let n = ctx.block().call(
-                crate::types::I32,
-                "llvm.ctlz.i32",
-                &[(crate::types::I32, &bits), (crate::types::I1, "false")],
-            );
+            let n = super::i32_fast_path::lower_math_clz32_i32(ctx, o)?;
             Ok(ctx.block().sitofp(crate::types::I32, &n, DOUBLE))
         }
         Expr::FsReadFileSync(p) => {

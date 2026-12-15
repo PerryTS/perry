@@ -3494,6 +3494,8 @@ pub(crate) mod suffix_cursor;
 
 #[cfg(test)]
 mod bigint_bitwise_tests;
+#[cfg(test)]
+mod neg_clz_coerce_tests;
 pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
@@ -4370,6 +4372,18 @@ fn lower_bitwise_operand_i32(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<
 fn lower_bitwise_operand_i32_inner(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<Option<String>> {
     if let Expr::Integer(value) = expr {
         return Ok(Some((*value as i32).to_string()));
+    }
+    // R-I32-NEG-CLZ: the operator ToInt32s its operand, and for every Number
+    // ToInt32(-x) = 0 - ToInt32(x). An `x` with an i32 here is a Number; any
+    // other `x` (a BigInt, an object with `valueOf`) emits nothing and keeps
+    // the generic `-x`.
+    if let Expr::Unary {
+        op: perry_hir::UnaryOp::Neg,
+        operand,
+    } = expr
+    {
+        return Ok(lower_bitwise_operand_i32(ctx, operand)?
+            .map(|v| ctx.block().sub(I32, "0", &v)));
     }
     if matches!(expr, Expr::IterResultGetValue) {
         return Ok(Some(
