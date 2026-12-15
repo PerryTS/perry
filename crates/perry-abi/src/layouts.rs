@@ -326,7 +326,7 @@ const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(core::mem::size_of::<PerryStaticSeedV1>() == 48);
 
-/// The exported name of the program's [`PerryAtomImageV3`]: the runtime
+/// The exported name of the program's [`PerryAtomImageV4`]: the runtime
 /// defines an empty one weakly, the driver's seed unit the program's.
 pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 
@@ -360,8 +360,19 @@ pub const PROGRAM_ATOM_IMAGE_SYMBOL: &str = "perry_program_atom_image";
 /// ([`ATOM_ENTRY_LAYOUT_SYMBOL`]), the driver sizes the array by it and
 /// records it here (`slot_bytes`, `slot_align`), and birth claims the array
 /// only when that is its own entry's layout.
+///
+/// R-ATOM-PLACED (V4): the driver also places the runtime's own atoms, the
+/// atom spellings the `perry_atoms` records of the link's objects and runtime
+/// archives define beyond the one-character strings and the entries. Each is
+/// a row of `runtime_atoms`: the address of its record (`perry_atom_<hex of
+/// the spelling>`, the definition the linker keeps for that name), whose hash
+/// and image string birth tables; its slot follows the entries' in `slot_of`.
+/// `runtime_complete` says those rows are every string atom record of the
+/// link (the driver saw the whole link and named every record), so birth
+/// walks no atoms section; otherwise birth seeds the section's records after
+/// the rows as before.
 #[repr(C)]
-pub struct PerryAtomImageV3 {
+pub struct PerryAtomImageV4 {
     pub count: u32,
     pub key_records: u32,
     pub verify: u32,
@@ -369,11 +380,26 @@ pub struct PerryAtomImageV3 {
     /// The size and alignment of one row of `slots` (0 when `slots` is null).
     pub slot_bytes: u32,
     pub slot_align: u32,
+    /// Rows of `runtime_atoms`.
+    pub runtime_count: u32,
+    /// 1 when `runtime_atoms` covers every string atom record the link holds.
+    pub runtime_complete: u32,
     pub slots: *mut u8,
-    /// `128 + count` slot indices when `slots` is non-null.
+    /// `128 + count + runtime_count` slot indices when `slots` is non-null.
     pub slot_of: *const u32,
+    /// `runtime_count` addresses of atom records (the runtime's `StaticAtom`).
+    pub runtime_atoms: *const *const u8,
     pub entries: [PerryAtomImageEntryV1; 0],
 }
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(core::mem::size_of::<PerryAtomImageV4>() == 56);
+
+/// The null words of a `perry_keys` section beside its key records: the
+/// runtime's one sentinel record (it keeps the section in every link). A
+/// section of `key_records + KEY_SECTION_NULL_WORDS` words holds exactly the
+/// records the driver counted: every one it saw is kept (`used`), and the
+/// sentinel is always there.
+pub const KEY_SECTION_NULL_WORDS: usize = 1;
 
 /// The bytes of one `perry_atoms` record (the runtime's `StaticAtom`, codegen's
 /// `ATOM_TY`) on a 64-bit target: a `perry_atoms` section of a link input
@@ -383,7 +409,7 @@ pub const STATIC_ATOM_RECORD_BYTES: u64 = 24;
 /// The exported name of the runtime's atom table entry layout: two `u32`,
 /// the entry's size and alignment (perry-runtime `string/atom_entry.rs`). The
 /// driver reads it from the runtime archive the program links and lays
-/// [`PerryAtomImageV3::slots`] out in it.
+/// [`PerryAtomImageV4::slots`] out in it.
 pub const ATOM_ENTRY_LAYOUT_SYMBOL: &str = "perry_atom_entry_layout";
 
 /// The atom table's first slot for `hash` under `mask` (capacity - 1).
@@ -435,9 +461,9 @@ pub struct PerryAtomImageEntryV1 {
 }
 
 // Immutable program data every agent reads.
-unsafe impl Send for PerryAtomImageV3 {}
-unsafe impl Sync for PerryAtomImageV3 {}
-impl PerryAtomImageV3 {
+unsafe impl Send for PerryAtomImageV4 {}
+unsafe impl Sync for PerryAtomImageV4 {}
+impl PerryAtomImageV4 {
     /// The image of a program without one: no entries, nothing covered.
     pub const EMPTY: Self = Self {
         count: 0,
@@ -446,8 +472,11 @@ impl PerryAtomImageV3 {
         slot_count: 0,
         slot_bytes: 0,
         slot_align: 0,
+        runtime_count: 0,
+        runtime_complete: 0,
         slots: core::ptr::null_mut(),
         slot_of: core::ptr::null(),
+        runtime_atoms: core::ptr::null(),
         entries: [],
     };
 
@@ -455,6 +484,15 @@ impl PerryAtomImageV3 {
     /// `self` is an atom image: `count` entries follow the header.
     pub unsafe fn entries(&self) -> &[PerryAtomImageEntryV1] {
         unsafe { core::slice::from_raw_parts(self.entries.as_ptr(), self.count as usize) }
+    }
+
+    /// # Safety
+    /// `self` is an atom image: `runtime_atoms` holds `runtime_count` rows.
+    pub unsafe fn runtime_atoms(&self) -> &[*const u8] {
+        if self.runtime_atoms.is_null() {
+            return &[];
+        }
+        unsafe { core::slice::from_raw_parts(self.runtime_atoms, self.runtime_count as usize) }
     }
 }
 
