@@ -292,7 +292,9 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
     }
 
     // Generate stubs for missing symbols from unresolved imports (npm packages etc.)
-    symbol_stubs::generate(
+    // The same scan names the shared-library functions a native glibc link
+    // binds lazily (`link::lazy_imports`).
+    let lazy_import_candidates = symbol_stubs::generate(
         &ctx,
         format,
         &mut obj_cleanup_paths,
@@ -661,6 +663,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         &target,
         verbose,
         &wasm_host_lib,
+        &lazy_import_candidates,
     )?;
 
     // CTEVAL: the runner's link wraps every `dispatch` entry with the
@@ -692,6 +695,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
         format,
         args.debug_symbols,
         verbose,
+        &lazy_import_candidates,
     )?;
     drop(cteval_wrap);
     drop(image_args);
@@ -733,6 +737,7 @@ pub(super) fn finish(inputs: LinkInputs) -> Result<CompileResult> {
                 format,
                 args.debug_symbols,
                 verbose,
+                &lazy_import_candidates,
             )?;
         }
         if c.explicit() {

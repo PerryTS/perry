@@ -54,6 +54,11 @@ pub(crate) fn build_and_run_link(
     // could not tell "linker never spawned" from "linker hung" from
     // "post-link step hung". These two lines split that window.
     verbose: u8,
+    // The shared-library functions the inputs reference strongly, never
+    // weakly, and do not define (`symbol_stubs::generate`): a native glibc
+    // executable binds the ones its `-l` libraries define lazily
+    // (`lazy_imports`).
+    lazy_import_candidates: &std::collections::BTreeSet<String>,
 ) -> Result<LinkCacheStatus> {
     // #498 - supply-chain gate. Before any prebuilt archive hits the
     // linker, hash it and compare against `perry.lock`. First build
@@ -1849,6 +1854,28 @@ pub(crate) fn build_and_run_link(
     // `PERRY_FORCE_LINK_RESPONSE_FILE=1` forces the path for testing.
     cmd.args(super::extra_link_args());
 
+    // Lazy binding (`lazy_imports`): the stub object first on the line and one
+    // `--wrap` per function, so each binds on its first call instead of all
+    // before `main`. After the link-cache key: the stubs follow from the
+    // inputs the key covers.
+    let mut lazy_stubs_to_clean: Option<PathBuf> = None;
+    if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
+        && is_native_glibc_executable(is_linux, is_musl, is_android, is_harmonyos, target)
+    {
+        let names = super::lazy_imports::wrapped_functions(lazy_import_candidates, cmd.get_args());
+        if !names.is_empty() {
+            fs::create_dir_all(&ctx.cache_dir)?;
+            // per process: two compiles of one project share its cache dir
+            let stubs = ctx
+                .cache_dir
+                .join(format!("lazy-imports-{}.o", std::process::id()));
+            fs::write(&stubs, super::lazy_imports::stub_object(&names)?)?;
+            cmd = super::lazy_imports::with_first_input(&cmd, &stubs);
+            cmd.args(super::lazy_imports::wrap_args(&names));
+            lazy_stubs_to_clean = Some(stubs);
+        }
+    }
+
     let mut response_file_to_clean: Option<PathBuf> = None;
     if cfg!(target_os = "windows")
         || std::env::var_os("PERRY_FORCE_LINK_RESPONSE_FILE").is_some()
@@ -1883,6 +1910,9 @@ pub(crate) fn build_and_run_link(
         }
     }
     if let Some(path) = response_file_to_clean {
+        let _ = fs::remove_file(path);
+    }
+    if let Some(path) = lazy_stubs_to_clean {
         let _ = fs::remove_file(path);
     }
     if let Some(path) = embedded_info_plist_path {
