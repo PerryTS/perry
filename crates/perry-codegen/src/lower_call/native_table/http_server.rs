@@ -100,7 +100,7 @@ pub(super) const HTTP_SERVER_ROWS: &[NativeModSig] = &[
         method: "read",
         class_filter: Some("IncomingMessage"),
         runtime: "js_node_http_im_read",
-        args: &[],
+        args: &[NA_F64],
         ret: NR_F64,
     },
     NativeModSig {

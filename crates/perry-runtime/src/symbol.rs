@@ -46,7 +46,7 @@ pub use constructors::{
 pub(crate) use properties::{
     class_static_symbol_keys_for_class, clone_symbol_entries_for_obj_ptr,
     define_symbol_data_property, get_symbol_property_attrs, inspect_custom_symbol_ptr,
-    js_object_define_symbol_accessor, js_object_delete_symbol_property,
+    install_async_dispose, js_object_define_symbol_accessor, js_object_delete_symbol_property,
     js_object_has_own_symbol_property, reflect_symbol_getter_closure_bits,
     set_symbol_property_attrs, set_symbol_property_with_strictness,
     symbol_accessor_descriptor_bits, symbol_property_is_enumerable,

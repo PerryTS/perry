@@ -1043,12 +1043,12 @@ pub extern "C" fn js_node_http_im_set_timeout(handle: i64, _msecs: f64, _callbac
 /// nothing left. Phase 1 returns the full body on first call, then
 /// `null` thereafter.
 #[unsafe(no_mangle)]
-pub extern "C" fn js_node_http_im_read(handle: i64) -> f64 {
-    if let Some(v) = crate::server::request_payload::call(handle, b"read", &[]) {
+pub extern "C" fn js_node_http_im_read(handle: i64, size: f64) -> f64 {
+    if let Some(v) = crate::server::request_payload::call(handle, b"read", &[size]) {
         return v;
     }
     if crate::client_surface::js_http_is_incoming_message(handle) != 0 {
-        return crate::client_incoming_read::read(handle, None);
+        return crate::client_incoming_read::read(handle, size);
     }
     // `read()` reaching the end of the (single-chunk) body makes the stream
     // end, as Node's does: 'readable' then 'end' follow on a later turn, so a

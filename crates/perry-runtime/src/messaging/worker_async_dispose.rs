@@ -109,24 +109,10 @@ extern "C" fn async_dispose(_closure: *const ClosureHeader, this: JsThis) -> f64
 }
 
 pub(crate) fn install(prototype: f64) {
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let prototype = scope.root_nanbox_f64(prototype);
-    let method = scope.root_raw_mut_ptr(js_closure_alloc(
+    crate::symbol::install_async_dispose(
+        prototype,
         crate::fn_info!(async_dispose, 0; with_declared(0), with_flags(crate::closure::FN_ASYNC | crate::closure::FN_NON_CONSTRUCTOR)),
-        0,
-    ));
-    method.with_mut_ptr(|m| object::set_bound_native_closure_name(m, "[Symbol.asyncDispose]"));
-    let symbol = crate::symbol::well_known_symbol("asyncDispose");
-    unsafe {
-        crate::symbol::define_symbol_data_property(
-            prototype.get_nanbox_f64(),
-            crate::value::js_nanbox_pointer(symbol as i64),
-            method.with_mut_ptr::<ClosureHeader, _>(|m| crate::value::js_nanbox_pointer(m as i64)),
-        );
-    }
-    crate::symbol::set_symbol_property_attrs(
-        crate::value::js_nanbox_get_pointer(prototype.get_nanbox_f64()) as usize,
-        symbol as usize,
-        object::PropertyAttrs::new(true, false, true),
+        "[Symbol.asyncDispose]",
+        false,
     );
 }

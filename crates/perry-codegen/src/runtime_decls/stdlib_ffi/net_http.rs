@@ -241,7 +241,7 @@ pub(crate) fn declare_net_http(module: &mut LlModule) {
     module.declare_function("js_node_http_im_destroy", VOID, &[I64]);
     module.declare_function("js_node_http_im_on", DOUBLE, &[I64, I64, I64]);
     module.declare_function("js_node_http_im_once", DOUBLE, &[I64, I64, I64]);
-    module.declare_function("js_node_http_im_read", DOUBLE, &[I64]);
+    module.declare_function("js_node_http_im_read", DOUBLE, &[I64, DOUBLE]);
     module.declare_function("js_node_http_im_set_timeout", I64, &[I64, DOUBLE, I64]);
     // ServerResponse:
     module.declare_function("js_node_http_res_set_status", VOID, &[I64, DOUBLE]);
