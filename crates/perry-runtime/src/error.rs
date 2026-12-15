@@ -565,12 +565,6 @@ impl CoreError {
         Self::of(js_syntaxerror_new(message))
     }
 
-    /// `EvalError(message)`.
-    #[inline]
-    pub fn eval_error(message: *mut StringHeader) -> Self {
-        Self::of(js_evalerror_new(message))
-    }
-
     /// `URIError(message)`.
     #[inline]
     pub fn uri_error(message: *mut StringHeader) -> Self {

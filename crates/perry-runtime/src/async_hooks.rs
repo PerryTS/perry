@@ -1284,10 +1284,6 @@ fn emit_explicit_destroy(async_id: u64) {
     });
 }
 
-pub fn destroy_promise(async_id: u64) {
-    destroy_with_kind(async_id, true);
-}
-
 fn queue_destroy_notification(
     serial: u64,
     promise: bool,

@@ -14,17 +14,6 @@ pub fn blob_bytes_clone(blob_id: usize) -> Option<Vec<u8>> {
         .map(|b| b.body.clone())
 }
 
-/// Clone the body bytes of the given fetch Response handle. Returns
-/// `None` for an unknown handle.
-#[doc(hidden)]
-pub fn response_bytes_clone(resp_id: usize) -> Option<Vec<u8>> {
-    FETCH_RESPONSES
-        .lock()
-        .unwrap()
-        .get(&resp_id)
-        .map(|r| r.body.clone())
-}
-
 /// `blob.stream()` — returns a single-chunk ReadableStream handle (f64,
 /// numeric registry id) over the blob's byte payload. Closes the stream
 /// after the one chunk is delivered.

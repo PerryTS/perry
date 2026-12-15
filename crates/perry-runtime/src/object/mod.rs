@@ -1742,11 +1742,6 @@ fn transition_cache_insert(
     // target. Large one-off dictionaries stay lazy to avoid prefix copies.
 }
 
-pub fn scan_object_cache_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_object_cache_roots_mut(&mut visitor);
-}
-
 pub fn scan_object_cache_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     // Object-owned weak layout caches: rewrite moves without retaining keys.
     for slot in [

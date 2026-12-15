@@ -428,7 +428,7 @@ fn find_export(submod: &SubmoduleSpec, name: &str) -> Option<&'static ExportSpec
 // One AtomicI64 slot per thunk so concurrent first-use callers don't
 // leak a closure. Stored in a thread_local Vec for simplicity — these
 // singletons are allocated on first reach and live until process exit
-// (they're root-marked by `scan_node_submodule_singleton_roots` below).
+// (they're root-marked by `scan_node_submodule_singleton_roots_mut` below).
 
 /// The singletons one submodule owns: its export thunks' closures by export
 /// ordinal (the export's index in `exports`), its namespace object and its
@@ -1045,14 +1045,7 @@ fn ensure_namespace_singleton(submod: &'static SubmoduleSpec) -> *mut ObjectHead
     obj
 }
 
-/// GC root scanner: pin every (export-singleton, namespace-singleton)
-/// allocated by this module against the next sweep. Wired up from
-/// `gc::gc_init`.
-pub fn scan_node_submodule_singleton_roots(mark: &mut dyn FnMut(f64)) {
-    let mut visitor = crate::gc::RuntimeRootVisitor::for_copy(mark);
-    scan_node_submodule_singleton_roots_mut(&mut visitor);
-}
-
+/// Roots every export singleton and namespace singleton this module allocates.
 pub fn scan_node_submodule_singleton_roots_mut(visitor: &mut crate::gc::RuntimeRootVisitor<'_>) {
     DIAG_PENDING_UNCAUGHT.with(|pending| {
         for (err, _) in pending.borrow_mut().iter_mut() {
