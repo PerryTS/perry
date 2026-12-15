@@ -1080,14 +1080,15 @@ pub(crate) fn event_emitter_method(
                     );
                 }
             }
+            let mut results = None;
             if events_map {
-                program_events::program_events_emit(
+                results = Some(program_events::program_events_emit(
                     m,
                     origin,
                     call,
                     listener_this.clone(),
                     event_may_be_error,
-                );
+                ));
             }
             let fl = event_listeners(m, origin, call, false);
             let ret = m.node_l("emit-ret");
@@ -1111,6 +1112,12 @@ pub(crate) fn event_emitter_method(
                 },
                 move |m, tg, call2| m.cons(tg, Cons::Call { call: call2 }),
             );
+            if let Some(results) = results {
+                m.edge(ret, results);
+                let target = m.node_l("ee-target");
+                m.add_tok(target, origin);
+                program_events::capture_rejections(m, call, target, results);
+            }
             ret_prim(m, call, prim::BOOL);
         }
         "off" | "removeListener" => {
@@ -1133,7 +1140,28 @@ pub(crate) fn event_emitter_method(
             }
             ret_tok(m, call, origin)
         }
-        "removeAllListeners" | "setMaxListeners" => ret_tok(m, call, origin),
+        "removeAllListeners" => {
+            if events_map {
+                let target = m.node_l("ee-target");
+                m.add_tok(target, origin);
+                let key = match (c.arg(0), event_literal(m, call)) {
+                    (Some(_), Some(a)) => Key::Named(a),
+                    _ => Key::Any(0),
+                };
+                let ty = match c.arg(0) {
+                    Some(&t) => t,
+                    // Every key of the map: a string or a symbol.
+                    None => {
+                        let t = m.node_l("ee-type");
+                        m.add_prim(t, prim::STR | prim::SYMBOL);
+                        t
+                    }
+                };
+                program_events::program_events_remove_all(m, target, call, key, ty);
+            }
+            ret_tok(m, call, origin)
+        }
+        "setMaxListeners" => ret_tok(m, call, origin),
         "listenerCount" => {
             if events_map {
                 program_events::program_events_count(m, origin, call);

@@ -91,6 +91,15 @@ pub(crate) fn ns_is_ordinary(ns: BuiltinNs) -> bool {
 
 /// A console method inspects its arguments and returns undefined.
 pub(in crate::builtins) fn console_args(m: &mut Model, call: CallId, name: &str) {
+    // R-HELD F1: a method the runtime declares at its body (`console.log`
+    // formats its arguments and calls the `console.<m>` channel's
+    // subscribers with their array) runs that declaration.
+    if !m.unit_mode {
+        if let Some(e) = declared_member(&format!("console.{name}")) {
+            run_function(m, e, call);
+            return;
+        }
+    }
     if matches!(name, "log" | "info" | "debug" | "error" | "warn" | "trace") {
         crate::host::format::util_format(m, call, name, 0);
         ret_prim(m, call, prim::UNDEF);
