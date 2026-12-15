@@ -1002,3 +1002,43 @@ mod keyed_rows {
         assert_eq!(RENDERS.with(Cell::get), 3);
     }
 }
+
+/// A state the compiler could not bind is read and written through the runtime's dispatch.
+#[test]
+fn an_unbound_state_is_reached_through_the_runtime() {
+    unsafe extern "C" {
+        fn js_native_call_method(
+            receiver: f64,
+            name: *const u8,
+            name_len: usize,
+            args: *const f64,
+            args_len: usize,
+        ) -> f64;
+    }
+    unsafe extern "C" fn next(_: *const ClosureHeader, _: JsThis, n: f64) -> f64 {
+        n + 1.0
+    }
+    setup(&PLAIN);
+    state_create(1.0);
+    let s = state_create(2.0);
+    let receiver = f64::from_bits(perry_ffi::JsValue::from_handle(s as u64).bits());
+    let call = |name: &str, args: &[f64]| unsafe {
+        js_native_call_method(
+            receiver,
+            name.as_ptr(),
+            name.len(),
+            args.as_ptr(),
+            args.len(),
+        )
+    };
+    call("set", &[3.0]);
+    assert_eq!((call("get", &[]), state_get(nth_state(1))), (3.0, 1.0));
+    state_set(
+        s,
+        boxed(perry_ffi::alloc_closure(
+            perry_ffi::js_function_info!(next, 1),
+            0,
+        )),
+    );
+    assert_eq!(call("value", &[6.0]), 7.0);
+}

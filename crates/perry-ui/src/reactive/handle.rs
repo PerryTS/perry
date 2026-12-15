@@ -32,7 +32,9 @@ pub(super) fn of(index: usize) -> i64 {
     if index < BAND {
         IDS.start + index
     } else {
-        index - BAND + 1
+        let handle = index - BAND + 1;
+        assert!(handle < IDS.start, "perry/ui: too many State cells");
+        handle
     }
 }
 

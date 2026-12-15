@@ -51,6 +51,12 @@ unsafe extern "C" fn method(
             set(id, if args_len == 0 { undefined } else { *args });
             undefined
         }
+        // The value itself is called; one that is no function throws.
+        b"value" => {
+            let this = f64::from_bits(JSValue::handle(id as usize).bits());
+            let this = crate::closure::JsThis::from_f64(this);
+            crate::closure::native_call_value_this(get(id), this, args, args_len)
+        }
         _ => return 0,
     };
     1
