@@ -86,6 +86,36 @@ RUN set -eu; \
     ln -s "../usr/include/c++/$version/$triple" "$sysroot/cxx/target-include"; \
     echo "musl target C++ headers OK: libstdc++ $version ($triple)"
 
+# `perry/target-wasi` links lld's wasm driver into the compiler
+# (crates/perry/build/embedded_wasm_ld.rs), so `--target web` links with no
+# wasm-ld on the user's machine. Alpine ships lld as shared libraries only, so
+# build the two static archives from the source of the LLVM release Alpine's
+# LLVM comes from. The source is checked out by tag and refused unless it is the
+# pinned commit of that tag. A stage of its own keeps the build tools and
+# `llvm22-gtest` (LLVM's CMake exports name its testing libraries) out of the
+# LLVM tree the final image copies.
+FROM musl-sysroot AS musl-lld
+ARG LLD_LLVM_TAG=llvmorg-22.1.8
+ARG LLD_LLVM_COMMIT=ca7933e47d3a3451d81e72ac174dcb5aa28b59d1
+RUN set -eu; \
+    apk add --no-cache cmake samurai git llvm22-gtest; \
+    version="$(/usr/lib/llvm22/bin/llvm-config --version)"; \
+    [ "llvmorg-$version" = "$LLD_LLVM_TAG" ] || { echo "Alpine LLVM is $version, not $LLD_LLVM_TAG: update LLD_LLVM_TAG and LLD_LLVM_COMMIT" >&2; exit 1; }; \
+    src=/tmp/lld-src; \
+    git clone --quiet --depth 1 --branch "$LLD_LLVM_TAG" --filter=blob:none --sparse \
+      https://github.com/llvm/llvm-project.git "$src"; \
+    [ "$(git -C "$src" rev-parse HEAD)" = "$LLD_LLVM_COMMIT" ] \
+      || { echo "$LLD_LLVM_TAG is not commit $LLD_LLVM_COMMIT" >&2; exit 1; }; \
+    git -C "$src" sparse-checkout set lld cmake libunwind/include third-party/siphash; \
+    cmake -S "$src/lld" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DLLVM_DIR=/usr/lib/llvm22/lib/cmake/llvm -DLLVM_INCLUDE_TESTS=OFF -DLLD_BUILD_TOOLS=OFF; \
+    cmake --build "$src/build" --target lldWasm lldCommon; \
+    mkdir -p /opt/perry-musl-lld/lib; \
+    cp "$src/build/lib/liblldWasm.a" "$src/build/lib/liblldCommon.a" /opt/perry-musl-lld/lib/; \
+    cp -R "$src/lld/include" /opt/perry-musl-lld/include; \
+    rm -rf "$src"; \
+    echo "static lld OK: $(ls /opt/perry-musl-lld/lib | tr '\n' ' ')"
+
 FROM ${GLIBC_IMAGE}
 
 # The archived slim image has no CA bundle. Debian Release signatures are still
@@ -130,11 +160,13 @@ ENV PERRY_HOST_LLVM_PREFIX=/usr/lib/llvm-22
 COPY --from=musl-sysroot /usr/lib/llvm22 /usr/lib/llvm22
 COPY --from=musl-sysroot /opt/perry-musl /opt/perry-musl
 COPY --from=musl-sysroot /opt/perry-musl-sysroot /opt/perry-musl-sysroot
+COPY --from=musl-lld /opt/perry-musl-lld /opt/perry-musl-lld
 COPY --from=musl-sysroot /lib/ld-musl-*.so.1 /lib/
 COPY --from=musl-sysroot /usr/lib/libstdc++.so.6* /opt/perry-musl-runtime/
 COPY --from=musl-sysroot /usr/lib/libgcc_s.so.1 /opt/perry-musl-runtime/
 
 ENV LLVM_SYS_221_PREFIX=/usr/lib/llvm22
+ENV PERRY_LLD_DIR=/opt/perry-musl-lld
 ENV LIBCLANG_PATH=/opt/perry-host-libclang
 ENV BINDGEN_EXTRA_CLANG_ARGS="-isystem /opt/perry-host-libclang/include"
 

@@ -746,7 +746,6 @@ jobs:
           - os: macos-15
             target: aarch64-apple-darwin
             artifact: perry-macos-aarch64
-            wasi: true
             old_glibc_image: ""
           # macos-15-intel, NOT macos-15: the bare label is the Arm64 image
           # (see actions/runner-images). Building x86_64-apple-darwin there
@@ -762,7 +761,6 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             artifact: perry-linux-x86_64
-            wasi: true
             old_glibc_image: debian:bullseye-slim@sha256:f313b4bd62667092a59b3a664d7d3ab8b5e65f41675f48e81455a15dc5abe792
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
@@ -788,7 +786,6 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             artifact: perry-windows-x86_64
-            wasi: true
             old_glibc_image: ""
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
@@ -805,8 +802,8 @@ jobs:
       # `perry target add` downloads from this release (nightly tags differ).
       PERRY_SOURCE_REVISION: ${{ needs.preflight.outputs.checkout-sha }}
       PERRY_RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
-      PERRY_RELEASE_WASI: ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '1' || '0' }}
-      PERRY_RELEASE_WASIP1: ${{ matrix.wasi && needs.build-wasi.outputs.wasip1 == 'true' && '1' || '0' }}
+      PERRY_RELEASE_WASI: ${{ needs.build-wasi.outputs.enabled == 'true' && '1' || '0' }}
+      PERRY_RELEASE_WASIP1: ${{ needs.build-wasi.outputs.wasip1 == 'true' && '1' || '0' }}
       # Pin the macOS deployment target so bottle object files carry a
       # stable LC_VERSION_MIN / LC_BUILD_VERSION tag regardless of which
       # GitHub runner OS built them. Otherwise users linking against the
@@ -857,7 +854,7 @@ jobs:
       - uses: ./.github/actions/setup-llvm22
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
         with:
-          static-lld: ${{ matrix.wasi && 'true' || 'false' }}
+          static-lld: 'true'
 
       # Preserve the current third-party dependency cache during the mbx
       # rollout. Workspace fingerprints are evicted below for #4856 safety.
@@ -978,7 +975,7 @@ jobs:
         # crate, which downloaded a prebuilt V8 that 404'd on musl, was
         # removed.)
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
-        run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}
+        run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}
 
       - name: Build runtime libraries
         if: matrix.old_glibc_image == '' && matrix.musl_image == ''
@@ -1001,7 +998,7 @@ jobs:
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
-          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
+          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if cargo build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
             exit 0
@@ -1064,7 +1061,7 @@ jobs:
           while IFS= read -r name; do
             ext_args="$ext_args -p $name"
           done <<< "$governed_ext_packages"
-          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ matrix.wasi && needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
+          core_args="-p perry -p perry-runtime-static -p perry-stdlib-static ${{ needs.build-wasi.outputs.enabled == 'true' && '--features perry/target-wasi' || '' }}"
           # shellcheck disable=SC2086 # word splitting is the point
           if mbx build --keep-going --profile prod --target ${{ matrix.target }} $core_args $ext_args; then
             exit 0
@@ -1212,6 +1209,7 @@ jobs:
             --env CARGO_HOME=/tmp/cargo-home \
             --env RUSTUP_HOME=/tmp/rustup-home \
             --env CARGO_TARGET_DIR=/work/target-musl \
+            --env PERRY_RELEASE_WASI \
             --env PERRY_CLI_UPDATE_PUBLIC_KEYS \
             --env PERRY_SOURCE_REVISION \
             --env PERRY_RELEASE_TAG \
