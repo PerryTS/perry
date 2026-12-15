@@ -596,6 +596,14 @@ pub(super) fn compile_module_entry(
                 Vec::new()
             }
         };
+        const LAYOUT_TAGS: &str = "perry_runtime_layout_tags";
+        if !runtime_layout_fixups.is_empty() {
+            crate::codegen::realm_image::define_tag_fixup_function(
+                llmod,
+                LAYOUT_TAGS,
+                &runtime_layout_fixups,
+            );
+        }
         let entry_name = if browser_eval {
             super::native_browser_entry::name(module_prefix, true)
         } else if is_dylib {
@@ -683,7 +691,9 @@ pub(super) fn compile_module_entry(
             }
             // Apple pointer tags the emitted key lists cannot carry statically,
             // stored before the first birth can read a list.
-            crate::codegen::realm_image::emit_tag_fixups(blk, &runtime_layout_fixups);
+            if !runtime_layout_fixups.is_empty() {
+                blk.call_void(LAYOUT_TAGS, &[]);
+            }
             // Two-phase realm: tell the runtime before anything can touch a
             // realm (an atomic store). Check mode poisons phase-B slots.
             if crate::expr::property_get::globalget::realm_two_phase() {
