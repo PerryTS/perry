@@ -3,7 +3,6 @@
 pub mod app;
 pub mod audio;
 pub mod audio_playback;
-pub mod deeplinks_stub;
 #[cfg(target_os = "windows")]
 pub mod dpi_compat;
 pub mod drag_drop;
@@ -16,12 +15,11 @@ pub mod frame_persistence;
 // leaving the Win32 tables this crate still owns (menu/tray/toolbar/window/
 // drag_drop/media_playback/pointer/widgets) unscanned.
 pub mod gc;
-pub mod issue_552_stub;
 #[cfg(target_os = "windows")]
 pub mod keyboard;
 pub mod media_playback;
-pub mod network_stub;
 pub mod pointer;
+pub mod unsupported;
 
 // Install a vectored exception handler that prints crash info to stderr.
 #[cfg(target_os = "windows")]

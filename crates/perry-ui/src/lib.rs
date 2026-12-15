@@ -11,6 +11,7 @@ pub mod sound_level;
 pub mod state;
 pub mod styling_matrix;
 pub mod test_mode;
+pub mod unsupported;
 pub mod webview_navigation;
 pub mod widget;
 pub mod window;
