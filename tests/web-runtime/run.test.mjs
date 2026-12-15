@@ -94,7 +94,7 @@ describe("perry run web-runtime", () => {
 
     // `group` signals the whole process group, as a terminal's Ctrl-C does: the link step dies too.
     for (const group of [false, true]) {
-        test(`an interrupt${group ? " to the process group" : ""} while the page compiles removes the directory and ends by the signal`, { skip: process.platform === "win32" }, async () => {
+        test(`an interrupt${group ? " to the process group" : ""} while the page compiles removes the directory and ends by the signal`, { skip: process.platform === "win32" }, async t => {
             const scratch = join(root, group ? "scratch-group" : "scratch");
             mkdirSync(scratch);
             const pages = () => readdirSync(scratch).filter(name => name.startsWith("perry-run-web-runtime-"));
@@ -102,6 +102,9 @@ describe("perry run web-runtime", () => {
                 cwd: root, stdio: "ignore", detached: group, env: { ...process.env, TMPDIR: scratch },
             });
             const exited = new Promise(resolve => child.once("exit", (code, signal) => resolve({ code, signal })));
+            t.after(() => {
+                if (child.exitCode === null && child.signalCode === null) process.kill(group ? -child.pid : child.pid, "SIGKILL");
+            });
             await until(() => pages().length, 1);
             process.kill(group ? -child.pid : child.pid, "SIGINT");
             assert.deepEqual(await exited, { code: null, signal: "SIGINT" });
