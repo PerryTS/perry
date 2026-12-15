@@ -12,6 +12,8 @@ mod bulk_idioms;
 mod counter_bound;
 mod for_loop;
 mod i32_counter;
+#[cfg(test)]
+mod i32_counter_tests;
 mod iterator_record;
 mod length_hoist;
 mod local_mutation;
