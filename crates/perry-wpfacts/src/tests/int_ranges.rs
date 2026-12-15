@@ -89,8 +89,9 @@ fn a_loop_test_bounds_its_counter() {
     let (lo, hi) = r["i"].expect("the counter is bounded");
     assert!(lo <= 0 && hi >= 107, "i holds 0..=107: {:?}", r["i"]);
     // Widening climbs a threshold ladder; the test bound stops it well below
-    // the int32 range.
-    assert!(hi <= 1023, "the test bounds the climb: {:?}", r["i"]);
+    // the int32 range. The shared node also observes the copies of both
+    // calls (rule R-OBS-SUPERSET), whose climb stops one rung higher.
+    assert!(hi <= 65535, "the test bounds the climb: {:?}", r["i"]);
     // The accumulator has no bound.
     assert!(unbounded(&r, "s"), "s: {:?}", r["s"]);
 }
