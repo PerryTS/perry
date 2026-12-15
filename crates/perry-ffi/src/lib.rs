@@ -140,6 +140,9 @@ pub use buffer::{alloc_buffer, read_buffer_bytes};
 mod json;
 pub use json::json_stringify;
 
+mod stream_text;
+pub use stream_text::{decode_bytes, take_decodable};
+
 mod error;
 pub use error::{
     emit_warning, error_value_with_code, system_error_value, throw_program_value, throw_with_code,

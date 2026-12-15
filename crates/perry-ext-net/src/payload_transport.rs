@@ -40,7 +40,9 @@ pub(crate) struct SocketFields {
     pub port: u16,
     /// The addresses a hostname connect reports through `'lookup'`.
     pub wanted: super::payload_lookup::Wanted,
-    pub encoding: Option<String>,
+    /// The `setEncoding` Buffer tag, and the bytes its last chunk left over.
+    pub encoding: Option<i32>,
+    pub undecoded: Vec<u8>,
     pub timeout_ms: u64,
     pub tcp_async_id: u64,
     pub connect_async_id: u64,
@@ -168,7 +170,7 @@ impl SocketFields {
     fn retained_bytes(&self) -> usize {
         use std::mem::size_of;
         self.host.capacity()
-            + self.encoding.as_ref().map_or(0, String::capacity)
+            + self.undecoded.capacity()
             + self.cork_bytes.capacity()
             + self.cork_users.capacity() * size_of::<u64>()
             + self.coalesced_users.capacity() * size_of::<(u64, Vec<u64>)>()

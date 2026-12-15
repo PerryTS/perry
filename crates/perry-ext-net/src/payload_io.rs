@@ -77,7 +77,9 @@ extern "C" fn sink(completion: *const tl::NetCompletion) {
                         payload.ext.bytes_read =
                             payload.ext.bytes_read.saturating_add(bytes.len() as u64);
                         socket::refresh_timeout_proven(payload, window.link);
-                        socket::data_proven(&scope, &original, window, bytes, listeners);
+                        super::payload_delivery::data_proven(
+                            &scope, &original, window, bytes, listeners,
+                        );
                         return;
                     }
                 }
@@ -455,13 +457,19 @@ pub(crate) fn eof(owner: f64) {
     // SAFETY: Receipt only marks the callback-free transport state. Deliver
     // end on the existing generation-bound nextTick, like endReadableNT,
     // so promise continuations cannot overtake the deferred writable end.
-    unsafe {
+    let undecoded = unsafe {
         let Ok(payload) = p::socket_ptr(link) else {
             return;
         };
-        (*payload).ext.read_ended = true;
+        let fields = &mut (*payload).ext;
+        fields.read_ended = true;
+        std::mem::take(&mut fields.undecoded)
+    };
+    if undecoded.is_empty() {
+        socket::queue_read_end(owner.get());
+    } else {
+        super::payload_delivery::flush_undecoded(owner.get(), undecoded);
     }
-    socket::queue_read_end(owner.get());
 }
 
 pub(crate) fn emit_eof(owner: f64) {
