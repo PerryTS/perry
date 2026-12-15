@@ -330,6 +330,8 @@ mod repsel_gates;
 mod scalar_slot_root;
 pub(crate) mod shadow_inline;
 #[cfg(test)]
+mod oob_nan_tests;
+#[cfg(test)]
 mod typed_element_tests;
 #[cfg(all(test, feature = "target-wasi"))]
 mod wasm32_site_tests;
@@ -3496,6 +3498,7 @@ pub(crate) mod byte_cell;
 pub(crate) mod class_guard_memo;
 pub(crate) mod map_entry_fusion;
 mod ptr_numarray_access;
+pub(crate) mod oob_nan;
 pub(crate) mod ta_element_read;
 mod ta_param_f64_read;
 mod toint32;
@@ -4154,6 +4157,16 @@ fn numeric_binary_has_native_form(
     if crate::type_analysis::numeric_proof_is_declared_only(ctx, left)
         || crate::type_analysis::numeric_proof_is_declared_only(ctx, right)
     {
+        return false;
+    }
+    // R-OOB-NAN: a byte read not proven in bounds is a Number or `undefined`,
+    // so its JS value is no f64 (`2 + u8[7]` printed `undefined`).
+    // `binary::lower` reads it in number context: NaN out of bounds.
+    let unbounded_byte = |e: &Expr| {
+        matches!(e, Expr::Uint8ArrayGet { .. } | Expr::BufferIndexGet { .. })
+            && !ta_element_read::byte_read_is_in_bounds(ctx, e)
+    };
+    if unbounded_byte(left) || unbounded_byte(right) {
         return false;
     }
 

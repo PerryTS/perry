@@ -1495,6 +1495,9 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 {
                     return Ok(value);
                 }
+                if let Some(v) = super::oob_nan::try_lower_add(ctx, left, right)? {
+                    return Ok(v); // R-OOB-NAN: element reads in number form, one fadd.
+                }
                 // Use the stricter `is_definitely_string_expr` check for
                 // the string-concat fast path. A union type `string|number`
                 // that happens to contain a number at runtime would get
@@ -1810,8 +1813,10 @@ pub(crate) fn lower(ctx: &mut FnCtx<'_>, expr: &Expr) -> Result<String> {
                 return Ok(blk.select(I1, &need_neg, DOUBLE, &neg_result, &result_f));
             }
 
-            let (l_raw, l_fallback_coerced) = lower_arithmetic_operand(ctx, left)?;
-            let (r_raw, r_fallback_coerced) = lower_arithmetic_operand(ctx, right)?;
+            let (l_raw, l_fallback_coerced) =
+                super::oob_nan::arith_operand(ctx, *op, left, lower_arithmetic_operand)?;
+            let (r_raw, r_fallback_coerced) =
+                super::oob_nan::arith_operand(ctx, *op, right, lower_arithmetic_operand)?;
             // Coerce non-numeric operands to numbers for arithmetic.
             // JS: `true + true = 2`, `null + 1 = 1`, etc. Without
             // this, fadd on NaN-tagged booleans propagates the NaN
