@@ -580,7 +580,7 @@ fn decode_step(c: &mut Conn) -> Step {
             // `Event::Upgrade` arm was written as unreachable and routed
             // straight to `Step::Upgrade`, so once alpha.7 started raising
             // it, every upgrade would have bypassed BOTH the attached
-            // `WebSocketServer` precedence and the `has_upgrade_listener`
+            // `WebSocketServer` precedence and the `has_listener`
             // test (#4973: an upgrade with no listener is served as an
             // ordinary request), and a CONNECT — which sets
             // `upgrade_request` but never `Building::upgrade` — would have
@@ -605,7 +605,7 @@ fn decode_step(c: &mut Conn) -> Step {
                     // exists; with none it is served as an ordinary
                     // request, which is #4973's rule.
                     Some(building)
-                        if building.upgrade && has_upgrade_listener(c.server.address()) =>
+                        if building.upgrade && has_listener(c.server.address(), "upgrade") =>
                     {
                         c.paused = true;
                         Step::Upgrade(building)
@@ -725,14 +725,14 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
     }
 }
 
-fn has_upgrade_listener(server_handle: i64) -> bool {
+pub(crate) fn has_listener(server_handle: i64, name: &str) -> bool {
     // A server built on its JavaScript receiver keeps its listeners on that
     // receiver's EventEmitter, not in the native lists; `fire_upgrade_listeners`
     // emits there too.
     if crate::server::server::object::state(server_handle).is_some() {
         let scope = TransientRootScope::enter();
         let server = scope.root_nanbox(crate::server::server::object::value(server_handle));
-        let event = perry_ffi::alloc_string("upgrade");
+        let event = perry_ffi::alloc_string(name);
         let event = f64::from_bits(JsValue::from_string_ptr(event.as_raw()).bits());
         let count = unsafe { perry_ffi::runtime_call(server.get(), b"listenerCount", &[event]) };
         unsafe extern "C" {
@@ -741,10 +741,7 @@ fn has_upgrade_listener(server_handle: i64) -> bool {
         return unsafe { js_is_truthy(count) != 0 };
     }
     with_base_server(server_handle, |server| {
-        server
-            .listeners
-            .get("upgrade")
-            .is_some_and(|l| !l.is_empty())
+        server.listeners.get(name).is_some_and(|l| !l.is_empty())
     })
     .unwrap_or(false)
 }
@@ -809,14 +806,20 @@ fn finish_request(
         "1.1".to_string()
     };
 
+    // `'checkContinue'` listeners of a server object are counted at dispatch:
+    // `listenerCount` is JavaScript, which must not run inside this borrow.
     let is_check_continue = building.expects_continue
-        && with_base_server(c.server.address(), |server| {
-            server
-                .listeners
-                .get("checkContinue")
-                .is_some_and(|l| !l.is_empty())
-        })
-        .unwrap_or(false);
+        && building.version != 0
+        && match c.server {
+            ServerOwner::Http(_) => true,
+            ServerOwner::Legacy(id) => with_base_server(id, |server| {
+                server
+                    .listeners
+                    .get("checkContinue")
+                    .is_some_and(|l| !l.is_empty())
+            })
+            .unwrap_or(false),
+        };
     // Node's `100 Continue` is automatic unless a `'checkContinue'` listener
     // takes over. hyper sent it when the body was polled; here the caller
     // sends it as soon as the head says the client is waiting, once it has
@@ -1714,7 +1717,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     };
     let roots = TransientRootScope::enter();
     let server = roots.root_nanbox(crate::server::server::object::value(server_handle));
-    if !has_upgrade_listener(server_handle) {
+    if !has_listener(server_handle, "upgrade") {
         // Node destroys a connection whose upgrade nobody claimed.
         destroy_connection(id);
         return;
