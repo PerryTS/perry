@@ -173,6 +173,7 @@ fn dynamic_new_ir(name: &str, arg: Expr) -> String {
                 ty: Type::Any,
                 mutable: false,
                 init: Some(Expr::NewDynamic {
+                    cjs_class_ref: None,
                     byte_end: 0,
                     callee: Box::new(Expr::LocalGet(0)),
                     args: vec![arg],

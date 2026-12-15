@@ -981,6 +981,7 @@ fn infers_common_constructed_runtime_values() {
     assert_eq!(
         infer_expr_type(
             &Expr::NewDynamic {
+                cjs_class_ref: None,
                 byte_end: 0,
                 callee: Box::new(Expr::LocalGet(404)),
                 args: Vec::new(),

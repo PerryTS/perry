@@ -316,6 +316,7 @@ pub(crate) fn lower_worker_messaging_new(
             });
         }
         return Ok(Expr::NewDynamic {
+            cjs_class_ref: None,
             byte_end: 0,
             callee,
             args: lower_optional_args(ctx, args)?,
@@ -451,6 +452,7 @@ pub(crate) fn global_name_has_user_binding(ctx: &LoweringContext, name: &str) ->
 /// reads the property and constructs its runtime value.
 pub(crate) fn global_property_new_dynamic(name: &str, args: Vec<Expr>, byte_offset: u32) -> Expr {
     Expr::NewDynamic {
+        cjs_class_ref: None,
         byte_end: 0,
         callee: Box::new(Expr::PropertyGet {
             byte_end: 0,

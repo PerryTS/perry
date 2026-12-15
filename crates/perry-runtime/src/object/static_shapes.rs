@@ -1399,6 +1399,10 @@ fn publish_layout_facts(
     request: *mut crate::codegen_abi::PerryStaticLayoutRequestV1,
 ) -> u32 {
     if let Some(word) = unsafe { shapes::published_static_request(request, count) } {
+        debug_assert!(
+            unsafe { shapes::published_word_keys_match(word, list.arr(), count) },
+            "static layout request {word:#x} reused for other keys"
+        );
         return census_layout_request(path, request, word);
     }
     let keys = list.arr();

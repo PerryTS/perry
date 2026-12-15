@@ -83,6 +83,8 @@ impl LoweringContext {
             native_modules: Vec::new(),
             native_import_value_origins: HashMap::new(),
             require_destructured_native_locals: HashMap::new(),
+            cjs_import_sources: HashMap::new(),
+            cjs_required_locals: HashMap::new(),
             builtin_module_aliases: Vec::new(),
             subns_path_aliases: HashMap::new(),
             type_param_scopes: Vec::new(),
