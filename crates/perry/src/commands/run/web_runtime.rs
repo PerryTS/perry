@@ -78,6 +78,37 @@ fn open_browser(url: &str) -> Result<Child> {
         .map_err(|e| anyhow!("Failed to open browser: {e}"))
 }
 
+/// Poll until `stop` is set. An opener that stays in the foreground must not
+/// hold up Ctrl-C, and one that fails leaves the URL to the user.
+fn wait_until_stopped(
+    stop: &AtomicBool,
+    mut opener: Option<Child>,
+    url: &str,
+    report: &mut dyn FnMut(String),
+) {
+    while !stop.load(Ordering::SeqCst) {
+        if let Some(child) = opener.as_mut() {
+            match child.try_wait() {
+                Ok(None) => {}
+                Ok(Some(status)) if status.success() => opener = None,
+                Ok(Some(status)) => {
+                    report(format!(
+                        "The browser opener exited with {status}; open {url} yourself."
+                    ));
+                    opener = None;
+                }
+                Err(error) => {
+                    report(format!(
+                        "The browser opener failed: {error}; open {url} yourself."
+                    ));
+                    opener = None;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// Serve the directory holding `index` until interrupted.
 pub(super) fn serve(index: &Path, no_open: bool, format: OutputFormat) -> Result<()> {
     let dir = index
@@ -107,24 +138,7 @@ pub(super) fn serve(index: &Path, no_open: bool, format: OutputFormat) -> Result
                 None
             }
         });
-    while !STOP.load(Ordering::SeqCst) {
-        // An opener that stays in the foreground must not hold up Ctrl-C.
-        if let Some(child) = opener.as_mut() {
-            match child.try_wait() {
-                Ok(None) => {}
-                Ok(Some(status)) if status.success() => opener = None,
-                Ok(Some(status)) => {
-                    eprintln!("The browser opener exited with {status}; open {url} yourself.");
-                    opener = None;
-                }
-                Err(error) => {
-                    eprintln!("The browser opener failed: {error}; open {url} yourself.");
-                    opener = None;
-                }
-            }
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    wait_until_stopped(&STOP, opener, &url, &mut |line| eprintln!("{line}"));
     Ok(())
 }
 
@@ -226,5 +240,42 @@ mod tests {
                 env(&[("WAYLAND_DISPLAY", "wayland-0")])
             ));
         }
+    }
+
+    #[cfg(unix)]
+    fn watch(script: &str, stop_after: Duration) -> (Vec<String>, Duration) {
+        let stop = AtomicBool::new(false);
+        let child = Command::new("sh").args(["-c", script]).spawn().unwrap();
+        let started = std::time::Instant::now();
+        let mut lines = Vec::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(stop_after);
+                stop.store(true, Ordering::SeqCst);
+            });
+            wait_until_stopped(&stop, Some(child), "http://127.0.0.1:1/", &mut |line| {
+                lines.push(line)
+            });
+        });
+        (lines, started.elapsed())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_foreground_opener_does_not_delay_the_interrupt() {
+        let (lines, took) = watch("sleep 3", Duration::from_millis(300));
+        assert!(lines.is_empty(), "{lines:?}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_opener_leaves_the_url_to_the_user() {
+        let (lines, _) = watch("exit 3", Duration::from_millis(500));
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains("open http://127.0.0.1:1/ yourself"),
+            "{lines:?}"
+        );
     }
 }

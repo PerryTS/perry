@@ -42,7 +42,15 @@ describe("perry run web-runtime", () => {
     const root = workspace();
     let served;
     before(async () => { served = await run(root, "run-page.ts"); });
-    after(() => { if (served?.child.exitCode === null) served.child.kill("SIGKILL"); });
+    after(async () => {
+        const { child, exited } = served ?? {};
+        if (!child || child.exitCode !== null || child.signalCode !== null) return;
+        // An interrupt lets perry remove its directory; a hung child is forced after the timeout.
+        child.kill("SIGINT");
+        const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
+        await exited;
+        clearTimeout(timer);
+    });
     eachEngine(({ newPage }) => {
         test("serves the page it compiled, and a browser runs it", async t => {
             assert.match(served.record.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
