@@ -210,7 +210,7 @@ pub fn app_run(_app_handle: i64) {
                 }
 
                 let policy = ActivationPolicy::current();
-                apply_activation_policy(policy);
+                main_window::apply_policy(&window, policy);
 
                 if let Some(root_handle) = entry.root_handle {
                     if let Some(widget) = widgets::get_widget(root_handle) {

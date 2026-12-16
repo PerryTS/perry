@@ -122,12 +122,18 @@ pub fn apply_activation_policy(policy: ActivationPolicy) {
             }
             // The taskbar looks at the style of a window when it shows.
             let visible = IsWindowVisible(hwnd).as_bool();
+            // Hiding the window that has the keyboard gives it to another app.
+            let show = if GetForegroundWindow() == hwnd {
+                SW_SHOW
+            } else {
+                SW_SHOWNA
+            };
             if visible {
                 let _ = ShowWindow(hwnd, SW_HIDE);
             }
             SetWindowLongW(hwnd, GWL_EXSTYLE, new as i32);
             if visible {
-                let _ = ShowWindow(hwnd, SW_SHOWNA);
+                let _ = ShowWindow(hwnd, show);
             }
         }
     }

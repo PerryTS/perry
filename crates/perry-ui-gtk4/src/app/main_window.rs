@@ -49,12 +49,16 @@ pub fn app_set_vibrancy(app: i64, _material: &str) {
     change(app, |entry| entry.translucent = true);
 }
 
-/// GTK4 has no hint to leave the taskbar, but some compositors take a window that cannot be
-/// closed for a utility one.
 pub fn apply_activation_policy(policy: ActivationPolicy) {
     if let Some(window) = APP_WINDOW.with_borrow(|window| window.clone()) {
-        window.set_deletable(!policy.hides_main_window());
+        apply_policy(&window, policy);
     }
+}
+
+/// GTK4 has no hint to leave the taskbar, but some compositors take a window that cannot be
+/// closed for a utility one.
+pub(super) fn apply_policy(window: &impl IsA<gtk4::Window>, policy: ActivationPolicy) {
+    window.set_deletable(!policy.hides_main_window());
 }
 
 pub fn set_window_state(app: i64, state: WindowState) {
