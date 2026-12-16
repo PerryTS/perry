@@ -13,14 +13,11 @@
 use crate::wide::to_wide;
 use std::cell::RefCell;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{HWND, POINT};
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyIcon, GetCursorPos, GetSystemMetrics, LoadIconW, LoadImageW, SetForegroundWindow, HICON,
     IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, LR_LOADFROMFILE, SM_CXSMICON, SM_CYSMICON,
@@ -35,7 +32,6 @@ unsafe extern "C" {
 /// Per-tray callback message. Multiple trays multiplex through the same
 /// message ID — we disambiguate by the `uID` we registered (legacy v0
 /// semantics: `wParam` low word = uID).
-#[cfg(target_os = "windows")]
 pub const WM_PERRY_TRAY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_USER + 200;
 
 /// Extract a &str from a *const StringHeader pointer. Mirrors menu.rs.
@@ -47,17 +43,11 @@ struct TrayEntry {
     uid: u32,
     /// HWND that receives the per-tray callback message — always the app's
     /// main HWND so WM_PERRY_TRAY routes back into our WndProc.
-    #[cfg(target_os = "windows")]
     hwnd: HWND,
-    #[cfg(not(target_os = "windows"))]
-    hwnd: isize,
     /// Currently-installed icon handle (we own it and `DestroyIcon` on
     /// replacement / destroy). May be null if the user passed an empty
     /// path AND the system default `IDI_APPLICATION` lookup failed.
-    #[cfg(target_os = "windows")]
     hicon: HICON,
-    #[cfg(not(target_os = "windows"))]
-    hicon: isize,
     /// Attached menu handle (via `trayAttachMenu`).
     menu_handle: i64,
     /// JS click callback as a raw closure pointer (NaN-unbox already applied).
@@ -84,7 +74,6 @@ pub(crate) fn scan_windows_tray_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<
 
 /// Load an icon from a file path. Empty path → fall back to `IDI_APPLICATION`.
 /// Returns a freshly-owned `HICON` (caller is responsible for `DestroyIcon`).
-#[cfg(target_os = "windows")]
 fn load_tray_icon(path: &str) -> HICON {
     unsafe {
         let cx = GetSystemMetrics(SM_CXSMICON);
@@ -122,76 +111,56 @@ fn load_tray_icon(path: &str) -> HICON {
 pub fn create(icon_path_ptr: *const u8) -> i64 {
     let path = unsafe { str_from_header(icon_path_ptr) };
 
-    #[cfg(target_os = "windows")]
-    {
-        let hwnd = match crate::app::get_main_hwnd() {
-            Some(h) => h,
-            None => {
-                eprintln!(
-                    "[perry] warning: trayCreate called before appCreate — \
+    let hwnd = match crate::app::get_main_hwnd() {
+        Some(h) => h,
+        None => {
+            eprintln!(
+                "[perry] warning: trayCreate called before appCreate — \
                      no main HWND to receive tray callbacks. Returning 0."
-                );
-                return 0;
-            }
-        };
-
-        let uid = NEXT_TRAY_UID.with(|c| {
-            let v = c.get();
-            c.set(v + 1);
-            v
-        });
-
-        let hicon = load_tray_icon(&path);
-
-        unsafe {
-            let mut data = NOTIFYICONDATAW {
-                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                hWnd: hwnd,
-                uID: uid,
-                uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
-                uCallbackMessage: WM_PERRY_TRAY,
-                hIcon: hicon,
-                ..Default::default()
-            };
-            // Tooltip starts empty — `trayTooltip` updates it later.
-            data.szTip[0] = 0;
-
-            let ok = Shell_NotifyIconW(NIM_ADD, &data).as_bool();
-            if !ok {
-                eprintln!("[perry] warning: Shell_NotifyIconW(NIM_ADD) failed");
-                if !hicon.is_invalid() {
-                    let _ = DestroyIcon(hicon);
-                }
-                return 0;
-            }
-
-            TRAYS.with(|t| {
-                let mut trays = t.borrow_mut();
-                trays.push(TrayEntry {
-                    uid,
-                    hwnd,
-                    hicon,
-                    menu_handle: 0,
-                    callback_ptr: std::ptr::null(),
-                    alive: true,
-                });
-                trays.len() as i64
-            })
+            );
+            return 0;
         }
-    }
+    };
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = path;
+    let uid = NEXT_TRAY_UID.with(|c| {
+        let v = c.get();
+        c.set(v + 1);
+        v
+    });
+
+    let hicon = load_tray_icon(&path);
+
+    unsafe {
+        let mut data = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: uid,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+            uCallbackMessage: WM_PERRY_TRAY,
+            hIcon: hicon,
+            ..Default::default()
+        };
+        // Tooltip starts empty — `trayTooltip` updates it later.
+        data.szTip[0] = 0;
+
+        let ok = Shell_NotifyIconW(NIM_ADD, &data).as_bool();
+        if !ok {
+            eprintln!("[perry] warning: Shell_NotifyIconW(NIM_ADD) failed");
+            if !hicon.is_invalid() {
+                let _ = DestroyIcon(hicon);
+            }
+            return 0;
+        }
+
         TRAYS.with(|t| {
             let mut trays = t.borrow_mut();
             trays.push(TrayEntry {
-                uid: 0,
-                hwnd: 0,
-                hicon: 0,
+                uid,
+                hwnd,
+                hicon,
                 menu_handle: 0,
                 callback_ptr: std::ptr::null(),
-                alive: false,
+                alive: true,
             });
             trays.len() as i64
         })
@@ -201,84 +170,68 @@ pub fn create(icon_path_ptr: *const u8) -> i64 {
 pub fn set_icon(handle: i64, icon_path_ptr: *const u8) {
     let path = unsafe { str_from_header(icon_path_ptr) };
 
-    #[cfg(target_os = "windows")]
-    {
-        TRAYS.with(|t| {
-            let mut trays = t.borrow_mut();
-            let idx = (handle - 1) as usize;
-            let entry = match trays.get_mut(idx) {
-                Some(e) if e.alive => e,
-                _ => return,
+    TRAYS.with(|t| {
+        let mut trays = t.borrow_mut();
+        let idx = (handle - 1) as usize;
+        let entry = match trays.get_mut(idx) {
+            Some(e) if e.alive => e,
+            _ => return,
+        };
+
+        let new_icon = load_tray_icon(&path);
+        let old_icon = entry.hicon;
+
+        unsafe {
+            let data = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: entry.hwnd,
+                uID: entry.uid,
+                uFlags: NIF_ICON,
+                hIcon: new_icon,
+                ..Default::default()
             };
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
 
-            let new_icon = load_tray_icon(&path);
-            let old_icon = entry.hicon;
-
-            unsafe {
-                let data = NOTIFYICONDATAW {
-                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                    hWnd: entry.hwnd,
-                    uID: entry.uid,
-                    uFlags: NIF_ICON,
-                    hIcon: new_icon,
-                    ..Default::default()
-                };
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
-
-                if !old_icon.is_invalid() {
-                    let _ = DestroyIcon(old_icon);
-                }
+            if !old_icon.is_invalid() {
+                let _ = DestroyIcon(old_icon);
             }
+        }
 
-            entry.hicon = new_icon;
-        });
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, path);
-    }
+        entry.hicon = new_icon;
+    });
 }
 
 pub fn set_tooltip(handle: i64, tooltip_ptr: *const u8) {
     let tooltip = unsafe { str_from_header(tooltip_ptr) };
 
-    #[cfg(target_os = "windows")]
-    {
-        TRAYS.with(|t| {
-            let trays = t.borrow();
-            let idx = (handle - 1) as usize;
-            let entry = match trays.get(idx) {
-                Some(e) if e.alive => e,
-                _ => return,
+    TRAYS.with(|t| {
+        let trays = t.borrow();
+        let idx = (handle - 1) as usize;
+        let entry = match trays.get(idx) {
+            Some(e) if e.alive => e,
+            _ => return,
+        };
+
+        unsafe {
+            let mut data = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: entry.hwnd,
+                uID: entry.uid,
+                uFlags: NIF_TIP,
+                ..Default::default()
             };
-
-            unsafe {
-                let mut data = NOTIFYICONDATAW {
-                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                    hWnd: entry.hwnd,
-                    uID: entry.uid,
-                    uFlags: NIF_TIP,
-                    ..Default::default()
-                };
-                // Truncate to 127 UTF-16 code units (szTip is [u16; 128] with
-                // a NUL terminator). Long tooltips silently truncate — same
-                // policy as Explorer.
-                let wide: Vec<u16> = tooltip.encode_utf16().take(127).collect();
-                for (i, &c) in wide.iter().enumerate() {
-                    data.szTip[i] = c;
-                }
-                data.szTip[wide.len()] = 0;
-
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            // Truncate to 127 UTF-16 code units (szTip is [u16; 128] with
+            // a NUL terminator). Long tooltips silently truncate — same
+            // policy as Explorer.
+            let wide: Vec<u16> = tooltip.encode_utf16().take(127).collect();
+            for (i, &c) in wide.iter().enumerate() {
+                data.szTip[i] = c;
             }
-        });
-    }
+            data.szTip[wide.len()] = 0;
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, tooltip);
-    }
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+        }
+    });
 }
 
 pub fn attach_menu(tray_handle: i64, menu_handle: i64) {
@@ -303,41 +256,33 @@ pub fn on_click(tray_handle: i64, callback: f64) {
 }
 
 pub fn destroy(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        TRAYS.with(|t| {
-            let mut trays = t.borrow_mut();
-            let idx = (handle - 1) as usize;
-            let entry = match trays.get_mut(idx) {
-                Some(e) if e.alive => e,
-                _ => return,
+    TRAYS.with(|t| {
+        let mut trays = t.borrow_mut();
+        let idx = (handle - 1) as usize;
+        let entry = match trays.get_mut(idx) {
+            Some(e) if e.alive => e,
+            _ => return,
+        };
+
+        unsafe {
+            let data = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: entry.hwnd,
+                uID: entry.uid,
+                ..Default::default()
             };
+            let _ = Shell_NotifyIconW(NIM_DELETE, &data);
 
-            unsafe {
-                let data = NOTIFYICONDATAW {
-                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
-                    hWnd: entry.hwnd,
-                    uID: entry.uid,
-                    ..Default::default()
-                };
-                let _ = Shell_NotifyIconW(NIM_DELETE, &data);
-
-                if !entry.hicon.is_invalid() {
-                    let _ = DestroyIcon(entry.hicon);
-                    entry.hicon = HICON(std::ptr::null_mut());
-                }
+            if !entry.hicon.is_invalid() {
+                let _ = DestroyIcon(entry.hicon);
+                entry.hicon = HICON(std::ptr::null_mut());
             }
+        }
 
-            entry.alive = false;
-            // Slot is kept (matches macOS / menu / widget convention) so
-            // existing handle indices stay stable.
-        });
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
+        entry.alive = false;
+        // Slot is kept (matches macOS / menu / widget convention) so
+        // existing handle indices stay stable.
+    });
 }
 
 /// Dispatched from `app::wnd_proc` when `msg == WM_PERRY_TRAY`. The low word
@@ -346,7 +291,6 @@ pub fn destroy(handle: i64) {
 ///
 /// On left-click → fires the JS callback registered via `on_click`.
 /// On right-click → opens the attached menu.
-#[cfg(target_os = "windows")]
 pub fn handle_callback_message(wparam: usize, lparam: isize) {
     // Legacy v0 semantics (we never call NIM_SETVERSION, so the shell sends
     // us the pre-XP layout): wParam = uID, lParam = mouse-message ID. The
@@ -388,6 +332,3 @@ pub fn handle_callback_message(wparam: usize, lparam: isize) {
         _ => {}
     }
 }
-
-#[cfg(not(target_os = "windows"))]
-pub fn handle_callback_message(_wparam: usize, _lparam: isize) {}

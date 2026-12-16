@@ -47,16 +47,12 @@ use perry_ui::geisterhand::{self, Event, Widget};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{
     CreateFontW, CreateRoundRectRgn, CreateSolidBrush, GradientFill, InvalidateRect, SetWindowRgn,
     GRADIENT_FILL_RECT_H, GRADIENT_FILL_RECT_V, GRADIENT_RECT, HBRUSH, HDC, TRIVERTEX,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -91,10 +87,7 @@ pub enum WidgetKind {
 }
 
 pub struct WidgetEntry {
-    #[cfg(target_os = "windows")]
     pub hwnd: HWND,
-    #[cfg(not(target_os = "windows"))]
-    pub hwnd: isize,
     pub kind: WidgetKind,
     pub children: Vec<i64>,
     pub spacing: f64,
@@ -142,10 +135,8 @@ thread_local! {
     static NEXT_CONTROL_ID: RefCell<u16> = RefCell::new(1000);
     /// Hidden parking window used as a temporary parent for WS_CHILD widgets
     /// before they are reparented into the real window hierarchy.
-    #[cfg(target_os = "windows")]
     static PARKING_HWND: RefCell<Option<HWND>> = RefCell::new(None);
     /// Background color brushes keyed by widget handle
-    #[cfg(target_os = "windows")]
     static BG_BRUSHES: RefCell<HashMap<i64, HBRUSH>> = RefCell::new(HashMap::new());
     /// Background COLORREF values keyed by widget handle
     static BG_COLORS: RefCell<HashMap<i64, u32>> = RefCell::new(HashMap::new());
@@ -154,11 +145,9 @@ thread_local! {
 /// Mutex-based handle→HWND map (stores HWND as usize for Send safety).
 /// Unlike the RefCell-based WIDGETS vec, this can be accessed during WM_PAINT
 /// even when WIDGETS is borrowed for layout.
-#[cfg(target_os = "windows")]
 static HWND_MAP: std::sync::Mutex<Vec<(i64, usize)>> = std::sync::Mutex::new(Vec::new());
 
 /// Gradient info for a widget: two COLORREF values and direction.
-#[cfg(target_os = "windows")]
 pub struct GradientInfo {
     pub c1: u32,
     pub c2: u32,
@@ -167,12 +156,10 @@ pub struct GradientInfo {
 
 /// Mutex-based HWND→GradientInfo map (keyed by HWND as isize for Send safety).
 /// Using Mutex (not RefCell) so it can be accessed during WM_PAINT without reentrancy issues.
-#[cfg(target_os = "windows")]
 pub static GRADIENT_MAP: std::sync::Mutex<Vec<(isize, GradientInfo)>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Store handle→HWND mapping in the Mutex-based map (called during widget registration).
-#[cfg(target_os = "windows")]
 fn store_hwnd_mapping(handle: i64, hwnd: HWND) {
     if let Ok(mut map) = HWND_MAP.lock() {
         map.push((handle, hwnd.0 as usize));
@@ -180,7 +167,6 @@ fn store_hwnd_mapping(handle: i64, hwnd: HWND) {
 }
 
 /// Look up HWND by handle using the Mutex-based map (reentrancy-safe).
-#[cfg(target_os = "windows")]
 pub fn get_hwnd_safe(handle: i64) -> Option<HWND> {
     if let Ok(map) = HWND_MAP.lock() {
         for &(h, hwnd_val) in map.iter().rev() {
@@ -193,7 +179,6 @@ pub fn get_hwnd_safe(handle: i64) -> Option<HWND> {
 }
 
 /// Convert RGB floats (0.0-1.0) to Win32 COLORREF (0x00BBGGRR)
-#[cfg(target_os = "windows")]
 fn rgb_to_colorref(r: f64, g: f64, b: f64) -> u32 {
     let r = (r * 255.0).round().min(255.0).max(0.0) as u32;
     let g = (g * 255.0).round().min(255.0).max(0.0) as u32;
@@ -202,7 +187,6 @@ fn rgb_to_colorref(r: f64, g: f64, b: f64) -> u32 {
 }
 
 /// Get the background brush for a widget (if set).
-#[cfg(target_os = "windows")]
 pub fn get_bg_brush(handle: i64) -> Option<HBRUSH> {
     BG_BRUSHES.with(|b| b.borrow().get(&handle).copied())
 }
@@ -213,7 +197,6 @@ pub fn get_bg_color(handle: i64) -> Option<u32> {
 }
 
 /// Get (or lazily create) the hidden parking window for orphan child widgets.
-#[cfg(target_os = "windows")]
 pub fn get_parking_hwnd() -> HWND {
     // `App({ body: Widget() })` constructs the body before app_create runs.
     // Select DPI awareness before this first hidden HWND locks the process
@@ -264,10 +247,8 @@ pub fn get_parking_hwnd() -> HWND {
     })
 }
 
-#[cfg(target_os = "windows")]
 const PARKING_SUBCLASS_ID: usize = 0x9A2C_0001;
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn parking_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -304,7 +285,6 @@ pub fn alloc_control_id() -> u16 {
 }
 
 /// Register a widget entry and return its 1-based handle.
-#[cfg(target_os = "windows")]
 pub fn register_widget(hwnd: HWND, kind: WidgetKind, control_id: u16) -> i64 {
     crate::theme::apply_control_theme(hwnd);
     let handle = WIDGETS.with(|w| {
@@ -332,33 +312,7 @@ pub fn register_widget(hwnd: HWND, kind: WidgetKind, control_id: u16) -> i64 {
     handle
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn register_widget(hwnd: isize, kind: WidgetKind, control_id: u16) -> i64 {
-    WIDGETS.with(|w| {
-        let mut widgets = w.borrow_mut();
-        widgets.push(WidgetEntry {
-            hwnd,
-            kind,
-            children: Vec::new(),
-            spacing: 0.0,
-            insets: (0.0, 0.0, 0.0, 0.0),
-            hidden: false,
-            control_id,
-            fills_remaining: false,
-            fixed_width: None,
-            fixed_height: None,
-            match_parent_height: false,
-            match_parent_width: false,
-            detaches_hidden: false,
-            distribution: 0,
-            alignment: 0,
-        });
-        widgets.len() as i64
-    })
-}
-
 /// Register a widget with spacing and insets (for stacks).
-#[cfg(target_os = "windows")]
 pub fn register_widget_with_layout(
     hwnd: HWND,
     kind: WidgetKind,
@@ -392,56 +346,8 @@ pub fn register_widget_with_layout(
     handle
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn register_widget_with_layout(
-    hwnd: isize,
-    kind: WidgetKind,
-    spacing: f64,
-    insets: (f64, f64, f64, f64),
-) -> i64 {
-    let control_id = alloc_control_id();
-    WIDGETS.with(|w| {
-        let mut widgets = w.borrow_mut();
-        widgets.push(WidgetEntry {
-            hwnd,
-            kind,
-            children: Vec::new(),
-            spacing,
-            insets,
-            hidden: false,
-            control_id,
-            fills_remaining: false,
-            fixed_width: None,
-            fixed_height: None,
-            match_parent_height: false,
-            match_parent_width: false,
-            detaches_hidden: false,
-            distribution: 0,
-            alignment: 0,
-        });
-        widgets.len() as i64
-    })
-}
-
 /// Get the HWND for a widget handle.
-#[cfg(target_os = "windows")]
 pub fn get_hwnd(handle: i64) -> Option<HWND> {
-    WIDGETS.with(|w| {
-        let widgets = match w.try_borrow() {
-            Ok(w) => w,
-            Err(_) => return None,
-        };
-        let idx = (handle - 1) as usize;
-        if idx < widgets.len() {
-            Some(widgets[idx].hwnd)
-        } else {
-            None
-        }
-    })
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn get_hwnd(handle: i64) -> Option<isize> {
     WIDGETS.with(|w| {
         let widgets = match w.try_borrow() {
             Ok(w) => w,
@@ -489,7 +395,6 @@ pub fn get_widget_info(handle: i64) -> Option<WidgetInfo> {
 /// Find the widget handle that owns a given HWND.
 /// Uses try_borrow to handle re-entrant calls from Win32 message loop
 /// (e.g. ShowWindow sends WM_SIZE while widgets are still being created).
-#[cfg(target_os = "windows")]
 pub fn find_handle_by_hwnd(hwnd: HWND) -> i64 {
     WIDGETS.with(|w| {
         match w.try_borrow() {
@@ -504,11 +409,6 @@ pub fn find_handle_by_hwnd(hwnd: HWND) -> i64 {
             Err(_) => 0, // Re-entrant call — return 0 (not found)
         }
     })
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn find_handle_by_hwnd(_hwnd: isize) -> i64 {
-    0
 }
 
 /// What Geisterhand reads in a widget.
@@ -581,7 +481,6 @@ pub fn find_handle_by_control_id(id: u16) -> i64 {
 
 /// Add a child widget to a parent container.
 pub fn add_child(parent_handle: i64, child_handle: i64) {
-    #[cfg(target_os = "windows")]
     {
         // Re-parent the child HWND
         if let (Some(parent_hwnd), Some(child_hwnd)) =
@@ -615,7 +514,6 @@ pub fn add_child(parent_handle: i64, child_handle: i64) {
 
 /// Add a child widget at a specific index.
 pub fn add_child_at(parent_handle: i64, child_handle: i64, index: i64) {
-    #[cfg(target_os = "windows")]
     {
         if let (Some(parent_hwnd), Some(child_hwnd)) =
             (get_hwnd(parent_handle), get_hwnd(child_handle))
@@ -704,7 +602,6 @@ pub fn remove_child(parent_handle: i64, child_handle: i64) {
         }
     });
 
-    #[cfg(target_os = "windows")]
     {
         if removed {
             let parking = get_parking_hwnd();
@@ -734,7 +631,6 @@ pub fn clear_children(handle: i64) {
         }
     });
 
-    #[cfg(target_os = "windows")]
     {
         let parking = get_parking_hwnd();
         for child in &children {
@@ -812,19 +708,15 @@ pub fn set_hidden(handle: i64, hidden: bool) {
         if idx < widgets.len() {
             widgets[idx].hidden = hidden;
 
-            #[cfg(target_os = "windows")]
-            {
-                let hwnd = widgets[idx].hwnd;
-                unsafe {
-                    let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOW });
-                }
+            let hwnd = widgets[idx].hwnd;
+            unsafe {
+                let _ = ShowWindow(hwnd, if hidden { SW_HIDE } else { SW_SHOW });
             }
         }
     });
 }
 
 /// Handle WM_COMMAND from WndProc — dispatch to button/textfield/toggle/picker/securefield callbacks.
-#[cfg(target_os = "windows")]
 pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
     // BN_CLICKED = 0
     if notify_code == 0 {
@@ -933,14 +825,10 @@ pub fn handle_command(control_id: u16, notify_code: u16, _lparam: LPARAM) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn handle_command(_control_id: u16, _notify_code: u16, _lparam: isize) {}
-
 /// Dispatcher for WM_NOTIFY messages. lparam is `*mut NMHDR`.
 /// `MCN_SELCHANGE` (-749) → calendar; `TVN_SELCHANGEDW` (-411) → tree.
 /// Public Win32 NMHDR shape — table.rs / tree_view.rs / calendar.rs use
 /// this as the header of their per-control notification structs.
-#[cfg(target_os = "windows")]
 #[repr(C)]
 pub struct TableNmhdr {
     pub hwnd_from: HWND,
@@ -948,7 +836,6 @@ pub struct TableNmhdr {
     pub code: i32,
 }
 
-#[cfg(target_os = "windows")]
 pub fn handle_notify(lparam: LPARAM) {
     if lparam.0 == 0 {
         return;
@@ -1000,11 +887,7 @@ pub fn handle_notify(lparam: LPARAM) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn handle_notify(_lparam: isize) {}
-
 /// Handle WM_HSCROLL/WM_VSCROLL — dispatch to slider or scrollview.
-#[cfg(target_os = "windows")]
 pub fn handle_scroll(_wparam: WPARAM, lparam: LPARAM) {
     let child_hwnd = HWND(lparam.0 as *mut _);
     let handle = find_handle_by_hwnd(child_hwnd);
@@ -1028,27 +911,16 @@ pub fn handle_scroll(_wparam: WPARAM, lparam: LPARAM) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn handle_scroll(_wparam: usize, _lparam: isize) {}
-
 // =============================================================================
 // Property setters (new in parity update)
 // =============================================================================
 
 /// Set the enabled/disabled state of a widget.
 pub fn set_enabled(handle: i64, enabled: bool) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = get_hwnd(handle) {
-            unsafe {
-                let _ = EnableWindow(hwnd, enabled);
-            }
+    if let Some(hwnd) = get_hwnd(handle) {
+        unsafe {
+            let _ = EnableWindow(hwnd, enabled);
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, enabled);
     }
 }
 
@@ -1057,48 +929,38 @@ pub fn set_tooltip(_handle: i64, _text: &str) {}
 
 /// Set the control size of a widget (maps to font size).
 pub fn set_control_size(handle: i64, size: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        let font_height = match size {
-            0 => 10, // mini
-            1 => 12, // small
-            2 => 14, // regular
-            3 => 18, // large
-            _ => 14,
-        };
-        if let Some(hwnd) = get_hwnd(handle) {
-            unsafe {
-                let font = CreateFontW(
-                    -font_height,
-                    0,
-                    0,
-                    0,
-                    400,
-                    0,
-                    0,
-                    0,
-                    windows::Win32::Graphics::Gdi::FONT_CHARSET(0),
-                    windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
-                    windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
-                    windows::Win32::Graphics::Gdi::FONT_QUALITY(0),
-                    0,
-                    windows::core::PCWSTR(
-                        "Segoe UI\0".encode_utf16().collect::<Vec<u16>>().as_ptr(),
-                    ),
-                );
-                SendMessageW(
-                    hwnd,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(1)),
-                );
-            }
+    let font_height = match size {
+        0 => 10, // mini
+        1 => 12, // small
+        2 => 14, // regular
+        3 => 18, // large
+        _ => 14,
+    };
+    if let Some(hwnd) = get_hwnd(handle) {
+        unsafe {
+            let font = CreateFontW(
+                -font_height,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                windows::Win32::Graphics::Gdi::FONT_CHARSET(0),
+                windows::Win32::Graphics::Gdi::FONT_OUTPUT_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_CLIP_PRECISION(0),
+                windows::Win32::Graphics::Gdi::FONT_QUALITY(0),
+                0,
+                windows::core::PCWSTR("Segoe UI\0".encode_utf16().collect::<Vec<u16>>().as_ptr()),
+            );
+            SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(1)),
+            );
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, size);
     }
 }
 
@@ -1161,10 +1023,7 @@ pub fn set_shadow(
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        apply_shadow(handle);
-    }
+    apply_shadow(handle);
 }
 
 /// Read back the stored shadow params for a widget. Returns `None` if no
@@ -1182,7 +1041,6 @@ pub fn get_shadow(handle: i64) -> Option<(f64, f64, f64, f64, f64, f64, f64)> {
 /// children's shadows to render. Keyed by parent HWND-as-isize for Send
 /// safety — we only hold the Mutex across the registry update, never
 /// across the actual paint cycle.
-#[cfg(target_os = "windows")]
 static PARENT_SHADOW_REGISTRY: std::sync::Mutex<Vec<(isize, Vec<i64>)>> =
     std::sync::Mutex::new(Vec::new());
 
@@ -1191,18 +1049,15 @@ static PARENT_SHADOW_REGISTRY: std::sync::Mutex<Vec<(isize, Vec<i64>)>> =
 /// is per-HWND, not across HWNDs. Different from `BORDER_SUBCLASSED`
 /// because shadows install on PARENTS while borders install on the
 /// widget HWNDs themselves.
-#[cfg(target_os = "windows")]
 thread_local! {
     static SHADOW_SUBCLASSED_PARENTS: RefCell<std::collections::HashSet<isize>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
 const SHADOW_SUBCLASS_ID: usize = 0x70_72_73_68; // 'p','r','s','h'
 
 /// Register `child_handle` as having a shadow that should be painted by
 /// `parent_key`'s subclass. Idempotent.
-#[cfg(target_os = "windows")]
 fn register_shadow_for_parent(parent_key: isize, child_handle: i64) {
     if let Ok(mut reg) = PARENT_SHADOW_REGISTRY.lock() {
         if let Some(slot) = reg.iter_mut().find(|e| e.0 == parent_key) {
@@ -1215,7 +1070,6 @@ fn register_shadow_for_parent(parent_key: isize, child_handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn get_shadowed_children(parent_key: isize) -> Vec<i64> {
     PARENT_SHADOW_REGISTRY
         .lock()
@@ -1228,7 +1082,6 @@ fn get_shadowed_children(parent_key: isize) -> Vec<i64> {
 /// shadow paint subclass installed and that this widget is in the
 /// parent's shadow set. Idempotent — safe to call repeatedly from the
 /// layout engine (mirrors `apply_corner_radius`'s call pattern).
-#[cfg(target_os = "windows")]
 pub fn apply_shadow(handle: i64) {
     let has = SHADOW_PARAMS
         .lock()
@@ -1255,7 +1108,6 @@ pub fn apply_shadow(handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_shadow_subclass(parent_hwnd: HWND) {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     let key = parent_hwnd.0 as isize;
@@ -1283,7 +1135,6 @@ fn ensure_shadow_subclass(parent_hwnd: HWND) {
 /// children paint last in their own message cycles), so the shadow
 /// shows up only in the area BETWEEN/AROUND the child — exactly the
 /// CSS `box-shadow` behavior.
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn shadow_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -1307,7 +1158,6 @@ unsafe extern "system" fn shadow_subclass_proc(
     result
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn paint_shadows(parent_hwnd: HWND, children: &[i64]) {
     use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
     let hdc = GetDC(Some(parent_hwnd));
@@ -1328,7 +1178,6 @@ unsafe fn paint_shadows(parent_hwnd: HWND, children: &[i64]) {
 /// which is a cheap visible approximation of a Gaussian box-shadow.
 /// Pixels INSIDE the widget bounds stay fully transparent so the
 /// child's own painting layers on top.
-#[cfg(target_os = "windows")]
 unsafe fn paint_shadow_for_child(
     parent_hwnd: HWND,
     parent_dc: HDC,
@@ -1549,19 +1398,11 @@ pub fn set_opacity(handle: i64, opacity: f64) {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        apply_opacity(handle, opacity);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = opacity;
-    }
+    apply_opacity(handle, opacity);
 }
 
 /// Apply the stored opacity to a widget's HWND. Idempotent — safe to
 /// call multiple times. Clamps the input to `[0, 1]`.
-#[cfg(target_os = "windows")]
 fn apply_opacity(handle: i64, opacity: f64) {
     use windows::Win32::UI::WindowsAndMessaging::{
         GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
@@ -1614,10 +1455,7 @@ pub fn set_border_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_border_subclass(handle);
-    }
+    ensure_border_subclass(handle);
 }
 
 /// Set border width (issue #185 Phase B / #210 closure). See
@@ -1631,10 +1469,7 @@ pub fn set_border_width(handle: i64, width: f64) {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_border_subclass(handle);
-    }
+    ensure_border_subclass(handle);
 }
 
 /// Read the stored border state. Returns `None` if neither setter has
@@ -1648,7 +1483,6 @@ pub fn get_border(handle: i64) -> Option<(Option<(f64, f64, f64, f64)>, Option<f
 
 /// Apply the stored corner radius to a widget after it has been laid out
 /// and has its final size. Called from the layout engine.
-#[cfg(target_os = "windows")]
 pub fn apply_corner_radius(handle: i64) {
     let radius = if let Ok(radii) = CORNER_RADII.lock() {
         radii.iter().find(|e| e.0 == handle).map(|e| e.1)
@@ -1681,19 +1515,16 @@ pub fn apply_corner_radius(handle: i64) {
 /// so `ensure_border_subclass` is idempotent. Subclass id is fixed
 /// (`BORDER_SUBCLASS_ID`) — uniqueness within a single HWND is what
 /// matters, not across HWNDs.
-#[cfg(target_os = "windows")]
 thread_local! {
     static BORDER_SUBCLASSED: RefCell<std::collections::HashSet<i64>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
 const BORDER_SUBCLASS_ID: usize = 0x70_72_72_79; // 'p','r','r','y'
 
 /// Install the border-drawing WM_PAINT subclass on `handle`'s HWND if
 /// not already installed, and force a repaint so a freshly-set border
 /// shows up immediately.
-#[cfg(target_os = "windows")]
 fn ensure_border_subclass(handle: i64) {
     // Win32_UI_Shell, not Win32_UI_Controls — both functions live in Shell
     // per windows-rs 0.58. The crate's own per-feature gate `Win32_UI_Shell`
@@ -1734,7 +1565,6 @@ fn ensure_border_subclass(handle: i64) {
 /// border is no border, but if the user explicitly sets 0 they want
 /// no border — we still draw with the stored color but at 0 width
 /// which is a no-op pen).
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn border_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -1847,48 +1677,40 @@ pub fn set_hugging_priority(handle: i64, priority: f64) {
 
 /// Set the background color of a widget.
 pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        // Alpha-blend semi-transparent colors against ancestor bg (or white)
-        let (fr, fg, fb) = if a < 0.999 {
-            let ancestor = get_hwnd_safe(handle).and_then(|h| find_ancestor_hwnd_bg_color(h));
-            let (ar, ag, ab) = match ancestor {
-                Some(c) => (
-                    (c & 0xFF) as f64 / 255.0,
-                    ((c >> 8) & 0xFF) as f64 / 255.0,
-                    ((c >> 16) & 0xFF) as f64 / 255.0,
-                ),
-                None => (1.0, 1.0, 1.0),
-            };
-            (
-                r * a + ar * (1.0 - a),
-                g * a + ag * (1.0 - a),
-                b * a + ab * (1.0 - a),
-            )
-        } else {
-            (r, g, b)
+    // Alpha-blend semi-transparent colors against ancestor bg (or white)
+    let (fr, fg, fb) = if a < 0.999 {
+        let ancestor = get_hwnd_safe(handle).and_then(|h| find_ancestor_hwnd_bg_color(h));
+        let (ar, ag, ab) = match ancestor {
+            Some(c) => (
+                (c & 0xFF) as f64 / 255.0,
+                ((c >> 8) & 0xFF) as f64 / 255.0,
+                ((c >> 16) & 0xFF) as f64 / 255.0,
+            ),
+            None => (1.0, 1.0, 1.0),
         };
-        let color = rgb_to_colorref(fr, fg, fb);
-        let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
-        BG_COLORS.with(|c| c.borrow_mut().insert(handle, color));
-        BG_BRUSHES.with(|b| b.borrow_mut().insert(handle, brush));
-        let hwnd_opt = get_hwnd_safe(handle);
-        if let Some(hwnd) = hwnd_opt {
-            set_hwnd_bg_color(hwnd, color);
-            unsafe {
-                let _ = InvalidateRect(Some(hwnd), None, true);
-            }
+        (
+            r * a + ar * (1.0 - a),
+            g * a + ag * (1.0 - a),
+            b * a + ab * (1.0 - a),
+        )
+    } else {
+        (r, g, b)
+    };
+    let color = rgb_to_colorref(fr, fg, fb);
+    let brush = unsafe { CreateSolidBrush(COLORREF(color)) };
+    BG_COLORS.with(|c| c.borrow_mut().insert(handle, color));
+    BG_BRUSHES.with(|b| b.borrow_mut().insert(handle, brush));
+    let hwnd_opt = get_hwnd_safe(handle);
+    if let Some(hwnd) = hwnd_opt {
+        set_hwnd_bg_color(hwnd, color);
+        unsafe {
+            let _ = InvalidateRect(Some(hwnd), None, true);
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, r, g, b, a);
     }
 }
 
 /// Store a background COLORREF directly on an HWND via SetPropW.
 /// This bypasses the handle lookup chain and survives RefCell reentrancy.
-#[cfg(target_os = "windows")]
 pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
     unsafe {
         // Store color+1 so we can distinguish "not set" (0) from black (0x000000).
@@ -1902,7 +1724,6 @@ pub fn set_hwnd_bg_color(hwnd: HWND, color: u32) {
 }
 
 /// Retrieve the background COLORREF stored on an HWND. Returns None if not set.
-#[cfg(target_os = "windows")]
 pub fn get_hwnd_bg_color(hwnd: HWND) -> Option<u32> {
     unsafe {
         let prop_name: Vec<u16> = to_wide("PerryBgColor");
@@ -1916,7 +1737,6 @@ pub fn get_hwnd_bg_color(hwnd: HWND) -> Option<u32> {
 }
 
 /// Walk the HWND parent chain to find the nearest ancestor with a bg color stored via SetPropW.
-#[cfg(target_os = "windows")]
 pub fn find_ancestor_hwnd_bg_color(mut hwnd: HWND) -> Option<u32> {
     for _ in 0..10 {
         if let Ok(parent) = unsafe { GetParent(hwnd) } {
@@ -1936,7 +1756,6 @@ pub fn find_ancestor_hwnd_bg_color(mut hwnd: HWND) -> Option<u32> {
 
 /// Paint a gradient background for `hwnd` if one has been registered.
 /// Returns `true` if a gradient was painted, `false` otherwise (caller should fall through to solid color).
-#[cfg(target_os = "windows")]
 pub fn paint_gradient(hwnd: HWND, hdc: HDC, rect: &RECT) -> bool {
     let key = hwnd.0 as isize;
     let (c1, c2, vertical) = match GRADIENT_MAP.lock() {
@@ -2016,47 +1835,40 @@ pub fn set_background_gradient(
     _a2: f64,
     _direction: f64,
 ) {
-    #[cfg(target_os = "windows")]
-    {
-        let c1 = rgb_to_colorref(r1, g1, b1);
-        let c2 = rgb_to_colorref(r2, g2, b2);
-        // Below 0.5 the gradient runs top to bottom, otherwise left to right.
-        let vertical = _direction < 0.5;
+    let c1 = rgb_to_colorref(r1, g1, b1);
+    let c2 = rgb_to_colorref(r2, g2, b2);
+    // Below 0.5 the gradient runs top to bottom, otherwise left to right.
+    let vertical = _direction < 0.5;
 
-        // Store gradient info in GRADIENT_MAP keyed by HWND
-        if let Some(hwnd) = get_hwnd_safe(handle) {
-            let key = hwnd.0 as isize;
-            if let Ok(mut map) = GRADIENT_MAP.lock() {
-                // Remove any existing entry for this hwnd
-                map.retain(|(k, _)| *k != key);
-                map.push((key, GradientInfo { c1, c2, vertical }));
-            }
-
-            // Also store gradient colors as HWND properties so paint handlers can
-            // detect gradient presence without the Mutex if needed
-            unsafe {
-                let prop_c1: Vec<u16> = to_wide("PerryGradC1");
-                let prop_c2: Vec<u16> = to_wide("PerryGradC2");
-                SetPropW(
-                    hwnd,
-                    windows::core::PCWSTR(prop_c1.as_ptr()),
-                    Some(HANDLE((c1 as usize + 1) as *mut _)),
-                );
-                SetPropW(
-                    hwnd,
-                    windows::core::PCWSTR(prop_c2.as_ptr()),
-                    Some(HANDLE((c2 as usize + 1) as *mut _)),
-                );
-            }
+    // Store gradient info in GRADIENT_MAP keyed by HWND
+    if let Some(hwnd) = get_hwnd_safe(handle) {
+        let key = hwnd.0 as isize;
+        if let Ok(mut map) = GRADIENT_MAP.lock() {
+            // Remove any existing entry for this hwnd
+            map.retain(|(k, _)| *k != key);
+            map.push((key, GradientInfo { c1, c2, vertical }));
         }
 
-        // Set c1 as fallback solid color for ancestor color inheritance
-        set_background_color(handle, r1, g1, b1, a1);
+        // Also store gradient colors as HWND properties so paint handlers can
+        // detect gradient presence without the Mutex if needed
+        unsafe {
+            let prop_c1: Vec<u16> = to_wide("PerryGradC1");
+            let prop_c2: Vec<u16> = to_wide("PerryGradC2");
+            SetPropW(
+                hwnd,
+                windows::core::PCWSTR(prop_c1.as_ptr()),
+                Some(HANDLE((c1 as usize + 1) as *mut _)),
+            );
+            SetPropW(
+                hwnd,
+                windows::core::PCWSTR(prop_c2.as_ptr()),
+                Some(HANDLE((c2 as usize + 1) as *mut _)),
+            );
+        }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, r1, g1, b1, a1, r2, g2, b2, _a2, _direction);
-    }
+
+    // Set c1 as fallback solid color for ancestor color inheritance
+    set_background_color(handle, r1, g1, b1, a1);
 }
 
 /// Only tell Geisterhand, for a widget that another backend draws.

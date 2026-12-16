@@ -37,12 +37,9 @@
 //! called once on first use (idempotent; tolerates a prior `CoInitializeEx`
 //! apartment as `RPC_E_CHANGED_MODE`/`S_FALSE`).
 
-#[cfg(target_os = "windows")]
 use crate::wide::to_wide;
 use std::cell::RefCell;
-#[cfg(target_os = "windows")]
 use std::collections::{HashMap, HashSet};
-#[cfg(target_os = "windows")]
 use std::sync::Once;
 
 // ---------------------------------------------------------------------------
@@ -50,7 +47,6 @@ use std::sync::Once;
 // coalesce regardless of how many times the FFI is called).
 // ---------------------------------------------------------------------------
 
-#[cfg(target_os = "windows")]
 thread_local! {
     /// Drop callback (NaN-boxed closure) per droppable HWND.
     static DROP_CB: RefCell<HashMap<usize, f64>> = RefCell::new(HashMap::new());
@@ -74,7 +70,6 @@ pub(crate) fn scan_windows_drag_drop_gc_roots(visitor: &mut perry_ffi::GcRootVis
     }
 }
 
-#[cfg(target_os = "windows")]
 fn has_any_drag_source(key: usize) -> bool {
     DRAG_TEXT.with(|m| m.borrow().contains_key(&key))
         || DRAG_FILE.with(|m| m.borrow().contains_key(&key))
@@ -85,7 +80,6 @@ fn has_any_drag_source(key: usize) -> bool {
 // Windows implementation.
 // ===========================================================================
 
-#[cfg(target_os = "windows")]
 mod imp {
     use super::*;
     use perry_ui::drag_drop::Dropped;
@@ -607,78 +601,50 @@ mod imp {
 /// when text, files, or URLs are dropped onto the widget.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_on_drop(widget: i64, callback: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-            return;
-        };
-        DROP_CB.with(|m| {
-            m.borrow_mut().insert(hwnd.0 as usize, callback);
-        });
-        imp::register_drop_target(hwnd);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (widget, callback);
-    }
+    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
+        return;
+    };
+    DROP_CB.with(|m| {
+        m.borrow_mut().insert(hwnd.0 as usize, callback);
+    });
+    imp::register_drop_target(hwnd);
 }
 
 /// Register `widget` as a drag source offering plain text. `provider` (a
 /// NaN-boxed closure) returns the text payload when a drag begins.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_text(widget: i64, provider: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-            return;
-        };
-        DRAG_TEXT.with(|m| {
-            m.borrow_mut().insert(hwnd.0 as usize, provider);
-        });
-        imp::install_drag_subclass(hwnd);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (widget, provider);
-    }
+    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
+        return;
+    };
+    DRAG_TEXT.with(|m| {
+        m.borrow_mut().insert(hwnd.0 as usize, provider);
+    });
+    imp::install_drag_subclass(hwnd);
 }
 
 /// Register `widget` as a drag source offering a file. `provider` returns the
 /// absolute path of the file to carry.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_file(widget: i64, provider: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-            return;
-        };
-        DRAG_FILE.with(|m| {
-            m.borrow_mut().insert(hwnd.0 as usize, provider);
-        });
-        imp::install_drag_subclass(hwnd);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (widget, provider);
-    }
+    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
+        return;
+    };
+    DRAG_FILE.with(|m| {
+        m.borrow_mut().insert(hwnd.0 as usize, provider);
+    });
+    imp::install_drag_subclass(hwnd);
 }
 
 /// Register `widget` as a drag source offering a web URL. `provider` returns
 /// the URL string to carry.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_drag_url(widget: i64, provider: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
-            return;
-        };
-        DRAG_URL.with(|m| {
-            m.borrow_mut().insert(hwnd.0 as usize, provider);
-        });
-        imp::install_drag_subclass(hwnd);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (widget, provider);
-    }
+    let Some(hwnd) = crate::widgets::get_hwnd(widget) else {
+        return;
+    };
+    DRAG_URL.with(|m| {
+        m.borrow_mut().insert(hwnd.0 as usize, provider);
+    });
+    imp::install_drag_subclass(hwnd);
 }

@@ -4,13 +4,9 @@ use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Controls::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
@@ -35,72 +31,59 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
     let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("EDIT");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WS_EX_CLIENTEDGE,
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(
-                    ES_PASSWORD as u32
-                        | ES_AUTOHSCROLL as u32
-                        | ES_LEFT as u32
-                        | WS_BORDER.0
-                        | WS_CHILD.0
-                        | WS_VISIBLE.0
-                        | WS_TABSTOP.0,
-                ),
-                0,
-                0,
-                200,
-                24,
-                // WS_CHILD requires a parent HWND; same pattern as picker/
-                // button/textfield — use the parking window until
-                // layout::relayout() moves the control to its real parent.
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("EDIT");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WINDOW_STYLE(
+                ES_PASSWORD as u32
+                    | ES_AUTOHSCROLL as u32
+                    | ES_LEFT as u32
+                    | WS_BORDER.0
+                    | WS_CHILD.0
+                    | WS_VISIBLE.0
+                    | WS_TABSTOP.0,
+            ),
+            0,
+            0,
+            200,
+            24,
+            // WS_CHILD requires a parent HWND; same pattern as picker/
+            // button/textfield — use the parking window until
+            // layout::relayout() moves the control to its real parent.
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            // Set placeholder text (cue banner)
-            if !placeholder.is_empty() {
-                let wide = to_wide(&placeholder);
-                SendMessageW(
-                    hwnd,
-                    EM_SETCUEBANNER,
-                    Some(WPARAM(0)),
-                    Some(LPARAM(wide.as_ptr() as isize)),
-                );
-            }
-
-            let handle = register_widget(hwnd, WidgetKind::SecureField, control_id);
-            // Same face as Text instead of the dialog font (textfieldSetFontSize replaces it).
-            let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
-            if !font.is_invalid() {
-                SendMessageW(
-                    hwnd,
-                    WM_SETFONT,
-                    Some(WPARAM(font.0 as usize)),
-                    Some(LPARAM(0)),
-                );
-            }
-            SECUREFIELD_CALLBACKS.with(|cb| {
-                cb.borrow_mut().insert(handle, callback_ptr);
-            });
-            handle
+        // Set placeholder text (cue banner)
+        if !placeholder.is_empty() {
+            let wide = to_wide(&placeholder);
+            SendMessageW(
+                hwnd,
+                EM_SETCUEBANNER,
+                Some(WPARAM(0)),
+                Some(LPARAM(wide.as_ptr() as isize)),
+            );
         }
-    }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = placeholder;
-        let handle = register_widget(0, WidgetKind::SecureField, control_id);
+        let handle = register_widget(hwnd, WidgetKind::SecureField, control_id);
+        // Same face as Text instead of the dialog font (textfieldSetFontSize replaces it).
+        let font = super::text::create_font_with_family_pub(14, 400, "Segoe UI");
+        if !font.is_invalid() {
+            SendMessageW(
+                hwnd,
+                WM_SETFONT,
+                Some(WPARAM(font.0 as usize)),
+                Some(LPARAM(0)),
+            );
+        }
         SECUREFIELD_CALLBACKS.with(|cb| {
             cb.borrow_mut().insert(handle, callback_ptr);
         });
@@ -115,37 +98,27 @@ pub fn handle_change(handle: i64) {
         return;
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            let text = unsafe {
-                let len = GetWindowTextLengthW(hwnd);
-                if len == 0 {
-                    String::new()
-                } else {
-                    let mut buf = vec![0u16; (len + 1) as usize];
-                    GetWindowTextW(hwnd, &mut buf);
-                    String::from_utf16_lossy(&buf[..len as usize])
-                }
-            };
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        let text = unsafe {
+            let len = GetWindowTextLengthW(hwnd);
+            if len == 0 {
+                String::new()
+            } else {
+                let mut buf = vec![0u16; (len + 1) as usize];
+                GetWindowTextW(hwnd, &mut buf);
+                String::from_utf16_lossy(&buf[..len as usize])
+            }
+        };
 
-            SECUREFIELD_CALLBACKS.with(|cb| {
-                let callbacks = cb.borrow();
-                if let Some(&ptr) = callbacks.get(&handle) {
-                    let bytes = text.as_bytes();
-                    let str_ptr = perry_runtime::string::js_string_from_bytes(
-                        bytes.as_ptr(),
-                        bytes.len() as u32,
-                    );
-                    let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-                    unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, nanboxed) };
-                }
-            });
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
+        SECUREFIELD_CALLBACKS.with(|cb| {
+            let callbacks = cb.borrow();
+            if let Some(&ptr) = callbacks.get(&handle) {
+                let bytes = text.as_bytes();
+                let str_ptr =
+                    perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
+                let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
+                unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, nanboxed) };
+            }
+        });
     }
 }

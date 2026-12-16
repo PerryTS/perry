@@ -5,14 +5,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 thread_local! {
-    #[cfg(target_os = "windows")]
     static SHEETS: RefCell<HashMap<i64, windows::Win32::Foundation::HWND>> = RefCell::new(HashMap::new());
-    #[cfg(not(target_os = "windows"))]
-    static SHEETS: RefCell<HashMap<i64, isize>> = RefCell::new(HashMap::new());
     static NEXT_SHEET_ID: RefCell<i64> = RefCell::new(1);
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn sheet_default_wnd_proc(
     hwnd: windows::Win32::Foundation::HWND,
     msg: u32,
@@ -36,7 +32,6 @@ pub fn create(_body_handle: i64, width: f64, height: f64) -> i64 {
         current
     });
 
-    #[cfg(target_os = "windows")]
     {
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::*;
@@ -82,54 +77,34 @@ pub fn create(_body_handle: i64, width: f64, height: f64) -> i64 {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (width, height);
-        SHEETS.with(|s| s.borrow_mut().insert(id, 0));
-    }
-
     id
 }
 
 /// Present (show) a sheet.
 pub fn present(sheet_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::Graphics::Gdi::UpdateWindow;
-        use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        SHEETS.with(|s| {
-            if let Some(hwnd) = s.borrow().get(&sheet_handle) {
-                unsafe {
-                    // Make modal by disabling parent
-                    let _ = EnableWindow(*hwnd, true);
-                    let _ = ShowWindow(*hwnd, SW_SHOW);
-                    let _ = UpdateWindow(*hwnd);
-                }
+    use windows::Win32::Graphics::Gdi::UpdateWindow;
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    SHEETS.with(|s| {
+        if let Some(hwnd) = s.borrow().get(&sheet_handle) {
+            unsafe {
+                // Make modal by disabling parent
+                let _ = EnableWindow(*hwnd, true);
+                let _ = ShowWindow(*hwnd, SW_SHOW);
+                let _ = UpdateWindow(*hwnd);
             }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = sheet_handle;
-    }
+        }
+    });
 }
 
 /// Dismiss (close) a sheet.
 pub fn dismiss(sheet_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        SHEETS.with(|s| {
-            if let Some(hwnd) = s.borrow().get(&sheet_handle) {
-                unsafe {
-                    let _ = ShowWindow(*hwnd, SW_HIDE);
-                }
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    SHEETS.with(|s| {
+        if let Some(hwnd) = s.borrow().get(&sheet_handle) {
+            unsafe {
+                let _ = ShowWindow(*hwnd, SW_HIDE);
             }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = sheet_handle;
-    }
+        }
+    });
 }

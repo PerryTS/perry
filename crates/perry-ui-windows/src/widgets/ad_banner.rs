@@ -13,12 +13,9 @@
 //! link time with an unresolved external (the symbol is a required
 //! dispatch row in `perry-dispatch/src/ui_table/part_a.rs`).
 
-#[cfg(target_os = "windows")]
 use crate::wide::to_wide;
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
@@ -37,38 +34,27 @@ pub fn create(unit_id_ptr: *const u8, size_ptr: *const u8) -> i64 {
     let h = (h * scale).round() as i32;
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("STATIC");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
-                0,
-                0,
-                w,
-                h,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("STATIC");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
+            0,
+            0,
+            w,
+            h,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget(hwnd, WidgetKind::Image, control_id);
-            super::set_fixed_width(handle, w);
-            super::set_fixed_height(handle, h);
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let handle = register_widget(0, WidgetKind::Image, control_id);
+        let handle = register_widget(hwnd, WidgetKind::Image, control_id);
         super::set_fixed_width(handle, w);
         super::set_fixed_height(handle, h);
         handle
