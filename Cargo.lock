@@ -5656,7 +5656,6 @@ dependencies = [
  "perry-wasm-host-native",
  "potential_utf",
  "rand 0.10.4",
- "rustc-demangle",
  "ryu",
  "ryu-js",
  "serde",
