@@ -92,15 +92,15 @@ pub extern "C" fn perry_ui_form_create() -> i64 {
 /// `perry_ui_splitview_create` (`NSSplitView`). On GTK4 backed by
 /// `gtk::Paned` — supports exactly 2 children (vs N on macOS).
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create(left_width: f64) -> i64 {
-    widgets::splitview::create(left_width)
+pub extern "C" fn perry_ui_splitview_create() -> i64 {
+    widgets::splitview::create()
 }
 
 /// Add a child to a SplitView. First call → start child, second →
 /// end child, third+ → no-op + warning (GTK4 `Paned` cap).
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64, index: f64) {
-    widgets::splitview::add_child(parent, child, index as i64);
+pub extern "C" fn perry_ui_splitview_add_child(parent: i64, child: i64) {
+    widgets::splitview::add_child(parent, child);
 }
 
 /// Create a LazyVStack.

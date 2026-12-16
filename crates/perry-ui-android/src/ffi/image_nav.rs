@@ -188,6 +188,6 @@ pub extern "C" fn perry_ui_toolbar_add_item(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64) {
+pub extern "C" fn perry_ui_toolbar_attach(toolbar_handle: i64, _window_handle: i64) {
     toolbar::attach(toolbar_handle);
 }

@@ -67,7 +67,7 @@ pub extern "C" fn perry_ui_app_set_activation_policy(app_handle: i64, value_ptr:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    0
+    perry_ui::empty_string()
 }
 
 // =============================================================================

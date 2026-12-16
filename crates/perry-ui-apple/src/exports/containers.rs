@@ -17,7 +17,7 @@ pub extern "C" fn perry_ui_toolbar_add_item(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_toolbar_attach(_toolbar: i64) {}
+pub extern "C" fn perry_ui_toolbar_attach(_toolbar: i64, _window: i64) {}
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_lazyvstack_create(count: f64, render: f64) -> i64 {
@@ -86,8 +86,8 @@ pub extern "C" fn perry_ui_table_get_selected_row_at(_h: i64, _n: i64) -> i64 {
 pub extern "C" fn perry_ui_table_set_filter_text(_h: i64, _t: i64) {}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> f64 {
-    f64::from_bits(0x7FFC_0000_0000_0001)
+pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> i64 {
+    perry_ui::empty_string()
 }
 
 /// Create a TabBar. Returns widget handle.
@@ -98,7 +98,7 @@ pub extern "C" fn perry_ui_tabbar_create(on_change: f64) -> i64 {
 
 /// Add a tab to a TabBar.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(handle: i64, label_ptr: i64) {
+pub extern "C" fn perry_ui_tabbar_add_tab(handle: i64, label_ptr: i64, _content: i64) {
     widgets::tabbar::add_tab(handle, label_ptr as *const u8);
 }
 
@@ -134,22 +134,18 @@ pub extern "C" fn perry_ui_embed_nsview(uiview_ptr: i64) -> i64 {
 /// Create a split view container (plain UIView with Auto Layout, not UIStackView).
 /// Left panel gets fixed width; right panel fills remaining space.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_create(left_width: f64) -> i64 {
-    widgets::splitview::create(left_width)
+pub extern "C" fn perry_ui_splitview_create() -> i64 {
+    widgets::splitview::create()
 }
 
 /// Add a child to a split view. First call adds left panel, second adds right panel.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_splitview_add_child(
-    parent_handle: i64,
-    child_handle: i64,
-    child_index: f64,
-) {
+pub extern "C" fn perry_ui_splitview_add_child(parent_handle: i64, child_handle: i64) {
     if let (Some(parent), Some(child)) = (
         widgets::get_widget(parent_handle),
         widgets::get_widget(child_handle),
     ) {
-        widgets::splitview::add_child(&parent, &child, child_index as usize);
+        widgets::splitview::add_child(&parent, &child);
     }
 }
 

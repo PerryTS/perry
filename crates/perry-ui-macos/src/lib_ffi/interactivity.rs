@@ -124,7 +124,7 @@ pub extern "C" fn perry_ui_blur_widget(handle: i64) {
 /// Returns `1` if the given `Key` enum value is currently held. Returns `0`
 /// otherwise — including for `Key.Unknown` (0) and out-of-range codes.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(code: f64) -> i32 {
+pub extern "C" fn perry_ui_is_key_down(code: f64) -> i64 {
     let raw = code as i32;
     if !(0..=u16::MAX as i32).contains(&raw) {
         return 0;
@@ -140,8 +140,8 @@ pub extern "C" fn perry_ui_is_key_down(code: f64) -> i32 {
 /// Accurate even when no key event is firing — updated continuously by the
 /// NSEvent monitor on `flagsChanged`.
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i32 {
-    widgets::keyboard::current_modifiers() as i32
+pub extern "C" fn perry_ui_current_modifiers() -> i64 {
+    widgets::keyboard::current_modifiers() as i64
 }
 
 /// Open a file dialog. Calls callback with selected path or undefined if cancelled.

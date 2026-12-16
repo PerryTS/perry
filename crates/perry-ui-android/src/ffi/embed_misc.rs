@@ -307,7 +307,7 @@ pub extern "C" fn __wrapper_hone_get_documents_dir() -> f64 {
 /// perry_ui_poll_open_file() — macOS "Open With" not applicable on Android
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_poll_open_file() -> i64 {
-    0 // null (no file)
+    perry_ui::empty_string()
 }
 
 /// perry_ui_textfield_blur_all() — dismiss all keyboard focus
@@ -318,7 +318,7 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
 
 /// perry_ui_textfield_set_on_focus(handle, callback) — on-focus callback for textfield
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_on_focus(_handle: f64, _callback: f64) {
+pub extern "C" fn perry_ui_textfield_set_on_focus(_handle: i64, _callback: f64) {
     // TODO: wire OnFocusChangeListener
 }
 
@@ -329,14 +329,14 @@ pub extern "C" fn perry_ui_textfield_set_next_key_view(_handle: i64, _next_handl
 
 /// perry_ui_widget_add_overlay(parent, child) — add overlay view
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_add_overlay(_parent: f64, _child: f64) {
+pub extern "C" fn perry_ui_widget_add_overlay(_parent: i64, _child: i64) {
     // TODO: add child as overlay in FrameLayout
 }
 
 /// perry_ui_widget_set_overlay_frame(child, x, y, w, h) — position overlay
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_overlay_frame(
-    _child: f64,
+    _child: i64,
     _x: f64,
     _y: f64,
     _w: f64,

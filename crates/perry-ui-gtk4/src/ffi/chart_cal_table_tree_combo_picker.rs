@@ -18,8 +18,8 @@ pub extern "C" fn perry_ui_table_get_selected_row_at(_h: i64, _n: i64) -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_table_set_filter_text(_h: i64, _t: i64) {}
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> f64 {
-    f64::from_bits(0x7FFC_0000_0000_0001)
+pub extern "C" fn perry_ui_table_get_filter_text(_h: i64) -> i64 {
+    perry_ui::empty_string()
 }
 
 // GtkDropDown's popover is scrollable for long models, making it the native

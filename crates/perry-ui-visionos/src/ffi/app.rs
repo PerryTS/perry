@@ -33,11 +33,11 @@ pub extern "C" fn perry_ui_focus_widget(_handle: i64) {}
 pub extern "C" fn perry_ui_blur_widget(_handle: i64) {}
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_is_key_down(_code: f64) -> i32 {
+pub extern "C" fn perry_ui_is_key_down(_code: f64) -> i64 {
     0
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_current_modifiers() -> i32 {
+pub extern "C" fn perry_ui_current_modifiers() -> i64 {
     0
 }
