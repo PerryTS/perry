@@ -109,6 +109,7 @@ pub(super) fn json_parse(m: &mut Model, call: CallId) {
             2,
             rv,
             CallSite {
+                arg_list: crate::model::ArgList::Unstated,
                 ordered_spreads: Vec::new(),
                 first_arg_fixed: false,
                 spread_pos: None,
