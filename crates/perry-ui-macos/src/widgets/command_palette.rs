@@ -203,7 +203,7 @@ pub fn hide() {
     if let Some(open) = OPEN.take() {
         let _: () = unsafe { msg_send![&*open.panel, close] };
         // An event of the palette can be what closes it, and returns through both.
-        Retained::autorelease_ptr(open.panel);
-        Retained::autorelease_ptr(open.delegate);
+        let _ = Retained::autorelease_ptr(open.panel);
+        let _ = Retained::autorelease_ptr(open.delegate);
     }
 }

@@ -1047,9 +1047,8 @@ export function comboboxGetValue(widget: Widget): string;
 // ---------------------------------------------------------------------------
 // TreeView / outline view (issue #480) — hierarchical disclosure list. Build
 // the topology bottom-up via TreeNode + treeNodeAddChild, then mount it via
-// TreeView(rootNode, onSelect). macOS uses NSOutlineView; iOS/tvOS/visionOS/
-// watchOS/Android/Windows/GTK4 stub the FFI today (selection always returns
-// undefined). Out of scope this iteration: drag-and-drop, lazy children
+// TreeView(rootNode, onSelect). The root starts open; macOS does not show it.
+// tvOS and watchOS stub the FFI (selection always returns undefined). Out of scope this iteration: drag-and-drop, lazy children
 // loader, multi-select, inline rename, icons.
 // ---------------------------------------------------------------------------
 
@@ -1123,8 +1122,8 @@ export function chartReload(widget: Widget): void;
 
 // ---------------------------------------------------------------------------
 // Command palette (issue #477, v1) — ⌘K-style fuzzy command launcher.
-// macOS: floating NSPanel with NSSearchField + NSTableView. iOS / tvOS /
-// visionOS / watchOS / Android / Windows / GTK4 stub the FFI today.
+// macOS: floating NSPanel with NSSearchField + NSTableView. Windows and GTK4:
+// a window with a search field and a list. The other systems stub the FFI.
 //
 // Out of scope v1: fuzzy ranking (substring match for now), recent /
 // frequently-used boost, async command sources, command groups / section

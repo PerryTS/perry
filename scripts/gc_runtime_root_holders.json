@@ -1261,18 +1261,6 @@
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
     },
     {
-      "file": "crates/perry-ui-android/src/widgets/tree_view.rs",
-      "name": "TREE_NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
-    },
-    {
-      "file": "crates/perry-ui-android/src/widgets/tree_view.rs",
-      "name": "TREE_VIEWS",
-      "verdict": "not_a_gc_pointer",
-      "why": "A field-by-field audit of widgets/tree_view.rs:TREE_VIEWS (RefCell<HashMap<i64, TreeViewState>>) found only Rust-owned strings/collections, native objects or widget handles, and numeric UI state; no field accepts or preserves a NaN-boxed JavaScript value."
-    },
-    {
       "file": "crates/perry-ui-geisterhand/src/chaos.rs",
       "name": "EVENTS_FIRED",
       "verdict": "not_a_gc_pointer",
@@ -1337,12 +1325,6 @@
       "name": "REGISTERED_ENTRIES",
       "verdict": "not_a_gc_pointer",
       "why": "List of numeric native text-field widget handles used by blur_all; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-gtk4/src/widgets/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
     },
     {
       "file": "crates/perry-ui-ios/src/adaptive_layout.rs",
@@ -1433,12 +1415,6 @@
       "name": "DELEGATE_MAP",
       "verdict": "not_a_gc_pointer",
       "why": "Native event-routing index made only of observer/control identities, callback-registry keys, and numeric Perry widget handles; it stores no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-apple/src/uikit/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
     },
     {
       "file": "crates/perry-ui-apple/src/uikit/wheel_picker.rs",
@@ -1685,12 +1661,6 @@
       "name": "TEXT_IDS",
       "verdict": "not_a_gc_pointer",
       "why": "Maps Rust string ids to numeric widget handles; it contains no JavaScript value."
-    },
-    {
-      "file": "crates/perry-ui-windows/src/widgets/tree_view.rs",
-      "name": "NODES",
-      "verdict": "not_a_gc_pointer",
-      "why": "Tree node storage contains Rust ids/labels and numeric child-node handles only; selection callbacks live in separately scanned storage."
     },
     {
       "file": "crates/perry-ui-windows/src/widgets/webview.rs",
