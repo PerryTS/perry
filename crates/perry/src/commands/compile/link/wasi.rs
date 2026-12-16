@@ -425,7 +425,6 @@ pub(crate) fn link_wasi(
     };
     if web.ffi && flavour == Flavour::P1 {
         for symbol in [
-            "perry_web_ffi_install",
             "perry_web_ffi_text",
             "perry_web_ffi_count",
             "perry_web_ffi_element",
@@ -438,6 +437,9 @@ pub(crate) fn link_wasi(
             "perry_web_ffi_status",
             "perry_web_ffi_closure",
             "perry_web_ffi_release",
+            "perry_web_ffi_page_id",
+            "perry_web_ffi_page_object",
+            "perry_web_ffi_page_new",
             "js_process_pending_exit_code",
         ] {
             args.push(format!("--export={symbol}"));

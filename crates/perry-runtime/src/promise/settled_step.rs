@@ -5,12 +5,6 @@
 //! The brand probe is Leaf. No raw heap address crosses a collection point.
 use super::*;
 
-/// A foreign handle is left to the FIFO path: its adapter knows whether it is a promise.
-#[inline]
-fn is_settled_primitive(value: f64) -> bool {
-    is_definitely_primitive(value) && !crate::value::is_js_handle(value)
-}
-
 /// The result promise belongs to the currently running step. An initial or
 /// different activation cannot borrow it, even when the code pointer matches.
 #[inline]
@@ -24,7 +18,7 @@ pub(super) fn try_enqueue(value: f64, step: ClosurePtr) -> Option<*mut Promise> 
     if crate::async_hook_slots::promise_hooks_active() {
         return None;
     }
-    let payload = if is_settled_primitive(value) {
+    let payload = if is_definitely_primitive(value) {
         bump(&MT_FAST_PATH_HIT);
         value
     } else {
@@ -93,7 +87,7 @@ fn resume_now(value: f64, step: ClosurePtr) -> Option<f64> {
         return None;
     }
     // P4
-    let primitive = is_settled_primitive(value);
+    let primitive = is_definitely_primitive(value);
     let payload = if primitive {
         value
     } else {

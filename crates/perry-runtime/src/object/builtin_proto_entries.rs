@@ -61,9 +61,11 @@ fn is_string(v: f64) -> bool {
     JSValue::from_bits(v.to_bits()).is_any_string()
 }
 
+/// A string result in its one representation: at most five ASCII bytes are
+/// the inline (SSO) value (`JSValue::string_value`).
 #[inline(always)]
 fn boxed(p: *mut StringHeader) -> f64 {
-    f64::from_bits(JSValue::string_ptr(p).bits())
+    f64::from_bits(JSValue::string_value(p).bits())
 }
 
 #[inline(always)]

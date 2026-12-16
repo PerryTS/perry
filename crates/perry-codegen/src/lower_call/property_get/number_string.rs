@@ -6,7 +6,7 @@ use super::*;
 use anyhow::Result;
 use perry_hir::Expr;
 
-use crate::expr::{lower_expr, nanbox_string_inline, FnCtx};
+use crate::expr::{lower_expr, nanbox_string_result, FnCtx};
 use crate::nanbox::double_literal;
 use crate::type_analysis::{
     is_array_expr, is_numeric_expr, is_string_expr, is_url_search_params_subclass_expr,
@@ -37,7 +37,7 @@ pub(crate) fn try_lower_number_string_methods(
         };
         let blk = ctx.block();
         let handle = blk.call(I64, "js_number_to_fixed", &[(DOUBLE, &v), (DOUBLE, &dec)]);
-        return Ok(Some(nanbox_string_inline(blk, &handle)));
+        return Ok(Some(nanbox_string_result(blk, &handle)));
     }
     // Number.prototype.toPrecision(digits)
     if property == "toPrecision" && is_numeric_expr(ctx, object) {
@@ -53,7 +53,7 @@ pub(crate) fn try_lower_number_string_methods(
             "js_number_to_precision",
             &[(DOUBLE, &v), (DOUBLE, &prec)],
         );
-        return Ok(Some(nanbox_string_inline(blk, &handle)));
+        return Ok(Some(nanbox_string_result(blk, &handle)));
     }
     // Number.prototype.toExponential(decimals)
     if property == "toExponential" && is_numeric_expr(ctx, object) {
@@ -69,7 +69,7 @@ pub(crate) fn try_lower_number_string_methods(
             "js_number_to_exponential",
             &[(DOUBLE, &v), (DOUBLE, &dec)],
         );
-        return Ok(Some(nanbox_string_inline(blk, &handle)));
+        return Ok(Some(nanbox_string_result(blk, &handle)));
     }
     // Buffer.prototype.toString(encoding) — handled BEFORE the radix
     // path because the encoding arg is a STRING ('utf8'/'hex'/'base64'),
@@ -132,7 +132,7 @@ pub(crate) fn try_lower_number_string_methods(
                 "js_value_to_string_with_encoding_or_radix",
                 &[(DOUBLE, &v), (I32, &enc_tag_i32), (DOUBLE, &arg_box)],
             );
-            let boxed = nanbox_string_inline(blk, &handle);
+            let boxed = nanbox_string_result(blk, &handle);
             enc_group.release(ctx);
             return Ok(Some(boxed));
         }
@@ -179,7 +179,7 @@ pub(crate) fn try_lower_number_string_methods(
                 "js_jsvalue_to_string_radix",
                 &[(DOUBLE, &v), (DOUBLE, &radix_v)],
             );
-            let boxed = nanbox_string_inline(blk, &handle);
+            let boxed = nanbox_string_result(blk, &handle);
             radix_group.release(ctx);
             return Ok(Some(boxed));
         }
