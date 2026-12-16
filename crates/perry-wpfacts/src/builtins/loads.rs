@@ -901,6 +901,16 @@ fn module_object(m: &Model, t: Tok, key: &str) -> Option<BuiltinNs> {
 /// `module_cjs_extensions_value`, which the CommonJS support module's
 /// install replaces): what the program's require reaches there.
 pub(crate) fn module_object_value(m: &mut Model, ns: BuiltinNs, dst: NodeId) {
+    if let BuiltinNs::Module(display) = ns {
+        if m.declarations
+            .named(display, m)
+            .is_some_and(|i| m.declarations.shape(i).string_array)
+        {
+            let array = m.declared_string_array(display);
+            m.edge(array, dst);
+            return;
+        }
+    }
     match ns {
         BuiltinNs::Module("node:module._cache") => {
             let _ = require_parts(m);
@@ -2174,13 +2184,16 @@ fn tok_read(m: &mut Model, t: Tok, key: Key, dst: NodeId) {
             // made, or what the program stored there.
             Some(n)
                 if !m.unit_mode
-                    && m.namespace_string_array(BuiltinNs::Module(module), n).is_some() =>
+                    && m.namespace_string_array(BuiltinNs::Module(module), n)
+                        .is_some() =>
             {
                 let Key::Named(a) = key else { unreachable!() };
                 if opaque_written(m, t, a, NativeMiss::Load(dst)) {
                     return opaque_member(m, dst);
                 }
-                let arr = m.namespace_string_array(BuiltinNs::Module(module), n).expect("guarded");
+                let arr = m
+                    .namespace_string_array(BuiltinNs::Module(module), n)
+                    .expect("guarded");
                 m.edge(arr, dst);
             }
             _ if hostval_load(m, t, module, key, name.as_deref(), dst) => {}
