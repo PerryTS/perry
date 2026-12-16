@@ -9,8 +9,7 @@ use perry_ffi::copy_string_from_raw;
 use perry_ui::{js, webview};
 
 use super::{get_widget, NativeView};
-use crate::callbacks::HeldCallback;
-use crate::crash_log::catch_callback_panic;
+use perry_ui::callback::Callback;
 
 /// The text of a nullable `NSString`.
 unsafe fn text(string: *const NSString) -> String {
@@ -52,35 +51,22 @@ define_class!(
             const POLICY_CANCEL: isize = 0;
             const POLICY_ALLOW: isize = 1;
 
-            let policy = std::cell::Cell::new(POLICY_ALLOW);
-            catch_callback_panic(
-                "webview onShouldNavigate",
-                std::panic::AssertUnwindSafe(|| {
-                    let url = unsafe {
-                        let request: *const AnyObject = msg_send![action, request];
-                        url_of(request)
-                    };
-                    // The rules of a page go away with its widget, but something else may
-                    // still hold the view.
-                    let widget = self.ivars().widget;
-                    if get_widget(widget).is_none() || !webview::allows(widget, &url) {
-                        policy.set(POLICY_CANCEL);
-                    }
-                }),
-            );
+            let url = unsafe {
+                let request: *const AnyObject = msg_send![action, request];
+                url_of(request)
+            };
+            // The rules of a page go away with its widget, but something else may
+            // still hold the view.
+            let widget = self.ivars().widget;
+            let allowed = get_widget(widget).is_some() && webview::allows(widget, &url);
             if let Some(handler) = unsafe { decision_handler.as_ref() } {
-                handler.call((policy.get(),));
+                handler.call((if allowed { POLICY_ALLOW } else { POLICY_CANCEL },));
             }
         }
 
         #[unsafe(method(webView:didFinishNavigation:))]
         fn did_finish(&self, view: *mut AnyObject, _navigation: *mut AnyObject) {
-            catch_callback_panic(
-                "webview onLoaded",
-                std::panic::AssertUnwindSafe(|| {
-                    webview::loaded(self.ivars().widget, &unsafe { url_of(view) });
-                }),
-            );
+            webview::loaded(self.ivars().widget, &unsafe { url_of(view) });
         }
 
         /// The load failed after the page began to arrive.
@@ -114,18 +100,15 @@ impl PerryWebViewDelegate {
     }
 
     fn dispatch_error(&self, error: *mut AnyObject) {
-        catch_callback_panic(
-            "webview onError",
-            std::panic::AssertUnwindSafe(|| unsafe {
-                let (code, message) = if error.is_null() {
-                    (0, String::new())
-                } else {
-                    let code: isize = msg_send![error, code];
-                    (code, text(msg_send![error, localizedDescription]))
-                };
-                webview::failed(self.ivars().widget, code as f64, &message);
-            }),
-        );
+        unsafe {
+            let (code, message) = if error.is_null() {
+                (0, String::new())
+            } else {
+                let code: isize = msg_send![error, code];
+                (code, text(msg_send![error, localizedDescription]))
+            };
+            webview::failed(self.ivars().widget, code as f64, &message);
+        }
     }
 }
 
@@ -221,7 +204,7 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
     let Some(view) = get_widget(handle) else {
         return;
     };
-    let callback = HeldCallback::new(callback);
+    let callback = Callback::new(callback);
     let done = block2::RcBlock::new(move |result: *mut AnyObject, _error: *mut AnyObject| {
         // `description` gives every result type a text form.
         let result = if result.is_null() {
@@ -229,7 +212,7 @@ pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
         } else {
             unsafe { text(msg_send![result, description]) }
         };
-        callback.call("webview evaluateJs", Some(js::string(&result)));
+        callback.call(|| js::string(&result));
     });
     unsafe {
         let _: () = msg_send![

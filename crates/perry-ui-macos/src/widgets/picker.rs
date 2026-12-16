@@ -2,8 +2,9 @@ use objc2::rc::Retained;
 use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::{NSPopUpButton, NSView};
 use objc2_foundation::MainThreadMarker;
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::callbacks::action::on_action;
 use perry_ui_apple::widgets::picker::selected;
 pub use perry_ui_apple::widgets::picker::{add_item, get_selected, set_selected};
 
@@ -22,9 +23,9 @@ pub fn create(_label_ptr: *const u8, on_change: f64, _style: i64) -> i64 {
             ), pullsDown: false
         ];
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         on_action(&popup, move |popup| {
-            changed.call("picker onChange", Some(selected(popup) as f64));
+            changed.call(|| selected(popup) as f64);
         });
 
         let view: Retained<NSView> = Retained::cast_unchecked(popup);

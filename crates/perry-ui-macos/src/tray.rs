@@ -12,7 +12,8 @@ use objc2::rc::Retained;
 use objc2::{msg_send, AnyThread};
 use objc2_app_kit::{NSImage, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{MainThreadMarker, NSString};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui::callback::Callback;
+use perry_ui_apple::callbacks::action::on_action;
 use std::cell::RefCell;
 
 thread_local! {
@@ -117,8 +118,8 @@ pub fn on_click(tray_handle: i64, callback: f64) {
     if let Some(item) = get_tray(tray_handle) {
         unsafe {
             if let Some(button) = item.button(mtm) {
-                let clicked = HeldCallback::new(callback);
-                on_action(&button, move |_| clicked.call("tray onClick", None));
+                let clicked = Callback::new(callback);
+                on_action(&button, move |_| clicked.run());
             }
         }
     }

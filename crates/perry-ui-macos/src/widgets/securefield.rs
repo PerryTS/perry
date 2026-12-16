@@ -97,7 +97,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let handle = super::register_widget(view);
 
         let field = super::get_widget(handle).unwrap();
-        super::textfield::on_change(&field, handle, "securefield callback", on_change);
+        super::textfield::on_change(&field, handle, on_change);
 
         geisterhand::register(
             handle,

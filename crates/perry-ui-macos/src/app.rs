@@ -15,15 +15,13 @@ use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use std::cell::RefCell;
 
 use crate::widgets;
+use perry_ui::callback::Callback;
 use perry_ui::frame::WindowState;
 use perry_ui::main_window::ActivationPolicy;
 use perry_ui::pump;
 use perry_ui::slots::Slots;
 pub use perry_ui_apple::callbacks::action::set_timer;
-use perry_ui_apple::callbacks::{
-    action::{every, on_action},
-    HeldCallback,
-};
+use perry_ui_apple::callbacks::action::{every, on_action};
 
 thread_local! {
     pub(crate) static APPS: RefCell<Slots<AppEntry>> = const { RefCell::new(Slots::new()) };
@@ -34,12 +32,12 @@ thread_local! {
 struct PendingShortcut {
     key: String,
     modifiers: f64,
-    callback: HeldCallback,
+    callback: Callback,
 }
 
 thread_local! {
-    static ON_TERMINATE_CALLBACK: RefCell<Option<HeldCallback>> = const { RefCell::new(None) };
-    static ON_ACTIVATE_CALLBACK: RefCell<Option<HeldCallback>> = const { RefCell::new(None) };
+    static ON_TERMINATE_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
+    static ON_ACTIVATE_CALLBACK: RefCell<Option<Callback>> = const { RefCell::new(None) };
     static PENDING_ICON_PATH: RefCell<Option<String>> = const { RefCell::new(None) };
     /// Files requested to be opened via macOS Open With / double-click.
     static PENDING_OPEN_FILES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -580,13 +578,13 @@ pub fn register_global_hotkey(key_ptr: *const u8, modifiers: f64, callback: f64)
     const MODIFIERS: u64 = 0xF << 17;
     const KEY_DOWN_MASK: u64 = 1 << 10;
 
-    let callback = HeldCallback::new(callback);
+    let callback = Callback::new(callback);
     let pressed = move |event: *const AnyObject| unsafe {
         let key: Option<Retained<NSString>> = msg_send![event, charactersIgnoringModifiers];
         let flags: u64 = msg_send![event, modifierFlags];
         let is_key = key.is_some_and(|key| key.to_string().to_lowercase() == target_key);
         if is_key && flags & MODIFIERS == ns_mods {
-            callback.call("global hotkey", None);
+            callback.run();
         }
     };
     // One monitor hears the keys of the other apps, and one those of this app.
@@ -623,7 +621,7 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
 
     // If the menu bar exists, install immediately; otherwise buffer for later.
     let key = unsafe { str_from_header(key_ptr) }.to_string();
-    let callback = HeldCallback::new(callback);
+    let callback = Callback::new(callback);
     let has_menu = app.mainMenu().is_some();
     if has_menu {
         install_keyboard_shortcut(&key, modifiers, callback, mtm);
@@ -642,7 +640,7 @@ pub fn add_keyboard_shortcut(key_ptr: *const u8, modifiers: f64, callback: f64) 
 fn install_keyboard_shortcut(
     key_str: &str,
     modifiers: f64,
-    callback: HeldCallback,
+    callback: Callback,
     mtm: MainThreadMarker,
 ) {
     let app = NSApplication::sharedApplication(mtm);
@@ -674,7 +672,7 @@ fn install_keyboard_shortcut(
         }
         item.setKeyEquivalentModifierMask(flags);
 
-        on_action(&item, move |_| callback.call("keyboard shortcut", None));
+        on_action(&item, move |_| callback.run());
 
         // Add to the app menu (first menu item's submenu)
         if let Some(main_menu) = app.mainMenu() {
@@ -850,13 +848,13 @@ define_class!(
 
 fn invoke_terminate_callback() {
     if let Some(callback) = ON_TERMINATE_CALLBACK.with_borrow(Clone::clone) {
-        callback.call("onTerminate", None);
+        callback.run();
     }
 }
 
 fn invoke_activate_callback() {
     if let Some(callback) = ON_ACTIVATE_CALLBACK.with_borrow(Clone::clone) {
-        callback.call("onActivate", None);
+        callback.run();
     }
 }
 
@@ -885,12 +883,12 @@ pub fn poll_open_file() -> String {
 
 /// Register an onTerminate callback.
 pub fn on_terminate(callback: f64) {
-    ON_TERMINATE_CALLBACK.set(Some(HeldCallback::new(callback)));
+    ON_TERMINATE_CALLBACK.set(Some(Callback::new(callback)));
 }
 
 /// Register an onActivate callback.
 pub fn on_activate(callback: f64) {
-    ON_ACTIVATE_CALLBACK.set(Some(HeldCallback::new(callback)));
+    ON_ACTIVATE_CALLBACK.set(Some(Callback::new(callback)));
 }
 
 // ============================================

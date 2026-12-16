@@ -1,11 +1,12 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
 use crate::widgets::graphics;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::NSString;
 use objc2_ui_kit::{UIButton, UIView};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 /// UIButtonTypeSystem on tvOS, where only a system button shows that it has the
@@ -66,9 +67,9 @@ pub fn create(label_ptr: *const u8, on_press: f64) -> i64 {
 
         let _: () = msg_send![&*button, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        let on_press_held = HeldCallback::new(on_press);
+        let on_press_held = Callback::new(on_press);
         on_event(&button, event::TOUCH_UP_INSIDE, move |_| {
-            call_later("button onPress", on_press_held.clone(), None);
+            call_later(on_press_held.clone(), None);
         });
 
         let view: Retained<UIView> = Retained::cast_unchecked(button);

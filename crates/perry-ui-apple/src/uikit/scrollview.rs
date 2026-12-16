@@ -1,11 +1,12 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSObject;
 use objc2_ui_kit::{UIScrollView, UIView};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 use perry_ui::scroll_view;
 use std::cell::RefCell;
@@ -139,9 +140,9 @@ pub fn set_refresh_control(scroll_handle: i64, callback: f64) {
     if let Some(scroll_view) = super::get_widget(scroll_handle) {
         unsafe {
             let refresh: Retained<AnyObject> = msg_send![class!(UIRefreshControl), new];
-            let callback = HeldCallback::new(callback);
+            let callback = Callback::new(callback);
             on_event(&refresh, event::VALUE_CHANGED, move |_| {
-                call_later("onRefresh", callback.clone(), None);
+                call_later(callback.clone(), None);
             });
             let _: () = msg_send![&*scroll_view, setRefreshControl: &*refresh];
         }
@@ -231,7 +232,7 @@ define_class!(
             };
             let below = size.height - offset.y - bounds.size.height;
             if let Some(callback) = scroll_view::scrolled(self.ivars().handle.get(), below) {
-                call_later("onScrollEnd", callback.into(), None);
+                call_later(callback, None);
             }
         }
     }

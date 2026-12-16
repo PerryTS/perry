@@ -3,7 +3,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::MainThreadMarker;
-use perry_ui_apple::callbacks::{action::on_notification, HeldCallback};
+use perry_ui::callback::Callback;
+use perry_ui_apple::callbacks::action::on_notification;
 use perry_ui_apple::widgets::text_input;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -74,12 +75,12 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         // Register the NSScrollView as the widget
         let handle = super::register_widget(scroll);
 
-        let callback = HeldCallback::new(on_change);
+        let callback = Callback::new(on_change);
         let name = "NSTextDidChangeNotification";
         on_notification(&text_view, name, move |notification| {
             let view: Retained<AnyObject> = msg_send![notification, object];
             let text = perry_ui::js::string(&text_input::read(&view));
-            callback.call("textarea callback", Some(text));
+            callback.call(|| text);
         });
         handle
     }

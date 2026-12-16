@@ -3,7 +3,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{MainThreadMarker, NSString};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui::callback::Callback;
+use perry_ui_apple::callbacks::action::on_action;
 use std::cell::RefCell;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -17,7 +18,7 @@ struct ToolbarItem {
     identifier: String,
     label: String,
     icon: String,
-    callback: HeldCallback,
+    callback: Callback,
 }
 
 thread_local! {
@@ -60,7 +61,7 @@ pub fn add_item(toolbar_handle: i64, label_ptr: *const u8, icon_ptr: *const u8, 
                 identifier,
                 label,
                 icon,
-                callback: HeldCallback::new(callback),
+                callback: Callback::new(callback),
             });
         }
     });
@@ -100,7 +101,7 @@ pub fn attach(toolbar_handle: i64) {
                     }
 
                     let clicked = item_info.callback.clone();
-                    on_action(&item, move |_| clicked.call("toolbar item", None));
+                    on_action(&item, move |_| clicked.run());
 
                     // Insert item into toolbar
                     let _: () = msg_send![&**toolbar, insertItemWithItemIdentifier: &*item_id, atIndex: 0i64];

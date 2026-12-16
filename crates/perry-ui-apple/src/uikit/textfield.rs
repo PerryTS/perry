@@ -1,11 +1,11 @@
 use crate::callbacks::action::{event, on_event};
-use crate::callbacks::HeldCallback;
 use crate::widgets::{graphics, text_input};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send, sel};
 use objc2_foundation::NSString;
 use objc2_ui_kit::UIView;
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -19,11 +19,11 @@ pub use crate::widgets::text_input::{
 ///
 /// # Safety
 /// `field` is a `UITextField`.
-pub(super) unsafe fn on_text(field: &AnyObject, events: usize, label: &'static str, callback: f64) {
-    let callback = HeldCallback::new(callback);
+pub(super) unsafe fn on_text(field: &AnyObject, events: usize, callback: f64) {
+    let callback = Callback::new(callback);
     let run = move |field: &AnyObject| {
         let text = unsafe { text_input::read(field) };
-        callback.call(label, Some(perry_ui::js::string(&text)));
+        callback.call(|| perry_ui::js::string(&text));
     };
     unsafe { on_event(field, events, run) };
 }
@@ -40,12 +40,7 @@ pub fn create(placeholder_ptr: *const u8, on_change: f64) -> i64 {
         let _: () = msg_send![&*text_field, setBorderStyle: 3i64]; // UITextBorderStyleRoundedRect = 3
         let _: () = msg_send![&*text_field, setTranslatesAutoresizingMaskIntoConstraints: false];
 
-        on_text(
-            &text_field,
-            event::EDITING_CHANGED,
-            "text field onChange",
-            on_change,
-        );
+        on_text(&text_field, event::EDITING_CHANGED, on_change);
 
         let view: Retained<UIView> = Retained::cast_unchecked(text_field);
         let handle = super::register_widget(view);
@@ -98,12 +93,7 @@ pub fn set_background_color(handle: i64, r: f64, g: f64, b: f64, a: f64) {
 pub fn set_on_submit(handle: i64, on_submit: f64) {
     if let Some(view) = super::get_widget(handle) {
         unsafe {
-            on_text(
-                &view,
-                event::EDITING_DID_END_ON_EXIT,
-                "text field onSubmit",
-                on_submit,
-            );
+            on_text(&view, event::EDITING_DID_END_ON_EXIT, on_submit);
         }
     }
 }
@@ -111,8 +101,8 @@ pub fn set_on_submit(handle: i64, on_submit: f64) {
 /// Call `on_focus` when the field gets the keyboard.
 pub fn set_on_focus(handle: i64, on_focus: f64) {
     if let Some(view) = super::get_widget(handle) {
-        let callback = HeldCallback::new(on_focus);
-        let run = move |_: &AnyObject| callback.call("text field onFocus", None);
+        let callback = Callback::new(on_focus);
+        let run = move |_: &AnyObject| callback.run();
         unsafe { on_event(&view, event::EDITING_DID_BEGIN, run) };
     }
 }

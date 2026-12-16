@@ -3,8 +3,9 @@ use objc2::runtime::Sel;
 use objc2::{msg_send, MainThreadOnly};
 use objc2_app_kit::{NSEventModifierFlags, NSMenu, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::callback::Callback;
 use perry_ui::menu::Shortcut;
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::callbacks::action::on_action;
 use std::cell::RefCell;
 
 thread_local! {
@@ -66,7 +67,7 @@ fn append_item(menu_handle: i64, title_ptr: *const u8, callback: f64, shortcut: 
     let mtm = MainThreadMarker::new().expect("perry/ui must run on the main thread");
     let title = NSString::from_str(&unsafe { str_from_header(title_ptr) });
     let (key, modifiers) = key_equivalent(shortcut);
-    let clicked = HeldCallback::new(callback);
+    let clicked = Callback::new(callback);
     unsafe {
         let item = NSMenuItem::initWithTitle_action_keyEquivalent(
             NSMenuItem::alloc(mtm),
@@ -75,7 +76,7 @@ fn append_item(menu_handle: i64, title_ptr: *const u8, callback: f64, shortcut: 
             &key,
         );
         item.setKeyEquivalentModifierMask(modifiers);
-        on_action(&item, move |_| clicked.call("menu item", None));
+        on_action(&item, move |_| clicked.run());
         menu.addItem(&item);
     }
     perry_ui::geisterhand::register_menu_item(menu_handle, callback, title_ptr, shortcut);

@@ -14,11 +14,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::callback::Callback;
 use perry_ui::js;
-use perry_ui_apple::callbacks::{
-    action::{on_action, on_notification},
-    HeldCallback,
-};
+use perry_ui_apple::callbacks::action::{on_action, on_notification};
 use perry_ui_apple::widgets::text_input;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
@@ -53,7 +51,7 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
             let _: () = msg_send![&*combobox, setStringValue: &*ns_initial];
         }
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         // Choosing an item does not run the action, and the field still has its old text then.
         on_notification(&combobox, "NSComboBoxSelectionDidChangeNotification", {
             let changed = changed.clone();
@@ -63,14 +61,14 @@ pub fn create(initial_ptr: *const u8, on_change: f64) -> i64 {
                     msg_send![&*combobox, objectValueOfSelectedItem]
                 };
                 if let Some(item) = item {
-                    changed.call("combobox onChange", Some(js::string(&item.to_string())));
+                    changed.call(|| js::string(&item.to_string()));
                 }
             }
         });
         // Return.
         on_action(&combobox, move |combobox| {
             let text = text_input::read(combobox);
-            changed.call("combobox onChange", Some(js::string(&text)));
+            changed.call(|| js::string(&text));
         });
 
         let view: Retained<NSView> = Retained::cast_unchecked(combobox);

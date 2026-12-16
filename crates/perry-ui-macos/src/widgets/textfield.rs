@@ -5,8 +5,9 @@ use objc2_app_kit::{NSTextField, NSTextView, NSView};
 use objc2_foundation::{
     MainThreadMarker, NSEdgeInsets, NSNotificationCenter, NSRange, NSRunLoop, NSString,
 };
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui_apple::callbacks::{action::on_notification, HeldCallback};
+use perry_ui_apple::callbacks::action::on_notification;
 use perry_ui_apple::widgets::text_input;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,8 +40,8 @@ pub(super) fn post_did_focus(field: &AnyObject) {
 ///
 /// # Safety
 /// `field` is an `NSTextField`.
-pub(super) unsafe fn on_change(field: &NSView, handle: i64, label: &'static str, callback: f64) {
-    let callback = HeldCallback::new(callback);
+pub(super) unsafe fn on_change(field: &NSView, handle: i64, callback: f64) {
+    let callback = Callback::new(callback);
     on_notification(
         field,
         "NSControlTextDidChangeNotification",
@@ -51,7 +52,7 @@ pub(super) unsafe fn on_change(field: &NSView, handle: i64, label: &'static str,
             if let Some(binding) = &binding {
                 binding.suppress.set(true);
             }
-            callback.call(label, Some(text_of(notification)));
+            callback.call(|| text_of(notification));
             if let Some(binding) = &binding {
                 binding.suppress.set(false);
             }
@@ -154,7 +155,7 @@ pub fn create(placeholder_ptr: *const u8, callback: f64) -> i64 {
         let handle = super::register_widget(view);
 
         let field = super::get_widget(handle).unwrap();
-        on_change(&field, handle, "textfield callback", callback);
+        on_change(&field, handle, callback);
         on_notification(
             &field,
             "NSControlTextDidBeginEditingNotification",
@@ -272,14 +273,14 @@ pub fn set_on_submit(handle: i64, on_submit: f64) {
     let Some(field) = super::get_widget(handle) else {
         return;
     };
-    let callback = HeldCallback::new(on_submit);
+    let callback = Callback::new(on_submit);
     on_notification(
         &field,
         "NSControlTextDidEndEditingNotification",
         move |notification| {
             // Editing also ends when the field loses the keyboard.
             if ended_with_return(notification) {
-                callback.call("textfield submit callback", Some(text_of(notification)));
+                callback.call(|| text_of(notification));
             }
         },
     );
@@ -312,9 +313,9 @@ fn ended_with_return(notification: &AnyObject) -> bool {
 /// Call `on_focus` when the field gets the keyboard.
 pub fn set_on_focus(handle: i64, on_focus: f64) {
     if let Some(field) = super::get_widget(handle) {
-        let callback = HeldCallback::new(on_focus);
+        let callback = Callback::new(on_focus);
         on_notification(&field, DID_FOCUS, move |_| {
-            callback.call("textfield focus callback", None);
+            callback.run();
         });
     }
 }

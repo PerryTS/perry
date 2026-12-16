@@ -27,9 +27,7 @@ impl Pool {
             std::thread::spawn(move || loop {
                 let job = rx.lock().unwrap().recv();
                 match job {
-                    Ok(job) => {
-                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-                    }
+                    Ok(job) => job(),
                     Err(_) => break,
                 }
             });

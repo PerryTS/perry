@@ -35,13 +35,6 @@ pub fn write_crash(crash_type: &str, message: &str) {
     }
 }
 
-/// Clear the crash log (called after a panic is caught non-fatally).
-pub fn clear_crash_log() {
-    if let Some(path) = crash_log_path() {
-        let _ = std::fs::remove_file(&path);
-    }
-}
-
 /// Install global panic hook and signal handlers.
 pub fn install_crash_hooks() {
     // Pre-compute the path as a C string for signal handler use
@@ -71,6 +64,8 @@ pub fn install_crash_hooks() {
         };
 
         write_crash("panic", &format!("{}{}", msg, location));
+        // A panic aborts, and the entry of that signal would replace this one.
+        unsafe { CRASH_LOG_PATH_LEN = 0 };
         #[cfg(target_os = "macos")]
         eprintln!("[hone] FATAL: {}{}", msg, location);
         #[cfg(not(target_os = "macos"))]
@@ -122,21 +117,5 @@ extern "C" fn signal_handler(sig: libc::c_int) {
 
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);
-    }
-}
-
-/// Run a callback and stop a Rust panic from crossing the FFI boundary. A
-/// caught panic is not a crash, so the entry the hook wrote is removed.
-pub fn catch_callback_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f: F) {
-    if let Err(e) = std::panic::catch_unwind(f) {
-        clear_crash_log();
-        let msg = if let Some(s) = e.downcast_ref::<&str>() {
-            s.to_string()
-        } else if let Some(s) = e.downcast_ref::<String>() {
-            s.clone()
-        } else {
-            format!("{:?}", e)
-        };
-        crate::ws_log!("[perry] panic in {} (caught): {}", label, msg);
     }
 }

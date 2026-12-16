@@ -1,6 +1,6 @@
 //! Native iOS wheel picker backed by `UIPickerView` (issue #5873).
 
-use crate::callbacks::{call_later, HeldCallback};
+use crate::callbacks::call_later;
 use crate::widgets::keep_alive;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -8,12 +8,13 @@ use objc2::{class, define_class, msg_send, AnyThread, DefinedClass};
 use objc2_foundation::{MainThreadMarker, NSObject, NSString};
 use objc2_ui_kit::{UIPickerView, UIView};
 use perry_ffi::copy_string_from_raw as str_from_header;
+use perry_ui::callback::Callback;
 use std::cell::{Cell, RefCell};
 
 struct Picker {
     items: RefCell<Vec<Retained<NSString>>>,
     selected: Cell<i64>,
-    on_change: HeldCallback,
+    on_change: Callback,
 }
 
 define_class!(
@@ -48,7 +49,7 @@ define_class!(
             let picker = self.ivars();
             picker.selected.set(row);
             let callback = picker.on_change.clone();
-            call_later("wheel picker onChange", callback, Some(row as f64));
+            call_later(callback, Some(row as f64));
         }
     }
 );
@@ -69,7 +70,7 @@ pub fn create(on_change: f64) -> i64 {
         let delegate = PerryWheelPickerDelegate::alloc().set_ivars(Picker {
             items: RefCell::default(),
             selected: Cell::new(-1),
-            on_change: HeldCallback::new(on_change),
+            on_change: Callback::new(on_change),
         });
         let delegate: Retained<PerryWheelPickerDelegate> = msg_send![super(delegate), init];
         let view: Retained<UIView> = msg_send![class!(UIPickerView), new];

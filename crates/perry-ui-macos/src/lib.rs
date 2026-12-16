@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
 
-pub use perry_ui_apple::crash_log::{self, catch_callback_panic};
+pub use perry_ui_apple::crash_log;
 pub use perry_ui_apple::system::{location, network};
 
 pub mod app;

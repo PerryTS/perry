@@ -4,8 +4,9 @@ use objc2_app_kit::{
     NSLayoutAttribute, NSStackView, NSSwitch, NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_foundation::{MainThreadMarker, NSString};
+use perry_ui::callback::Callback;
 use perry_ui::geisterhand::{self, Event, Widget};
-use perry_ui_apple::callbacks::{action::on_action, HeldCallback};
+use perry_ui_apple::callbacks::action::on_action;
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
@@ -43,10 +44,10 @@ pub fn create(label_ptr: *const u8, on_change: f64) -> i64 {
         // Create NSSwitch
         let switch = NSSwitch::new(mtm);
 
-        let changed = HeldCallback::new(on_change);
+        let changed = Callback::new(on_change);
         on_action(&switch, move |switch| {
             let state: i64 = unsafe { msg_send![switch, state] };
-            changed.call("toggle onChange", Some(perry_ui::js::boolean(state != 0)));
+            changed.call(|| perry_ui::js::boolean(state != 0));
         });
 
         // Create HStack containing label + switch

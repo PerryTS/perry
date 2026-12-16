@@ -7,7 +7,7 @@ use objc2_app_kit::{NSScrollView, NSView};
 use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_foundation::{MainThreadMarker, NSObjectProtocol};
 use perry_ui::scroll_view;
-use perry_ui_apple::callbacks::{action::on_notification, HeldCallback};
+use perry_ui_apple::callbacks::action::on_notification;
 use std::sync::Once;
 
 // Raw ObjC runtime FFI for dynamic class registration
@@ -199,7 +199,7 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
         let visible = scroll.contentView().bounds();
         let below = document.frame().size.height - visible.origin.y - visible.size.height;
         if let Some(callback) = scroll_view::scrolled(scroll_handle, below) {
-            HeldCallback::from(callback).call("onScrollEnd", None);
+            callback.run();
         }
     });
 }

@@ -11,7 +11,6 @@ use objc2_foundation::NSObject;
 use objc2_ui_kit::{UITableViewCell, UIView};
 use perry_ui::lazy_list::{self, Row, DEFAULT_ROW_HEIGHT};
 use std::cell::Cell;
-use std::panic::AssertUnwindSafe;
 
 define_class!(
     #[unsafe(super(UITableViewCell))]
@@ -53,10 +52,7 @@ define_class!(
         fn cell_for_row(&self, _table: &AnyObject, index_path: &AnyObject) -> Retained<PerryLazyVStackCell> {
             let row: i64 = unsafe { msg_send![index_path, row] };
             let cell = PerryLazyVStackCell::new();
-            crate::crash_log::catch_callback_panic(
-                "LazyVStack row",
-                AssertUnwindSafe(|| render_row(*self.ivars(), row, &cell)),
-            );
+            render_row(*self.ivars(), row, &cell);
             cell
         }
 
@@ -89,7 +85,7 @@ define_class!(
             let below = size.height - offset.y - bounds.size.height;
             // UIKit reports the scroll during layout, where the callback must not reload rows.
             if let Some(callback) = lazy_list::scrolled(*self.ivars(), below, row_height) {
-                call_later("LazyVStack onScrollEnd", callback.into(), None);
+                call_later(callback, None);
             }
         }
     }
