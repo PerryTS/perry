@@ -719,9 +719,11 @@ fn lower_stmt_inner(ctx: &mut FnCtx<'_>, stmt: &Stmt) -> Result<()> {
             lowered?;
             // A `charCodeAt` cursor follows this binding's new string.
             crate::lower_string_method::reset_utf16_cursor(ctx, *id);
-            // A `const` the body uses as a bitwise operand: its ToInt32 once.
+            // A `const` the body uses as a bitwise operand: its ToInt32 once;
+            // as an arithmetic operand: its ToNumber once.
             if !*mutable && init.is_some() {
                 crate::expr::int32_shadow::materialize(ctx, *id)?;
+                crate::expr::number_shadow::materialize(ctx, *id)?;
             }
             // Object model step 1: a family prototype's birth.
             crate::layout_desc::create_families::lower_binding(ctx, *id)?;
