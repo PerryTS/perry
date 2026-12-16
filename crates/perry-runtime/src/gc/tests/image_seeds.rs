@@ -1170,6 +1170,7 @@ fn band_for(
         row_count: 0,
         rows: std::ptr::null(),
         row_seeds: std::ptr::null(),
+        desc_records: std::ptr::null(),
     }))
 }
 
@@ -1420,6 +1421,15 @@ fn value_done_facts() -> u64 {
 /// `birth_declared_row`: (born, records `ShapeSlab::written` derived during
 /// the birth, the verifier's verdict against the computed record).
 fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
+    born_desc_row_from(sabotage, flags, None)
+}
+
+/// [`born_desc_row`], the record copied from `image` when given (R-ROW-IMAGE).
+fn born_desc_row_from(
+    sabotage: bool,
+    flags: u32,
+    image: Option<perry_abi::shape_record::PerryShapeRecordV1>,
+) -> (bool, u32, Option<String>) {
     use crate::codegen_abi::{PerryBandDescRowV1, ShapeId};
     use crate::object::canonical_keys as ck;
     let _list = hold_list();
@@ -1461,6 +1471,7 @@ fn born_desc_row(sabotage: bool, flags: u32) -> (bool, u32, Option<String>) {
             shapes::PROTO_ID_DEFAULT,
             0,
             &row,
+            image.as_ref(),
         );
         shapes::DESC_ROW_SABOTAGE.with(|s| s.set(false));
         let derived = shapes::shapes_store::written_calls() - before;
@@ -1490,6 +1501,46 @@ fn a_desc_row_record_is_copied_not_derived() {
 #[test]
 fn sabotaged_desc_row_birth_dropping_enum_bits_differs_from_the_computed_record() {
     let (born, _, differs) = born_desc_row(true, DESC_ROW_PLAIN);
+    assert!(born);
+    assert!(differs.is_some(), "the twin must go red");
+}
+
+/// R-ROW-IMAGE (desc rows): the driver's record of the `{value, done}` row
+/// (`desc_seed_row` over the row's facts), with `enum_bits` as the row's.
+fn desc_image_row(enum_bits: u32) -> perry_abi::shape_record::PerryShapeRecordV1 {
+    perry_abi::shape_record::desc_seed_row(perry_abi::shape_record::DescRowInputs {
+        count: 2,
+        slot_count: 2,
+        rep: 0,
+        node: 2,
+        proto_id: shapes::PROTO_ID_DEFAULT,
+        summary: 0,
+        no_function_method: true,
+        element_descriptors: false,
+        enum_bits,
+        mapped: false,
+        optional_trail: false,
+        colour_mask: [1 << 5, 0],
+        colour_store_mask: [1 << 5, 0],
+    })
+}
+
+/// R-ROW-IMAGE (desc rows): a descriptor row's record copied from the
+/// driver's image record is the computed one, indexed and in its family,
+/// with no list derivation.
+#[test]
+fn a_desc_image_row_is_the_computed_record() {
+    let (born, derived, differs) =
+        born_desc_row_from(false, DESC_ROW_PLAIN, Some(desc_image_row(perry_abi::facts::ENUM_ANY)));
+    assert!(born, "the row's record is born");
+    assert_eq!(derived, 0, "a copied row derives nothing from its list");
+    assert_eq!(differs, None, "the copied record is the computed one");
+}
+
+/// Twin: an image record that lost the enumeration bits differs.
+#[test]
+fn a_desc_image_row_without_its_enum_bits_differs_from_the_computed_record() {
+    let (born, _, differs) = born_desc_row_from(false, DESC_ROW_PLAIN, Some(desc_image_row(0)));
     assert!(born);
     assert!(differs.is_some(), "the twin must go red");
 }

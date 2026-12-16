@@ -749,7 +749,7 @@ impl PerrySeedImageV1 {
 pub const PROGRAM_STATIC_BAND_SYMBOL: &str = "perry_program_static_band";
 
 /// R-STATIC-BAND: band ABI version, folded into [`static_band_fingerprint`].
-pub const STATIC_BAND_ABI: u64 = 6;
+pub const STATIC_BAND_ABI: u64 = 7;
 
 /// R-STATIC-BAND: the fingerprint of the band's row layouts ([size, align]
 /// of the node and edge rows and the band ABI version). The driver writes
@@ -860,6 +860,12 @@ pub struct PerryStaticBandV1 {
     /// One bit per seed of the program's table (`seeds.div_ceil(64)` words):
     /// the seeds whose records `rows` holds.
     pub row_seeds: *const u64,
+    /// R-ROW-IMAGE (desc rows): one record per descriptor row, parallel to
+    /// `desc_rows` (`crate::shape_record::desc_seed_row`), present exactly
+    /// where the row carries its record facts (`DESC_ROW_RECORD`): the
+    /// primary copies it instead of deriving it. Null on a target whose
+    /// records the driver does not write (32-bit pointers).
+    pub desc_records: *const crate::shape_record::PerryShapeRecordV1,
 }
 
 /// R-STATIC-BAND S3 (R-DESC-ROW): one startup descriptor whose every input
@@ -1017,6 +1023,7 @@ impl PerryStaticBandV1 {
         row_count: 0,
         rows: core::ptr::null(),
         row_seeds: core::ptr::null(),
+        desc_records: core::ptr::null(),
     };
 
     /// # Safety
@@ -1026,6 +1033,20 @@ impl PerryStaticBandV1 {
             return &[];
         }
         unsafe { core::slice::from_raw_parts(self.desc_rows, self.desc_row_count as usize) }
+    }
+
+    /// The descriptor rows' records (R-ROW-IMAGE), one per row; `None` when
+    /// the driver wrote none.
+    ///
+    /// # Safety
+    /// `self` is a static band: `desc_row_count` records at `desc_records`.
+    pub unsafe fn desc_records(&self) -> Option<&[crate::shape_record::PerryShapeRecordV1]> {
+        if self.desc_records.is_null() || self.desc_rows.is_null() {
+            return None;
+        }
+        Some(unsafe {
+            core::slice::from_raw_parts(self.desc_records, self.desc_row_count as usize)
+        })
     }
 }
 
