@@ -59,7 +59,10 @@ pub fn set_font_family(handle: i64, family: &str) {
 
 /// `font` receives the size that the widget has now.
 fn set_font(handle: i64, font: impl FnOnce(f64) -> Retained<AnyObject>) {
-    let Some(view) = get_widget(handle).and_then(with_font) else {
+    let Some(view) = get_widget(handle)
+        .map(super::text_input::editor)
+        .and_then(with_font)
+    else {
         return;
     };
     unsafe {

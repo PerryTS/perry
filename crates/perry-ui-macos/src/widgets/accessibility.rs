@@ -8,7 +8,7 @@ use perry_ui_apple::widgets::accessibility as shared;
 /// VoiceOver skips, so the properties go on the control inside.
 pub(super) fn target(handle: i64) -> Option<Retained<NSView>> {
     let view = toggle::switch(handle).or_else(|| get_widget(handle))?;
-    Some(textarea::text_view(&view).unwrap_or(view))
+    Some(perry_ui_apple::widgets::text_input::editor(view))
 }
 
 /// Roles a program may name; anything else is ignored.
