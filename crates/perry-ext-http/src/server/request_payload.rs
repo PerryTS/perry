@@ -17,6 +17,7 @@ static FAMILY: payload::PayloadFamily = payload::PayloadFamily::new::<IncomingMe
     &VTABLE,
 );
 unsafe extern "C" {
+    fn js_array_alloc_with_length(length: u32) -> *mut perry_ffi::ArrayHeader;
     fn js_gc_enter_unsafe_zone();
     fn js_gc_exit_unsafe_zone();
     fn js_node_http_request_lean_flags(request: f64) -> f64;
@@ -184,23 +185,22 @@ pub(crate) unsafe fn alloc_parsed_request(
         let roots = TransientRootScope::enter();
         let socket = roots.root_nanbox(socket);
         let class = class.map(|v| roots.root_nanbox(v));
-        let mut raw = roots.root_nanbox(f64::from_bits(
-            JsValue::from_object_ptr(
-                perry_ffi::js_array_alloc((parsed.raw_headers.len() * 2) as u32).cast::<u8>(),
-            )
-            .bits(),
+        let length = u32::try_from(parsed.raw_headers.len().saturating_mul(2)).unwrap_or(u32::MAX);
+        let raw = roots.root_nanbox(f64::from_bits(
+            JsValue::from_object_ptr(js_array_alloc_with_length(length)).bits(),
         ));
-        for (name, v) in &parsed.raw_headers {
-            for text in [name, v] {
-                let s = roots.root_nanbox(string_value(text));
-                let arr = perry_ffi::js_array_push(
-                    (raw.get().to_bits() & PTR_MASK) as *mut perry_ffi::ArrayHeader,
-                    JsValue::from_bits(s.get().to_bits()),
-                );
-                raw = roots.root_nanbox(f64::from_bits(
-                    JsValue::from_object_ptr(arr.cast::<u8>()).bits(),
-                ));
-            }
+        // The hole-filled array is safe to scan while each string is allocated.
+        // Reload it after allocation; the private in-bounds store cannot grow it.
+        for (index, text) in parsed
+            .raw_headers
+            .iter()
+            .flat_map(|(k, v)| [k, v])
+            .enumerate()
+        {
+            let word = JsValue::from_bits(string_value(text).to_bits());
+            let array =
+                JsValue::from_bits(raw.get().to_bits()).as_pointer::<perry_ffi::ArrayHeader>();
+            perry_ffi::js_array_set(array, index as u32, word);
         }
         let (major, minor) = (1.0, f64::from(parsed.version.min(1)));
         let version = roots.root_nanbox(string_value(version_text(parsed.version)));
@@ -340,20 +340,28 @@ fn truthy(v: f64) -> bool {
 /// (`parserOnBody` then `parserOnMessageComplete`): `push(body)` when there
 /// is one, `complete = true`, `push(null)`.
 pub(crate) fn deliver_body(handle: i64) {
-    let roots = TransientRootScope::enter();
-    let owner = roots.root_nanbox(value(handle));
-    // Once per request (`data_emitted` latches the delivery).
-    let latched = latch(handle, DELIVERED);
-    if latched == Some(false) {
+    if (handle as usize) < perry_ffi::RECEIVER_HANDLE_FLOOR {
         return;
     }
-    let body = match latched.map_or_else(|| unsafe { state(handle) }, |_| None) {
-        None if latched.is_some() => Vec::new(),
-        Some(im) if !im.data_emitted => {
+    let roots = TransientRootScope::enter();
+    let owner = roots.root_nanbox(value(handle));
+    let body = match latch(handle, DELIVERED) {
+        Some(false) => return,
+        Some(true) => Vec::new(),
+        None => {
+            // SAFETY: the vtable admits only a live IncomingMessage. End the
+            // borrow before allocating the body buffer or invoking push.
+            let Some(im) =
+                (unsafe { payload::get_attached::<IncomingMessage>(value(handle), &VTABLE) })
+            else {
+                return;
+            };
+            if im.data_emitted {
+                return;
+            }
             im.data_emitted = true;
             std::mem::take(&mut im.body_bytes)
         }
-        _ => return,
     };
     if !body.is_empty() {
         let buf = perry_ffi::alloc_buffer(&body);

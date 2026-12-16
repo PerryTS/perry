@@ -6,7 +6,7 @@ use super::response::ResponseState;
 use super::response_payload::{self as heap, Key};
 use super::turnloop_serve;
 use super::types::{PTR_MASK, TAG_UNDEFINED};
-use perry_ext_net::native_transport::{self, RootedSocket};
+use perry_ext_net::native_transport;
 use perry_ffi::{JsValue, StringHeader, TransientRootScope};
 
 unsafe extern "C" {
@@ -220,10 +220,8 @@ pub(crate) fn write_head(handle: i64, status: f64, arg2: i64, arg3: i64) -> Opti
     let scope = TransientRootScope::enter();
     let owner = scope.root_addr(handle);
     let seq = state_slot(state, Key::Seq).to_number() as u64;
-    let socket = RootedSocket::new(f64::from_bits(state_slot(state, Key::Socket).bits()));
-    let Some(timeout) = turnloop_serve::commit_sized_head(&socket, seq, length) else {
-        return None;
-    };
+    let socket_value = f64::from_bits(state_slot(state, Key::Socket).bits());
+    let (_socket, timeout) = turnloop_serve::commit_sized_head(socket_value, seq, length)?;
     if !date {
         head.extend_from_slice(b"Date: ");
         head.extend_from_slice(httpdate::fmt_http_date(std::time::SystemTime::now()).as_bytes());
@@ -316,8 +314,12 @@ pub(crate) fn end(handle: i64, chunk: f64, callback: i64) -> bool {
         large.as_slice()
     };
     let req = (fields[Field::Req as usize].bits() & PTR_MASK) as i64;
-    let socket = RootedSocket::new(f64::from_bits(state_slot(state, Key::Socket).bits()));
-    if turnloop_serve::committed_length(&socket, seq) != Some(body_len) {
+    let socket_value = f64::from_bits(state_slot(state, Key::Socket).bits());
+    let Some((socket, committed_length)) = turnloop_serve::committed_length(socket_value, seq)
+    else {
+        return false;
+    };
+    if committed_length != body_len {
         return false;
     }
     super::request::mark_connection_written(req);

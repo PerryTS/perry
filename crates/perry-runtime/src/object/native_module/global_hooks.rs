@@ -22,7 +22,9 @@ impl<F: Copy> Slot<F> {
     }
 
     pub(in crate::object) fn get(&self) -> Option<F> {
-        #[cfg(test)]
+        // Standalone extension tests link this crate as a dependency, without
+        // cfg(test) or a generated main to install the native constructors.
+        #[cfg(any(test, feature = "test-layout-descriptors"))]
         if self.0.peek().is_none() {
             install();
         }

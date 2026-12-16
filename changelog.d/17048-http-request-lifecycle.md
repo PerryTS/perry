@@ -1,0 +1,1 @@
+`node:http` servers reuse write callback storage and reduce per-request allocations. Complete, empty requests that the handler leaves unread now emit `end` without forcing the stream into flowing mode.

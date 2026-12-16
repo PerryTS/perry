@@ -1000,6 +1000,23 @@ enum CallbackKind {
     End,
 }
 
+/// Only the last retired entry stays in the queue. Its undefined callback
+/// marks it vacant; registrations only ever publish callable values.
+///
+/// # Safety
+/// The queue is a rooted binding array. Use the result before allocation or JS.
+unsafe fn vacant_callback_entry(queue: *mut ArrayHeader) -> Option<*mut ArrayHeader> {
+    unsafe {
+        if perry_ffi::js_array_length(queue) != 1 {
+            return None;
+        }
+        let entry = perry_ffi::js_array_get(queue, 0).as_pointer::<ArrayHeader>();
+        perry_ffi::js_array_get(entry, 1)
+            .is_undefined()
+            .then_some(entry)
+    }
+}
+
 fn register_callback(owner: f64, callback: f64, kind: CallbackKind) -> u64 {
     if !is_callback(callback) {
         return 0;
@@ -1007,13 +1024,27 @@ fn register_callback(owner: f64, callback: f64, kind: CallbackKind) -> u64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let callback = scope.root_nanbox(callback);
-    let socket = link(owner.get());
+    // A TLS wrapper owns the callback queue but its parent owns the sequence.
+    // SAFETY: The rooted owner's projection ends before any allocation or JS.
+    let window = unsafe {
+        np::project::<p::SocketPayload>(owner.get(), &SOCKET)
+            .ok()
+            .filter(|w| {
+                !(*w.payload).ext.tls_parent && JsValue::from_bits(w.state.to_bits()).is_pointer()
+            })
+    };
+    let socket = window
+        .as_ref()
+        .map_or_else(|| link(owner.get()), |w| w.link);
     let _account = p::AccountSocket(socket);
     // SAFETY: The retained link belongs to this agent; projection checks family/open lifecycle, and
     // field/core access ends before allocation or JS.
     let user = unsafe {
-        let fields =
-            &mut (*p::socket_ptr(socket).unwrap_or_else(super::payload_prototype::throw_miss)).ext;
+        let payload = match &window {
+            Some(w) => w.payload,
+            None => p::socket_ptr(socket).unwrap_or_else(super::payload_prototype::throw_miss),
+        };
+        let fields = &mut (*payload).ext;
         fields.callback_seq = fields.callback_seq.checked_add(1).unwrap_or_else(|| {
             perry_ffi::throw_with_code(
                 "Socket callback sequence exhausted",
@@ -1023,17 +1054,23 @@ fn register_callback(owner: f64, callback: f64, kind: CallbackKind) -> u64 {
         });
         fields.callback_seq
     };
-    let state = scope.root_nanbox(state(owner.get()));
+    let state = scope.root_nanbox(window.map_or_else(|| state(owner.get()), |w| w.state));
     let callbacks = scope.root_nanbox(p::record_get(state.get(), "callbacks"));
     // SAFETY: the new entry and the queue are rooted; each call reloads their addresses, and the
     // callback's word is written into the entry before anything can move it.
     unsafe {
-        let entry = [
-            JsValue::from_number(user as f64),
-            JsValue::UNDEFINED,
-            JsValue::from_bool(matches!(kind, CallbackKind::End)),
-        ]
-        .map(|v| v.bits());
+        let token = JsValue::from_number(user as f64);
+        let end = JsValue::from_bool(matches!(kind, CallbackKind::End));
+        if let Some(entry) = vacant_callback_entry(array_ptr(callbacks.get())) {
+            // In-bounds stores on our dense entry run the array barrier without growing it.
+            perry_ffi::js_array_set(entry, 0, token);
+            if perry_ffi::js_array_get(entry, 2).bits() != end.bits() {
+                perry_ffi::js_array_set(entry, 2, end);
+            }
+            perry_ffi::js_array_set(entry, 1, JsValue::from_bits(callback.get().to_bits()));
+            return user;
+        }
+        let entry = [token, JsValue::UNDEFINED, end].map(|v| v.bits());
         let entry = scope.root_addr(js_array_from_jsvalue(entry.as_ptr(), 3) as i64);
         perry_ffi::js_array_set(
             entry.get() as *mut ArrayHeader,
@@ -1062,12 +1099,20 @@ pub(crate) fn take_callback(owner: f64, user: u64) -> f64 {
     let scope = TransientRootScope::enter();
     let owner = scope.root_nanbox(owner);
     let state = scope.root_nanbox(state(owner.get()));
-    let callbacks = scope.root_nanbox(p::record_get(state.get(), "callbacks"));
+    take_callback_from_state(&scope, state.get(), user)
+}
+
+pub(crate) fn take_callback_from_state(scope: &TransientRootScope, state: f64, user: u64) -> f64 {
+    let callbacks = scope.root_nanbox(p::record_get(state, "callbacks"));
     // SAFETY: This binding-created array is reached through a rooted record; reads/shift are
     // callback-free, with in-bounds queue entries and no retained element pointer.
     unsafe {
         let callbacks_ptr = array_ptr(callbacks.get());
-        if callbacks_ptr.is_null() || perry_ffi::js_array_length(callbacks_ptr) == 0 {
+        if callbacks_ptr.is_null() {
+            return p::undefined();
+        }
+        let count = perry_ffi::js_array_length(callbacks_ptr);
+        if count == 0 {
             return p::undefined();
         }
         let entry = perry_ffi::js_array_get(callbacks_ptr, 0);
@@ -1076,7 +1121,11 @@ pub(crate) fn take_callback(owner: f64, user: u64) -> f64 {
             return p::undefined();
         }
         let callback = perry_ffi::js_array_get(entry_ptr, 1);
-        js_array_shift_f64(callbacks_ptr);
+        if count == 1 {
+            perry_ffi::js_array_set(entry_ptr, 1, JsValue::UNDEFINED);
+        } else {
+            js_array_shift_f64(callbacks_ptr);
+        }
         f64::from_bits(callback.bits())
     }
 }
@@ -1167,9 +1216,11 @@ pub(crate) fn cancel_callbacks(owner: f64, state: f64, error: f64) {
     let state = scope.root_nanbox(state);
     let error = scope.root_nanbox(error);
     let callbacks = scope.root_nanbox(p::record_get(state.get(), "callbacks"));
-    // SAFETY: This binding-created array is reached through a rooted record; reads/shift are
-    // callback-free, with in-bounds queue entries and no retained element pointer.
-    if unsafe { perry_ffi::js_array_length(array_ptr(callbacks.get())) } == 0 {
+    // SAFETY: The queue and its entries are rooted, private dense arrays.
+    if unsafe {
+        let queue = array_ptr(callbacks.get());
+        perry_ffi::js_array_length(queue) == 0 || vacant_callback_entry(queue).is_some()
+    } {
         return;
     }
     // SAFETY: This allocation runs on the owning agent; its array result is rooted or installed

@@ -372,9 +372,15 @@ pub(super) fn buffer_pending_readable_chunk(stream: f64, chunk: f64) {
 }
 
 pub(super) fn pending_readable_chunk_count(stream: f64) -> u32 {
-    let pending = ensure_hidden_array(stream, hidden_readable_pending_key());
-    let arr = raw_ptr_from_value(pending) as *const crate::array::ArrayHeader;
-    crate::array::js_array_length(arr)
+    let pending = get_hidden_value(stream, hidden_readable_pending_key());
+    pending_length(pending.unwrap_or(f64::from_bits(TAG_UNDEFINED)))
+}
+
+fn pending_length(pending: f64) -> u32 {
+    if pending.to_bits() == TAG_UNDEFINED {
+        return 0;
+    }
+    crate::array::js_array_length(raw_ptr_from_value(pending) as *const crate::array::ArrayHeader)
 }
 
 pub(super) fn emit_readable_data(stream: f64, chunk: f64) {
@@ -406,11 +412,27 @@ pub(super) fn emit_readable_data_unchecked(stream: f64, chunk: f64) {
 }
 
 pub(super) fn flush_pending_readable_chunks(stream: f64) {
-    // `data` listeners can collect between chunks (#11828).
+    let [flow, destroyed, ended, pending] = read_slots(
+        stream,
+        [
+            Slot::ReadableFlowing,
+            Slot::Destroyed,
+            Slot::Ended,
+            Slot::ReadablePending,
+        ],
+    );
+    if flow.to_bits() != TAG_TRUE || crate::value::js_is_truthy(destroyed) != 0 {
+        return;
+    }
+    // Both queuing the end and calling listeners can collect (#11828).
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
     let s = &stream;
-    if !readable_is_flowing(s.get_nanbox_f64()) || stream_destroyed(s.get_nanbox_f64()) {
+    // EOF rules out a read hook; an absent private queue has no head to
+    // deliver. The public buffer still gets its ordinary Get at drain time.
+    if pending.to_bits() == TAG_UNDEFINED && ended.to_bits() == TAG_TRUE {
+        schedule_readable_end(s.get_nanbox_f64());
+        super::write_state::readable_maybe_read_more(s.get_nanbox_f64());
         return;
     }
     // node's `flow()`: each `read()` first lets a `_read` hook read ahead
@@ -505,8 +527,10 @@ pub(super) fn schedule_readable_resume(stream: f64) {
         f64::from_bits(TAG_TRUE),
     );
     // node's `resume()`: `process.nextTick(resume_, stream, state)`.
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
     let closure = js_closure_alloc(crate::fn_info!(ns_readable_resume_tick, 0), 1);
-    js_closure_set_capture_ptr(closure, 0, stream.to_bits() as i64);
+    js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
     crate::builtins::js_queue_next_tick(closure as i64);
 }
 
@@ -527,19 +551,27 @@ pub(super) fn pause_readable_stream_after_unpipe(stream: f64) -> f64 {
 }
 
 pub(super) fn resume_readable_stream(stream: f64) -> f64 {
-    if get_hidden_value(stream, hidden_readable_flag_key()).is_some() {
-        set_readable_flowing(stream, f64::from_bits(TAG_TRUE));
-        flush_pending_readable_chunks(stream);
-        schedule_readable_from_drain(stream);
-        if stream_hidden_ended(stream)
-            && pending_readable_chunk_count(stream) == 0
-            && !readable_is_paused(stream)
-        {
-            schedule_readable_end(stream);
-        }
-        schedule_readable_resume(stream);
+    if get_hidden_value(stream, hidden_readable_flag_key()).is_none() {
+        return stream;
     }
-    stream
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let s = || stream.get_nanbox_f64();
+    set_hidden_value(s(), Slot::ReadableFlowing, f64::from_bits(TAG_TRUE));
+    flush_pending_readable_chunks(s());
+    schedule_readable_from_drain(s());
+    let [ended, pending, flow] = read_slots(
+        s(),
+        [Slot::Ended, Slot::ReadablePending, Slot::ReadableFlowing],
+    );
+    if crate::value::js_is_truthy(ended) != 0
+        && pending_length(pending) == 0
+        && flow.to_bits() != TAG_FALSE
+    {
+        schedule_readable_end(s());
+    }
+    schedule_readable_resume(s());
+    s()
 }
 
 pub(super) fn resume_readable_stream_from_pipe(stream: f64) -> f64 {
@@ -717,24 +749,32 @@ pub(super) fn unpipe_destination(stream: f64, dest: f64) -> bool {
 }
 
 pub(super) fn schedule_readable_from_drain(stream: f64) {
-    if readable_hidden_chunks(stream).is_none()
-        || has_truthy_hidden(stream, hidden_drain_scheduled_key())
-        || has_truthy_hidden(
-            stream,
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    if readable_hidden_chunks(stream.get_nanbox_f64()).is_none() {
+        return;
+    }
+    let [scheduled, waiting, flow, destroyed] = read_slots(
+        stream.get_nanbox_f64(),
+        [
+            hidden_drain_scheduled_key(),
             super::readable_from_promises::hidden_readable_from_promise_pending_key(),
-        )
-        || readable_is_paused(stream)
-        || stream_destroyed(stream)
+            Slot::ReadableFlowing,
+            Slot::Destroyed,
+        ],
+    );
+    if crate::value::js_is_truthy(scheduled) != 0
+        || crate::value::js_is_truthy(waiting) != 0
+        || flow.to_bits() == TAG_FALSE
+        || crate::value::js_is_truthy(destroyed) != 0
     {
         return;
     }
     set_hidden_value(
-        stream,
+        stream.get_nanbox_f64(),
         hidden_drain_scheduled_key(),
         f64::from_bits(TAG_TRUE),
     );
-    let scope = crate::gc::RuntimeHandleScope::new();
-    let stream = scope.root_nanbox_f64(stream);
     let closure = js_closure_alloc(crate::fn_info!(ns_readable_from_drain, 0), 1);
     js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_f64().to_bits() as i64);
     crate::builtins::js_queue_microtask(closure as i64);
@@ -776,18 +816,63 @@ pub(super) fn cancel_readable_event(stream: f64) {
 }
 
 pub(super) fn schedule_readable_end(stream: f64) {
-    if has_truthy_hidden(stream, hidden_end_emitted_key())
-        || has_truthy_hidden(stream, hidden_end_scheduled_key())
-    {
+    schedule_readable_end_with(stream, false);
+}
+
+/// HTTP IncomingMessage's empty `read(0)` path uses Node's next-tick end job.
+pub(super) fn schedule_readable_end_next_tick(stream: f64) {
+    schedule_readable_end_with(stream, true);
+}
+
+fn schedule_readable_end_with(stream: f64, next_tick: bool) {
+    let [emitted, scheduled] = read_slots(
+        stream,
+        [hidden_end_emitted_key(), hidden_end_scheduled_key()],
+    );
+    if crate::value::js_is_truthy(emitted) != 0 || crate::value::js_is_truthy(scheduled) != 0 {
         return;
     }
     set_hidden_value(stream, hidden_end_scheduled_key(), f64::from_bits(TAG_TRUE));
-    let closure = js_closure_alloc(crate::fn_info!(ns_readable_end_microtask, 0), 1);
-    js_closure_set_capture_ptr(closure, 0, stream.to_bits() as i64);
-    crate::builtins::js_queue_microtask(closure as i64);
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream = scope.root_nanbox_f64(stream);
+    let info = if next_tick {
+        crate::fn_info!(http_read_zero_end, 0)
+    } else {
+        crate::fn_info!(ns_readable_end_microtask, 0)
+    };
+    let closure = js_closure_alloc(info, 1);
+    js_closure_set_capture_ptr(closure, 0, stream.get_nanbox_u64() as i64);
+    if next_tick {
+        crate::builtins::js_queue_next_tick(closure as i64);
+    } else {
+        crate::builtins::js_queue_microtask(closure as i64);
+    }
+}
+
+extern "C" fn http_read_zero_end(
+    closure: *const ClosureHeader,
+    _this: crate::closure::JsThis,
+) -> f64 {
+    let scope = crate::gc::RuntimeHandleScope::new();
+    let stream =
+        scope.root_nanbox_f64(f64::from_bits(js_closure_get_capture_ptr(closure, 0) as u64));
+    let s = || stream.get_nanbox_f64();
+    set_hidden_value(s(), hidden_end_scheduled_key(), f64::from_bits(TAG_FALSE));
+    // A finish listener can unshift data or destroy the request before the tick.
+    if get_hidden_value(s(), hidden_buffered_key()).unwrap_or(0.0) == 0.0
+        && pending_readable_chunk_count(s()) == 0
+        && !stream_destroyed(s())
+    {
+        emit_readable_end(s(), true);
+    }
+    f64::from_bits(TAG_UNDEFINED)
 }
 
 pub(super) fn emit_readable_end_once(stream: f64) {
+    emit_readable_end(stream, false);
+}
+
+fn emit_readable_end(stream: f64, explicit_zero_read: bool) {
     // `end` listeners can collect before the pipes are ended (#11828).
     let scope = crate::gc::RuntimeHandleScope::new();
     let stream = scope.root_nanbox_f64(stream);
@@ -802,7 +887,8 @@ pub(super) fn emit_readable_end_once(stream: f64) {
             {
                 return;
             }
-        } else if readable_is_paused(s.get_nanbox_f64())
+        } else if !explicit_zero_read
+            && readable_is_paused(s.get_nanbox_f64())
             && !has_truthy_hidden(s.get_nanbox_f64(), hidden_disturbed_key())
         {
             return;
