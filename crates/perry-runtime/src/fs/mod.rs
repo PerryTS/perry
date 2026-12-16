@@ -1861,13 +1861,14 @@ pub(crate) fn mkdtemp_bytes_result(prefix_value: f64) -> Result<Vec<u8>, crate::
         // reported against the attempted candidate path.
         let pid = crate::os::current_process_id() as u64;
         let mut last_collision_path = None;
-        for attempt in 0..64u64 {
+        for _ in 0..64 {
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
             let ts = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
+                .map(|d| d.as_nanos() as u64)
                 .unwrap_or(0);
-            let candidate = format!("{}{:x}{:x}{:x}{:x}", prefix_str, ts, pid, n, attempt);
+            let seed = ts ^ pid.rotate_left(32) ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let candidate = format!("{}{}", prefix_str, mkdtemp_suffix(seed));
             match fs::create_dir(&candidate) {
                 Ok(_) => return Ok(candidate.into_bytes()),
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -1881,6 +1882,24 @@ pub(crate) fn mkdtemp_bytes_result(prefix_value: f64) -> Result<Vec<u8>, crate::
         let err = std::io::Error::new(std::io::ErrorKind::AlreadyExists, "file already exists");
         Err(fs_error(&err, "mkdtemp", &candidate))
     }
+}
+
+/// Six characters from `[A-Za-z0-9]`, as libuv's `mkdtemp` appends: a longer
+/// suffix lengthens every path built under the directory, and a Unix socket
+/// path past `sun_path` (104 bytes on macOS) cannot listen.
+fn mkdtemp_suffix(seed: u64) -> String {
+    const CHARS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (0..6)
+        .map(|_| {
+            let c = CHARS[(z % 62) as usize] as char;
+            z /= 62;
+            c
+        })
+        .collect()
 }
 
 mod mkdtemp_disposable;
