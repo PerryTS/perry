@@ -57,6 +57,13 @@ pub struct Signature {
     pub ret: Rep,
     /// The class id of the one class `this` holds (E2).
     pub this_class: Option<u32>,
+    /// Check mode (VFZERO1): per parameter, its I32 binding is tolerated
+    /// (`BindingFacts::zero_tol`: it may hold a `-0` no use observes), so
+    /// the slot witness admits `-0` there; empty in a normal build.
+    pub zero_tol: Vec<bool>,
+    /// Check mode: the I32 result is tolerated (the body's or an
+    /// instance's result node).
+    pub ret_zero_tol: bool,
 }
 
 impl Signature {
@@ -186,6 +193,7 @@ pub(crate) fn collect(
         }
         let mut params = Vec::with_capacity(hir.params.len());
         let mut ranges = Vec::with_capacity(hir.params.len());
+        let mut zero_tol = Vec::new();
         // E1: a literal default is applied outside the body only when no
         // earlier parameter has a non-literal default.
         let mut earlier_nonliteral = false;
@@ -212,6 +220,9 @@ pub(crate) fn collect(
                 (Rep::I32, Some(b)) => b.int_range,
                 _ => None,
             });
+            if m.zs_record {
+                zero_tol.push(matches!((rep, &local), (Rep::I32, Some(b)) if b.zero_tol));
+            }
             params.push(rep);
         }
         // VR-3b: a Record slot exists only with record
@@ -235,11 +246,24 @@ pub(crate) fn collect(
             ret = Rep::Boxed;
         }
         let this_class = one_class(g, &this_nodes);
+        let ret_zero_tol = m.zs_record
+            && matches!(ret, Rep::I32)
+            && std::iter::once(f.ret)
+                .chain(
+                    m.sum
+                        .insts
+                        .iter()
+                        .filter(|it| it.f as usize == fx)
+                        .map(|it| it.ret),
+                )
+                .any(|n| n != crate::model::NO_NODE && m.nodes[n as usize].zs_tol());
         let sig = Signature {
             params,
             ranges,
             ret,
             this_class,
+            zero_tol,
+            ret_zero_tol,
         };
         if !sig.is_boxed() {
             defaults.insert((f.module, f.func_id), literal_defaults(hir));
