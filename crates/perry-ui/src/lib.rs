@@ -1,5 +1,6 @@
 pub mod binding;
 pub mod canvas_font;
+pub mod capture;
 mod exports;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub mod frame;
