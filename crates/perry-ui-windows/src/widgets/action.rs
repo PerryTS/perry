@@ -43,3 +43,30 @@ pub(super) fn quietly(change: impl FnOnce()) {
     change();
     QUIET.set(before);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quiet_changes_nest_and_end() {
+        set(1, 1.0);
+        assert!(get(1).is_some());
+        quietly(|| {
+            quietly(|| assert!(get(1).is_none()));
+            assert!(get(1).is_none());
+        });
+        assert!(get(1).is_some());
+        assert!(get(2).is_none());
+    }
+
+    #[test]
+    fn an_action_can_be_set_while_another_is_called() {
+        set(1, 1.0);
+        let called = get(1).unwrap();
+        set(1, 2.0);
+        set(3, 3.0);
+        drop(called);
+        assert!(get(1).is_some() && get(3).is_some());
+    }
+}
