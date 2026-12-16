@@ -368,6 +368,7 @@ mod proto_value;
 mod protocol_calls;
 mod protocol_keys;
 mod protocol_touch_births;
+mod proxy_array_traps;
 mod proxy_get_key_instance;
 mod proxy_late_site;
 mod proxy_new_value;
