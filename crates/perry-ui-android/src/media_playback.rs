@@ -21,6 +21,7 @@
 use crate::jni_bridge::GlobalRef;
 use jni::objects::JObject;
 use jni::JValue;
+use perry_ui::media::{MediaState, Player, Players};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -34,58 +35,18 @@ use crate::jni_bridge;
 /// MPNowPlayingInfoCenter semantics: most recent `setNowPlaying` wins.
 static MEDIA_SESSION: OnceLock<Mutex<Option<GlobalRef>>> = OnceLock::new();
 
-unsafe extern "C" {
-    fn js_nanbox_get_pointer(value: f64) -> i64;
-    fn js_closure_call1(closure: *const u8, this: perry_ffi::JsThis, arg: f64) -> f64;
-    fn js_closure_call2(closure: *const u8, this: perry_ffi::JsThis, a: f64, b: f64) -> f64;
-    fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
-    fn js_string_new_sso(data: *const u8, len: u32) -> f64;
-    fn js_run_stdlib_pump();
-    fn js_promise_run_microtasks() -> i32;
-}
-
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-enum MediaState {
-    Idle,
-    Loading,
-    Ready,
-    Playing,
-    Paused,
-    Ended,
-    Error,
-}
-
-impl MediaState {
-    fn as_str(self) -> &'static str {
-        match self {
-            MediaState::Idle => "idle",
-            MediaState::Loading => "loading",
-            MediaState::Ready => "ready",
-            MediaState::Playing => "playing",
-            MediaState::Paused => "paused",
-            MediaState::Ended => "ended",
-            MediaState::Error => "error",
-        }
-    }
-}
-
-struct PlayerEntry {
+struct NativePlayer {
     /// Java MediaPlayer object — `Arc<Mutex<>>` because the prepare worker
     /// thread reads it after the main thread stored it.
     player: Arc<Mutex<Option<GlobalRef>>>,
-    state: MediaState,
     /// Set by the prepare worker thread once `prepare()` returns.
     prepared: Arc<AtomicBool>,
     /// Set by an attempted control call that threw a JNI exception.
     error: Arc<AtomicBool>,
-    has_started: bool,
-    duration_seconds: f64,
-    on_state_change: Option<f64>,
-    on_time_update: Option<f64>,
 }
 
 thread_local! {
-    static PLAYERS: RefCell<Vec<Option<PlayerEntry>>> = const { RefCell::new(Vec::new()) };
+    static PLAYERS: Players<NativePlayer> = const { Players::new() };
     /// Tick counter for throttling the polling — `nativePumpTick` fires
     /// every 8ms from the UI thread; we only need ~10 Hz state/time
     /// updates so we run the actual poll every 12 ticks (~96 ms).
@@ -93,16 +54,7 @@ thread_local! {
 }
 
 pub(crate) fn scan_android_media_playback_gc_roots(visitor: &mut perry_ffi::GcRootVisitor<'_>) {
-    PLAYERS.with(|players| {
-        for player in players.borrow_mut().iter_mut().flatten() {
-            if let Some(callback) = player.on_state_change.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-            if let Some(callback) = player.on_time_update.as_mut() {
-                visitor.visit_nanbox_f64_slot(callback);
-            }
-        }
-    });
+    PLAYERS.with(|p| p.scan_gc_roots(visitor));
 }
 
 // ---------------------------------------------------------------------------
@@ -231,28 +183,13 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
         }
     });
 
-    let entry = PlayerEntry {
+    let native = NativePlayer {
         player: player_arc,
-        state: MediaState::Loading,
         prepared,
         error,
-        has_started: false,
-        duration_seconds: 0.0,
-        on_state_change: None,
-        on_time_update: None,
     };
 
-    let handle = PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        for (i, slot) in players.iter_mut().enumerate() {
-            if slot.is_none() {
-                *slot = Some(entry);
-                return (i + 1) as i64;
-            }
-        }
-        players.push(Some(entry));
-        players.len() as i64
-    });
+    let handle = PLAYERS.with(|p| p.insert(native));
 
     // No standalone poll thread — Java callbacks need the JVM main UI
     // thread for JNI access, and PLAYERS is `thread_local` to that thread.
@@ -262,19 +199,21 @@ pub fn create_player(url_ptr: *const u8) -> i64 {
 }
 
 pub fn play(handle: f64) {
-    with_entry_mut(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("start"),
-                    jni::jni_sig!("()V"),
-                    &[],
-                );
-                let _ = env.exception_clear();
-            });
-            entry.has_started = true;
-        }
+    PLAYERS.with(|p| {
+        p.with_mut(handle, |entry| {
+            if let Some(global) = lock_player(&entry.native.player) {
+                with_env(|env| {
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("start"),
+                        jni::jni_sig!("()V"),
+                        &[],
+                    );
+                    let _ = env.exception_clear();
+                });
+                entry.has_started = true;
+            }
+        })
     });
     if MEDIA_SESSION.get().is_some() {
         push_playback_state(MediaState::Playing, get_current_time(handle));
@@ -282,18 +221,20 @@ pub fn play(handle: f64) {
 }
 
 pub fn pause(handle: f64) {
-    with_entry_mut(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("pause"),
-                    jni::jni_sig!("()V"),
-                    &[],
-                );
-                let _ = env.exception_clear();
-            });
-        }
+    PLAYERS.with(|p| {
+        p.with_mut(handle, |entry| {
+            if let Some(global) = lock_player(&entry.native.player) {
+                with_env(|env| {
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("pause"),
+                        jni::jni_sig!("()V"),
+                        &[],
+                    );
+                    let _ = env.exception_clear();
+                });
+            }
+        })
     });
     if MEDIA_SESSION.get().is_some() {
         push_playback_state(MediaState::Paused, get_current_time(handle));
@@ -301,25 +242,27 @@ pub fn pause(handle: f64) {
 }
 
 pub fn stop(handle: f64) {
-    with_entry_mut(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("pause"),
-                    jni::jni_sig!("()V"),
-                    &[],
-                );
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("seekTo"),
-                    jni::jni_sig!("(I)V"),
-                    &[JValue::Int(0)],
-                );
-                let _ = env.exception_clear();
-            });
-            entry.has_started = false;
-        }
+    PLAYERS.with(|p| {
+        p.with_mut(handle, |entry| {
+            if let Some(global) = lock_player(&entry.native.player) {
+                with_env(|env| {
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("pause"),
+                        jni::jni_sig!("()V"),
+                        &[],
+                    );
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("seekTo"),
+                        jni::jni_sig!("(I)V"),
+                        &[JValue::Int(0)],
+                    );
+                    let _ = env.exception_clear();
+                });
+                entry.has_started = false;
+            }
+        })
     });
     if MEDIA_SESSION.get().is_some() {
         push_playback_state(MediaState::Idle, 0.0);
@@ -327,40 +270,46 @@ pub fn stop(handle: f64) {
 }
 
 pub fn seek(handle: f64, seconds: f64) {
-    with_entry_mut(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            let ms = (seconds * 1000.0).max(0.0) as i32;
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("seekTo"),
-                    jni::jni_sig!("(I)V"),
-                    &[JValue::Int(ms)],
-                );
-                let _ = env.exception_clear();
-            });
-        }
+    PLAYERS.with(|p| {
+        p.with_mut(handle, |entry| {
+            if let Some(global) = lock_player(&entry.native.player) {
+                let ms = (seconds * 1000.0).max(0.0) as i32;
+                with_env(|env| {
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("seekTo"),
+                        jni::jni_sig!("(I)V"),
+                        &[JValue::Int(ms)],
+                    );
+                    let _ = env.exception_clear();
+                });
+            }
+        })
     });
     if MEDIA_SESSION.get().is_some() {
-        let state = with_entry(handle, |e| e.state).unwrap_or(MediaState::Idle);
+        let state = PLAYERS
+            .with(|p| p.with(handle, |e| e.state))
+            .unwrap_or(MediaState::Idle);
         push_playback_state(state, seconds);
     }
 }
 
 pub fn set_volume(handle: f64, volume: f64) {
-    with_entry_mut(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            let v = volume.clamp(0.0, 1.0) as f32;
-            with_env(|env| {
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("setVolume"),
-                    jni::jni_sig!("(FF)V"),
-                    &[JValue::Float(v), JValue::Float(v)],
-                );
-                let _ = env.exception_clear();
-            });
-        }
+    PLAYERS.with(|p| {
+        p.with_mut(handle, |entry| {
+            if let Some(global) = lock_player(&entry.native.player) {
+                let v = volume.clamp(0.0, 1.0) as f32;
+                with_env(|env| {
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("setVolume"),
+                        jni::jni_sig!("(FF)V"),
+                        &[JValue::Float(v), JValue::Float(v)],
+                    );
+                    let _ = env.exception_clear();
+                });
+            }
+        })
     });
 }
 
@@ -368,97 +317,74 @@ pub fn set_rate(handle: f64, rate: f64) {
     // MediaPlayer.setPlaybackParams requires API 23+. Errors are
     // swallowed — best-effort because some codecs don't support
     // arbitrary rate changes.
-    with_entry_mut(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            with_env(|env| {
-                let pp_cls = match env.find_class(jni::jni_str!("android/media/PlaybackParams")) {
-                    Ok(c) => c,
-                    Err(_) => {
+    PLAYERS.with(|p| {
+        p.with_mut(handle, |entry| {
+            if let Some(global) = lock_player(&entry.native.player) {
+                with_env(|env| {
+                    let pp_cls = match env.find_class(jni::jni_str!("android/media/PlaybackParams"))
+                    {
+                        Ok(c) => c,
+                        Err(_) => {
+                            let _ = env.exception_clear();
+                            return;
+                        }
+                    };
+                    let pp = match env.new_object(pp_cls, jni::jni_sig!("()V"), &[]) {
+                        Ok(o) => o,
+                        Err(_) => {
+                            let _ = env.exception_clear();
+                            return;
+                        }
+                    };
+                    if env
+                        .call_method(
+                            &pp,
+                            jni::jni_str!("setSpeed"),
+                            jni::jni_sig!("(F)Landroid/media/PlaybackParams;"),
+                            &[JValue::Float(rate as f32)],
+                        )
+                        .is_err()
+                    {
                         let _ = env.exception_clear();
                         return;
                     }
-                };
-                let pp = match env.new_object(pp_cls, jni::jni_sig!("()V"), &[]) {
-                    Ok(o) => o,
-                    Err(_) => {
-                        let _ = env.exception_clear();
-                        return;
-                    }
-                };
-                if env
-                    .call_method(
-                        &pp,
-                        jni::jni_str!("setSpeed"),
-                        jni::jni_sig!("(F)Landroid/media/PlaybackParams;"),
-                        &[JValue::Float(rate as f32)],
-                    )
-                    .is_err()
-                {
+                    let _ = env.call_method(
+                        global.as_obj(),
+                        jni::jni_str!("setPlaybackParams"),
+                        jni::jni_sig!("(Landroid/media/PlaybackParams;)V"),
+                        &[JValue::Object(&pp)],
+                    );
                     let _ = env.exception_clear();
-                    return;
-                }
-                let _ = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("setPlaybackParams"),
-                    jni::jni_sig!("(Landroid/media/PlaybackParams;)V"),
-                    &[JValue::Object(&pp)],
-                );
-                let _ = env.exception_clear();
-            });
-        }
+                });
+            }
+        })
     });
 }
 
 pub fn get_current_time(handle: f64) -> f64 {
-    with_entry(handle, |entry| {
-        if let Some(global) = lock_player(&entry.player) {
-            let mut out = 0.0;
-            with_env(|env| {
-                if let Ok(v) = env.call_method(
-                    global.as_obj(),
-                    jni::jni_str!("getCurrentPosition"),
-                    jni::jni_sig!("()I"),
-                    &[],
-                ) {
-                    out = v.i().unwrap_or(0) as f64 / 1000.0;
-                }
-                let _ = env.exception_clear();
-            });
-            out
-        } else {
-            0.0
-        }
-    })
-    .unwrap_or(0.0)
+    PLAYERS
+        .with(|p| p.with(handle, |entry| current_time_seconds(&entry.native)))
+        .unwrap_or(0.0)
 }
 
 pub fn get_duration(handle: f64) -> f64 {
-    with_entry(handle, |entry| entry.duration_seconds.max(0.0)).unwrap_or(0.0)
+    PLAYERS.with(|p| p.duration(handle))
 }
 
 pub fn get_state(handle: f64) -> i64 {
-    let state = with_entry(handle, |entry| entry.state).unwrap_or(MediaState::Idle);
-    let s = state.as_str();
-    unsafe { js_string_from_bytes(s.as_ptr(), s.len() as i32) }
+    PLAYERS.with(|p| p.state_string(handle))
 }
 
 pub fn is_playing(handle: f64) -> f64 {
-    if matches!(
-        with_entry(handle, |entry| entry.state).unwrap_or(MediaState::Idle),
-        MediaState::Playing
-    ) {
-        1.0
-    } else {
-        0.0
-    }
+    PLAYERS.with(|p| p.is_playing(handle))
 }
 
 pub fn on_state_change(handle: f64, closure: f64) {
-    with_entry_mut(handle, |entry| entry.on_state_change = Some(closure));
+    PLAYERS.with(|p| p.on_state_change(handle, closure));
 }
 
 pub fn on_time_update(handle: f64, closure: f64) {
-    with_entry_mut(handle, |entry| entry.on_time_update = Some(closure));
+    PLAYERS.with(|p| p.on_time_update(handle, closure));
 }
 
 pub fn set_now_playing(
@@ -588,15 +514,7 @@ pub fn set_now_playing(
 }
 
 pub fn destroy(handle: f64) {
-    let idx = match handle_to_index(handle) {
-        Some(i) => i,
-        None => return,
-    };
-    let entry = PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        players.get_mut(idx).and_then(|s| s.take())
-    });
-    if let Some(entry) = entry {
+    if let Some(entry) = PLAYERS.with(|p| p.remove(handle)) {
         if let Some(global) = lock_player(&entry.player) {
             with_env(|env| {
                 let _ = env.call_method(
@@ -614,36 +532,6 @@ pub fn destroy(handle: f64) {
 // ---------------------------------------------------------------------------
 // Internals
 // ---------------------------------------------------------------------------
-
-fn handle_to_index(handle: f64) -> Option<usize> {
-    let h = handle as i64;
-    if h <= 0 {
-        None
-    } else {
-        Some((h - 1) as usize)
-    }
-}
-
-fn with_entry<R, F: FnOnce(&PlayerEntry) -> R>(handle: f64, f: F) -> Option<R> {
-    let idx = handle_to_index(handle)?;
-    PLAYERS.with(|p| {
-        let players = p.borrow();
-        players.get(idx).and_then(|s| s.as_ref()).map(f)
-    })
-}
-
-fn with_entry_mut<F: FnOnce(&mut PlayerEntry)>(handle: f64, f: F) {
-    let idx = match handle_to_index(handle) {
-        Some(i) => i,
-        None => return,
-    };
-    PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        if let Some(Some(entry)) = players.get_mut(idx) {
-            f(entry);
-        }
-    });
-}
 
 fn lock_player(p: &Arc<Mutex<Option<GlobalRef>>>) -> Option<GlobalRef> {
     p.lock().ok()?.clone()
@@ -677,21 +565,10 @@ pub fn pump_tick() {
 
 fn poll_tick() {
     PLAYERS.with(|p| {
-        let mut players = p.borrow_mut();
-        for slot in players.iter_mut() {
-            let entry = match slot {
-                Some(e) => e,
-                None => continue,
-            };
-
-            let new_state = derive_state(entry);
-            let state_changed = new_state != entry.state;
-            entry.state = new_state;
-
-            // Refresh duration once prepared — getDuration returns ms,
-            // -1 if unknown (live stream).
-            if entry.prepared.load(Ordering::Relaxed) && entry.duration_seconds == 0.0 {
-                if let Some(global) = lock_player(&entry.player) {
+        p.poll(|_, entry| {
+            // Milliseconds, or -1 for a live stream.
+            if entry.native.prepared.load(Ordering::Relaxed) && entry.duration_seconds == 0.0 {
+                if let Some(global) = lock_player(&entry.native.player) {
                     jni_bridge::with_env(|env| {
                         if let Ok(v) = env.call_method(
                             global.as_obj(),
@@ -708,38 +585,18 @@ fn poll_tick() {
                     })
                 }
             }
-
-            let on_state = if state_changed {
-                entry.on_state_change
-            } else {
-                None
-            };
-            let on_time = if matches!(new_state, MediaState::Playing | MediaState::Loading) {
-                entry.on_time_update
-            } else {
-                None
-            };
-            let cur = current_time_seconds(entry);
-            let dur = entry.duration_seconds;
-
-            if let Some(cb) = on_state {
-                fire_state_callback(cb, new_state);
+            let state = derive_state(entry);
+            let current = current_time_seconds(&entry.native);
+            if state != entry.state && MEDIA_SESSION.get().is_some() {
+                push_playback_state(state, current);
             }
-            if let Some(cb) = on_time {
-                fire_time_callback(cb, cur, dur);
-            }
-            // Keep the system UI in sync — only push when state flipped
-            // to avoid hammering the session every 96ms with the same
-            // state. Position is taken from the current poll.
-            if state_changed && MEDIA_SESSION.get().is_some() {
-                push_playback_state(new_state, cur);
-            }
-        }
+            (state, current)
+        });
     });
 }
 
-fn current_time_seconds(entry: &PlayerEntry) -> f64 {
-    if let Some(global) = lock_player(&entry.player) {
+fn current_time_seconds(native: &NativePlayer) -> f64 {
+    if let Some(global) = lock_player(&native.player) {
         return jni_bridge::with_env(|env| {
             if let Ok(v) = env.call_method(
                 global.as_obj(),
@@ -757,24 +614,20 @@ fn current_time_seconds(entry: &PlayerEntry) -> f64 {
     0.0
 }
 
-fn derive_state(entry: &PlayerEntry) -> MediaState {
-    if entry.error.load(Ordering::Relaxed) {
+fn derive_state(entry: &Player<NativePlayer>) -> MediaState {
+    if entry.native.error.load(Ordering::Relaxed) {
         return MediaState::Error;
     }
-    if !entry.prepared.load(Ordering::Relaxed) {
+    if !entry.native.prepared.load(Ordering::Relaxed) {
         return MediaState::Loading;
     }
-    // Belt-and-braces ended detection (issue #351 acroyear comment).
-    if entry.has_started && entry.duration_seconds > 0.25 {
-        let cur = current_time_seconds(entry);
-        if cur >= entry.duration_seconds - 0.25 {
-            return MediaState::Ended;
-        }
+    if entry.at_end(current_time_seconds(&entry.native)) {
+        return MediaState::Ended;
     }
     if !entry.has_started {
         return MediaState::Ready;
     }
-    if let Some(global) = lock_player(&entry.player) {
+    if let Some(global) = lock_player(&entry.native.player) {
         return jni_bridge::with_env(|env| {
             if let Ok(v) = env.call_method(
                 global.as_obj(),
@@ -794,35 +647,6 @@ fn derive_state(entry: &PlayerEntry) -> MediaState {
         });
     }
     MediaState::Paused
-}
-
-fn fire_state_callback(closure_f64: f64, state: MediaState) {
-    unsafe {
-        js_run_stdlib_pump();
-        let _ = js_promise_run_microtasks();
-        let s = state.as_str();
-        let str_f64 = js_string_new_sso(s.as_ptr(), s.len() as u32);
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        let _ = js_closure_call1(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            str_f64,
-        );
-    }
-}
-
-fn fire_time_callback(closure_f64: f64, current: f64, duration: f64) {
-    unsafe {
-        js_run_stdlib_pump();
-        let _ = js_promise_run_microtasks();
-        let closure_ptr = js_nanbox_get_pointer(closure_f64);
-        let _ = js_closure_call2(
-            closure_ptr as *const u8,
-            perry_ffi::JsThis::UNDEFINED,
-            current,
-            duration,
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1083,22 +907,6 @@ fn push_playback_state(state: MediaState, position_seconds: f64) {
     });
 }
 
-/// Find the first live player handle. Mirrors the macOS
-/// MPRemoteCommandCenter convention: media-button events from the
-/// system route to whichever player is current. Multi-player apps that
-/// need an explicit active player should manage their own state.
-fn first_active_player_handle() -> Option<f64> {
-    PLAYERS.with(|p| {
-        let players = p.borrow();
-        for (i, slot) in players.iter().enumerate() {
-            if slot.is_some() {
-                return Some((i + 1) as f64);
-            }
-        }
-        None
-    })
-}
-
 // ---------------------------------------------------------------------------
 // JNI exports invoked from PerryMediaSessionCallback.java when the user
 // taps headphone / Bluetooth / Wear OS / lock-screen transport controls.
@@ -1110,7 +918,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     _env: jni::EnvUnowned,
     _class: JObject,
 ) {
-    if let Some(h) = first_active_player_handle() {
+    if let Some(h) = PLAYERS.with(|p| p.first_handle()) {
         play(h);
     }
 }
@@ -1120,7 +928,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     _env: jni::EnvUnowned,
     _class: JObject,
 ) {
-    if let Some(h) = first_active_player_handle() {
+    if let Some(h) = PLAYERS.with(|p| p.first_handle()) {
         pause(h);
     }
 }
@@ -1130,7 +938,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     _env: jni::EnvUnowned,
     _class: JObject,
 ) {
-    if let Some(h) = first_active_player_handle() {
+    if let Some(h) = PLAYERS.with(|p| p.first_handle()) {
         stop(h);
     }
 }
@@ -1141,7 +949,7 @@ pub extern "C" fn Java_com_perry_app_PerryMediaSessionCallback_nativeMediaSessio
     _class: JObject,
     position_ms: jni::sys::jlong,
 ) {
-    if let Some(h) = first_active_player_handle() {
+    if let Some(h) = PLAYERS.with(|p| p.first_handle()) {
         seek(h, (position_ms as f64) / 1000.0);
     }
 }

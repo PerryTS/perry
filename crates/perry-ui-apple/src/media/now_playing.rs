@@ -6,7 +6,7 @@
 
 #[cfg(target_os = "ios")]
 use super::player;
-use super::player::MediaState;
+use perry_ui::media::MediaState;
 use std::ffi::CStr;
 use std::sync::OnceLock;
 
