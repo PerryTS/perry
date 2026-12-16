@@ -186,3 +186,36 @@ fn parse_args_sabotage_unrooted_default_is_caught() {
         "an unrooted default was not caught: the test cannot see a missed root"
     );
 }
+
+/// The result is born on its declared layout; `tokens` is a hole unless asked for.
+unsafe fn result_shape(tokens: bool) {
+    let _trigger_guard = GcTriggerThresholdTestGuard::suppress_automatic_triggers();
+    let scope = RuntimeHandleScope::new();
+    let args = scope.root_raw_mut_ptr(crate::array::js_array_alloc(0));
+    let config = new_object(&scope);
+    set(&scope, &config, "args", f64::from_bits(ptr_bits(args.get_raw_const_ptr::<u8>() as usize)));
+    if tokens {
+        set(&scope, &config, "tokens", f64::from_bits(crate::value::TAG_TRUE));
+    }
+    let result = scope.root_nanbox_f64(crate::util_parse_args::js_util_parse_args(config.get_nanbox_f64()));
+    crate::gc::js_gc_collect();
+    let obj = addr_of(result.get_nanbox_f64()) as *mut crate::object::ObjectHeader;
+    assert_eq!(
+        (*obj).parent_class_id,
+        (*crate::object::runtime_layouts::PARSE_ARGS_RESULT::desc()).layout_id
+    );
+    let keys = crate::object::js_object_keys(obj);
+    assert_eq!((*keys).length, if tokens { 3 } else { 2 });
+    let key = crate::string::js_string_from_bytes(b"tokens".as_ptr(), 6);
+    assert_eq!(crate::object::own_key_present(obj, key), tokens);
+}
+
+#[test]
+fn parse_args_result_is_born_on_its_layout_without_tokens() {
+    unsafe { result_shape(false) }
+}
+
+#[test]
+fn parse_args_result_is_born_on_its_layout_with_tokens() {
+    unsafe { result_shape(true) }
+}
