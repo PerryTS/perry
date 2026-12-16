@@ -17,7 +17,6 @@ pub mod image_gallery;
 pub mod lazyvstack;
 pub mod map_view;
 pub mod material_symbols;
-pub mod navstack;
 pub mod picker;
 pub mod progressview;
 pub mod qrcode;

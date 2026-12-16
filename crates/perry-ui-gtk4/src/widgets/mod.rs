@@ -16,7 +16,6 @@ pub mod image_gallery;
 pub(crate) mod input;
 pub mod lazyvstack;
 pub mod map_view;
-pub mod navstack;
 pub mod picker;
 pub mod progressview;
 pub mod rich_text;

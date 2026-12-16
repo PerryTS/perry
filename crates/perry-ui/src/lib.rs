@@ -19,6 +19,7 @@ pub mod link;
 pub mod locale;
 pub mod media;
 pub mod menu;
+pub mod navigation;
 pub mod pointer;
 pub mod reactive;
 pub mod screenshot;

@@ -20,7 +20,6 @@ pub mod image;
 pub mod image_gallery;
 pub mod lazyvstack;
 pub mod map_view;
-pub mod navstack;
 pub mod pdf_view;
 pub mod picker;
 pub mod progressview;
@@ -77,7 +76,6 @@ pub enum WidgetKind {
     ZStack,
     Picker,
     Canvas,
-    NavStack,
     LazyVStack,
     Image,
     Calendar,
@@ -708,6 +706,8 @@ pub fn set_hidden(handle: i64, hidden: bool) {
             }
         }
     });
+    // A widget that shows again needs its size.
+    crate::app::request_layout();
 }
 
 /// Handle WM_COMMAND from WndProc — dispatch to button/textfield/toggle/picker/securefield callbacks.

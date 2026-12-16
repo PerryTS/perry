@@ -23,7 +23,6 @@ pub mod image;
 #[cfg(not(target_os = "tvos"))]
 pub mod image_gallery;
 pub mod lazyvstack;
-pub mod navstack;
 pub mod padding;
 #[cfg_attr(target_os = "visionos", path = "visionos/picker.rs")]
 pub mod picker;

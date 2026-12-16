@@ -90,7 +90,7 @@ macro_rules! export_styling {
             from_index: f64,
             to_index: f64,
         ) {
-            $($widgets)::+::reorder_child(parent_handle, from_index as i64, to_index as i64);
+            $($widgets)::+::reorder_child($crate::navigation::host(parent_handle), from_index as i64, to_index as i64);
         }
 
         #[unsafe(no_mangle)]

@@ -5,22 +5,22 @@ macro_rules! export_layout {
     ($($module:ident)::+) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-            $($module)::+::add_child(parent_handle, child_handle);
+            $($module)::+::add_child($crate::navigation::host(parent_handle), child_handle);
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
-            $($module)::+::add_child_at(parent_handle, child_handle, index as i64);
+            $($module)::+::add_child_at($crate::navigation::host(parent_handle), child_handle, index as i64);
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-            $($module)::+::remove_child(parent_handle, child_handle);
+            $($module)::+::remove_child($crate::navigation::host(parent_handle), child_handle);
         }
 
         #[unsafe(no_mangle)]
         pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-            $($module)::+::clear_children(handle);
+            $($module)::+::clear_children($crate::navigation::host(handle));
         }
 
         #[unsafe(no_mangle)]

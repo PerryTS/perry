@@ -18,7 +18,6 @@ pub mod lazyvstack;
 mod max_width;
 pub use max_width::set_max_width;
 pub mod accessibility;
-pub mod navstack;
 pub(crate) mod padding;
 pub mod picker;
 pub mod progressview;
