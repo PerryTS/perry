@@ -632,10 +632,11 @@ pub(crate) unsafe fn array_buffer_slice(addr: usize, args: &[f64]) -> f64 {
 /// shadow bit (`prototype_unwritten(Buffer)`, which reads clear through the
 /// stand-in until `Buffer.prototype` is built). `None` while it is unwritten,
 /// for a receiver that is not a Buffer, for a name that is not such a member
-/// (an inherited `%TypedArray%` member is not this fact), and when the lookup
-/// still finds the builtin member, whose body is the name dispatch: the caller
-/// then runs exactly what it runs on an unwritten prototype. The receiver's
-/// own properties are the caller's, read before this.
+/// (an inherited `%TypedArray%` member is not this fact). A builtin member the
+/// lookup still finds is returned as that same closure, so its identity
+/// matches `Buffer.prototype[name]`; a caller that dispatches checks
+/// `is_buffer_prototype_method_thunk` itself. The receiver's own properties
+/// are the caller's, read before this.
 #[inline(always)]
 pub(crate) fn buffer_written_member(addr: usize, name: &str) -> Option<JSValue> {
     if crate::object::builtin_proto::prototype_unwritten(
@@ -644,6 +645,14 @@ pub(crate) fn buffer_written_member(addr: usize, name: &str) -> Option<JSValue> 
         return None;
     }
     crate::typedarray_hook_slots::buffer_written_member(addr, name)
+}
+
+/// Canonical `Buffer.prototype` method closure for an unwritten prototype
+/// (#10527). Callers must check own properties and [`buffer_written_member`]
+/// first.
+#[inline(always)]
+pub(crate) fn buffer_prototype_method(addr: usize, name: &str) -> Option<JSValue> {
+    crate::typedarray_hook_slots::buffer_prototype_method_value(addr, name)
 }
 
 /// The name dispatch once the program has written `Buffer.prototype`, linked
@@ -663,13 +672,17 @@ pub(crate) unsafe fn dispatch_written_buffer_lookup(
 ) -> f64 {
     if !crate::buffer::buffer_has_own_prop(addr, method_name) {
         if let Some(member) = buffer_written_member_lookup(addr, method_name) {
-            let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
-            let args = if !args_ptr.is_null() && args_len > 0 {
-                std::slice::from_raw_parts(args_ptr, args_len)
-            } else {
-                &[]
-            };
-            return call_buffer_member(member, buf_f64, args);
+            if !crate::object::native_module::callable_exports::is_buffer_prototype_method_thunk(
+                member,
+            ) {
+                let buf_f64 = f64::from_bits(JSValue::pointer(addr as *mut u8).bits());
+                let args = if !args_ptr.is_null() && args_len > 0 {
+                    std::slice::from_raw_parts(args_ptr, args_len)
+                } else {
+                    &[]
+                };
+                return call_buffer_member(member, buf_f64, args);
+            }
         }
     }
     dispatch_builtin_buffer_method(addr, method_name, args_ptr, args_len)
@@ -700,9 +713,6 @@ pub(crate) fn buffer_written_member_lookup(addr: usize, name: &str) -> Option<JS
         )
         .unwrap_or_else(JSValue::undefined)
     });
-    if crate::object::native_module::callable_exports::is_buffer_prototype_method_thunk(value) {
-        return None;
-    }
     Some(value)
 }
 

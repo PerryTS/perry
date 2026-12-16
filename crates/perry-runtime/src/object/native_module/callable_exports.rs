@@ -4,8 +4,9 @@ mod buffer_constructor;
 mod buffer_species;
 pub(crate) use buffer_constructor::{
     buffer_constructor_value, buffer_intrinsic_prototype_parent, buffer_intrinsic_prototype_value,
-    buffer_original_prototype_value, cached_buffer_intrinsic_prototype_value,
-    install_buffer_prototype_members, installed_buffer_constructor, is_buffer_constructor_value,
+    buffer_original_prototype_value, buffer_prototype_method_value,
+    cached_buffer_intrinsic_prototype_value, install_buffer_prototype_members,
+    installed_buffer_constructor, is_buffer_constructor_value,
 };
 mod builtin_closure_metadata;
 mod module_cjs;
@@ -773,12 +774,18 @@ const BUFFER_PROTOTYPE_METHODS: &[(&str, u32)] = &[
     ("utf8Write", 3),
 ];
 
+/// Index of `name` in `BUFFER_PROTOTYPE_METHODS`, if it is an own builtin
+/// member of `Buffer.prototype`.
+pub(super) fn buffer_prototype_method_index(name: &str) -> Option<usize> {
+    BUFFER_PROTOTYPE_METHODS
+        .iter()
+        .position(|&(member, _)| member == name)
+}
+
 /// Is `name` an own builtin member of `Buffer.prototype`
 /// (`BUFFER_PROTOTYPE_METHODS`)?
 pub(crate) fn is_buffer_prototype_member(name: &str) -> bool {
-    BUFFER_PROTOTYPE_METHODS
-        .iter()
-        .any(|&(member, _)| member == name)
+    buffer_prototype_method_index(name).is_some()
 }
 
 /// Is `value` a builtin method member of `Buffer.prototype` that shares
