@@ -150,7 +150,4 @@ pub fn set_row_height(list: i64, height: f64) {
     });
 }
 
-pub fn set_scroll_end_callback(list: i64, callback: f64, threshold_rows: i64) {
-    lazy_list::on_end(list, callback, threshold_rows);
-    check_end(list);
-}
+pub use lazy_list::on_end as set_scroll_end_callback;

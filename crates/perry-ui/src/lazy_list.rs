@@ -18,6 +18,8 @@ struct List {
     /// Owner the rows are created under: the one current when the list was.
     owner: Option<OwnerId>,
     rows: HashMap<i64, Row>,
+    /// Counts the calls of [`render_all`].
+    pass: u64,
 }
 
 /// A rendered row. What its render created is released when this drops.
@@ -54,6 +56,7 @@ pub fn open(list: i64, count: i64, render: f64) {
         end: None,
         owner: owner::current(),
         rows: HashMap::new(),
+        pass: 0,
     };
     lists(|lists| lists.insert(list, new));
     owner::on_cleanup(move || {
@@ -114,14 +117,25 @@ pub fn forget(list: i64, key: i64) {
 }
 
 /// Render every row, for a backend that does not follow what is visible. `place` gets the widget
-/// of each, in order.
+/// of each, in order. A render can update its own list: the rows of that update are then the ones
+/// that stay, and this call ends.
 pub fn render_all(list: i64, mut place: impl FnMut(i64)) {
-    let old = with(list, |list| std::mem::take(&mut list.rows));
+    let Some((old, pass)) = with(list, |list| {
+        list.pass += 1;
+        (std::mem::take(&mut list.rows), list.pass)
+    }) else {
+        return;
+    };
     drop(old);
     for index in 0..count(list) {
-        if let Some(row) = render(list, index) {
-            place(row.widget);
+        let row = render(list, index);
+        if with(list, |list| list.pass) != Some(pass) {
+            return;
+        }
+        if let Some(row) = row {
+            let widget = row.widget;
             keep(list, index, row);
+            place(widget);
         }
     }
 }
@@ -190,6 +204,18 @@ mod tests {
         set_count(2, 3);
         render_all(2, |_| placed += 1);
         assert_eq!(placed, 3);
+    }
+
+    #[test]
+    fn only_the_last_of_two_nested_passes_places_rows() {
+        open(4, 3, 0.0);
+        let (mut outer, mut inner) = (0, 0);
+        render_all(4, |_| {
+            outer += 1;
+            render_all(4, |_| inner += 1);
+        });
+        assert_eq!((outer, inner), (1, 3));
+        assert_eq!(with(4, |list| list.rows.len()), Some(3));
     }
 
     #[test]
