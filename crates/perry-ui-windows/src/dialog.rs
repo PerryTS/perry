@@ -98,7 +98,9 @@ pub fn alert_simple(title_ptr: *const u8, message_ptr: *const u8) {
 pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u8, callback: f64) {
     let title = unsafe { str_from_header(title_ptr) };
     let message = unsafe { str_from_header(message_ptr) };
-    let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+    // The message box runs the event loop, and with it the program.
+    let roots = perry_ffi::TransientRootScope::enter();
+    let callback = roots.root_nanbox(callback);
 
     #[cfg(target_os = "windows")]
     {
@@ -130,26 +132,12 @@ pub fn alert(title_ptr: *const u8, message_ptr: *const u8, buttons_ptr: *const u
 
             let index = match result {
                 IDOK => 0.0,
-                IDCANCEL => {
-                    if button_count >= 2 {
-                        1.0
-                    } else {
-                        0.0
-                    }
-                }
+                IDCANCEL => button_count.saturating_sub(1).min(2) as f64,
                 IDYES => 0.0,
                 IDNO => 1.0,
                 _ => 0.0,
             };
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, index);
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, message, buttons_ptr);
-        unsafe {
-            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, 0.0);
+            perry_ui::js::call(callback.get(), || index);
         }
     }
 }
