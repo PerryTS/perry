@@ -3947,6 +3947,7 @@ js_set_native_tls_dispatch	void	ptr
 js_set_native_webcrypto_dispatch	void	ptr
 js_set_native_zlib_dispatch	void	ptr
 js_set_new_from_handle_v8	void	ptr
+js_set_process_args	void	i32s,ptr
 js_set_process_entry_path	void	ptr,i32u
 js_set_property	void	f64,i64,i64,f64
 js_set_prototype_property	f64	f64,f64,i32s
