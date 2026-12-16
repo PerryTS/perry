@@ -11,7 +11,6 @@ mod app_lifecycle;
 mod back_button;
 mod background;
 mod camera;
-mod chart;
 mod command_palette;
 mod dates;
 mod deep_links;

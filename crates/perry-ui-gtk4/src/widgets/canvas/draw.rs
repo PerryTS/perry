@@ -69,13 +69,23 @@ pub(super) fn draw(cr: &Context, commands: &[DrawCommand], (width, height): (f64
                 rectangle(cr, area);
                 cr.fill().ok();
             }
-            DrawCommand::FillText { text, x, y } => {
+            DrawCommand::FillText {
+                text,
+                x,
+                y,
+                centered,
+            } => {
                 set_color(cr, state.fill);
                 set_font(cr, &state.font);
                 // show_text starts at the current point, on the alphabetic baseline, and
                 // panics on a NUL.
-                cr.move_to(*x, *y);
-                cr.show_text(&text.replace('\0', "")).ok();
+                let text = text.replace('\0', "");
+                let width = match cr.text_extents(&text) {
+                    Ok(extents) if *centered => extents.x_advance(),
+                    _ => 0.0,
+                };
+                cr.move_to(x - width / 2.0, *y);
+                cr.show_text(&text).ok();
             }
             DrawCommand::DrawImage {
                 image,

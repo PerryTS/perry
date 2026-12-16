@@ -7,13 +7,20 @@ use perry_ui::canvas::path::Point;
 use perry_ui::canvas::Color;
 use windows::Win32::Graphics::Gdi::*;
 
-/// Draws `text` with its baseline starting at `origin`.
-pub(super) unsafe fn draw(hdc: HDC, text: &str, font: &CanvasFont, fill: Color, origin: Point) {
+/// Draws `text` with its baseline at `origin`, where `align` puts its start or its middle.
+pub(super) unsafe fn draw(
+    hdc: HDC,
+    text: &str,
+    font: &CanvasFont,
+    fill: Color,
+    origin: Point,
+    align: TEXT_ALIGN_OPTIONS,
+) {
     let native = native_font(hdc, font);
     let old = SelectObject(hdc, native.into());
     SetTextColor(hdc, colorref(fill));
     SetBkMode(hdc, TRANSPARENT);
-    SetTextAlign(hdc, TA_BASELINE | TA_LEFT);
+    SetTextAlign(hdc, TA_BASELINE | align);
     let wide: Vec<u16> = text.encode_utf16().collect();
     let _ = TextOutW(hdc, origin.0 as i32, origin.1 as i32, &wide);
     SelectObject(hdc, old);

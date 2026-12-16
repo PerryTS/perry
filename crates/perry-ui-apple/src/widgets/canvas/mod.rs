@@ -7,10 +7,8 @@ mod text;
 
 pub use image::load as load_image;
 
-use super::graphics;
-use super::NativeView;
+use super::{graphics, size, NativeView};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, DefinedClass, MainThreadOnly};
 use objc2_core_foundation::{CGRect, CGSize};
 use objc2_foundation::MainThreadMarker;
@@ -41,7 +39,10 @@ define_class!(
             unsafe {
                 let ctx = graphics::current_context();
                 if !ctx.is_null() {
-                    draw::draw(ctx, canvas.recording.borrow_mut().next_frame(), canvas.size);
+                    let bounds = self.bounds().size;
+                    let mut recording = canvas.recording.borrow_mut();
+                    let frame = recording.next_frame((bounds.width, bounds.height));
+                    draw::draw(ctx, frame, canvas.size);
                 }
             }
         }
@@ -58,20 +59,16 @@ pub fn create(width: f64, height: f64) -> i64 {
     });
     let view: Retained<PerryCanvasView> = unsafe { msg_send![super(this), initWithFrame: frame] };
     #[cfg(not(target_os = "macos"))]
-    view.setOpaque(false);
-    view.setTranslatesAutoresizingMaskIntoConstraints(false);
-    unsafe {
-        let anchors: [Retained<AnyObject>; 2] = [
-            msg_send![&*view, widthAnchor],
-            msg_send![&*view, heightAnchor],
-        ];
-        for (anchor, length) in anchors.iter().zip([width, height]) {
-            let constraint: Retained<AnyObject> =
-                msg_send![&**anchor, constraintEqualToConstant: length];
-            let _: () = msg_send![&*constraint, setActive: true];
-        }
+    {
+        view.setOpaque(false);
+        // UIViewContentModeRedraw: a new size draws again instead of scaling the old pixels.
+        let _: () = unsafe { msg_send![&*view, setContentMode: 3isize] };
     }
-    super::register_widget(view.into_super())
+    view.setTranslatesAutoresizingMaskIntoConstraints(false);
+    let handle = super::register_widget(view.into_super());
+    size::set_width(handle, width);
+    size::set_height(handle, height);
+    handle
 }
 
 /// Run `change` on the recording behind `handle`, and draw again when it asks for it.

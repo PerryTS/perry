@@ -5,7 +5,6 @@
 
 pub mod attributed_text;
 pub mod canvas;
-#[cfg(not(target_os = "tvos"))]
 pub mod chart;
 #[cfg(not(target_os = "tvos"))]
 pub mod date;

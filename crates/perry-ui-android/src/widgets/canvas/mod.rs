@@ -151,7 +151,7 @@ pub fn flush_dirty() {
         jni_bridge::with_env(|env| {
             let _ = jni_bridge::push_local_frame(env, 64);
             let (width, height) = (canvas.width, canvas.height);
-            let commands = canvas.recording.next_frame();
+            let commands = canvas.recording.next_frame((width as f64, height as f64));
             show(env, view.as_obj(), width, height, |env, bitmap| {
                 draw::draw(env, bitmap, commands, (width, height), canvas.density);
             });

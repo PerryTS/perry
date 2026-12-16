@@ -9,8 +9,15 @@ use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::NSString;
 use perry_ui::canvas::font::CanvasFont;
 
-/// Draws `text` into the current graphics context, its baseline starting at `origin`.
-pub(super) unsafe fn draw(text: &str, font: &CanvasFont, fill: Color, origin: CGPoint) {
+/// Draws `text` into the current graphics context. Its baseline starts at `origin`, or has its
+/// middle there when it is centered.
+pub(super) unsafe fn draw(
+    text: &str,
+    font: &CanvasFont,
+    fill: Color,
+    mut origin: CGPoint,
+    centered: bool,
+) {
     let attributes: Retained<AnyObject> = msg_send![class!(NSMutableDictionary), new];
     for (key, value) in [
         ("NSFont", native_font(font)),
@@ -18,9 +25,14 @@ pub(super) unsafe fn draw(text: &str, font: &CanvasFont, fill: Color, origin: CG
     ] {
         let _: () = msg_send![&*attributes, setObject: &*value, forKey: &*NSString::from_str(key)];
     }
+    let text = NSString::from_str(text);
+    if centered {
+        let size: CGSize = msg_send![&*text, sizeWithAttributes: &*attributes];
+        origin.x -= size.width / 2.0;
+    }
     // Without NSStringDrawingUsesLineFragmentOrigin the rect's origin is the baseline.
     let _: () = msg_send![
-        &*NSString::from_str(text),
+        &*text,
         drawWithRect: CGRect::new(origin, CGSize::new(0.0, 0.0)),
         options: 0isize,
         attributes: &*attributes,

@@ -71,7 +71,8 @@ unsafe extern "system" fn wnd_proc(
     let _ = GetClientRect(hwnd, &mut client);
     RECORDINGS.with(|all| {
         if let Some(recording) = all.borrow_mut().get_mut(&find_handle_by_hwnd(hwnd)) {
-            draw::draw(hdc, recording.next_frame(), client);
+            let size = (client.right as f64, client.bottom as f64);
+            draw::draw(hdc, recording.next_frame(size), client);
         }
     });
     let _ = EndPaint(hwnd, &ps);

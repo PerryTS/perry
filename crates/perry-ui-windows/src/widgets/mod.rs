@@ -83,7 +83,6 @@ pub enum WidgetKind {
     Combobox,
     TreeView,
     RichText,
-    Chart,
 }
 
 pub struct WidgetEntry {

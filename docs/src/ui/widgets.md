@@ -409,9 +409,10 @@ const picker = DatePicker(2026, 5, (iso) => console.log("date:", iso));
 
 ### Chart (issue #474)
 
-Line / bar / pie via CoreGraphics on macOS. `kind` is `0=line`, `1=bar`,
-`2=pie`. Apple Charts framework / SwiftUI Charts integration on iOS 16+
-is a follow-up.
+A line, bar or pie chart of one series, with an optional title. `kind` is
+`0=line`, `1=bar`, `2=pie`. The chart fits the size of its view. A bar or a
+slice needs a positive value, and the labels of the points are not drawn.
+watchOS has no charts.
 
 ```typescript,no-test
 import { Chart, chartAddDataPoint, chartSetTitle } from "perry/ui";

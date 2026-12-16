@@ -44,8 +44,11 @@ pub enum DrawCommand {
     ClearRect(Area),
     FillText {
         text: String,
+        /// Where the text starts, or its middle when it is centered.
         x: f64,
+        /// The baseline.
         y: f64,
+        centered: bool,
     },
     DrawImage {
         image: i64,
