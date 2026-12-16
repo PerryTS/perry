@@ -131,38 +131,6 @@ pub extern "C" fn perry_ui_frame_split_add_child(parent_handle: i64, child_handl
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
-    widgets::vstack::create(spacing)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
-    widgets::hstack::create(spacing)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::vstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_stack_set_detaches_hidden(handle: i64, flag: i64) {
     widgets::set_detaches_hidden_views(handle, flag != 0);
 }
@@ -257,3 +225,4 @@ pub extern "C" fn perry_ui_lazyvstack_end_refreshing(handle: i64) {
 perry_ui::export_containers!(crate::uikit);
 perry_ui::export_scrolling!(crate::uikit);
 perry_ui::export_web_only!();
+perry_ui::export_layout!(crate::uikit);

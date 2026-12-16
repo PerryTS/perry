@@ -7,28 +7,6 @@ unsafe extern "C" {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::vstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_create() -> i64 {
     unsafe {
         __android_log_print(
@@ -66,25 +44,6 @@ pub extern "C" fn perry_system_get_app_icon(_path: i64) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_font_family(_handle: i64, _family_ptr: i64) {}
-
-// The input type selects a browser keyboard (web only); a native field keeps its own.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _input_type: i64) {}
-
-// Selection control is currently macOS-specific; retain the shared UI ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_selection_range(_handle: i64, _start: f64, _end: f64) {}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_selection_start(_handle: i64) -> f64 {
-    0.0
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_selection_end(_handle: i64) -> f64 {
-    0.0
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_scrollview_scroll_to(scroll_handle: i64, _x: f64, y: f64) {
     widgets::scrollview::set_offset(scroll_handle, y);
 }
@@ -98,10 +57,3 @@ pub extern "C" fn perry_ui_scrollview_get_offset(scroll_handle: i64) -> f64 {
 pub extern "C" fn perry_ui_scrollview_set_offset(scroll_handle: i64, _x: f64, y: f64) {
     widgets::scrollview::set_offset(scroll_handle, y);
 }
-
-// macOS Text spacing setters are harmless on this platform.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_letter_spacing(_handle: i64, _points: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_line_height(_handle: i64, _multiple: f64) {}

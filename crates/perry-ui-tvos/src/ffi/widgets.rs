@@ -37,12 +37,6 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
 ) {
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_set_refresh_control(_handle: i64, _callback: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_lazyvstack_end_refreshing(_handle: i64) {}
-
 // --- WebView (issue #658) — stub on this platform; link-stability shape
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_show_toast(_msg_ptr: i64) {}

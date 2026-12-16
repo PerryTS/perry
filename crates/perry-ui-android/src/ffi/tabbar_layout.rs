@@ -49,31 +49,6 @@ pub extern "C" fn perry_ui_widget_set_on_click(handle: i64, callback: f64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
-    widgets::set_width(handle, width);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
-    widgets::set_height(handle, height);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-    widgets::remove_child(parent_handle, child_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_width(handle: i64) {
-    widgets::match_parent_width(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_height(handle: i64) {
-    widgets::match_parent_height(handle);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_stack_set_detaches_hidden(handle: i64, flag: i64) {
     widgets::set_detaches_hidden_views(handle, flag != 0);
 }
@@ -142,11 +117,6 @@ pub extern "C" fn perry_ui_stack_set_alignment(handle: i64, alignment: f64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
-    widgets::text::set_wraps(handle, max_width);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_textfield_get_string(handle: i64) -> i64 {
     widgets::textfield::get_string_value(handle) as usize as i64
 }
@@ -173,11 +143,3 @@ pub extern "C" fn perry_ui_textarea_get_string(handle: i64) -> i64 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_app_set_icon(_path_ptr: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_app_set_quit_on_last_window_close(_app_handle: i64, _value: f64) {}
-
-/// Responsive max-width is not implemented on this backend yet.
-/// Export the shared ABI so portable perry/ui code continues to compile.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}

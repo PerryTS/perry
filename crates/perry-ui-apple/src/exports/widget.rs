@@ -40,18 +40,6 @@ pub extern "C" fn perry_ui_widget_set_shadow(
     }
 }
 
-/// Set edge insets (padding) on widgets with native content-inset support.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_edge_insets(
-    handle: i64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) {
-    widgets::set_edge_insets(handle, top, left, bottom, right);
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_overlay(_parent_handle: i64, _child_handle: i64) {
     // Stub — iOS would use addSubview directly
@@ -93,97 +81,6 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
     widgets::set_accessibility_label(handle, text_ptr as *const u8);
 }
 
-/// Set the role a screen reader reports; a name outside the documented set is ignored.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_role(handle: i64, role_ptr: i64) {
-    let role = unsafe { perry_ffi::copy_string_from_raw(role_ptr as *const u8) };
-    widgets::accessibility::set_role(handle, &role);
-}
-
-/// Set the value a screen reader reads for a control.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_value(handle: i64, text_ptr: i64) {
-    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
-    widgets::accessibility::set_value(handle, &text);
-}
-
-/// Set the hint a screen reader reads after the name.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hint(handle: i64, text_ptr: i64) {
-    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
-    widgets::accessibility::set_hint(handle, &text);
-}
-
-/// Set the identifier UI automation finds a widget by.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_identifier(handle: i64, id_ptr: i64) {
-    let id = unsafe { perry_ffi::copy_string_from_raw(id_ptr as *const u8) };
-    widgets::accessibility::set_identifier(handle, &id);
-}
-
-/// Hide (1) or show (0) a widget for screen readers only.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hidden(handle: i64, hidden: i64) {
-    widgets::accessibility::set_hidden(handle, hidden != 0);
-}
-
-/// Have the screen reader speak `text`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
-    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
-    widgets::accessibility::announce(&text);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-    widgets::add_child(parent_handle, child_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_set_widget_hidden(handle: i64, hidden: i64) {
-    widgets::set_hidden(handle, hidden != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-    widgets::clear_children(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
-    widgets::set_width(handle, width);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
-    widgets::set_height(handle, height);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-    widgets::remove_child(parent_handle, child_handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_width(handle: i64) {
-    widgets::match_parent_width(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_height(handle: i64) {
-    widgets::match_parent_height(handle);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
-    widgets::add_child_at(parent_handle, child_handle, index as i64);
-}
-
-/// Responsive max-width is not implemented on this backend yet.
-/// Export the shared ABI so portable perry/ui code continues to compile.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}
-
 /// Rich tooltip (issue #479). iOS — long-press to show, since hover
 /// doesn't exist. `hover_delay_ms` is reinterpreted as the
 /// UILongPressGestureRecognizer minimumPressDuration.
@@ -204,3 +101,4 @@ pub extern "C" fn perry_ui_widget_set_rich_tooltip(
 
 perry_ui::export_styling!(crate::uikit);
 perry_ui::export_pointer!(crate::input::pointer);
+perry_ui::export_accessibility!(crate::uikit::accessibility);

@@ -2,6 +2,7 @@
 
 perry_ui::export_unsupported_app_lifecycle!();
 perry_ui::export_unsupported_command_palette!();
+perry_ui::export_unsupported_macos_only!();
 perry_ui::export_unsupported_main_window!();
 perry_ui::export_unsupported_sheet!();
 perry_ui::export_unsupported_table!();

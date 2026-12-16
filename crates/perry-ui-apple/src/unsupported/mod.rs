@@ -24,6 +24,8 @@ perry_ui::export_unsupported_dates!();
 #[cfg(not(target_os = "visionos"))]
 perry_ui::export_unsupported_image_gallery!();
 #[cfg(not(target_os = "visionos"))]
+perry_ui::export_unsupported_lazy_refresh!();
+#[cfg(not(target_os = "visionos"))]
 perry_ui::export_unsupported_pdf_view!();
 #[cfg(not(target_os = "visionos"))]
 perry_ui::export_unsupported_qrcode!();
@@ -34,7 +36,18 @@ perry_ui::export_unsupported_webview!();
 
 #[cfg(not(target_os = "tvos"))]
 perry_ui::export_unsupported_keyboard!();
+
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_accessibility!();
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_back_button!();
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_lazy_scroll_end!();
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_menu_bar!();
 #[cfg(target_os = "watchos")]
 perry_ui::export_unsupported_pointer!();
 #[cfg(target_os = "watchos")]
-perry_ui::export_unsupported_menu_bar!();
+perry_ui::export_unsupported_safe_area!();
+#[cfg(target_os = "watchos")]
+perry_ui::export_unsupported_scroll_refresh!();

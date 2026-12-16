@@ -5,16 +5,22 @@
 //! calls: `perry-ui` is also inside the runtime archive, so a function it exported itself
 //! would be defined twice in a program that links both archives.
 
+mod accessibility;
 mod app_lifecycle;
+mod back_button;
 mod background;
 mod camera;
 mod chart;
 mod command_palette;
 mod dates;
 mod deep_links;
+mod frame_split;
 mod image_gallery;
 mod keyboard;
+mod lazy_refresh;
+mod lazy_scroll_end;
 mod location_and_photos;
+mod macos_only;
 mod main_window;
 mod menu_bar;
 mod network;
@@ -23,10 +29,14 @@ mod pdf_view;
 mod pointer;
 mod qrcode;
 mod rich_content;
+mod safe_area;
+mod scroll_refresh;
 mod sheet;
+mod tab_bar;
 mod table;
 mod toolbar;
 mod tray;
+mod vbox;
 mod webview;
 mod window_controls;
 mod windows;

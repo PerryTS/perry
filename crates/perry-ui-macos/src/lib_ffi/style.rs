@@ -1,11 +1,5 @@
 use crate::*;
 
-/// Add a child widget to a parent widget at a specific position.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_add_child_at(parent_handle: i64, child_handle: i64, index: f64) {
-    widgets::add_child_at(parent_handle, child_handle, index as i64);
-}
-
 // =============================================================================
 // Weather App Extensions
 // =============================================================================
@@ -33,18 +27,6 @@ pub extern "C" fn perry_ui_widget_set_shadow(
     offset_y: f64,
 ) {
     widgets::set_shadow(handle, r, g, b, a, blur, offset_x, offset_y);
-}
-
-/// Set edge insets (padding) on an NSStackView widget. No-op for other widget types.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_edge_insets(
-    handle: i64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) {
-    widgets::set_edge_insets(handle, top, left, bottom, right);
 }
 
 /// Set light/dark RGBA variants, resolved using the widget's macOS appearance.

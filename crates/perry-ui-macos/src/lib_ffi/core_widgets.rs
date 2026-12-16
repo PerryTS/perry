@@ -65,47 +65,6 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
     widgets::set_accessibility_label(handle, text_ptr as *const u8);
 }
 
-/// Set the role VoiceOver reports; a name outside the documented set is ignored.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_role(handle: i64, role_ptr: i64) {
-    let role = unsafe { perry_ffi::copy_string_from_raw(role_ptr as *const u8) };
-    widgets::accessibility::set_role(handle, &role);
-}
-
-/// Set the value VoiceOver reads for a control.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_value(handle: i64, text_ptr: i64) {
-    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
-    widgets::accessibility::set_value(handle, &text);
-}
-
-/// Set the hint VoiceOver reads after the name.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hint(handle: i64, text_ptr: i64) {
-    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
-    widgets::accessibility::set_hint(handle, &text);
-}
-
-/// Hide (1) or show (0) a widget for VoiceOver only.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hidden(handle: i64, hidden: i64) {
-    widgets::accessibility::set_hidden(handle, hidden != 0);
-}
-
-/// Set the identifier UI automation finds a widget by.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_identifier(handle: i64, id_ptr: i64) {
-    let id = unsafe { perry_ffi::copy_string_from_raw(id_ptr as *const u8) };
-    widgets::accessibility::set_identifier(handle, &id);
-}
-
-/// Have the screen reader speak `text`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
-    let text = unsafe { perry_ffi::copy_string_from_raw(text_ptr as *const u8) };
-    widgets::accessibility::announce(&text);
-}
-
 /// A Link is its text; a click opens its URL.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
@@ -115,24 +74,6 @@ pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
     widgets::set_on_click(handle, open);
     handle
 }
-/// Create a VStack container. spacing = f64. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
-    widgets::vstack::create(spacing)
-}
-
-/// Create an HStack container. spacing = f64. Returns widget handle.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
-    widgets::hstack::create(spacing)
-}
-
-/// Add a child widget to a parent widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-    widgets::add_child(parent_handle, child_handle);
-}
-
 /// Add a child as a floating overlay (not arranged in stack layout).
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_add_overlay(parent_handle: i64, child_handle: i64) {
@@ -143,12 +84,6 @@ pub extern "C" fn perry_ui_widget_add_overlay(parent_handle: i64, child_handle: 
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_overlay_frame(handle: i64, x: f64, y: f64, w: f64, h: f64) {
     widgets::set_overlay_frame(handle, x, y, w, h);
-}
-
-/// Remove a child widget from a parent widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_remove_child(parent_handle: i64, child_handle: i64) {
-    widgets::remove_child(parent_handle, child_handle);
 }
 
 /// Create an AdBanner (#867). `unit_id_ptr` / `size_ptr` are string
@@ -165,12 +100,6 @@ pub extern "C" fn perry_ui_adbanner_create(unit_id_ptr: i64, size_ptr: i64) -> i
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
     widgets::toggle::set_state(handle, on);
-}
-
-/// Set the hidden state of a widget. hidden: 0=visible, 1=hidden.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_set_widget_hidden(handle: i64, hidden: i64) {
-    widgets::set_hidden(handle, hidden != 0);
 }
 
 /// Set detachesHiddenViews on an NSStackView.
@@ -196,36 +125,6 @@ pub extern "C" fn perry_ui_stack_set_alignment(handle: i64, alignment: f64) {
     widgets::set_alignment(handle, alignment as i64);
 }
 
-/// Remove all children from a container widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-    widgets::clear_children(handle);
-}
-
-/// Create a VStack with custom edge insets.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::vstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
-/// Create an HStack with custom edge insets.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create_with_insets(
-    spacing: f64,
-    top: f64,
-    left: f64,
-    bottom: f64,
-    right: f64,
-) -> i64 {
-    widgets::hstack::create_with_insets(spacing, top, left, bottom, right)
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_text_set_letter_spacing(handle: i64, points: f64) {
     widgets::text::set_letter_spacing(handle, points);
@@ -236,46 +135,16 @@ pub extern "C" fn perry_ui_text_set_line_height(handle: i64, multiple: f64) {
     widgets::text::set_line_height(handle, multiple);
 }
 
-/// Enable word wrapping on a Text widget with a max width.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
-    widgets::text::set_wraps(handle, max_width);
-}
-
 /// Set a Button's font family, retaining its current point size and weight.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_font_family(handle: i64, family_ptr: i64) {
     widgets::button::set_font_family(handle, family_ptr as *const u8);
 }
 
-/// Set a fixed width constraint on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_width(handle: i64, width: f64) {
-    widgets::set_width(handle, width);
-}
-
 /// Fill the available width up to a cap, centering the widget within it.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_widget_set_max_width(handle: i64, max_width: f64) {
     widgets::set_max_width(handle, max_width);
-}
-
-/// Set a fixed height constraint on a widget.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_height(handle: i64, height: f64) {
-    widgets::set_height(handle, height);
-}
-
-/// Pin a child view's leading and trailing to its superview so it fills the parent width.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_width(handle: i64) {
-    widgets::match_parent_width(handle);
-}
-
-/// Pin a child view's top and bottom to its superview so it fills the parent height.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_match_parent_height(handle: i64) {
-    widgets::match_parent_height(handle);
 }
 
 /// Set an SF Symbol image on a Button.

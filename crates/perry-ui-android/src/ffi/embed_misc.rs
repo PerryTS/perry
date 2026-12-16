@@ -37,14 +37,6 @@ pub extern "C" fn perry_ui_embed_nsview(view_ptr: i64) -> i64 {
     })
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_add_child(_parent: i64, _child: i64) {}
-
 /// Query display metrics from the Android system.
 /// Returns (widthDp, heightDp, density).
 fn query_display_metrics() -> (f64, f64, f64) {

@@ -47,17 +47,5 @@ pub extern "C" fn perry_ui_label_create(text_ptr: i64, field: i64) -> i64 {
     perry_ui_text_create(text_ptr)
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_wraps(handle: i64, max_width: f64) {
-    widgets::text::set_wraps(handle, max_width);
-}
-
-// macOS Text spacing setters are harmless on this platform.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_letter_spacing(_handle: i64, _points: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_text_set_line_height(_handle: i64, _multiple: f64) {}
-
 perry_ui::export_text!(crate::uikit);
 perry_ui::export_attributed_text!(crate::uikit);

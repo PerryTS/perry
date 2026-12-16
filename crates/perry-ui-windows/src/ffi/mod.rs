@@ -21,12 +21,10 @@ pub mod image_sheet_toolbar_tab;
 // the local def would corrupt the stack. The perry-runtime versions match
 // the codegen-declared signatures (`crates/perry-codegen/src/runtime_decls/
 // stdlib_ffi.rs`) and are the canonical AOT stubs on Windows.
-pub mod lazy_stack;
 pub mod lsp_camera_misc;
 pub mod screen_audio;
 pub mod shared;
 pub mod splitview_app_textarea;
-pub mod standard_menu;
 pub mod styling;
 pub mod system;
 pub mod text_button;
@@ -34,8 +32,3 @@ pub mod textfield_scroll;
 pub mod widget_create;
 pub mod widget_layout_extras;
 pub mod widget_tree_state;
-
-/// Responsive max-width is not implemented on this backend yet.
-/// Export the shared ABI so portable perry/ui code continues to compile.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_max_width(_handle: i64, _max_width: f64) {}

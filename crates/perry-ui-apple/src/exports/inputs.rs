@@ -31,9 +31,6 @@ pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_button_set_font_family(_handle: i64, _family_ptr: i64) {}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_button_set_image(handle: i64, name_ptr: i64, point_size: f64) {
     widgets::button::set_image(handle, name_ptr as *const u8, point_size);
 }
@@ -47,24 +44,6 @@ pub extern "C" fn perry_ui_button_set_content_tint_color(
     a: f64,
 ) {
     widgets::button::set_content_tint_color(handle, r, g, b, a);
-}
-
-// The input type selects a browser keyboard (web only); a native field keeps its own.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_input_type(_handle: i64, _input_type: i64) {}
-
-// Selection control is currently macOS-specific; retain the shared UI ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_set_selection_range(_handle: i64, _start: f64, _end: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_selection_start(_handle: i64) -> f64 {
-    0.0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_textfield_get_selection_end(_handle: i64) -> f64 {
-    0.0
 }
 
 #[unsafe(no_mangle)]

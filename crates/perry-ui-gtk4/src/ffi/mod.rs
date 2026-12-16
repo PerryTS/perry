@@ -12,7 +12,6 @@ pub mod layout;
 pub mod platform_audio_camera_toast;
 pub mod scrollview_styling;
 pub mod shared;
-pub mod standard_menu;
 pub mod stubs_webview_attrtext_screenshot;
 pub mod system_weather;
 pub mod text_button;

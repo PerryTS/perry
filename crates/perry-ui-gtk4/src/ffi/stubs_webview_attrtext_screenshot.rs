@@ -36,50 +36,6 @@ pub extern "C" fn perry_ui_textfield_blur_all() {
     widgets::textfield::blur_all();
 }
 
-/// TabBar — iOS-shaped widget (UITabBarController equivalent). Stub on
-/// desktop; matches macOS / Windows shape exactly. A real GTK4 impl would
-/// use GtkStackSwitcher; tracked as a follow-up.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_create(_on_change: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_add_tab(_handle: i64, _label_ptr: i64, _content: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_tabbar_set_selected(_handle: i64, _index: i64) {}
-
-/// ScrollView pull-to-refresh — iOS / Android idiom, no native GTK4 equivalent.
-/// Stub mirrors macOS (which also stubs because AppKit has no pull-to-refresh).
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_set_refresh_control(_handle: i64, _callback: f64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_scrollview_end_refreshing(_handle: i64) {}
-
-/// VBox / FrameSplit — iOS-internal helpers (UIStackView vertical / split-view
-/// layout primitive). Other desktops stub these and route real layout through
-/// VStack / SplitView. Same here.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_create() -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_add_child(_parent: i64, _child: i64, _slot: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_finalize(_parent: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_create(_left_width: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_add_child(_parent: i64, _child: i64) {}
-
 // --- WebView (issue #658) — stub on this platform; link-stability shape
 //     matching the macOS / iOS / visionOS surface. v1 returns a 0 handle
 //     and the imperative ops are no-ops; user code that imports WebView
@@ -117,15 +73,4 @@ pub extern "C" fn perry_system_take_screenshot() -> i64 {
         libc::free(ptr as *mut libc::c_void);
         js_string_from_bytes(encoded.as_ptr(), encoded.len() as i64) as i64
     }
-}
-
-/// #1475 — safe-area insets. Desktop GTK4 windows have no system safe area,
-/// so report all-zero insets. Keeps the symbol present so
-/// `getSafeAreaInsets()` links on Linux builds.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_system_get_safe_area_insets() -> f64 {
-    unsafe extern "C" {
-        fn perry_safe_area_insets_make(top: f64, right: f64, bottom: f64, left: f64) -> f64;
-    }
-    unsafe { perry_safe_area_insets_make(0.0, 0.0, 0.0, 0.0) }
 }

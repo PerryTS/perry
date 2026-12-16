@@ -14,25 +14,6 @@ pub extern "C" fn perry_ui_splitview_create() -> i64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_splitview_add_child(_handle: i64, _child: i64) {}
 
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_create(_spacing: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_add_child(_handle: i64, _child: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vbox_finalize(_handle: i64) {}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_create(_divider_position: f64) -> i64 {
-    0
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_frame_split_add_child(_handle: i64, _child: i64) {}
-
 // =============================================================================
 // App icon & file open polling
 // =============================================================================

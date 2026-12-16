@@ -32,47 +32,6 @@ pub extern "C" fn perry_ui_widget_set_accessibility_label(handle: i64, text_ptr:
     widgets::accessibility::set_label(handle, &text);
 }
 
-/// Set the role a screen reader reports; a name outside the documented set is ignored.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_role(handle: i64, role_ptr: i64) {
-    let role = unsafe { app::str_from_header(role_ptr as *const u8) };
-    widgets::accessibility::set_role(handle, &role);
-}
-
-/// Set the value a screen reader reads for a control.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_value(handle: i64, text_ptr: i64) {
-    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-    widgets::accessibility::set_value(handle, &text);
-}
-
-/// Set the hint a screen reader reads after the name.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hint(handle: i64, text_ptr: i64) {
-    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-    widgets::accessibility::set_hint(handle, &text);
-}
-
-/// Set the identifier UI automation finds a widget by.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_identifier(handle: i64, id_ptr: i64) {
-    let id = unsafe { app::str_from_header(id_ptr as *const u8) };
-    widgets::accessibility::set_identifier(handle, &id);
-}
-
-/// Hide (1) or show (0) a widget for screen readers only.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_set_accessibility_hidden(handle: i64, hidden: i64) {
-    widgets::accessibility::set_hidden(handle, hidden != 0);
-}
-
-/// Have the screen reader speak `text`.
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_accessibility_announce(text_ptr: i64) {
-    let text = unsafe { app::str_from_header(text_ptr as *const u8) };
-    widgets::accessibility::announce(&text);
-}
-
 /// A Link is its text; a tap opens its URL.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
@@ -82,34 +41,9 @@ pub extern "C" fn perry_ui_link_create(text_ptr: i64, href_ptr: i64) -> i64 {
     widgets::set_on_click(handle, open);
     handle
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_vstack_create(spacing: f64) -> i64 {
-    widgets::vstack::create(spacing)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_hstack_create(spacing: f64) -> i64 {
-    widgets::hstack::create(spacing)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_add_child(parent_handle: i64, child_handle: i64) {
-    widgets::add_child(parent_handle, child_handle);
-}
-
 /// Set an existing Toggle's on/off state (issue #5076). `on` is 0 for
 /// off, non-zero for on.
 #[unsafe(no_mangle)]
 pub extern "C" fn perry_ui_toggle_set_state(handle: i64, on: i64) {
     widgets::toggle::set_state(handle, on);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_set_widget_hidden(handle: i64, hidden: i64) {
-    widgets::set_hidden(handle, hidden != 0);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn perry_ui_widget_clear_children(handle: i64) {
-    widgets::clear_children(handle);
 }
