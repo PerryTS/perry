@@ -155,16 +155,11 @@ build-perry = [
     "-p", "perry-wasm-host",
     "-p", "perry-ext-ads",
     "-p", "perry-ext-argon2",
-    "-p", "perry-ext-bcrypt",
     "-p", "perry-ext-better-sqlite3",
-    "-p", "perry-ext-http",
-    "-p", "perry-ext-net",
     "-p", "perry-ext-parcel-watcher",
     "-p", "perry-ext-pdf",
     "-p", "perry-ext-sharp",
     "-p", "perry-ext-bun",
-    "-p", "perry-ext-ws",
-    "-p", "perry-ext-zlib",
 ]
 
 # The instrumented prebuilt variant (`scripts/build_instr_runtime.sh`): the
@@ -177,14 +172,9 @@ build-perry-instr = [
     "-p", "perry-stdlib-static",
     "-p", "perry-ext-ads",
     "-p", "perry-ext-argon2",
-    "-p", "perry-ext-bcrypt",
     "-p", "perry-ext-better-sqlite3",
-    "-p", "perry-ext-http",
-    "-p", "perry-ext-net",
     "-p", "perry-ext-parcel-watcher",
     "-p", "perry-ext-pdf",
     "-p", "perry-ext-sharp",
     "-p", "perry-ext-bun",
-    "-p", "perry-ext-ws",
-    "-p", "perry-ext-zlib",
 ]

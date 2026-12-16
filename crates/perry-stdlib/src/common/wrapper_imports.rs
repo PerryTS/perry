@@ -1,22 +1,19 @@
 //! The wrapper archives' symbols this crate's `external-*` adapters call.
 //!
 //! The adapters for perry-ext-net / perry-ext-http (routed `net`, `tls`,
-//! `http`, `https`, `http2`) are compiled into every archive and installed
-//! only for a program that links the wrapper (`feature_hooks`), so outside
-//! such a program nothing reachable references these symbols. ELF and
-//! Mach-O linkers report only references from code they keep; MSVC resolves
-//! every reference of every object it loads, and an Android app is an ELF
-//! shared object, where an unresolved reference links fine but makes
-//! `dlopen` fail at launch (every 0.5.1665 Android app: "cannot locate
-//! symbol js_ext_http_native_dispatch"). For MSVC and Android each symbol therefore
-//! has a weak default here, which the wrapper's definition replaces when it
-//! is linked; the default is never reached, because only an installed
-//! adapter calls these, and it aborts if it is.
+//! `http`, `https`, `http2`) are installed only for a program that routes the
+//! wrapper (`feature_hooks`). The wrappers are members of the same archive
+//! (`perry-stdlib-static`), so every link resolves these names and the linker
+//! drops what no installed adapter reaches. This crate cannot name the
+//! wrappers itself (perry-ext-http's callbacks come back into it), so its own
+//! unit tests link without them: ELF and Mach-O linkers report only references
+//! from code they keep, and for MSVC and Android, which resolve every
+//! reference, a test build has a weak default that aborts if called.
 //!
 //! Every adapter names these symbols through this module, so each has one
 //! declaration.
 
-#[cfg(not(any(target_env = "msvc", target_os = "android")))]
+#[cfg(not(all(test, any(target_env = "msvc", target_os = "android"))))]
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
         // Every wrapper is declared; each build calls the subset its modules use.
@@ -27,7 +24,7 @@ macro_rules! wrapper_symbols {
     };
 }
 
-#[cfg(any(target_env = "msvc", target_os = "android"))]
+#[cfg(all(test, any(target_env = "msvc", target_os = "android")))]
 macro_rules! wrapper_symbols {
     ($(fn $name:ident($($arg:ident: $ty:ty),* $(,)?) $(-> $ret:ty)?;)*) => {
         $(
@@ -42,7 +39,7 @@ macro_rules! wrapper_symbols {
     };
 }
 
-#[cfg(any(target_env = "msvc", target_os = "android"))]
+#[cfg(all(test, any(target_env = "msvc", target_os = "android")))]
 #[cold]
 fn wrapper_not_linked(symbol: &str) -> ! {
     eprintln!("perry: internal error: {symbol} was called but its wrapper archive is not linked");
@@ -81,6 +78,7 @@ wrapper_symbols! {
     fn js_ext_net_is_server_handle(handle: i64) -> i32;
     fn js_ext_net_is_socket_address_handle(handle: i64) -> i32;
     fn js_ext_net_is_socket_handle(handle: i64) -> i32;
+    fn js_ext_net_nm_install();
     fn js_ext_net_socket_emit(handle: i64, event_ptr: i64, args_ptr: *const f64, args_len: usize) -> f64;
     fn js_ext_net_socket_end(handle: i64, chunk_bits: i64);
     fn js_ext_net_socket_get_max_listeners(handle: i64) -> f64;

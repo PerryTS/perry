@@ -117,16 +117,11 @@ default-members = [
     "crates/perry-wasm-host",
     "crates/perry-ext-ads",
     "crates/perry-ext-argon2",
-    "crates/perry-ext-bcrypt",
     "crates/perry-ext-better-sqlite3",
-    "crates/perry-ext-http",
-    "crates/perry-ext-net",
     "crates/perry-ext-parcel-watcher",
     "crates/perry-ext-pdf",
     "crates/perry-ext-sharp",
     "crates/perry-ext-bun",
-    "crates/perry-ext-ws",
-    "crates/perry-ext-zlib",
 ]
 
 # Aggressive release optimizations for small, fast binaries
@@ -659,6 +654,7 @@ perry-perex = { path = "crates/perry-perex" }
 # The sidecar format only (no analyzer): see crates/perry-gc-effects/Cargo.toml.
 perry-gc-effects = { path = "crates/perry-gc-effects", default-features = false }
 perry-ext-zlib = { path = "crates/perry-ext-zlib" }
+perry-ext-http = { path = "crates/perry-ext-http" }
 
 perry-ext-ws = { path = "crates/perry-ext-ws" }
 perry-ext-net = { path = "crates/perry-ext-net" }

@@ -1046,10 +1046,10 @@ jobs:
         run: ${{ runner.os == 'Windows' && 'cargo' || 'mbx' }} build --profile prod --target ${{ matrix.target }} -p perry-wasm-host
 
       - name: Build native ext libraries (Unix)
-        # #2532 — the perry-ext-* wrapper crates ship the host functions for
-        # node:http (server), ws, net, zlib, fastify, the db drivers, etc.
-        # They are NOT dependencies of perry-stdlib, so `cargo build -p
-        # perry-stdlib` above does not produce them. An out-of-tree install
+        # #2532 — the perry-ext-* crates release_ext_packages.sh prints ship
+        # the host functions of npm and Perry packages (argon2, sharp,
+        # better-sqlite3, ...). The Node builtins' wrappers (http, net, ws,
+        # zlib) are in the stdlib archive instead. An out-of-tree install
         # needs the prebuilt `libperry_ext_*.a` sitting next to
         # libperry_runtime.a so `perry compile` can link them without a
         # workspace checkout (see optimized_libs.rs::resolve_prebuilt_ext_libs).
@@ -1609,8 +1609,8 @@ jobs:
               done ;;
           esac
           # #2532 — ship the perry-ext-* staticlibs so an out-of-tree install
-          # can link node:http server / ws / net / zlib / fastify / db
-          # drivers without the workspace source. `perry compile` finds them
+          # can link argon2 / sharp / better-sqlite3 and the other packages
+          # they serve without the workspace source. `perry compile` finds them
           # via the same exe-dir / PERRY_LIB_DIR search as the runtime/stdlib
           # libs (optimized_libs.rs::resolve_prebuilt_ext_libs).
           for lib in target/${{ matrix.target }}/prod/libperry_ext_*.a; do
@@ -1767,7 +1767,7 @@ jobs:
               }
             }
           }
-          # #2532: the perry-ext-* archives (node:http, ws, net, zlib, ...),
+          # #2532: the perry-ext-* archives (argon2, sharp, better-sqlite3, ...),
           # found like the runtime and stdlib libs
           # (optimized_libs.rs::resolve_prebuilt_ext_libs).
           foreach ($ext in Get-ChildItem "target/${{ matrix.target }}/prod/perry_ext_*.lib" -ErrorAction SilentlyContinue) {
@@ -3553,10 +3553,10 @@ jobs:
           printf 'console.log("host package ok")\n' > "$work/hello.ts"
           PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/hello.ts" -o "$work/hello"
           "$work/hello" | grep -Fx "host package ok"
-          printf 'import * as http from "http";\nconst s = http.createServer((_q, r) => r.end("ok"));\nconsole.log("ext package ok", typeof s.listen);\n' > "$work/server.ts"
+          printf 'import { js_ads_interstitial_show } from "perry/ads";\njs_ads_interstitial_show().then((r) => console.log("ext package ok", typeof r));\n' > "$work/ads.ts"
           # (module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))
           printf 'const bytes = new Uint8Array([0,97,115,109,1,0,0,0,1,7,1,96,2,127,127,1,127,3,2,1,0,7,7,1,3,97,100,100,0,0,10,9,1,7,0,32,0,32,1,106,11]);\nconst m = WebAssembly.instantiate(bytes);\nconsole.log("wasm host ok", m.instance.exports.add(2, 3));\n' > "$work/wasm.ts"
-          for pair in server:ext wasm:wasm-host; do
+          for pair in ads:ext wasm:wasm-host; do
             program=${pair%:*}
             kind=${pair#*:}
             if PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/$program.ts" -o "$work/$program" > "$work/$program-missing.log" 2>&1; then
@@ -3568,8 +3568,8 @@ jobs:
           done
           npm install -g --prefix "$prefix" --ignore-scripts --no-audit --no-fund \
             "./$(tgz perry-ext-x86_64-unknown-linux-gnu)" "./$(tgz perry-wasm-host-x86_64-unknown-linux-gnu)"
-          PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/server.ts" -o "$work/server"
-          "$work/server" | grep -Fx "ext package ok function"
+          PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/ads.ts" -o "$work/ads"
+          "$work/ads" | grep -Fx "ext package ok string"
           PERRY_NO_AUTO_FETCH=1 "$perry" compile "$work/wasm.ts" -o "$work/wasm"
           "$work/wasm" | grep -Fx "wasm host ok 5"
 

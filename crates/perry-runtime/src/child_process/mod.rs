@@ -119,6 +119,7 @@ pub(crate) use emitter::{
 };
 
 // builder.rs — heap object construction + shape ids.
+pub use builder::set_net_provider_install;
 pub(crate) use builder::{
     cp_build_object, cp_build_unstarted_child_process, cp_install_dispose, CpFn, CP_SHAPE_ID,
 };

@@ -5773,6 +5773,11 @@ dependencies = [
 name = "perry-stdlib-static"
 version = "0.5.1663"
 dependencies = [
+ "perry-ext-bcrypt",
+ "perry-ext-http",
+ "perry-ext-net",
+ "perry-ext-ws",
+ "perry-ext-zlib",
  "perry-runtime",
  "perry-stdlib",
 ]

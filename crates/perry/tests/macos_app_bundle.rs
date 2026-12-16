@@ -21,7 +21,6 @@ fn runtime_dir() -> PathBuf {
     let archives = [
         "libperry_runtime.a",
         "libperry_stdlib.a",
-        "libperry_ext_net.a",
         "libperry_ui_macos.a",
     ];
     if let Some(dir) = std::env::var_os("PERRY_RUNTIME_DIR") {
@@ -43,8 +42,6 @@ fn runtime_dir() -> PathBuf {
             "perry-runtime-static",
             "-p",
             "perry-stdlib-static",
-            "-p",
-            "perry-ext-net",
             "-p",
             "perry-ui-macos",
         ]);
