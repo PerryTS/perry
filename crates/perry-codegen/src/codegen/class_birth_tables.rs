@@ -222,6 +222,16 @@ pub(super) fn build_class_birth_tables(
                 {
                     continue;
                 }
+                // A class the program layouts lay out is born on that layout
+                // (`new_alloc::class_born_on_family`), the one word its
+                // readers admit: a second descriptor of the family here would
+                // make every checked read of the object miss.
+                if class_ids
+                    .get(class_name)
+                    .is_some_and(|id| opts.program_layouts.families.contains_key(id))
+                {
+                    continue;
+                }
                 let Some(&key_count) = class_field_counts_map.get(class_name) else {
                     continue;
                 };
