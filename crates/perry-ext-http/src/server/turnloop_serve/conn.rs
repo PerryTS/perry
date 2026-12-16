@@ -238,12 +238,23 @@ pub(crate) fn take_pending(server_handle: i64) -> Option<HttpPendingRequest> {
 fn with_conn<R>(socket: &RootedSocket, f: impl FnOnce(&mut Conn) -> R) -> Option<R> {
     unsafe {
         socket
-            .with_current(|_, state| {
-                let parser = net::record_get(state, "parser");
-                np::payload_mut::<Conn>(parser, &PARSER).ok().map(f)
-            })
+            .with_current(|_, state| with_parser(state, f))
             .flatten()
     }
+}
+
+unsafe fn with_parser<R>(state: f64, f: impl FnOnce(&mut Conn) -> R) -> Option<R> {
+    let parser = net::record_get(state, "parser");
+    unsafe { np::payload_mut::<Conn>(parser, &PARSER).ok().map(f) }
+}
+
+/// Like `with_conn`, but sample the current incarnation and keep it for later effects.
+fn with_projected_conn<R>(
+    value: f64,
+    f: impl FnOnce(&mut Conn) -> Option<R>,
+) -> Option<(RootedSocket, R)> {
+    // SAFETY: the sized-response checks only inspect or update parser state.
+    unsafe { RootedSocket::new_with_state(value, |state| with_parser(state, f).flatten()) }
 }
 
 /// Visit children through the delegate's existing ordinary ownership graph.
@@ -1044,8 +1055,8 @@ pub(crate) fn send_response_notified(
 /// Commit the head of request `seq`'s response as `len` sized bytes on a
 /// connection that stays open, and answer the `keepAliveTimeout` it
 /// advertises. `None`, having changed nothing, for any other exchange.
-pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> Option<f64> {
-    with_conn(conn_id, |c| {
+pub(crate) fn commit_sized_head(conn_id: f64, seq: u64, len: u64) -> Option<(RootedSocket, f64)> {
+    with_projected_conn(conn_id, |c| {
         let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
         if !listening || !owns(c, seq) {
             return None;
@@ -1066,20 +1077,18 @@ pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> O
         active.framing = Framing::Sized(len);
         Some(timeout)
     })
-    .flatten()
 }
 
 /// The sized length [`commit_sized_head`] committed for request `seq`, while
 /// its response is still owed.
-pub(crate) fn committed_length(conn_id: &RootedSocket, seq: u64) -> Option<u64> {
-    with_conn(conn_id, |c| match c.active.as_ref() {
+pub(crate) fn committed_length(conn_id: f64, seq: u64) -> Option<(RootedSocket, u64)> {
+    with_projected_conn(conn_id, |c| match c.active.as_ref() {
         Some(a) if a.seq == seq && !a.head_sent && !c.destroyed => match a.framing {
             Framing::Sized(len) => Some(len),
             _ => None,
         },
         _ => None,
     })
-    .flatten()
 }
 
 /// Send the whole message [`commit_sized_head`] committed.
