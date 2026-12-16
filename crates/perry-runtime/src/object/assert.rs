@@ -46,6 +46,21 @@ fn is_function_value(value: f64) -> bool {
     string_header_to_string(ptr) == "function"
 }
 
+fn is_string_value(value: f64) -> bool {
+    let jv = crate::value::JSValue::from_bits(value.to_bits());
+    jv.is_string() || jv.is_short_string()
+}
+
+/// Node's `throws`/`rejects` family: a string second argument is the failure
+/// message, not a matcher (`assert.throws(fn, "label")` passes for any throw).
+fn split_string_matcher(expected: f64, message: f64) -> (f64, f64) {
+    if is_string_value(expected) && is_null_or_undefined(message) {
+        (undefined_f64(), expected)
+    } else {
+        (expected, message)
+    }
+}
+
 fn is_null_or_undefined(value: f64) -> bool {
     let jv = crate::value::JSValue::from_bits(value.to_bits());
     jv.is_null() || jv.is_undefined()
@@ -168,14 +183,23 @@ fn object_matcher_matches(actual: f64, expected: f64) -> bool {
         return false;
     }
 
+    // Node tests every own enumerable key of the validator object, not only
+    // `name`/`message`/`code`/`errno`: `{ status: 503 }` must compare the
+    // thrown error's `status` (an own field set by an Error subclass).
+    let expected_ptr =
+        crate::value::JSValue::from_bits(expected.to_bits()).as_pointer::<ObjectHeader>();
+    let expected_keys = crate::object::js_object_keys(expected_ptr);
+    let expected_key_count = crate::array::js_array_length(expected_keys);
     let mut saw_expected_key = false;
-    for key in ["name", "message", "code", "errno"] {
-        let expected_prop = read_property(expected, key);
+    for index in 0..expected_key_count {
+        let key_value = crate::array::js_array_get_f64(expected_keys, index);
+        let key = value_to_string(key_value);
+        let expected_prop = read_property(expected, &key);
         if is_null_or_undefined(expected_prop) {
             continue;
         }
         saw_expected_key = true;
-        let actual_prop = read_property(actual, key);
+        let actual_prop = read_property(actual, &key);
         // Node compares every key the validator object specifies: if it
         // names `code`/`errno`/`name`/`message`, the thrown error must carry
         // an equal value. A missing or mismatching value on the thrown error
@@ -191,6 +215,7 @@ fn object_matcher_matches(actual: f64, expected: f64) -> bool {
         }
         if !assert_same_value(actual_prop, expected_prop)
             && crate::value::js_jsvalue_loose_equals(actual_prop, expected_prop) == 0
+            && !deep_equal_bool(actual_prop, expected_prop)
         {
             return false;
         }
@@ -280,7 +305,14 @@ fn expected_error_matches(thrown: f64, expected: f64) -> bool {
     if is_plain_matcher_object(expected) {
         return object_matcher_matches(thrown, expected);
     }
-    if crate::value::js_is_truthy(crate::object::js_instanceof_dynamic(thrown, expected)) != 0 {
+    // Node only tries `instanceof` when `expected.prototype !== undefined`:
+    // an arrow validator has no prototype, and `instanceof` against it (or
+    // against any other non-constructor) would throw a TypeError out of the
+    // assertion instead of calling the validator below. Trap that throw and
+    // treat it as "not an instance".
+    let is_instance =
+        crate::exception::catch_js_throw(|| crate::object::js_instanceof_dynamic(thrown, expected));
+    if matches!(is_instance, Ok(v) if crate::value::js_is_truthy(v) != 0) {
         return true;
     }
     if constructor_name_matches_builtin_error(thrown, expected) {
@@ -1170,6 +1202,7 @@ pub extern "C" fn js_assert_does_not_match(actual: f64, expected: f64, message: 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_throws(block: f64, expected: f64, message: f64) -> f64 {
+    let (expected, message) = split_string_matcher(expected, message);
     if !is_function_value(block) {
         invalid_function_argument("fn", block);
     }
@@ -1197,6 +1230,7 @@ pub extern "C" fn js_assert_throws(block: f64, expected: f64, message: f64) -> f
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_does_not_throw(block: f64, expected: f64, message: f64) -> f64 {
+    let (expected, message) = split_string_matcher(expected, message);
     if !is_function_value(block) {
         invalid_function_argument("fn", block);
     }
@@ -1223,6 +1257,7 @@ pub extern "C" fn js_assert_does_not_throw(block: f64, expected: f64, message: f
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_rejects(input: f64, expected: f64, message: f64) -> f64 {
+    let (expected, message) = split_string_matcher(expected, message);
     let source = promise_from_assert_async_input(input);
     if source.validation_error {
         return promise_value_from_ptr(source.promise);
@@ -1246,6 +1281,7 @@ pub extern "C" fn js_assert_rejects(input: f64, expected: f64, message: f64) -> 
 
 #[unsafe(no_mangle)]
 pub extern "C" fn js_assert_does_not_reject(input: f64, expected: f64, message: f64) -> f64 {
+    let (expected, message) = split_string_matcher(expected, message);
     let source = promise_from_assert_async_input(input);
     if source.validation_error {
         return promise_value_from_ptr(source.promise);
@@ -1451,6 +1487,50 @@ mod regexp_matcher_tests {
             error_value(b"nope"),
             regexp_value(b"will-not-match")
         ));
+    }
+
+    /// An arrow-function validator has no `prototype`; Node skips the
+    /// `instanceof` check and calls it. It must not throw a TypeError.
+    #[test]
+    fn arrow_validator_without_prototype_is_called() {
+        extern "C" fn accept_all(
+            _closure: *const crate::closure::ClosureHeader,
+            _this: crate::closure::JsThis,
+            _arg: f64,
+        ) -> f64 {
+            f64::from_bits(crate::value::JSValue::bool(true).bits())
+        }
+        let validator = crate::closure::js_closure_alloc(crate::fn_info!(accept_all, 1), 0);
+        let validator = crate::value::js_nanbox_pointer(validator as i64);
+        assert!(expected_error_matches(error_value(b"x"), validator));
+    }
+
+    /// An object validator compares every own key, including fields an Error
+    /// subclass sets (`{ status: 503 }`), not only name/message/code/errno.
+    #[test]
+    fn object_validator_compares_custom_fields() {
+        let thrown = error_value(b"x");
+        let thrown_ptr =
+            crate::value::JSValue::from_bits(thrown.to_bits()).as_pointer::<ObjectHeader>();
+        crate::object::js_object_set_field_by_name(thrown_ptr as *mut _, jsstr(b"status"), 503.0);
+        let validator = crate::object::js_object_alloc(0, 1);
+        crate::object::js_object_set_field_by_name(validator, jsstr(b"status"), 503.0);
+        let validator = crate::value::js_nanbox_pointer(validator as i64);
+        assert!(expected_error_matches(thrown, validator));
+        let other = crate::object::js_object_alloc(0, 1);
+        crate::object::js_object_set_field_by_name(other, jsstr(b"status"), 400.0);
+        let other = crate::value::js_nanbox_pointer(other as i64);
+        assert!(!expected_error_matches(thrown, other));
+    }
+
+    /// `assert.throws(fn, "label")`: the string is the message, not a matcher.
+    #[test]
+    fn string_second_argument_is_the_message() {
+        let label = string_f64("label");
+        let (expected, message) = split_string_matcher(label, undefined_f64());
+        assert!(is_null_or_undefined(expected));
+        assert_eq!(message.to_bits(), label.to_bits());
+        assert!(expected_error_matches(error_value(b"x"), expected));
     }
 
     /// A RegExp *value on a validator key* is a different matcher and is still

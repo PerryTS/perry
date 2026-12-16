@@ -1,0 +1,1 @@
+- `assert.throws` and `assert.rejects` now accept a string second argument as the failure message and call arrow-function validators, as Node does. Both used to throw a TypeError out of the assertion.
