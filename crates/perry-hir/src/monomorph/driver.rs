@@ -28,13 +28,6 @@ pub fn monomorphize_modules<'a>(modules: impl IntoIterator<Item = &'a mut Module
 }
 
 fn monomorphize_with_context(module: &mut Module, ctx: &mut MonomorphizationContext) {
-    for c in &mut module.classes {
-        if c.is_literal_shape() {
-            if let Some(f) = &mut c.constructor {
-                crate::lexical_frames::literal_constructor(f, &mut ctx.frame_ids);
-            }
-        }
-    }
     let idx = ModuleIndex::new(module);
 
     // First pass: collect all generic instantiations from the code
