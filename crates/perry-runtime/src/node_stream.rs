@@ -1903,8 +1903,8 @@ use compose_live::*;
 
 #[path = "node_stream_state_view.rs"]
 mod state_view;
-pub(crate) use state_view::set_reading_more_on_sealed_state;
 use state_view::*;
+pub(crate) use state_view::{birth_high_water_mark, set_reading_more_on_sealed_state};
 
 #[path = "node_stream_json.rs"]
 mod json_stream;
@@ -1912,7 +1912,7 @@ pub(crate) use json_stream::*;
 
 #[path = "node_stream_constructors.rs"]
 mod constructors;
-pub(crate) use constructors::{init_readable_native, note_birth_carriers};
+pub(crate) use constructors::{init_readable_in_slots, init_readable_native, note_birth_carriers};
 pub(crate) mod http_incoming;
 pub use constructors::*;
 
@@ -1931,11 +1931,15 @@ pub(crate) use proto_methods::{
     is_builtin_stream_method, stream_prototype_value, user_hook_value, StreamProto,
 };
 use state_record::*;
+pub(crate) use state_record::{
+    is_stream_record_word, js_node_http_request_lean_flags, record_alias_word, response_own_state,
+    store_record_alias_word,
+};
 #[cfg(test)]
 pub(crate) use state_record::{
-    is_stream_record_word, test_read_inert_slot, test_record_slot_bits, test_write_inert_slot,
+    js_node_http_request_set_lean_flags, test_read_inert_slot, test_record_slot_bits,
+    test_write_inert_slot,
 };
-pub(crate) use state_record::{record_alias_word, store_record_alias_word};
 mod write_state;
 pub use constructors::{init_transform_in_place, init_writable_payload_in_place};
 use write_state::*;

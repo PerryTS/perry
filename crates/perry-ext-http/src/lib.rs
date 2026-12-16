@@ -774,6 +774,8 @@ fn make_request_handle(
 
 unsafe extern "C" {
     fn js_async_hooks_provider_init(type_ptr: *const u8, type_len: usize) -> u64;
+    fn js_async_hooks_provider_begin(type_ptr: *const u8, type_len: usize) -> u64;
+    fn js_async_hooks_provider_end(async_id: u64);
     fn js_async_hooks_provider_enter(async_id: u64);
     fn js_async_hooks_provider_leave(async_id: u64);
     fn js_async_hooks_provider_destroy(async_id: u64);

@@ -173,11 +173,13 @@ pub unsafe extern "C" fn js_perry_payload_attach(
     if crate::native_payload::payload_cell_of_object(obj).is_some() {
         return -1;
     }
+    // A stream record shares the object with a payload: the two hold different
+    // words. Any other traced state belongs to another family.
     // A1_UNPROVEN: record-first: payload family class layout word (kind-A/B question for S0f).
-    if !crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _)).is_null()
-        && crate::native_payload::is_payload_state_word(
-            (*crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _))).native_state,
-        )
+    let meta = crate::meta_read!(crate::meta_obj_runtime_born!(obj as *mut _));
+    if !meta.is_null()
+        && crate::native_payload::is_payload_state_word((*meta).native_state)
+        && !crate::node_stream::is_stream_record_word((*meta).native_state)
     {
         return -1;
     }

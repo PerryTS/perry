@@ -129,6 +129,7 @@ pub(crate) mod response_slot {
     pub(crate) const STATUS_MESSAGE: u32 = 33;
     pub(crate) const STATUS_CODE: u32 = 34;
     pub(crate) const PAYLOAD: u32 = 35;
+    pub(crate) const STATE: u32 = 36;
 }
 
 /// The payload slot's entry (`native_payload::PAYLOAD_ENTRY`), optional:
@@ -143,7 +144,11 @@ const PAYLOAD_SLOT: u8 = crate::object::key_attrs::PRIVATE_FIELD_ENTRY | OPT;
 // server's `_maxRequestsPerSocket`), each through the key's typed writer
 // (`slot_value`). `_events`/`_maxListeners`/`_eventsCount` are typed as
 // the shared emitter code writes them.
+// The payload key comes first, as the request's does: the payload is attached
+// before the constructor runs, so no later fill finds a present key after it.
 runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO_FAMILY, [
+    NP_SYMBOL_NATIVE_PAYLOAD @ response_slot::PAYLOAD => PAYLOAD_SLOT,
+    NP_SYMBOL_HTTP_RESPONSE_STATE: (fresh(Array.prototype)) @ response_slot::STATE => PRIVATE_CHILD,
     NP_ATOM_U_EVENTS: (fresh(%Layout:STREAM_EVENTS_OUTGOING%)) @ emitter_slot::EVENTS,
     NP_SYMBOL_SHAPE_MODE: (prim(bool)) @ emitter_slot::SHAPE_MODE,
     NP_ATOM_U_MAX_LISTENERS: (prim(undefined | num)) @ emitter_slot::MAX_LISTENERS,
@@ -179,7 +184,6 @@ runtime_layout!(SERVER_RESPONSE, 0x53490007, 0, &raw const SERVER_RESPONSE_PROTO
     NP_ATOM_U_EVENTS_COUNT: (prim(num)) @ emitter_slot::EVENTS_COUNT => OPT,
     NP_ATOM_STATUS_MESSAGE: (prim(str)) @ response_slot::STATUS_MESSAGE => OPT,
     NP_ATOM_STATUS_CODE: (prim(num)) @ response_slot::STATUS_CODE => OPT,
-    NP_SYMBOL_NATIVE_PAYLOAD @ response_slot::PAYLOAD => PAYLOAD_SLOT,
 ], realm = ["node:http.ServerResponse", "node:http2.Http2ServerResponse.prototype"]);
 
 runtime_prototype_family!(
@@ -411,10 +415,9 @@ runtime_atom!(reuse HS_ATOM_KEEP_ALIVE_INITIAL_DELAY, "keepAliveInitialDelay", "
 runtime_prototype_family!(HTTP_SERVER_PROTO_FAMILY = INTRINSIC_SERIAL_HTTP_SERVER_PROTOTYPE,);
 const PRIVATE_CHILD: u8 = crate::object::key_attrs::PRIVATE_FIELD_ENTRY | OPT;
 
+// Key order is the constructor's store order, the private children included:
+// a key filled past an earlier hole takes the server off its layout.
 runtime_layout!(HTTP_SERVER, 0x5349000A, 0, &raw const HTTP_SERVER_PROTO_FAMILY, [
-    NP_SYMBOL_HTTP_TRANSPORT: (fresh(Object.prototype)) => PRIVATE_CHILD,
-    NP_SYMBOL_NATIVE_PAYLOAD => PAYLOAD_SLOT,
-    NP_SYMBOL_HTTP_SERVER_STATE: (fresh(Object.prototype)) => PRIVATE_CHILD,
     // server/constructor.rs `with_options`: `options.IncomingMessage ||
     // IncomingMessage` (node's `storeHTTPOptions`).
     NP_SYMBOL_HTTP_INCOMING_MESSAGE: (or(field(arg(0), IncomingMessage), native("node:http.IncomingMessage"))) => OPT,
@@ -450,6 +453,9 @@ runtime_layout!(HTTP_SERVER, 0x5349000A, 0, &raw const HTTP_SERVER_PROTO_FAMILY,
     HS_ATOM_KEEP_ALIVE: (prim(bool)) => OPT,
     HS_ATOM_KEEP_ALIVE_INITIAL_DELAY: (prim(num)) => OPT,
     HS_ATOM_HIGH_WATER_MARK: (prim(num)) => OPT,
+    NP_SYMBOL_HTTP_SERVER_STATE: (fresh(Object.prototype)) => PRIVATE_CHILD,
+    NP_SYMBOL_HTTP_TRANSPORT: (fresh(Object.prototype)) => PRIVATE_CHILD,
+    NP_SYMBOL_NATIVE_PAYLOAD => PAYLOAD_SLOT,
     HS_ATOM_HTTP_ALLOW_HALF_OPEN: (prim(bool)) => OPT,
     HS_ATOM_TIMEOUT: (prim(num)) => OPT,
     HS_ATOM_MAX_HEADERS_COUNT: (prim(null)) => OPT,

@@ -567,6 +567,16 @@ pub fn snapshot(owner: f64) -> Option<tl::HandleSnapshot> {
         tl::link_snapshot_handle(&mut (*window.payload).core, window.link)
     }
 }
+/// The incarnation of the handle `owner` has open, as an exact number: its
+/// driver slot and that slot's generation.
+pub fn incarnation(owner: f64) -> Option<f64> {
+    unsafe {
+        let window = transport_window(owner).ok()?;
+        let [_, _, slot, generation] =
+            tl::link_handle_parts(&mut (*window.payload).core, window.link)?;
+        Some(f64::from(generation) * f64::from(1u32 << 21) + f64::from(slot))
+    }
+}
 pub fn matches(owner: f64, snapshot: &tl::HandleSnapshot) -> bool {
     unsafe {
         transport_window(owner).ok().is_some_and(|window| {

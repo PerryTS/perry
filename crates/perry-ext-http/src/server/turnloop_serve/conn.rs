@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::receive_timeout::Clock;
 
@@ -27,14 +27,16 @@ use turnloop_http::http1;
 use super::wire::{self, Framing};
 use crate::server::client_error::{self, ClientError, ClientErrorKind};
 use crate::server::request::{alloc_incoming_message, incoming_socket_assign, IncomingMessage};
-use crate::server::response::{alloc_http1_server_response_for_turnloop, ResponseShape};
+use crate::server::request_payload::ParsedRequest;
+use crate::server::response::{
+    alloc_http1_server_response_for_turnloop, response_route, ResponseShape,
+};
 use crate::server::server::{with_base_server, with_base_server_mut, HttpPendingRequest};
 
 /// The request being decoded, before it becomes an `IncomingMessage`.
 struct Building {
     method: String,
     url: String,
-    headers_lower: HashMap<String, String>,
     raw_headers: Vec<(String, String)>,
     body: Vec<u8>,
     version: u8,
@@ -305,7 +307,7 @@ pub(crate) extern "C" fn sink(completion: *const tl::NetCompletion) {
             )
         };
         match received {
-            Some((socket, Some(Some(step)))) => deliver_feed(&socket, bytes, step),
+            Some((socket, Some(Some(turn)))) => deliver_feed(&socket, bytes, turn),
             Some((socket, None)) => net::receive_tls(socket.value(), bytes),
             _ => {}
         }
@@ -466,35 +468,35 @@ fn is_websocket(id: &RootedSocket) -> bool {
     with_conn(id, |c| c.websocket).unwrap_or(false)
 }
 
-fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Step> {
+fn feed_step(c: &mut Conn, bytes: &[u8]) -> Option<Turn> {
     if c.websocket {
         return None;
     }
     if c.closing || c.destroyed {
-        return Some(Step::Idle);
+        return Some(turn_of(c, Step::Idle));
     }
     if c.handshaking {
         c.clock = Clock::Receiving(Instant::now());
         c.handshaking = false;
     }
     if c.active.is_none() && !c.paused && !bytes.is_empty() {
-        c.clock.receiving(Instant::now());
+        c.clock.receiving(Instant::now);
     }
     c.input.extend_from_slice(bytes);
-    Some(decode_step(c))
+    Some(decode_turn(c))
 }
 
-fn deliver_feed(id: &RootedSocket, bytes: &[u8], step: Option<Step>) {
-    match step {
-        Some(step) => decode_after(id, Some(step)),
+fn deliver_feed(id: &RootedSocket, bytes: &[u8], turn: Option<Turn>) {
+    match turn {
+        Some(turn) => decode_after(id, Some(turn)),
         // End the HTTP borrow before WebSocket callbacks can close/reopen.
         None => perry_ext_ws::native_socket::on_data(id.value(), bytes),
     }
 }
 
 fn feed(id: &RootedSocket, bytes: &[u8]) {
-    if let Some(step) = with_conn(id, |c| feed_step(c, bytes)) {
-        deliver_feed(id, bytes, step);
+    if let Some(turn) = with_conn(id, |c| feed_step(c, bytes)) {
+        deliver_feed(id, bytes, turn);
     }
 }
 
@@ -511,7 +513,7 @@ enum Step {
     /// `100 Continue` before it sends the body.
     /// The exchange, its request's native half (born as an object outside
     /// the connection borrow), and whether to send `100 Continue`.
-    Dispatch(HttpPendingRequest, Box<IncomingMessage>, bool),
+    Dispatch(HttpPendingRequest, ParsedRequest, bool),
     /// A head with `Expect: 100-continue` was decoded: answer
     /// `100 Continue` now, then keep decoding (the body follows it).
     Continue,
@@ -521,13 +523,42 @@ enum Step {
     Failed(turnloop_http::Error),
 }
 
+/// One decode step and what acting on it needs from the connection, taken in
+/// the borrow that decoded: nothing between the two can change it.
+struct Turn {
+    step: Step,
+    clock: Clock,
+    remaining: Option<Duration>,
+    gone: bool,
+    server: ServerOwner,
+    /// The request being answered, 0 for none.
+    seq: u64,
+}
+
+fn turn_of(c: &Conn, step: Step) -> Turn {
+    let (clock, remaining) = conn_deadline(c);
+    Turn {
+        step,
+        clock,
+        remaining,
+        gone: c.closing || c.destroyed,
+        server: c.server,
+        seq: c.active.as_ref().map_or(0, |a| a.seq),
+    }
+}
+
+fn decode_turn(c: &mut Conn) -> Turn {
+    let step = decode_step(c);
+    turn_of(c, step)
+}
+
 fn decode_step(c: &mut Conn) -> Step {
     loop {
         if c.destroyed || c.paused || c.handshaking {
             return Step::Idle;
         }
         if !c.input.is_empty() && c.active.is_none() {
-            c.clock.receiving(Instant::now());
+            c.clock.receiving(Instant::now);
         }
         let step = match c.decoder.receive(&c.input) {
             Ok(step) => step,
@@ -541,7 +572,7 @@ fn decode_step(c: &mut Conn) -> Step {
                     &mut head.headers,
                     &c.input[..consumed],
                 );
-                let mut building = building_from(&head);
+                let mut building = building_from(head);
                 // A client that sent `Expect: 100-continue` withholds the
                 // body until it sees `100 Continue`, and this decoder only
                 // dispatches a request at its END — so waiting for the
@@ -634,47 +665,37 @@ fn decode_step(c: &mut Conn) -> Step {
     }
 }
 
-fn decode(id: &RootedSocket) {
-    decode_after(id, None);
-}
-
-fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
+fn decode_after(id: &RootedSocket, mut initial: Option<Turn>) {
     loop {
         // Head/body/trailer steps do not run JS or allocate GC objects.
         // Keep the same proven parser until an externally visible action.
-        let step = initial.take().or_else(|| with_conn(id, decode_step));
-        refresh_deadline(id);
-        if with_conn(id, |c| c.closing || c.destroyed).unwrap_or(true) {
+        let Some(turn) = initial.take().or_else(|| with_conn(id, decode_turn)) else {
+            return;
+        };
+        let fired = apply_deadline(id, turn.clock, turn.remaining);
+        if turn.gone || fired && with_conn(id, |c| c.closing || c.destroyed).unwrap_or(true) {
             return;
         }
-        match step {
-            None | Some(Step::Idle) => return,
-            Some(Step::Again) => continue,
-            Some(Step::Continue) => {
+        let (server, seq) = (turn.server, turn.seq);
+        match turn.step {
+            Step::Idle => return,
+            Step::Again => continue,
+            Step::Continue => {
                 write_raw(id, b"HTTP/1.1 100 Continue\r\n\r\n");
                 continue;
             }
-            Some(Step::Dispatch(mut request, message, send_continue)) => {
-                cancel_deadline(id);
-                // The response is born here, outside the connection borrow:
-                // the birth allocates. Nothing allocates between the birth
-                // and the queue, where the server's scanner reaches it.
-                let seq = with_conn(id, |c| c.active.as_ref().map(|a| a.seq))
-                    .flatten()
-                    .unwrap_or(0);
-                let max_requests = with_conn(id, |c| c.server.address())
-                    .and_then(|server| with_base_server(server, |s| s.max_requests_per_socket))
-                    .unwrap_or(0.0);
+            Step::Dispatch(mut request, message, send_continue) => {
+                net::deadline_park(id.value());
+                // The messages are born outside the connection borrow: a
+                // birth allocates. Nothing allocates between the last one
+                // and the queue, where the server's scanner reaches them.
                 // node's `new server[kIncomingMessage](socket)`.
                 let roots = perry_ffi::TransientRootScope::enter();
-                let Some(server) = with_conn(id, |c| c.server) else {
-                    return;
-                };
                 let request_class = match server {
                     ServerOwner::Http(_) => {
                         let owner = roots
                             .root_nanbox(crate::server::server::object::value(server.address()));
-                        Some(crate::server::server::object::message_class(&owner, false))
+                        crate::server::server::object::message_class(&owner, false)
                     }
                     ServerOwner::Legacy(id) => {
                         with_base_server(id, |s| s.request_class).filter(|value| {
@@ -684,17 +705,29 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                 };
                 let req = roots.root_nanbox(unsafe {
                     crate::server::request_payload::alloc_parsed_request(
-                        *message,
+                        message,
                         id.value(),
                         request_class,
+                        || {
+                            with_conn(id, |c| (c.peer_address.clone(), c.peer_port))
+                                .unwrap_or_default()
+                        },
                     )
                 });
-                let response = alloc_http1_server_response_for_turnloop(
-                    id.value(),
-                    seq,
-                    req.get(),
-                    max_requests,
-                );
+                let response = match server {
+                    // The dispatch constructs `server[kServerResponse]` once,
+                    // from the socket and the route.
+                    ServerOwner::Http(_) => {
+                        request.route = response_route(id.value(), seq);
+                        id.value()
+                    }
+                    ServerOwner::Legacy(server) => alloc_http1_server_response_for_turnloop(
+                        id.value(),
+                        seq,
+                        req.get(),
+                        with_base_server(server, |s| s.max_requests_per_socket).unwrap_or(0.0),
+                    ),
+                };
                 request.server_handle = server.address();
                 request.request = req.get();
                 request.response = response;
@@ -706,17 +739,17 @@ fn decode_after(id: &RootedSocket, mut initial: Option<Step>) {
                 }
                 return;
             }
-            Some(Step::Upgrade(building)) => {
+            Step::Upgrade(building) => {
                 cancel_deadline(id);
                 on_upgrade(id, building);
                 return;
             }
-            Some(Step::WebSocket(building)) => {
+            Step::WebSocket(building) => {
                 cancel_deadline(id);
                 on_websocket(id, building);
                 return;
             }
-            Some(Step::Failed(error)) => {
+            Step::Failed(error) => {
                 bad_request(id, error);
                 return;
             }
@@ -745,34 +778,44 @@ pub(crate) fn has_listener(server_handle: i64, name: &str) -> bool {
     .unwrap_or(false)
 }
 
-fn building_from(head: &http1::Head) -> Building {
-    let mut headers_lower = HashMap::new();
-    let mut raw_headers = Vec::with_capacity(head.headers.len());
-    for header in &head.headers {
-        let Ok(value) = std::str::from_utf8(&header.value) else {
-            continue;
-        };
-        headers_lower.insert(header.name.to_ascii_lowercase(), value.to_string());
-        raw_headers.push((header.name.clone(), value.to_string()));
-    }
-    let connection = headers_lower.get("connection").cloned();
-    let websocket_upgrade = headers_lower
-        .get("upgrade")
-        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
-        && headers_lower.contains_key("sec-websocket-key");
-    let upgrade = headers_lower.contains_key("upgrade")
+/// The value of the last header line named `name`.
+fn last_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .rfind(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
+}
+
+/// The lowercase-keyed map of a request that stays a registry handle; an
+/// object request builds node's `headers` from its raw list instead.
+fn lowercase_headers(headers: &[(String, String)]) -> HashMap<String, String> {
+    headers
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
+        .collect()
+}
+
+fn building_from(head: http1::Head) -> Building {
+    let raw_headers: Vec<(String, String)> = head
+        .headers
+        .into_iter()
+        .filter_map(|header| Some((header.name, String::from_utf8(header.value).ok()?)))
+        .collect();
+    let connection = last_header(&raw_headers, "connection").map(str::to_owned);
+    let upgrade_to = last_header(&raw_headers, "upgrade");
+    let websocket_upgrade = upgrade_to.is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
+        && last_header(&raw_headers, "sec-websocket-key").is_some();
+    let upgrade = upgrade_to.is_some()
         && connection.as_deref().is_some_and(|v| {
             v.to_ascii_lowercase()
                 .split(',')
                 .any(|t| t.trim() == "upgrade")
         });
-    let expects_continue = headers_lower
-        .get("expect")
+    let expects_continue = last_header(&raw_headers, "expect")
         .is_some_and(|v| v.to_ascii_lowercase().contains("100-continue"));
     Building {
-        method: head.method.clone(),
-        url: head.target.clone(),
-        headers_lower,
+        method: head.method,
+        url: head.target,
         raw_headers,
         body: Vec::new(),
         version: head.version,
@@ -786,23 +829,13 @@ fn building_from(head: &http1::Head) -> Building {
 
 /// Turn a fully decoded request into the `(req, res)` handle pair the pump
 /// dispatches.
-fn finish_request(
-    c: &mut Conn,
-    building: Building,
-) -> (HttpPendingRequest, Box<IncomingMessage>, bool) {
-    let mut im = IncomingMessage::new(
-        building.method.clone(),
-        building.url.clone(),
-        building.headers_lower.clone(),
-        building.raw_headers.clone(),
-        building.body,
-        c.peer_address.clone(),
-        c.peer_port,
-    );
-    im.http_version = if building.version == 0 {
-        "1.0".to_string()
-    } else {
-        "1.1".to_string()
+fn finish_request(c: &mut Conn, building: Building) -> (HttpPendingRequest, ParsedRequest, bool) {
+    let parsed = ParsedRequest {
+        method: building.method.clone(),
+        url: building.url,
+        raw_headers: building.raw_headers,
+        body: building.body,
+        version: building.version,
     };
 
     // `'checkContinue'` listeners of a server object are counted at dispatch:
@@ -848,12 +881,13 @@ fn finish_request(
             // Both born by the dispatch step, outside this connection borrow.
             request: f64::from_bits(JsValue::UNDEFINED.bits()),
             response: f64::from_bits(JsValue::UNDEFINED.bits()),
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
             is_check_continue,
         },
-        Box::new(im),
+        parsed,
         send_continue,
     )
 }
@@ -946,12 +980,20 @@ pub(crate) fn send_response_notified(
             }
         }
         wire::align_headers(&mut shape.headers, framing, shape.auto_content_length);
-        let head = match wire::encode_head(
-            shape.status,
-            shape.status_message.as_deref(),
-            &shape.headers,
-            framing,
-        ) {
+        let message = shape.status_message.as_deref();
+        // A sized body that is whole follows its head as it is.
+        if framing == Framing::Sized(body.len() as u64)
+            && shape.trailers.is_empty()
+            && let Some(mut out) = wire::plain_head(shape.status, message, &shape.headers, framing)
+        {
+            out.extend_from_slice(&body);
+            if let Some(active) = c.active.as_mut() {
+                active.head_sent = true;
+                active.framing = framing;
+            }
+            return Some((out, framing));
+        }
+        let head = match wire::encode_head(shape.status, message, &shape.headers, framing) {
             Ok(head) => head,
             // A response the encoder refuses (a header the handler set that is
             // not a valid field, a declared length that contradicts the body)
@@ -997,6 +1039,59 @@ pub(crate) fn send_response_notified(
     let armed = write_raw_notified(conn_id, &out, notify);
     complete_response(conn_id, seq, framing);
     armed
+}
+
+/// Commit the head of request `seq`'s response as `len` sized bytes on a
+/// connection that stays open, and answer the `keepAliveTimeout` it
+/// advertises. `None`, having changed nothing, for any other exchange.
+pub(crate) fn commit_sized_head(conn_id: &RootedSocket, seq: u64, len: u64) -> Option<f64> {
+    with_conn(conn_id, |c| {
+        let listening = matches!(c.server, ServerOwner::Http(link) if net::is_listening(link));
+        if !listening || !owns(c, seq) {
+            return None;
+        }
+        let timeout = c.keep_alive_timeout_ms;
+        let active = c.active.as_mut()?;
+        if active.version != 1
+            || active.head_sent
+            || active.method == "HEAD"
+            || active
+                .connection
+                .as_deref()
+                .is_some_and(|v| !v.eq_ignore_ascii_case("keep-alive"))
+        {
+            return None;
+        }
+        active.keep_alive = true;
+        active.framing = Framing::Sized(len);
+        Some(timeout)
+    })
+    .flatten()
+}
+
+/// The sized length [`commit_sized_head`] committed for request `seq`, while
+/// its response is still owed.
+pub(crate) fn committed_length(conn_id: &RootedSocket, seq: u64) -> Option<u64> {
+    with_conn(conn_id, |c| match c.active.as_ref() {
+        Some(a) if a.seq == seq && !a.head_sent && !c.destroyed => match a.framing {
+            Framing::Sized(len) => Some(len),
+            _ => None,
+        },
+        _ => None,
+    })
+    .flatten()
+}
+
+/// Send the whole message [`commit_sized_head`] committed.
+pub(crate) fn send_committed(
+    conn_id: &RootedSocket,
+    seq: u64,
+    bytes: &[u8],
+    len: u64,
+    notify: &mut dyn FnMut() -> f64,
+) {
+    write_raw_notified(conn_id, bytes, Some(notify));
+    complete_response(conn_id, seq, Framing::Sized(len));
 }
 
 /// Write an interim (1xx) response on the connection answering `seq`.
@@ -1188,18 +1283,15 @@ fn complete_response(conn_id: &RootedSocket, seq: u64, framing: Framing) {
             // response headers alone would leave the next request parsed
             // against a decoder that never restarted.
             && c.decoder.reset().is_ok();
-        if reuse {
+        Some(reuse.then(|| {
             c.clock = Clock::KeepAlive(Instant::now());
-        }
-        Some(reuse)
+            // A pipelined request may already be buffered.
+            decode_turn(c)
+        }))
     });
     match decision {
-        Some(Some(true)) => {
-            refresh_deadline(conn_id);
-            // A pipelined request may already be buffered.
-            decode(conn_id);
-        }
-        Some(Some(false)) => finish_and_close(conn_id),
+        Some(Some(Some(turn))) => decode_after(conn_id, Some(turn)),
+        Some(Some(None)) => finish_and_close(conn_id),
         _ => {}
     }
 }
@@ -1504,8 +1596,7 @@ fn on_closed(id: &RootedSocket) {
 }
 
 fn on_timer(id: &RootedSocket) {
-    let state = deadline_state(id);
-    match state {
+    match with_conn(id, |c| conn_deadline(c)) {
         Some((Clock::Receiving(_), Some(left))) if left.is_zero() => {
             with_conn(id, |c| {
                 c.paused = true;
@@ -1566,43 +1657,52 @@ unsafe extern "C" fn secure_ready(
     f64::from_bits(JsValue::UNDEFINED.bits())
 }
 
-fn deadline_state(id: &RootedSocket) -> Option<(Clock, Option<std::time::Duration>)> {
-    with_conn(id, |c| {
-        if c.handshaking || c.closing || c.websocket {
-            return (Clock::Off, None);
-        }
-        let (request, headers) = with_base_server(c.server.address(), |server| {
+fn conn_deadline(c: &Conn) -> (Clock, Option<Duration>) {
+    if c.handshaking || c.closing || c.websocket || matches!(c.clock, Clock::Off) {
+        return (Clock::Off, None);
+    }
+    // The idle limit is the connection's own; only receipt asks the server.
+    let (request, headers) = match c.clock {
+        Clock::Receiving(_) => with_base_server(c.server.address(), |server| {
             (server.request_timeout, server.headers_timeout)
         })
-        .unwrap_or((300_000.0, 60_000.0));
-        (
-            c.clock,
-            c.clock.remaining(
-                c.building.is_some(),
-                request,
-                headers,
-                c.idle_close_ms,
-                Instant::now(),
-            ),
-        )
-    })
+        .unwrap_or((300_000.0, 60_000.0)),
+        _ => (0.0, 0.0),
+    };
+    let remaining = c.clock.remaining(
+        c.building.is_some(),
+        request,
+        headers,
+        c.idle_close_ms,
+        Instant::now(),
+    );
+    (c.clock, remaining)
 }
 
 fn refresh_deadline(id: &RootedSocket) {
-    let Some((clock, remaining)) = deadline_state(id) else {
-        return;
-    };
+    if let Some((clock, remaining)) = with_conn(id, |c| conn_deadline(c)) {
+        apply_deadline(id, clock, remaining);
+    }
+}
+
+/// Arm, park or run the deadline; whether it ran, and may have closed `id`.
+fn apply_deadline(id: &RootedSocket, clock: Clock, remaining: Option<Duration>) -> bool {
     match remaining {
-        Some(left) if left.is_zero() => on_timer(id),
+        Some(left) if left.is_zero() => {
+            on_timer(id);
+            return true;
+        }
         Some(left) => {
             let ms = u64::try_from(left.as_millis())
                 .unwrap_or(u64::MAX)
                 .saturating_add(u64::from(left.subsec_nanos() % 1_000_000 != 0));
             net::deadline_arm(id.value(), ms.max(1));
         }
-        None if !matches!(clock, Clock::Off) => cancel_deadline(id),
+        // Parked, not closed: the next request re-arms the same handle.
+        None if !matches!(clock, Clock::Off) => net::deadline_park(id.value()),
         None => {}
     }
+    false
 }
 
 fn cancel_deadline(id: &RootedSocket) {
@@ -1671,7 +1771,7 @@ fn on_websocket(id: &RootedSocket, building: Building) {
     let mut im = IncomingMessage::new(
         building.method,
         building.url,
-        building.headers_lower,
+        lowercase_headers(&building.raw_headers),
         building.raw_headers,
         Vec::new(),
         String::new(),
@@ -1732,7 +1832,7 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
     let mut im = IncomingMessage::new(
         building.method,
         building.url,
-        building.headers_lower,
+        lowercase_headers(&building.raw_headers),
         building.raw_headers,
         Vec::new(),
         String::new(),
@@ -1755,6 +1855,50 @@ fn on_upgrade(id: &RootedSocket, building: Building) {
         raw_socket_value: id.value(),
         head,
     });
+}
+
+#[cfg(test)]
+mod building_tests {
+    use super::*;
+
+    fn building(headers: &[(&str, &[u8])]) -> Building {
+        building_from(http1::Head {
+            method: "GET".into(),
+            target: "/".into(),
+            status: 0,
+            version: 1,
+            headers: headers
+                .iter()
+                .map(|(name, value)| http1::Header::new(name, value))
+                .collect(),
+            keep_alive: true,
+        })
+    }
+
+    #[test]
+    fn head_facts_read_the_last_line_of_a_name_in_any_case() {
+        let b = building(&[
+            ("CONNECTION", b"close"),
+            ("Connection", b"keep-alive, Upgrade"),
+            ("Upgrade", b"WebSocket"),
+            ("sec-websocket-KEY", b"k"),
+            ("Expect", b"100-Continue"),
+            ("X-Bad", b"\xff"),
+        ]);
+        assert_eq!(b.connection.as_deref(), Some("keep-alive, Upgrade"));
+        assert!(b.upgrade && b.websocket && b.expects_continue);
+        assert_eq!(
+            b.raw_headers.len(),
+            5,
+            "a value that is not UTF-8 is dropped"
+        );
+        assert_eq!(
+            lowercase_headers(&b.raw_headers).get("connection").unwrap(),
+            "keep-alive, Upgrade"
+        );
+        let b = building(&[("Upgrade", b"websocket"), ("Connection", b"keep-alive")]);
+        assert!(!b.upgrade && !b.websocket && !b.expects_continue);
+    }
 }
 
 #[cfg(test)]

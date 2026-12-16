@@ -352,7 +352,7 @@
     {
       "path": "crates/perry-runtime/src/node_stream_event_emitter_shape.rs",
       "function": "add_absent_listener",
-      "body_sha256": "9f37e85d4d936c1c1f959561e499b7a2702b683d388a2514f8da84cc321f7b48",
+      "body_sha256": "d9dc5ed2f3ce9c1686dd1783effd861697b3ee8322dd89931ab84088a6e52362",
       "claim": "Reviewed 2026-12-02 (introduced by cc1d425f59, which replaced add_first_listener_fast): with_string_bytes accepts inline strings. Only a STRING_TAG key is masked, and only to test whether it is already interned; every other string, the inline ones included, takes intern_lookup_bytes on its bytes, and a missing atom returns false to the full listener path.",
       "rule": "mask-cast",
       "support_files": [
@@ -362,7 +362,7 @@
     {
       "path": "crates/perry-runtime/src/node_stream_event_emitter_shape.rs",
       "function": "add_absent_listener",
-      "body_sha256": "9f37e85d4d936c1c1f959561e499b7a2702b683d388a2514f8da84cc321f7b48",
+      "body_sha256": "d9dc5ed2f3ce9c1686dd1783effd861697b3ee8322dd89931ab84088a6e52362",
       "claim": "Reviewed 2026-12-02 (introduced by cc1d425f59, which replaced add_first_listener_fast): with_string_bytes accepts inline strings. Only a STRING_TAG key is masked, and only to test whether it is already interned; every other string, the inline ones included, takes intern_lookup_bytes on its bytes, and a missing atom returns false to the full listener path.",
       "rule": "heap-tag-only",
       "support_files": [

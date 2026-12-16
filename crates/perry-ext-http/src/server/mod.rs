@@ -71,6 +71,7 @@ mod response;
 mod response_cork;
 mod response_end;
 mod response_fast;
+pub(crate) mod response_lean;
 mod response_methods;
 mod response_payload;
 mod server;
@@ -763,6 +764,7 @@ mod tests {
             server_handle: handle(),
             request: req,
             response: res,
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
@@ -792,6 +794,7 @@ mod tests {
             server_handle: 0,
             request: f64::from_bits(crate::server::types::TAG_UNDEFINED),
             response: pending_response,
+            route: None,
             skip_default_response: false,
             h2_stream_handle: 0,
             h2_stream_headers: Vec::new(),
