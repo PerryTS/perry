@@ -11,11 +11,8 @@ use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
@@ -39,49 +36,37 @@ pub fn create(_placeholder_ptr: *const u8, on_change: f64) -> i64 {
     let callback_ptr = unsafe { js_nanbox_get_pointer(on_change) } as *const u8;
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        let class_name = to_wide("EDIT");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WINDOW_STYLE(
-                    ES_MULTILINE as u32
-                        | ES_AUTOVSCROLL as u32
-                        | ES_WANTRETURN as u32
-                        | ES_LEFT as u32
-                        | WS_CHILD.0
-                        | WS_VISIBLE.0
-                        | WS_TABSTOP.0
-                        | WS_BORDER.0
-                        | WS_VSCROLL.0,
-                ),
-                0,
-                0,
-                400,
-                200,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    let class_name = to_wide("EDIT");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WINDOW_STYLE(
+                ES_MULTILINE as u32
+                    | ES_AUTOVSCROLL as u32
+                    | ES_WANTRETURN as u32
+                    | ES_LEFT as u32
+                    | WS_CHILD.0
+                    | WS_VISIBLE.0
+                    | WS_TABSTOP.0
+                    | WS_BORDER.0
+                    | WS_VSCROLL.0,
+            ),
+            0,
+            0,
+            400,
+            200,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget(hwnd, WidgetKind::TextArea, control_id);
-            TEXTAREA_CALLBACKS.with(|cb| {
-                cb.borrow_mut().insert(handle, callback_ptr);
-            });
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let handle = register_widget(0, WidgetKind::TextArea, control_id);
+        let handle = register_widget(hwnd, WidgetKind::TextArea, control_id);
         TEXTAREA_CALLBACKS.with(|cb| {
             cb.borrow_mut().insert(handle, callback_ptr);
         });
@@ -92,28 +77,19 @@ pub fn create(_placeholder_ptr: *const u8, on_change: f64) -> i64 {
 /// Set the text content of a TextArea (suppresses on_change to avoid
 /// re-entrant callback storms during programmatic updates).
 pub fn set_string(handle: i64, text_ptr: *const u8) {
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            let text = unsafe { str_from_header(text_ptr) };
-            let wide = to_wide(&text);
-            SUPPRESS_CHANGE.with(|s| *s.borrow_mut() = true);
-            unsafe {
-                let _ = SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr()));
-            }
-            SUPPRESS_CHANGE.with(|s| *s.borrow_mut() = false);
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        let text = unsafe { str_from_header(text_ptr) };
+        let wide = to_wide(&text);
+        SUPPRESS_CHANGE.with(|s| *s.borrow_mut() = true);
+        unsafe {
+            let _ = SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr()));
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, text_ptr);
+        SUPPRESS_CHANGE.with(|s| *s.borrow_mut() = false);
     }
 }
 
 /// Read the current text of a TextArea as a NaN-boxed StringHeader pointer.
 pub fn get_string(handle: i64) -> i64 {
-    #[cfg(target_os = "windows")]
     {
         if let Some(hwnd) = super::get_hwnd(handle) {
             let text = unsafe {
@@ -133,11 +109,6 @@ pub fn get_string(handle: i64) -> i64 {
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
-
     // Fallback: empty string.
     let str_ptr = perry_runtime::string::js_string_from_bytes(std::ptr::null(), 0);
     str_ptr as i64
@@ -150,39 +121,31 @@ pub fn handle_change(handle: i64) {
         return;
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            let text = unsafe {
-                let len = GetWindowTextLengthW(hwnd);
-                if len == 0 {
-                    String::new()
-                } else {
-                    let mut buf = vec![0u16; (len + 1) as usize];
-                    GetWindowTextW(hwnd, &mut buf);
-                    String::from_utf16_lossy(&buf[..len as usize])
-                }
-            };
-
-            let ptr = TEXTAREA_CALLBACKS.with(|cb| {
-                let callbacks = cb.borrow();
-                callbacks.get(&handle).copied()
-            });
-            if let Some(ptr) = ptr {
-                if ptr.is_null() {
-                    return;
-                }
-                let bytes = text.as_bytes();
-                let str_ptr =
-                    perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-                let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
-                unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, nanboxed) };
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        let text = unsafe {
+            let len = GetWindowTextLengthW(hwnd);
+            if len == 0 {
+                String::new()
+            } else {
+                let mut buf = vec![0u16; (len + 1) as usize];
+                GetWindowTextW(hwnd, &mut buf);
+                String::from_utf16_lossy(&buf[..len as usize])
             }
-        }
-    }
+        };
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
+        let ptr = TEXTAREA_CALLBACKS.with(|cb| {
+            let callbacks = cb.borrow();
+            callbacks.get(&handle).copied()
+        });
+        if let Some(ptr) = ptr {
+            if ptr.is_null() {
+                return;
+            }
+            let bytes = text.as_bytes();
+            let str_ptr =
+                perry_runtime::string::js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
+            let nanboxed = unsafe { js_nanbox_string(str_ptr as i64) };
+            unsafe { js_closure_call1(ptr, perry_ffi::JsThis::UNDEFINED, nanboxed) };
+        }
     }
 }

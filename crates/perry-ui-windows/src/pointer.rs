@@ -18,17 +18,11 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-#[cfg(target_os = "windows")]
 use windows::Win32::System::SystemServices::SS_NOTIFY;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetWindowLongW, SetWindowLongW, GWL_STYLE, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_XBUTTONDOWN,
@@ -76,7 +70,6 @@ pub(crate) fn scan_windows_pointer_gc_roots(visitor: &mut perry_ffi::GcRootVisit
     }
 }
 
-#[cfg(target_os = "windows")]
 fn install_subclass(handle: i64) {
     let Some(hwnd) = crate::widgets::get_hwnd(handle) else {
         return;
@@ -94,10 +87,6 @@ fn install_subclass(handle: i64) {
     });
 }
 
-#[cfg(not(target_os = "windows"))]
-fn install_subclass(_handle: i64) {}
-
-#[cfg(target_os = "windows")]
 fn enable_static_notifications(handle: i64) {
     let Some(hwnd) = crate::widgets::get_hwnd(handle) else {
         return;
@@ -117,10 +106,6 @@ fn enable_static_notifications(handle: i64) {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
-fn enable_static_notifications(_handle: i64) {}
-
-#[cfg(target_os = "windows")]
 fn arm_mouse_leave(hwnd: HWND) {
     let key = hwnd.0 as isize;
     let already = TRACKING.with(|s| s.borrow().contains(&key));
@@ -145,7 +130,6 @@ fn arm_mouse_leave(hwnd: HWND) {
 /// dividing by the app DPI scale so callbacks see the same coordinate
 /// space as the macOS / GTK4 backends. `LPARAM` is `(y_hi, x_lo)` of
 /// signed 16-bit client-area pixels.
-#[cfg(target_os = "windows")]
 fn decode_xy(lparam: LPARAM) -> (f64, f64) {
     let raw = lparam.0 as u32;
     let x_px = (raw & 0xFFFF) as i16 as f64;
@@ -154,7 +138,6 @@ fn decode_xy(lparam: LPARAM) -> (f64, f64) {
     (x_px / scale, y_px / scale)
 }
 
-#[cfg(target_os = "windows")]
 fn js_button_from_x_wparam(wparam: WPARAM) -> u32 {
     // X-button HIWORD: XBUTTON1=1 → web "back", XBUTTON2=2 → "forward".
     match (wparam.0 >> 16) & 0xFFFF {
@@ -164,7 +147,6 @@ fn js_button_from_x_wparam(wparam: WPARAM) -> u32 {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn pointer_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -180,7 +162,6 @@ unsafe extern "system" fn pointer_subclass_proc(
     DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
-#[cfg(target_os = "windows")]
 fn dispatch_message(handle: i64, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) {
     match msg {
         m if m == WM_MOUSEMOVE => {
@@ -263,7 +244,6 @@ fn dispatch_message(handle: i64, hwnd: HWND, msg: u32, wparam: WPARAM, lparam: L
     }
 }
 
-#[cfg(target_os = "windows")]
 fn fire_click(handle: i64) {
     let Some(cb_f64) = CLICK_CB.with(|c| c.borrow().get(&handle).copied()) else {
         return;
@@ -276,7 +256,6 @@ fn fire_click(handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn fire_pointer_event(cb_f64: f64, x: f64, y: f64, button: u32) {
     unsafe {
         let closure_ptr = js_nanbox_get_pointer(cb_f64);
@@ -288,7 +267,6 @@ fn fire_pointer_event(cb_f64: f64, x: f64, y: f64, button: u32) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn fire_hover(handle: i64, is_hovering: bool) {
     let Some(cb_f64) = HOVER_CB.with(|c| c.borrow().get(&handle).copied()) else {
         return;

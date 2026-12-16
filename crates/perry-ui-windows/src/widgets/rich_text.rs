@@ -14,11 +14,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, LoadLibraryW};
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
@@ -32,30 +29,18 @@ unsafe extern "C" {
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
 const EM_SETCHARFORMAT: u32 = 0x0444;
-#[cfg(target_os = "windows")]
 const SCF_SELECTION: u32 = 0x0001;
-#[cfg(target_os = "windows")]
 const CFM_BOLD: u32 = 0x0001;
-#[cfg(target_os = "windows")]
 const CFM_ITALIC: u32 = 0x0002;
-#[cfg(target_os = "windows")]
 const CFM_UNDERLINE: u32 = 0x0004;
-#[cfg(target_os = "windows")]
 const CFE_BOLD: u32 = CFM_BOLD;
-#[cfg(target_os = "windows")]
 const CFE_ITALIC: u32 = CFM_ITALIC;
-#[cfg(target_os = "windows")]
 const CFE_UNDERLINE: u32 = CFM_UNDERLINE;
-#[cfg(target_os = "windows")]
 const ES_MULTILINE: u32 = 0x0004;
-#[cfg(target_os = "windows")]
 const ES_AUTOVSCROLL: u32 = 0x0040;
-#[cfg(target_os = "windows")]
 const ES_WANTRETURN: u32 = 0x1000;
 
-#[cfg(target_os = "windows")]
 #[repr(C)]
 #[derive(Default)]
 struct CharFormat2W {
@@ -81,7 +66,6 @@ struct CharFormat2W {
     b_underline_color: u8,
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_richedit_loaded() {
     static ONCE: OnceLock<()> = OnceLock::new();
     ONCE.get_or_init(|| {
@@ -107,99 +91,71 @@ pub(crate) fn scan_windows_rich_text_gc_roots(visitor: &mut perry_ffi::GcRootVis
 pub fn create(width: f64, height: f64, on_change: f64) -> i64 {
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_richedit_loaded();
-        // MSFTEDIT_CLASS = "RichEdit50W" (the post-1.0 RichEdit class).
-        let class_name = to_wide("RichEdit50W");
-        let style = WINDOW_STYLE(
-            ES_MULTILINE
-                | ES_AUTOVSCROLL
-                | ES_WANTRETURN
-                | WS_CHILD.0
-                | WS_VISIBLE.0
-                | WS_TABSTOP.0
-                | WS_VSCROLL.0
-                | WS_BORDER.0,
+    ensure_richedit_loaded();
+    // MSFTEDIT_CLASS = "RichEdit50W" (the post-1.0 RichEdit class).
+    let class_name = to_wide("RichEdit50W");
+    let style = WINDOW_STYLE(
+        ES_MULTILINE
+            | ES_AUTOVSCROLL
+            | ES_WANTRETURN
+            | WS_CHILD.0
+            | WS_VISIBLE.0
+            | WS_TABSTOP.0
+            | WS_VSCROLL.0
+            | WS_BORDER.0,
+    );
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(std::ptr::null()),
+            style,
+            0,
+            0,
+            width.max(40.0) as i32,
+            height.max(40.0) as i32,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
         );
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(std::ptr::null()),
-                style,
-                0,
-                0,
-                width.max(40.0) as i32,
-                height.max(40.0) as i32,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            );
-            let Ok(hwnd) = hwnd else {
-                return register_widget(
-                    HWND(std::ptr::null_mut()),
-                    WidgetKind::RichText,
-                    control_id,
-                );
-            };
-            let handle = register_widget(hwnd, WidgetKind::RichText, control_id);
-            CALLBACKS.with(|m| {
-                m.borrow_mut().insert(handle, on_change);
-            });
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (width, height, on_change);
-        register_widget(0, WidgetKind::RichText, control_id)
+        let Ok(hwnd) = hwnd else {
+            return register_widget(HWND(std::ptr::null_mut()), WidgetKind::RichText, control_id);
+        };
+        let handle = register_widget(hwnd, WidgetKind::RichText, control_id);
+        CALLBACKS.with(|m| {
+            m.borrow_mut().insert(handle, on_change);
+        });
+        handle
     }
 }
 
 pub fn set_string(handle: i64, text_ptr: *const u8) {
     let s = unsafe { str_from_header(text_ptr) };
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = super::get_hwnd(handle) else {
-            return;
-        };
-        let wide = to_wide(&s);
-        unsafe {
-            SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).ok();
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, s);
+    let Some(hwnd) = super::get_hwnd(handle) else {
+        return;
+    };
+    let wide = to_wide(&s);
+    unsafe {
+        SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).ok();
     }
 }
 
 pub fn get_string(handle: i64) -> f64 {
     let undefined = f64::from_bits(0x7FFC_0000_0000_0001);
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = super::get_hwnd(handle) else {
-            return undefined;
-        };
-        unsafe {
-            // 64KB is the practical RichEdit working-set ceiling; above
-            // that callers should switch to EM_STREAMOUT.
-            let mut buf = vec![0u16; 64 * 1024];
-            let len = GetWindowTextW(hwnd, &mut buf) as usize;
-            let s = String::from_utf16_lossy(&buf[..len]);
-            let bytes = s.as_bytes();
-            let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
-            js_nanbox_string(header as i64)
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-        undefined
+    let Some(hwnd) = super::get_hwnd(handle) else {
+        return undefined;
+    };
+    unsafe {
+        // 64KB is the practical RichEdit working-set ceiling; above
+        // that callers should switch to EM_STREAMOUT.
+        let mut buf = vec![0u16; 64 * 1024];
+        let len = GetWindowTextW(hwnd, &mut buf) as usize;
+        let s = String::from_utf16_lossy(&buf[..len]);
+        let bytes = s.as_bytes();
+        let header = js_string_from_bytes(bytes.as_ptr(), bytes.len() as i64);
+        js_nanbox_string(header as i64)
     }
 }
 
@@ -247,21 +203,13 @@ pub fn get_html(handle: i64) -> f64 {
         // Re-derive the plain text from get_string and unwrap the
         // NaN-boxed STRING. We can't unwrap easily here, so re-read
         // directly via Win32 APIs (matches the get_string body).
-        #[cfg(target_os = "windows")]
-        {
-            let Some(hwnd) = super::get_hwnd(handle) else {
-                return f64::from_bits(0x7FFC_0000_0000_0001);
-            };
-            let mut buf = vec![0u16; 64 * 1024];
-            unsafe {
-                let len = GetWindowTextW(hwnd, &mut buf) as usize;
-                String::from_utf16_lossy(&buf[..len])
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            let _ = handle;
-            String::new()
+        let Some(hwnd) = super::get_hwnd(handle) else {
+            return f64::from_bits(0x7FFC_0000_0000_0001);
+        };
+        let mut buf = vec![0u16; 64 * 1024];
+        unsafe {
+            let len = GetWindowTextW(hwnd, &mut buf) as usize;
+            String::from_utf16_lossy(&buf[..len])
         }
     };
     let escaped = plain
@@ -276,7 +224,6 @@ pub fn get_html(handle: i64) -> f64 {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn toggle_effect(handle: i64, mask: u32, effect: u32) {
     let Some(hwnd) = super::get_hwnd(handle) else {
         return;
@@ -309,37 +256,21 @@ fn toggle_effect(handle: i64, mask: u32, effect: u32) {
 }
 
 pub fn toggle_bold(handle: i64) {
-    #[cfg(target_os = "windows")]
     toggle_effect(handle, CFM_BOLD, CFE_BOLD);
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
 }
 
 pub fn toggle_italic(handle: i64) {
-    #[cfg(target_os = "windows")]
     toggle_effect(handle, CFM_ITALIC, CFE_ITALIC);
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
 }
 
 pub fn toggle_underline(handle: i64) {
-    #[cfg(target_os = "windows")]
     toggle_effect(handle, CFM_UNDERLINE, CFE_UNDERLINE);
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
 }
 
 /// EN_CHANGE arrives via WM_COMMAND notify_code=0x0300 — already routed
 /// to textfield::handle_change for plain edits. This handler is the
 /// per-Combobox-style RichEdit branch the WM_COMMAND router can call
 /// once we wire the kind dispatch in mod.rs.
-#[cfg(target_os = "windows")]
 pub fn handle_change(handle: i64) {
     let on = CALLBACKS.with(|m| m.borrow().get(&handle).copied().unwrap_or(0.0));
     if on == 0.0 {

@@ -32,19 +32,12 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-#[cfg(target_os = "windows")]
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
-#[cfg(target_os = "windows")]
 use webview2_com::*;
-#[cfg(target_os = "windows")]
 use windows::core::{Interface, BOOL, PCWSTR, PWSTR};
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::Com::CoTaskMemFree;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
@@ -58,7 +51,6 @@ unsafe extern "C" {
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
 fn pcwstr_to_string(ptr: PWSTR) -> String {
     if ptr.0.is_null() {
         return String::new();
@@ -78,7 +70,6 @@ fn pcwstr_to_string(ptr: PWSTR) -> String {
 /// without it the async completion handler never fires. Idempotent — a thread
 /// already in an apartment returns `S_FALSE` / `RPC_E_CHANGED_MODE`, both of
 /// which are fine for our purposes (we just need an STA to exist).
-#[cfg(target_os = "windows")]
 fn ensure_com_sta() {
     use std::sync::Once;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -104,7 +95,6 @@ fn catch_panic<F: FnOnce() + std::panic::UnwindSafe>(label: &str, f: F) {
     }
 }
 
-#[cfg(target_os = "windows")]
 struct WebViewState {
     host_hwnd: HWND,
     controller: Option<ICoreWebView2Controller>,
@@ -119,7 +109,6 @@ struct WebViewState {
     pending_url: Option<String>,
 }
 
-#[cfg(target_os = "windows")]
 thread_local! {
     static WEBVIEW_STATES: RefCell<HashMap<i64, WebViewState>> = RefCell::new(HashMap::new());
     /// HWND.0 (as isize) → widget handle reverse-lookup for the WM_SIZE
@@ -139,21 +128,14 @@ pub(crate) fn scan_windows_webview_gc_roots(visitor: &mut perry_ffi::GcRootVisit
     });
 }
 
-#[cfg(target_os = "windows")]
 const WEBVIEW_SUBCLASS_ID: usize = 0x77_76_69_77; // 'w','v','i','w'
 
 /// True when `handle` belongs to a WebView. WebViews register their host
 /// HWND as `WidgetKind::Image`, so kind checks can't identify them — the
 /// message pump uses this to keep dialog-style Tab navigation away from
 /// WebView2's Chromium children (they own their keyboard handling).
-#[cfg(target_os = "windows")]
 pub fn is_webview(handle: i64) -> bool {
     WEBVIEW_STATES.with(|m| m.borrow().contains_key(&handle))
-}
-
-#[cfg(not(target_os = "windows"))]
-pub fn is_webview(_handle: i64) -> bool {
-    false
 }
 
 static NEXT_DATA_DIR_TAG: AtomicI64 = AtomicI64::new(1);
@@ -167,95 +149,85 @@ pub fn create(url_ptr: *const u8, width: f64, height: f64, ephemeral_hint: f64) 
     let control_id = alloc_control_id();
     let _ = ephemeral_hint;
 
-    #[cfg(target_os = "windows")]
-    {
-        // WebView2's `CreateCoreWebView2EnvironmentWithOptions` requires the
-        // calling thread to be a COM single-threaded apartment (STA) with a
-        // running message loop — otherwise the async environment-creation
-        // completion handler is never posted back to our pump and init times
-        // out with HRESULT(0x80070005) "no result", leaving the pane blank
-        // and firing no navigation events (issue #4835). The dialog / file
-        // picker paths already call `CoInitializeEx(APARTMENTTHREADED)` for
-        // the same reason; WebView never did. This call is idempotent and
-        // tolerates a prior init (`S_FALSE` / `RPC_E_CHANGED_MODE`).
-        ensure_com_sta();
+    // WebView2's `CreateCoreWebView2EnvironmentWithOptions` requires the
+    // calling thread to be a COM single-threaded apartment (STA) with a
+    // running message loop — otherwise the async environment-creation
+    // completion handler is never posted back to our pump and init times
+    // out with HRESULT(0x80070005) "no result", leaving the pane blank
+    // and firing no navigation events (issue #4835). The dialog / file
+    // picker paths already call `CoInitializeEx(APARTMENTTHREADED)` for
+    // the same reason; WebView never did. This call is idempotent and
+    // tolerates a prior init (`S_FALSE` / `RPC_E_CHANGED_MODE`).
+    ensure_com_sta();
 
-        let class_name = to_wide("STATIC");
-        let window_text = to_wide("");
-        let host = unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                PCWSTR(class_name.as_ptr()),
-                PCWSTR(window_text.as_ptr()),
-                WS_CHILD | WS_VISIBLE,
-                0,
-                0,
-                if width > 0.0 { width as i32 } else { 600 },
-                if height > 0.0 { height as i32 } else { 400 },
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-        }
-        .unwrap();
+    let class_name = to_wide("STATIC");
+    let window_text = to_wide("");
+    let host = unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR(window_text.as_ptr()),
+            WS_CHILD | WS_VISIBLE,
+            0,
+            0,
+            if width > 0.0 { width as i32 } else { 600 },
+            if height > 0.0 { height as i32 } else { 400 },
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+    }
+    .unwrap();
 
-        let handle = register_widget(host, WidgetKind::Image, control_id);
-        HWND_TO_HANDLE.with(|m| {
-            m.borrow_mut().insert(host.0 as isize, handle);
-        });
+    let handle = register_widget(host, WidgetKind::Image, control_id);
+    HWND_TO_HANDLE.with(|m| {
+        m.borrow_mut().insert(host.0 as isize, handle);
+    });
 
-        // v2-B: ephemeral_hint controls userDataFolder choice at env-creation
-        // time. ephemeral=true (default) → per-handle temp dir; false →
-        // shared persistent dir under %LOCALAPPDATA%\PerryWebView so cookies
-        // survive across sessions / WebView instances in the same app.
-        let user_data_dir = if ephemeral_hint > 0.5 {
-            ephemeral_user_data_dir()
-        } else {
-            persistent_user_data_dir()
-        };
+    // v2-B: ephemeral_hint controls userDataFolder choice at env-creation
+    // time. ephemeral=true (default) → per-handle temp dir; false →
+    // shared persistent dir under %LOCALAPPDATA%\PerryWebView so cookies
+    // survive across sessions / WebView instances in the same app.
+    let user_data_dir = if ephemeral_hint > 0.5 {
+        ephemeral_user_data_dir()
+    } else {
+        persistent_user_data_dir()
+    };
 
-        WEBVIEW_STATES.with(|s| {
-            s.borrow_mut().insert(
-                handle,
-                WebViewState {
-                    host_hwnd: host,
-                    controller: None,
-                    webview: None,
-                    on_should_navigate: 0.0,
-                    on_loaded: 0.0,
-                    on_error: 0.0,
-                    allowed_domains: Vec::new(),
-                    user_data_dir: Some(user_data_dir.clone()),
-                    pending_url: if url.is_empty() {
-                        None
-                    } else {
-                        Some(url.clone())
-                    },
+    WEBVIEW_STATES.with(|s| {
+        s.borrow_mut().insert(
+            handle,
+            WebViewState {
+                host_hwnd: host,
+                controller: None,
+                webview: None,
+                on_should_navigate: 0.0,
+                on_loaded: 0.0,
+                on_error: 0.0,
+                allowed_domains: Vec::new(),
+                user_data_dir: Some(user_data_dir.clone()),
+                pending_url: if url.is_empty() {
+                    None
+                } else {
+                    Some(url.clone())
                 },
-            );
-        });
+            },
+        );
+    });
 
-        ensure_size_subclass(host);
+    ensure_size_subclass(host);
 
-        // Kick off async WebView2 init. Pumps messages until both env +
-        // controller are ready, then applies the pending URL.
-        if init_webview2_sync(handle, &user_data_dir).is_ok() {
-            apply_pending(handle);
-        }
-
-        handle
+    // Kick off async WebView2 init. Pumps messages until both env +
+    // controller are ready, then applies the pending URL.
+    if init_webview2_sync(handle, &user_data_dir).is_ok() {
+        apply_pending(handle);
     }
 
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (url, width, height);
-        register_widget(0, WidgetKind::Image, control_id)
-    }
+    handle
 }
 
-#[cfg(target_os = "windows")]
 fn ephemeral_user_data_dir() -> PathBuf {
     let mut p = std::env::temp_dir();
     p.push("PerryWebView");
@@ -269,7 +241,6 @@ fn ephemeral_user_data_dir() -> PathBuf {
 /// Persistent userDataFolder for `ephemeral: false`. Located under
 /// `%LOCALAPPDATA%\PerryWebView\persistent` so cookies survive across
 /// app launches, the same way Edge / Chrome's profile dir works.
-#[cfg(target_os = "windows")]
 fn persistent_user_data_dir() -> PathBuf {
     let mut p = std::env::var("LOCALAPPDATA")
         .ok()
@@ -281,7 +252,6 @@ fn persistent_user_data_dir() -> PathBuf {
     p
 }
 
-#[cfg(target_os = "windows")]
 fn init_webview2_sync(handle: i64, user_data_dir: &PathBuf) -> windows::core::Result<()> {
     use std::cell::Cell;
     use std::rc::Rc;
@@ -405,7 +375,6 @@ fn init_webview2_sync(handle: i64, user_data_dir: &PathBuf) -> windows::core::Re
     Ok(())
 }
 
-#[cfg(target_os = "windows")]
 fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
 
@@ -551,7 +520,6 @@ fn install_navigation_handlers(handle: i64, webview: &ICoreWebView2) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn pump_messages_until<F: FnMut() -> bool>(mut done: F) {
     unsafe {
         let mut msg = MSG::default();
@@ -576,7 +544,6 @@ fn pump_messages_until<F: FnMut() -> bool>(mut done: F) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn apply_pending(handle: i64) {
     let url = WEBVIEW_STATES.with(|s| {
         s.borrow_mut()
@@ -588,7 +555,6 @@ fn apply_pending(handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn navigate(handle: i64, url: &str) {
     WEBVIEW_STATES.with(|s| {
         if let Some(st) = s.borrow().get(&handle) {
@@ -628,203 +594,146 @@ pub fn load_url(handle: i64, url_ptr: *const u8) {
     if url.is_empty() {
         return;
     }
-    #[cfg(target_os = "windows")]
-    {
-        navigate(handle, &url);
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, url);
-    }
+    navigate(handle, &url);
 }
 
 pub fn reload(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow().get(&handle) {
-                if let Some(wv) = &st.webview {
-                    unsafe {
-                        let _ = wv.Reload();
-                    }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow().get(&handle) {
+            if let Some(wv) = &st.webview {
+                unsafe {
+                    let _ = wv.Reload();
                 }
             }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
+        }
+    });
 }
 
 pub fn go_back(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow().get(&handle) {
-                if let Some(wv) = &st.webview {
-                    unsafe {
-                        let _ = wv.GoBack();
-                    }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow().get(&handle) {
+            if let Some(wv) = &st.webview {
+                unsafe {
+                    let _ = wv.GoBack();
                 }
             }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
+        }
+    });
 }
 
 pub fn go_forward(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow().get(&handle) {
-                if let Some(wv) = &st.webview {
-                    unsafe {
-                        let _ = wv.GoForward();
-                    }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow().get(&handle) {
+            if let Some(wv) = &st.webview {
+                unsafe {
+                    let _ = wv.GoForward();
                 }
             }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
-    }
+        }
+    });
 }
 
 pub fn can_go_back(handle: i64) -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        let v = WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow().get(&handle) {
-                if let Some(wv) = &st.webview {
-                    let mut can = BOOL(0);
-                    unsafe {
-                        let _ = wv.CanGoBack(&mut can);
-                    }
-                    return if can.as_bool() { 1 } else { 0 };
+    let v = WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow().get(&handle) {
+            if let Some(wv) = &st.webview {
+                let mut can = BOOL(0);
+                unsafe {
+                    let _ = wv.CanGoBack(&mut can);
                 }
+                return if can.as_bool() { 1 } else { 0 };
             }
-            0
-        });
-        return v;
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
+        }
         0
-    }
+    });
+    return v;
 }
 
 pub fn evaluate_js(handle: i64, js_ptr: *const u8, callback: f64) {
     let js = unsafe { str_from_header(js_ptr) }.to_string();
-    #[cfg(target_os = "windows")]
-    {
-        let webview =
-            WEBVIEW_STATES.with(|s| s.borrow().get(&handle).and_then(|st| st.webview.clone()));
-        let webview = match webview {
-            Some(w) => w,
-            None => return,
-        };
+    let webview =
+        WEBVIEW_STATES.with(|s| s.borrow().get(&handle).and_then(|st| st.webview.clone()));
+    let webview = match webview {
+        Some(w) => w,
+        None => return,
+    };
 
-        let cb_handler =
-            ExecuteScriptCompletedHandler::create(Box::new(move |error_code, result_json| {
-                let s = if error_code.is_err() {
+    let cb_handler =
+        ExecuteScriptCompletedHandler::create(Box::new(move |error_code, result_json| {
+            let s = if error_code.is_err() {
+                String::new()
+            } else {
+                // result_json is a JSON-encoded string. For simple results
+                // (e.g. document.cookie returns a JS string), the result is
+                // a JSON-quoted string. Strip outer quotes for ergonomics
+                // when it's a plain string; otherwise pass through.
+                let raw = result_json;
+                if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
+                    let inner = &raw[1..raw.len() - 1];
+                    inner.replace("\\\"", "\"").replace("\\\\", "\\")
+                } else if raw == "null" {
                     String::new()
                 } else {
-                    // result_json is a JSON-encoded string. For simple results
-                    // (e.g. document.cookie returns a JS string), the result is
-                    // a JSON-quoted string. Strip outer quotes for ergonomics
-                    // when it's a plain string; otherwise pass through.
-                    let raw = result_json;
-                    if raw.starts_with('"') && raw.ends_with('"') && raw.len() >= 2 {
-                        let inner = &raw[1..raw.len() - 1];
-                        inner.replace("\\\"", "\"").replace("\\\\", "\\")
-                    } else if raw == "null" {
-                        String::new()
-                    } else {
-                        raw
-                    }
-                };
-                let nb = perry_ui::js::string(&s);
-                let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
-                if !closure_ptr.is_null() {
-                    catch_panic(
-                        "webview evaluateJs callback",
-                        std::panic::AssertUnwindSafe(|| unsafe {
-                            js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nb);
-                        }),
-                    );
+                    raw
                 }
-                Ok(())
-            }));
+            };
+            let nb = perry_ui::js::string(&s);
+            let closure_ptr = unsafe { js_nanbox_get_pointer(callback) } as *const u8;
+            if !closure_ptr.is_null() {
+                catch_panic(
+                    "webview evaluateJs callback",
+                    std::panic::AssertUnwindSafe(|| unsafe {
+                        js_closure_call1(closure_ptr, perry_ffi::JsThis::UNDEFINED, nb);
+                    }),
+                );
+            }
+            Ok(())
+        }));
 
-        let js_wide = to_wide(&js);
-        unsafe {
-            let _ = webview.ExecuteScript(PCWSTR(js_wide.as_ptr()), &cb_handler);
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, js, callback);
+    let js_wide = to_wide(&js);
+    unsafe {
+        let _ = webview.ExecuteScript(PCWSTR(js_wide.as_ptr()), &cb_handler);
     }
 }
 
 pub fn clear_cookies(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        // CoreWebView2.Profile is the modern API but requires WebView2
-        // 1.0.992+. For maximum compat: use ICoreWebView2_2.CookieManager
-        // and remove all. As a v1 fallback, also remove the temp
-        // userDataFolder when ephemeral mode is on (gets recreated next time).
-        let manager = WEBVIEW_STATES.with(|s| {
-            s.borrow().get(&handle).and_then(|st| {
-                let wv = st.webview.as_ref()?;
-                let v2: ICoreWebView2_2 = wv.cast().ok()?;
-                let mgr = unsafe { v2.CookieManager().ok()? };
-                Some(mgr)
-            })
-        });
-        if let Some(mgr) = manager {
-            unsafe {
-                let _ = mgr.DeleteAllCookies();
-            }
+    // CoreWebView2.Profile is the modern API but requires WebView2
+    // 1.0.992+. For maximum compat: use ICoreWebView2_2.CookieManager
+    // and remove all. As a v1 fallback, also remove the temp
+    // userDataFolder when ephemeral mode is on (gets recreated next time).
+    let manager = WEBVIEW_STATES.with(|s| {
+        s.borrow().get(&handle).and_then(|st| {
+            let wv = st.webview.as_ref()?;
+            let v2: ICoreWebView2_2 = wv.cast().ok()?;
+            let mgr = unsafe { v2.CookieManager().ok()? };
+            Some(mgr)
+        })
+    });
+    if let Some(mgr) = manager {
+        unsafe {
+            let _ = mgr.DeleteAllCookies();
         }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
     }
 }
 
 pub fn set_user_agent(handle: i64, ua_ptr: *const u8) {
     let ua = unsafe { str_from_header(ua_ptr) }.to_string();
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow().get(&handle) {
-                if let Some(wv) = &st.webview {
-                    if let Ok(v2) = wv.cast::<ICoreWebView2_2>() {
-                        if let Ok(settings) = unsafe { v2.Settings() } {
-                            if let Ok(s2) = settings.cast::<ICoreWebView2Settings2>() {
-                                let wide = to_wide(&ua);
-                                unsafe {
-                                    let _ = s2.SetUserAgent(PCWSTR(wide.as_ptr()));
-                                }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow().get(&handle) {
+            if let Some(wv) = &st.webview {
+                if let Ok(v2) = wv.cast::<ICoreWebView2_2>() {
+                    if let Ok(settings) = unsafe { v2.Settings() } {
+                        if let Ok(s2) = settings.cast::<ICoreWebView2Settings2>() {
+                            let wide = to_wide(&ua);
+                            unsafe {
+                                let _ = s2.SetUserAgent(PCWSTR(wide.as_ptr()));
                             }
                         }
                     }
                 }
             }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, ua);
-    }
+        }
+    });
 }
 
 /// Replace the hosts the page may visit with a JS array of strings.
@@ -846,55 +755,33 @@ pub fn set_ephemeral(_handle: i64, _ephemeral: i64) {
 }
 
 pub fn set_on_should_navigate(handle: i64, closure: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow_mut().get_mut(&handle) {
-                st.on_should_navigate = closure;
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, closure);
-    }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow_mut().get_mut(&handle) {
+            st.on_should_navigate = closure;
+        }
+    });
 }
 
 pub fn set_on_loaded(handle: i64, closure: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow_mut().get_mut(&handle) {
-                st.on_loaded = closure;
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, closure);
-    }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow_mut().get_mut(&handle) {
+            st.on_loaded = closure;
+        }
+    });
 }
 
 pub fn set_on_error(handle: i64, closure: f64) {
-    #[cfg(target_os = "windows")]
-    {
-        WEBVIEW_STATES.with(|s| {
-            if let Some(st) = s.borrow_mut().get_mut(&handle) {
-                st.on_error = closure;
-            }
-        });
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (handle, closure);
-    }
+    WEBVIEW_STATES.with(|s| {
+        if let Some(st) = s.borrow_mut().get_mut(&handle) {
+            st.on_error = closure;
+        }
+    });
 }
 
 // -----------------------------------------------------------------------------
 // Layout integration — WM_SIZE on the host HWND forwards to controller bounds.
 // -----------------------------------------------------------------------------
 
-#[cfg(target_os = "windows")]
 fn ensure_size_subclass(host: HWND) {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     let key = host.0 as isize;
@@ -909,7 +796,6 @@ fn ensure_size_subclass(host: HWND) {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn size_subclass_proc(
     hwnd: HWND,
     msg: u32,

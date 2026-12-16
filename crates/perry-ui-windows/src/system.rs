@@ -6,71 +6,58 @@ use perry_ffi::copy_string_from_raw as str_from_header;
 /// Open a URL in the default browser.
 pub fn open_url(url_ptr: *const u8) {
     let url = unsafe { str_from_header(url_ptr) };
-    #[cfg(target_os = "windows")]
-    {
-        use windows::core::PCWSTR;
-        use windows::Win32::UI::Shell::ShellExecuteW;
-        let url_wide: Vec<u16> = to_wide(&url);
-        let open_wide: Vec<u16> = to_wide("open");
-        unsafe {
-            ShellExecuteW(
-                None,
-                PCWSTR(open_wide.as_ptr()),
-                PCWSTR(url_wide.as_ptr()),
-                PCWSTR::null(),
-                PCWSTR::null(),
-                windows::Win32::UI::WindowsAndMessaging::SW_SHOW,
-            );
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = std::process::Command::new("open").arg(url).spawn();
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    let url_wide: Vec<u16> = to_wide(&url);
+    let open_wide: Vec<u16> = to_wide("open");
+    unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(open_wide.as_ptr()),
+            PCWSTR(url_wide.as_ptr()),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            windows::Win32::UI::WindowsAndMessaging::SW_SHOW,
+        );
     }
 }
 
 /// Check if dark mode is active.
 pub fn is_dark_mode() -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        use windows::core::PCWSTR;
-        use windows::Win32::System::Registry::*;
-        unsafe {
-            let key_wide: Vec<u16> =
-                to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-            let value_wide: Vec<u16> = to_wide("AppsUseLightTheme");
-            let mut hkey = HKEY::default();
-            if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                PCWSTR(key_wide.as_ptr()),
-                Some(0),
-                KEY_READ,
-                &mut hkey,
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        let key_wide: Vec<u16> =
+            to_wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+        let value_wide: Vec<u16> = to_wide("AppsUseLightTheme");
+        let mut hkey = HKEY::default();
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            PCWSTR(key_wide.as_ptr()),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_ok()
+        {
+            let mut data: u32 = 1;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            if RegQueryValueExW(
+                hkey,
+                PCWSTR(value_wide.as_ptr()),
+                None,
+                None,
+                Some(&mut data as *mut u32 as *mut u8),
+                Some(&mut size),
             )
             .is_ok()
             {
-                let mut data: u32 = 1;
-                let mut size = std::mem::size_of::<u32>() as u32;
-                if RegQueryValueExW(
-                    hkey,
-                    PCWSTR(value_wide.as_ptr()),
-                    None,
-                    None,
-                    Some(&mut data as *mut u32 as *mut u8),
-                    Some(&mut size),
-                )
-                .is_ok()
-                {
-                    let _ = RegCloseKey(hkey);
-                    return if data == 0 { 1 } else { 0 };
-                }
                 let _ = RegCloseKey(hkey);
+                return if data == 0 { 1 } else { 0 };
             }
+            let _ = RegCloseKey(hkey);
         }
-        0
     }
-
-    #[cfg(not(target_os = "windows"))]
     0
 }
 
@@ -88,7 +75,6 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
     let title = unsafe { str_from_header(title_ptr) };
     let body = unsafe { str_from_header(body_ptr) };
 
-    #[cfg(target_os = "windows")]
     unsafe {
         if win_notify::show_toast(&title, &body) {
             return;
@@ -107,11 +93,6 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
             MB_OK | MB_ICONINFORMATION,
         );
     }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (title, body);
-    }
 }
 
 /// Win32 toast-notification helper for [`notification_send`] (#5283).
@@ -120,7 +101,6 @@ pub fn notification_send(title_ptr: *const u8, body_ptr: *const u8) {
 /// runs no message loop, so we stand up a throwaway hidden window to own the
 /// notification-area icon, post the balloon, pump messages just long enough for
 /// the shell to hand it to the Action Center, then tear everything down.
-#[cfg(target_os = "windows")]
 mod win_notify {
     use crate::wide::to_wide;
     use windows::core::PCWSTR;

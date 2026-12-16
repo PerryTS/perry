@@ -4,20 +4,14 @@ use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{FillRect, HBRUSH, HDC};
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Controls::SetScrollInfo;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{register_widget_with_layout, WidgetKind};
 
-#[cfg(target_os = "windows")]
 static SCROLL_CLASS_REGISTERED: std::sync::Once = std::sync::Once::new();
 
 struct ScrollState {
@@ -105,7 +99,6 @@ pub fn set_scroll_end_callback(scroll_handle: i64, callback: f64, threshold_px: 
     });
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_class_registered() {
     SCROLL_CLASS_REGISTERED.call_once(|| unsafe {
         let hinstance = GetModuleHandleW(None).unwrap();
@@ -123,7 +116,6 @@ fn ensure_class_registered() {
     });
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn scroll_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -211,7 +203,6 @@ unsafe extern "system" fn scroll_wnd_proc(
 }
 
 /// Walk the HWND parent chain to find the nearest ancestor with a background brush.
-#[cfg(target_os = "windows")]
 fn find_ancestor_brush(mut hwnd: HWND) -> Option<HBRUSH> {
     for _ in 0..10 {
         if let Ok(parent) = unsafe { GetParent(hwnd) } {
@@ -234,56 +225,31 @@ fn find_ancestor_brush(mut hwnd: HWND) -> Option<HBRUSH> {
 
 /// Create a ScrollView. Returns widget handle.
 pub fn create() -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        ensure_class_registered();
-        let class_name = to_wide("PerryScrollView");
-        let window_text = to_wide("");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                // WS_EX_CONTROLPARENT: dialog manager recurses into
-                // containers for Tab navigation (see vstack.rs).
-                WINDOW_EX_STYLE(WS_EX_CONTROLPARENT.0),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(window_text.as_ptr()),
-                WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
-                0,
-                0,
-                100,
-                100,
-                Some(super::get_parking_hwnd()),
-                None,
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            )
-            .unwrap();
+    ensure_class_registered();
+    let class_name = to_wide("PerryScrollView");
+    let window_text = to_wide("");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            // WS_EX_CONTROLPARENT: dialog manager recurses into
+            // containers for Tab navigation (see vstack.rs).
+            WINDOW_EX_STYLE(WS_EX_CONTROLPARENT.0),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(window_text.as_ptr()),
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_CLIPCHILDREN,
+            0,
+            0,
+            100,
+            100,
+            Some(super::get_parking_hwnd()),
+            None,
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        )
+        .unwrap();
 
-            let handle = register_widget_with_layout(
-                hwnd,
-                WidgetKind::ScrollView,
-                0.0,
-                (0.0, 0.0, 0.0, 0.0),
-            );
-            SCROLL_STATES.with(|states| {
-                states.borrow_mut().insert(
-                    handle,
-                    ScrollState {
-                        scroll_offset: 0,
-                        content_height: 0,
-                        viewport_height: 0,
-                        content_child: None,
-                    },
-                );
-            });
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
         let handle =
-            register_widget_with_layout(0, WidgetKind::ScrollView, 0.0, (0.0, 0.0, 0.0, 0.0));
+            register_widget_with_layout(hwnd, WidgetKind::ScrollView, 0.0, (0.0, 0.0, 0.0, 0.0));
         SCROLL_STATES.with(|states| {
             states.borrow_mut().insert(
                 handle,
@@ -321,70 +287,59 @@ pub fn update_scroll_info(handle: i64, viewport_height: i32, content_height: i32
         }
     });
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            unsafe {
-                let si = SCROLLINFO {
-                    cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
-                    fMask: SIF_RANGE | SIF_PAGE,
-                    nMin: 0,
-                    nMax: content_height - 1,
-                    nPage: viewport_height as u32,
-                    nPos: 0,
-                    nTrackPos: 0,
-                };
-                SetScrollInfo(hwnd, SB_VERT, &si, true);
-            }
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        unsafe {
+            let si = SCROLLINFO {
+                cbSize: std::mem::size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_RANGE | SIF_PAGE,
+                nMin: 0,
+                nMax: content_height - 1,
+                nPage: viewport_height as u32,
+                nPos: 0,
+                nTrackPos: 0,
+            };
+            SetScrollInfo(hwnd, SB_VERT, &si, true);
         }
     }
 }
 
 /// Scroll a ScrollView to make a child visible.
 pub fn scroll_to(scroll_handle: i64, child_handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        if let (Some(scroll_hwnd), Some(child_hwnd)) = (
-            super::get_hwnd(scroll_handle),
-            super::get_hwnd(child_handle),
-        ) {
-            unsafe {
-                let mut child_rect = RECT::default();
-                let mut scroll_rect = RECT::default();
-                let _ = GetWindowRect(child_hwnd, &mut child_rect);
-                let _ = GetWindowRect(scroll_hwnd, &mut scroll_rect);
+    if let (Some(scroll_hwnd), Some(child_hwnd)) = (
+        super::get_hwnd(scroll_handle),
+        super::get_hwnd(child_handle),
+    ) {
+        unsafe {
+            let mut child_rect = RECT::default();
+            let mut scroll_rect = RECT::default();
+            let _ = GetWindowRect(child_hwnd, &mut child_rect);
+            let _ = GetWindowRect(scroll_hwnd, &mut scroll_rect);
 
-                // Convert child position relative to scrollview
-                let child_top = child_rect.top - scroll_rect.top;
-                let child_bottom = child_rect.bottom - scroll_rect.top;
+            // Convert child position relative to scrollview
+            let child_top = child_rect.top - scroll_rect.top;
+            let child_bottom = child_rect.bottom - scroll_rect.top;
 
-                let viewport_height = SCROLL_STATES.with(|states| {
-                    states
-                        .borrow()
-                        .get(&scroll_handle)
-                        .map(|s| s.viewport_height)
-                        .unwrap_or(0)
-                });
+            let viewport_height = SCROLL_STATES.with(|states| {
+                states
+                    .borrow()
+                    .get(&scroll_handle)
+                    .map(|s| s.viewport_height)
+                    .unwrap_or(0)
+            });
 
-                let current_offset = get_offset(scroll_handle) as i32;
+            let current_offset = get_offset(scroll_handle) as i32;
 
-                if child_top < 0 {
-                    // Child is above viewport — scroll up
-                    set_offset(scroll_handle, (current_offset + child_top) as f64);
-                } else if child_bottom > viewport_height {
-                    // Child is below viewport — scroll down
-                    set_offset(
-                        scroll_handle,
-                        (current_offset + child_bottom - viewport_height) as f64,
-                    );
-                }
+            if child_top < 0 {
+                // Child is above viewport — scroll up
+                set_offset(scroll_handle, (current_offset + child_top) as f64);
+            } else if child_bottom > viewport_height {
+                // Child is below viewport — scroll down
+                set_offset(
+                    scroll_handle,
+                    (current_offset + child_bottom - viewport_height) as f64,
+                );
             }
         }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (scroll_handle, child_handle);
     }
 }
 
@@ -424,7 +379,6 @@ fn apply_scroll_offset(handle: i64) {
         }
     });
 
-    #[cfg(target_os = "windows")]
     {
         if let Some(child) = content_child {
             if let Some(child_hwnd) = super::get_hwnd(child) {
@@ -459,7 +413,6 @@ fn apply_scroll_offset(handle: i64) {
     let _ = (offset, content_child);
 }
 
-#[cfg(target_os = "windows")]
 fn handle_vscroll(handle: i64, hwnd: HWND, wparam: WPARAM) {
     let action = (wparam.0 & 0xFFFF) as u16;
     let current = SCROLL_STATES.with(|states| {
@@ -499,7 +452,6 @@ fn handle_vscroll(handle: i64, hwnd: HWND, wparam: WPARAM) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn scroll_by(handle: i64, _hwnd: HWND, delta: i32) {
     let current = get_offset(handle) as i32;
     set_offset(handle, (current + delta) as f64);

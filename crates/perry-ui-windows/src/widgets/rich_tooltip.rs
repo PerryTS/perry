@@ -11,37 +11,28 @@ use crate::wide::to_wide;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(target_os = "windows")]
 use windows::core::PCWSTR;
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     TrackMouseEvent, TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT,
 };
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy)]
 struct Tooltip {
     content_handle: i64,
     delay_ms: u32,
-    #[cfg(target_os = "windows")]
     popup: Option<HWND>,
 }
 
 thread_local! {
     static TOOLTIPS: RefCell<HashMap<i64, Tooltip>> = RefCell::new(HashMap::new());
-    #[cfg(target_os = "windows")]
     static SUBCLASSED: RefCell<std::collections::HashSet<isize>> =
         RefCell::new(std::collections::HashSet::new());
 }
 
-#[cfg(target_os = "windows")]
 const TIP_SUBCLASS_ID: usize = 0x72_74_69_70; // 'r','t','i','p'
 
 pub fn set_rich_tooltip(handle: i64, content_handle: i64, hover_delay_ms: f64) {
@@ -52,21 +43,16 @@ pub fn set_rich_tooltip(handle: i64, content_handle: i64, hover_delay_ms: f64) {
             Tooltip {
                 content_handle,
                 delay_ms: delay,
-                #[cfg(target_os = "windows")]
                 popup: None,
             },
         );
     });
 
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(hwnd) = super::get_hwnd(handle) {
-            ensure_subclass(hwnd);
-        }
+    if let Some(hwnd) = super::get_hwnd(handle) {
+        ensure_subclass(hwnd);
     }
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_subclass(hwnd: HWND) {
     use windows::Win32::UI::Shell::SetWindowSubclass;
     let key = hwnd.0 as isize;
@@ -81,7 +67,6 @@ fn ensure_subclass(hwnd: HWND) {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn tooltip_subclass_proc(
     hwnd: HWND,
     msg: u32,
@@ -127,7 +112,6 @@ unsafe extern "system" fn tooltip_subclass_proc(
     DefSubclassProc(hwnd, msg, wparam, lparam)
 }
 
-#[cfg(target_os = "windows")]
 fn show_popup(trigger_handle: i64) {
     let (content_handle, existing_popup) = TOOLTIPS.with(|t| {
         t.borrow()
@@ -224,7 +208,6 @@ fn show_popup(trigger_handle: i64) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn hide_popup(trigger_handle: i64) {
     TOOLTIPS.with(|t| {
         if let Some(tip) = t.borrow_mut().get_mut(&trigger_handle) {

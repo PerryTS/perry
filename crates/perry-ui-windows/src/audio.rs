@@ -10,7 +10,6 @@ unsafe extern "C" {
     fn js_string_from_bytes(ptr: *const u8, len: i32) -> i64;
 }
 
-#[cfg(target_os = "windows")]
 pub fn start() -> i64 {
     use windows::core::*;
     use windows::Win32::Media::Audio::*;
@@ -184,25 +183,12 @@ pub fn start() -> i64 {
     1
 }
 
-#[cfg(not(target_os = "windows"))]
-pub fn start() -> i64 {
-    0
-}
-
 pub fn stop() {
     RUNNING.store(false, Ordering::Relaxed);
 }
 
 pub fn get_device_model() -> i64 {
-    #[cfg(target_os = "windows")]
-    {
-        // Get computer name via environment variable (avoids Windows API versioning issues)
-        let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".to_string());
-        unsafe { js_string_from_bytes(name.as_ptr(), name.len() as i32) }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let model = b"Unknown";
-        unsafe { js_string_from_bytes(model.as_ptr(), model.len() as i32) }
-    }
+    // Get computer name via environment variable (avoids Windows API versioning issues)
+    let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".to_string());
+    unsafe { js_string_from_bytes(name.as_ptr(), name.len() as i32) }
 }

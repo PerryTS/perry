@@ -13,13 +13,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Once;
 
-#[cfg(target_os = "windows")]
 use windows::Win32::Foundation::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::Graphics::Gdi::*;
-#[cfg(target_os = "windows")]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-#[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::{alloc_control_id, register_widget, WidgetKind};
@@ -58,12 +54,10 @@ const PALETTE_RGB: &[(u8, u8, u8)] = &[
 
 use perry_ffi::copy_string_from_raw as str_from_header;
 
-#[cfg(target_os = "windows")]
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
 }
 
-#[cfg(target_os = "windows")]
 fn ensure_class_registered() {
     CHART_CLASS_REGISTERED.call_once(|| unsafe {
         let hinstance = GetModuleHandleW(None).unwrap();
@@ -81,7 +75,6 @@ fn ensure_class_registered() {
     });
 }
 
-#[cfg(target_os = "windows")]
 unsafe extern "system" fn chart_wnd_proc(
     hwnd: HWND,
     msg: u32,
@@ -100,7 +93,6 @@ unsafe extern "system" fn chart_wnd_proc(
     }
 }
 
-#[cfg(target_os = "windows")]
 fn paint_chart(handle: i64, hwnd: HWND) {
     unsafe {
         let mut ps = PAINTSTRUCT::default();
@@ -140,7 +132,6 @@ fn paint_chart(handle: i64, hwnd: HWND) {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn draw_title(hdc: HDC, client: &RECT, title: &str) {
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, rgb(25, 25, 25));
@@ -160,7 +151,6 @@ unsafe fn draw_title(hdc: HDC, client: &RECT, title: &str) {
     );
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn draw_line(hdc: HDC, plot: &RECT, data: &[(String, f64)]) {
     let max = data
         .iter()
@@ -208,7 +198,6 @@ unsafe fn draw_line(hdc: HDC, plot: &RECT, data: &[(String, f64)]) {
     let _ = DeleteObject(pen.into());
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn draw_bars(hdc: HDC, plot: &RECT, data: &[(String, f64)]) {
     let max = data.iter().map(|(_, v)| *v).fold(0.0_f64, f64::max);
     if max <= 0.0 {
@@ -237,7 +226,6 @@ unsafe fn draw_bars(hdc: HDC, plot: &RECT, data: &[(String, f64)]) {
     }
 }
 
-#[cfg(target_os = "windows")]
 unsafe fn draw_pie(hdc: HDC, plot: &RECT, data: &[(String, f64)]) {
     let total: f64 = data.iter().map(|(_, v)| *v).sum();
     if total <= 0.0 {
@@ -294,48 +282,28 @@ pub fn create(kind: i64, width: f64, height: f64) -> i64 {
     };
     let control_id = alloc_control_id();
 
-    #[cfg(target_os = "windows")]
-    {
-        ensure_class_registered();
-        let class_name = to_wide("PerryChart");
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap();
-            let hwnd = CreateWindowExW(
-                WINDOW_EX_STYLE::default(),
-                windows::core::PCWSTR(class_name.as_ptr()),
-                windows::core::PCWSTR(std::ptr::null()),
-                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
-                0,
-                0,
-                width.max(40.0) as i32,
-                height.max(40.0) as i32,
-                Some(super::get_parking_hwnd()),
-                Some(HMENU(control_id as *mut _)),
-                Some(HINSTANCE::from(hinstance)),
-                None,
-            );
-            let Ok(hwnd) = hwnd else {
-                return register_widget(HWND(std::ptr::null_mut()), WidgetKind::Chart, control_id);
-            };
-            let handle = register_widget(hwnd, WidgetKind::Chart, control_id);
-            CHARTS.with(|c| {
-                c.borrow_mut().insert(
-                    handle,
-                    ChartEntry {
-                        kind: kind_enum,
-                        title: String::new(),
-                        data: Vec::new(),
-                    },
-                );
-            });
-            handle
-        }
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (width, height);
-        let handle = register_widget(0, WidgetKind::Chart, control_id);
+    ensure_class_registered();
+    let class_name = to_wide("PerryChart");
+    unsafe {
+        let hinstance = GetModuleHandleW(None).unwrap();
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            windows::core::PCWSTR(class_name.as_ptr()),
+            windows::core::PCWSTR(std::ptr::null()),
+            WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
+            0,
+            0,
+            width.max(40.0) as i32,
+            height.max(40.0) as i32,
+            Some(super::get_parking_hwnd()),
+            Some(HMENU(control_id as *mut _)),
+            Some(HINSTANCE::from(hinstance)),
+            None,
+        );
+        let Ok(hwnd) = hwnd else {
+            return register_widget(HWND(std::ptr::null_mut()), WidgetKind::Chart, control_id);
+        };
+        let handle = register_widget(hwnd, WidgetKind::Chart, control_id);
         CHARTS.with(|c| {
             c.borrow_mut().insert(
                 handle,
@@ -384,17 +352,10 @@ pub fn reload(handle: i64) {
 }
 
 fn request_redraw(handle: i64) {
-    #[cfg(target_os = "windows")]
-    {
-        let Some(hwnd) = super::get_hwnd(handle) else {
-            return;
-        };
-        unsafe {
-            let _ = InvalidateRect(Some(hwnd), None, true);
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = handle;
+    let Some(hwnd) = super::get_hwnd(handle) else {
+        return;
+    };
+    unsafe {
+        let _ = InvalidateRect(Some(hwnd), None, true);
     }
 }
