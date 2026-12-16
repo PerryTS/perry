@@ -1,4 +1,3 @@
-use crate::ffi::{js_gc_pin_user_ptr, js_string_from_bytes};
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
@@ -400,10 +399,5 @@ pub fn set_filter_text(handle: i64, text_ptr: *const u8) {
 /// Get the table's filter text, as a pointer to a `StringHeader` that the caller boxes.
 pub fn get_filter_text(handle: i64) -> *const u8 {
     let text = with_table(handle, |entry| entry.filter_text.clone()).unwrap_or_default();
-    unsafe {
-        let ptr = js_string_from_bytes(text.as_ptr(), text.len() as u32);
-        // It survives a collection until the caller consumes it.
-        js_gc_pin_user_ptr(ptr as *mut u8);
-        ptr as *const u8
-    }
+    perry_ui::js::raw_string(&text) as *const u8
 }

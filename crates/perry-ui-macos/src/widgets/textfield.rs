@@ -1,4 +1,3 @@
-use crate::ffi::{js_gc_pin_user_ptr, js_string_from_bytes};
 use crate::srgb;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
@@ -276,27 +275,13 @@ pub fn set_string_value(handle: i64, text_ptr: *const u8) {
     }
 }
 
-/// Get the current string value from a textfield, returns a NaN-boxed string pointer.
-/// The returned string is pinned (GC_FLAG_PINNED) so it survives garbage collection
-/// until the caller has consumed it. Without pinning, the GC can collect the string
-/// between the return and the caller's use, causing undefined values.
+/// The text of a text field, as a pointer to a `StringHeader` that the caller boxes.
 pub fn get_string(handle: i64) -> *const u8 {
-    if let Some(view) = super::get_widget(handle) {
-        unsafe {
-            let tf: &NSTextField = &*(Retained::as_ptr(&view) as *const NSTextField);
-            let value = tf.stringValue();
-            let bytes = value.to_string();
-            let ptr = js_string_from_bytes(bytes.as_ptr(), bytes.len() as u32);
-            // Pin the GC allocation so it survives until the caller consumes
-            // it. This string is Eden-resident, so the pin also arms the
-            // copying minor's young-pin latch — which is exactly why it must
-            // go through the runtime helper and not a raw `|= 0x04` on the
-            // header byte (#7645).
-            js_gc_pin_user_ptr(ptr as *mut u8);
-            return ptr as *const u8;
-        }
-    }
-    unsafe { js_string_from_bytes(std::ptr::null(), 0) as *const u8 }
+    let text = super::get_widget(handle).map_or_else(String::new, |view| {
+        let field = unsafe { &*(Retained::as_ptr(&view) as *const NSTextField) };
+        field.stringValue().to_string()
+    });
+    perry_ui::js::raw_string(&text) as *const u8
 }
 
 /// Call `on_submit` with the text when the user presses Return.
