@@ -52,7 +52,7 @@ pub(crate) mod typed_array_methods;
 mod undeclared;
 #[cfg(test)]
 pub(crate) mod effects_for_tests {
-    pub(crate) use super::effects::interpretable;
+    pub(crate) use super::effects::{interpretable, run_native};
 }
 
 pub(crate) use accessor_lookup::{
