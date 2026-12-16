@@ -114,13 +114,14 @@ pub fn set_string(handle: i64, text_ptr: *const u8) {
     set_text(handle, &unsafe { str_from_header(text_ptr) });
 }
 
-fn set_text(handle: i64, text: &str) {
-    if let Some(hwnd) = super::get_hwnd(handle) {
-        let wide = to_wide(text);
+/// Whether the editor took the text.
+fn set_text(handle: i64, text: &str) -> bool {
+    let wide = to_wide(text);
+    super::get_hwnd(handle).is_some_and(|hwnd| {
         action::quietly(|| unsafe {
-            SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).ok();
-        });
-    }
+            SetWindowTextW(hwnd, windows::core::PCWSTR(wide.as_ptr())).is_ok()
+        })
+    })
 }
 
 pub fn get_string(handle: i64) -> f64 {
@@ -130,8 +131,7 @@ pub fn get_string(handle: i64) -> f64 {
 /// Returns 1, or 0 when there is no such editor.
 pub fn set_html(handle: i64, html_ptr: *const u8) -> i64 {
     let html = unsafe { str_from_header(html_ptr) };
-    set_text(handle, &rich_text::text_of(&html));
-    i64::from(super::get_hwnd(handle).is_some())
+    i64::from(set_text(handle, &rich_text::text_of(&html)))
 }
 
 pub fn get_html(handle: i64) -> f64 {

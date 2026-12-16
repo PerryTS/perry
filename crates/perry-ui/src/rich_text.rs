@@ -17,9 +17,9 @@ pub fn text_of(html: &str) -> String {
                 .unwrap_or_default();
             let end = match name {
                 _ if name.starts_with("!--") => "-->",
-                "script" => "</script>",
-                "style" => "</style>",
-                "title" => "</title>",
+                "script" => "</script",
+                "style" => "</style",
+                "title" => "</title",
                 _ => ">",
             };
             out.tag(name.trim_matches('/'));
@@ -27,6 +27,13 @@ pub fn text_of(html: &str) -> String {
                 break;
             };
             at += length + end.len();
+            if end.starts_with("</") {
+                // White space may come before the `>`.
+                let Some(length) = names[at..].find('>') else {
+                    break;
+                };
+                at += length + 1;
+            }
         } else if let Some((c, length)) = (c == '&').then(|| entity(&html[at..])).flatten() {
             out.push(c);
             at += length;
@@ -79,7 +86,8 @@ impl Text {
 
     fn push(&mut self, c: char) {
         self.flush();
-        self.text.push(c);
+        // A native control ends its text at a NUL. HTML shows this character for one.
+        self.text.push(if c == '\0' { '\u{FFFD}' } else { c });
     }
 }
 
@@ -163,6 +171,8 @@ mod tests {
             ("<style>p { color: red }</style><!-- no > --><p>x</p>", "x"),
             ("1 < 2 &#233;&#xE9; &unknown; &", "1 < 2 éé &unknown; &"),
             ("a<b", "a"),
+            ("<style>p {}</style\n>a<script>b</script >c", "ac"),
+            ("a&#0;b&#x0;c", "a\u{FFFD}b\u{FFFD}c"),
         ] {
             assert_eq!(text_of(html), text, "{html}");
         }
