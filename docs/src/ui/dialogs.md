@@ -7,10 +7,12 @@ CI compiles and links the file on every PR, so the API drawn here is the API
 the runtime exposes.
 
 All file dialogs are **callback-based**. The callback receives an empty string
-when the user cancels, and on the systems that have no such dialog.
+when the user cancels, and on the systems that have no such dialog. With
+`--target web-legacy`, a cancelled dialog does not run the callback.
 
 On Android the callback of `openFileDialog` receives the text of the file
-instead of a path.
+instead of a path, so an empty file looks like a cancelled dialog. Android has
+no folder picker: `openFolderDialog` does the same as `openFileDialog` there.
 
 ## File Open Dialog
 
@@ -82,9 +84,9 @@ Display a native alert dialog:
 ```
 
 `alertWithButtons(title, message, buttons, callback)` invokes the callback
-with the 0-based index of the button the user clicked. By convention put a
-destructive label last and check the index in the callback. On Windows and Linux,
-closing the alert another way counts as its last button. Windows writes its own
+with the 0-based index of the button the user clicked. On Windows and Linux,
+closing the alert another way counts as its last button, so put the label that
+changes nothing last and act only on the index of another one. Windows writes its own
 labels (OK, Cancel, Yes, No) and shows at most three buttons.
 
 ## Sheets
@@ -103,7 +105,7 @@ keep the handle around and call `sheetDismiss(handle)`:
 |--------|-------|-----|---------|---------|-------|-----|
 | File Open | NSOpenPanel | — | `ACTION_OPEN_DOCUMENT` | IFileOpenDialog | GtkFileChooserDialog | `<input type="file">` |
 | File Save | NSSavePanel | — | — | IFileSaveDialog | GtkFileChooserDialog | `prompt()` for a name |
-| Folder | NSOpenPanel | — | — | IFileOpenDialog | GtkFileChooserDialog | `<input type="file" webkitdirectory>` |
+| Folder | NSOpenPanel | — | the file picker | IFileOpenDialog | GtkFileChooserDialog | `<input type="file" webkitdirectory>` |
 | Alert | NSAlert | UIAlertController | AlertDialog | MessageBoxW | MessageDialog | `<dialog>` |
 | Sheet | NSSheet | Modal VC | Dialog | Modal Dialog | Modal Window | `<dialog>` |
 

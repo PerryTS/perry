@@ -14,11 +14,14 @@ pub fn button_labels(buttons: f64) -> Vec<String> {
 
 /// The name a save dialog suggests. An extension alone is no name.
 pub fn suggested_name(name: String, extension: &str) -> String {
-    if name.is_empty() || extension.is_empty() {
+    let mut name = if name.is_empty() || extension.is_empty() {
         name
     } else {
         format!("{name}.{extension}")
-    }
+    };
+    // GTK aborts on a NUL, and no file system allows one.
+    name.retain(|character| character != '\0');
+    name
 }
 
 /// Give a callback the path the user chose, or an empty string when there is none.
@@ -44,5 +47,6 @@ mod tests {
         assert_eq!(suggested("untitled", "txt"), "untitled.txt");
         assert_eq!(suggested("untitled", ""), "untitled");
         assert_eq!(suggested("", "txt"), "");
+        assert_eq!(suggested("a\0b", "t\0xt"), "ab.txt");
     }
 }

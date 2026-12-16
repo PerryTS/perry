@@ -1889,8 +1889,9 @@ export function alert(title: string, message: string): void;
  *
  * On macOS the first button becomes the default (Return key); on Windows the
  * native MessageBox API is used with OK/OKCancel/YesNoCancel layouts
- * depending on button count. Pass a `"destructive"` style via convention by
- * placing the destructive label last and checking the index in the callback.
+ * depending on button count. Windows and
+ * Linux report the last button when the alert is closed another way, so put the
+ * label that changes nothing last.
  */
 export function alertWithButtons(
   title: string,
